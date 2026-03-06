@@ -1,3 +1,0 @@
-[env]
-LLVM_SYS_180_PREFIX = "a:\\wtd\\wtd\\clang+llvm-18.1.0-x86_64-pc-windows-msvc\\clang+llvm-18.1.0-x86_64-pc-windows-msvc"
-LIB = { value = "a:\\wtd\\wtd\\clang+llvm-18.1.0-x86_64-pc-windows-msvc\\clang+llvm-18.1.0-x86_64-pc-windows-msvc\\lib;a:\\wtd\\wtd\\dummy_libs", force = true }
