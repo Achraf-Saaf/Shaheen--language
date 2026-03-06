@@ -1,0 +1,7 @@
+// Simple match test
+متغير x = 2
+متغير result = طابق x {
+    1 => 10,
+    2 => 20
+}
+اطبع(result)

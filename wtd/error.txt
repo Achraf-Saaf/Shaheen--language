@@ -1,0 +1,91 @@
+﻿cargo : warning: Shahin@0.1.0: LLVM 
+not found at expected path: a:\wtd\wt
+d\clang+llvm-18.1.0-x86_64-pc-windows
+-msvc\clang+llvm-18.1.0-x86_64-pc-win
+dows-msvc
+Au caractère Ligne:1 : 1
++ cargo check --message-format=short 
+2>&1 | Out-File -Encoding utf8 err 
+...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~
+    + CategoryInfo          : NotSpe 
+   cified: (warning: Shahin@...pc-wi  
+  ndows-msvc:String) [], RemoteExc   
+ eption
+    + FullyQualifiedErrorId : Native 
+   CommandError
+ 
+warning: Shahin@0.1.0: Please set 
+LLVM_SYS_180_PREFIX environment 
+variable
+warning: Shahin@0.1.0: LLVM sysroot: a
+:\wtd\wtd\clang+llvm-18.1.0-x86_64-pc
+-windows-msvc\clang+llvm-18.1.0-x86_6
+4-pc-windows-msvc
+    Checking Shahin v0.1.0 
+(A:\wtd\wtd)
+src\qamar\builder.rs:161:43: 
+error[E0425]: cannot find value 
+`LLVM_FAST_MATH_ALL` in this scope: 
+not found in this scope
+src\qamar\builder.rs:172:43: 
+error[E0425]: cannot find value 
+`LLVM_FAST_MATH_ALL` in this scope: 
+not found in this scope
+src\qamar\builder.rs:183:43: 
+error[E0425]: cannot find value 
+`LLVM_FAST_MATH_ALL` in this scope: 
+not found in this scope
+src\qamar\builder.rs:194:43: 
+error[E0425]: cannot find value 
+`LLVM_FAST_MATH_ALL` in this scope: 
+not found in this scope
+src\qamar\builder.rs:205:43: 
+error[E0425]: cannot find value 
+`LLVM_FAST_MATH_ALL` in this scope: 
+not found in this scope
+src\qamar\builder.rs:379:43: 
+error[E0425]: cannot find value 
+`LLVM_FAST_MATH_ALL` in this scope: 
+not found in this scope
+src\visitor.rs:5:5: warning: unused 
+import: `crate::semantic::ShahinType`
+src\qamar\codegen\ast_to_ir.rs:10:22:
+ warning: unused import: `MatchArm`
+src\qamar\context.rs:6:5: warning: 
+unused import: `std::ptr::null`
+src\qamar\types.rs:5:5: warning: 
+unused import: `std::os::raw::c_uint`
+src\qamar\module.rs:9:5: warning: 
+unused import: `std::os::raw::c_char`
+src\qamar\builder.rs:7:5: warning: 
+unused import: 
+`crate::qamar::module::QamarModule`
+src\qamar\function.rs:6:29: warning: 
+unused import: `QamarBuilder`
+src\qamar\function.rs:8:5: warning: 
+unused import: `std::os::raw::c_uint`
+src\qamar\compile.rs:3:5: warning: 
+unused import: `crate::qamar::ffi::*`
+src\qamar\compile.rs:5:5: warning: 
+unused import: `std::ffi::CString`
+src\parser.rs:1020:21: warning: 
+unreachable pattern: no value can 
+reach this
+warning: `Shahin` (lib) generated 11 
+warnings
+warning: Shahin@0.1.0: LLVM not found 
+at expected path: a:\wtd\wtd\clang+ll
+vm-18.1.0-x86_64-pc-windows-msvc\clan
+g+llvm-18.1.0-x86_64-pc-windows-msvc
+warning: Shahin@0.1.0: Please set 
+LLVM_SYS_180_PREFIX environment 
+variable
+warning: Shahin@0.1.0: LLVM sysroot: a
+:\wtd\wtd\clang+llvm-18.1.0-x86_64-pc
+-windows-msvc\clang+llvm-18.1.0-x86_6
+4-pc-windows-msvc
+error: could not compile `Shahin` 
+(lib) due to 6 previous errors; 11 
+warnings emitted

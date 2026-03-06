@@ -1,0 +1,8 @@
+// Match test with wildcard
+متغير x = 2
+متغير result = طابق x {
+    1 => 10,
+    2 => 20,
+    _ => 0
+}
+اطبع(result)

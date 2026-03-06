@@ -1,0 +1,31 @@
+[package]
+name = "shahin"
+version = "0.1.0"
+edition = "2021"
+authors = ["اشرف سعاف"]
+description = "Shahin (شاهين) - The Arabic Programming Language Compiler"
+
+[dependencies]
+# inkwell - يحتاج LLVM 17 (غير متوفر - لدينا LLVM 18.1.0)
+# للتبديل: ثبت LLVM 17 أو استخدم qamar
+# inkwell = { git = "https://github.com/TheDan64/inkwell.git", branch = "master", default-features = false, features = ["llvm17-0"] }
+# qamar - يعمل مع LLVM 18.1.0
+either = "1.9"
+
+[build-dependencies]
+cc = "1.0"
+
+[[bin]]
+name = "shahin"
+path = "src/main.rs"
+
+[lib]
+name = "shahin"
+path = "src/lib.rs"
+
+[dev-dependencies]
+tempfile = "3.8"
+
+[profile.release]
+opt-level = 3
+lto = true
