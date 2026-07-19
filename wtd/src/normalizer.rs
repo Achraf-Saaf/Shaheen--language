@@ -1,0 +1,655 @@
+
+// AST Normalizer for Shahin
+use crate::ast::*;
+use crate::source_manager::SourceSpan;
+
+// Convert Box<dyn Expression> to Box<dyn Expression> (identity)
+fn box_to_expr(e: Box<dyn Expression>) -> Box<dyn Expression> {
+    e
+}
+
+// Convert BlockStatement to Box<dyn Expression>
+fn block_to_expr(block: BlockStatement) -> Box<dyn Expression> {
+    Box::new(BlockExpression {
+        token: block.token.clone(),
+        block,
+    })
+}
+
+// Convert IfExpression to ConditionalExpression
+fn if_to_conditional(if_expr: &IfExpression) -> ConditionalExpression {
+    let mut branches = Vec::new();
+    branches.push(ConditionalBranch {
+        kind: ConditionalBranchKind::Condition(if_expr.condition.clone_box()),
+        consequence: block_to_expr(BlockStatement {
+            span: SourceSpan::default(),
+            token: if_expr.consequence.token.clone(),
+            statements: if_expr.consequence.statements.iter().map(|s| normalize_statement(s.as_ref())).collect(),
+        }),
+    });
+
+    let default = if_expr.alternative.as_ref().map(|alt| {
+        // If alternative is IfExpression, chain it, otherwise wrap in Default
+        if let Some(inner_if) = alt.as_any().downcast_ref::<IfExpression>() {
+            let inner_cond = if_to_conditional(inner_if);
+            box_to_expr(normalize_expression(&inner_cond))
+        } else if let Some(inner_block) = alt.as_any().downcast_ref::<BlockStatement>() {
+            block_to_expr(BlockStatement {
+                span: SourceSpan::default(),
+                token: inner_block.token.clone(),
+                statements: inner_block.statements.iter().map(|s| normalize_statement(s.as_ref())).collect(),
+            })
+        } else {
+            block_to_expr(BlockStatement {
+                span: SourceSpan::default(),
+                token: if_expr.token.clone(),
+                statements: vec![normalize_statement(alt.as_ref())],
+            })
+        }
+    });
+
+    ConditionalExpression {
+        span: SourceSpan::default(),
+        token: if_expr.token.clone(),
+        discriminant: None,
+        branches,
+        default,
+    }
+}
+
+// Convert IfLetExpression to ConditionalExpression
+fn if_let_to_conditional(if_let: &IfLetExpression) -> ConditionalExpression {
+    let mut branches = Vec::new();
+    branches.push(ConditionalBranch {
+        kind: ConditionalBranchKind::IfLet(
+            if_let.pattern.clone(),
+            normalize_expression(if_let.initializer.as_ref())
+        ),
+        consequence: block_to_expr(BlockStatement {
+            span: SourceSpan::default(),
+            token: if_let.consequence.token.clone(),
+            statements: if_let.consequence.statements.iter().map(|s| normalize_statement(s.as_ref())).collect(),
+        }),
+    });
+
+    let default = if_let.alternative.as_ref().map(|alt| {
+        block_to_expr(BlockStatement {
+            span: SourceSpan::default(),
+            token: if_let.token.clone(),
+            statements: vec![normalize_statement(alt.as_ref())],
+        })
+    });
+
+    ConditionalExpression {
+        span: SourceSpan::default(),
+        token: if_let.token.clone(),
+        discriminant: None,
+        branches,
+        default,
+    }
+}
+
+// Convert MatchExpression to ConditionalExpression
+fn match_to_conditional(match_expr: &MatchExpression) -> ConditionalExpression {
+    let branches = match_expr.arms.iter().map(|arm| ConditionalBranch {
+        kind: ConditionalBranchKind::Pattern(arm.pattern.clone()),
+        consequence: normalize_expression(arm.consequence.as_ref()),
+    }).collect();
+
+    ConditionalExpression {
+        span: SourceSpan::default(),
+        token: match_expr.token.clone(),
+        discriminant: Some(normalize_expression(match_expr.expression.as_ref())),
+        branches,
+        default: None,
+    }
+}
+
+// Convert SwitchStatement to ConditionalExpression
+fn switch_to_conditional(switch: &SwitchStatement) -> ConditionalExpression {
+    let branches = switch.arms.iter().map(|arm| ConditionalBranch {
+        kind: ConditionalBranchKind::SwitchValue(normalize_expression(arm.value.as_ref())),
+        consequence: block_to_expr(BlockStatement {
+            span: SourceSpan::default(),
+            token: arm.body.token.clone(),
+            statements: arm.body.statements.iter().map(|s| normalize_statement(s.as_ref())).collect(),
+        }),
+    }).collect();
+
+    let default = switch.default.as_ref().map(|def| {
+        block_to_expr(BlockStatement {
+            span: SourceSpan::default(),
+            token: def.token.clone(),
+            statements: def.statements.iter().map(|s| normalize_statement(s.as_ref())).collect(),
+        })
+    });
+
+    ConditionalExpression {
+        span: SourceSpan::default(),
+        token: switch.token.clone(),
+        discriminant: Some(normalize_expression(switch.discriminant.as_ref())),
+        branches,
+        default,
+    }
+}
+
+// Convert WhileExpression to LoopExpression
+fn while_to_loop(while_expr: &WhileExpression) -> LoopExpression {
+    let mut normalized_body = Vec::new();
+    for s in &while_expr.body.statements {
+        normalized_body.push(normalize_statement(s.as_ref()));
+    }
+    LoopExpression {
+        span: SourceSpan::default(),
+        token: while_expr.token.clone(),
+        kind: LoopKind::While(normalize_expression(while_expr.condition.as_ref())),
+        body: BlockStatement {
+            span: SourceSpan::default(),
+            token: while_expr.body.token.clone(),
+            statements: normalized_body,
+        }
+    }
+}
+
+// Convert RepeatExpression to LoopExpression
+fn repeat_to_loop(repeat_expr: &RepeatExpression) -> LoopExpression {
+    let mut normalized_body = Vec::new();
+    for s in &repeat_expr.body.statements {
+        normalized_body.push(normalize_statement(s.as_ref()));
+    }
+    LoopExpression {
+        span: SourceSpan::default(),
+        token: repeat_expr.token.clone(),
+        kind: LoopKind::Repeat(normalize_expression(repeat_expr.count.as_ref())),
+        body: BlockStatement {
+            span: SourceSpan::default(),
+            token: repeat_expr.body.token.clone(),
+            statements: normalized_body,
+        }
+    }
+}
+
+pub fn normalize_program(program: &Program) -> Program {
+    let mut normalized_statements = Vec::new();
+    for stmt in &program.statements {
+        normalized_statements.push(normalize_statement(stmt.as_ref()));
+    }
+    Program {
+        span: SourceSpan::default(),
+        statements: normalized_statements,
+    }
+}
+
+fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
+    if let Some(var_stmt) = stmt.as_any().downcast_ref::<VarStatement>() {
+        Box::new(VarStatement {
+            span: SourceSpan::default(),
+            name: var_stmt.name.clone(),
+            value: var_stmt.value.as_ref().map(|e| normalize_expression(e.as_ref())),
+            var_type: var_stmt.var_type.clone(),
+            token: var_stmt.token.clone(),
+        })
+    } else if let Some(func_stmt) = stmt.as_any().downcast_ref::<FunctionStatement>() {
+        let mut normalized_body = Vec::new();
+        for s in &func_stmt.body.statements {
+            normalized_body.push(normalize_statement(s.as_ref()));
+        }
+        Box::new(FunctionStatement {
+            span: SourceSpan::default(),
+            name: func_stmt.name.clone(),
+            parameters: func_stmt.parameters.clone(),
+            return_type: func_stmt.return_type.clone(),
+            body: BlockStatement {
+                span: SourceSpan::default(),
+                statements: normalized_body,
+                token: func_stmt.body.token.clone(),
+            },
+            is_inline: func_stmt.is_inline,
+            is_public: func_stmt.is_public,
+            is_async: func_stmt.is_async,
+            token: func_stmt.token.clone(),
+            type_params: func_stmt.type_params.clone(),
+            where_clause: func_stmt.where_clause.clone(),
+        })
+    } else if let Some(print_stmt) = stmt.as_any().downcast_ref::<PrintStatement>() {
+        Box::new(PrintStatement {
+            span: SourceSpan::default(),
+            expression: normalize_expression(print_stmt.expression.as_ref()),
+            token: print_stmt.token.clone(),
+        })
+    } else if let Some(input_stmt) = stmt.as_any().downcast_ref::<InputStatement>() {
+        Box::new(input_stmt.clone())
+    } else if let Some(expr_stmt) = stmt.as_any().downcast_ref::<ExpressionStatement>() {
+        Box::new(ExpressionStatement {
+            span: SourceSpan::default(),
+            expression: expr_stmt.expression.as_ref().map(|e| normalize_expression(e.as_ref())),
+            token: expr_stmt.token.clone(),
+        })
+    } else if let Some(block_stmt) = stmt.as_any().downcast_ref::<BlockStatement>() {
+        let mut normalized_statements = Vec::new();
+        for s in &block_stmt.statements {
+            normalized_statements.push(normalize_statement(s.as_ref()));
+        }
+        Box::new(BlockStatement {
+            span: SourceSpan::default(),
+            statements: normalized_statements,
+            token: block_stmt.token.clone(),
+        })
+    } else if let Some(ret_stmt) = stmt.as_any().downcast_ref::<ReturnStatement>() {
+        Box::new(ReturnStatement {
+            span: SourceSpan::default(),
+            return_value: ret_stmt.return_value.as_ref().map(|e| normalize_expression(e.as_ref())),
+            token: ret_stmt.token.clone(),
+        })
+    } else if let Some(break_stmt) = stmt.as_any().downcast_ref::<BreakStatement>() {
+        Box::new(break_stmt.clone())
+    } else if let Some(continue_stmt) = stmt.as_any().downcast_ref::<ContinueStatement>() {
+        Box::new(continue_stmt.clone())
+    } else if let Some(unsafe_stmt) = stmt.as_any().downcast_ref::<UnsafeBlockStatement>() {
+        let mut normalized_body = Vec::new();
+        for s in &unsafe_stmt.body.statements {
+            normalized_body.push(normalize_statement(s.as_ref()));
+        }
+        Box::new(UnsafeBlockStatement {
+            span: SourceSpan::default(),
+            body: BlockStatement {
+                span: SourceSpan::default(),
+                statements: normalized_body,
+                token: unsafe_stmt.body.token.clone(),
+            },
+            token: unsafe_stmt.token.clone(),
+        })
+    } else if let Some(switch_stmt) = stmt.as_any().downcast_ref::<SwitchStatement>() {
+        let cond = switch_to_conditional(switch_stmt);
+        Box::new(ExpressionStatement {
+            span: SourceSpan::default(),
+            expression: Some(Box::new(cond)),
+            token: switch_stmt.token.clone(),
+        })
+    } else if let Some(for_stmt) = stmt.as_any().downcast_ref::<ForStatement>() {
+        let normalized_start = normalize_expression(for_stmt.start.as_ref());
+        let normalized_end = normalize_expression(for_stmt.end.as_ref());
+        let mut normalized_body = Vec::new();
+        for s in &for_stmt.body.statements {
+            normalized_body.push(normalize_statement(s.as_ref()));
+        }
+        Box::new(ForStatement {
+            span: SourceSpan::default(),
+            variable: for_stmt.variable.clone(),
+            start: normalized_start,
+            end: normalized_end,
+            body: BlockStatement {
+                span: SourceSpan::default(),
+                statements: normalized_body,
+                token: for_stmt.body.token.clone(),
+            },
+            token: for_stmt.token.clone(),
+        })
+    } else if let Some(c_for_stmt) = stmt.as_any().downcast_ref::<CForStatement>() {
+        let normalized_init = c_for_stmt.init.as_ref().map(|s| normalize_statement(s.as_ref()));
+        let normalized_cond = c_for_stmt.condition.as_ref().map(|e| normalize_expression(e.as_ref()));
+        let normalized_update = c_for_stmt.update.as_ref().map(|e| normalize_expression(e.as_ref()));
+        let mut normalized_body = Vec::new();
+        for s in &c_for_stmt.body.statements {
+            normalized_body.push(normalize_statement(s.as_ref()));
+        }
+        Box::new(CForStatement {
+    span: SourceSpan::default(),
+            init: normalized_init,
+            condition: normalized_cond,
+            update: normalized_update,
+            body: BlockStatement {
+    span: SourceSpan::default(),
+                statements: normalized_body,
+                token: c_for_stmt.body.token.clone(),
+            },
+            token: c_for_stmt.token.clone(),
+        })
+    } else if let Some(struct_stmt) = stmt.as_any().downcast_ref::<StructStatement>() {
+        struct_stmt.clone_box()
+    } else if let Some(enum_stmt) = stmt.as_any().downcast_ref::<EnumStatement>() {
+        Box::new((*enum_stmt).clone())
+    } else if let Some(impl_stmt) = stmt.as_any().downcast_ref::<ImplStatement>() {
+        let mut normalized_methods = Vec::new();
+        for method in &impl_stmt.methods {
+            normalized_methods.push(normalize_statement(method.as_ref()));
+        }
+        Box::new(ImplStatement {
+    span: SourceSpan::default(),
+            struct_name: impl_stmt.struct_name.clone(),
+            methods: normalized_methods,
+            token: impl_stmt.token.clone(),
+        })
+    } else if let Some(impl_trait_stmt) = stmt.as_any().downcast_ref::<ImplTraitStatement>() {
+        let mut normalized_methods = Vec::new();
+        for method in &impl_trait_stmt.methods {
+            normalized_methods.push(normalize_statement(method.as_ref()));
+        }
+        Box::new(ImplTraitStatement {
+    span: SourceSpan::default(),
+            trait_name: impl_trait_stmt.trait_name.clone(),
+            struct_name: impl_trait_stmt.struct_name.clone(),
+            methods: normalized_methods,
+            token: impl_trait_stmt.token.clone(),
+        })
+    } else if let Some(trait_stmt) = stmt.as_any().downcast_ref::<TraitStatement>() {
+        let mut normalized_methods = Vec::new();
+        for method in &trait_stmt.methods {
+            normalized_methods.push(TraitMethod {
+    span: SourceSpan::default(),
+                name: method.name.clone(),
+                parameters: method.parameters.clone(),
+                return_type: method.return_type.clone(),
+                is_async: method.is_async,
+                has_default_impl: method.has_default_impl,
+                default_body: method.default_body.as_ref().map(|body| normalize_statement(body.as_ref())),
+            });
+        }
+        let normalized_nested = trait_stmt.nested_traits.clone();
+        Box::new(TraitStatement {
+    span: SourceSpan::default(),
+            token: trait_stmt.token.clone(),
+            name: trait_stmt.name.clone(),
+            methods: normalized_methods,
+            is_public: trait_stmt.is_public,
+            bounds: trait_stmt.bounds.clone(),
+            where_clause: trait_stmt.where_clause.clone(),
+            nested_traits: normalized_nested,
+        })
+    } else if let Some(import_stmt) = stmt.as_any().downcast_ref::<ImportStatement>() {
+        Box::new(import_stmt.clone())
+    } else if let Some(type_alias_stmt) = stmt.as_any().downcast_ref::<TypeAliasStatement>() {
+        Box::new((*type_alias_stmt).clone())
+    } else if let Some(extern_stmt) = stmt.as_any().downcast_ref::<ExternStatement>() {
+        Box::new(extern_stmt.clone())
+    } else {
+        panic!("Unsupported statement type in normalizer!");
+    }
+}
+
+fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
+    if let Some(cond) = expr.as_any().downcast_ref::<ConditionalExpression>() {
+        Box::new(ConditionalExpression {
+    span: SourceSpan::default(),
+            token: cond.token.clone(),
+            discriminant: cond.discriminant.as_ref().map(|d| normalize_expression(d.as_ref())),
+            branches: cond.branches.iter().map(|b| ConditionalBranch {
+                kind: match &b.kind {
+                    ConditionalBranchKind::Condition(c) => ConditionalBranchKind::Condition(normalize_expression(c.as_ref())),
+                    ConditionalBranchKind::IfLet(p, i) => ConditionalBranchKind::IfLet(p.clone(), normalize_expression(i.as_ref())),
+                    ConditionalBranchKind::Pattern(p) => ConditionalBranchKind::Pattern(p.clone()),
+                    ConditionalBranchKind::SwitchValue(v) => ConditionalBranchKind::SwitchValue(normalize_expression(v.as_ref())),
+                    ConditionalBranchKind::Default => ConditionalBranchKind::Default,
+                },
+                consequence: normalize_expression(b.consequence.as_ref()),
+            }).collect(),
+            default: cond.default.as_ref().map(|d| normalize_expression(d.as_ref())),
+        })
+    } else if let Some(int_lit) = expr.as_any().downcast_ref::<IntegerLiteral>() {
+        Box::new(int_lit.clone())
+    } else if let Some(float_lit) = expr.as_any().downcast_ref::<FloatLiteral>() {
+        Box::new(float_lit.clone())
+    } else if let Some(str_lit) = expr.as_any().downcast_ref::<StringLiteral>() {
+        Box::new(str_lit.clone())
+    } else if let Some(bool_lit) = expr.as_any().downcast_ref::<BooleanLiteral>() {
+        Box::new(bool_lit.clone())
+    } else if let Some(some_expr) = expr.as_any().downcast_ref::<SomeExpression>() {
+        Box::new(SomeExpression {
+    span: SourceSpan::default(),
+            value: normalize_expression(some_expr.value.as_ref()),
+            token: some_expr.token.clone(),
+        })
+    } else if let Some(none_expr) = expr.as_any().downcast_ref::<NoneExpression>() {
+        Box::new(none_expr.clone())
+    } else if let Some(null_expr) = expr.as_any().downcast_ref::<NullExpression>() {
+        Box::new(null_expr.clone())
+    } else if let Some(id) = expr.as_any().downcast_ref::<Identifier>() {
+        Box::new(id.clone())
+    } else if let Some(prefix_expr) = expr.as_any().downcast_ref::<PrefixExpression>() {
+        Box::new(PrefixExpression {
+    span: SourceSpan::default(),
+            right: normalize_expression(prefix_expr.right.as_ref()),
+            operator: prefix_expr.operator.clone(),
+            token: prefix_expr.token.clone(),
+        })
+    } else if let Some(cast_expr) = expr.as_any().downcast_ref::<CastExpression>() {
+        Box::new(CastExpression {
+    span: SourceSpan::default(),
+            expression: normalize_expression(cast_expr.expression.as_ref()),
+            target_type: cast_expr.target_type.clone(),
+            is_unsafe: cast_expr.is_unsafe,
+            token: cast_expr.token.clone(),
+        })
+    } else if let Some(infix) = expr.as_any().downcast_ref::<InfixExpression>() {
+        let left = normalize_expression(infix.left.as_ref());
+        let right = normalize_expression(infix.right.as_ref());
+        Box::new(InfixExpression {
+    span: SourceSpan::default(),
+            left,
+            operator: infix.operator.clone(),
+            right,
+            token: infix.token.clone(),
+        })
+    } else if let Some(call) = expr.as_any().downcast_ref::<CallExpression>() {
+        let mut normalized_args = Vec::new();
+        for arg in &call.arguments {
+            normalized_args.push(normalize_expression(arg.as_ref()));
+        }
+        Box::new(CallExpression {
+    span: SourceSpan::default(),
+            function: normalize_expression(call.function.as_ref()),
+            arguments: normalized_args,
+            token: call.token.clone(),
+        })
+    } else if let Some(arr_lit) = expr.as_any().downcast_ref::<ArrayLiteral>() {
+        let mut normalized_elements = Vec::new();
+        for elem in &arr_lit.elements {
+            normalized_elements.push(normalize_expression(elem.as_ref()));
+        }
+        Box::new(ArrayLiteral {
+    span: SourceSpan::default(),
+            elements: normalized_elements,
+            token: arr_lit.token.clone(),
+        })
+    } else if let Some(index_expr) = expr.as_any().downcast_ref::<IndexExpression>() {
+        Box::new(IndexExpression {
+    span: SourceSpan::default(),
+            left: normalize_expression(index_expr.left.as_ref()),
+            index: normalize_expression(index_expr.index.as_ref()),
+            token: index_expr.token.clone(),
+        })
+    } else if let Some(slice_expr) = expr.as_any().downcast_ref::<SliceExpression>() {
+        Box::new(SliceExpression {
+    span: SourceSpan::default(),
+            array: normalize_expression(slice_expr.array.as_ref()),
+            start: slice_expr.start.as_ref().map(|e| normalize_expression(e.as_ref())),
+            end: slice_expr.end.as_ref().map(|e| normalize_expression(e.as_ref())),
+            token: slice_expr.token.clone(),
+        })
+    } else if let Some(struct_lit) = expr.as_any().downcast_ref::<StructLiteral>() {
+        let mut normalized_fields = Vec::new();
+        for field in &struct_lit.fields {
+            normalized_fields.push(StructFieldValue {
+    span: SourceSpan::default(),
+                name: field.name.clone(),
+                value: normalize_expression(field.value.as_ref()),
+            });
+        }
+        Box::new(StructLiteral {
+    span: SourceSpan::default(),
+            struct_type: struct_lit.struct_type.clone(),
+            fields: normalized_fields,
+            token: struct_lit.token.clone(),
+        })
+    } else if let Some(field_access) = expr.as_any().downcast_ref::<FieldAccess>() {
+        Box::new(FieldAccess {
+    span: SourceSpan::default(),
+            object: normalize_expression(field_access.object.as_ref()),
+            field: field_access.field.clone(),
+            token: field_access.token.clone(),
+        })
+    } else if let Some(method_call) = expr.as_any().downcast_ref::<MethodCall>() {
+        let mut normalized_args = Vec::new();
+        for arg in &method_call.arguments {
+            normalized_args.push(normalize_expression(arg.as_ref()));
+        }
+        Box::new(MethodCall {
+    span: SourceSpan::default(),
+            object: normalize_expression(method_call.object.as_ref()),
+            method: method_call.method.clone(),
+            arguments: normalized_args,
+            token: method_call.token.clone(),
+        })
+    } else if let Some(enum_variant_access) = expr.as_any().downcast_ref::<EnumVariantAccess>() {
+        Box::new(enum_variant_access.clone())
+    } else if let Some(enum_ctor) = expr.as_any().downcast_ref::<EnumConstructor>() {
+        let mut normalized_args = Vec::new();
+        for arg in &enum_ctor.arguments {
+            normalized_args.push(normalize_expression(arg.as_ref()));
+        }
+        Box::new(EnumConstructor {
+    span: SourceSpan::default(),
+            enum_name: enum_ctor.enum_name.clone(),
+            variant_name: enum_ctor.variant_name.clone(),
+            arguments: normalized_args,
+            token: enum_ctor.token.clone(),
+        })
+    } else if let Some(match_expr) = expr.as_any().downcast_ref::<MatchExpression>() {
+        let cond = match_to_conditional(match_expr);
+        Box::new(cond)
+    } else if let Some(try_catch) = expr.as_any().downcast_ref::<TryCatchExpression>() {
+        let mut normalized_try = Vec::new();
+        for s in &try_catch.try_block.statements {
+            normalized_try.push(normalize_statement(s.as_ref()));
+        }
+        let mut normalized_catch = Vec::new();
+        for s in &try_catch.catch_block.statements {
+            normalized_catch.push(normalize_statement(s.as_ref()));
+        }
+        Box::new(TryCatchExpression {
+    span: SourceSpan::default(),
+            try_block: BlockStatement {
+    span: SourceSpan::default(),
+                statements: normalized_try,
+                token: try_catch.try_block.token.clone(),
+            },
+            catch_var: try_catch.catch_var.clone(),
+            catch_block: BlockStatement {
+    span: SourceSpan::default(),
+                statements: normalized_catch,
+                token: try_catch.catch_block.token.clone(),
+            },
+            token: try_catch.token.clone(),
+        })
+    } else if let Some(throw) = expr.as_any().downcast_ref::<ThrowExpression>() {
+        Box::new(ThrowExpression {
+    span: SourceSpan::default(),
+            value: normalize_expression(throw.value.as_ref()),
+            token: throw.token.clone(),
+        })
+    } else if let Some(question) = expr.as_any().downcast_ref::<QuestionExpression>() {
+        Box::new(QuestionExpression {
+    span: SourceSpan::default(),
+            expression: normalize_expression(question.expression.as_ref()),
+            token: question.token.clone(),
+        })
+    } else if let Some(await_expr) = expr.as_any().downcast_ref::<AwaitExpression>() {
+        Box::new(AwaitExpression {
+    span: SourceSpan::default(),
+            value: normalize_expression(await_expr.value.as_ref()),
+            token: await_expr.token.clone(),
+        })
+    } else if let Some(block_expr) = expr.as_any().downcast_ref::<BlockExpression>() {
+        let mut normalized_body = Vec::new();
+        for s in &block_expr.block.statements {
+            normalized_body.push(normalize_statement(s.as_ref()));
+        }
+        Box::new(BlockExpression {
+            block: BlockStatement {
+                span: SourceSpan::default(),
+                statements: normalized_body,
+                token: block_expr.block.token.clone(),
+            },
+            token: block_expr.token.clone(),
+        })
+    } else if let Some(ref_expr) = expr.as_any().downcast_ref::<ReferenceExpression>() {
+        Box::new(ReferenceExpression {
+    span: SourceSpan::default(),
+            expression: normalize_expression(ref_expr.expression.as_ref()),
+            is_mutable: ref_expr.is_mutable,
+            token: ref_expr.token.clone(),
+        })
+    } else if let Some(deref_expr) = expr.as_any().downcast_ref::<DereferenceExpression>() {
+        Box::new(DereferenceExpression {
+    span: SourceSpan::default(),
+            expression: normalize_expression(deref_expr.expression.as_ref()),
+            token: deref_expr.token.clone(),
+        })
+    } else if let Some(func_lit) = expr.as_any().downcast_ref::<FunctionLiteral>() {
+        let mut normalized_body = Vec::new();
+        for s in &func_lit.body.statements {
+            normalized_body.push(normalize_statement(s.as_ref()));
+        }
+        Box::new(FunctionLiteral {
+    span: SourceSpan::default(),
+            parameters: func_lit.parameters.clone(),
+            return_type: func_lit.return_type.clone(),
+            body: BlockStatement {
+    span: SourceSpan::default(),
+                statements: normalized_body,
+                token: func_lit.body.token.clone(),
+            },
+            token: func_lit.token.clone(),
+        })
+    } else if let Some(closure_lit) = expr.as_any().downcast_ref::<ClosureLiteral>() {
+        let mut normalized_body = Vec::new();
+        for s in &closure_lit.body.statements {
+            normalized_body.push(normalize_statement(s.as_ref()));
+        }
+        Box::new(ClosureLiteral {
+    span: SourceSpan::default(),
+            parameters: closure_lit.parameters.clone(),
+            return_type: closure_lit.return_type.clone(),
+            body: BlockStatement {
+    span: SourceSpan::default(),
+                statements: normalized_body,
+                token: closure_lit.body.token.clone(),
+            },
+            is_move: closure_lit.is_move,
+            captures: closure_lit.captures.clone(),
+            token: closure_lit.token.clone(),
+        })
+    } else if let Some(if_expr) = expr.as_any().downcast_ref::<IfExpression>() {
+        let cond = if_to_conditional(if_expr);
+        Box::new(cond)
+    } else if let Some(if_let) = expr.as_any().downcast_ref::<IfLetExpression>() {
+        let cond = if_let_to_conditional(if_let);
+        Box::new(cond)
+    } else if let Some(while_let) = expr.as_any().downcast_ref::<WhileLetExpression>() {
+        Box::new(WhileLetExpression {
+    span: SourceSpan::default(),
+            pattern: while_let.pattern.clone(),
+            initializer: normalize_expression(while_let.initializer.as_ref()),
+            body: {
+                let mut normalized_body = Vec::new();
+                for s in &while_let.body.statements {
+                    normalized_body.push(normalize_statement(s.as_ref()));
+                }
+                BlockStatement {
+    span: SourceSpan::default(),
+                    statements: normalized_body,
+                    token: while_let.body.token.clone(),
+                }
+            },
+            token: while_let.token.clone(),
+        })
+    } else if let Some(while_expr) = expr.as_any().downcast_ref::<WhileExpression>() {
+        Box::new(while_to_loop(while_expr))
+    } else if let Some(repeat_expr) = expr.as_any().downcast_ref::<RepeatExpression>() {
+        Box::new(repeat_to_loop(repeat_expr))
+    } else if let Some(pattern) = expr.as_any().downcast_ref::<Pattern>() {
+        Box::new(pattern.clone())
+    } else {
+        panic!("Unsupported expression type in normalizer!");
+    }
+}

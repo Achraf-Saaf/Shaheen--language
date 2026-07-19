@@ -1,0 +1,18 @@
+{
+  "type": "Program",
+  "statements": [
+  {
+      "type": "StructStatement",
+      "name": "نقطه",
+      "fields": [
+        {"name": "س", "type": "عدد"},
+        {"name": "ص", "type": "عدد"}
+      ]
+    },
+  {
+      "type": "VarStatement",
+      "name": "ن",
+      "value": {"type": "StructLiteral", "struct_type": "نقطه", "fields": [{"name": "س", "value": {"type": "IntegerLiteral", "value": 10}}, {"name": "ص", "value": {"type": "IntegerLiteral", "value": 20}}]}
+    }
+  ]
+}

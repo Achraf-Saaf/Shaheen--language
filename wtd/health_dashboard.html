@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<title>Compiler Health Dashboard — شاهين</title>
+<style>
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0d1117; color: #c9d1d9; margin: 0; padding: 20px; }
+  h1, h2 { color: #58a6ff; }
+  .container { max-width: 1000px; margin: 0 auto; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin: 20px 0; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; text-align: center; }
+  .card h3 { margin: 0 0 8px 0; font-size: 14px; color: #8b949e; }
+  .card .value { font-size: 32px; font-weight: bold; }
+  .score { color: #4CAF50; }
+  .pass { color: #4CAF50; }
+  .warn { color: #FF9800; }
+  .fail { color: #F44336; }
+  .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #30363d; padding-bottom: 16px; }
+  .subtitle { color: #8b949e; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+  th, td { padding: 8px 12px; text-align: right; border-bottom: 1px solid #30363d; }
+  th { color: #8b949e; font-weight: normal; }
+  .status { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; font-weight: bold; }
+  .status-pass { background: #1b3a1b; color: #4CAF50; }
+  .status-fail { background: #3a1b1b; color: #F44336; }
+  .status-warn { background: #3a2e1b; color: #FF9800; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div>
+      <h1>🧠 Compiler Health Dashboard</h1>
+      <div class="subtitle">شاهين ? | ? | Grammar v?</div>
+    </div>
+    <div class="card" style="min-width: 120px;">
+      <h3>Quality Score</h3>
+      <div class="value score">83%</div>
+    </div>
+  </div>
+
+  <h2>Quality</h2>
+  <div class="grid">
+    <div class="card"><h3>Warnings</h3><div class="value fail">5</div></div>
+    <div class="card"><h3>Deprecated</h3><div class="value warn">19</div></div>
+    <div class="card"><h3>Dead Code</h3><div class="value warn">60</div></div>
+    <div class="card"><h3>TODO/FIXME</h3><div class="value warn">8</div></div>
+  </div>
+
+  <h2>Panic Audit</h2>
+  <div class="grid">
+    <div class="card"><h3>unwrap()</h3><div class="value fail">233</div></div>
+    <div class="card"><h3>expect()</h3><div class="value warn">20</div></div>
+    <div class="card"><h3>panic!()</h3><div class="value fail">51</div></div>
+  </div>
+
+  <h2>Unsafe Audit</h2>
+  <div class="grid">
+    <div class="card"><h3>Unsafe Blocks</h3><div class="value fail">12</div></div>
+    <div class="card"><h3>With SAFETY comment</h3><div class="value pass">0</div></div>
+    <div class="card"><h3>Without SAFETY comment</h3><div class="value fail">12</div></div>
+  </div>
+
+  <h2>Certification</h2>
+  <div class="grid">
+    <div class="card"><h3>SPEC Certified</h3><div class="value">?/26</div></div>
+    <div class="card"><h3>Deterministic</h3><div class="value fail">UNKNOWN</div></div>
+    <div class="card"><h3>Tests</h3><div class="value" style="color:#FF9800">600/689</div></div>
+  </div>
+
+  <h2>Project Stats</h2>
+  <table>
+    <tr><th>Metric</th><th>Value</th></tr>
+    <tr><td>Source Files</td><td>123</td></tr>
+    <tr><td>Lines of Code</td><td>80436</td></tr>
+  </table>
+</div>
+</body>
+</html>

@@ -1,0 +1,10 @@
+LIBRARY "SHELL32.dll"
+EXPORTS
+SHGetDesktopFolder
+SHGetKnownFolderPath
+SHGetPathFromIDListEx
+SHOpenFolderAndSelectItems
+ShellExecuteA
+ShellExecuteExA
+ShellExecuteExW
+ShellExecuteW

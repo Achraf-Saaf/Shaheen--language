@@ -1,0 +1,15 @@
+// Test calling function that returns struct and accessing field
+
+هيكل نقطة {
+    س: عدد
+    ص: عدد
+}
+
+دالة اصنعنقطة() -> نقطة {
+    ارجع نقطة { س: 10, ص: 20 }
+}
+
+دالة الرئيسي() {
+    // Return the field directly
+    ارجع اصنعنقطة().س
+}

@@ -1,0 +1,12 @@
+// Test: field access in separate statement
+هيكل نقطة {
+    س: عدد
+}
+
+دالة الرئيسي() {
+    // First define a struct variable
+    متغير ع = نقطة { س: 5 }
+    // Then access field in separate statement
+    متغير ص = ع.س
+    ارجع ص
+}

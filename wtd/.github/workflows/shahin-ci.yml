@@ -1,0 +1,33 @@
+name: Shahin CI
+
+on:
+  push:
+  pull_request:
+
+defaults:
+  run:
+    working-directory: wtd
+
+jobs:
+  compiler-quality:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Compile all targets
+        run: cargo check --all-targets
+
+      - name: Run the complete test suite
+        run: cargo test --all --no-fail-fast
+
+      - name: Reject accidental source corruption
+        run: |
+          if grep -RIn --include='*.sha' --include='*.wtd' --include='*.shahin' \
+            -E '(^|[^[:alnum:]_])\?{2,}' compiler tests src/stdlib; then
+            echo 'Found replacement characters in language source.'
+            exit 1
+          fi

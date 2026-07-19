@@ -1,0 +1,70 @@
+# Rust build
+target/
+Cargo.lock
+
+# Build artifacts
+*.exe
+*.obj
+*.o
+*.ll
+*.s
+*.ir
+*.lib
+*.exp
+
+# Output / logs
+*.log
+output/
+output_test/
+
+# Editor / OS
+.vscode/
+.cargo/
+.ruff_cache/
+*~
+
+# Temp / nested duplicate
+wtd/
+-P
+-p
+
+# LLVM distribution (large binary)
+clang+llvm-18.1.0-x86_64-pc-windows-msvc/
+
+# C toolchain
+w64devkit/
+w64devkit-x64-2.5.0.7z/
+w64devkit-x64-2.5.0.7z.exe
+
+# Temp files
+temp_*
+
+# Local bootstrap and third-party source snapshots.  These are inputs to the
+# development environment, not Shahin source, and must never be committed as
+# part of the compiler history.
+src/rust-1.94.1/
+bootstrap/
+shahin_ide/node_modules/
+
+# Local investigation output.  Keep the reproducible generators and the
+# curated reports under docs/, but not ad-hoc console captures.
+debug_*.txt
+stdout*.txt
+stderr*.txt
+lang_out*.txt
+lang_list*.txt
+output*.txt
+error_output*.txt
+errors.txt
+test_output*.txt
+test_stderr*.txt
+test_full.txt
+build_errors.txt
+run_out.txt
+run_err.txt
+restore_report.html
+restore_report.json
+
+
+#Ignore vscode AI rules
+.github\instructions\codacy.instructions.md

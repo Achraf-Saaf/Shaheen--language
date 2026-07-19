@@ -1,0 +1,6419 @@
+//! AST to MIR Lowering Module
+//! This module translates the AST (annotated with semantic information) into MIR.
+//! MIR (Mid-level Intermediate Representation) is used for:
+//! - Non-Lexical Lifetimes (NLL) analysis
+//! - Precise borrow checking
+//! - Dataflow analysis
+use crate::ast::*;
+use crate::borrow_check;
+use crate::closure_capture::{CaptureInfo, ClosureCaptureAnalyzer};
+use crate::drop_elaboration;
+use crate::mir::*;
+use crate::mir_optimize;
+use crate::mir_type_check;
+use crate::nll;
+use crate::region_inference;
+use crate::semantic::{EnumVariantInfo, ShahinType};
+use crate::token::Token;
+use crate::type_context::TypeContext;
+use std::collections::{HashMap, HashSet};
+use crate::source_manager::SourceSpan;
+
+/// استخراج innermost type من أنواع generics
+/// مثال: حاوية<عدد> -> عدد، Pair<حاوية<نص>, عدد> -> عدد
+fn extract_innermost_type(ty: &ShahinType) -> ShahinType {
+    match ty {
+        ShahinType::Struct(_, fields) => {
+            // إذا كان هناك حقل واحد، استخرج innermost type منه
+            if let Some((_, first_field_type)) = fields.first() {
+                return extract_innermost_type(first_field_type);
+            }
+            ty.clone()
+        }
+        ShahinType::Generic(_, params) => {
+            // إذا كان هناك معامل واحد، استخرج innermost type منه
+            if let Some(first_param) = params.first() {
+                return extract_innermost_type(first_param);
+            }
+            ty.clone()
+        }
+        _ => ty.clone(),
+    }
+}
+
+/// Context for AST-to-MIR lowering
+pub struct AstToMir<'a> {
+    /// Stack of maps from variable name to LocalId (for shadowing support)
+    var_map_stack: Vec<HashMap<String, LocalId>>,
+    /// Current function being lowered
+    current_function: Option<MirFunction>,
+    /// Next available LocalId
+    next_local_id: usize,
+    /// Type context for type conversion
+    type_context: TypeContext,
+    /// Set of locals that have been moved (to avoid double drop)
+    moved_locals: HashSet<LocalId>,
+    /// Move data for field-level partial move tracking
+    move_data: MoveData,
+    /// Required instantiations for monomorphization: اسم الدالة -> قائمة الأنواع
+    pub required_instantiations: HashMap<String, HashSet<Vec<ShahinType>>>,
+    /// Generic function statements: اسم الدالة -> AST
+    pub generic_functions: HashMap<String, &'a FunctionStatement>,
+    /// Generic struct methods: اسم الهيكل_اسم الطريقة -> (Statement, BaseName)
+    pub generic_methods: HashMap<String, (&'a StructMethod, String)>,
+    /// Struct definitions for on-the-fly specialization: struct_name -> fields
+    struct_definitions: HashMap<String, Vec<(String, ShahinType)>>,
+    /// Mapping from TypeVar ID to concrete type during monomorphization
+    type_mapping: HashMap<usize, ShahinType>,
+    /// Current generic parameter names -> Concrete types (direct mapping for monomorphization)
+    current_generic_params: HashMap<String, ShahinType>,
+    /// Ownership and NLL errors collected during lowering
+    pub diagnostics: crate::diagnostic_collector::DiagnosticCollector,
+    /// Specialized function names: (generic_name, concrete_type_ids) -> specialized_name
+    specialized_functions: HashMap<(String, Vec<TypeId>), String>,
+    /// Function return types: function_name -> return_type (ShahinType)
+    /// This is used to correctly infer return types when lowering call expressions
+    function_return_types: HashMap<String, ShahinType>,
+    /// Track variables that need cleanup (drop) when exception is thrown in try block
+    /// These are the locals defined inside the current try block
+    try_block_locals: HashSet<LocalId>,
+    /// Whether we're currently inside a try block
+    in_try_block: bool,
+    /// Instantiated generic struct types from semantic analysis (type_name -> ShahinType)
+    /// These have proper field types with substitutions already done
+    instantiated_struct_types: HashMap<String, ShahinType>,
+    /// Try-catch info: (catch_block, cleanup_block, merge_block) for the enclosing try-catch
+    /// This is used by throw expressions to know where to go
+    try_catch_info: Option<(BlockId, BlockId, BlockId, LocalId)>,
+    /// Closure functions to be added to the final functions list
+    pub closure_functions: Vec<MirFunction>,
+    /// Counter for unique closure function names
+    closure_counter: usize,
+    /// Map from variable name to closure function name
+    /// This is used to track which variables hold closures
+    closure_var_map: HashMap<String, (String, Vec<(String, CaptureMode)>)>,
+    /// Receiver kinds for methods: "StructName#methodName" -> Option<Receiver>
+    /// Used by lower_method_call to determine if receiver should be &mut, &, or by-value
+    method_receiver_kinds: HashMap<String, Option<crate::ast::Receiver>>,
+    /// Stack of (break_target, continue_target) for loop nesting
+    /// Used by break/continue statements to know where to jump
+    loop_target_stack: Vec<(BlockId, BlockId)>,
+    /// Names of extern (FFI) functions that borrow rather than move non-Copy arguments.
+    /// Populated during the first pass from ExternStatement AST nodes.
+    known_extern_functions: HashSet<String>,
+}
+
+#[allow(deprecated)]
+impl<'a> AstToMir<'a> {
+    /// Create a new AST-to-MIR converter
+    pub fn new() -> Self {
+        Self {
+            var_map_stack: vec![HashMap::new()],
+            current_function: None,
+            next_local_id: 0,
+            type_context: TypeContext::new(),
+            moved_locals: HashSet::new(),
+            move_data: MoveData::new(),
+            required_instantiations: HashMap::new(),
+            generic_functions: HashMap::new(),
+            generic_methods: HashMap::new(),
+            type_mapping: HashMap::new(),
+            current_generic_params: HashMap::new(),
+            diagnostics: crate::diagnostic_collector::DiagnosticCollector::new(),
+            specialized_functions: HashMap::new(),
+            function_return_types: HashMap::new(),
+            try_block_locals: HashSet::new(),
+            in_try_block: false,
+            try_catch_info: None,
+            closure_functions: Vec::new(),
+            closure_counter: 0,
+            closure_var_map: HashMap::new(),
+            instantiated_struct_types: HashMap::new(),
+            struct_definitions: HashMap::new(),
+            method_receiver_kinds: HashMap::new(),
+            loop_target_stack: Vec::new(),
+            known_extern_functions: HashSet::new(),
+        }
+    }
+
+    /// Initialize the type context with struct definitions from semantic analysis
+    pub fn init_struct_types(&mut self, struct_defs: &HashMap<String, Vec<(String, ShahinType)>>) {
+        // Store struct definitions for on-the-fly specialization
+        self.struct_definitions = struct_defs.clone();
+        // Sort by name for deterministic TypeId ordering
+        let mut sorted: Vec<(&String, &Vec<(String, ShahinType)>)> = struct_defs.iter().collect();
+        sorted.sort_by(|a, b| a.0.cmp(b.0));
+        for (struct_name, fields) in &sorted {
+            // Register the struct type with its fields (use original name as-is)
+            self.type_context
+                .intern_type(ShahinType::Struct((*struct_name).clone(), (*fields).clone()));
+        }
+    }
+
+    /// Initialize the type context with enum definitions from semantic analysis
+    pub fn init_enum_types(&mut self, enum_defs: &HashMap<String, Vec<EnumVariantInfo>>) {
+        // Sort by name for deterministic TypeId ordering
+        let mut sorted: Vec<(&String, &Vec<EnumVariantInfo>)> = enum_defs.iter().collect();
+        sorted.sort_by(|a, b| a.0.cmp(b.0));
+        for (enum_name, variants) in &sorted {
+            // Register the enum type with its variants
+            self.type_context
+                .intern_type(ShahinType::Enum((*enum_name).clone(), (*variants).clone()));
+        }
+    }
+
+    /// Initialize the type context with instantiated generic struct types
+    pub fn init_instantiated_types(&mut self, instantiated_types: &HashMap<String, ShahinType>) {
+        // Store for later lookup
+        self.instantiated_struct_types = instantiated_types.clone();
+        // Sort by name for deterministic TypeId ordering
+        let mut sorted: Vec<(&String, &ShahinType)> = instantiated_types.iter().collect();
+        sorted.sort_by(|a, b| a.0.cmp(b.0));
+        for (_type_name, shahin_type) in &sorted {
+            // Register the instantiated struct type
+            self.type_context.intern_type((*shahin_type).clone());
+        }
+    }
+
+    /// Enter a new scope
+    fn enter_scope(&mut self) {
+        self.var_map_stack.push(HashMap::new());
+    }
+
+    /// Exit the current scope
+    fn exit_scope(&mut self) {
+        self.var_map_stack.pop();
+    }
+
+    /// Get all diagnostics collected during lowering
+    pub fn diagnostics(&self) -> &crate::diagnostic_collector::DiagnosticCollector {
+        &self.diagnostics
+    }
+
+    /// Check if there are any errors
+    pub fn has_errors(&self) -> bool {
+        self.diagnostics.has_errors()
+    }
+
+    // Legacy method for backward compatibility during transition
+    pub fn errors(&self) -> Vec<String> {
+        self.diagnostics.diagnostics()
+            .iter()
+            .map(|d| d.message.clone())
+            .collect()
+    }
+
+    fn emit_diagnostic(&mut self, message: String) {
+        use crate::diagnostic::{error_codes, DiagnosticBuilder};
+
+        let span = crate::ast::Span::new(0, 0); // Default span for MIR errors
+
+        let diagnostic = DiagnosticBuilder::new(error_codes::MIR_INVALID_BLOCK, message)
+            .primary_span(span)
+            .build();
+
+        self.diagnostics.emit(diagnostic);
+    }
+
+    /// Define a variable in the current scope
+    fn define_var(&mut self, name: String, id: LocalId) {
+        if let Some(current_scope) = self.var_map_stack.last_mut() {
+            current_scope.insert(name, id);
+        }
+    }
+
+    /// Redefine a variable (update its local_id) - used when a variable's type changes
+    fn redefine_var(&mut self, name: String, id: LocalId) {
+        // Search from innermost to outermost scope and update
+        for scope in self.var_map_stack.iter_mut().rev() {
+            if scope.contains_key(&name) {
+                scope.insert(name, id);
+                return;
+            }
+        }
+        // If not found, just define it in the current scope
+        if let Some(current_scope) = self.var_map_stack.last_mut() {
+            current_scope.insert(name, id);
+        }
+    }
+
+    /// Look up a variable in the scope stack (from innermost to outermost)
+    fn lookup_var(&self, name: &str) -> Option<LocalId> {
+        for scope in self.var_map_stack.iter().rev() {
+            if let Some(&id) = scope.get(name) {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    /// Reset scopes and move tracking (usually called at function start)
+    fn reset_scopes(&mut self) {
+        self.var_map_stack = vec![HashMap::new()];
+        self.moved_locals.clear();
+        self.move_data = MoveData::new();
+    }
+
+    /// Register a borrow in the MIR function's borrows list.
+    /// This is CRITICAL for NLL validation to work - without this,
+    /// the borrow checker cannot detect conflicts, dangling references, etc.
+    fn register_borrow(
+        &self,
+        mir: &mut MirFunction,
+        kind: BorrowKind,
+        place: Place,
+        block: BlockId,
+        stmt_idx: usize,
+    ) -> BorrowId {
+        mir.add_borrow(BorrowData {
+            place,
+            kind,
+            region: 0,
+            location: Location {
+                block,
+                statement: stmt_idx,
+            },
+        })
+    }
+
+    /// Generate MIR from a program
+    pub fn generate_mir(&mut self, program: &'a Program) -> Vec<MirFunction> {
+        let mut functions = Vec::new();
+
+        // FIRST PASS: Only collect function signatures (including generic templates)
+        // Don't lower function bodies yet - we need specialized_functions first
+        for stmt in &program.statements {
+            let any = stmt.as_any();
+            if let Some(struct_stmt) = any.downcast_ref::<StructStatement>() {
+                // Register struct types
+                let mut fields: Vec<(String, ShahinType)> = Vec::new();
+                for field in &struct_stmt.fields {
+                    fields.push((
+                        field.name.value.clone(),
+                        self.resolve_type_from_identifier(&field.field_type),
+                    ));
+                }
+                let struct_type = ShahinType::Struct(struct_stmt.name.value.clone(), fields);
+                self.type_context.intern_type(struct_type);
+
+                eprintln!(
+                    "DEBUG MIR: Processing struct '{}' with {} type params and {} methods",
+                    struct_stmt.name.value,
+                    struct_stmt.type_params.len(),
+                    struct_stmt.methods.len()
+                );
+
+                for method_any in &struct_stmt.methods {
+                    if let Some(method) = (**method_any).as_any().downcast_ref::<StructMethod>() {
+                    // Normalize struct name: replace ه (U+0647) with ة (U+0629)
+                    let normalized_struct =
+                        struct_stmt.name.value.replace('\u{0647}', "\u{0629}");
+                    let key = format!("{}#{}", normalized_struct, method.name.value);
+
+                    // Store receiver kind for lower_method_call lookup
+                    self.method_receiver_kinds
+                        .insert(key.clone(), method.receiver.clone());
+
+                    if struct_stmt.type_params.is_empty() {
+                        // Non-generic method - we'll process in a separate pass
+                    } else {
+                        // Store as generic template for monomorphization
+                        eprintln!(
+                            "DEBUG MIR: Storing generic method with key '{}' (from '{})'",
+                            key, struct_stmt.name.value
+                        );
+                        self.generic_methods
+                            .insert(key, (method, normalized_struct));
+                    }
+                }
+                }
+            } else if let Some(func) = any.downcast_ref::<FunctionStatement>() {
+                if func.type_params.is_empty() {
+                    // Register function return type so it can be found during call lowering
+                    if let Some(ref return_type) = func.return_type {
+                        let ret_ty = self.resolve_type_from_identifier(return_type);
+                        self.function_return_types.insert(func.name.value.clone(), ret_ty);
+                    }
+                    // Non-generic function - we'll process in a separate pass
+                } else {
+                    // Store as generic template
+                    self.generic_functions.insert(func.name.value.clone(), func);
+                }
+            }
+        }
+
+        // SECOND PASS: Pre-compute specialized function names
+        // This must happen AFTER generic_functions is populated
+        use crate::name_sanitizer::NameSanitizer;
+        for (func_name, inst_set) in &self.required_instantiations {
+            if let Some(_template) = self.generic_functions.get(func_name) {
+                let sanitized_name = NameSanitizer::sanitize(func_name);
+
+                for concrete_types in inst_set {
+                    let mut type_ids: Vec<TypeId> = Vec::new();
+                    for ct in concrete_types {
+                        let tid = self.type_context.intern_type(ct.clone());
+                        type_ids.push(tid);
+                    }
+
+                    // Generate the specialized name - use SANITIZED type names
+                    let mut specialized_name = sanitized_name.clone();
+                    for ct in concrete_types {
+                        specialized_name.push_str("__");
+                        // Use sanitized type name instead of raw Arabic
+                        // Note: x639x62fx62f = "ت" (generic param), x64ax639x62f = "عدد" (number)
+                        let type_name: String = match ct {
+                            ShahinType::Number => "x64ax639x62f".to_string(), // عدد
+                            ShahinType::Str => "x646x635x625".to_string(),    // نص
+                            ShahinType::Boolean => "x645x644x".to_string(),   // منطقي
+                            ShahinType::Float => "x639xx648x62f".to_string(), // عشري
+                            _ => {
+                                // For other types, use sanitized name
+                                NameSanitizer::sanitize(&ct.string()).replace("w_", "")
+                            }
+                        };
+                        specialized_name.push_str(&type_name);
+                    }
+                    let key = (sanitized_name.clone(), type_ids);
+                    self.specialized_functions.insert(key, specialized_name);
+                }
+            }
+        }
+
+        // THIRD PASS: Now lower all function bodies
+        // At this point, specialized_functions is populated so calls can find the right function
+        let mut has_top_level_statements = false;
+        let mut top_level_statement_indices: Vec<usize> = Vec::new();
+
+        for (idx, stmt) in program.statements.iter().enumerate() {
+            let any = stmt.as_any();
+            if let Some(struct_stmt) = any.downcast_ref::<StructStatement>() {
+                for method_any in &struct_stmt.methods {
+                    if let Some(method) = (**method_any).as_any().downcast_ref::<StructMethod>() {
+                    if struct_stmt.type_params.is_empty() {
+                        let mir_func = self.lower_struct_method(method, &struct_stmt.name.value);
+                        functions.push(mir_func);
+                    }
+                    // Generic methods handled in monomorphization pass
+                    }
+                }
+            } else if let Some(impl_stmt) = any.downcast_ref::<ImplStatement>() {
+                // For impl blocks, process each method as a regular function
+                for method_stmt in &impl_stmt.methods {
+                    if let Some(func) = method_stmt.as_any().downcast_ref::<FunctionStatement>() {
+                        let mir_func = self.lower_impl_method(func, &impl_stmt.struct_name.value);
+                        functions.push(mir_func);
+                    }
+                }
+            } else if let Some(impl_trait_stmt) = any.downcast_ref::<ImplTraitStatement>() {
+                // For trait implementations: تطبيق TraitName StructName { ... }
+                // impl_trait_stmt.trait_name = trait name (e.g., "قابل_للطباعة")
+                // impl_trait_stmt.struct_name = struct name (e.g., "نقطة")
+                for method_stmt in &impl_trait_stmt.methods {
+                    if let Some(func) = method_stmt.as_any().downcast_ref::<FunctionStatement>() {
+                        let mir_func = self.lower_trait_method(
+                            func,
+                            &impl_trait_stmt.trait_name.value, // trait name
+                            &impl_trait_stmt.struct_name.value, // struct name
+                        );
+                        functions.push(mir_func);
+                    }
+                }
+            } else if let Some(func) = any.downcast_ref::<FunctionStatement>() {
+                if func.type_params.is_empty() {
+                    let mir_func = self.lower_function(func);
+                    functions.push(mir_func);
+                }
+                // Generic functions will be handled in the next pass
+            } else if let Some(extern_stmt) = any.downcast_ref::<ExternStatement>() {
+                let ret_type = extern_stmt
+                    .return_type
+                    .as_ref()
+                    .map(|ty| self.resolve_type_from_identifier(ty))
+                    .unwrap_or(ShahinType::Number);
+                let ir_name = crate::ast_to_mir::get_c_runtime_name(&extern_stmt.name.value);
+                self.function_return_types.insert(ir_name, ret_type);
+                self.known_extern_functions.insert(extern_stmt.name.value.clone());
+            } else if any.downcast_ref::<VarStatement>().is_some()
+                || any.downcast_ref::<ExpressionStatement>().is_some()
+                || any.downcast_ref::<PrintStatement>().is_some()
+                || any.downcast_ref::<InputStatement>().is_some()
+                || any.downcast_ref::<ForStatement>().is_some()
+                || any.downcast_ref::<CForStatement>().is_some()
+                || any.downcast_ref::<BlockStatement>().is_some()
+                || any.downcast_ref::<ReturnStatement>().is_some()
+                || any.downcast_ref::<UnsafeBlockStatement>().is_some()
+            {
+                has_top_level_statements = true;
+                top_level_statement_indices.push(idx);
+            }
+        }
+
+        // Create implicit main function from top-level statements
+        // that are not function/struct/impl/trait/extern/enum/type-alias declarations
+        if has_top_level_statements {
+            let mir_func = self.lower_implicit_main(program, &top_level_statement_indices);
+            functions.push(mir_func);
+        }
+
+        // FOURTH PASS: Monomorphization - generate specialized generic functions
+        let req_inst = self.required_instantiations.clone();
+        for (func_name, inst_set) in req_inst {
+            for concrete_types in inst_set {
+                if let Some(template) = self.generic_functions.get(&func_name) {
+                    let mir_func = self.lower_specialized_function(*template, &concrete_types);
+                    functions.push(mir_func);
+                } else {
+                    // Get values from HashMap in a separate scope to avoid borrow conflict
+                    let method_key = func_name.clone();
+                    if let Some((method_template, s_name)) = self.generic_methods.get(&method_key) {
+                        let template = *method_template;
+                        let struct_name = s_name.clone();
+                        // Generic method instantiation
+                        let mir_func =
+                            self.lower_specialized_method(template, &struct_name, &concrete_types);
+                        functions.push(mir_func);
+                    } else {
+                        // Method template not found - this is an error that should have been caught in semantic analysis
+                        eprintln!(
+                            "WARNING: Generic method template not found for '{}'",
+                            func_name
+                        );
+                    }
+                }
+            }
+        }
+
+        // Validate NLL for each compiled function
+        for func in &mut functions {
+            // Insert automatic Drop instructions at the last use of each variable
+            nll::insert_automatic_drops(func, self.type_context());
+
+            // Drop Elaboration — convert drops to conditional based on init state
+            drop_elaboration::elaborate_drops(func, self.type_context());
+
+            // MIR Type Check — validate types on MIR
+            let type_errors = mir_type_check::type_check_mir(func);
+            for error in type_errors {
+                self.emit_diagnostic(error);
+            }
+
+            // Validate NLL constraints
+            let nll_errors = nll::validate_nll(func);
+            for error in nll_errors {
+                self.emit_diagnostic(error);
+            }
+
+            // Region Inference — validate outlives constraints
+            let region_errors = region_inference::validate_region_constraints(func, &func.borrows);
+            for error in region_errors {
+                self.emit_diagnostic(error);
+            }
+
+            // Unified Borrow Checker — comprehensive Rust-style ownership validation
+            let bc_result = borrow_check::borrow_check(func, self.type_context());
+            for error in &bc_result.errors {
+                self.emit_diagnostic(error.message.clone());
+            }
+        }
+
+        // Add closure functions to the final functions list
+        // These were collected during expression lowering
+        let type_context = &self.type_context as *const TypeContext;
+        let closure_functions: Vec<_> = self.closure_functions.drain(..).collect();
+        for mut closure_func in closure_functions {
+            let tc = unsafe { &*type_context };
+            // Validate NLL for closure functions too
+            drop_elaboration::elaborate_drops(&mut closure_func, tc);
+            let type_errors = mir_type_check::type_check_mir(&closure_func);
+            for error in type_errors {
+                self.emit_diagnostic(error);
+            }
+            let nll_errors = nll::validate_nll(&mut closure_func);
+            for error in nll_errors {
+                self.emit_diagnostic(error);
+            }
+            let region_errors =
+                region_inference::validate_region_constraints(&closure_func, &closure_func.borrows);
+            for error in region_errors {
+                self.emit_diagnostic(error);
+            }
+
+            // Unified Borrow Checker for closures too
+            let bc_result = borrow_check::borrow_check(&mut closure_func, tc);
+            for error in &bc_result.errors {
+                self.emit_diagnostic(error.message.clone());
+            }
+            functions.push(closure_func);
+        }
+
+        functions
+    }
+
+    /// Lower a specialized version of a generic function
+    fn lower_specialized_function(
+        &mut self,
+        func: &FunctionStatement,
+        concrete_types: &[ShahinType],
+    ) -> MirFunction {
+        // Setup type mapping
+        self.type_mapping.clear();
+        self.current_generic_params.clear();
+
+        for (i, tp) in func.type_params.iter().enumerate() {
+            if i < concrete_types.len() {
+                // Directly map parameter name to concrete type
+                // This is the key fix: no more TypeVar ID mismatches!
+                self.current_generic_params
+                    .insert(tp.name.value.clone(), concrete_types[i].clone());
+            }
+        }
+
+        let mut mir_func = self.lower_function(func);
+
+        // Mangle name: func_name__T1_T2 - use same logic as SECOND PASS
+        use crate::name_sanitizer::NameSanitizer;
+        let mut specialized_name = NameSanitizer::sanitize(&func.name.value);
+        for ct in concrete_types {
+            specialized_name.push_str("__");
+            // Use the same type name mapping as the SECOND PASS
+            // Note: x639x62fx62f = "ت" (generic param), x64ax639x62f = "عدد" (number)
+            let type_name: String = match ct {
+                ShahinType::Number => "x64ax639x62f".to_string(), // عدد
+                ShahinType::Str => "x646x635x625".to_string(),    // نص
+                ShahinType::Boolean => "x645x644x".to_string(),   // منطقي
+                ShahinType::Float => "x639xx648x62f".to_string(), // عشري
+                _ => NameSanitizer::sanitize(&ct.string()).replace("w_", ""),
+            };
+            specialized_name.push_str(&type_name);
+        }
+
+        // Store the mapping so we can look it up when generating calls
+        // Convert ShahinType to TypeId for the key
+        let mut type_ids: Vec<TypeId> = Vec::new();
+        for ct in concrete_types {
+            let tid = self.type_context.intern_type(ct.clone());
+            type_ids.push(tid);
+        }
+        let key = (func.name.value.clone(), type_ids);
+        self.specialized_functions
+            .insert(key, specialized_name.clone());
+
+        mir_func.name = Some(specialized_name);
+
+        self.type_mapping.clear();
+        self.current_generic_params.clear();
+        mir_func
+    }
+
+    /// Lower a specialized version of a generic method
+    fn lower_specialized_method(
+        &mut self,
+        method: &StructMethod,
+        struct_name: &str,
+        concrete_types: &[ShahinType],
+    ) -> MirFunction {
+        // Setup type mapping (struct generic parameters)
+        self.type_mapping.clear();
+        self.current_generic_params.clear();
+
+        // Note: We need the struct's type_params here.
+        // For simplicity, assuming the method might have its own or uses struct's.
+        // In a full implementation, we'd store the struct template too.
+
+        let mut mir_func = self.lower_struct_method(method, struct_name);
+
+        // Mangle name - use # separator to match semantic analyzer's required_instantiations key format
+        let mut specialized_name = format!("{}#{}", struct_name, method.name.value);
+        for ct in concrete_types {
+            specialized_name.push_str("__");
+            specialized_name.push_str(
+                &ct.string()
+                    .replace('<', "_")
+                    .replace('>', "_")
+                    .replace(' ', "")
+                    .replace(',', "_"),
+            );
+        }
+        mir_func.name = Some(specialized_name.clone());
+
+        // Store the return type for this specialized method
+        // This is needed for method call return type lookup
+        if let Some(ret_type) = &method.return_type {
+            let raw_return_type = self.resolve_type_from_identifier(ret_type);
+            let specialized_return = self.specialize_type(raw_return_type);
+            // Use the IR name for lookup
+            use crate::name_sanitizer::NameSanitizer;
+            let ir_name = NameSanitizer::sanitize(&specialized_name);
+            self.function_return_types
+                .insert(ir_name, specialized_return);
+        }
+
+        self.type_mapping.clear();
+        self.current_generic_params.clear();
+        mir_func
+    }
+
+    /// Lower a struct method to MIR
+    fn lower_struct_method(&mut self, method: &StructMethod, struct_name: &str) -> MirFunction {
+        let mut mir = MirFunction::new();
+
+        // Normalize struct name to match semantic analyzer (ه -> ة)
+        let normalized_struct = struct_name.replace('\u{0647}', "\u{0629}");
+
+        // Generate method name: StructName#methodName (using normalized struct name)
+        // Use # separator to match semantic analyzer and required_instantiations format
+        let method_name = format!("{}#{}", normalized_struct, method.name.value);
+
+        // Sanitize name for LLVM compatibility
+        use crate::name_sanitizer::NameSanitizer;
+        let ir_name = NameSanitizer::sanitize(&method_name);
+        mir.name = Some(ir_name);
+
+        // Calculate parameter count: receiver (1) + other parameters
+        let receiver_count = if method.receiver.is_some() { 1 } else { 0 };
+        mir.param_count = receiver_count + method.parameters.len();
+
+        let entry = mir.add_block();
+        mir.entry = entry;
+
+        // Reset state for this method
+        self.reset_scopes();
+        self.next_local_id = 0;
+        self.current_function = Some(mir.clone());
+
+        // Add receiver as first parameter if present
+        if method.receiver.is_some() {
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+            // Define both "???" and "???" as aliases for the receiver
+            self.define_var("\u{0630}\u{0627}\u{062A}".to_string(), local_id);
+            self.define_var("\u{0647}\u{0630}\u{0627}".to_string(), local_id);
+
+            // Get struct type for receiver - try to find instantiated type with proper fields
+            // First, look in instantiated_struct_types
+            let mut base_type = ShahinType::Struct(normalized_struct.clone(), Vec::new());
+
+            // Try to find the instantiated type with concrete field types
+            // We need to look up by matching the struct name
+            // Also check for the version with type parameters
+            for (inst_name, inst_ty) in &self.instantiated_struct_types {
+                // Check if this instantiated type matches our struct
+                // Try both exact match and partial match
+                let inst_base = inst_name.split('<').next().unwrap_or("").replace("_", "");
+                let normalized_check = normalized_struct.replace("_", "");
+
+                // Check: exact match, or inst contains struct name, or struct name contains inst base
+                if inst_name == &normalized_struct
+                    || inst_name.contains(&normalized_struct)
+                    || (inst_base.contains(&normalized_check) && !inst_base.is_empty())
+                {
+                    // Found a match - use this instantiated type
+                    eprintln!(
+                        "DEBUG lower_struct_method: found instantiated type for '{}' -> '{}'",
+                        normalized_struct, inst_name
+                    );
+                    base_type = inst_ty.clone();
+                    break;
+                }
+            }
+
+            eprintln!(
+                "DEBUG lower_struct_method: base_type for receiver = {:?}",
+                base_type
+            );
+
+            if let Some(receiver) = &method.receiver {
+                match receiver {
+                    crate::ast::Receiver::SelfRef => {
+                        base_type = ShahinType::Ref(Box::new(base_type), false);
+                    }
+                    crate::ast::Receiver::SelfMutRef => {
+                        base_type = ShahinType::Ref(Box::new(base_type), true);
+                    }
+                    crate::ast::Receiver::SelfValue => {}
+                }
+            }
+            let receiver_type = self.type_context.intern_type(base_type);
+            mir.add_local(receiver_type, Mutability::Immutable, None);
+        }
+
+        // Add other parameters
+        for param in &method.parameters {
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+            self.define_var(param.name.value.clone(), local_id);
+
+            let param_raw_type = if let Some(ty_id) = &param.param_type {
+                self.resolve_type_from_identifier(ty_id)
+            } else {
+                ShahinType::Number
+            };
+            let param_type = self
+                .type_context
+                .intern_type(self.specialize_type(param_raw_type));
+            mir.add_local(param_type, Mutability::Immutable, None);
+        }
+
+        // Add return type local (for return value)
+        let return_type = match &method.return_type {
+            Some(ret) => self.resolve_type_from_identifier(ret),
+            None => ShahinType::Void,
+        };
+        let return_type = self.specialize_type(return_type);
+        // Set returns_struct flag for sret (struct return pointer) convention
+        mir.returns_struct = matches!(return_type, ShahinType::Struct(_, _));
+        let _return_type_id = self
+            .type_context
+            .intern_type(return_type);
+
+        // Lower the method body statements
+        let (_, _) = self.lower_block_statement(&method.body, &mut mir, entry);
+
+        // Add implicit return if needed
+        let mut needs_implicit_return = false;
+        if let Some(b) = mir.blocks.get(entry) {
+            if matches!(b.terminator, Terminator::Unreachable) {
+                needs_implicit_return = true;
+            }
+        }
+
+        if needs_implicit_return {
+            // Drop all active locals before implicit return
+            self.drop_all_active_locals(&mut mir, entry, None);
+            if let Some(b) = mir.blocks.get_mut(entry) {
+                b.terminator = Terminator::Return { value: None };
+            }
+        }
+
+        mir
+    }
+
+    /// Lower an impl method to MIR
+    fn lower_impl_method(
+        &mut self,
+        func_stmt: &FunctionStatement,
+        struct_name: &str,
+    ) -> MirFunction {
+        let mut mir = MirFunction::new();
+
+        // Normalize struct name to match semantic analyzer (? -> ?)
+        let normalized_struct = struct_name.replace('\u{0647}', "\u{0629}");
+
+        // Generate method name: StructName#methodName (using normalized struct name)
+        // Use # separator to match semantic analyzer and required_instantiations format
+        let method_name = format!("{}#{}", normalized_struct, func_stmt.name.value);
+
+        // Sanitize name for LLVM compatibility
+        use crate::name_sanitizer::NameSanitizer;
+        let ir_name = NameSanitizer::sanitize(&method_name);
+        mir.name = Some(ir_name);
+
+        // Calculate parameter count
+        mir.param_count = func_stmt.parameters.len();
+
+        let entry = mir.add_block();
+        mir.entry = entry;
+
+        // Reset state for this function
+        self.reset_scopes();
+        self.next_local_id = 0;
+        self.current_function = Some(mir.clone());
+
+        // Store receiver kind for method_receiver_kinds lookup
+        let method_key = format!("{}#{}", normalized_struct, func_stmt.name.value);
+        let mut detected_receiver: Option<crate::ast::Receiver> = None;
+
+        // Add parameters as locals
+        for (i, param) in func_stmt.parameters.iter().enumerate() {
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+
+            // First parameter '???' or '???' is the receiver
+            let var_name = if i == 0 && (param.name.value == "\u{0630}\u{0627}\u{062A}" || param.name.value == "\u{0647}\u{0630}\u{0627}")
+            {
+                "\u{0630}\u{0627}\u{062A}".to_string() // Normalize to '???'
+            } else {
+                param.name.value.clone()
+            };
+
+            self.define_var(var_name.clone(), local_id);
+
+            // Get parameter type
+            let param_raw_type =
+                if (param.name.value == "\u{0630}\u{0627}\u{062A}" || param.name.value == "\u{0647}\u{0630}\u{0627}") && i == 0 {
+                    // Check if the type annotation indicates &mut self
+                    let is_mut_self = param.param_type.as_ref().map_or(false, |ty| {
+                        let tv = ty.value.trim();
+                        tv.starts_with("&mut ") || tv.starts_with("&\u{0645}\u{062A}\u{062D}\u{0631}\u{0643} ")
+                    });
+                    let is_ref_self = param.param_type.as_ref().map_or(false, |ty| {
+                        let tv = ty.value.trim();
+                        tv.starts_with("&")
+                    });
+                    if is_mut_self {
+                        detected_receiver = Some(crate::ast::Receiver::SelfMutRef);
+                    } else if is_ref_self {
+                        detected_receiver = Some(crate::ast::Receiver::SelfRef);
+                    } else {
+                        detected_receiver = Some(crate::ast::Receiver::SelfValue);
+                    }
+                    let struct_ty = self
+                        .type_context
+                        .intern_type(ShahinType::Struct(normalized_struct.clone(), Vec::new()));
+                    if let Some(ty) = self.type_context.lookup(struct_ty) {
+                        ShahinType::Ref(Box::new(ty.clone()), is_mut_self)
+                    } else {
+                        ShahinType::Number // Fallback
+                    }
+                } else if let Some(ty_id) = &param.param_type {
+                    let ty = self.resolve_type_from_identifier(ty_id);
+                    self.specialize_type(ty)
+                } else {
+                    ShahinType::Number
+                };
+
+            let param_type = self.type_context.intern_type(param_raw_type);
+            mir.add_local(param_type, Mutability::Immutable, Some(var_name));
+        }
+
+        // Store detected receiver kind for method call lowering
+        if let Some(receiver) = detected_receiver {
+            self.method_receiver_kinds
+                .insert(method_key, Some(receiver));
+        }
+
+        // Set returns_struct flag for sret (struct return pointer) convention
+        if let Some(ret) = &func_stmt.return_type {
+            let return_type = self.resolve_type_from_identifier(ret);
+            let return_type = self.specialize_type(return_type);
+            mir.returns_struct = matches!(return_type, ShahinType::Struct(_, _));
+        }
+
+        // Add function body to entry block
+        let (_, end_block) = self.lower_block_statement(&func_stmt.body, &mut mir, entry);
+
+        // If the last block doesn't have a terminator, add a default return
+        let mut needs_implicit_return = false;
+        if let Some(b) = mir.blocks.get(end_block) {
+            if matches!(b.terminator, Terminator::Unreachable) {
+                needs_implicit_return = true;
+            }
+        }
+
+        if needs_implicit_return {
+            self.drop_all_active_locals(&mut mir, end_block, None);
+            if let Some(b) = mir.blocks.get_mut(end_block) {
+                b.terminator = Terminator::Return {
+                    value: Some(Operand::Constant(Constant::Int(0))),
+                };
+            }
+        }
+
+        mir
+    }
+
+    /// Lower a trait method to MIR
+    /// trait_name: the trait name (e.g., "????_???????")
+    /// struct_name: the struct name (e.g., "????")
+    fn lower_trait_method(
+        &mut self,
+        func_stmt: &FunctionStatement,
+        _trait_name: &str,
+        struct_name: &str,
+    ) -> MirFunction {
+        let mut mir = MirFunction::new();
+
+        // Normalize struct name to match semantic analyzer (? -> ?)
+        let normalized_struct = struct_name.replace('\u{0647}', "\u{0629}");
+
+        // Generate method name: StructName#methodName (same as impl method)
+        // This ensures the function name matches what lower_method_call generates
+        let method_name = format!("{}#{}", normalized_struct, func_stmt.name.value);
+
+        // Sanitize name for LLVM compatibility
+        use crate::name_sanitizer::NameSanitizer;
+        let ir_name = NameSanitizer::sanitize(&method_name);
+        mir.name = Some(ir_name);
+
+        // Calculate parameter count
+        mir.param_count = func_stmt.parameters.len();
+
+        let entry = mir.add_block();
+        mir.entry = entry;
+
+        // Reset state for this function
+        self.reset_scopes();
+        self.next_local_id = 0;
+        self.current_function = Some(mir.clone());
+
+        // Store receiver kind for method_receiver_kinds lookup
+        let method_key = format!("{}#{}", normalized_struct, func_stmt.name.value);
+        let mut detected_receiver: Option<crate::ast::Receiver> = None;
+
+        // Add parameters as locals
+        for (i, param) in func_stmt.parameters.iter().enumerate() {
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+
+            // First parameter '???' or '???' is the receiver
+            let var_name = if i == 0 && (param.name.value == "\u{0630}\u{0627}\u{062A}" || param.name.value == "\u{0647}\u{0630}\u{0627}")
+            {
+                "\u{0630}\u{0627}\u{062A}".to_string() // Normalize to '???'
+            } else {
+                param.name.value.clone()
+            };
+
+            self.define_var(var_name.clone(), local_id);
+
+            // Get parameter type
+            let param_raw_type =
+                if (param.name.value == "\u{0630}\u{0627}\u{062A}" || param.name.value == "\u{0647}\u{0630}\u{0627}") && i == 0 {
+                    // Check if the type annotation indicates &mut self
+                    let is_mut_self = param.param_type.as_ref().map_or(false, |ty| {
+                        let tv = ty.value.trim();
+                        tv.starts_with("&mut ") || tv.starts_with("&\u{0645}\u{062A}\u{062D}\u{0631}\u{0643} ")
+                    });
+                    let is_ref_self = param.param_type.as_ref().map_or(false, |ty| {
+                        let tv = ty.value.trim();
+                        tv.starts_with("&")
+                    });
+                    if is_mut_self {
+                        detected_receiver = Some(crate::ast::Receiver::SelfMutRef);
+                    } else if is_ref_self {
+                        detected_receiver = Some(crate::ast::Receiver::SelfRef);
+                    } else {
+                        detected_receiver = Some(crate::ast::Receiver::SelfValue);
+                    }
+                    let struct_ty = self
+                        .type_context
+                        .intern_type(ShahinType::Struct(normalized_struct.clone(), Vec::new()));
+                    if let Some(ty) = self.type_context.lookup(struct_ty) {
+                        ShahinType::Ref(Box::new(ty.clone()), is_mut_self)
+                    } else {
+                        ShahinType::Number // Fallback
+                    }
+                } else if let Some(ty_id) = &param.param_type {
+                    let ty = self.resolve_type_from_identifier(ty_id);
+                    self.specialize_type(ty)
+                } else {
+                    ShahinType::Number
+                };
+
+            let param_type = self.type_context.intern_type(param_raw_type);
+            mir.add_local(param_type, Mutability::Immutable, Some(var_name));
+        }
+
+        // Store detected receiver kind for method call lowering
+        if let Some(receiver) = detected_receiver {
+            self.method_receiver_kinds
+                .insert(method_key, Some(receiver));
+        }
+
+        // Set returns_struct flag for sret (struct return pointer) convention
+        if let Some(ret) = &func_stmt.return_type {
+            let return_type = self.resolve_type_from_identifier(ret);
+            let return_type = self.specialize_type(return_type);
+            mir.returns_struct = matches!(return_type, ShahinType::Struct(_, _));
+        }
+
+        // Add function body to entry block
+        let (_, end_block) = self.lower_block_statement(&func_stmt.body, &mut mir, entry);
+
+        // If the last block doesn't have a terminator, add a default return.
+        // Skip if the end block is an unreachable continuation of an already-terminated block.
+        let mut needs_implicit_return = false;
+        if let Some(b) = mir.blocks.get(end_block) {
+            if matches!(b.terminator, Terminator::Unreachable) {
+                let already_terminated = end_block > 0
+                    && mir.blocks.get(end_block - 1).map_or(false, |prev| {
+                        !matches!(prev.terminator, Terminator::Unreachable)
+                    });
+                if !already_terminated {
+                    needs_implicit_return = true;
+                }
+            }
+        }
+
+        if needs_implicit_return {
+            self.drop_all_active_locals(&mut mir, end_block, None);
+            if let Some(b) = mir.blocks.get_mut(end_block) {
+                b.terminator = Terminator::Return {
+                    value: Some(Operand::Constant(Constant::Int(0))),
+                };
+            }
+        }
+
+        mir
+    }
+
+    /// Resolve a type from an identifier (basic type resolution)
+    ///
+    /// ?? DEPRECATED — Shahin Compiler Policy v1.1, Rule 2
+    ///
+    /// This function re-resolves types from raw string annotations,
+    /// duplicating the SemanticAnalyzer's type resolution. It has been
+    /// superseded by `SemanticArena::type_of(node_id)` and will be
+    /// removed in C5.
+    ///
+    /// Replacement: `SemanticArena::type_of()` (Single Source of Truth).
+    /// All new features MUST use SemanticArena types, not this function.
+    /// See `docs/ARCHITECTURE_DECISIONS.md` for details.
+    #[deprecated(note = "Use SemanticArena::type_of(node_id) instead. See docs/ARCHITECTURE_DECISIONS.md")]
+    fn resolve_type_from_identifier(&self, ident: &Identifier) -> ShahinType {
+        // First check if it's a generic parameter name - direct mapping to concrete type!
+        if let Some(concrete) = self.current_generic_params.get(&ident.value) {
+            return concrete.clone();
+        }
+
+        // Check for generic type syntax: Type<param1, param2, ...>
+        let type_name = &ident.value;
+        if let Some(start_idx) = type_name.find('<') {
+            if let Some(end_idx) = type_name.rfind('>') {
+                // First try to look up in instantiated_struct_types from semantic analysis
+                // This has the correctly substituted field types!
+                let normalized = type_name.replace('\u{0647}', "\u{0629}");
+                if let Some(instantiated_type) = self.instantiated_struct_types.get(&normalized) {
+                    return instantiated_type.clone();
+                }
+                // Also try original name
+                if let Some(instantiated_type) = self.instantiated_struct_types.get(type_name) {
+                    return instantiated_type.clone();
+                }
+
+                // Fall back to the original substitution logic
+                let base_name = type_name[..start_idx].trim();
+                let params_str = &type_name[start_idx + 1..end_idx];
+
+                // Parse type parameters
+                let mut params = Vec::new();
+                let mut current_param = String::new();
+                let mut depth = 0;
+
+                for c in params_str.chars() {
+                    match c {
+                        '<' => {
+                            depth += 1;
+                            current_param.push(c);
+                        }
+                        '>' => {
+                            depth -= 1;
+                            current_param.push(c);
+                        }
+                        ',' if depth == 0 => {
+                            // Parse this parameter - create identifier with Token::Identifier
+                            let param_ident = Identifier {
+                                token: Token::Identifier(current_param.trim().to_string()),
+                                value: current_param.trim().to_string(),
+                                span: SourceSpan::default(),
+                            };
+                            params.push(self.resolve_type_from_identifier(&param_ident));
+                            current_param = String::new();
+                        }
+                        _ => current_param.push(c),
+                    }
+                }
+                // Parse last parameter
+                if !current_param.trim().is_empty() {
+                    let param_ident = Identifier {
+                        token: Token::Identifier(current_param.trim().to_string()),
+                        value: current_param.trim().to_string(),
+                        span: SourceSpan::default(),
+                    };
+                    params.push(self.resolve_type_from_identifier(&param_ident));
+                }
+
+                // Now look up the base type and create instantiated version
+                let base_ident = Identifier {
+                    token: Token::Identifier(base_name.to_string()),
+                    value: base_name.to_string(),
+                    span: SourceSpan::default(),
+                };
+                let base_type = self.resolve_type_from_identifier(&base_ident);
+
+                // If base type is a struct with generic params, substitute them
+                if let ShahinType::Struct(base_struct_name, base_fields) = base_type {
+                    // Create a new struct type with substituted field types
+                    let mut new_fields = Vec::new();
+                    for (field_name, field_type) in base_fields {
+                        // Substitute type parameters in the field type
+                        let substituted =
+                            self.substitute_type_params(&field_type, &params, base_name);
+                        new_fields.push((field_name, substituted));
+                    }
+                    // Build the new type name with params
+                    let param_names: Vec<String> = params.iter().map(|p| p.string()).collect();
+                    let new_type_name = format!("{}<{}>", base_struct_name, param_names.join(", "));
+
+                    // If new_fields is empty but we have params, the struct was a generic without fields
+                    // Try to find the instantiated version in our map
+                    if new_fields.is_empty() && !params.is_empty() {
+                        // Look for a matching instantiated type
+                        for (inst_name, inst_type) in &self.instantiated_struct_types {
+                            if let ShahinType::Struct(_, inst_fields) = inst_type {
+                                // Check if this matches our params
+                                if inst_fields.len() == params.len() {
+                                    return ShahinType::Struct(
+                                        inst_name.clone(),
+                                        inst_fields.clone(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+
+                    return ShahinType::Struct(new_type_name, new_fields);
+                }
+
+                // Return the base type if not a struct
+                return base_type;
+            }
+        }
+
+        // Handle reference types (&TypeName -> Pointer)
+        // Rule: All reference types are mapped to Pointer for LLVM IR compatibility.
+        // The ShahinType::Ref variant is only used by SemanticAnalyzer for borrow checking.
+        let type_str = ident.value.as_str();
+        // Check for mutable reference: &? or &????? or &mut
+        if type_str.starts_with("&????? ") || type_str.starts_with("&? ") || type_str.starts_with("&mut ") {
+            let inner_str = if type_str.starts_with("&????? ") {
+                &type_str["&????? ".len()..]
+            } else if type_str.starts_with("&? ") {
+                &type_str["&? ".len()..]
+            } else {
+                &type_str["&mut ".len()..]
+            };
+            let inner_ident = Identifier { token: ident.token.clone(), value: inner_str.to_string(), span: ident.span };
+            let inner_type = self.resolve_type_from_identifier(&inner_ident);
+            return ShahinType::Pointer(Box::new(inner_type));
+        }
+        if let Some(inner) = type_str.strip_prefix('&') {
+            let inner_ident = Identifier { token: ident.token.clone(), value: inner.to_string(), span: ident.span };
+            let inner_type = self.resolve_type_from_identifier(&inner_ident);
+            return ShahinType::Pointer(Box::new(inner_type));
+        }
+
+        match type_str {
+            "\u{0639}\u{062F}\u{062F}" | "Number" | "number" | "\u{0639}\u{062F}\u{062F}_\u{0635}\u{062D}\u{064A}\u{062D}" | "\u{0631}\u{0642}\u{0645}" => ShahinType::Number,
+            "\u{0635}\u{062D}\u{064A}\u{062D}" | "Boolean" | "boolean" | "\u{0645}\u{0646}\u{0637}\u{0642}\u{064A}" | "bool" => ShahinType::Boolean,
+            "\u{0646}\u{0635}" | "String" | "string" => ShahinType::Str,
+            "\u{0641}\u{0627}\u{0635}\u{0644}" | "Float" | "float" | "\u{0639}\u{0634}\u{0631}\u{064A}" => ShahinType::Float,
+            "\u{062D}\u{0631}\u{0641}" | "Char" | "char" => ShahinType::Char,
+            "\u{0641}\u{0627}\u{0631}\u{063A}" | "Void" | "void" => ShahinType::Void,
+            "\u{0645}\u{0624}\u{0634}\u{0631}" | "Pointer" | "pointer" => ShahinType::Pointer(Box::new(ShahinType::Void)),
+            "\u{0645}\u{0635}\u{0641}\u{0648}\u{0641}\u{0629}" | "Array" | "array" => ShahinType::Array(Box::new(ShahinType::Unknown)),
+            _ => {
+                // For custom types (structs, enums), look them up in the type context
+                // Normalize the name (convert ه to ة)
+                let normalized_name = ident.value.replace('\u{0647}', "\u{0629}");
+                if let Some(type_id) = self.type_context.lookup_by_name(&normalized_name) {
+                    if let Some(shahin_type) = self.type_context.lookup(type_id) {
+                        return shahin_type.clone();
+                    }
+                }
+                // Also try the original name without normalization
+                if let Some(type_id) = self.type_context.lookup_by_name(&ident.value) {
+                    if let Some(shahin_type) = self.type_context.lookup(type_id) {
+                        return shahin_type.clone();
+                    }
+                }
+                // Fall back to Unknown - will be resolved later
+                ShahinType::Unknown
+            }
+        }
+    }
+
+    /// Substitute type parameters in a type with concrete types
+    /// We need to know which param position each TypeVar corresponds to
+    fn substitute_type_params(
+        &self,
+        ty: &ShahinType,
+        concrete_params: &[ShahinType],
+        base_name: &str,
+    ) -> ShahinType {
+        // Handle TypeVar - this is what the field types actually are
+        if let ShahinType::TypeVar(var_id) = ty {
+            let normalized = base_name.replace('\u{0647}', "\u{0629}");
+
+            // First check if there's a direct mapping in type_mapping
+            if let Some(concrete) = self.type_mapping.get(var_id) {
+                return concrete.clone();
+            }
+
+            // Find the generic struct definition to get param order
+            for (_id, t) in self.type_context.types().iter().enumerate() {
+                if let ShahinType::Struct(name, _fields) = t {
+                    let norm_name = name.replace('\u{0647}', "\u{0629}");
+                    let base = norm_name.split('<').next().unwrap_or(&norm_name);
+                    if base == normalized || norm_name == normalized {
+                        // Found the generic struct
+                        // The concrete_params are in the same order as the struct's type params
+                        // But we need to find WHICH position this TypeVar is at
+                        //
+                        // We need to look up the generic_structs to get the param info
+                        // For now, let's use a different approach: check if the TypeVar ID
+                        // matches any of the function's generic params
+
+                        // With the new direct mapping, we can look up by name if we know it
+                        // For now, we'll use the position-based approach below
+                        // This loop is kept for debugging purposes
+                        for (_param_name, _param_type) in self.current_generic_params.iter() {
+                        }
+
+                        // Since we can't easily determine position, let's use a heuristic:
+                        // The TypeVar IDs are assigned sequentially. If var_id is 0, it's the first param.
+                        // If var_id is 1, it's the second param, etc.
+                        // But this only works if the TypeVars haven't been freshened
+
+                        // Use position-based on the TypeVar ID itself (heuristic)
+                        // This assumes TypeVars are numbered 0, 1, 2... in order
+                        if *var_id < concrete_params.len() {
+                            return concrete_params[*var_id].clone();
+                        }
+
+                        // Fallback
+                        eprintln!(
+                            "DEBUG substitute: no mapping for var_id {}, returning as-is",
+                            var_id
+                        );
+                        return ty.clone();
+                    }
+                }
+            }
+
+            // If we can't find a mapping, return the TypeVar as-is
+            return ty.clone();
+        }
+
+        // For non-TypeVar types, clone them
+        ty.clone()
+    }
+
+    /// Substitute type variables using a name-based mapping (for fuzzy lookup fallback)
+    fn substitute_type_vars(
+        &self,
+        ty: &ShahinType,
+        param_map: &HashMap<String, ShahinType>,
+        type_param_names: &[String],
+        _concrete_types: &[ShahinType],
+    ) -> ShahinType {
+        match ty {
+            ShahinType::TypeVar(id) => {
+                // First, try to find by name mapping: this TypeVar ID -> which position in function params
+                // The function type params are [TypeParam 0 -> "ا", TypeParam 1 -> "ب"]
+                // The struct field might use different TypeVar IDs
+
+                // Try position-based mapping: assume TypeVar IDs are assigned sequentially
+                // and correspond to function params in order
+                // TypeVar(0) -> type_param_names[0], TypeVar(1) -> type_param_names[1], etc.
+                if *id < type_param_names.len() {
+                    let param_name = &type_param_names[*id];
+                    if let Some(concrete) = param_map.get(param_name) {
+                        eprintln!(
+                            "DEBUG substitute_type_vars: mapped TypeVar({}) via name '{}' to {:?}",
+                            id, param_name, concrete
+                        );
+                        return concrete.clone();
+                    }
+                }
+
+                // Also try direct ID lookup in type_mapping (this is the existing mechanism)
+                if let Some(concrete) = self.type_mapping.get(id) {
+                    eprintln!(
+                        "DEBUG substitute_type_vars: mapped TypeVar({}) via type_mapping to {:?}",
+                        id, concrete
+                    );
+                    return concrete.clone();
+                }
+
+                // Fallback
+                ty.clone()
+            }
+            ShahinType::Array(inner) => ShahinType::Array(Box::new(self.substitute_type_vars(
+                inner,
+                param_map,
+                type_param_names,
+                _concrete_types,
+            ))),
+            ShahinType::Pointer(inner) => ShahinType::Pointer(Box::new(self.substitute_type_vars(
+                inner,
+                param_map,
+                type_param_names,
+                _concrete_types,
+            ))),
+            ShahinType::Ref(inner, mutable) => ShahinType::Ref(
+                Box::new(self.substitute_type_vars(
+                    inner,
+                    param_map,
+                    type_param_names,
+                    _concrete_types,
+                )),
+                *mutable,
+            ),
+            ShahinType::Optional(inner) => ShahinType::Optional(Box::new(
+                self.substitute_type_vars(inner, param_map, type_param_names, _concrete_types),
+            )),
+            ShahinType::Struct(name, fields) => {
+                let new_fields: Vec<(String, ShahinType)> = fields
+                    .iter()
+                    .map(|(n, t)| {
+                        (
+                            n.clone(),
+                            self.substitute_type_vars(
+                                t,
+                                param_map,
+                                type_param_names,
+                                _concrete_types,
+                            ),
+                        )
+                    })
+                    .collect();
+                ShahinType::Struct(name.clone(), new_fields)
+            }
+            ShahinType::Function(params, ret) => {
+                let new_params: Vec<ShahinType> = params
+                    .iter()
+                    .map(|p| {
+                        self.substitute_type_vars(p, param_map, type_param_names, _concrete_types)
+                    })
+                    .collect();
+                let new_ret = Box::new(self.substitute_type_vars(
+                    ret,
+                    param_map,
+                    type_param_names,
+                    _concrete_types,
+                ));
+                ShahinType::Function(new_params, new_ret)
+            }
+            _ => ty.clone(),
+        }
+    }
+
+    /// Specialize a type using the current type mapping
+    fn specialize_type(&self, ty: ShahinType) -> ShahinType {
+        match ty {
+            ShahinType::TypeVar(id) => {
+                // First try direct ID lookup in type_mapping
+                if let Some(conc) = self.type_mapping.get(&id) {
+                    return conc.clone();
+                }
+                // If not found, use the direct mapping from current_generic_params
+                // This maps parameter names (like "ب", "ا") directly to concrete types
+                // We need to find the right one - use position-based approach
+                if id < 1000 {
+                    // Small ID - likely a real TypeVar, use position in function's type params
+                    // This is a heuristic but works for most cases
+                    let params: Vec<_> = self.current_generic_params.values().cloned().collect();
+                    if id < params.len() {
+                        return params[id].clone();
+                    }
+                }
+                // Fallback
+                ty
+            }
+            ShahinType::Array(inner) => ShahinType::Array(Box::new(self.specialize_type(*inner))),
+            ShahinType::Pointer(inner) => {
+                ShahinType::Pointer(Box::new(self.specialize_type(*inner)))
+            }
+            ShahinType::Ref(inner, d) => ShahinType::Ref(Box::new(self.specialize_type(*inner)), d),
+            ShahinType::Optional(inner) => {
+                ShahinType::Optional(Box::new(self.specialize_type(*inner)))
+            }
+            ShahinType::Function(params, ret) => {
+                let spec_params = params
+                    .into_iter()
+                    .map(|p| self.specialize_type(p))
+                    .collect();
+                let spec_ret = self.specialize_type(*ret);
+                ShahinType::Function(spec_params, Box::new(spec_ret))
+            }
+            ShahinType::Struct(name, fields) => {
+                // Check if this is a generic struct that needs field substitution
+                if name.contains('<') {
+                    // First, try to look up in instantiated_struct_types with the original name
+                    // This works when the struct literal uses concrete types like "زوج<عدد, نص>"
+                    let normalized = name.replace('\u{0647}', "\u{0629}");
+                    if let Some(instantiated) = self.instantiated_struct_types.get(&normalized) {
+                        eprintln!(
+                            "DEBUG specialize_type: found instantiated type for '{}'",
+                            normalized
+                        );
+                        return instantiated.clone();
+                    }
+                    if let Some(instantiated) = self.instantiated_struct_types.get(&name) {
+                        eprintln!(
+                            "DEBUG specialize_type: found instantiated type for '{}'",
+                            name
+                        );
+                        return instantiated.clone();
+                    }
+
+                    // If not found (type vars in name like "زوج<ب, ا>"), substitute the fields directly
+                    // This handles the case where the return type uses generic params
+                    let substituted_fields: Vec<(String, ShahinType)> = fields
+                        .iter()
+                        .map(|(fname, fty)| (fname.clone(), self.specialize_type(fty.clone())))
+                        .collect();
+
+                    // Try to find a matching instantiated type to get the proper name
+                    // Look for any struct with the same base name and use its name
+                    for (inst_name, inst_ty) in &self.instantiated_struct_types {
+                        if let ShahinType::Struct(_, inst_fields) = inst_ty {
+                            if inst_fields.len() == substituted_fields.len() {
+                                // Check if field types match after substitution
+                                let mut all_match = true;
+                                for ((_, subst_type), (_, inst_type)) in
+                                    substituted_fields.iter().zip(inst_fields.iter())
+                                {
+                                    // Check if the types match (after substitution)
+                                    if !self.types_match(subst_type, inst_type) {
+                                        all_match = false;
+                                        break;
+                                    }
+                                }
+                                if all_match {
+                                    return ShahinType::Struct(
+                                        inst_name.clone(),
+                                        substituted_fields,
+                                    );
+                                }
+                            }
+                        }
+                    }
+
+                    // Fallback: just return with substituted fields but original name
+                    eprintln!(
+                        "DEBUG specialize_type: substituting fields for '{}': {:?}",
+                        name, substituted_fields
+                    );
+                    return ShahinType::Struct(name, substituted_fields);
+                }
+                // If not a generic struct, return as-is
+                ShahinType::Struct(name, fields)
+            }
+            _ => ty,
+        }
+    }
+
+    /// Check if two types match (for finding the right instantiated struct)
+    fn types_match(&self, a: &ShahinType, b: &ShahinType) -> bool {
+        match (a, b) {
+            (ShahinType::Number, ShahinType::Number) => true,
+            (ShahinType::Str, ShahinType::Str) => true,
+            (ShahinType::Float, ShahinType::Float) => true,
+            (ShahinType::Boolean, ShahinType::Boolean) => true,
+            (ShahinType::Char, ShahinType::Char) => true,
+            (ShahinType::Byte, ShahinType::Byte) => true,
+            _ => false,
+        }
+    }
+
+    /// Lower a function definition to MIR
+    /// Create an implicit main function from top-level statements
+    /// (variable declarations, expression statements, print statements, etc.)
+    fn lower_implicit_main(
+        &mut self,
+        program: &Program,
+        statement_indices: &[usize],
+    ) -> MirFunction {
+        let mut mir = MirFunction::new();
+        let ir_name = "shahin_main".to_string();
+        mir.name = Some(ir_name.clone());
+        mir.is_entry = true;
+        mir.entry_priority = 100; // Low priority - explicit mains take precedence
+        mir.param_count = 0;
+        mir.returns_struct = false;
+
+        // Return type is Number (i64)
+        self.function_return_types
+            .insert(ir_name.clone(), ShahinType::Number);
+
+        let entry = mir.add_block();
+        mir.entry = entry;
+
+        // Reset state for this function
+        self.reset_scopes();
+        self.next_local_id = 0;
+        self.current_function = Some(mir.clone());
+
+        // Lower each top-level statement into the entry block
+        let mut current_block = entry;
+        for &idx in statement_indices {
+            if let Some(stmt) = program.statements.get(idx) {
+                current_block = self.lower_statement(stmt.as_ref(), &mut mir, current_block);
+            }
+        }
+
+        // Add implicit return via a dedicated cleanup block.
+        // Using a separate block ensures cleanup instructions (StorageDead/Drop)
+        // are the LAST block by ID, so the linear-scan NLL validator sees them last.
+        let cleanup_block = mir.add_block();
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            b.terminator = Terminator::Goto(cleanup_block);
+        }
+        self.drop_all_active_locals(&mut mir, cleanup_block, None);
+        if let Some(b) = mir.blocks.get_mut(cleanup_block) {
+            b.terminator = Terminator::Return { value: None };
+        }
+
+        mir
+    }
+
+    fn lower_function(&mut self, func: &FunctionStatement) -> MirFunction {
+        let mut mir = MirFunction::new();
+
+        // Set function name - convert Arabic to English for LLVM
+        let func_name = func.name.value.clone();
+
+        // Map Arabic function names to English for LLVM compatibility
+        use crate::name_sanitizer::NameSanitizer;
+        let ir_name = match func_name.as_str() {
+            "الرئيسيه" | "الرئيسية" | "main" | "Main" | "MAIN" => {
+                "shahin_main".to_string()
+            }
+            "اطبع_عدد" => "print_i64".to_string(),
+            "اطبع_عشري" => "print_double".to_string(),
+            "اطبع_نص" => "print_str".to_string(),
+            "حجز" | "خصص_ذاكرة" => "shahin_malloc".to_string(),
+            "تحرير" | "حرر_ذاكرة" | "نص_حرر" => "shahin_free".to_string(),
+            "نسخ_ذاكرة" => "shahin_copy_memory".to_string(),
+            "اكتب_ملف" => "shahin_file_write".to_string(),
+            "اقرأ_ملف" => "shahin_file_read".to_string(),
+            "هل_الملف_موجود" => "shahin_file_exists".to_string(),
+            "وقت_الحالي" => "shahin_get_time".to_string(),
+            "طول_نص" => "shahin_strlen".to_string(),
+            "ربط_نصوص" => "shahin_string_concat".to_string(),
+            "عدد_إلى_نص" => "shahin_number_to_string".to_string(),
+            "نص_ابحث" => "shahin_string_find".to_string(),
+            "استبدال_نص" => "shahin_string_replace".to_string(),
+            "نص_فرعي" => "shahin_string_substring".to_string(),
+            "نص_فارغ" => "shahin_string_empty".to_string(),
+            "نص_إلى_عدد" => "shahin_string_to_number".to_string(),
+            "نص_إلى_عشري" => "shahin_string_to_double".to_string(),
+            "مقارنة_نصوص" | "مقارنه_نصوص" => "shahin_str_compare".to_string(),
+            "نص_نسخ" => "shahin_str_copy".to_string(),
+            "حرف_إلى_نص" | "حرف_الي_نص" | "حرف_الى_نص" => "shahin_char_to_string".to_string(),
+            "حرف_في_موضع" => "shahin_char_at".to_string(),
+            "نص_دمج" => "shahin_str_merge".to_string(),
+            "حجم_هيكل" => "shahin_struct_size".to_string(),
+            "حجم_نوع" => "shahin_type_size".to_string(),
+            "مصفوفة_جديدة" | "مصفوفه_جديده" => "shahin_array_new".to_string(),
+            "مصفوفة_احصل" | "مصفوفه_احصل" => "shahin_array_get".to_string(),
+            "مصفوفة_عين" | "مصفوفه_عين" => "shahin_array_set".to_string(),
+            "مصفوفة_طول" | "مصفوفه_طول" => "shahin_array_length".to_string(),
+            "مصفوفة_أضف" | "مصفوفه_اضف" => "shahin_array_push".to_string(),
+            "مصفوفة_حرر" | "مصفوفه_حرر" => "shahin_array_free".to_string(),
+            "أظهر_خطأ" => "shahin_show_error".to_string(),
+            // Dictionary functions
+            "قاموس_جديد" => "shahin_dict_new".to_string(),
+            "قاموس_أضف" => "shahin_dict_add".to_string(),
+            "قاموس_احصل" => "shahin_dict_get".to_string(),
+            "قاموس_موجود" => "shahin_dict_contains".to_string(),
+            "قاموس_احذف" => "shahin_dict_delete".to_string(),
+            "قاموس_عدد" => "shahin_dict_count".to_string(),
+            // Math functions
+            "رياضيات_جيب" => "shahin_math_sin".to_string(),
+            "رياضيات_تجيب" => "shahin_math_cos".to_string(),
+            "رياضيات_ظل" => "shahin_math_tan".to_string(),
+            "رياضيات_جذر" => "shahin_math_sqrt".to_string(),
+            "رياضيات_مطلق" => "shahin_math_abs".to_string(),
+            "رياضيات_اس" | "رياضيات_أس" => "shahin_math_pow".to_string(),
+            "رياضيات_تقريب" => "shahin_math_round".to_string(),
+            "رياضيات_ادني" | "رياضيات_أدنى" => "shahin_math_floor".to_string(),
+            "رياضيات_اقصي" | "رياضيات_أقصى" => "shahin_math_ceil".to_string(),
+            // Random functions
+            "عشوائي_بذره" | "عشوائي_بذرة" => "shahin_random_seed".to_string(),
+            "عشوائي_عشري" => "shahin_random_float".to_string(),
+            "عشوائي_صحيح" => "shahin_random_int".to_string(),
+            // Time functions
+            "وقت_حالي_ملي" => "shahin_get_time_ms".to_string(),
+            "وقت_نوم" => "shahin_time_sleep".to_string(),
+            _ => NameSanitizer::sanitize(&func_name),
+        };
+
+        mir.name = Some(ir_name.clone());
+
+        // Set entry point flags based on function name
+        // Priority: 1 (highest) for explicit main, 10 for auto-detected main
+        if matches!(
+            func_name.as_str(),
+            "الرئيسيه" | "الرئيسية" | "main" | "Main" | "MAIN"
+        ) {
+            mir.is_entry = true;
+            mir.entry_priority = 1; // Highest priority for explicit main
+        } else if func_name.contains("الرئيس") && func_name.contains("يه") {
+            mir.is_entry = true;
+            mir.entry_priority = 10; // Auto-detected Arabic main
+        }
+
+        // Store function return type for later use in call expressions
+        // Use the IR name (ir_name) as the key, not the Arabic name (func_name)
+        let return_type = if let Some(ref ret_id) = func.return_type {
+            self.resolve_type_from_identifier(ret_id)
+        } else {
+            ShahinType::Number // Default return type
+        };
+        let return_type = self.specialize_type(return_type);
+        self.function_return_types
+            .insert(ir_name.clone(), return_type.clone());
+
+        // Set returns_struct flag for return-in-registers handling
+        mir.returns_struct = matches!(return_type, ShahinType::Struct(_, _));
+
+        // Set parameter count
+        mir.param_count = func.parameters.len();
+
+        let entry = mir.add_block();
+        mir.entry = entry;
+
+        // Reset state for this function
+        self.reset_scopes();
+        self.next_local_id = 0;
+        self.current_function = Some(mir.clone());
+
+        // Add parameters as locals
+        for param in &func.parameters {
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+            self.define_var(param.name.value.clone(), local_id);
+
+            // Get parameter type
+            let param_raw_type = if let Some(ty_id) = &param.param_type {
+                self.resolve_type_from_identifier(ty_id)
+            } else {
+                ShahinType::Number
+            };
+            let param_type = self
+                .type_context
+                .intern_type(self.specialize_type(param_raw_type));
+            mir.add_local(
+                param_type,
+                Mutability::Immutable,
+                Some(param.name.value.clone()),
+            );
+        }
+
+        // Add function body to entry block
+        let (_, end_block) = self.lower_block_statement(&func.body, &mut mir, entry);
+
+        // If the last block doesn't have a terminator, add a default return
+        let mut needs_implicit_return = false;
+        if let Some(b) = mir.blocks.get(end_block) {
+            if matches!(b.terminator, Terminator::Unreachable) {
+                needs_implicit_return = true;
+            }
+        }
+
+        if needs_implicit_return {
+            // Drop all active locals before implicit return, using a dedicated
+            // cleanup block so it is the last block by ID.
+            let cleanup_block = mir.add_block();
+            if let Some(b) = mir.blocks.get_mut(end_block) {
+                b.terminator = Terminator::Goto(cleanup_block);
+            }
+            self.drop_all_active_locals(&mut mir, cleanup_block, None);
+            if let Some(b) = mir.blocks.get_mut(cleanup_block) {
+                b.terminator = Terminator::Return { value: None };
+            }
+        }
+
+        mir
+    }
+
+    /// Lower a block statement to MIR
+    fn lower_block_statement(
+        &mut self,
+        block: &BlockStatement,
+        mir: &mut MirFunction,
+        mut current_block: BlockId,
+    ) -> (Operand, BlockId) {
+        // enter a new scope
+        self.enter_scope();
+
+        let mut last_op = Operand::Constant(Constant::Int(0));
+
+        // Track the next_local_id before entering the block so we can find
+        // which locals were declared inside it, and emit StorageDead on exit.
+        let locals_before = self.next_local_id;
+        let mut locals_before_last: Option<usize> = None;
+        let mut latest_active_block = current_block;
+
+        for (i, stmt) in block.statements.iter().enumerate() {
+            let is_last = i == block.statements.len() - 1;
+
+            if is_last {
+                if let Some(expr_stmt) = stmt.as_any().downcast_ref::<ExpressionStatement>() {
+                    if let Some(expr) = &expr_stmt.expression {
+                        locals_before_last = Some(self.next_local_id);
+                        let (op, b) = self.lower_expression(expr.as_ref(), mir, current_block);
+                        last_op = op;
+                        current_block = b;
+                        continue;
+                    }
+                }
+            }
+
+            let block_before = current_block;
+            current_block = self.lower_statement(stmt.as_ref(), mir, current_block);
+            // If the statement terminated the block (return/throw), the returned block
+            // is an unreachable continuation. Use the terminated block for scope cleanup.
+            if current_block != block_before {
+                latest_active_block = block_before;
+            }
+        }
+
+        // Emit Drop and StorageDead for every local declared inside this block,
+        // EXCEPT locals created by the last expression (they may be needed by the caller).
+        // If the last statement terminated the block (return/throw), the scope-exit drops
+        // are already handled by drop_all_active_locals — only emit StorageDead.
+        let block_was_terminated = current_block != latest_active_block;
+        let locals_after = self.next_local_id;
+        if locals_after > locals_before {
+            let locals_needing_drop: Vec<usize> = (locals_before..locals_after)
+                .rev()
+                .filter(|&local_id| {
+                    self.needs_drop(local_id, mir) && !self.moved_locals.contains(&local_id)
+                })
+                .collect();
+
+            if let Some(b) = mir.blocks.get_mut(latest_active_block) {
+                for local_id in (locals_before..locals_after).rev() {
+                    if let Some(before_last) = locals_before_last {
+                        if local_id >= before_last {
+                            continue;
+                        }
+                    }
+                    if !block_was_terminated && locals_needing_drop.contains(&local_id) {
+                        b.push_instruction(Instruction::Drop(Place::local_only(local_id)));
+                    }
+                    b.push_instruction(Instruction::StorageDead(local_id));
+                }
+            }
+        }
+
+        // exit the scope
+        self.exit_scope();
+
+        (last_op, current_block)
+    }
+
+    /// Lower a statement to MIR, returning the active block after statement execution
+    fn lower_statement(
+        &mut self,
+        stmt: &dyn Statement,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> BlockId {
+        let any = stmt.as_any();
+
+        // Try to downcast to each statement type
+        if let Some(var) = any.downcast_ref::<VarStatement>() {
+            self.lower_variable(var, mir, block)
+        } else if let Some(print_stmt) = any.downcast_ref::<PrintStatement>() {
+            self.lower_print_statement(print_stmt, mir, block)
+        } else if let Some(expr_stmt) = any.downcast_ref::<ExpressionStatement>() {
+            if let Some(expr) = &expr_stmt.expression {
+                // Lower the expression to an operand; use the returned block
+                let (_, b) = self.lower_expression(expr.as_ref(), mir, block);
+                b
+            } else {
+                block
+            }
+        } else if let Some(ret) = any.downcast_ref::<ReturnStatement>() {
+            self.lower_return(ret, mir, block)
+        } else if let Some(block_stmt) = any.downcast_ref::<BlockStatement>() {
+            let (_, b) = self.lower_block_statement(block_stmt, mir, block);
+            b
+        } else if let Some(for_stmt) = any.downcast_ref::<ForStatement>() {
+            self.lower_for_statement(for_stmt, mir, block)
+        } else if let Some(cfor_stmt) = any.downcast_ref::<CForStatement>() {
+            self.lower_c_for_statement(cfor_stmt, mir, block)
+        } else if let Some(_break_stmt) = any.downcast_ref::<BreakStatement>() {
+            if let Some(&(break_target, _)) = self.loop_target_stack.last() {
+                if let Some(b) = mir.blocks.get_mut(block) {
+                    b.terminator = Terminator::Break { target: break_target };
+                }
+                // Return the break target (no further statements in this block)
+                break_target
+            } else {
+                self.emit_diagnostic("break outside loop".to_string());
+                block
+            }
+        } else if let Some(_continue_stmt) = any.downcast_ref::<ContinueStatement>() {
+            if let Some(&(_, continue_target)) = self.loop_target_stack.last() {
+                if let Some(b) = mir.blocks.get_mut(block) {
+                    b.terminator = Terminator::Continue { target: continue_target };
+                }
+                continue_target
+            } else {
+                self.emit_diagnostic("continue outside loop".to_string());
+                block
+            }
+        } else if let Some(switch_stmt) = any.downcast_ref::<SwitchStatement>() {
+            self.lower_switch_statement(switch_stmt, mir, block)
+        } else {
+            // Other statement types - skip for now
+            block
+        }
+    }
+
+    fn lower_consuming_expression(
+        &mut self,
+        expr: &dyn crate::ast::Expression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        let (operand, next_block) = self.lower_expression(expr, mir, block);
+
+        if let Operand::Move(place) = &operand {
+            self.moved_locals.insert(place.local());
+        }
+
+        if expr.as_any().downcast_ref::<crate::ast::Identifier>().is_some() {
+            if let Operand::Copy(place) = &operand {
+                if self.needs_drop(place.local(), mir) {
+                    self.moved_locals.insert(place.local());
+                    return (Operand::Move(place.clone()), next_block);
+                }
+            }
+        }
+
+        (operand, next_block)
+    }
+
+    /// Lower a variable declaration to MIR
+    fn lower_variable(
+        &mut self,
+        var: &VarStatement,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> BlockId {
+        let local_id = self.next_local_id;
+        self.next_local_id += 1;
+
+        // Infer type from initializer if available, otherwise default to Number
+        let var_type = if let Some(ref value) = var.value {
+            self.infer_type_from_expression(value.as_ref(), mir)
+        } else {
+            self.type_context.intern_type(ShahinType::Number)
+        };
+
+        let mutability = Mutability::Immutable;
+
+        mir.add_local(var_type, mutability, Some(var.name.value.clone()));
+        self.define_var(var.name.value.clone(), local_id);
+
+        // Emit StorageLive when the variable is declared
+        // This is needed for NLL (Non-Lexical Lifetimes) analysis
+        if let Some(b) = mir.blocks.get_mut(block) {
+            b.push_instruction(Instruction::StorageLive(local_id));
+        }
+
+        let mut current_block = block;
+
+        // If there's an initializer, generate the assignment
+        if let Some(value) = &var.value {
+            // For struct literals, pass the target place to avoid creating a temporary
+            let target_place = Place::local_only(local_id);
+
+            // Special handling for reference expressions: &x, &mut x, &s.x, &mut s.x
+            if let Some(ref_expr) = value.as_any().downcast_ref::<ReferenceExpression>() {
+                let inner_expr = &ref_expr.expression;
+                let inner_any = inner_expr.as_any();
+                let borrow_kind = if ref_expr.is_mutable {
+                    BorrowKind::Mutable
+                } else {
+                    BorrowKind::Shared
+                };
+
+                // Handle &identifier
+                if let Some(inner_ident) = inner_any.downcast_ref::<Identifier>() {
+                    if let Some(src_local_id) = self.lookup_var(&inner_ident.value) {
+                        eprintln!(
+                            "DEBUG ref_expr: creating ref for target var = {}",
+                            var.name.value
+                        );
+
+                        let ref_local_id = self.next_local_id;
+                        self.next_local_id += 1;
+
+                        let src_type_id = mir.locals[src_local_id].ty;
+                        let src_shahin_ty = self
+                            .type_context
+                            .lookup(src_type_id)
+                            .cloned()
+                            .unwrap_or(ShahinType::Unknown);
+
+                        let ref_type = self.type_context.intern_type(ShahinType::Ref(
+                            Box::new(src_shahin_ty),
+                            ref_expr.is_mutable,
+                        ));
+                        mir.add_local(ref_type, Mutability::Immutable, None);
+                        let ref_place = Place::local_only(ref_local_id);
+
+                        let src_place = Place::local_only(src_local_id);
+                        let src_place_for_borrow = src_place.clone();
+                        let rvalue = Rvalue::Borrow(borrow_kind, src_place);
+                        let instruction = Instruction::Assign(ref_place.clone(), rvalue);
+
+                        if let Some(b) = mir.blocks.get_mut(current_block) {
+                            let stmt_idx = b.instructions.len();
+                            b.push_instruction(instruction);
+                            self.register_borrow(
+                                mir,
+                                borrow_kind,
+                                src_place_for_borrow,
+                                current_block,
+                                stmt_idx,
+                            );
+
+                            if ref_local_id >= mir.borrow_source.len() {
+                                mir.borrow_source.resize(ref_local_id + 1, None);
+                            }
+                            mir.borrow_source[ref_local_id] = Some(src_local_id);
+                        }
+
+                        let var_name = var.name.value.clone();
+                        eprintln!(
+                            "DEBUG: Redefining var '{}' to use ref_local {}",
+                            var_name, ref_local_id
+                        );
+                        self.redefine_var(var_name, ref_local_id);
+
+                        return current_block;
+                    }
+                }
+
+                // Handle &s.x and &mut s.x — borrow a struct field (split-borrow support)
+                if let Some(field_access) = inner_any.downcast_ref::<FieldAccess>() {
+                    if let Some(inner_ident) = field_access.object.as_any().downcast_ref::<Identifier>() {
+                        if let Some(src_local_id) = self.lookup_var(&inner_ident.value) {
+                            let struct_name = self.get_struct_name(field_access.object.as_ref(), mir)
+                                .unwrap_or_default();
+                            let field_name = &field_access.field.value;
+
+                            if let Some(type_id) = self.type_context.lookup_by_name(&struct_name) {
+                                if let Some(fields) = self.type_context.get_struct_fields(type_id) {
+                                    if let Some(field_idx) = fields.iter().position(|(n, _)| n == field_name) {
+                                        let field_ty = fields[field_idx].1.clone();
+                                        let ref_type = self.type_context.intern_type(ShahinType::Ref(
+                                            Box::new(field_ty),
+                                            ref_expr.is_mutable,
+                                        ));
+
+                                        let ref_local_id = self.next_local_id;
+                                        self.next_local_id += 1;
+                                        mir.add_local(ref_type, Mutability::Immutable, None);
+                                        let ref_place = Place::local_only(ref_local_id);
+
+                                        let borrow_place = Place::Local {
+                                            local: src_local_id,
+                                            projection: vec![Projection::Field(field_idx as FieldId)],
+                                        };
+
+                                        let rvalue = Rvalue::Borrow(borrow_kind, borrow_place.clone());
+                                        let instruction = Instruction::Assign(ref_place.clone(), rvalue);
+
+                                        if let Some(b) = mir.blocks.get_mut(current_block) {
+                                            let stmt_idx = b.instructions.len();
+                                            b.push_instruction(instruction);
+                                            self.register_borrow(mir, borrow_kind, borrow_place, current_block, stmt_idx);
+
+                                            if ref_local_id >= mir.borrow_source.len() {
+                                                mir.borrow_source.resize(ref_local_id + 1, None);
+                                            }
+                                            mir.borrow_source[ref_local_id] = Some(src_local_id);
+                                        }
+
+                                        let var_name = var.name.value.clone();
+                                        self.redefine_var(var_name, ref_local_id);
+                                        return current_block;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                let (operand, new_block) =
+                    if value.as_any().downcast_ref::<StructLiteral>().is_some() {
+                        // Pass the target place for struct literals
+                        self.lower_struct_literal(
+                            value.as_any().downcast_ref::<StructLiteral>().unwrap(),
+                            mir,
+                            current_block,
+                            Some(target_place.clone()),
+                        )
+                    } else {
+                        self.lower_consuming_expression(value.as_ref(), mir, current_block)
+                    };
+                current_block = new_block;
+
+                // Check if this is a closure assignment - if so, register the mapping
+                if let Some(closure) = value.as_any().downcast_ref::<ClosureLiteral>() {
+                    // Get the actual closure name that was generated
+                    // Since the closure was already lowered, we can get it from the closure_functions
+                    if let Some(ClosureLiteral { span: _, .. }) =
+                        value.as_any().downcast_ref::<ClosureLiteral>()
+                    {
+                        // Get the last closure function that was added
+                        if let Some(last_closure) = self.closure_functions.last() {
+                            if let Some(name) = &last_closure.name {
+                                // Store captured variable names and modes alongside the function name
+                                let cap_info: Vec<(String, CaptureMode)> = closure
+                                    .captures
+                                    .borrow()
+                                    .iter()
+                                    .map(|c| (c.name.clone(), c.mode.clone()))
+                                    .collect();
+                                self.closure_var_map
+                                    .insert(var.name.value.clone(), (name.clone(), cap_info));
+                            }
+                        }
+                    }
+                }
+
+                // Add assignment instruction (only if not struct literal, which already wrote to target)
+                if value.as_any().downcast_ref::<StructLiteral>().is_none() {
+                    let place = Place::local_only(local_id);
+                    let rvalue = Rvalue::Use(operand);
+                    let instruction = Instruction::Assign(place, rvalue);
+
+                    if let Some(b) = mir.blocks.get_mut(current_block) {
+                        b.push_instruction(instruction);
+                    }
+                }
+            }
+        }
+
+        current_block
+    }
+
+    /// Lower a print statement to MIR
+    fn lower_print_statement(
+        &mut self,
+        print_stmt: &PrintStatement,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> BlockId {
+        let mut current_block = block;
+
+        // Lower the expression to print
+        let (arg_op, new_block) =
+            self.lower_expression(print_stmt.expression.as_ref(), mir, current_block);
+        current_block = new_block;
+
+        // Create a call terminator - use @print directly
+        // The IR generation will handle loading pointer values
+        let map_block = mir.add_block();
+
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            b.terminator = Terminator::Call {
+                func: Operand::Constant(Constant::Int(-1)), // -1 indicates print
+                args: vec![arg_op],
+                destination: None,
+                target: map_block,
+                unwind: map_block,
+                return_type: None,
+            };
+        }
+
+        map_block
+    }
+
+    /// Infer type from expression
+    fn infer_type_from_expression(&mut self, expr: &dyn Expression, mir: &MirFunction) -> TypeId {
+        let any = expr.as_any();
+
+        if any.downcast_ref::<IntegerLiteral>().is_some() {
+            return self.type_context.intern_type(ShahinType::Number);
+        }
+        if any.downcast_ref::<StringLiteral>().is_some() {
+            return self.type_context.intern_type(ShahinType::Str);
+        }
+        if any.downcast_ref::<BooleanLiteral>().is_some() {
+            return self.type_context.intern_type(ShahinType::Boolean);
+        }
+        if any.downcast_ref::<FloatLiteral>().is_some() {
+            return self.type_context.intern_type(ShahinType::Float);
+        }
+
+        // Handle identifiers - look up their type in MIR locals
+        if let Some(ident) = any.downcast_ref::<Identifier>() {
+            if let Some(local_id) = self.lookup_var(&ident.value) {
+                if local_id < mir.locals.len() {
+                    return mir.locals[local_id].ty;
+                }
+            }
+        }
+
+        // Handle reference expressions: &x or &mut x
+        if let Some(ref_expr) = any.downcast_ref::<ReferenceExpression>() {
+            let inner_type_id = self.infer_type_from_expression(ref_expr.expression.as_ref(), mir);
+            if let Some(inner_type) = self.type_context.lookup(inner_type_id) {
+                return self.type_context.intern_type(ShahinType::Ref(
+                    Box::new(inner_type.clone()),
+                    ref_expr.is_mutable,
+                ));
+            }
+        }
+
+        // Handle field access - return the field type if we can determine the struct
+        if let Some(field_access) = any.downcast_ref::<FieldAccess>() {
+            if let Some(struct_name) = self.get_struct_name(field_access.object.as_ref(), mir) {
+                // Normalize struct name for lookup
+                let normalized_name = struct_name.replace('\u{0647}', "\u{0629}");
+                if let Some(type_id) = self.type_context.lookup_by_name(&normalized_name) {
+                    if let Some(ShahinType::Struct(_, fields)) = self.type_context.lookup(type_id) {
+                        for (fname, fty) in fields {
+                            if fname == &field_access.field.value {
+                                return self.type_context.intern_type(fty.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Handle struct literal - return the struct type
+        if let Some(struct_expr) = any.downcast_ref::<StructLiteral>() {
+            let struct_type_name = struct_expr.struct_type.value.clone();
+            // Normalize the struct name for lookup and storage
+            let normalized_name = struct_type_name.replace('\u{0647}', "\u{0629}");
+
+            eprintln!(
+                "DEBUG infer_type_from_expression: processing struct literal '{}'",
+                normalized_name
+            );
+
+            // First, try to look up the instantiated type from semantic analysis
+            // This has the correctly substituted field types!
+            if let Some(instantiated_type) = self.instantiated_struct_types.get(&normalized_name) {
+                eprintln!(
+                    "DEBUG get_type_for_expression: found instantiated struct type for '{}': {:?}",
+                    normalized_name, instantiated_type
+                );
+                return self.type_context.intern_type(instantiated_type.clone());
+            }
+            // Also try without normalization
+            if let Some(instantiated_type) = self.instantiated_struct_types.get(&struct_type_name) {
+                eprintln!(
+                    "DEBUG get_type_for_expression: found instantiated struct type for '{}': {:?}",
+                    struct_type_name, instantiated_type
+                );
+                return self.type_context.intern_type(instantiated_type.clone());
+            }
+
+            // Look up the struct type from type context by name
+            if let Some(type_id) = self.type_context.lookup_by_name(&normalized_name) {
+                return type_id;
+            }
+
+            // If not found, still try to get fields from instantiated_struct_types
+            // This handles generic types like "زوج<ب, ا>"
+            if normalized_name.contains('<') {
+                // Parse the type params from the generic name (e.g., "ب", "ا" from "زوج<ب, ا>")
+                let start_idx = normalized_name.find('<').unwrap_or(0);
+                let end_idx = normalized_name.rfind('>').unwrap_or(normalized_name.len());
+                let params_str = &normalized_name[start_idx + 1..end_idx];
+                let param_names: Vec<String> = params_str
+                    .split(',')
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .collect();
+
+                // Try to find a matching instantiated type by comparing resolved param types
+                for (name, ty) in &self.instantiated_struct_types {
+                    if let ShahinType::Struct(_, fields) = ty {
+                        if !fields.is_empty() && fields.len() == param_names.len() {
+                            // Resolve each param name to its concrete type using current_generic_params
+                            let mut resolved_params: Vec<ShahinType> = Vec::new();
+                            for pn in &param_names {
+                                if let Some(ct) = self.current_generic_params.get(pn) {
+                                    resolved_params.push(ct.clone());
+                                } else {
+                                    resolved_params.clear();
+                                    break;
+                                }
+                            }
+
+                            // Check if resolved params match the field types
+                            if resolved_params.len() == fields.len() {
+                                let mut all_match = true;
+                                for ((_, field_type), resolved) in
+                                    fields.iter().zip(resolved_params.iter())
+                                {
+                                    if !self.types_match(field_type, resolved) {
+                                        all_match = false;
+                                        break;
+                                    }
+                                }
+                                if all_match {
+                                    // Use the fields from this instantiated type!
+                                    return self.type_context.intern_type(ShahinType::Struct(
+                                        name.clone(),
+                                        fields.clone(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Last resort: create with empty fields
+            return self.type_context.intern_type(ShahinType::Struct(
+                normalized_name,
+                Vec::new(), // Fields will be filled in from struct definition
+            ));
+        }
+
+        // Handle enum variant access - return the enum type
+        if let Some(enum_variant) = any.downcast_ref::<EnumVariantAccess>() {
+            let enum_name = &enum_variant.enum_type.value;
+            // Look up the enum type from type context
+            if let Some(type_id) = self.type_context.lookup_by_name(enum_name) {
+                return type_id;
+            }
+        }
+
+        // Handle call expressions - use the function's return type from our map
+        if let Some(call) = any.downcast_ref::<CallExpression>() {
+            // Get the function name
+            if let Some(ident) = call.function.as_any().downcast_ref::<Identifier>() {
+                use crate::name_sanitizer::NameSanitizer;
+                let original_name = &ident.value;
+                let sanitized_name = NameSanitizer::sanitize(original_name);
+
+                // Check if this is a generic function
+                let is_generic = self.generic_functions.contains_key(original_name)
+                    || self.generic_functions.contains_key(&sanitized_name);
+
+                if is_generic {
+                    // For generic functions, we need to infer the return type based on arguments
+                    // Collect concrete types from arguments
+                    let mut concrete_types: Vec<ShahinType> = Vec::new();
+                    for arg_expr in &call.arguments {
+                        let arg_type_id = self.infer_type_from_expression(arg_expr.as_ref(), mir);
+                        if let Some(shahin_type) = self.type_context.lookup(arg_type_id) {
+                            concrete_types.push(shahin_type.clone());
+                        }
+                    }
+
+                    // For generic functions, use fuzzy lookup directly (like lower_call_expression does)
+                    if let Some(gen_func) = self
+                        .generic_functions
+                        .get(original_name)
+                        .or_else(|| self.generic_functions.get(&sanitized_name))
+                    {
+                        if let Some(ref ret_id) = gen_func.return_type {
+                            // Get the raw return type name from AST
+                            let raw_ret_type_name = ret_id.value.clone();
+
+                            // Get type parameter names from function definition
+                            let type_param_names: Vec<String> = gen_func
+                                .type_params
+                                .iter()
+                                .map(|tp| tp.name.value.clone())
+                                .collect();
+
+                            // Build mapping from type param names to concrete types
+                            let mut param_to_concrete: std::collections::HashMap<
+                                String,
+                                ShahinType,
+                            > = std::collections::HashMap::new();
+                            for (i, param_name) in type_param_names.iter().enumerate() {
+                                if i < concrete_types.len() {
+                                    param_to_concrete
+                                        .insert(param_name.clone(), concrete_types[i].clone());
+                                }
+                            }
+
+                            // Extract base struct name and do fuzzy lookup
+                            let base_struct_name = raw_ret_type_name
+                                .split('<')
+                                .next()
+                                .unwrap_or(&raw_ret_type_name)
+                                .trim()
+                                .to_string();
+
+                            // Try fuzzy lookup in instantiated_struct_types
+                            for (key, ty) in &self.instantiated_struct_types {
+                                if key.starts_with(&base_struct_name) {
+                                    if let ShahinType::Struct(_, ref inst_fields) = ty {
+                                        // Substitute type vars in fields
+                                        let mut substituted_fields: Vec<(String, ShahinType)> =
+                                            Vec::new();
+                                        let mut all_concrete = true;
+                                        for (fname, ftype) in inst_fields {
+                                            let substituted = self.substitute_type_vars(
+                                                ftype,
+                                                &param_to_concrete,
+                                                &type_param_names,
+                                                &concrete_types,
+                                            );
+                                            if matches!(substituted, ShahinType::TypeVar(_)) {
+                                                all_concrete = false;
+                                            }
+                                            substituted_fields.push((fname.clone(), substituted));
+                                        }
+
+                                        if all_concrete {
+                                            let result =
+                                                ShahinType::Struct(key.clone(), substituted_fields);
+                                            return self.type_context.intern_type(result);
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Fallback: create struct directly using field substitution
+                            // Get the struct definition to find field order
+                            if let Some(gen_func) = self
+                                .generic_functions
+                                .get(original_name)
+                                .or_else(|| self.generic_functions.get(&sanitized_name))
+                            {
+                                if let Some(ref ret_id) = gen_func.return_type {
+                                    let ret_type_name = ret_id.value.clone();
+                                    if ret_type_name.contains('<') {
+                                        // Parse type args from return type: "زوج<ب, ا>"
+                                        let args_start = ret_type_name.find('<').unwrap() + 1;
+                                        let args_end = ret_type_name.rfind('>').unwrap();
+                                        let type_arg_order: Vec<&str> = ret_type_name
+                                            [args_start..args_end]
+                                            .split(',')
+                                            .map(|s| s.trim())
+                                            .collect();
+
+                                        // Map each type arg to the corresponding concrete type by position
+                                        let mut ordered_concrete: Vec<ShahinType> = Vec::new();
+                                        for type_arg in &type_arg_order {
+                                            for (param_idx, param_name) in
+                                                type_param_names.iter().enumerate()
+                                            {
+                                                if *param_name == *type_arg {
+                                                    if param_idx < concrete_types.len() {
+                                                        ordered_concrete.push(
+                                                            concrete_types[param_idx].clone(),
+                                                        );
+                                                    }
+                                                    break;
+                                                }
+                                            }
+                                        }
+
+                                        // Get struct fields from definition and substitute
+                                        let def_key = base_struct_name.clone();
+                                        if let Some(type_id) =
+                                            self.type_context.lookup_by_name(&def_key)
+                                        {
+                                            if let Some(ShahinType::Struct(_, def_fields)) =
+                                                self.type_context.lookup(type_id)
+                                            {
+                                                let mut final_fields: Vec<(String, ShahinType)> =
+                                                    Vec::new();
+                                                for (i, (fname, _)) in def_fields.iter().enumerate()
+                                                {
+                                                    if i < ordered_concrete.len() {
+                                                        final_fields.push((
+                                                            fname.clone(),
+                                                            ordered_concrete[i].clone(),
+                                                        ));
+                                                    }
+                                                }
+                                                let result = ShahinType::Struct(
+                                                    base_struct_name.clone(),
+                                                    final_fields,
+                                                );
+                                                return self.type_context.intern_type(result);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Non-generic function - use the simple lookup
+                let func_name = crate::ast_to_mir::get_c_runtime_name(original_name);
+
+                // Look up the return type from our map
+                if let Some(return_type) = self.function_return_types.get(&func_name) {
+                    return self.type_context.intern_type(return_type.clone());
+                }
+            }
+        }
+
+        // Handle array literals
+        if let Some(arr) = any.downcast_ref::<ArrayLiteral>() {
+            let elem_type_id = if let Some(first) = arr.elements.first() {
+                self.infer_type_from_expression(first.as_ref(), mir)
+            } else {
+                self.type_context.intern_type(ShahinType::Number)
+            };
+            let elem_type = self.type_context.lookup(elem_type_id)
+                .cloned()
+                .unwrap_or(ShahinType::Number);
+            return self.type_context.intern_type(ShahinType::Array(Box::new(elem_type)));
+        }
+
+        // Default to Number
+        self.type_context.intern_type(ShahinType::Number)
+    }
+
+    /// Lower an expression to an operand
+    fn lower_expression(
+        &mut self,
+        expr: &dyn Expression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        let any = expr.as_any();
+
+        // Handle different expression types
+        if let Some(int_lit) = any.downcast_ref::<IntegerLiteral>() {
+            return (Operand::Constant(Constant::Int(int_lit.value)), block);
+        }
+        if let Some(string_lit) = any.downcast_ref::<StringLiteral>() {
+            return (
+                Operand::Constant(Constant::String(string_lit.value.clone())),
+                block,
+            );
+        }
+        if let Some(bool_lit) = any.downcast_ref::<BooleanLiteral>() {
+            return (
+                Operand::Constant(Constant::Int(if bool_lit.value { 1 } else { 0 })),
+                block,
+            );
+        }
+        if let Some(float_lit) = any.downcast_ref::<FloatLiteral>() {
+            return (Operand::Constant(Constant::Float(float_lit.value)), block);
+        }
+        if let Some(ident) = any.downcast_ref::<Identifier>() {
+            // First, try to find as a local variable.
+            // Lowering always returns a copy; consuming contexts decide when to move.
+            if let Some(local_id) = self.lookup_var(&ident.value) {
+                return (Operand::Copy(Place::local_only(local_id)), block);
+            }
+
+            // If not found as local variable, check if it's a field of 'self' (ذات/هذا)
+            // This handles the case where struct fields are accessed directly in method body
+            let field_name = ident.value.clone();
+            if let Some(self_local_id) = self.lookup_var("ذات") {
+                // Found 'self', check if the field exists in the struct
+                if self_local_id < mir.locals.len() {
+                    let local = &mir.locals[self_local_id];
+                    let types = self.type_context.types();
+                    let type_idx = local.ty.0;
+                    if type_idx < types.len() {
+                        let mut ty = types[type_idx].clone();
+                        // Dereference if needed
+                        while let ShahinType::Ref(inner, _) = &ty {
+                            ty = *inner.clone();
+                        }
+
+                        // Check if it's a struct and has this field
+                        if let ShahinType::Struct(_, fields) = &ty {
+                            // Check if field exists
+                            for (name, field_type) in fields {
+                                if name == &field_name {
+                                    // Found the field! Generate FieldAccess
+                                    let self_place = Place::local_only(self_local_id);
+
+                                    // Create a new local for the field access result
+                                    let local_id = self.next_local_id;
+                                    self.next_local_id += 1;
+                                    let type_id = self.type_context.intern_type(field_type.clone());
+                                    mir.add_local(type_id, Mutability::Immutable, None);
+                                    let place = Place::local_only(local_id);
+
+                                    if let Some(b) = mir.blocks.get_mut(block) {
+                                        b.push_instruction(Instruction::Assign(
+                                            place.clone(),
+                                            Rvalue::FieldAccess {
+                                                object: Operand::Copy(self_place),
+                                                field: field_name.clone(),
+                                                struct_type: "".to_string(), // Will be resolved later
+                                            },
+                                        ));
+                                    }
+
+                                    return (Operand::Copy(place), block);
+                                }
+                            }
+                        }
+
+                        // Also handle Generic type (e.g., حاوية<عدد>)
+                        if let ShahinType::Generic(struct_name, type_args) = &ty {
+                            // Look up in instantiated_struct_types which has fully substituted field types
+                            // Try different key formats - the instantiated type might have a different name
+                            let mut found_inst_type: Option<&ShahinType> = None;
+                            let mut found_inst_name: String = struct_name.clone();
+
+                            // Try direct lookup first
+                            if let Some(inst_type) = self.instantiated_struct_types.get(struct_name)
+                            {
+                                found_inst_type = Some(inst_type);
+                            }
+
+                            // If not found, try to find by matching type args
+                            if found_inst_type.is_none() {
+                                for (inst_name, inst_ty) in &self.instantiated_struct_types {
+                                    if let ShahinType::Generic(inst_gen_name, inst_args) = inst_ty {
+                                        if *inst_gen_name == *struct_name
+                                            && *inst_args == *type_args
+                                        {
+                                            found_inst_type = Some(inst_ty);
+                                            found_inst_name = inst_name.clone();
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if let Some(inst_type) = found_inst_type {
+                                if let ShahinType::Struct(_, fields) = inst_type {
+                                    for (name, field_type) in fields {
+                                        if name == &field_name {
+                                            let self_place = Place::local_only(self_local_id);
+
+                                            let local_id = self.next_local_id;
+                                            self.next_local_id += 1;
+                                            let type_id =
+                                                self.type_context.intern_type(field_type.clone());
+                                            mir.add_local(type_id, Mutability::Immutable, None);
+                                            let place = Place::local_only(local_id);
+
+                                            if let Some(b) = mir.blocks.get_mut(block) {
+                                                b.push_instruction(Instruction::Assign(
+                                                    place.clone(),
+                                                    Rvalue::FieldAccess {
+                                                        object: Operand::Copy(self_place),
+                                                        field: field_name.clone(),
+                                                        struct_type: found_inst_name.clone(),
+                                                    },
+                                                ));
+                                            }
+
+                                            return (Operand::Copy(place), block);
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Fallback: try to use type args directly for simple substitution
+                            // This handles the case where we have Generic("حاوية", [Number])
+                            // and need to find field "عنصر" which corresponds to the first type param
+                            // But this requires knowing which field corresponds to which param
+                            // For now, just try to get from first type arg if there's only one field
+                            if type_args.len() == 1 {
+                                let concrete_type = &type_args[0];
+
+                                let self_place = Place::local_only(self_local_id);
+
+                                let local_id = self.next_local_id;
+                                self.next_local_id += 1;
+                                let type_id = self.type_context.intern_type(concrete_type.clone());
+                                mir.add_local(type_id, Mutability::Immutable, None);
+                                let place = Place::local_only(local_id);
+
+                                if let Some(b) = mir.blocks.get_mut(block) {
+                                    b.push_instruction(Instruction::Assign(
+                                        place.clone(),
+                                        Rvalue::FieldAccess {
+                                            object: Operand::Copy(self_place),
+                                            field: field_name.clone(),
+                                            struct_type: struct_name.clone(),
+                                        },
+                                    ));
+                                }
+
+                                return (Operand::Copy(place), block);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Handle reference expressions: &x, &mut x, &s.x, &mut s.x
+        if let Some(ref_expr) = any.downcast_ref::<ReferenceExpression>() {
+            let inner_expr = &ref_expr.expression;
+            let inner_any = inner_expr.as_any();
+            let borrow_kind = if ref_expr.is_mutable {
+                BorrowKind::Mutable
+            } else {
+                BorrowKind::Shared
+            };
+
+            // Try to get the identifier from the inner expression
+            if let Some(inner_ident) = inner_any.downcast_ref::<Identifier>() {
+                if let Some(local_id) = self.lookup_var(&inner_ident.value) {
+                    let place = Place::local_only(local_id);
+                    let inner_type = mir.locals.get(local_id)
+                        .and_then(|d| self.type_context.lookup(d.ty))
+                        .cloned()
+                        .unwrap_or(ShahinType::Number);
+
+                    let ref_local_id = self.next_local_id;
+                    self.next_local_id += 1;
+
+                    let ref_type = self.type_context.intern_type(ShahinType::Ref(
+                        Box::new(inner_type),
+                        ref_expr.is_mutable,
+                    ));
+                    mir.add_local(ref_type, Mutability::Immutable, None);
+                    let ref_place = Place::local_only(ref_local_id);
+
+                    let borrow_place = place.clone();
+                    let instruction =
+                        Instruction::Assign(ref_place.clone(), Rvalue::Borrow(borrow_kind, place));
+
+                    if let Some(b) = mir.blocks.get_mut(block) {
+                        let stmt_idx = b.instructions.len();
+                        b.push_instruction(instruction);
+                        self.register_borrow(mir, borrow_kind, borrow_place, block, stmt_idx);
+                    }
+
+                    return (Operand::Copy(ref_place), block);
+                }
+            }
+
+            // Handle &s.x and &mut s.x — borrow a struct field (split-borrow support)
+            if let Some(field_access) = inner_any.downcast_ref::<FieldAccess>() {
+                if let Some(inner_ident) = field_access.object.as_any().downcast_ref::<Identifier>() {
+                    if let Some(local_id) = self.lookup_var(&inner_ident.value) {
+                        let struct_name = self.get_struct_name(field_access.object.as_ref(), mir)
+                            .unwrap_or_default();
+                        let field_name = &field_access.field.value;
+
+                        // Find the field index in the struct
+                        if let Some(type_id) = self.type_context.lookup_by_name(&struct_name) {
+                            if let Some(fields) = self.type_context.get_struct_fields(type_id) {
+                                if let Some(field_idx) = fields.iter().position(|(n, _)| n == field_name) {
+                                    let field_type = fields[field_idx].1.clone();
+                                    let ref_type = self.type_context.intern_type(ShahinType::Ref(
+                                        Box::new(field_type),
+                                        ref_expr.is_mutable,
+                                    ));
+
+                                    let ref_local_id = self.next_local_id;
+                                    self.next_local_id += 1;
+                                    mir.add_local(ref_type, Mutability::Immutable, None);
+                                    let ref_place = Place::local_only(ref_local_id);
+
+                                    // Create the borrowed place with field projection
+                                    let borrow_place = Place::Local {
+                                        local: local_id,
+                                        projection: vec![Projection::Field(field_idx as FieldId)],
+                                    };
+
+                                    let instruction = Instruction::Assign(
+                                        ref_place.clone(),
+                                        Rvalue::Borrow(borrow_kind, borrow_place.clone()),
+                                    );
+
+                                    if let Some(b) = mir.blocks.get_mut(block) {
+                                        let stmt_idx = b.instructions.len();
+                                        b.push_instruction(instruction);
+                                        self.register_borrow(mir, borrow_kind, borrow_place, block, stmt_idx);
+                                    }
+
+                                    return (Operand::Copy(ref_place), block);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            return (Operand::Constant(Constant::Int(0)), block);
+        }
+        if let Some(infix) = any.downcast_ref::<InfixExpression>() {
+            return self.lower_infix_expression(infix, mir, block);
+        }
+        if let Some(call) = any.downcast_ref::<CallExpression>() {
+            return self.lower_call_expression(call, mir, block);
+        }
+        if let Some(if_expr) = any.downcast_ref::<IfExpression>() {
+            return self.lower_if_expression(if_expr, mir, block);
+        }
+        if let Some(if_let_expr) = any.downcast_ref::<IfLetExpression>() {
+            return self.lower_if_let_expression(if_let_expr, mir, block);
+        }
+        if let Some(while_expr) = any.downcast_ref::<WhileExpression>() {
+            let new_block = self.lower_while_expression(while_expr, mir, block);
+            return (Operand::Constant(Constant::Int(0)), new_block); // While returns void/0
+        }
+        if let Some(while_let_expr) = any.downcast_ref::<WhileLetExpression>() {
+            let new_block = self.lower_while_let_expression(while_let_expr, mir, block);
+            return (Operand::Constant(Constant::Int(0)), new_block); // WhileLet returns void/0
+        }
+        if let Some(match_expr) = any.downcast_ref::<MatchExpression>() {
+            return self.lower_match_expression(match_expr, mir, block);
+        }
+
+        if let Some(array_expr) = any.downcast_ref::<ArrayLiteral>() {
+            return self.lower_array_literal(array_expr, mir, block);
+        }
+        if let Some(index_expr) = any.downcast_ref::<IndexExpression>() {
+            return self.lower_index_expression(index_expr, mir, block);
+        }
+        if let Some(struct_expr) = any.downcast_ref::<StructLiteral>() {
+            return self.lower_struct_literal(struct_expr, mir, block, None);
+        }
+        if let Some(field_expr) = any.downcast_ref::<FieldAccess>() {
+            return self.lower_field_access(field_expr, mir, block);
+        }
+        if let Some(method_call) = any.downcast_ref::<MethodCall>() {
+            return self.lower_method_call(method_call, mir, block);
+        }
+        if let Some(enum_ctor) = any.downcast_ref::<EnumConstructor>() {
+            return self.lower_enum_constructor(enum_ctor, mir, block);
+        }
+        if let Some(enum_variant) = any.downcast_ref::<EnumVariantAccess>() {
+            // Get the variant index from the type context
+            let enum_name = &enum_variant.enum_type.value;
+            let variant_name = &enum_variant.variant.value;
+
+            // Look up the enum in the type context to find the variant index
+            if let Some(type_id) = self.type_context.lookup_by_name(enum_name) {
+                if let Some(ShahinType::Enum(_, variants)) = self.type_context.lookup(type_id) {
+                    for (index, variant) in variants.iter().enumerate() {
+                        if variant.name == *variant_name {
+                            return (Operand::Constant(Constant::Int(index as i64)), block);
+                        }
+                    }
+                }
+            }
+            // Fallback: return 0
+            return (Operand::Constant(Constant::Int(0)), block);
+        }
+        // Handle dereference expressions: *ptr
+        if let Some(deref_expr) = any.downcast_ref::<DereferenceExpression>() {
+            // Get the expression being dereferenced
+            let inner_expr = &deref_expr.expression;
+            let inner_any = inner_expr.as_any();
+
+            // Handle dereference assignment: *ptr = value
+            // AST: Dereference(Infix(=, ptr, value))
+            if let Some(infix) = inner_any.downcast_ref::<InfixExpression>() {
+                if infix.operator == "=" {
+                    if let Some(inner_ident) = infix.left.as_any().downcast_ref::<Identifier>() {
+                        if let Some(ptr_local_id) = self.lookup_var(&inner_ident.value) {
+                            let (right_op, b2) = self.lower_expression(infix.right.as_ref(), mir, block);
+                            let dest_place = Place::Local {
+                                local: ptr_local_id,
+                                projection: vec![Projection::Deref],
+                            };
+                            if let Some(b) = mir.blocks.get_mut(b2) {
+                                b.push_instruction(Instruction::Assign(
+                                    dest_place.clone(),
+                                    Rvalue::Use(right_op.clone()),
+                                ));
+                            }
+                            return (right_op, b2);
+                        }
+                    }
+                }
+            }
+
+            // Try to get the identifier from the inner expression
+            if let Some(inner_ident) = inner_any.downcast_ref::<Identifier>() {
+                if let Some(local_id) = self.lookup_var(&inner_ident.value) {
+                    // For dereference, we need to create a temporary local to hold the result
+                    // Use Number type as default (can be improved with proper type inference)
+                    let result_local_id = self.next_local_id;
+                    self.next_local_id += 1;
+
+                    // Add the result local to MIR - use Number type
+                    let var_type = self.type_context.intern_type(ShahinType::Number);
+                    mir.add_local(var_type, Mutability::Immutable, None);
+                    let result_place = Place::local_only(result_local_id);
+
+                    // The place we're dereferencing (the pointer)
+                    let pointer_place = Place::local_only(local_id);
+
+                    // Create the dereference instruction
+                    let instruction = Instruction::Assign(
+                        result_place.clone(),
+                        Rvalue::Dereference(pointer_place),
+                    );
+
+                    if let Some(b) = mir.blocks.get_mut(block) {
+                        b.push_instruction(instruction);
+                    }
+
+                    // Return the result as an operand
+                    return (Operand::Copy(result_place), block);
+                }
+            }
+            // If we can't find the variable, return 0
+            return (Operand::Constant(Constant::Int(0)), block);
+        }
+
+        // Handle ClosureLiteral (lambda/closure expression)
+        if let Some(closure) = any.downcast_ref::<ClosureLiteral>() {
+            return self.lower_closure_literal(closure, mir, block);
+        }
+
+        // Handle Try-Catch expression
+        if let Some(try_catch) = any.downcast_ref::<TryCatchExpression>() {
+            return self.lower_try_catch_expression(try_catch, mir, block);
+        }
+
+        // Handle Throw expression
+        if let Some(throw) = any.downcast_ref::<ThrowExpression>() {
+            return self.lower_throw_expression(throw, mir, block);
+        }
+
+        // Handle Question expression (? operator)
+        if let Some(question) = any.downcast_ref::<QuestionExpression>() {
+            return self.lower_question_expression(question, mir, block);
+        }
+
+        // Handle PrefixExpression (!, -, ~ operators)
+        if let Some(prefix) = any.downcast_ref::<PrefixExpression>() {
+            let (right_op, right_block) = self.lower_expression(prefix.right.as_ref(), mir, block);
+            let result_local_id = self.next_local_id;
+            self.next_local_id += 1;
+            let result_type = self.type_context.intern_type(ShahinType::Number);
+            mir.add_local(result_type, Mutability::Mutable, None);
+            let result_place = Place::local_only(result_local_id);
+
+            if let Some(b) = mir.blocks.get_mut(right_block) {
+                match prefix.operator.as_str() {
+                    "!" => {
+                        b.push_instruction(Instruction::Assign(
+                            result_place.clone(),
+                            Rvalue::UnaryOp(UnaryOp::Not, right_op),
+                        ));
+                    }
+                    "-" => {
+                        b.push_instruction(Instruction::Assign(
+                            result_place.clone(),
+                            Rvalue::UnaryOp(UnaryOp::Neg, right_op),
+                        ));
+                    }
+                    "~" => {
+                        // Bitwise NOT: value XOR -1
+                        b.push_instruction(Instruction::Assign(
+                            result_place.clone(),
+                            Rvalue::BinaryOp(
+                                BinaryOp::Xor,
+                                right_op,
+                                Operand::Constant(Constant::Int(-1)),
+                            ),
+                        ));
+                    }
+                    _ => {
+                        b.push_instruction(Instruction::Assign(
+                            result_place.clone(),
+                            Rvalue::Use(Operand::Constant(Constant::Int(0))),
+                        ));
+                    }
+                }
+            }
+
+            return (Operand::Copy(result_place), right_block);
+        }
+
+        // Handle BlockExpression (blocks as expressions)
+        if let Some(block_expr) = any.downcast_ref::<BlockExpression>() {
+            return self.lower_block_statement(&block_expr.block, mir, block);
+        }
+
+        // For other expressions, return 0 as placeholder
+        (Operand::Constant(Constant::Int(0)), block)
+    }
+
+    /// Lower a Try-Catch expression to MIR
+    fn lower_try_catch_expression(
+        &mut self,
+        expr: &TryCatchExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        // Create blocks for try body, catch body, merge point, and cleanup
+        let try_block = mir.add_block();
+        let catch_block = mir.add_block();
+        let merge_block = mir.add_block();
+        let cleanup_block = mir.add_block();
+
+        // Create a local to hold the result of the try-catch expression
+        let result_local_id = self.next_local_id;
+        self.next_local_id += 1;
+        let result_type = self.type_context.intern_type(ShahinType::Number);
+        mir.add_local(result_type, Mutability::Mutable, None);
+        let result_place = Place::local_only(result_local_id);
+
+        // FIRST: Jump from current block to try block
+        // FIRST: Create the catch variable local BEFORE setting try_catch_info
+        // so that throw expressions can reference it
+        let catch_local_id = self.next_local_id;
+        self.next_local_id += 1;
+        let catch_var_type = self.type_context.intern_type(ShahinType::Str);
+        mir.add_local(catch_var_type, Mutability::Mutable, Some(expr.catch_var.value.clone()));
+
+        if let Some(b) = mir.blocks.get_mut(block) {
+            b.terminator = Terminator::Goto(try_block);
+        }
+
+        // Track which locals are defined in the try block (for stack unwinding)
+        // We record the local count at the start of try block, then collect all new locals
+        let old_in_try = self.in_try_block;
+        let old_try_catch_info = self.try_catch_info;
+        self.in_try_block = true;
+        // Set the try-catch info so throw expressions can find the catch/cleanup blocks
+        self.try_catch_info = Some((catch_block, cleanup_block, merge_block, catch_local_id));
+        let locals_before_try = self.next_local_id;
+
+        // First, lower the try body
+        let (try_result, try_end_block) =
+            self.lower_block_statement(&expr.try_block, mir, try_block);
+
+        // Get all locals that were created in the try block
+        let try_locals: Vec<LocalId> = (locals_before_try..self.next_local_id).collect();
+
+        // Store the cleanup locals for potential Throw expressions inside try
+        // We'll populate this when we encounter throws
+        for local_id in &try_locals {
+            self.try_block_locals.insert(*local_id);
+        }
+
+        // Restore previous state
+        self.in_try_block = old_in_try;
+        self.try_catch_info = old_try_catch_info;
+
+        eprintln!(
+            "DEBUG: After restoring try state, mir.blocks.len() = {}",
+            mir.blocks.len()
+        );
+
+        // Generate: Store result from try, then jump to merge
+        if let Some(b) = mir.blocks.get_mut(try_end_block) {
+            // Store the try result
+            b.push_instruction(Instruction::Assign(
+                result_place.clone(),
+                Rvalue::Use(try_result),
+            ));
+            b.terminator = Terminator::Goto(merge_block);
+        }
+
+        // Set up the catch block
+        // catch_local_id was already reserved and added before the try body
+        if let Some(b) = mir.blocks.get_mut(catch_block) {
+            b.push_instruction(Instruction::StorageLive(catch_local_id));
+            // Dummy init for ownership tracking — Throw IR codegen overwrites alloca
+            let catch_place = Place::local_only(catch_local_id);
+            b.push_instruction(Instruction::Assign(
+                catch_place,
+                Rvalue::Use(Operand::Constant(Constant::String(String::new()))),
+            ));
+        }
+
+        // Also init in the try block (before any throw) so the catch variable
+        // is initialized on the normal (no-throw) path too. This satisfies
+        // ownership tracking which would otherwise see a Drop of uninitialized
+        // variable from the return block reachable via the try path.
+        if let Some(b) = mir.blocks.get_mut(try_block) {
+            let catch_place = Place::local_only(catch_local_id);
+            b.push_instruction(Instruction::Assign(
+                catch_place,
+                Rvalue::Use(Operand::Constant(Constant::String(String::new()))),
+            ));
+        }
+
+        // Add catch variable to current scope
+        self.define_var(expr.catch_var.value.clone(), catch_local_id);
+
+        // Lower the catch body
+        let (catch_result, catch_end_block) =
+            self.lower_block_statement(&expr.catch_block, mir, catch_block);
+
+        // Generate: Store result from catch, then jump to merge
+        if let Some(b) = mir.blocks.get_mut(catch_end_block) {
+            b.push_instruction(Instruction::Assign(
+                result_place.clone(),
+                Rvalue::Use(catch_result),
+            ));
+            b.terminator = Terminator::Goto(merge_block);
+        }
+
+        // Generate the cleanup block that drops try locals and jumps to catch
+        // This is the "stack unwinding" path
+        // First collect which locals need drops to avoid borrow issues
+        let locals_to_drop: Vec<LocalId> = try_locals
+            .iter()
+            .filter(|&&local_id| {
+                !self.moved_locals.contains(&local_id) && self.needs_drop(local_id, mir)
+            })
+            .cloned()
+            .collect();
+
+        for local_id in &try_locals {
+            if let Some(b) = mir.blocks.get_mut(cleanup_block) {
+                // Only drop if it was in our drop list
+                if locals_to_drop.contains(local_id) {
+                    b.push_instruction(Instruction::Drop(Place::local_only(*local_id)));
+                }
+            }
+        }
+
+        // Jump from cleanup to catch block
+        if let Some(b) = mir.blocks.get_mut(cleanup_block) {
+            b.terminator = Terminator::Goto(catch_block);
+        }
+
+        // Store the cleanup block info in the try_block_locals for Throw to use
+        self.try_block_locals = try_locals.into_iter().collect();
+
+        // Return the result from the result local
+        let result_operand = Operand::Copy(result_place);
+
+        (result_operand, merge_block)
+    }
+
+    /// Lower a Question expression (? operator) to MIR
+    /// The ? operator unwraps Result/Option and returns early on Err/None
+    ///
+    /// Implementation:
+    /// 1. Extract the tag from the enum using FieldAccess
+    /// 2. Use SwitchInt to check the tag (0 = success, 1 = failure)
+    /// 3. On failure: generate Return with error value
+    /// 4. On success: extract the value and continue
+    fn lower_question_expression(
+        &mut self,
+        expr: &QuestionExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        // Lower the inner expression first
+        let (inner_operand, current_block) =
+            self.lower_expression(expr.expression.as_ref(), mir, block);
+
+        // Try to get the enum type from the expression
+        let enum_name = self.infer_enum_name_from_expression(expr.expression.as_ref(), mir);
+
+        if let Some(enum_name) = enum_name {
+            // This is an enum - implement error propagation
+
+            // Create blocks for success and error paths
+            let success_block = mir.add_block();
+            let error_block = mir.add_block();
+            let merge_block = mir.add_block();
+
+            // Create a local to store the tag
+            let tag_local_id = self.next_local_id;
+            self.next_local_id += 1;
+            let tag_type = self.type_context.intern_type(ShahinType::Number);
+            mir.add_local(tag_type, Mutability::Immutable, None);
+            let tag_place = Place::local_only(tag_local_id);
+
+            // Extract tag from enum (first field is tag)
+            if let Some(b) = mir.blocks.get_mut(current_block) {
+                b.push_instruction(Instruction::Assign(
+                    tag_place.clone(),
+                    Rvalue::FieldAccess {
+                        object: inner_operand.clone(),
+                        field: "tag".to_string(),
+                        struct_type: format!("enum_{}", enum_name),
+                    },
+                ));
+            }
+
+            // Use SwitchInt to check the tag
+            // tag 0 = success (Ok/Some), tag 1 = error (Err/None)
+            if let Some(b) = mir.blocks.get_mut(current_block) {
+                b.terminator = Terminator::SwitchInt {
+                    discr: Operand::Copy(tag_place),
+                    targets: vec![(1, error_block)], // On error (tag=1), go to error block
+                    otherwise: success_block,        // On success (tag=0), continue
+                };
+            }
+
+            // In error block: return the error value (the enum itself)
+            // The error value is already in inner_operand, just return it
+            if let Some(b) = mir.blocks.get_mut(error_block) {
+                b.terminator = Terminator::Return {
+                    value: Some(inner_operand.clone()),
+                };
+            }
+
+            // Create value local outside the block borrow
+            let value_local_id = self.next_local_id;
+            self.next_local_id += 1;
+            let value_type = self.type_context.intern_type(ShahinType::Number);
+            mir.add_local(value_type, Mutability::Immutable, None);
+            let value_place = Place::local_only(value_local_id);
+
+            // In success block: extract the value and continue
+            if let Some(b) = mir.blocks.get_mut(success_block) {
+                // Extract value from enum (second field)
+                b.push_instruction(Instruction::Assign(
+                    value_place.clone(),
+                    Rvalue::FieldAccess {
+                        object: inner_operand.clone(),
+                        field: "value".to_string(),
+                        struct_type: format!("enum_{}", enum_name),
+                    },
+                ));
+
+                // Continue to merge block
+                b.terminator = Terminator::Goto(merge_block);
+            }
+
+            // Return from merge block with the unwrapped value
+            let result_operand = Operand::Move(Place::local_only(value_local_id));
+            (result_operand, merge_block)
+        } else {
+            // Not an enum or couldn't determine type - pass through
+            (inner_operand, current_block)
+        }
+    }
+
+    /// Helper to infer enum name from expression
+    fn infer_enum_name_from_expression(
+        &self,
+        expr: &dyn Expression,
+        mir: &MirFunction,
+    ) -> Option<String> {
+        let any = expr.as_any();
+
+        // Check if it's a method call (enum constructor like Result::Ok(...))
+        if let Some(call) = any.downcast_ref::<MethodCall>() {
+            let object_any = call.object.as_ref().as_any();
+            if let Some(ident) = object_any.downcast_ref::<Identifier>() {
+                let name = ident.value.clone();
+                let normalized = name.replace('\u{0647}', "\u{0629}");
+
+                // Check if it's an enum type
+                if let Some(type_id) = self.type_context.lookup_by_name(&normalized) {
+                    if let Some(ShahinType::Enum(n, _)) = self.type_context.lookup(type_id) {
+                        return Some(n.clone());
+                    }
+                }
+                if let Some(type_id) = self.type_context.lookup_by_name(&name) {
+                    if let Some(ShahinType::Enum(n, _)) = self.type_context.lookup(type_id) {
+                        return Some(n.clone());
+                    }
+                }
+            }
+
+            // Check if it's a function call that returns an enum
+            // Try to get the function name from the call
+            // MethodCall has 'method' field, not 'name'
+            if let Some(call) = any.downcast_ref::<MethodCall>() {
+                // The method name is in call.method.value
+                let method_name = &call.method.value;
+                // Look up the return type from function_return_types
+                // Try different forms of the function name
+                let name_variants = vec![method_name.clone(), format!("w_{}", method_name)];
+
+                for fn_name in name_variants {
+                    if let Some(ret_type) = self.function_return_types.get(&fn_name) {
+                        if let ShahinType::Enum(n, _) = ret_type {
+                            return Some(n.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check if it's a function call expression (CallExpression)
+        if let Some(call_expr) = any.downcast_ref::<CallExpression>() {
+            let func_any = call_expr.function.as_ref().as_any();
+            if let Some(ident) = func_any.downcast_ref::<Identifier>() {
+                let func_name = &ident.value;
+
+                // Try different forms of the function name
+                let name_variants = vec![func_name.clone(), format!("w_{}", func_name)];
+
+                for fn_name in name_variants {
+                    if let Some(ret_type) = self.function_return_types.get(&fn_name) {
+                        if let ShahinType::Enum(n, _) = ret_type {
+                            return Some(n.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check if it's an identifier (variable of enum type)
+        if let Some(ident) = any.downcast_ref::<Identifier>() {
+            if let Some(local_id) = self.lookup_var(&ident.value) {
+                // Look up the variable type from MIR locals
+                if let Some(local_decl) = mir.locals.get(local_id) {
+                    let type_id = local_decl.ty;
+                    if let Some(shahin_type) = self.type_context.lookup(type_id) {
+                        if let ShahinType::Enum(name, _) = shahin_type {
+                            return Some(name.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        None
+    }
+
+    /// Lower a Throw expression to MIR with proper stack unwinding
+    fn lower_throw_expression(
+        &mut self,
+        expr: &ThrowExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        // Lower the value being thrown
+        // Box<dyn Expression> can be passed directly as it implements AsRef<Expression>
+        let value_expr = expr.value.as_ref();
+        let (value_operand, current_block) = self.lower_expression(value_expr, mir, block);
+
+        eprintln!(
+            "DEBUG lower_throw: in_try_block={}, try_catch_info={:?}",
+            self.in_try_block, self.try_catch_info
+        );
+
+        // If we're in a try block, we need to generate cleanup code
+        if self.in_try_block {
+            // Use the catch block from the enclosing try-catch
+            // self.try_catch_info contains (catch_block, cleanup_block, merge_block)
+            if let Some((catch_block, cleanup_block, _merge_block, catch_local_id)) = self.try_catch_info {
+                eprintln!(
+                    "DEBUG lower_throw: Generating throw to catch={}, cleanup={}",
+                    catch_block, cleanup_block
+                );
+
+                // Generate the throw terminator that goes to the existing cleanup
+                if let Some(b) = mir.blocks.get_mut(current_block) {
+                    b.terminator = Terminator::Throw {
+                        value: value_operand,
+                        catch_block,
+                        cleanup_block,
+                        catch_local_id,
+                    };
+                }
+
+                // Return a dummy operand - won't be used since we throw
+                return (Operand::Constant(Constant::Int(0)), cleanup_block);
+            } else {
+                // No try-catch info - shouldn't happen but handle gracefully
+                if let Some(b) = mir.blocks.get_mut(current_block) {
+                    b.terminator = Terminator::Unreachable;
+                }
+                return (Operand::Constant(Constant::Int(0)), current_block);
+            }
+        } else {
+            // Not in a try block - this is an unhandled exception
+            // For now, treat as unreachable (panic)
+            if let Some(b) = mir.blocks.get_mut(current_block) {
+                b.terminator = Terminator::Unreachable;
+            }
+            return (Operand::Constant(Constant::Int(0)), current_block);
+        }
+    }
+
+    /// Lower a closure/lambda expression to MIR
+    fn lower_closure_literal(
+        &mut self,
+        closure: &ClosureLiteral,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        // Generate a unique name for the closure function
+        // Use w_ prefix to match how other functions are sanitized
+        let closure_id = self.closure_counter;
+        self.closure_counter += 1;
+        let closure_name = format!("w_closure_{}", closure_id);
+
+        // Create a new MIR function for the closure body
+        let mut closure_mir = MirFunction::new();
+        closure_mir.name = Some(closure_name.clone());
+        // Count both captures and explicit parameters — captures become function params
+        let total_captures = closure.captures.borrow().len();
+        closure_mir.param_count = total_captures + closure.parameters.len();
+
+        let entry = closure_mir.add_block();
+        closure_mir.entry = entry;
+
+        // Save state for nested closure support, then reset for this closure
+        let saved_var_map_stack = self.var_map_stack.clone();
+        let saved_next_local_id = self.next_local_id;
+        let saved_moved_locals = self.moved_locals.clone();
+        let saved_move_data = std::mem::replace(&mut self.move_data, MoveData::new());
+        self.reset_scopes();
+        self.next_local_id = 0;
+
+        // إضافة المتغيرات الملتقطة كـ parameters في دالة closure
+        // Borrow/MutBorrow → يمرر reference (مؤشر) ثم إلغاء المرجع داخل closure
+        // Move → يمرر القيمة بنقل الملكية (Operand::Move من المتصل)
+        // دالة مساعدة للحصول على النوع الحقيقي للمتغير الملتقط من الدالة الأم
+        fn capture_actual_type(gen: &AstToMir, name: &str, parent_mir: &MirFunction) -> ShahinType {
+            if let Some(local_id) = gen.lookup_var(name) {
+                if local_id < parent_mir.locals.len() {
+                    let type_id = parent_mir.locals[local_id].ty;
+                    let types = gen.type_context.types();
+                    if type_id.0 < types.len() {
+                        return types[type_id.0].clone();
+                    }
+                }
+            }
+            ShahinType::Number
+        }
+
+        let mut deref_instrs: Vec<(LocalId, LocalId, CaptureMode)> = Vec::new(); // (ptr_local, val_local, mode)
+        for capture in closure.captures.borrow().iter() {
+            let actual_type = capture_actual_type(self, &capture.name, mir);
+            match capture.mode {
+                CaptureMode::Borrow | CaptureMode::MutBorrow => {
+                    // 1. المعامل: مؤشر إلى المتغير (ptr param)
+                    let ptr_local_id = self.next_local_id;
+                    self.next_local_id += 1;
+                    let ptr_type = self.type_context.intern_type(
+                        ShahinType::Pointer(Box::new(actual_type.clone()))
+                    );
+                    let ptr_mut = match capture.mode {
+                        CaptureMode::MutBorrow => Mutability::Mutable,
+                        _ => Mutability::Immutable,
+                    };
+                    closure_mir.add_local(ptr_type, ptr_mut, Some(format!("{}_ptr", capture.name)));
+
+                    // 2. متغير محلي للقيمة بعد إلغاء المرجع
+                    let val_local_id = self.next_local_id;
+                    self.next_local_id += 1;
+                    let val_type = self.type_context.intern_type(actual_type);
+                    closure_mir.add_local(val_type, Mutability::Immutable, Some(capture.name.clone()));
+
+                    // 3. ربط اسم الـ capture بالمتغير المحلي (وليس المؤشر)
+                    self.define_var(capture.name.clone(), val_local_id);
+
+                    // 4. تسجيل تعليمة إلغاء المرجع للإدراج لاحقاً
+                    deref_instrs.push((ptr_local_id, val_local_id, capture.mode));
+
+                    println!(
+                        "  [Closure Capture] متغير مُلتقط '{}' (ptr_local={}, val_local={}, mode={:?}) كـ reference في closure",
+                        capture.name, ptr_local_id, val_local_id, capture.mode
+                    );
+                }
+                CaptureMode::Move => {
+                    // Move: يمرر القيمة مباشرة (تُنقل الملكية)
+                    let local_id = self.next_local_id;
+                    self.next_local_id += 1;
+                    self.define_var(capture.name.clone(), local_id);
+
+                    let capture_type = self.type_context.intern_type(actual_type);
+                    closure_mir.add_local(capture_type, Mutability::Immutable, Some(capture.name.clone()));
+
+                    println!(
+                        "  [Closure Capture] متغير مُلتقط '{}' (local_id={}, mode={:?}) كقيمة في closure",
+                        capture.name, local_id, capture.mode
+                    );
+                }
+            }
+        }
+
+        // إدراج تعليمات إلغاء المرجع في بداية دالة closure
+        for (ptr_local_id, val_local_id, mode) in &deref_instrs {
+            if let Some(block) = closure_mir.blocks.get_mut(entry) {
+                block.instructions.insert(0, Instruction::Assign(
+                    Place::local_only(*val_local_id),
+                    Rvalue::Dereference(Place::local_only(*ptr_local_id)),
+                ));
+            }
+            println!(
+                "  [Closure Deref] إلغاء المرجع: *ptr_{} -> val_{} (mode={:?})",
+                ptr_local_id, val_local_id, mode
+            );
+        }
+
+        // Add parameters as locals in the closure function
+        for param in &closure.parameters {
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+            self.define_var(param.value.clone(), local_id);
+
+            // Add local for parameter (use Number as default type)
+            let param_type = self.type_context.intern_type(ShahinType::Number);
+            closure_mir.add_local(param_type, Mutability::Immutable, Some(param.value.clone()));
+        }
+
+        // Lower the closure body
+        let (return_value, end_block) =
+            self.lower_block_statement(&closure.body, &mut closure_mir, entry);
+
+        // If the last block doesn't have a proper return, add one with the return value
+        if let Some(b) = closure_mir.blocks.get(end_block) {
+            match &b.terminator {
+                Terminator::Unreachable => {
+                    // No return was generated, use the return value from the last expression
+                    if let Some(b) = closure_mir.blocks.get_mut(end_block) {
+                        b.terminator = Terminator::Return {
+                            value: Some(return_value),
+                        };
+                    }
+                }
+                _ => {
+                    // Check if return value is None and update it
+                    // This handles cases where return was already set but with None
+                }
+            }
+        }
+
+        // التحقق من الـ captures عبر تحليل MIR
+        {
+            let captures = closure.captures.borrow();
+            let expected: Vec<CaptureInfo> = captures
+                .iter()
+                .enumerate()
+                .map(|(i, cap)| CaptureInfo {
+                    local_id: i,
+                    mode: cap.mode,
+                    captured_place: Place::local_only(i),
+                    is_used: true,
+                })
+                .collect();
+            if !expected.is_empty() {
+                let mut mir_analyzer = ClosureCaptureAnalyzer::new();
+                for cap in &expected {
+                    mir_analyzer.add_outer_var(cap.local_id);
+                }
+                let mismatches = mir_analyzer.analyze_mir(&closure_mir, &expected);
+                if !mismatches.is_empty() {
+                    for msg in &mismatches {
+                        println!("  [MIR Capture Verification] {}", msg);
+                    }
+                } else {
+                    println!(
+                        "  [MIR Capture Verification] ✓ الـ captures متطابقة مع الـ MIR ({} متغير)",
+                        expected.len()
+                    );
+                }
+            }
+        }
+
+        // Add the closure function to our list
+        self.closure_functions.push(closure_mir);
+
+        // Restore state for nested closure support
+        self.var_map_stack = saved_var_map_stack;
+        self.next_local_id = saved_next_local_id;
+        self.moved_locals = saved_moved_locals;
+        self.move_data = saved_move_data;
+
+        // Return a constant operand with the closure name
+        // The name will be resolved to a function pointer in IR generation
+        // For now, we return a special marker that will be recognized
+        (Operand::Constant(Constant::String(closure_name)), block)
+    }
+
+    fn lower_array_literal(
+        &mut self,
+        array_expr: &ArrayLiteral,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        let mut current_block = block;
+
+        let elem_type_id = if let Some(first) = array_expr.elements.first() {
+            self.infer_type_from_expression(first.as_ref(), mir)
+        } else {
+            self.type_context.intern_type(ShahinType::Number)
+        };
+        let elem_type = self.type_context.lookup(elem_type_id)
+            .cloned()
+            .unwrap_or(ShahinType::Number);
+        let type_id = self
+            .type_context
+            .intern_type(ShahinType::Array(Box::new(elem_type)));
+
+        let local_id = self.next_local_id;
+        self.next_local_id += 1;
+
+        mir.add_local(type_id, Mutability::Mutable, None);
+        let place = Place::local_only(local_id);
+
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            b.push_instruction(Instruction::StorageLive(local_id));
+        }
+
+        for (i, element) in array_expr.elements.iter().enumerate() {
+            let (op, new_block) = self.lower_expression(element.as_ref(), mir, current_block);
+            current_block = new_block;
+            let field_place = place.clone().field(i as u32);
+            if let Some(b) = mir.blocks.get_mut(current_block) {
+                b.push_instruction(Instruction::Assign(field_place, Rvalue::Use(op)));
+            }
+        }
+
+        (Operand::Copy(place), current_block)
+    }
+
+    fn lower_index_expression(
+        &mut self,
+        index_expr: &IndexExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        let (left_op, b1) = self.lower_expression(index_expr.left.as_ref(), mir, block);
+        let (_idx_op, b2) = self.lower_expression(index_expr.index.as_ref(), mir, b1);
+
+        // Determine left_op place
+        if let Operand::Copy(place) | Operand::Move(place) = left_op {
+            let ret_local_id = self.next_local_id;
+            self.next_local_id += 1;
+            let type_id = self.type_context.intern_type(ShahinType::Number);
+            mir.add_local(type_id, Mutability::Immutable, None);
+            let ret_place = Place::local_only(ret_local_id);
+
+            if let Some(b) = mir.blocks.get_mut(b2) {
+                b.push_instruction(Instruction::Assign(
+                    ret_place.clone(),
+                    Rvalue::Use(Operand::Copy(place)),
+                ));
+            }
+
+            return (Operand::Copy(ret_place), b2);
+        }
+
+        (Operand::Constant(Constant::Int(0)), b2)
+    }
+
+    fn lower_struct_literal(
+        &mut self,
+        struct_expr: &StructLiteral,
+        mir: &mut MirFunction,
+        block: BlockId,
+        target_place: Option<Place>,
+    ) -> (Operand, BlockId) {
+        let mut current_block = block;
+
+        // Get the struct type from the semantic information
+        let struct_type_name = struct_expr.struct_type.value.clone();
+
+        // Track the specialized struct name for use in StructConstruct
+        let mut specialized_struct_name = struct_type_name.clone();
+
+        // Use the target place if provided, otherwise create a new local
+        let place = if let Some(p) = target_place {
+            p
+        } else {
+            // Create a new local for the struct
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+
+            // Strategy 1: Try to look up in instantiated_struct_types (populated by semantic analysis)
+            // This contains properly substituted types like "زوج<عدد, نص>"
+            let normalized_orig = struct_type_name.replace('\u{0647}', "\u{0629}");
+
+            // Try direct lookup first
+            let type_id = if let Some(instantiated) =
+                self.instantiated_struct_types.get(&normalized_orig)
+            {
+                eprintln!(
+                    "DEBUG lower_struct_literal: found instantiated type for '{}'",
+                    normalized_orig
+                );
+                // Extract the type from instantiated_struct_types
+                match instantiated {
+                    ShahinType::Struct(name, fields) => {
+                        let norm_name = name.replace('\u{0647}', "\u{0629}");
+                        specialized_struct_name = norm_name.clone();
+                        if let Some(existing_id) = self.type_context.lookup_by_name(&norm_name) {
+                            existing_id
+                        } else {
+                            // Create new with substituted fields
+                            self.type_context
+                                .intern_type(ShahinType::Struct(norm_name, fields.clone()))
+                        }
+                    }
+                    _ => {
+                        specialized_struct_name = normalized_orig.clone();
+                        self.type_context.intern_type(instantiated.clone())
+                    }
+                }
+            } else {
+                // Strategy 2: Try to get the return type from the current function
+                // This works when we're returning a generic struct from a generic function
+                // Get function name from current_function
+                if let Some(ref func) = self.current_function {
+                    if let Some(ref func_name) = func.name {
+                        if let Some(ret_type) = self.function_return_types.get(func_name) {
+                            // Use the return type if it's a struct
+                            match ret_type {
+                                ShahinType::Struct(name, fields) => {
+                                    let norm_name = name.replace('\u{0647}', "\u{0629}");
+                                    specialized_struct_name = norm_name.clone();
+                                    if let Some(existing_id) =
+                                        self.type_context.lookup_by_name(&norm_name)
+                                    {
+                                        existing_id
+                                    } else {
+                                        self.type_context.intern_type(ShahinType::Struct(
+                                            norm_name,
+                                            fields.clone(),
+                                        ))
+                                    }
+                                }
+                                _ => {
+                                    // Fallback: create new type with empty fields
+                                    self.type_context.intern_type(ShahinType::Struct(
+                                        normalized_orig,
+                                        Vec::new(),
+                                    ))
+                                }
+                            }
+                        } else {
+                            // Fallback
+                            self.type_context
+                                .intern_type(ShahinType::Struct(normalized_orig, Vec::new()))
+                        }
+                    } else {
+                        // Fallback
+                        self.type_context
+                            .intern_type(ShahinType::Struct(normalized_orig, Vec::new()))
+                    }
+                } else {
+                    // Fallback
+                    self.type_context
+                        .intern_type(ShahinType::Struct(normalized_orig, Vec::new()))
+                }
+            };
+            mir.add_local(type_id, Mutability::Mutable, None);
+            Place::local_only(local_id)
+        };
+
+        // Lower field values
+        let mut field_values: Vec<(String, Operand)> = Vec::new();
+        for field in &struct_expr.fields {
+            let (field_op, new_block) =
+                self.lower_expression(field.value.as_ref(), mir, current_block);
+            current_block = new_block;
+            field_values.push((field.name.value.clone(), field_op));
+        }
+
+        // Generate struct construction using the new Rvalue::StructConstruct
+        // Use the specialized struct name for correct IR generation
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            b.push_instruction(Instruction::Assign(
+                place.clone(),
+                Rvalue::StructConstruct {
+                    struct_type: specialized_struct_name,
+                    fields: field_values,
+                },
+            ));
+        }
+
+        (Operand::Copy(place), current_block)
+    }
+
+    /// Get the type of a field from a struct definition
+    fn get_field_type_from_expr(
+        &self,
+        expr: &dyn Expression,
+        field_name: &str,
+        mir: &MirFunction,
+    ) -> ShahinType {
+        let any = expr.as_any();
+
+        if let Some(ident) = any.downcast_ref::<Identifier>() {
+            // Look up the variable
+            if let Some(local_id) = self.lookup_var(&ident.value) {
+                if local_id < mir.locals.len() {
+                    let local = &mir.locals[local_id];
+                    let types = self.type_context.types();
+                    let type_idx = local.ty.0;
+                    if type_idx < types.len() {
+                        let mut ty = &types[type_idx];
+
+                        // Auto-dereference
+                        while let ShahinType::Ref(inner, _) = ty {
+                            ty = inner;
+                        }
+
+                        // Handle Struct type
+                        if let ShahinType::Struct(struct_name, fields) = ty {
+                            for (name, field_ty) in fields {
+                                if name == field_name {
+                                    return field_ty.clone();
+                                }
+                            }
+                            // Field not found in struct, return Number as fallback
+                            eprintln!(
+                                "DEBUG: Field '{}' not found in struct '{}'",
+                                field_name, struct_name
+                            );
+                        }
+
+                        // Handle Generic type (e.g., حاوية<ت>)
+                        if let ShahinType::Generic(struct_name, type_args) = ty {
+                            // First, try to find instantiated struct type (e.g., حاوية_عدد)
+                            for (_inst_name, inst_ty) in &self.instantiated_struct_types {
+                                if let ShahinType::Generic(inst_gen_name, inst_args) = inst_ty {
+                                    if *inst_gen_name == *struct_name && *inst_args == *type_args {
+                                        // Found instantiated type! Use it directly
+                                        if let ShahinType::Struct(_, fields) = inst_ty {
+                                            for (name, field_ty) in fields {
+                                                if name == field_name {
+                                                    return field_ty.clone();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Fallback: Look up the generic struct definition and substitute
+                            if let Some(type_id) = self.type_context.lookup_by_name(struct_name) {
+                                if let Some(ShahinType::Struct(_, fields)) =
+                                    self.type_context.lookup(type_id)
+                                {
+                                    // Find the field and return its type
+                                    for (name, field_ty) in fields {
+                                        if name == field_name {
+                                            // If the field is a TypeVar, we need to substitute it
+                                            if let ShahinType::TypeVar(idx) = field_ty {
+                                                // Substitute with the corresponding type arg
+                                                if *idx < type_args.len() {
+                                                    return type_args[*idx].clone();
+                                                }
+                                            }
+                                            return field_ty.clone();
+                                        }
+                                    }
+                                }
+                            }
+                            // Couldn't find struct definition
+                            eprintln!(
+                                "DEBUG: Could not find struct definition for generic '{}'",
+                                struct_name
+                            );
+                        }
+                    }
+                }
+            }
+            // Special handling for '???'/'???' (self)
+            if ident.value == "\u{0630}\u{0627}\u{062A}" || ident.value == "\u{0647}\u{0630}\u{0627}" {
+                if let Some(local_id) = self.lookup_var("\u{0630}\u{0627}\u{062A}") {
+                    if local_id < mir.locals.len() {
+                        let local = &mir.locals[local_id];
+                        let types = self.type_context.types();
+                        let type_idx = local.ty.0;
+                        if type_idx < types.len() {
+                            let mut ty = &types[type_idx];
+                            while let ShahinType::Ref(inner, _) = ty {
+                                ty = inner;
+                            }
+
+                            // First try: check if this is a directly instantiated struct
+                            if let ShahinType::Struct(_, fields) = ty {
+                                for (name, field_ty) in fields {
+                                    if name == field_name {
+                                        return field_ty.clone();
+                                    }
+                                }
+                            }
+
+                            // Second try: check instantiated_struct_types for generic self
+                            if let ShahinType::Generic(struct_name, type_args) = ty {
+                                // Try to find in instantiated_struct_types
+                                for (_inst_name, inst_ty) in &self.instantiated_struct_types {
+                                    if let ShahinType::Generic(inst_gen_name, inst_args) = inst_ty {
+                                        if *inst_gen_name == *struct_name
+                                            && *inst_args == *type_args
+                                        {
+                                            if let ShahinType::Struct(_, fields) = inst_ty {
+                                                for (name, field_ty) in fields {
+                                                    if name == field_name {
+                                                        return field_ty.clone();
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Fallback: Look up base struct and substitute TypeVars
+                                if let Some(type_id) = self.type_context.lookup_by_name(struct_name)
+                                {
+                                    if let Some(ShahinType::Struct(_, fields)) =
+                                        self.type_context.lookup(type_id)
+                                    {
+                                        for (name, field_ty) in fields {
+                                            if name == field_name {
+                                                // Substitute TypeVar with type arg
+                                                if let ShahinType::TypeVar(idx) = field_ty {
+                                                    if *idx < type_args.len() {
+                                                        return type_args[*idx].clone();
+                                                    }
+                                                }
+                                                return field_ty.clone();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Default to Number if we can't determine
+        eprintln!(
+            "DEBUG: Could not determine field type for '{}', defaulting to Number",
+            field_name
+        );
+        ShahinType::Number
+    }
+
+    fn lower_field_access(
+        &mut self,
+        field_expr: &FieldAccess,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        // Lower the object expression first
+        let (mut object_op, current_block) =
+            self.lower_expression(field_expr.object.as_ref(), mir, block);
+
+        // Un-move the struct object so it can be properly dropped at scope exit.
+        // Field access should be a partial move, not a full-struct move.
+        // We only keep the move for primitives (which don't need dropping).
+        if let Operand::Move(p) = &object_op {
+            let local_id = p.local();
+            if local_id < mir.locals.len() && !self.needs_drop(local_id, mir) {
+                // Primitive type, keep as move
+            } else {
+                // Non-primitive type, convert to copy to allow proper struct-level drop
+                self.moved_locals.remove(&local_id);
+                object_op = Operand::Copy(p.clone());
+            }
+        }
+
+        if let Operand::Copy(p) = &object_op {
+            if self.moved_locals.contains(&p.local()) && self.needs_drop(p.local(), mir) {
+                self.emit_diagnostic(format!(
+                    "Use of moved value: local {} at field access '{}'",
+                    p.local(),
+                    field_expr.field.value
+                ));
+            }
+        }
+
+        // Auto-dereference if the object is a reference
+        while let Some(inner_ty) = self.get_reference_inner_type(&object_op, mir) {
+            let deref_local = self.next_local_id;
+            self.next_local_id += 1;
+            let type_id = self.type_context.intern_type(inner_ty.clone());
+            mir.add_local(type_id, Mutability::Immutable, None);
+            let deref_place = Place::local_only(deref_local);
+
+            if let Operand::Copy(p) | Operand::Move(p) = object_op {
+                if let Some(b) = mir.blocks.get_mut(current_block) {
+                    b.push_instruction(Instruction::Assign(
+                        deref_place.clone(),
+                        Rvalue::Dereference(p),
+                    ));
+                }
+                object_op = Operand::Copy(deref_place);
+            } else {
+                break; // Should not happen for references
+            }
+        }
+
+        // Try to get the struct type from the object's type
+        let struct_type = self
+            .get_struct_name(field_expr.object.as_ref(), mir)
+            .unwrap_or_else(|| "Unknown".to_string());
+
+        let field_name = field_expr.field.value.clone();
+
+        // Get the actual field type from the struct definition
+        let field_type =
+            self.get_field_type_from_expr(field_expr.object.as_ref(), &field_name, mir);
+        let field_needs_drop = self.type_needs_drop(&field_type);
+
+        // Debug: print the field type
+        eprintln!(
+            "DEBUG lower_field_access: field '{}' has type {:?}",
+            field_name, field_type
+        );
+
+        // Create a new local for the field access result
+        let local_id = self.next_local_id;
+        self.next_local_id += 1;
+        let type_id = self.type_context.intern_type(field_type);
+        mir.add_local(type_id, Mutability::Immutable, None);
+        let place = Place::local_only(local_id);
+
+        // Generate field access using the new Rvalue::FieldAccess
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            b.push_instruction(Instruction::Assign(
+                place.clone(),
+                Rvalue::FieldAccess {
+                    object: object_op,
+                    field: field_name,
+                    struct_type,
+                },
+            ));
+        }
+
+        (if field_needs_drop {
+            Operand::Move(place)
+        } else {
+            Operand::Copy(place)
+        }, current_block)
+    }
+
+    /// Lower a return statement
+    fn lower_return(
+        &mut self,
+        ret: &ReturnStatement,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> BlockId {
+        let (value, return_block) = if let Some(v) = &ret.return_value {
+            let (op, b) = self.lower_consuming_expression(v.as_ref(), mir, block);
+            (Some(op), b)
+        } else {
+            (None, block)
+        };
+
+        // Drop all active locals before returning, excluding the return value itself
+        // This must happen before we get the mutable borrow
+        self.drop_all_active_locals(mir, return_block, value.as_ref());
+
+        if let Some(b) = mir.blocks.get_mut(return_block) {
+            b.terminator = Terminator::Return { value };
+        }
+
+        let new_block = mir.add_block();
+        new_block // unreachable block after return
+    }
+
+    fn lower_switch_statement(
+        &mut self,
+        switch_stmt: &SwitchStatement,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> BlockId {
+        let (disc_op, after_disc_block) = self.lower_expression(switch_stmt.discriminant.as_ref(), mir, block);
+        let merge_block = mir.add_block();
+        let mut targets = Vec::new();
+        for arm in &switch_stmt.arms {
+            let arm_block = mir.add_block();
+            let value = if let Some(int_lit) = arm.value.as_ref().as_any().downcast_ref::<IntegerLiteral>() {
+                int_lit.value
+            } else {
+                self.emit_diagnostic("قيمة حالة غير صحيحة في اختر: يجب أن تكون رقمًا صحيحًا".to_string());
+                0i64
+            };
+            targets.push((value, arm_block));
+            let (_, arm_end) = self.lower_block_statement(&arm.body, mir, arm_block);
+            if let Some(b) = mir.blocks.get_mut(arm_end) {
+                b.terminator = Terminator::Goto(merge_block);
+            }
+        }
+        let default_block = mir.add_block();
+        if let Some(b) = mir.blocks.get_mut(after_disc_block) {
+            b.terminator = Terminator::SwitchInt {
+                discr: disc_op,
+                targets,
+                otherwise: default_block,
+            };
+        }
+        if let Some(default) = &switch_stmt.default {
+            let (_, default_end) = self.lower_block_statement(default, mir, default_block);
+            if let Some(b) = mir.blocks.get_mut(default_end) {
+                b.terminator = Terminator::Goto(merge_block);
+            }
+        } else {
+            if let Some(b) = mir.blocks.get_mut(default_block) {
+                b.terminator = Terminator::Unreachable;
+            }
+        }
+        merge_block
+    }
+
+    fn lower_if_expression(
+        &mut self,
+        if_expr: &IfExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        let (cond_op, cond_block) = self.lower_expression(if_expr.condition.as_ref(), mir, block);
+
+        let then_block = mir.add_block();
+        let else_block = mir.add_block();
+        let merge_block = mir.add_block();
+
+        if let Some(b) = mir.blocks.get_mut(cond_block) {
+            b.terminator = Terminator::SwitchInt {
+                discr: cond_op,
+                targets: vec![(1, then_block)],
+                otherwise: else_block,
+            };
+        }
+
+        let (then_op, then_end) = self.lower_block_statement(&if_expr.consequence, mir, then_block);
+
+        // Create result local if it's used as an expression (or just always for simplicity)
+        let result_local = self.next_local_id;
+        self.next_local_id += 1;
+        mir.add_local(
+            self.type_context.intern_type(ShahinType::Number),
+            Mutability::Mutable,
+            None,
+        );
+        let result_place = Place::local_only(result_local);
+
+        if let Some(b) = mir.blocks.get_mut(then_end) {
+            b.push_instruction(Instruction::Assign(
+                result_place.clone(),
+                Rvalue::Use(then_op),
+            ));
+            b.terminator = Terminator::Goto(merge_block);
+        }
+
+        if let Some(alt) = &if_expr.alternative {
+            // else side
+            let (else_op, else_end) =
+                if let Some(block_stmt) = alt.as_any().downcast_ref::<BlockStatement>() {
+                    self.lower_block_statement(block_stmt, mir, else_block)
+                } else {
+                    // If it's a single statement (like another 'if'), lower it
+                    let b = self.lower_statement(alt.as_ref(), mir, else_block);
+                    (Operand::Constant(Constant::Int(0)), b)
+                };
+
+            if let Some(b) = mir.blocks.get_mut(else_end) {
+                b.push_instruction(Instruction::Assign(
+                    result_place.clone(),
+                    Rvalue::Use(else_op),
+                ));
+                b.terminator = Terminator::Goto(merge_block);
+            }
+        } else {
+            // implicit else
+            if let Some(b) = mir.blocks.get_mut(else_block) {
+                b.push_instruction(Instruction::Assign(
+                    result_place.clone(),
+                    Rvalue::Use(Operand::Constant(Constant::Int(0))),
+                ));
+                b.terminator = Terminator::Goto(merge_block);
+            }
+        }
+
+        (Operand::Copy(result_place), merge_block)
+    }
+
+    fn lower_enum_constructor(
+        &mut self,
+        enum_ctor: &EnumConstructor,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        let mut current_block = block;
+        let enum_name = enum_ctor.enum_name.value.clone();
+        let variant_name = enum_ctor.variant_name.value.clone();
+
+        // Create a new local for the enum
+        let local_id = self.next_local_id;
+        self.next_local_id += 1;
+        let type_id = self
+            .type_context
+            .intern_type(ShahinType::Enum(enum_name.clone(), Vec::new()));
+        mir.add_local(type_id, Mutability::Immutable, None);
+        let place = Place::local_only(local_id);
+
+        // Find the variant discriminant from EnumVariantInfo
+        let mut variant_discriminant = 0;
+        if let Some(type_id) = self.type_context.lookup_by_name(&enum_name) {
+            if let Some(ShahinType::Enum(_, variants)) = self.type_context.lookup(type_id) {
+                for variant in variants.iter() {
+                    if variant.name == variant_name {
+                        variant_discriminant = variant.discriminant;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Lower arguments (simplified: only first argument into i64 data)
+        let mut data_op = Operand::Constant(Constant::Int(0));
+        if !enum_ctor.arguments.is_empty() {
+            let (op, next_b) =
+                self.lower_expression(enum_ctor.arguments[0].as_ref(), mir, current_block);
+            data_op = op;
+            current_block = next_b;
+        }
+
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            b.push_instruction(Instruction::Assign(
+                place.clone(),
+                Rvalue::StructConstruct {
+                    struct_type: format!("enum_{}", enum_name).clone(),
+                    fields: vec![
+                        (
+                            "tag".to_string(),
+                            Operand::Constant(Constant::Int(variant_discriminant)),
+                        ),
+                        ("data".to_string(), data_op),
+                    ],
+                },
+            ));
+        }
+
+        (Operand::Copy(place), current_block)
+    }
+
+    fn lower_match_expression(
+        &mut self,
+        match_expr: &MatchExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        let (val_op, val_block) = self.lower_expression(match_expr.expression.as_ref(), mir, block);
+
+        let merge_block = mir.add_block();
+        let mut current_eval_block = val_block;
+
+        let result_local_id = self.next_local_id;
+        self.next_local_id += 1;
+        let var_type = self.type_context.intern_type(ShahinType::Number);
+        mir.add_local(var_type, Mutability::Mutable, None);
+        let result_place = Place::local_only(result_local_id);
+
+        for arm in &match_expr.arms {
+            let arm_body_block = mir.add_block();
+            let next_eval_block = mir.add_block();
+
+            match &arm.pattern {
+                Pattern::Wildcard => {
+                    if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+                        b.terminator = Terminator::Goto(arm_body_block);
+                    }
+                }
+                Pattern::IntLiteral(v) => {
+                    let cond_local_id = self.next_local_id;
+                    self.next_local_id += 1;
+                    let bool_type = self.type_context.intern_type(ShahinType::Boolean);
+                    mir.add_local(bool_type, Mutability::Immutable, None);
+                    let cond_place = Place::local_only(cond_local_id);
+
+                    if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+                        b.push_instruction(Instruction::Assign(
+                            cond_place.clone(),
+                            Rvalue::BinaryOp(
+                                BinaryOp::Eq,
+                                val_op.clone(),
+                                Operand::Constant(Constant::Int(*v)),
+                            ),
+                        ));
+                        b.terminator = Terminator::SwitchInt {
+                            discr: Operand::Copy(cond_place),
+                            targets: vec![(1, arm_body_block)],
+                            otherwise: next_eval_block,
+                        };
+                    }
+                }
+                Pattern::BoolLiteral(v) => {
+                    let cond_local_id = self.next_local_id;
+                    self.next_local_id += 1;
+                    let bool_type = self.type_context.intern_type(ShahinType::Boolean);
+                    mir.add_local(bool_type, Mutability::Immutable, None);
+                    let cond_place = Place::local_only(cond_local_id);
+
+                    if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+                        b.push_instruction(Instruction::Assign(
+                            cond_place.clone(),
+                            Rvalue::BinaryOp(
+                                BinaryOp::Eq,
+                                val_op.clone(),
+                                Operand::Constant(Constant::Int(if *v { 1 } else { 0 })),
+                            ),
+                        ));
+                        b.terminator = Terminator::SwitchInt {
+                            discr: Operand::Copy(cond_place),
+                            targets: vec![(1, arm_body_block)],
+                            otherwise: next_eval_block,
+                        };
+                    }
+                }
+                Pattern::Binding(name) => {
+                    // Bind the value and go to arm body
+                    let local_id = self.next_local_id;
+                    self.next_local_id += 1;
+                    mir.add_local(
+                        self.type_context.intern_type(ShahinType::Number),
+                        Mutability::Immutable,
+                        Some(name.clone()),
+                    );
+                    self.define_var(name.clone(), local_id);
+
+                    if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+                        b.push_instruction(Instruction::Assign(
+                            Place::local_only(local_id),
+                            Rvalue::Use(val_op.clone()),
+                        ));
+                        b.terminator = Terminator::Goto(arm_body_block);
+                    }
+                }
+                Pattern::EnumUnit { enum_name, variant } => {
+                    let actual_enum_name = enum_name.clone();
+
+                    let tag_local_id = self.next_local_id;
+                    self.next_local_id += 1;
+                    mir.add_local(
+                        self.type_context.intern_type(ShahinType::Number),
+                        Mutability::Immutable,
+                        None,
+                    );
+                    let tag_place = Place::local_only(tag_local_id);
+
+                    if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+                        b.push_instruction(Instruction::Assign(
+                            tag_place.clone(),
+                            Rvalue::FieldAccess {
+                                object: val_op.clone(),
+                                field: "tag".to_string(),
+                                struct_type: format!("enum_{}", actual_enum_name),
+                            },
+                        ));
+                    }
+
+                    let mut variant_discriminant = 0;
+                    if let Some(type_id) = self.type_context.lookup_by_name(&actual_enum_name) {
+                        if let Some(ShahinType::Enum(_, variants)) =
+                            self.type_context.lookup(type_id)
+                        {
+                            for v in variants.iter() {
+                                if v.name == *variant {
+                                    variant_discriminant = v.discriminant;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    let tag_op = Operand::Move(tag_place);
+                    if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+                        b.terminator = Terminator::SwitchInt {
+                            discr: tag_op,
+                            targets: vec![(variant_discriminant, arm_body_block)],
+                            otherwise: next_eval_block,
+                        };
+                    }
+                }
+                Pattern::EnumTuple {
+                    enum_name,
+                    variant,
+                    bindings,
+                } => {
+                    let actual_enum_name = enum_name.clone();
+
+                    // Extract tag
+                    let tag_local_id = self.next_local_id;
+                    self.next_local_id += 1;
+                    mir.add_local(
+                        self.type_context.intern_type(ShahinType::Number),
+                        Mutability::Immutable,
+                        None,
+                    );
+                    let tag_place = Place::local_only(tag_local_id);
+
+                    if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+                        b.push_instruction(Instruction::Assign(
+                            tag_place.clone(),
+                            Rvalue::FieldAccess {
+                                object: val_op.clone(),
+                                field: "tag".to_string(),
+                                struct_type: format!("enum_{}", actual_enum_name),
+                            },
+                        ));
+                    }
+
+                    let mut variant_discriminant = 0;
+                    if let Some(type_id) = self.type_context.lookup_by_name(&actual_enum_name) {
+                        if let Some(ShahinType::Enum(_, variants)) =
+                            self.type_context.lookup(type_id)
+                        {
+                            for v in variants.iter() {
+                                if v.name == *variant {
+                                    variant_discriminant = v.discriminant;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // Bind the payload (Simplified: single payload field `data`)
+                    if !bindings.is_empty() {
+                        let binding_name = bindings[0].clone();
+                        let payload_local_id = self.next_local_id;
+                        self.next_local_id += 1;
+
+                        // Look up the actual type of the payload instead of hardcoding Number
+                        let mut payload_shahin_ty = ShahinType::Number;
+                        if let Some(type_id) = self.type_context.lookup_by_name(&actual_enum_name) {
+                            if let Some(ShahinType::Enum(_, variants)) =
+                                self.type_context.lookup(type_id)
+                            {
+                                for v in variants {
+                                    if v.name == *variant && !v.fields.is_empty() {
+                                        payload_shahin_ty = v.fields[0].1.clone();
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        let payload_type_id = self.type_context.intern_type(payload_shahin_ty);
+                        mir.add_local(
+                            payload_type_id,
+                            Mutability::Immutable,
+                            Some(binding_name.clone()),
+                        );
+                        self.define_var(binding_name.clone(), payload_local_id);
+
+                        let payload_place = Place::local_only(payload_local_id);
+                        // Add extraction in the matching block (ideally should be in arm_body_block to not extract if false, but doing it before conditional is okay for simple cases)
+                        if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+                            b.push_instruction(Instruction::Assign(
+                                payload_place.clone(),
+                            Rvalue::FieldAccess {
+                                object: val_op.clone(),
+                                field: "tag".to_string(),
+                                struct_type: format!("enum_{}", actual_enum_name),
+                            },
+                            ));
+                        }
+                    }
+
+                    let tag_op = Operand::Move(tag_place);
+                    if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+                        b.terminator = Terminator::SwitchInt {
+                            discr: tag_op,
+                            targets: vec![(variant_discriminant, arm_body_block)],
+                            otherwise: next_eval_block,
+                        };
+                    }
+                }
+                // Handle other pattern variants - not yet supported
+                Pattern::StrLiteral(_)
+                | Pattern::Struct { .. }
+                | Pattern::Array { .. }
+                | Pattern::Range { .. }
+                | Pattern::Or(_) => {
+                    // For now, treat as wildcard (accept any value)
+                    if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+                        b.terminator = Terminator::Goto(arm_body_block);
+                    }
+                }
+            }
+
+            let (conseq_op, conseq_block) =
+                self.lower_expression(arm.consequence.as_ref(), mir, arm_body_block);
+            if let Some(b) = mir.blocks.get_mut(conseq_block) {
+                b.push_instruction(Instruction::Assign(
+                    result_place.clone(),
+                    Rvalue::Use(conseq_op),
+                ));
+                b.terminator = Terminator::Goto(merge_block);
+            }
+
+            current_eval_block = next_eval_block;
+        }
+
+        if let Some(b) = mir.blocks.get_mut(current_eval_block) {
+            b.terminator = Terminator::Goto(merge_block);
+        }
+
+        (Operand::Copy(result_place), merge_block)
+    }
+
+    fn lower_while_expression(
+        &mut self,
+        while_expr: &WhileExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> BlockId {
+        let cond_block = mir.add_block();
+        let body_block = mir.add_block();
+        let exit_block = mir.add_block();
+
+        if let Some(b) = mir.blocks.get_mut(block) {
+            b.terminator = Terminator::Goto(cond_block);
+        }
+
+        let (cond_op, cond_eval_block) =
+            self.lower_expression(while_expr.condition.as_ref(), mir, cond_block);
+
+        if let Some(b) = mir.blocks.get_mut(cond_eval_block) {
+            b.terminator = Terminator::SwitchInt {
+                discr: cond_op,
+                targets: vec![(1, body_block)],
+                otherwise: exit_block,
+            };
+        }
+
+        // Push loop targets for break/continue
+        self.loop_target_stack.push((exit_block, cond_block));
+        let (_, body_end) = self.lower_block_statement(&while_expr.body, mir, body_block);
+        self.loop_target_stack.pop();
+
+        if let Some(b) = mir.blocks.get_mut(body_end) {
+            b.terminator = Terminator::Goto(cond_block);
+        }
+
+        exit_block
+    }
+
+    fn lower_if_let_expression(
+        &mut self,
+        if_let_expr: &IfLetExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        // For now, we implement a simple version:
+        // 1. Evaluate the initializer
+        // 2. Create a new local variable for the binding
+        // 3. Execute the consequence block
+
+        // Lower the initializer expression
+        let (init_op, init_block) =
+            self.lower_expression(if_let_expr.initializer.as_ref(), mir, block);
+
+        // Create a local variable for the binding
+        let local_id = self.next_local_id;
+        self.next_local_id += 1;
+        let var_type = self.type_context.intern_type(ShahinType::Unknown);
+        mir.add_local(var_type, Mutability::Mutable, None);
+
+        // Define the variable in our local scope
+        if let Pattern::Binding(name) = &if_let_expr.pattern {
+            self.define_var(name.clone(), local_id);
+        }
+
+        // Assign the initializer to the local variable
+        let place = Place::local_only(local_id);
+        if let Some(b) = mir.blocks.get_mut(init_block) {
+            b.push_instruction(Instruction::Assign(
+                place.clone(),
+                Rvalue::Use(init_op.clone()),
+            ));
+        }
+
+        // Lower the consequence block
+        let (_, cons_block) = self.lower_block_statement(&if_let_expr.consequence, mir, init_block);
+
+        // Handle else branch if present
+        if let Some(alt) = &if_let_expr.alternative {
+            // For now, just analyze the else block without the binding
+            // A proper implementation would handle the else case properly
+            let alt_block = self.lower_statement(alt.as_ref(), mir, cons_block);
+            return (Operand::Constant(Constant::Int(0)), alt_block);
+        }
+
+        (Operand::Constant(Constant::Int(0)), cons_block)
+    }
+
+    fn lower_while_let_expression(
+        &mut self,
+        while_let_expr: &WhileLetExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> BlockId {
+        // For now, implement a simple version:
+        // 1. Evaluate the initializer
+        // 2. Create a new local variable for the binding
+        // 3. Loop: execute body if condition is truthy
+
+        // For a proper implementation, we'd check if the value is Some/true
+        // For now, we'll just create a simple while loop
+
+        let cond_block = mir.add_block();
+        let body_block = mir.add_block();
+        let exit_block = mir.add_block();
+
+        if let Some(b) = mir.blocks.get_mut(block) {
+            b.terminator = Terminator::Goto(cond_block);
+        }
+
+        // Evaluate the initializer in the condition block
+        let (init_op, init_block) =
+            self.lower_expression(while_let_expr.initializer.as_ref(), mir, cond_block);
+
+        // Create a local variable for the binding
+        let local_id = self.next_local_id;
+        self.next_local_id += 1;
+        let var_type = self.type_context.intern_type(ShahinType::Unknown);
+        mir.add_local(var_type, Mutability::Mutable, None);
+
+        // Define the variable in our local scope
+        if let Pattern::Binding(name) = &while_let_expr.pattern {
+            self.define_var(name.clone(), local_id);
+        }
+
+        // Assign the initializer to the local variable
+        let place = Place::local_only(local_id);
+        if let Some(b) = mir.blocks.get_mut(init_block) {
+            b.push_instruction(Instruction::Assign(
+                place.clone(),
+                Rvalue::Use(init_op.clone()),
+            ));
+        }
+
+        // Check the condition - for now, always true (loop continues)
+        if let Some(b) = mir.blocks.get_mut(init_block) {
+            b.terminator = Terminator::SwitchInt {
+                discr: init_op,
+                targets: vec![(1, body_block)],
+                otherwise: exit_block,
+            };
+        }
+
+        // Lower the body block with loop targets for break/continue
+        self.loop_target_stack.push((exit_block, cond_block));
+        let (_, body_end) = self.lower_block_statement(&while_let_expr.body, mir, body_block);
+        self.loop_target_stack.pop();
+
+        if let Some(b) = mir.blocks.get_mut(body_end) {
+            b.terminator = Terminator::Goto(cond_block);
+        }
+
+        exit_block
+    }
+
+    fn lower_for_statement(
+        &mut self,
+        for_stmt: &ForStatement,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> BlockId {
+        let (start_op, b1) = self.lower_expression(for_stmt.start.as_ref(), mir, block);
+        let (end_op, current_block) = self.lower_expression(for_stmt.end.as_ref(), mir, b1);
+
+        let local_id = self.next_local_id;
+        self.next_local_id += 1;
+        let var_type = self.type_context.intern_type(ShahinType::Number);
+        mir.add_local(
+            var_type,
+            Mutability::Mutable,
+            Some(for_stmt.variable.value.clone()),
+        );
+        self.define_var(for_stmt.variable.value.clone(), local_id);
+
+        let place = Place::local_only(local_id);
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            b.push_instruction(Instruction::Assign(place.clone(), Rvalue::Use(start_op)));
+        }
+
+        let cond_block = mir.add_block();
+        let body_block = mir.add_block();
+        let inc_block = mir.add_block();
+        let exit_block = mir.add_block();
+
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            b.terminator = Terminator::Goto(cond_block);
+        }
+
+        let cond_op_local = self.next_local_id;
+        self.next_local_id += 1;
+        let bool_type = self.type_context.intern_type(ShahinType::Boolean);
+        mir.add_local(bool_type, Mutability::Immutable, None);
+        let cond_place = Place::local_only(cond_op_local);
+
+        if let Some(b) = mir.blocks.get_mut(cond_block) {
+            b.push_instruction(Instruction::Assign(
+                cond_place.clone(),
+                Rvalue::BinaryOp(BinaryOp::Le, Operand::Copy(place.clone()), end_op.clone()),
+            ));
+            b.terminator = Terminator::SwitchInt {
+                discr: Operand::Copy(cond_place),
+                targets: vec![(1, body_block)],
+                otherwise: exit_block,
+            };
+        }
+
+        // Push loop targets: (break_target, continue_target)
+        // continue goes to inc_block (increment), then falls through to cond_block
+        self.loop_target_stack.push((exit_block, inc_block));
+        let (_, body_end) = self.lower_block_statement(&for_stmt.body, mir, body_block);
+        self.loop_target_stack.pop();
+
+        if let Some(b) = mir.blocks.get_mut(body_end) {
+            b.terminator = Terminator::Goto(inc_block);
+        }
+
+        if let Some(b) = mir.blocks.get_mut(inc_block) {
+            b.push_instruction(Instruction::Assign(
+                place.clone(),
+                Rvalue::BinaryOp(
+                    BinaryOp::Add,
+                    Operand::Copy(place.clone()),
+                    Operand::Constant(Constant::Int(1)),
+                ),
+            ));
+            b.terminator = Terminator::Goto(cond_block);
+        }
+
+        exit_block
+    }
+    fn lower_c_for_statement(
+        &mut self,
+        cfor_stmt: &CForStatement,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> BlockId {
+        let mut current_block = block;
+
+        // Lower init statement (if any)
+        if let Some(init) = &cfor_stmt.init {
+            current_block = self.lower_statement(init.as_ref(), mir, current_block);
+        }
+
+        // Create blocks for the loop structure
+        let cond_block = mir.add_block();
+        let body_block = mir.add_block();
+        let update_block = mir.add_block();
+        let exit_block = mir.add_block();
+
+        // Jump from init to condition
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            b.terminator = Terminator::Goto(cond_block);
+        }
+
+        // Lower condition (if any, otherwise unconditional true)
+        if let Some(cond) = &cfor_stmt.condition {
+            let (cond_op, _) = self.lower_expression(cond.as_ref(), mir, cond_block);
+            if let Some(b) = mir.blocks.get_mut(cond_block) {
+                b.terminator = Terminator::SwitchInt {
+                    discr: cond_op,
+                    targets: vec![(1, body_block)],
+                    otherwise: exit_block,
+                };
+            }
+        } else {
+            // No condition means infinite loop (always go to body)
+            if let Some(b) = mir.blocks.get_mut(cond_block) {
+                b.terminator = Terminator::Goto(body_block);
+            }
+        }
+
+        // Lower body
+        self.loop_target_stack.push((exit_block, update_block));
+        let (_, body_end) = self.lower_block_statement(&cfor_stmt.body, mir, body_block);
+        self.loop_target_stack.pop();
+
+        // Jump from body end to update
+        if let Some(b) = mir.blocks.get_mut(body_end) {
+            b.terminator = Terminator::Goto(update_block);
+        }
+
+        // Lower update expression (if any)
+        if let Some(upd) = &cfor_stmt.update {
+            // Lower the update as a consuming expression (discard result)
+            let (_, _) = self.lower_consuming_expression(upd.as_ref(), mir, update_block);
+        }
+
+        // Jump from update back to condition
+        if let Some(b) = mir.blocks.get_mut(update_block) {
+            b.terminator = Terminator::Goto(cond_block);
+        }
+
+        exit_block
+    }
+
+
+    fn lower_infix_expression(
+        &mut self,
+        infix: &InfixExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        // Handle dereference assignment: *pointer = value
+        if infix.operator == "=" {
+            if let Some(deref_expr) = infix.left.as_any().downcast_ref::<DereferenceExpression>() {
+                if let Some(inner_ident) = deref_expr.expression.as_any().downcast_ref::<Identifier>() {
+                    if let Some(ptr_local_id) = self.lookup_var(&inner_ident.value) {
+                        let (right_op, b2) = self.lower_expression(infix.right.as_ref(), mir, block);
+                        let dest_place = Place::Local {
+                            local: ptr_local_id,
+                            projection: vec![Projection::Deref],
+                        };
+                        if let Some(b) = mir.blocks.get_mut(b2) {
+                            b.push_instruction(Instruction::Assign(
+                                dest_place.clone(),
+                                Rvalue::Use(right_op.clone()),
+                            ));
+                        }
+                        return (right_op, b2);
+                    }
+                }
+            }
+        }
+
+        let (left_op, b1) = self.lower_expression(infix.left.as_ref(), mir, block);
+        let (right_op, b2) = self.lower_expression(infix.right.as_ref(), mir, b1);
+
+        // Handle assignment separately
+        if infix.operator == "=" {
+            if let Operand::Copy(dest_place) | Operand::Move(dest_place) = left_op {
+                let local_id = dest_place.local();
+                let should_drop =
+                    self.needs_drop(local_id, mir) && !self.moved_locals.contains(&local_id);
+
+                // Special handling: if RHS is a reference (from &x), we need to
+                // update the variable mapping to use the ref_local instead of the original
+                // Check if right_op is a reference type by checking the actual type
+                let is_ref = if let Operand::Copy(src_place) = &right_op {
+                    let src_local_id = src_place.local();
+                    if src_local_id < mir.locals.len() {
+                        let type_id = mir.locals[src_local_id].ty;
+                        if let Some(shahin_type) = self.type_context.lookup(type_id) {
+                            matches!(shahin_type, ShahinType::Ref(_, _))
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+
+                if is_ref {
+                    // The right_op contains a ref_local - update the variable mapping
+                    // so that subsequent uses of the target variable use the ref_local
+                    if let Operand::Copy(src_place) = &right_op {
+                        let ref_local_id = src_place.local();
+                        // Update the mapping: find the target variable name and remap it
+                        // We need to search the scopes to find which variable has local_id
+                        for scope in self.var_map_stack.iter_mut().rev() {
+                            for (name, &id) in scope.iter() {
+                                if id == local_id {
+                                    eprintln!(
+                                        "DEBUG: Updating var '{}' from local {} to ref_local {}",
+                                        name, local_id, ref_local_id
+                                    );
+                                    scope.insert(name.clone(), ref_local_id);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Handle reference assignments properly
+                // Check if the right-hand side is a reference expression
+                let mut rhs_is_ref_expr = false;
+                let mut is_mutable_ref = false;
+                let mut src_local_id = None;
+
+                if let Some(ref_expr) = infix.right.as_any().downcast_ref::<ReferenceExpression>() {
+                    rhs_is_ref_expr = true;
+                    is_mutable_ref = ref_expr.is_mutable;
+                    let inner_any = ref_expr.expression.as_any();
+                    // Handle &identifier
+                    if let Some(inner_ident) = inner_any.downcast_ref::<Identifier>() {
+                        src_local_id = self.lookup_var(&inner_ident.value);
+                    }
+                    // Handle &s.x (field access borrow)
+                    if let Some(field_access) = inner_any.downcast_ref::<FieldAccess>() {
+                        if let Some(inner_ident) = field_access.object.as_any().downcast_ref::<Identifier>() {
+                            let struct_name = self.get_struct_name(field_access.object.as_ref(), mir)
+                                .unwrap_or_default();
+                            let field_name = &field_access.field.value;
+                            if let Some(type_id) = self.type_context.lookup_by_name(&struct_name) {
+                                if let Some(fields) = self.type_context.get_struct_fields(type_id) {
+                                    if let Some(field_idx) = fields.iter().position(|(n, _)| n == field_name) {
+                                        if let Some(base_local) = self.lookup_var(&inner_ident.value) {
+                                            let borrow_kind = if ref_expr.is_mutable { BorrowKind::Mutable } else { BorrowKind::Shared };
+                                            let borrow_place = Place::Local {
+                                                local: base_local,
+                                                projection: vec![Projection::Field(field_idx as FieldId)],
+                                            };
+                                            if let Some(b) = mir.blocks.get_mut(b2) {
+                                                if should_drop {
+                                                    b.push_instruction(Instruction::Drop(dest_place.clone()));
+                                                }
+                                                let stmt_idx = b.instructions.len();
+                                                b.push_instruction(Instruction::Assign(
+                                                    dest_place.clone(),
+                                                    Rvalue::Borrow(borrow_kind, borrow_place.clone()),
+                                                ));
+                                                self.register_borrow(mir, borrow_kind, borrow_place, b2, stmt_idx);
+                                            }
+                                            self.moved_locals.remove(&local_id);
+                                            return (right_op, b2);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if let Some(b) = mir.blocks.get_mut(b2) {
+                    // Before assigning, drop the old value if it exists and wasn't moved
+                    if should_drop {
+                        b.push_instruction(Instruction::Drop(dest_place.clone()));
+                    }
+
+                    // Perform the assignment
+                    if rhs_is_ref_expr && src_local_id.is_some() {
+                        // This is an assignment capturing a reference: `x = &y`
+                        let src_id = src_local_id.unwrap();
+                        let borrow_kind = if is_mutable_ref {
+                            BorrowKind::Mutable
+                        } else {
+                            BorrowKind::Shared
+                        };
+
+                        let borrow_place = Place::local_only(src_id);
+                        let stmt_idx = b.instructions.len();
+                        b.push_instruction(Instruction::Assign(
+                            dest_place.clone(),
+                            Rvalue::Borrow(borrow_kind, borrow_place.clone()),
+                        ));
+                        self.register_borrow(mir, borrow_kind, borrow_place, b2, stmt_idx);
+                    } else {
+                        // Normal assignment
+                        b.push_instruction(Instruction::Assign(
+                            dest_place.clone(),
+                            Rvalue::Use(right_op.clone()),
+                        ));
+                    }
+                }
+                // The variable is now "not moved" (it has been re-bound)
+                self.moved_locals.remove(&local_id);
+                return (right_op, b2);
+            }
+        }
+
+        let op = match infix.operator.as_str() {
+            "+" => BinaryOp::Add,
+            "-" => BinaryOp::Sub,
+            "*" => BinaryOp::Mul,
+            "/" => BinaryOp::Div,
+            "%" => BinaryOp::Mod,
+            "==" => BinaryOp::Eq,
+            "!=" => BinaryOp::Ne,
+            "<" => BinaryOp::Lt,
+            "<=" => BinaryOp::Le,
+            ">" => BinaryOp::Gt,
+            ">=" => BinaryOp::Ge,
+            "&" | "&&" => BinaryOp::And,
+            "|" | "||" => BinaryOp::Or,
+            "^" => BinaryOp::Xor,
+            "<<" => BinaryOp::Shl,
+            ">>" => BinaryOp::Shr,
+            _ => BinaryOp::Add,
+        };
+
+        let local_id = self.next_local_id;
+        self.next_local_id += 1;
+        let var_type = self.type_context.intern_type(ShahinType::Number);
+        mir.add_local(var_type, Mutability::Immutable, None);
+
+        let place = Place::local_only(local_id);
+        let instruction =
+            Instruction::Assign(place.clone(), Rvalue::BinaryOp(op, left_op, right_op));
+
+        if let Some(b) = mir.blocks.get_mut(b2) {
+            b.push_instruction(instruction);
+        }
+
+        (Operand::Copy(place), b2)
+    }
+
+    fn lower_call_expression(
+        &mut self,
+        call: &CallExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        // Extract function name directly from the AST instead of lowering as an expression.
+        // This prevents the function identifier from being allocated as a local register (%0),
+        // which would cause the IR to emit "@w__0" instead of the real function name.
+        use crate::name_sanitizer::NameSanitizer;
+
+        // First check if the function identifier refers to a local variable
+        // If so, we need to load the function pointer from that variable (e.g., closure calls)
+        // Check if function is a local variable that holds a closure
+        // If so, we need to get the closure name and call it directly
+        let closure_info = if let Some(ident) = call
+            .function
+            .as_any()
+            .downcast_ref::<crate::ast::Identifier>()
+        {
+            self.closure_var_map.get(&ident.value).cloned()
+        } else {
+            None
+        };
+
+        if let Some((fn_name, cap_names)) = closure_info {
+            // This is a closure call - use the closure function name directly
+            let func_op = Operand::Constant(Constant::String(fn_name.clone()));
+            let mut current_block = block;
+            let mut args = Vec::new();
+
+            // أولاً: تمرير المتغيرات الملتقطة كمعاملات إضافية
+            // Borrow/MutBorrow → يمرر reference (مؤشر) عبر إنشاء تعليمة Borrow
+            // Move → يمرر القيمة بنقل الملكية (Operand::Move)
+            for (cap_name, cap_mode) in &cap_names {
+                if let Some(current_scope) = self.var_map_stack.last() {
+                    if let Some(&local_id) = current_scope.get(cap_name) {
+                        let place = Place::local_only(local_id);
+                        match cap_mode {
+                            CaptureMode::Move => {
+                                args.push(Operand::Move(place));
+                                println!(
+                                    "  [Closure Call] تمرير '{}' (local_id={}, mode=Move) بالنقل",
+                                    cap_name, local_id
+                                );
+                            }
+                            _ => {
+                                // إنشاء متغير محلي للمرجع
+                                let ref_local = self.next_local_id;
+                                self.next_local_id += 1;
+                                let inner_type = if local_id < mir.locals.len() {
+                                    let types = self.type_context.types();
+                                    let tid = mir.locals[local_id].ty;
+                                    if tid.0 < types.len() {
+                                        types[tid.0].clone()
+                                    } else { ShahinType::Number }
+                                } else { ShahinType::Number };
+                                let ref_type = self.type_context.intern_type(
+                                    ShahinType::Pointer(Box::new(inner_type))
+                                );
+                                mir.add_local(ref_type, Mutability::Immutable, Some(format!("ref_{}", cap_name)));
+
+                                // إنشاء كتلة جديدة لتعليمة الـ Borrow
+                                let borrow_block = mir.add_block();
+                                let borrow_kind = match cap_mode {
+                                    CaptureMode::MutBorrow => BorrowKind::Mutable,
+                                    _ => BorrowKind::Shared,
+                                };
+                                mir.blocks[borrow_block].instructions.push(
+                                    Instruction::Assign(
+                                        Place::local_only(ref_local),
+                                        Rvalue::Borrow(borrow_kind, place.clone()),
+                                    )
+                                );
+
+                                // ربط الكتلة السابقة → borrow_block
+                                if let Some(b) = mir.blocks.get_mut(current_block) {
+                                    // إذا كان الـ terminator موجوداً، نضيف الكتلة الجديدة كهدف Goto
+                                    b.terminator = Terminator::Goto(borrow_block);
+                                }
+
+                                // كتلة ما بعد الـ Borrow (للاستمرار)
+                                let after_borrow = mir.add_block();
+                                mir.blocks[borrow_block].terminator = Terminator::Goto(after_borrow);
+                                current_block = after_borrow;
+
+                                args.push(Operand::Copy(Place::local_only(ref_local)));
+                                println!(
+                                    "  [Closure Call] تمرير '{}' (local_id={}, mode={:?}) كـ reference (ref_local={})",
+                                    cap_name, local_id, cap_mode, ref_local
+                                );
+                            }
+                        }
+                    } else {
+                        println!(
+                            "  [Closure Call] تحذير: المتغير الملتقط '{}' غير موجود في النطاق الحالي",
+                            cap_name
+                        );
+                    }
+                }
+            }
+
+            // ثانياً: تمرير المعاملات الصريحة للـ closure
+            for arg_expr in &call.arguments {
+                let (arg_op, next_block) =
+                    self.lower_expression(arg_expr.as_ref(), mir, current_block);
+                args.push(arg_op);
+                current_block = next_block;
+            }
+
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+
+            // Try to find the return type from function_return_types instead of hardcoding Number
+            let ret_shahin_ty = if let Some(rt) = self.function_return_types.get(&fn_name) {
+                self.specialize_type(rt.clone())
+            } else {
+                ShahinType::Number
+            };
+
+            let var_type = self.type_context.intern_type(ret_shahin_ty);
+            mir.add_local(var_type, Mutability::Immutable, None);
+            let dest = Place::local_only(local_id);
+            let map_block = mir.add_block();
+            if let Some(b) = mir.blocks.get_mut(current_block) {
+                b.terminator = Terminator::Call {
+                    func: func_op,
+                    args,
+                    destination: Some((dest.clone(), map_block)),
+                    target: map_block,
+                    unwind: map_block,
+                    return_type: Some(var_type),
+                };
+            }
+            return (Operand::Copy(dest), map_block);
+        }
+
+        // Check if function is a local variable (but not a closure)
+        let is_local_var = if let Some(ident) = call
+            .function
+            .as_any()
+            .downcast_ref::<crate::ast::Identifier>()
+        {
+            self.lookup_var(&ident.value).is_some()
+        } else {
+            false
+        };
+
+        if is_local_var {
+            // For local variables, lower the expression to get the function pointer
+            // This will handle both direct function calls and closure calls
+            let (func_op, current_block) =
+                self.lower_expression(call.function.as_ref(), mir, block);
+            let mut args = Vec::new();
+            let mut cb = current_block;
+            for arg_expr in &call.arguments {
+                let (arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, cb);
+                args.push(arg_op);
+                cb = next_block;
+            }
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+
+            // Try to look up the return type for this local variable (if it's a function pointer)
+            let ret_shahin_ty = ShahinType::Number;
+            // In a better implementation, we'd check the type of the local variable to see its return type
+
+            let var_type = self.type_context.intern_type(ret_shahin_ty);
+            mir.add_local(var_type, Mutability::Immutable, None);
+            let dest = Place::local_only(local_id);
+            let map_block = mir.add_block();
+            if let Some(b) = mir.blocks.get_mut(cb) {
+                b.push_instruction(Instruction::StorageLive(local_id));
+                b.terminator = Terminator::Call {
+                    func: func_op,
+                    args,
+                    destination: Some((dest.clone(), map_block)),
+                    target: map_block,
+                    unwind: map_block,
+                    return_type: Some(var_type),
+                };
+            }
+            return (Operand::Copy(dest), map_block);
+        }
+
+        let mut func_name = if let Some(ident) = call
+            .function
+            .as_any()
+            .downcast_ref::<crate::ast::Identifier>()
+        {
+            let name = &ident.value;
+            // Map Arabic function names to their C runtime equivalents
+            let ir_name = get_c_runtime_name(name);
+            ir_name
+        } else {
+            // Fallback: lower the expression and use the result
+            let (func_op, current_block) =
+                self.lower_expression(call.function.as_ref(), mir, block);
+            let mut args = Vec::new();
+            let mut cb = current_block;
+            for arg_expr in &call.arguments {
+                let (arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, cb);
+                args.push(arg_op);
+                cb = next_block;
+            }
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+            let ret_shahin_ty = ShahinType::Number;
+            // Fallback lookup
+            let var_type = self.type_context.intern_type(ret_shahin_ty);
+            mir.add_local(var_type, Mutability::Immutable, None);
+            let dest = Place::local_only(local_id);
+            let map_block = mir.add_block();
+            if let Some(b) = mir.blocks.get_mut(cb) {
+                b.push_instruction(Instruction::StorageLive(local_id));
+                b.terminator = Terminator::Call {
+                    func: func_op,
+                    args,
+                    destination: Some((dest.clone(), map_block)),
+                    target: map_block,
+                    unwind: map_block,
+                    return_type: Some(var_type),
+                };
+            }
+            return (Operand::Copy(dest), map_block);
+        };
+
+        // Check if this is a generic function call and if so, use the specialized name
+        // We need to infer concrete types from the arguments
+        let original_name = if let Some(ident) = call
+            .function
+            .as_any()
+            .downcast_ref::<crate::ast::Identifier>()
+        {
+            ident.value.clone()
+        } else {
+            String::new()
+        };
+
+        // Sanitize the name for lookup
+        let sanitized_name = NameSanitizer::sanitize(&original_name);
+
+        // For generic functions, we need to collect concrete types in order
+        let mut concrete_types: Vec<ShahinType> = Vec::new();
+        let mut concrete_type_strings: Vec<String> = Vec::new();
+
+        if self.generic_functions.contains_key(&original_name)
+            || self.generic_functions.contains_key(&sanitized_name)
+        {
+            // This is a generic function - infer concrete types from arguments
+            // Collect types in order of the function's type_params (not arguments),
+            // since multiple arguments may share the same type parameter.
+
+            // Clone necessary data from the generic function template to avoid
+            // borrowing self while also using other self methods below
+            let (type_param_names, param_types): (Vec<String>, Vec<Option<String>>) = {
+                let gen_func = self.generic_functions.get(&original_name)
+                    .or_else(|| self.generic_functions.get(&sanitized_name));
+                if let Some(gf) = gen_func {
+                    let tpn = gf.type_params.iter().map(|tp| tp.name.value.clone()).collect();
+                    let pt = gf.parameters.iter().map(|p| {
+                        p.param_type.as_ref().map(|id| id.value.clone())
+                    }).collect();
+                    (tpn, pt)
+                } else {
+                    (Vec::new(), Vec::new())
+                }
+            };
+
+            if !type_param_names.is_empty() {
+                // Step 1: Infer concrete types for each argument
+                let mut arg_types: Vec<ShahinType> = Vec::new();
+                for arg_expr in &call.arguments {
+                    let arg_type_id = self.infer_type_from_expression(arg_expr.as_ref(), mir);
+                    if let Some(shahin_type) = self.type_context.lookup(arg_type_id) {
+                        arg_types.push(shahin_type.clone());
+                    }
+                }
+
+                // Step 2: Map type param names -> concrete types from function parameters
+                let mut param_type_map: HashMap<String, ShahinType> = HashMap::new();
+                for (i, param_type_name) in param_types.iter().enumerate() {
+                    if let Some(ref type_name) = param_type_name {
+                        if i < arg_types.len() {
+                            // Check if this parameter type is a type parameter name
+                            if type_param_names.iter().any(|tpn| tpn == type_name) {
+                                param_type_map.insert(type_name.clone(), arg_types[i].clone());
+                            }
+                        }
+                    }
+                }
+
+                // Step 3: For each type parameter (in order), get the concrete type
+                for tp_name in &type_param_names {
+                    if let Some(concrete) = param_type_map.get(tp_name) {
+                        concrete_types.push(concrete.clone());
+                        let innermost = extract_innermost_type(concrete);
+                        let type_str = match innermost {
+                            ShahinType::Number => "x64ax639x62f".to_string(),
+                            ShahinType::Float => "x639xx648x62f".to_string(),
+                            ShahinType::Boolean => "x645x644x".to_string(),
+                            ShahinType::Str => "x646x635x625".to_string(),
+                            _ => NameSanitizer::sanitize(&innermost.string()).replace("w_", ""),
+                        };
+                        concrete_type_strings.push(type_str);
+                    }
+                }
+
+                // Build the specialized function name
+                if !concrete_type_strings.is_empty() {
+                    func_name = sanitized_name.clone();
+                    for ts in &concrete_type_strings {
+                        func_name.push_str("__");
+                        func_name.push_str(ts);
+                    }
+                }
+            }
+        }
+
+        // Look up the function's return type from our map
+        // For generic functions, the specialized name may not be in the map,
+        // so we need to infer the return type from the generic function definition
+        //
+        // IMPORTANT: Even when we find a direct match, the return type might have
+        // unresolved generic type parameters (showing as Unknown). We need to set up
+        // the type_mapping first, then call specialize_type to properly substitute
+        // them with concrete types.
+
+        // IMPORTANT: The concrete_types variable is already populated from call arguments above.
+        // We need to set up type_mapping BEFORE calling specialize_type so it can resolve
+        // the generic type parameters in the return type.
+
+        // Set up type_mapping for specialize_type using the concrete types from arguments
+        self.type_mapping.clear();
+        for (i, ct) in concrete_types.iter().enumerate() {
+            self.type_mapping.insert(i, ct.clone());
+        }
+
+        let return_type = if let Some(rt) = self.function_return_types.get(&func_name) {
+            eprintln!(
+                "DEBUG call return type: found direct match for '{}': {:?}",
+                func_name, rt
+            );
+            // Now specialize the return type to resolve any generic parameters
+            self.specialize_type(rt.clone())
+        } else {
+            // Try to find the return type by looking at the base function name
+            // Strip any type suffixes to get the base name
+            let base_name = func_name
+                .split("__")
+                .next()
+                .unwrap_or(&func_name)
+                .to_string();
+            if let Some(rt) = self.function_return_types.get(&base_name) {
+                eprintln!(
+                    "DEBUG call return type: found base match for '{}': {:?}",
+                    base_name, rt
+                );
+                // Found base function - we need to specialize it
+                // Only use directly if not a generic function
+                let is_generic = self.generic_functions.contains_key(&original_name)
+                    || self.generic_functions.contains_key(&sanitized_name);
+                if !is_generic {
+                    rt.clone()
+                } else {
+                    // This is a generic function - need to specialize
+                    // Fall through to the generic handling below
+                    ShahinType::Number
+                }
+            } else if let Some(gen_func) = self.generic_functions.get(&original_name) {
+                // This is a generic function - get return type from the AST
+                // The return type will be specialized based on the concrete types
+                eprintln!(
+                    "DEBUG call return type: handling generic function '{}'",
+                    original_name
+                );
+                if let Some(ref ret_id) = gen_func.return_type {
+                    // Get the RAW return type name from the AST identifier
+                    // This gives us the unsubstituted type like "زوج<ب, ا>"
+                    let raw_ret_type_name = ret_id.value.clone();
+                    eprintln!(
+                        "DEBUG call return type: raw return type name from AST: {}",
+                        raw_ret_type_name
+                    );
+
+                    // Now specialize the return type using the concrete types
+                    // Get the type parameter names from the function definition
+                    let type_param_names: Vec<String> = gen_func
+                        .type_params
+                        .iter()
+                        .map(|tp| tp.name.value.clone())
+                        .collect();
+
+                    eprintln!(
+                        "DEBUG call return type: type_param_names: {:?}, concrete_types: {:?}",
+                        type_param_names, concrete_types
+                    );
+
+                    // Build a mapping from type parameter names to concrete types
+                    // The order matters: first type param -> first concrete type, etc.
+                    for (i, param_name) in type_param_names.iter().enumerate() {
+                        if i < concrete_types.len() {
+                            // Set the type mapping for this parameter
+                            // Use both ID-based and name-based mapping for reliability
+                            self.type_mapping.insert(i, concrete_types[i].clone());
+                            eprintln!(
+                                "DEBUG call return type: mapping param {} ({}) -> {:?}",
+                                i, param_name, concrete_types[i]
+                            );
+                        }
+                    }
+
+                    // Now we need to find the correct instantiated struct type
+                    // The return type "زوج<ب, ا>" should map to an instantiated struct with concrete types
+                    // Let's try to find it in instantiated_struct_types by building the expected name
+
+                    // Extract struct name from the RAW return type name
+                    let ret_type_name = raw_ret_type_name.clone();
+
+                    // First, try to find the instantiated struct by checking all keys
+                    // We need to find the one where the field types match after substitution
+                    let base_struct_name = ret_type_name
+                        .split('<')
+                        .next()
+                        .unwrap_or(&ret_type_name)
+                        .trim()
+                        .to_string();
+
+                    // Build the expected field types based on the function's concrete types
+                    // For "زوج<ب, ا>": field 0 uses type param "ب" = function param 1 = Str, field 1 uses type param "ا" = function param 0 = Number
+                    let expected_fields: Vec<ShahinType> = if ret_type_name.contains('<') {
+                        let args_start = ret_type_name.find('<').unwrap() + 1;
+                        let args_end = ret_type_name.rfind('>').unwrap();
+                        let type_args: Vec<&str> = ret_type_name[args_start..args_end]
+                            .split(',')
+                            .map(|s| s.trim())
+                            .collect();
+                        let num_args = type_args.len();
+
+                        // Map each type arg to the corresponding function param
+                        let mut mapped = Vec::new();
+                        for type_arg in type_args {
+                            // Find which function param this type arg corresponds to
+                            for (param_idx, param_name) in type_param_names.iter().enumerate() {
+                                if *param_name == type_arg {
+                                    if param_idx < concrete_types.len() {
+                                        mapped.push(concrete_types[param_idx].clone());
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        // Fallback: if we haven't mapped all args, use position-based mapping
+                        while mapped.len() < num_args && mapped.len() < concrete_types.len() {
+                            mapped.push(concrete_types[mapped.len()].clone());
+                        }
+                        mapped
+                    } else {
+                        Vec::new()
+                    };
+
+                    // The return type is "زوج<ب, ا>" - we need to use the ORDER from the return type,
+                    // not from the function parameters. The struct instantiation preserves the order
+                    // from how it appears in the type specification.
+                    //
+                    // So for "زوج<ب, ا>":
+                    // - First type arg is "ب" which maps to function param "ب" = Str
+                    // - Second type arg is "ا" which maps to function param "ا" = Number
+                    // - So the instantiated key should be "زوج<نص, عدد>"
+
+                    let type_to_arabic = |t: &ShahinType| -> &str {
+                        match t {
+                            ShahinType::Number => "عدد",
+                            ShahinType::Str => "نص",
+                            ShahinType::Float => "عشري",
+                            ShahinType::Boolean => "منطقي",
+                            _ => "غير معروف",
+                        }
+                    };
+
+                    // Parse the type args from the return type string (e.g., "ب, ا" from "زوج<ب, ا>")
+                    let type_arg_order: Vec<&str> = if ret_type_name.contains('<') {
+                        let args_start = ret_type_name.find('<').unwrap() + 1;
+                        let args_end = ret_type_name.rfind('>').unwrap();
+                        ret_type_name[args_start..args_end]
+                            .split(',')
+                            .map(|s| s.trim())
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+
+                    // Now map each type arg to the concrete type
+                    let mut ordered_concrete: Vec<&str> = Vec::new();
+                    for type_arg in &type_arg_order {
+                        // Find which function param this corresponds to
+                        for (param_idx, param_name) in type_param_names.iter().enumerate() {
+                            if *param_name == *type_arg {
+                                if param_idx < concrete_types.len() {
+                                    ordered_concrete
+                                        .push(type_to_arabic(&concrete_types[param_idx]));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    // Build expected key from the ordered types
+                    let expected_key =
+                        format!("{}<{}>", base_struct_name, ordered_concrete.join(", "));
+                    eprintln!(
+                        "DEBUG call return type {:p}: looking up instantiated type with key: {}",
+                        self, expected_key
+                    );
+
+                    // Debug: print all keys in instantiated_struct_types
+                    if self.instantiated_struct_types.is_empty() {
+                        eprintln!("WARNING: instantiated_struct_types is EMPTY!");
+                    }
+                    for key in self.instantiated_struct_types.keys() {
+                        eprintln!("  - {}", key);
+                    }
+
+                    // Try direct lookup first
+                    // Initialize with a default type - will be replaced if we find a match
+                    let mut ret_type = ShahinType::Number;
+                    if let Some(inst_type) = self.instantiated_struct_types.get(&expected_key) {
+                        eprintln!(
+                            "DEBUG call return type: found direct match for '{}'",
+                            expected_key
+                        );
+                        ret_type = inst_type.clone();
+                    } else {
+                        // Try without normalization
+                        let expected_key_normalized = expected_key.replace('\u{0647}', "\u{0629}");
+                        if let Some(inst_type) =
+                            self.instantiated_struct_types.get(&expected_key_normalized)
+                        {
+                            eprintln!(
+                                "DEBUG call return type: found normalized match for '{}'",
+                                expected_key_normalized
+                            );
+                            ret_type = inst_type.clone();
+                        } else {
+                            // Fall back to field matching
+                            for (inst_name, inst_type) in &self.instantiated_struct_types {
+                                if inst_name.starts_with(&base_struct_name) {
+                                    if let ShahinType::Struct(_, inst_fields) = inst_type {
+                                        // Check if field count matches
+                                        if inst_fields.len() == expected_fields.len() {
+                                            // Check if field types match
+                                            let mut all_match = true;
+                                            for ((_, inst_field_type), expected_type) in
+                                                inst_fields.iter().zip(expected_fields.iter())
+                                            {
+                                                if !self.types_match(inst_field_type, expected_type)
+                                                {
+                                                    all_match = false;
+                                                    break;
+                                                }
+                                            }
+                                            if all_match {
+                                                ret_type = inst_type.clone();
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // If still not found, try fuzzy/template lookup
+                            if matches!(&ret_type, ShahinType::Number) {
+
+                                // Find a template with T* placeholders
+                                for (inst_name, inst_type) in &self.instantiated_struct_types {
+                                    if inst_name.starts_with(&base_struct_name)
+                                        && inst_name.contains('T')
+                                    {
+                                        if let ShahinType::Struct(_, template_fields) = inst_type {
+
+                                            // Instead of manual substitution, let's use the type_mapping that was already set up
+                                            // The type_mapping should have: 0 -> Number (for 'ا'), 1 -> Str (for 'ب')
+                                            // But we need to handle the case where the IDs are different
+
+                                            // First, set up the type_mapping with position-based IDs
+                                            // type_param_names = ["ا", "ب"], concrete_types = [Number, Str]
+                                            // So we need to map: TypeVar(0) -> Number, TypeVar(1) -> Str
+                                            for (i, _param_name) in
+                                                type_param_names.iter().enumerate()
+                                            {
+                                                if i < concrete_types.len() {
+                                                    // Map by position in the type param list
+                                                    // Use the function's type var IDs
+                                                    // We need to find what TypeVar ID corresponds to each param
+                                                    // From the debug: function has TypeVar(2) for "ا" and TypeVar(3) for "ب"
+                                                    // But we can't easily know that here
+
+                                                    // Instead, let's use a different approach: create a specialized struct
+                                                    // by using the existing struct type with proper field substitution
+                                                    // The key is that the return type should use the CONCRETE types in the right order
+
+                                                    // For now, let's directly create the struct with concrete types based on the return type order
+                                                    // Return type is "زوج<ب, ا>" - first field "اول" gets type "ب", second field "ثاني" gets type "ا"
+                                                }
+                                            }
+
+                                            // Direct approach: build concrete fields from expected_fields
+                                            // expected_fields already has the correct concrete types in the right order
+                                            let specialized_fields: Vec<(String, ShahinType)> =
+                                                template_fields
+                                                    .iter()
+                                                    .enumerate()
+                                                    .map(|(i, (name, _template_type))| {
+                                                        if i < expected_fields.len() {
+                                                            (
+                                                                name.clone(),
+                                                                expected_fields[i].clone(),
+                                                            )
+                                                        } else {
+                                                            (name.clone(), ShahinType::Number)
+                                                        }
+                                                    })
+                                                    .collect();
+
+                                            // Create the specialized struct type
+                                            ret_type = ShahinType::Struct(
+                                                expected_key.clone(),
+                                                specialized_fields,
+                                            );
+
+                                            // Cache it for future lookups
+                                            self.instantiated_struct_types
+                                                .insert(expected_key.clone(), ret_type.clone());
+
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    eprintln!(
+                        "DEBUG call return type: substituted return type: {:?}",
+                        ret_type
+                    );
+                    eprintln!(
+                        "DEBUG call return type: specialized return type: {:?}",
+                        ret_type
+                    );
+
+                    // Clear the type mapping after use
+                    self.type_mapping.clear();
+
+                    ret_type
+                } else {
+                    ShahinType::Number
+                }
+            } else {
+                // Fallback - this shouldn't happen for valid code
+                eprintln!(
+                    "WARNING: Could not find return type for function '{}', falling back to Number",
+                    func_name
+                );
+                ShahinType::Number
+            }
+        };
+
+        let func_op = Operand::Constant(Constant::String(func_name.clone()));
+
+        let mut current_block = block;
+        let mut args = Vec::new();
+        let is_extern_call = !original_name.is_empty() && self.known_extern_functions.contains(&original_name);
+        if is_extern_call || original_name.contains("مقارن") {
+        }
+        for arg_expr in &call.arguments {
+            let (mut arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, current_block);
+            // For extern (FFI) functions, borrow all non-primitive arguments instead of moving them.
+            // The C runtime reads but does not own the data.
+            if is_extern_call {
+                if let Operand::Move(place) = &arg_op {
+                    let arg_type_id = self.infer_type_from_expression(arg_expr.as_ref(), mir);
+                    let shahin_type = self.type_context.lookup(arg_type_id);
+                    let needs_borrow = shahin_type
+                        .map(|t| !t.is_primitive())
+                        .unwrap_or(false);
+                    if needs_borrow {
+                        // Undo the Move -> use Copy instead so the NLL checker doesn't flag reuse
+                        self.moved_locals.remove(&place.local());
+                        arg_op = Operand::Copy(place.clone());
+                    }
+                }
+            }
+            args.push(arg_op);
+            current_block = next_block;
+        }
+
+        let is_void = return_type == ShahinType::Void;
+        let var_type = self.type_context.intern_type(return_type);
+
+        let map_block = mir.add_block();
+
+        if is_void {
+            if let Some(b) = mir.blocks.get_mut(current_block) {
+                b.terminator = Terminator::Call {
+                    func: func_op,
+                    args,
+                    destination: None,
+                    target: map_block,
+                    unwind: map_block,
+                    return_type: Some(var_type),
+                };
+            }
+            (Operand::Constant(Constant::Int(0)), map_block)
+        } else {
+            let local_id = self.next_local_id;
+            self.next_local_id += 1;
+            mir.add_local(var_type, Mutability::Immutable, None);
+            let dest = Place::local_only(local_id);
+
+            if let Some(b) = mir.blocks.get_mut(current_block) {
+                b.push_instruction(Instruction::StorageLive(local_id));
+                b.terminator = Terminator::Call {
+                    func: func_op,
+                    args,
+                    destination: Some((dest.clone(), map_block)),
+                    target: map_block,
+                    unwind: map_block,
+                    return_type: Some(var_type),
+                };
+            }
+
+            (Operand::Copy(dest), map_block)
+        }
+    }
+
+    /// Lower a method call to MIR
+    fn lower_method_call(
+        &mut self,
+        call: &MethodCall,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        // SPECIAL CASE: Check if the object is an enum type name
+        // This handles enum constructors like Result.success() or نتيجة.نجاح()
+        let object_any = call.object.as_ref().as_any();
+        if let Some(ident) = object_any.downcast_ref::<Identifier>() {
+            let object_name = ident.value.clone();
+
+            // Normalize the name to match what semantic analyzer uses (ه -> ة for consistency)
+            let normalized_object_name = object_name.replace('\u{0647}', "\u{0629}");
+
+            // Check if this name is an enum type in our type context
+            // Try both original and normalized names
+            let enum_info: Option<(String, Vec<EnumVariantInfo>, String)> = {
+                // First try with normalized name
+                if let Some(type_id) = self.type_context.lookup_by_name(&normalized_object_name) {
+                    if let Some(ShahinType::Enum(enum_name, variants)) =
+                        self.type_context.lookup(type_id)
+                    {
+                        let method_name = call.method.value.clone();
+                        // Find the variant
+                        if variants.iter().any(|v| v.name == method_name) {
+                            Some((enum_name.clone(), variants.clone(), method_name))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else if let Some(type_id) = self.type_context.lookup_by_name(&object_name) {
+                    // Try with original name
+                    if let Some(ShahinType::Enum(enum_name, variants)) =
+                        self.type_context.lookup(type_id)
+                    {
+                        let method_name = call.method.value.clone();
+                        if variants.iter().any(|v| v.name == method_name) {
+                            Some((enum_name.clone(), variants.clone(), method_name))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+
+            // If we found it's an enum type, handle as enum constructor
+            if let Some((enum_name, variants, method_name)) = enum_info {
+                // Create a new local for the enum
+                let local_id = self.next_local_id;
+                self.next_local_id += 1;
+                let enum_type_id = self
+                    .type_context
+                    .intern_type(ShahinType::Enum(enum_name.clone(), variants.clone()));
+                mir.add_local(enum_type_id, Mutability::Immutable, None);
+                let place = Place::local_only(local_id);
+
+                // Find variant discriminant
+                let mut variant_discriminant = 0;
+                for v in variants.iter() {
+                    if v.name == method_name {
+                        variant_discriminant = v.discriminant;
+                        break;
+                    }
+                }
+
+                // Lower arguments
+                let mut current_block = block;
+                let mut data_op = Operand::Constant(Constant::Int(0));
+
+                if !call.arguments.is_empty() {
+                    // For enum constructors, the first argument is the data
+                    let (arg_op, next_block) =
+                        self.lower_expression(call.arguments[0].as_ref(), mir, current_block);
+                    data_op = arg_op;
+                    current_block = next_block;
+                }
+
+                // Create the enum value using StructConstruct
+                if let Some(b) = mir.blocks.get_mut(current_block) {
+                    b.push_instruction(Instruction::Assign(
+                        place.clone(),
+                        Rvalue::StructConstruct {
+                            struct_type: format!("enum_{}", enum_name),
+                            fields: vec![
+                                (
+                                    "tag".to_string(),
+                                    Operand::Constant(Constant::Int(variant_discriminant)),
+                                ),
+                                ("data".to_string(), data_op),
+                            ],
+                        },
+                    ));
+                }
+
+                return (Operand::Copy(place), current_block);
+            }
+        }
+
+        // Regular method call: First, lower the object (receiver)
+        let (mut receiver_op, mut current_block) =
+            self.lower_expression(call.object.as_ref(), mir, block);
+
+        // Un-move the struct receiver so it can be properly dropped at scope exit.
+        // The receiver is borrowed by reference below; the original should survive.
+        if let Operand::Move(p) = &receiver_op {
+            let local_id = p.local();
+            if local_id < mir.locals.len() && !self.needs_drop(local_id, mir) {
+                // Primitive type, keep as move
+            } else {
+                self.moved_locals.remove(&local_id);
+                receiver_op = Operand::Copy(p.clone());
+            }
+        }
+
+        // Ensure receiver is passed by reference (&ذات)
+        // If it's a reference to a reference (&&T), dereference until we have &T
+        while let Some(inner_ty) = self.get_reference_inner_type(&receiver_op, mir) {
+            if let ShahinType::Ref(_, _) = inner_ty {
+                let deref_local = self.next_local_id;
+                self.next_local_id += 1;
+                let type_id = self.type_context.intern_type(inner_ty.clone());
+                mir.add_local(type_id, Mutability::Immutable, None);
+                let deref_place = Place::local_only(deref_local);
+
+                if let Operand::Copy(p) | Operand::Move(p) = &receiver_op {
+                    if let Some(b) = mir.blocks.get_mut(current_block) {
+                        b.push_instruction(Instruction::Assign(
+                            deref_place.clone(),
+                            Rvalue::Dereference(p.clone()),
+                        ));
+                    }
+                    receiver_op = Operand::Move(deref_place);
+                } else {
+                    break;
+                }
+            } else {
+                // Already a single reference (&T)
+                break;
+            }
+        }
+
+        // Determine the receiver kind for this method before any borrow creation
+        let method_name = &call.method.value;
+        let struct_name = self
+            .get_struct_name(call.object.as_ref(), mir)
+            .unwrap_or_else(|| "Unknown".to_string());
+        let normalized_struct_for_lookup = struct_name.replace('\u{0647}', "\u{0629}");
+        let base_name_for_lookup = normalized_struct_for_lookup
+            .split('<')
+            .next()
+            .unwrap_or(&normalized_struct_for_lookup)
+            .to_string();
+        let lookup_key = format!("{}#{}", base_name_for_lookup, method_name);
+        let receiver_is_mut = self
+            .method_receiver_kinds
+            .get(&lookup_key)
+            .is_some_and(|r| matches!(r, Some(crate::ast::Receiver::SelfMutRef)));
+        let receiver_is_value = self
+            .method_receiver_kinds
+            .get(&lookup_key)
+            .is_some_and(|r| matches!(r, Some(crate::ast::Receiver::SelfValue)));
+
+        // If it's still not a reference, borrow it (T -> &T)
+        if receiver_is_value {
+            // By-value self: pass the value directly, no borrow needed
+        } else if self.get_reference_inner_type(&receiver_op, mir).is_none() {
+            let borrow_kind = if receiver_is_mut {
+                BorrowKind::Mutable
+            } else {
+                BorrowKind::Shared
+            };
+            let mutable = matches!(borrow_kind, BorrowKind::Mutable);
+
+            let borrow_local = self.next_local_id;
+            self.next_local_id += 1;
+
+            let receiver_type_id = self.infer_type_from_expression(call.object.as_ref(), mir);
+            let receiver_shahin_ty = self
+                .type_context
+                .lookup(receiver_type_id)
+                .cloned()
+                .unwrap_or(ShahinType::Unknown);
+            let ref_ty = self
+                .type_context
+                .intern_type(ShahinType::Ref(Box::new(receiver_shahin_ty), mutable));
+
+            mir.add_local(ref_ty, crate::mir::Mutability::Immutable, None);
+            let borrow_place = Place::local_only(borrow_local);
+
+            if let Operand::Copy(p) | Operand::Move(p) = &receiver_op {
+                if let Some(b) = mir.blocks.get_mut(current_block) {
+                    let stmt_idx = b.instructions.len();
+                    b.push_instruction(Instruction::Assign(
+                        borrow_place.clone(),
+                        Rvalue::Borrow(borrow_kind, p.clone()),
+                    ));
+                    self.register_borrow(
+                        mir,
+                        borrow_kind,
+                        p.clone(),
+                        current_block,
+                        stmt_idx,
+                    );
+                }
+                receiver_op = Operand::Move(borrow_place);
+            } else if let Operand::Constant(_) = &receiver_op {
+                // Move constant to local then borrow
+                let temp_local = self.next_local_id;
+                self.next_local_id += 1;
+                let type_id = self.infer_type_from_expression(call.object.as_ref(), mir);
+                mir.add_local(type_id, crate::mir::Mutability::Immutable, None);
+                let temp_place = Place::local_only(temp_local);
+
+                if let Some(b) = mir.blocks.get_mut(current_block) {
+                    b.push_instruction(Instruction::Assign(
+                        temp_place.clone(),
+                        Rvalue::Use(receiver_op.clone()),
+                    ));
+                    let stmt_idx = b.instructions.len();
+                    b.push_instruction(Instruction::Assign(
+                        borrow_place.clone(),
+                        Rvalue::Borrow(borrow_kind, temp_place.clone()),
+                    ));
+                    self.register_borrow(
+                        mir,
+                        borrow_kind,
+                        temp_place,
+                        current_block,
+                        stmt_idx,
+                    );
+                }
+                receiver_op = Operand::Move(borrow_place);
+            }
+        }
+
+        let normalized_struct = struct_name.replace('\u{0647}', "\u{0629}");
+
+        // Extract type arguments from receiver if it's a generic struct
+        let receiver_type_id = self.infer_type_from_expression(call.object.as_ref(), mir);
+        let receiver_shahin_ty = self
+            .type_context
+            .lookup(receiver_type_id)
+            .cloned()
+            .unwrap_or(ShahinType::Unknown);
+
+        eprintln!(
+            "★★★ LOWER_METHOD_CALL: method call receiver type: {:?}",
+            receiver_shahin_ty
+        );
+        eprintln!(
+            "★★★ LOWER_METHOD_CALL: struct_name = {}, normalized_struct = {}",
+            struct_name, normalized_struct
+        );
+
+        // Handle the receiver type - could be a Ref to a Generic
+        let mut type_args: Vec<ShahinType> = Vec::new();
+        let mut base_struct_name = normalized_struct.clone();
+
+        // Dereference if needed to get to the actual type
+        let inner_ty = match &receiver_shahin_ty {
+            ShahinType::Ref(inner, _) => inner.as_ref(),
+            _ => &receiver_shahin_ty,
+        };
+
+        // Extract type arguments from Generic type
+        if let ShahinType::Generic(name, params) = inner_ty {
+            base_struct_name = name.replace('\u{0647}', "\u{0629}");
+            type_args = params.clone();
+        } else if normalized_struct.contains('<') {
+            // Struct name already contains type params in string form - this is handled below
+        }
+
+        // Build the function name: StructName#methodName with type arguments
+        // Format: baseStruct#methodName__type1__type2 (matching lower_specialized_method)
+        // Handle the case where base_struct_name already contains type params like "حاوية<عدد>"
+        let (base_name, extracted_type_args) = if base_struct_name.contains('<') {
+            // Extract type params from the name itself
+            if let Some(start) = base_struct_name.find('<') {
+                if let Some(end) = base_struct_name.rfind('>') {
+                    let name_part = base_struct_name[..start].to_string();
+                    let params_str = &base_struct_name[start + 1..end];
+                    eprintln!("★★★ LOWER_METHOD_CALL: base_struct_name='{}', name_part='{}', params_str='{}'", base_struct_name, name_part, params_str);
+                    let mut args = Vec::new();
+                    for p in params_str.split(',') {
+                        let trimmed = p.trim();
+                        eprintln!("★★★ LOWER_METHOD_CALL: processing param '{}'", trimmed);
+                        args.push(
+                            self.type_context
+                                .lookup_by_name(trimmed)
+                                .map(|tid| {
+                                    self.type_context
+                                        .lookup(tid)
+                                        .cloned()
+                                        .unwrap_or(ShahinType::Number)
+                                })
+                                .unwrap_or(ShahinType::Number),
+                        );
+                    }
+                    eprintln!("★★★ LOWER_METHOD_CALL: extracted_type_args = {:?}", args);
+                    (name_part, args)
+                } else {
+                    (base_struct_name.clone(), Vec::new())
+                }
+            } else {
+                (base_struct_name.clone(), Vec::new())
+            }
+        } else {
+            (base_struct_name.clone(), type_args)
+        };
+
+        // Use # separator to match how lower_specialized_method mangles names
+        // This ensures the function name lookup matches
+        let raw_func_name = if !extracted_type_args.is_empty() {
+            let mut name = format!("{}#{}", base_name, method_name);
+            for ct in &extracted_type_args {
+                name.push_str("__");
+                name.push_str(
+                    &format!("{}", ct)
+                        .replace('<', "_")
+                        .replace('>', "_")
+                        .replace(' ', "")
+                        .replace(',', "_"),
+                );
+            }
+            eprintln!(
+                "★★★ LOWER_METHOD_CALL: raw_func_name (with type args) = '{}'",
+                name
+            );
+            name
+        } else {
+            eprintln!(
+                "★★★ LOWER_METHOD_CALL: raw_func_name (no type args) = '{}#{}'",
+                base_name, method_name
+            );
+            format!("{}#{}", base_name, method_name)
+        };
+
+        // Sanitize the function name for LLVM compatibility
+        use crate::name_sanitizer::NameSanitizer;
+        let func_name = NameSanitizer::sanitize(&raw_func_name);
+
+        // Create a constant for the function name
+        let func_op = Operand::Constant(Constant::String(func_name.clone()));
+
+        // Convert receiver to pointer if needed
+        // The method expects a pointer (&T) but we might be passing the value directly
+        let receiver_arg = if matches!(receiver_op, Operand::Move(_) | Operand::Copy(_)) {
+            // Check if receiver is a reference type
+            let is_ref = if let Operand::Move(p) | Operand::Copy(p) = &receiver_op {
+                let local_id = p.local();
+                if local_id < mir.locals.len() {
+                    let type_id = mir.locals[local_id].ty;
+                    if let Some(ty) = self.type_context.lookup(type_id) {
+                        matches!(ty, ShahinType::Ref(_, _))
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if is_ref {
+                // Receiver is a reference - just pass it directly as pointer
+                // The method expects &T and we're passing &T - this should work
+                receiver_op
+            } else {
+                // Not a reference - take address to pass as pointer
+                let addr_local = self.next_local_id;
+                self.next_local_id += 1;
+                let addr_type_id = self.type_context.intern_type(ShahinType::Pointer(Box::new(
+                    ShahinType::Struct(struct_name.clone(), Vec::new()),
+                )));
+                mir.add_local(addr_type_id, Mutability::Immutable, None);
+                let addr_place = Place::local_only(addr_local);
+
+                if let Operand::Move(p) | Operand::Copy(p) = &receiver_op {
+                    let bk = if receiver_is_mut { BorrowKind::Mutable } else { BorrowKind::Shared };
+                    let borrow_rvalue = Rvalue::Borrow(bk, p.clone());
+                    if let Some(b) = mir.blocks.get_mut(current_block) {
+                        let stmt_idx = b.instructions.len();
+                        b.push_instruction(Instruction::Assign(addr_place.clone(), borrow_rvalue));
+                        self.register_borrow(
+                            mir,
+                            bk,
+                            p.clone(),
+                            current_block,
+                            stmt_idx,
+                        );
+                    }
+                }
+
+                Operand::Move(addr_place)
+            }
+        } else {
+            receiver_op
+        };
+
+        // Lower the arguments (including receiver as first arg)
+        let mut args = vec![receiver_arg]; // Add receiver as first argument
+        for arg_expr in &call.arguments {
+            let (arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, current_block);
+                args.push(arg_op);
+                current_block = next_block;
+        }
+
+        let local_id = self.next_local_id;
+        self.next_local_id += 1;
+
+        // Look up the actual return type of the method
+        let mut ret_shahin_ty = ShahinType::Number;
+        eprintln!(
+            "★★★ LOWER_METHOD_CALL: Looking up return type for func_name='{}', raw_func_name='{}'",
+            func_name, raw_func_name
+        );
+        eprintln!(
+            "★★★ LOWER_METHOD_CALL: function_return_types keys: {:?}",
+            self.function_return_types.keys().collect::<Vec<_>>()
+        );
+        if let Some(rt) = self.function_return_types.get(&func_name) {
+            ret_shahin_ty = self.specialize_type(rt.clone());
+            eprintln!(
+                "★★★ LOWER_METHOD_CALL: Found return type in func_name: {:?}",
+                ret_shahin_ty
+            );
+        } else if let Some(rt) = self.function_return_types.get(&raw_func_name) {
+            ret_shahin_ty = self.specialize_type(rt.clone());
+            eprintln!(
+                "★★★ LOWER_METHOD_CALL: Found return type in raw_func_name: {:?}",
+                ret_shahin_ty
+            );
+        }
+
+        let var_type = self.type_context.intern_type(ret_shahin_ty);
+        mir.add_local(var_type, Mutability::Immutable, None);
+        let dest = Place::local_only(local_id);
+
+        let map_block = mir.add_block();
+
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            b.push_instruction(Instruction::StorageLive(local_id));
+            b.terminator = Terminator::Call {
+                func: func_op,
+                args,
+                destination: Some((dest.clone(), map_block)),
+                target: map_block,
+                unwind: map_block,
+                return_type: Some(var_type),
+            };
+        }
+
+        (Operand::Copy(dest), map_block)
+    }
+
+    /// Get the struct name of an expression (if it is a struct or reference to one)
+    fn get_struct_name(&self, expr: &dyn Expression, mir: &MirFunction) -> Option<String> {
+        let any = expr.as_any();
+
+        if let Some(ident) = any.downcast_ref::<Identifier>() {
+            if let Some(local_id) = self.lookup_var(&ident.value) {
+                if local_id < mir.locals.len() {
+                    let local = &mir.locals[local_id];
+                    let types = self.type_context.types();
+                    let type_idx = local.ty.0;
+                    if type_idx < types.len() {
+                        let mut ty = &types[type_idx];
+
+                        // Auto-dereference for struct name lookup
+                        while let ShahinType::Ref(inner, _) = ty {
+                            ty = inner;
+                        }
+
+                        // Handle both Struct and Generic types
+                        if let ShahinType::Struct(name, _) = ty {
+                            return Some(name.clone());
+                        }
+                        if let ShahinType::Generic(name, _) = ty {
+                            return Some(name.clone());
+                        }
+                    }
+                }
+            } else if ident.value == "ذات" || ident.value == "هذا" {
+                // Special handling for 'self'/'this' - both Arabic forms
+                if let Some(local_id) = self.lookup_var("ذات") {
+                    if local_id < mir.locals.len() {
+                        let local = &mir.locals[local_id];
+                        let types = self.type_context.types();
+                        let type_idx = local.ty.0;
+                        if type_idx < types.len() {
+                            let mut ty = &types[type_idx];
+
+                            // Auto-dereference for 'self'
+                            while let ShahinType::Ref(inner, _) = ty {
+                                ty = inner;
+                            }
+
+                            // Handle both Struct and Generic types
+                            if let ShahinType::Struct(name, _) = ty {
+                                return Some(name.clone());
+                            }
+                            if let ShahinType::Generic(name, _) = ty {
+                                return Some(name.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Handle field access (e.g., a.b.method())
+        if let Some(field) = any.downcast_ref::<FieldAccess>() {
+            // Get the name of the struct that has this field
+            if let Some(parent_struct) = self.get_struct_name(field.object.as_ref(), mir) {
+                // Look up the field type in the parent struct
+                if let Some(type_id) = self.type_context.lookup_by_name(&parent_struct) {
+                    let types = self.type_context.types();
+                    if let ShahinType::Struct(_, fields) = &types[type_id.0] {
+                        for (name, ty) in fields {
+                            if name == &field.field.value {
+                                let mut current_ty = ty;
+
+                                // Auto-dereference for nested struct lookup
+                                while let ShahinType::Ref(inner, _) = current_ty {
+                                    current_ty = inner;
+                                }
+
+                                if let ShahinType::Struct(inner_name, _) = current_ty {
+                                    return Some(inner_name.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        None
+    }
+
+    /// Helper to get inner type if the operand is a reference
+    fn get_reference_inner_type(&self, op: &Operand, mir: &MirFunction) -> Option<ShahinType> {
+        if let Operand::Copy(place) | Operand::Move(place) = op {
+            let local_id = place.local();
+            if local_id < mir.locals.len() {
+                let local = &mir.locals[local_id];
+                if let Some(ty) = self.type_context.lookup(local.ty) {
+                    if let ShahinType::Ref(inner, _) = ty {
+                        return Some(*inner.clone());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Get reference to type context
+    pub fn type_context(&self) -> &TypeContext {
+        &self.type_context
+    }
+
+    /// Get mutable reference to type context
+    pub fn type_context_mut(&mut self) -> &mut TypeContext {
+        &mut self.type_context
+    }
+
+    /// Check if a local variable needs to be dropped
+    fn needs_drop(&self, local_id: LocalId, mir: &MirFunction) -> bool {
+        if local_id >= mir.locals.len() {
+            return false;
+        }
+        let decl = &mir.locals[local_id];
+        let types = self.type_context.types();
+        if decl.ty.0 >= types.len() {
+            return false;
+        }
+        let ty = &types[decl.ty.0];
+        self.type_needs_drop(ty)
+    }
+
+    /// Recursively check if a type needs to be dropped
+    fn type_needs_drop(&self, ty: &ShahinType) -> bool {
+        match ty {
+            ShahinType::Str | ShahinType::Array(_) => true,
+            ShahinType::Struct(_, fields) => {
+                fields.iter().any(|(_, f_ty)| self.type_needs_drop(f_ty))
+            }
+            ShahinType::Enum(_, variants) => variants
+                .iter()
+                .any(|v| v.fields.iter().any(|(_, f_ty)| self.type_needs_drop(f_ty))),
+            ShahinType::Optional(inner) => self.type_needs_drop(inner),
+            ShahinType::Generic(_, params) => params.iter().any(|p| self.type_needs_drop(p)),
+            _ => false,
+        }
+    }
+
+    /// Helper to drop all active locals in a function, usually called before Return.
+    fn drop_all_active_locals(
+        &self,
+        mir: &mut MirFunction,
+        block: BlockId,
+        exclude: Option<&Operand>,
+    ) {
+        // First collect which locals need drops
+        let locals_to_drop: Vec<usize> = (0..self.next_local_id)
+            .rev()
+            .filter(|&local_id| {
+                // Check if this local is excluded (e.g., it is the return value)
+                let mut is_excluded = false;
+                if let Some(Operand::Copy(p) | Operand::Move(p)) = exclude {
+                    if p.local() == local_id {
+                        is_excluded = true;
+                    }
+                }
+
+                !is_excluded
+                    && !self.moved_locals.contains(&local_id)
+                    && self.needs_drop(local_id, mir)
+            })
+            .collect();
+
+        // Then emit the instructions
+        if let Some(b) = mir.blocks.get_mut(block) {
+            for local_id in (0..self.next_local_id).rev() {
+                if locals_to_drop.contains(&local_id) {
+                    b.push_instruction(Instruction::Drop(Place::local_only(local_id)));
+                }
+                b.push_instruction(Instruction::StorageDead(local_id));
+            }
+        }
+    }
+}
+
+impl Default for AstToMir<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Generate MIR from a program after semantic analysis
+/// Takes the struct and enum definitions from the semantic analyzer
+/// Also takes required_instantiations for generic function monomorphization
+/// Also takes instantiated_struct_types for generic struct instantiation
+/// Returns: (functions, type_context, errors)
+pub fn get_c_runtime_name(name: &str) -> String {
+    let sanitized = crate::name_sanitizer::NameSanitizer::sanitize(name);
+    // Use a hashmap keyed by sanitized (hex-encoded) names to avoid encoding issues
+    #[rustfmt::skip]
+    let map: std::collections::HashMap<&str, &str> = {
+        let mut m = std::collections::HashMap::new();
+        // I/O functions
+        // ????, ????_???, ?????_???
+        m.insert("w_x627x637x628x639", "print_i64");
+        m.insert("w_x627x637x628x639_x639x62fx64fx62f", "print_i64");
+        m.insert("w_x637x628x627x639x647_x639x62fx64fx62f", "print_i64");
+        // ????_????, ?????_????
+        m.insert("w_x627x637x628x639_x639x630x631x64a", "print_double");
+        m.insert("w_x637x628x627x639x647_x639x630x631x64a", "print_double");
+        // ?????, ?????, ????_??, ????_????, ????_???
+        m.insert("w_x637x628x627x639x647", "print_str");
+        m.insert("w_x637x628x627x639x647", "print_str");
+        m.insert("w_x627x637x628x639_x646x635", "print_str");
+        m.insert("w_x627x637x628x639_x646x635x648x635", "print_str");
+        m.insert("w_x627x637x628x639_x646x635x647", "print_str");
+        // Read functions
+        m.insert("w_x642x631x623", "read_i64");
+        m.insert("w_x627x642x631x623", "read_i64");
+        // ?????_????
+        m.insert("w_x642x627x626x645x647_x62cx62fx64ax62f", "shahin_dict_new");
+        m.insert("w_x642x627x645x648x633_x62cx62fx64ax62f", "shahin_dict_new");
+        // String functions
+        m.insert("w_x62dx631x641_x641x64a_x645x648x636x639", "shahin_char_at");
+        m.insert("w_x62dx631x641_x627x644x64a_x646x635", "shahin_char_to_string");
+        m.insert("w_x637x648x644_x646x635", "shahin_strlen");
+        m.insert("w_x631x628x637_x646x635x648x635", "shahin_string_concat");
+        m.insert("w_x645x642x627x631x646x647_x646x635x648x635", "shahin_str_compare");
+        m.insert("w_x646x635_x641x631x639x64a", "shahin_string_substring");
+        // Main function
+        m.insert("w_x627x644x631x623x64ax633x64ax647", "shahin_main");
+        m.insert("w_x627x644x631x623x64ax633x64ax647", "shahin_main");
+        // Show error
+        m.insert("w_x627x638x647x631_x62dx637x623", "shahin_show_error");
+        m
+    };
+    if let Some(&c_name) = map.get(sanitized.as_str()) {
+        c_name.to_string()
+    } else {
+        sanitized
+    }
+}
+
+pub fn generate_mir_from_program(
+    programs: &[&Program],
+    struct_defs: &HashMap<String, Vec<(String, ShahinType)>>,
+    enum_defs: &HashMap<String, Vec<EnumVariantInfo>>,
+    required_instantiations: &HashMap<String, HashSet<Vec<ShahinType>>>,
+    instantiated_struct_types: &HashMap<String, ShahinType>,
+) -> (Vec<MirFunction>, TypeContext, crate::diagnostic_collector::DiagnosticCollector) {
+    let mut converter = AstToMir::new();
+    // Initialize type context with struct and enum definitions from semantic analysis
+    converter.init_struct_types(struct_defs);
+    converter.init_enum_types(enum_defs);
+    // Set the required instantiations for monomorphization
+    converter.required_instantiations = required_instantiations.clone();
+    // Initialize instantiated generic struct types
+    converter.init_instantiated_types(instantiated_struct_types);
+    let mut functions = Vec::new();
+    for program in programs {
+        functions.extend(converter.generate_mir(program));
+    }
+    let type_context = converter.type_context;
+    let diagnostics = converter.diagnostics;
+
+    // Apply MIR optimizations to all functions
+    for func in &mut functions {
+        let changes = mir_optimize::optimize_mir(&mut func.blocks);
+        if changes > 0 {
+            // Log optimization changes if needed
+        }
+    }
+
+    (functions, type_context, diagnostics)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ast_to_mir_creation() {
+        let converter = AstToMir::new();
+        assert_eq!(converter.next_local_id, 0);
+    }
+
+    #[test]
+    fn test_generate_mir_empty_program() {
+        let mut converter = AstToMir::new();
+        let program = Program { span: SourceSpan::default(), statements: vec![] };
+        let functions = converter.generate_mir(&program);
+        assert!(functions.is_empty());
+    }
+}

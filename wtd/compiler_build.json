@@ -1,0 +1,19 @@
+{
+  "compiler_version": "0.1.0",
+  "git_commit": "53058876975964c679ebb5325ef96a057046e340",
+  "pipeline": "arena",
+  "llvm_version": "18.1.0",
+  "optimization": "O0",
+  "target_arch": "x86_64",
+  "target_os": "windows",
+  "deterministic": true,
+  "binary_hash": "1355c643d01af68a2285903812e8bc83",
+  "input_hash": "d41d8cd98f00b204e9800998ecf8427e",
+  "ast_hash": "e370f70609b851f552c0ba136a427919",
+  "normalized_ast_hash": "e370f70609b851f552c0ba136a427919",
+  "semantic_hash": "8ffb7b95b350257e6730918f229a183f",
+  "mir_hash": "d751713988987e9331980363e24189ce",
+  "mir_opt_hash": "d751713988987e9331980363e24189ce",
+  "llvm_ir_hash": "caf9fc1e07b552b04b47314ee4d550e8",
+  "timestamp": "2026-07-18T17:55:50Z"
+}

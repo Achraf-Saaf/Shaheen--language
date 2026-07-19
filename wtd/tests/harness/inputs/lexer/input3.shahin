@@ -1,0 +1,4 @@
+// Lexer: numeric literals, identifiers with underscores, operators
+متغير رقم_طويل = 12345
+متغير اسم_متغير_1 = 6789
+متغير قيمة = 10 + 20 - 5 * 2

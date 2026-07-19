@@ -1,0 +1,2790 @@
+//! MIR to IR Conversion Module
+//! This module translates MIR (Mid-level Intermediate Representation) to LLVM IR.
+//! This is the final step before generating executable code.
+use crate::mir::*;
+use crate::name_sanitizer::NameSanitizer;
+use crate::semantic::ShahinType;
+use crate::type_context::TypeContext;
+use std::collections::HashMap;
+
+/// Context for MIR-to-IR conversion
+pub struct MirToIr {
+    /// Map from LocalId to LLVM value
+    locals: HashMap<LocalId, IrValue>,
+    /// Map from LocalId to LLVM type string
+    local_types: HashMap<LocalId, String>,
+    /// Map from LocalId to ShahinType (for recursive struct drops)
+    local_shahin_types: HashMap<LocalId, ShahinType>,
+    /// Global string constants to emit
+    global_strings: Vec<(String, String)>, // (name, value)
+    /// Type context for type conversion
+    type_context: TypeContext,
+    /// Current function name
+    _current_function: Option<String>,
+    /// Current function's return type
+    current_return_type: String,
+    /// Whether the current function uses sret (struct return pointer)
+    current_func_uses_sret: bool,
+    /// Module name
+    module_name: String,
+    /// Generated IR lines
+    ir_lines: Vec<String>,
+    /// Next available register number
+    next_reg: usize,
+    /// Track which locals are function parameters (should not be freed)
+    param_locals: std::collections::HashSet<LocalId>,
+    /// Instantiated generic struct types (needed for field access)
+    instantiated_struct_types: HashMap<String, ShahinType>,
+    /// Function return types for external function handling
+    function_return_types: HashMap<String, ShahinType>,
+}
+
+/// LLVM IR value representation
+#[derive(Debug, Clone)]
+pub enum IrValue {
+    /// Register (%)
+    Register(usize),
+    /// Global variable (@)
+    Global(String),
+    /// Constant
+    Constant(ConstantValue),
+}
+
+/// Constant value
+#[derive(Debug, Clone)]
+pub enum ConstantValue {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    String(String),
+}
+
+impl MirToIr {
+    /// Create a new MIR-to-IR converter
+    pub fn new(module_name: &str, type_context: TypeContext) -> Self {
+        Self {
+            locals: HashMap::new(),
+            local_types: HashMap::new(),
+            local_shahin_types: HashMap::new(),
+            global_strings: Vec::new(),
+            type_context,
+            _current_function: None,
+            current_return_type: "i32".to_string(),
+            current_func_uses_sret: false,
+            module_name: module_name.to_string(),
+            ir_lines: Vec::new(),
+            next_reg: 0,
+            param_locals: std::collections::HashSet::new(),
+            instantiated_struct_types: HashMap::new(),
+            function_return_types: HashMap::new(),
+        }
+    }
+
+    /// Get the current function's return type
+    fn get_current_function_return_type(&self) -> String {
+        self.current_return_type.clone()
+    }
+
+    /// Set the current function's return type
+    fn set_current_function_return_type(&mut self, ret_type: String) {
+        self.current_return_type = ret_type;
+    }
+
+    /// Determine if a function that returns a struct should use sret (struct return pointer).
+    /// On x86-64 Windows (MSVC ABI), structs > 8 bytes use sret.
+    /// On x86-64 System V, structs > 16 bytes use sret.
+    /// We conservatively use sret for all struct returns to ensure correctness
+    /// across both ABIs. LLVM will optimize small structs into registers when appropriate.
+    fn should_use_sret(&self, mir: &MirFunction) -> bool {
+        mir.returns_struct
+    }
+
+    /// Generate IR from MIR functions
+    pub fn generate_ir(&mut self, functions: &[MirFunction]) -> String {
+        // Start module
+        self.ir_lines
+            .push(format!("; Module: {}", self.module_name));
+        self.ir_lines
+            .push(format!("source_filename = \"{}\"", self.module_name));
+        self.ir_lines.push(String::new());
+
+        // Add struct definitions
+        self.add_struct_definitions();
+
+        // Add function declarations for standard library functions
+        self.add_std_functions();
+
+        // Generate each function (this populates global_strings)
+        for func in functions {
+            // Set the current function's return type before generating
+            let return_type = self.get_function_return_type(func);
+            self.set_current_function_return_type(return_type);
+
+            self.generate_function_ir(func);
+        }
+
+        // Add main wrapper function that calls the Arabic main function
+        self.add_main_wrapper(functions);
+
+        // Emit global string constants AFTER functions since they're populated during generate_function_ir
+        for (name, value) in &self.global_strings {
+            let len = value.len() + 1;
+            // Escape bytes as hex for LLVM IR compatibility
+            let escaped: String = value
+                .as_bytes()
+                .iter()
+                .map(|b| format!("\\{:02x}", b))
+                .collect();
+            self.ir_lines.push(format!(
+                "{} = private constant [{} x i8] c\"{}\\00\"",
+                name, len, escaped
+            ));
+        }
+        if !self.global_strings.is_empty() {
+            self.ir_lines.push(String::new());
+        }
+
+        // Join all lines
+        self.ir_lines.join("\n")
+    }
+
+    /// Add standard library function declarations
+    fn add_std_functions(&mut self) {
+        // Print functions
+        self.ir_lines
+            .push("declare void @print_i64(i64)".to_string());
+        self.ir_lines
+            .push("declare void @print_double(double)".to_string());
+        self.ir_lines
+            .push("declare void @print_str(i8*)".to_string());
+        // Input functions
+        self.ir_lines.push("declare i64 @read_i64()".to_string());
+        self.ir_lines
+            .push("declare double @read_double()".to_string());
+        self.ir_lines.push("declare i8* @read_str()".to_string());
+        // Exit
+        self.ir_lines.push("declare void @exit(i32)".to_string());
+        // Memory management
+        self.ir_lines
+            .push("declare i8* @shahin_malloc(i64)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_free(i8*)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_copy_memory(i8*, i8*, i64)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_strdup(i8*)".to_string());
+        // File I/O
+        self.ir_lines
+            .push("declare i64 @shahin_file_write(i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_file_read(i8*)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_file_exists(i8*)".to_string());
+        // Character functions
+        self.ir_lines
+            .push("declare i32 @shahin_char_at(i64, i64)".to_string());
+        // Array functions
+        self.ir_lines
+            .push("declare i8* @shahin_array_new(i64)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_array_get(i8*, i64)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_array_set(i8*, i64, i8*)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_array_length(i8*)".to_string());
+        // 2D Array functions
+        self.ir_lines
+            .push("declare i8* @shahin_array2d_new(i64, i64)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_array2d_get(i8*, i64, i64)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_array2d_set(i8*, i64, i64, i64)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_array2d_rows(i8*)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_array2d_cols(i8*)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_array2d_free(i8*)".to_string());
+        // Runtime bounds checking
+        self.ir_lines
+            .push("declare void @shahin_bounds_check(i64, i64, i8*)".to_string());
+        // Dictionary functions
+        self.ir_lines
+            .push("declare i8* @shahin_dict_new()".to_string());
+        self.ir_lines
+            .push("declare void @shahin_dict_add(i8*, i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_dict_get(i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare i1 @shahin_dict_contains(i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_dict_delete(i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_dict_count(i8*)".to_string());
+        // String functions
+        self.ir_lines
+            .push("declare i64 @shahin_strlen(i8*)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_string_substring(i8*, i64, i64)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_string_concat(i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_string_empty(i8*)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_string_find(i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_string_replace(i8*, i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_string_to_number(i8*)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_number_to_string(i64)".to_string());
+        // Time
+        self.ir_lines
+            .push("declare i64 @shahin_get_time()".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_get_time_ms()".to_string());
+        self.ir_lines
+            .push("declare void @shahin_time_sleep(i64)".to_string());
+        // Math
+        self.ir_lines
+            .push("declare double @shahin_math_sin(double)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_math_cos(double)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_math_tan(double)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_math_sqrt(double)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_math_abs(double)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_math_pow(double, double)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_math_round(double)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_math_floor(double)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_math_ceil(double)".to_string());
+        // Random
+        self.ir_lines
+            .push("declare void @shahin_random_seed(i64)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_random_float()".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_random_int(i64, i64)".to_string());
+        // Character/string runtime
+        self.ir_lines
+            .push("declare i8* @shahin_char_to_string(i32)".to_string());
+        self.ir_lines
+            .push("declare i1 @shahin_str_compare(i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_str_merge(i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_str_copy(i8*)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_show_error(i8*)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_string_to_double(i8*)".to_string());
+        
+        self.ir_lines.push(String::new());
+    }
+
+    /// Add struct type definitions
+    /// Note: We're using inline struct types in alloca, so we don't need named type definitions
+    /// This function is kept for potential future use with named types
+    fn add_struct_definitions(&mut self) {
+        // We're using inline struct types (e.g., { i32, i32 }) instead of named types
+        // So we don't generate named type definitions here to avoid issues with non-ASCII names
+        // If named types are needed in the future, we would sanitize the names here
+    }
+
+    /// Add main wrapper function that calls the Arabic main function
+    fn add_main_wrapper(&mut self, functions: &[MirFunction]) {
+        // Find the main function to call using is_entry flag and entry_priority
+        // Priority: 1) Functions with is_entry=true (lowest entry_priority first) 2) Fallback to string matching
+        let mut target_func_name: Option<String> = None;
+
+        // First, try to find function with is_entry flag (highest priority first)
+        let mut entry_functions: Vec<&MirFunction> =
+            functions.iter().filter(|f| f.is_entry).collect();
+        entry_functions.sort_by_key(|f| f.entry_priority);
+
+        if let Some(func) = entry_functions.first() {
+            if let Some(ref name) = func.name {
+                target_func_name = Some(name.clone());
+            }
+        }
+
+        // Second, if no is_entry function, try to find main function by exact name
+        if target_func_name.is_none() {
+            let main_names = ["shahin_main", "main"];
+            for func in functions {
+                if let Some(ref name) = func.name {
+                    for main_name in &main_names {
+                        if name == *main_name {
+                            target_func_name = Some(name.clone());
+                            break;
+                        }
+                    }
+                    if target_func_name.is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Third, try to find Arabic main by checking if the function name contains specific hex patterns
+        if target_func_name.is_none() {
+            for func in functions {
+                if let Some(ref name) = func.name {
+                    // Check for Arabic main patterns
+                    if name.contains("x627") && name.contains("x644") && name.contains("x631") {
+                        target_func_name = Some(name.clone());
+                        break;
+                    }
+                    // Also try the اله variant (الرئيسيه)
+                    if name.contains("x627") && name.contains("x644") && name.contains("x62a") {
+                        target_func_name = Some(name.clone());
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Fourth, try to find a function with no parameters and NOT a struct method
+        if target_func_name.is_none() {
+            for func in functions {
+                if let Some(ref name) = func.name {
+                    // Skip internal functions and test functions
+                    if !name.starts_with("shahin_")
+                        && !name.starts_with("__")
+                        && !name.to_lowercase().contains("test")
+                    {
+                        // Skip struct methods - they have parameters (the receiver)
+                        let parts: Vec<&str> = name.split('_').collect();
+                        let is_struct_method = parts.len() >= 3
+                            && parts.iter().skip(1).all(|p| {
+                                p.starts_with('x')
+                                    && p.chars().skip(1).all(|c| c.is_ascii_hexdigit())
+                            });
+
+                        if !is_struct_method && func.param_count == 0 {
+                            target_func_name = Some(name.clone());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fifth, if still no target, just pick any non-internal, non-struct-method function
+        if target_func_name.is_none() {
+            for func in functions {
+                if let Some(ref name) = func.name {
+                    if !name.starts_with("shahin_") && !name.starts_with("__") {
+                        let parts: Vec<&str> = name.split('_').collect();
+                        let is_struct_method = parts.len() >= 3
+                            && parts.iter().skip(1).all(|p| {
+                                p.starts_with('x')
+                                    && p.chars().skip(1).all(|c| c.is_ascii_hexdigit())
+                            });
+
+                        if !is_struct_method {
+                            target_func_name = Some(name.clone());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        // If no Arabic main found, use the first function in the list
+        // that is NOT a struct method
+        if target_func_name.is_none() {
+            for func in functions {
+                if let Some(ref name) = func.name {
+                    // Skip internal functions
+                    if !name.starts_with("shahin_") && !name.starts_with("__") {
+                        // Detect struct methods by checking if the function name contains
+                        // a pattern like "w_xHEX_xHEX" (struct_method format)
+                        // Regular functions: w_xHEX (e.g., w_x627x62cx645x639 for اجمع)
+                        // Struct methods: w_xHEX_xHEX (e.g., w_x646x642x637x629_x62cx645x639 for نقطة_جمع)
+                        // The key difference is that struct methods have TWO hex parts separated by underscore
+                        let parts: Vec<&str> = name.split('_').collect();
+                        let is_struct_method = parts.len() >= 3
+                            && parts.iter().skip(1).all(|p| {
+                                p.starts_with('x')
+                                    && p.chars().skip(1).all(|c| c.is_ascii_hexdigit())
+                            });
+
+                        if !is_struct_method {
+                            // Name is already sanitized in MIR, use it directly
+                            target_func_name = Some(name.clone());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Second pass: if still no target, just pick any non-internal function
+        if target_func_name.is_none() {
+            for func in functions {
+                if let Some(ref name) = func.name {
+                    if !name.starts_with("shahin_") && !name.starts_with("__") {
+                        // Name is already sanitized in MIR, use it directly
+                        target_func_name = Some(name.clone());
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Add the main wrapper
+        self.ir_lines.push(String::new());
+        self.ir_lines.push("; Main wrapper function".to_string());
+
+        // Main wrapper returns i32 but calls function that returns i64
+        self.ir_lines.push("define i32 @main() {".to_string());
+        self.ir_lines.push("entry:".to_string());
+
+        if let Some(func_name) = target_func_name {
+            // Get the return type of the target function
+            let mut call_return_type = "i32".to_string();
+            let mut func_returns_struct = false;
+            for func in functions {
+                if let Some(ref name) = func.name {
+                    // Names are already sanitized in MIR, compare directly
+                    if name == &func_name {
+                        call_return_type = self.get_function_return_type(func);
+                        func_returns_struct = func.returns_struct;
+                        break;
+                    }
+                }
+            }
+            // Call the target function and return its result
+            // Convert i64 result to i32 for main wrapper
+            // Handle struct returns via sret
+            if call_return_type == "i64" {
+                self.ir_lines.push(format!(
+                    "  %result = call {} @{}()",
+                    call_return_type, func_name
+                ));
+                self.ir_lines
+                    .push("  %result_i32 = trunc i64 %result to i32".to_string());
+                self.ir_lines.push("  ret i32 %result_i32".to_string());
+            } else if func_returns_struct {
+                // Struct return type - use sret (hidden pointer) convention
+                // The function is defined as void @func(type* sret(type) %sret_ptr)
+                self.ir_lines.push(format!(
+                    "  %struct_ret = alloca {}",
+                    call_return_type
+                ));
+                self.ir_lines.push(format!(
+                    "  call void @{}({}* %struct_ret)",
+                    func_name, call_return_type
+                ));
+                self.ir_lines.push("  ret i32 0".to_string());
+            } else {
+                self.ir_lines.push(format!(
+                    "  %result = call {} @{}()",
+                    call_return_type, func_name
+                ));
+                self.ir_lines
+                    .push(format!("  ret {} %result", call_return_type));
+            }
+        } else {
+            // No function found - just return 0
+            self.ir_lines.push("  ret i32 0".to_string());
+        }
+        self.ir_lines.push("}".to_string());
+    }
+
+    /// Convert ShahinType to IR type string
+    fn shahin_type_to_ir(&self, ty: &ShahinType) -> String {
+        match ty {
+            ShahinType::Void => "void".to_string(),
+            ShahinType::Boolean => "i1".to_string(),
+            ShahinType::Char => "i32".to_string(), // Unicode scalar value
+            ShahinType::Byte => "i8".to_string(),  // 8-bit unsigned integer
+            ShahinType::Number | ShahinType::Int64 => "i64".to_string(),
+            ShahinType::Int32 => "i32".to_string(),
+            ShahinType::Float | ShahinType::Float64 | ShahinType::Float32 => "double".to_string(),
+            ShahinType::Str => "i8*".to_string(),
+            ShahinType::TypeVar(id) => {
+                // For unresolved type variables, use i64 as default
+                // This should not happen in fully monomorphized code
+                eprintln!(
+                    "WARNING: unresolved TypeVar({}) in IR generation, defaulting to i64",
+                    id
+                );
+                "i64".to_string()
+            }
+            ShahinType::Struct(_name, fields) => {
+                // Generate inline struct type definition
+                let field_types: Vec<String> = fields
+                    .iter()
+                    .map(|(_field_name, field_type)| self.shahin_type_to_ir(field_type))
+                    .collect();
+                format!("{{ {} }}", field_types.join(", "))
+            }
+            ShahinType::Enum(_name, _variants) => {
+                // For simple enum representation, use { i64, i64 } where:
+                // - first i64 is the tag (variant index)
+                // - second i64 is the data (or 0 for unit variants)
+                "{ i64, i64 }".to_string()
+            }
+            ShahinType::Generic(name, params) => {
+                // For generics, create a unique name based on type parameters
+                let param_types: Vec<String> =
+                    params.iter().map(|p| self.shahin_type_to_ir(p)).collect();
+                format!("%{}_{}", name, param_types.join("_"))
+            }
+            ShahinType::Function(params, ret) => {
+                // Function type: params -> return
+                let param_types: Vec<String> =
+                    params.iter().map(|p| self.shahin_type_to_ir(p)).collect();
+                let ret_ir = self.shahin_type_to_ir(ret);
+                format!("{} ({})*", ret_ir, param_types.join(", "))
+            }
+            ShahinType::Future(t) => {
+                // Future is represented as pointer for now
+                let inner_ir = self.shahin_type_to_ir(t);
+                format!("{}*", inner_ir)
+            }
+            ShahinType::Send | ShahinType::Sync => {
+                // Thread safety markers - represented as i1 for now
+                "i1".to_string()
+            }
+            ShahinType::Region(t) => {
+                // Region-based memory - treat as pointer
+                let inner_ir = self.shahin_type_to_ir(t);
+                format!("{}*", inner_ir)
+            }
+            ShahinType::EnumVariant(_, _) => {
+                // Enum variant - treat as i64
+                "i64".to_string()
+            }
+            ShahinType::Array(_inner) => {
+                // Arrays are represented as i8* to match C runtime void*
+                "i8*".to_string()
+            }
+            ShahinType::Pointer(inner) => {
+                let inner_ir = self.shahin_type_to_ir(inner);
+                format!("{}*", inner_ir)
+            }
+            ShahinType::Ref(inner, _) => {
+                let inner_ir = self.shahin_type_to_ir(inner);
+                format!("{}*", inner_ir)
+            }
+            ShahinType::Optional(inner) => {
+                let inner_ir = self.shahin_type_to_ir(inner);
+                format!("{{ {}, i1 }}", inner_ir)
+            }
+            ShahinType::Unknown => "i32".to_string(),
+        }
+    }
+
+    /// Get struct field offset by field name
+    fn get_struct_field_offset(&self, struct_type: &str, field: &str) -> usize {
+        // Normalize the struct name
+        let normalized_type = struct_type.replace('\u{0647}', "\u{0629}");
+
+        // Special case for enums
+        if normalized_type == "enum" || normalized_type.starts_with("enum_") {
+            if field == "tag" {
+                return 0;
+            }
+            if field == "payload" || field == "data" {
+                return 1;
+            }
+        }
+
+        // First, check instantiated_struct_types for generic struct instantiations
+        for (inst_name, inst_ty) in &self.instantiated_struct_types {
+            let normalized_inst = inst_name.replace('\u{0647}', "\u{0629}");
+            if normalized_inst == normalized_type || inst_name.contains(&normalized_type) {
+                if let ShahinType::Struct(_, fields) = inst_ty {
+                    for (i, (field_name, _)) in fields.iter().enumerate() {
+                        if field_name == field {
+                            return i;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Try lookup by name first
+        if let Some(type_id) = self.type_context.lookup_by_name(&normalized_type) {
+            let types = self.type_context.types();
+            if let Some(ty) = types.get(type_id.0) {
+                if let ShahinType::Struct(_, fields) = ty {
+                    for (i, (field_name, _)) in fields.iter().enumerate() {
+                        if field_name == field {
+                            return i;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback: iterate
+        for (_id, ty) in self.type_context.types().iter().enumerate() {
+            if let ShahinType::Struct(name, fields) = ty {
+                let normalized_name = name.replace('\u{0647}', "\u{0629}");
+                if normalized_name == normalized_type {
+                    for (i, (field_name, _)) in fields.iter().enumerate() {
+                        if field_name == field {
+                            return i;
+                        }
+                    }
+                }
+            }
+        }
+        0 // Default to first field
+    }
+
+    /// Get struct IR type (e.g., "{ i32, i32 }")
+    fn get_struct_ir_type(&self, struct_type: &str) -> String {
+        // Normalize the struct name to handle Arabic character variations
+        let normalized_type = struct_type.replace('\u{0647}', "\u{0629}");
+
+        // Special case for enums
+        if normalized_type == "enum" || normalized_type.starts_with("enum_") {
+            // Find the enum type in context to get its IR representation
+            for ty in self.type_context.types() {
+                if let ShahinType::Enum(name, _) = ty {
+                    let normalized_name = name.replace('\u{0647}', "\u{0629}");
+                    if normalized_name == normalized_type {
+                        return self.shahin_type_to_ir(ty);
+                    }
+                }
+            }
+            return "{ i64, i64 }".to_string(); // Default: tag + data as i64
+        }
+
+        // First, check instantiated_struct_types for generic struct instantiations
+        for (inst_name, inst_ty) in &self.instantiated_struct_types {
+            let normalized_inst = inst_name.replace('\u{0647}', "\u{0629}");
+            if normalized_inst == normalized_type || inst_name.contains(&normalized_type) {
+                if let ShahinType::Struct(_, fields) = inst_ty {
+                    let field_types: Vec<String> = fields
+                        .iter()
+                        .map(|(_field_name, field_type)| self.shahin_type_to_ir(field_type))
+                        .collect();
+                    return format!("{{ {} }}", field_types.join(", "));
+                }
+            }
+        }
+
+        // Try to look up by normalized name first
+        if let Some(type_id) = self.type_context.lookup_by_name(&normalized_type) {
+            let types = self.type_context.types();
+            if let Some(ty) = types.get(type_id.0) {
+                if let ShahinType::Struct(_, fields) = ty {
+                    let field_types: Vec<String> = fields
+                        .iter()
+                        .map(|(_field_name, field_type)| self.shahin_type_to_ir(field_type))
+                        .collect();
+                    return format!("{{ {} }}", field_types.join(", "));
+                }
+            }
+        }
+
+        // Fallback: iterate through all types
+        for (_id, ty) in self.type_context.types().iter().enumerate() {
+            if let ShahinType::Struct(name, fields) = ty {
+                let normalized_name = name.replace('\u{0647}', "\u{0629}");
+                if normalized_name == normalized_type {
+                    let field_types: Vec<String> = fields
+                        .iter()
+                        .map(|(_field_name, field_type)| self.shahin_type_to_ir(field_type))
+                        .collect();
+                    eprintln!("DEBUG get_struct_ir_type found struct={:?} fields={:?} ir={:?}", name, fields.iter().map(|(n, t)| format!("{}:{:?}", n, t)).collect::<Vec<_>>(), format!("{{ {} }}", field_types.join(", ")));
+                    return format!("{{ {} }}", field_types.join(", "));
+                }
+            }
+        }
+        eprintln!("DEBUG get_struct_ir_type NOT FOUND for {:?} -> default {{ i32 }}", struct_type);
+        "{ i32 }".to_string() // Default
+    }
+
+    /// Get struct field type as IR string
+    fn get_struct_field_type(&self, struct_type: &str, field: &str) -> String {
+        // Normalize the struct name
+        let normalized_type = struct_type.replace('\u{0647}', "\u{0629}");
+
+        // Special case for enums
+        if normalized_type == "enum" || normalized_type.starts_with("enum_") {
+            if field == "tag" {
+                return "i64".to_string();
+            }
+            if field == "payload" || field == "data" {
+                return "i64".to_string();
+            } // Use i64 for simple enum values
+        }
+
+        // First, check instantiated_struct_types for generic struct instantiations
+        for (inst_name, inst_ty) in &self.instantiated_struct_types {
+            let normalized_inst = inst_name.replace('\u{0647}', "\u{0629}");
+            if normalized_inst == normalized_type || inst_name.contains(&normalized_type) {
+                if let ShahinType::Struct(_, fields) = inst_ty {
+                    for (field_name, field_type) in fields.iter() {
+                        if field_name == field {
+                            return self.shahin_type_to_ir(field_type);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Try lookup by name first
+        if let Some(type_id) = self.type_context.lookup_by_name(&normalized_type) {
+            let types = self.type_context.types();
+            if let Some(ty) = types.get(type_id.0) {
+                if let ShahinType::Struct(_, fields) = ty {
+                    for (field_name, field_type) in fields.iter() {
+                        if field_name == field {
+                            return self.shahin_type_to_ir(field_type);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fallback: iterate
+        for (_id, ty) in self.type_context.types().iter().enumerate() {
+            if let ShahinType::Struct(name, fields) = ty {
+                let normalized_name = name.replace('\u{0647}', "\u{0629}");
+                if normalized_name == normalized_type {
+                    for (field_name, field_type) in fields.iter() {
+                        if field_name == field {
+                            return self.shahin_type_to_ir(field_type);
+                        }
+                    }
+                }
+            }
+        }
+        "i32".to_string() // Default
+    }
+
+    fn get_struct_field_shahin_type(&self, struct_type: &str, field: &str) -> Option<ShahinType> {
+        let normalized_type = struct_type.replace('\u{0647}', "\u{0629}");
+
+        for (inst_name, inst_ty) in &self.instantiated_struct_types {
+            let normalized_inst = inst_name.replace('\u{0647}', "\u{0629}");
+            if normalized_inst == normalized_type || inst_name.contains(&normalized_type) {
+                if let ShahinType::Struct(_, fields) = inst_ty {
+                    for (field_name, field_type) in fields.iter() {
+                        if field_name == field {
+                            return Some(field_type.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(type_id) = self.type_context.lookup_by_name(&normalized_type) {
+            let types = self.type_context.types();
+            if let Some(ty) = types.get(type_id.0) {
+                if let ShahinType::Struct(_, fields) = ty {
+                    for (field_name, field_type) in fields.iter() {
+                        if field_name == field {
+                            return Some(field_type.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        for ty in self.type_context.types().iter() {
+            if let ShahinType::Struct(name, fields) = ty {
+                let normalized_name = name.replace('\u{0647}', "\u{0629}");
+                if normalized_name == normalized_type {
+                    for (field_name, field_type) in fields.iter() {
+                        if field_name == field {
+                            return Some(field_type.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        None
+    }
+
+    /// Get the return type for a function by inspecting return statements
+    fn get_function_return_type(&mut self, mir: &MirFunction) -> String {
+        // Populate local_types from mir.locals first to ensure correct type lookup
+        for (idx, local) in mir.locals.iter().enumerate() {
+            let type_name = self.mir_type_to_ir(local.ty);
+            self.local_types.insert(idx, type_name);
+        }
+        // Look through all blocks for return statements
+        // Skip blocks that are likely unreachable (like error handlers)
+        for block in &mir.blocks {
+            // Skip unreachable blocks (usually those with only unreachable terminator)
+            if let Terminator::Unreachable = block.terminator {
+                continue;
+            }
+            if let Terminator::Return { value } = &block.terminator {
+                if let Some(val) = value {
+                    let ret_type = self.operand_to_type(val);
+                    return ret_type;
+                }
+            }
+        }
+        // Default to i64 for functions (not void) to match common calling convention
+        // This ensures function definitions and calls match
+        "i64".to_string()
+    }
+
+    // set_function removed duplicate - kept correct definition later in file if needed
+    fn generate_function_ir(&mut self, mir: &MirFunction) {
+        // Function header - sanitize name for LLVM compatibility
+        // Note: The name is already sanitized in ast_to_mir.rs, so we should NOT sanitize again
+        // to avoid double-prefixing (e.g., w_w_x...)
+        let raw_name = mir.name.clone().unwrap_or_else(|| "function".to_string());
+
+        // Only sanitize if not already sanitized (doesn't start with 'w_')
+        let func_name = if raw_name.starts_with("w_")
+            || raw_name.starts_with("shahin_")
+            || raw_name.starts_with("print_")
+            || raw_name.starts_with("read_")
+        {
+            raw_name.clone()
+        } else {
+            NameSanitizer::sanitize(&raw_name)
+        };
+
+        // First, populate local_types so get_function_return_type can access them
+        // Initialize next register to use after locals
+        self.next_reg = mir.locals.len();
+
+        // Generate entry block with local declarations (but don't output yet)
+        // We need local_types populated before get_function_return_type
+        for (idx, local) in mir.locals.iter().enumerate() {
+            let type_name = self.mir_type_to_ir(local.ty);
+            self.locals.insert(idx, IrValue::Register(idx));
+            self.local_types.insert(idx, type_name.clone());
+            if let Some(shahin_ty) = self.type_context.lookup(local.ty) {
+                self.local_shahin_types.insert(idx, shahin_ty.clone());
+            }
+        }
+
+        // Get return type from function's return statements
+        let return_type = self.get_function_return_type(mir);
+
+        // Check if we should use sret for this function
+        let use_sret = self.should_use_sret(mir);
+        let sret_type = if use_sret {
+            return_type.clone()
+        } else {
+            String::new()
+        };
+        // For sret, the function returns void; the struct is written through the sret pointer
+        let func_return_type = if use_sret {
+            "void".to_string()
+        } else {
+            return_type.clone()
+        };
+
+        // Generate function parameters
+        // ast_to_mir.rs lays out locals as: local 0..N-1 = parameters, local N..M = temporaries
+        // There is NO dedicated return slot at local 0.
+        // For sret functions, we add a hidden first parameter (the sret pointer) that is NOT
+        // a MIR local. It's only used at return time to store the result.
+
+        let mut params_vec: Vec<String> = Vec::new();
+        if use_sret {
+            params_vec.push(format!("{}* sret({}) %sret_ptr", sret_type, sret_type));
+        }
+        for i in 0..mir.param_count {
+            let mir_idx = i; // Parameters start from local 0 (no return slot)
+            if mir_idx < mir.locals.len() {
+                let local = &mir.locals[mir_idx];
+                let type_name = self.mir_type_to_ir(local.ty);
+                params_vec.push(format!("{} %param_{}", type_name, i));
+            } else {
+                params_vec.push(format!("i64 %param_{}", i));
+            }
+        }
+
+        // Build params string
+        let params_str = if params_vec.is_empty() {
+            String::new()
+        } else {
+            params_vec.join(", ")
+        };
+
+        // Store sret info for use in return handling
+        self.current_func_uses_sret = use_sret;
+        self.current_return_type = if use_sret {
+            sret_type.clone()
+        } else {
+            return_type.clone()
+        };
+
+        self.ir_lines.push(format!(
+            "define {} @{}({}) {{",
+            func_return_type, func_name, params_str
+        ));
+
+        // Generate entry block with local declarations
+        self.ir_lines.push("entry:".to_string());
+
+        // Clear param_locals for this function
+        self.param_locals.clear();
+
+        // Allocate ALL locals (parameters + temporaries)
+        // Parameters are locals 0..param_count-1, temporaries follow after
+        for (idx, local) in mir.locals.iter().enumerate() {
+            let type_name = self.mir_type_to_ir(local.ty);
+            let alignment = self.get_alignment(&local.ty);
+            self.ir_lines.push(format!(
+                "  %{} = alloca {}, align {}",
+                idx, type_name, alignment
+            ));
+
+            // If this is a parameter, store the parameter value into the alloca
+            // local 0 -> param_0, local 1 -> param_1, etc.
+            if idx < mir.param_count {
+                self.ir_lines.push(format!(
+                    "  store {} %param_{}, {}* %{}",
+                    type_name, idx, type_name, idx
+                ));
+                // Mark this local as a parameter (should not be freed by Drop)
+                self.param_locals.insert(idx);
+            }
+        }
+
+        // Branch to first block
+        if !mir.blocks.is_empty() {
+            let first_block_id = mir.blocks[0].id;
+            self.ir_lines
+                .push(format!("  br label %block_{}", first_block_id));
+        }
+
+        // Generate basic blocks
+        for (block_idx, block) in mir.blocks.iter().enumerate() {
+            self.generate_block_ir(block, block_idx);
+        }
+
+        self.ir_lines.push(String::new());
+
+        // Close the function body
+        self.ir_lines.push("}".to_string());
+    }
+
+    /// Generate IR for a basic block
+    fn generate_block_ir(&mut self, block: &BasicBlock, _block_idx: usize) {
+        // Block label - properly indented
+        self.ir_lines.push(format!("  block_{}:", block.id));
+
+        // Generate instructions
+        for instr in &block.instructions {
+            self.generate_instruction_ir(instr);
+        }
+
+        // Generate terminator
+        self.generate_terminator_ir(&block.terminator);
+    }
+
+    /// Generate IR for an instruction
+    fn generate_instruction_ir(&mut self, instr: &Instruction) {
+        match instr {
+            Instruction::StorageLive(_local_id) => {
+                // Mark beginning of lifetime - no LLVM instruction needed
+                // These are just debug comments, disabled to keep IR clean
+            }
+            Instruction::StorageDead(_local_id) => {
+                // No LLVM instruction needed for storage dead
+                // These are just debug comments
+            }
+            Instruction::Assign(place, rvalue) => {
+                self.generate_assign_ir(place, rvalue);
+            }
+            Instruction::Drop(place) => {
+                let local_id = place.local();
+                let local_type = self.local_types.get(&local_id).cloned().unwrap_or_default();
+                let is_param = self.param_locals.contains(&local_id);
+
+                if !is_param {
+                    if let Some(shahin_type) = self.local_shahin_types.get(&local_id).cloned() {
+                        // Struct or known type - emit recursive field-level drops
+                        let dest = self.place_to_string(place);
+                        self.emit_field_drops(&dest, &local_type, &shahin_type, local_id, &[0]);
+                    } else if local_type.contains('*') {
+                        // Direct pointer type (no struct info available) - free as-is
+                        let dest = self.place_to_string(place);
+                        self.emit_pointer_drop(&dest, &local_type, local_id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Emit recursive field-level drops for a struct or pointer type
+    fn emit_field_drops(&mut self, dest: &str, base_type: &str, shahin_type: &ShahinType, local_id: LocalId, gep_indices: &[u32]) {
+        match shahin_type {
+            ShahinType::Struct(_, fields) => {
+                for (i, (_field_name, field_ty)) in fields.iter().enumerate() {
+                    let mut child_indices = gep_indices.to_vec();
+                    child_indices.push(i as u32);
+                    self.emit_field_drops(dest, base_type, field_ty, local_id, &child_indices);
+                }
+            }
+            ShahinType::Str | ShahinType::Pointer(_) | ShahinType::Ref(_, _) | ShahinType::Region(_) | ShahinType::Array(_) | ShahinType::Future(_) => {
+                let field_ir_type = self.shahin_type_to_ir(shahin_type);
+                let indices_str: String = gep_indices.iter().map(|i| format!(", i32 {}", i)).collect();
+                let gep_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = getelementptr {}, {}* {} {}",
+                    gep_reg, base_type, base_type, dest, indices_str
+                ));
+
+                let load_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = load {}, {}* %{}",
+                    load_reg, field_ir_type, field_ir_type, gep_reg
+                ));
+
+                let i8ptr_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = bitcast {} %{} to i8*",
+                    i8ptr_reg, field_ir_type, load_reg
+                ));
+
+                let is_null_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = icmp eq i8* %{}, null",
+                    is_null_reg, i8ptr_reg
+                ));
+
+                let label_id = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  br i1 %{}, label %fdrop_skip_{}, label %fdrop_free_{}",
+                    is_null_reg, label_id, label_id
+                ));
+
+                self.ir_lines.push(format!("fdrop_free_{}:", label_id));
+                self.ir_lines.push(format!("  call void @shahin_free(i8* %{})", i8ptr_reg));
+                self.ir_lines.push(format!("  br label %fdrop_skip_{}", label_id));
+                self.ir_lines.push(format!("fdrop_skip_{}:", label_id));
+
+                self.ir_lines.push(format!(
+                    "  store {} null, {}* %{}",
+                    field_ir_type, field_ir_type, gep_reg
+                ));
+            }
+            ShahinType::Enum(_, _variants) => {
+                // For enums, emit drops for each variant's fields
+                // Simplified: drop the data portion as a pointer
+                let _field_ir_type = "i8*";
+                let gep_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = getelementptr {}, {}* {} , i32 0, i32 1",
+                    gep_reg, base_type, base_type, dest
+                ));
+                let load_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = load i64, i64* %{}",
+                    load_reg, gep_reg
+                ));
+                let i8ptr_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = inttoptr i64 %{} to i8*",
+                    i8ptr_reg, load_reg
+                ));
+                let is_null_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = icmp eq i8* %{}, null",
+                    is_null_reg, i8ptr_reg
+                ));
+                let label_id = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  br i1 %{}, label %fdrop_skip_{}, label %fdrop_free_{}",
+                    is_null_reg, label_id, label_id
+                ));
+                self.ir_lines.push(format!("fdrop_free_{}:", label_id));
+                self.ir_lines.push(format!("  call void @shahin_free(i8* %{})", i8ptr_reg));
+                self.ir_lines.push(format!("  br label %fdrop_skip_{}", label_id));
+                self.ir_lines.push(format!("fdrop_skip_{}:", label_id));
+                self.ir_lines.push(format!(
+                    "  store i64 0, i64* %{}",
+                    gep_reg
+                ));
+            }
+            _ => {} // Primitives and other types don't need dropping
+        }
+    }
+
+    /// Emit a drop for a direct pointer-typed local (i8* or similar)
+    fn emit_pointer_drop(&mut self, dest: &str, local_type: &str, local_id: LocalId) {
+        let ptr_reg = self.next_reg;
+        self.next_reg += 1;
+
+        self.ir_lines.push(format!(
+            "  %{} = load {}, {}* {}",
+            ptr_reg, local_type, local_type, dest
+        ));
+
+        let i8ptr_reg = self.next_reg;
+        self.next_reg += 1;
+        if local_type != "i8*" {
+            self.ir_lines.push(format!(
+                "  %{} = bitcast {} %{} to i8*",
+                i8ptr_reg, local_type, ptr_reg
+            ));
+        } else {
+            self.ir_lines.push(format!(
+                "  %{} = bitcast i8* %{} to i8*",
+                i8ptr_reg, ptr_reg
+            ));
+        }
+
+        let is_null_reg = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines.push(format!(
+            "  %{} = icmp eq i8* %{}, null",
+            is_null_reg, i8ptr_reg
+        ));
+
+        self.ir_lines.push(format!(
+            "  br i1 %{}, label %drop_skip_{}, label %drop_free_{}",
+            is_null_reg, local_id, local_id
+        ));
+
+        self.ir_lines.push(format!("drop_free_{}:", local_id));
+        self.ir_lines.push(format!("  call void @shahin_free(i8* %{})", i8ptr_reg));
+        self.ir_lines.push(format!("  br label %drop_skip_{}", local_id));
+
+        self.ir_lines.push(format!("drop_skip_{}:", local_id));
+
+        self.ir_lines.push(format!(
+            "  store {} null, {}* {}",
+            local_type, local_type, dest
+        ));
+    }
+
+    fn type_needs_null(&self, ty: &ShahinType) -> bool {
+        match ty {
+            ShahinType::Str
+            | ShahinType::Pointer(_)
+            | ShahinType::Array(_)
+            | ShahinType::Future(_)
+            | ShahinType::Region(_) => true,
+            ShahinType::Struct(_, fields) => fields.iter().any(|(_, field_ty)| self.type_needs_null(field_ty)),
+            ShahinType::Enum(_, variants) => variants
+                .iter()
+                .any(|variant| variant.fields.iter().any(|(_, field_ty)| self.type_needs_null(field_ty))),
+            ShahinType::Optional(inner) => self.type_needs_null(inner),
+            ShahinType::Generic(_, params) => params.iter().any(|param| self.type_needs_null(param)),
+            _ => false,
+        }
+    }
+
+    fn null_moved_place(&mut self, place: &Place) {
+        let Place::Local { local, projection , .. } = place;
+        if !projection.is_empty() || self.param_locals.contains(local) {
+            return;
+        }
+
+        let local_type = self.local_types.get(local).cloned().unwrap_or_else(|| "i32".to_string());
+        if let Some(shahin_type) = self.local_shahin_types.get(local).cloned() {
+            if self.type_needs_null(&shahin_type) {
+                self.null_owned_value(*local, &local_type, &shahin_type, &[0]);
+            }
+        } else if local_type.contains('*') {
+            self.ir_lines.push(format!(
+                "  store {} null, {}* %{}",
+                local_type, local_type, local
+            ));
+        }
+    }
+
+    fn null_owned_value(
+        &mut self,
+        local_id: LocalId,
+        base_type: &str,
+        ty: &ShahinType,
+        indices: &[u32],
+    ) {
+        match ty {
+            ShahinType::Str
+            | ShahinType::Pointer(_)
+            | ShahinType::Array(_)
+            | ShahinType::Future(_)
+            | ShahinType::Region(_) => {
+                self.null_owned_field(local_id, base_type, &self.shahin_type_to_ir(ty), indices);
+            }
+            ShahinType::Struct(_, fields) => {
+                for (field_index, (_, field_ty)) in fields.iter().enumerate() {
+                    if self.type_needs_null(field_ty) {
+                        let mut child_indices = indices.to_vec();
+                        child_indices.push(field_index as u32);
+                        self.null_owned_value(local_id, base_type, field_ty, &child_indices);
+                    }
+                }
+            }
+            ShahinType::Enum(_, variants) => {
+                if variants
+                    .iter()
+                    .any(|variant| variant.fields.iter().any(|(_, field_ty)| self.type_needs_null(field_ty)))
+                {
+                    let data_reg = self.next_reg;
+                    self.next_reg += 1;
+                    self.ir_lines.push(format!(
+                        "  %{} = getelementptr {}, {}* %{} , i32 0, i32 1",
+                        data_reg, base_type, base_type, local_id
+                    ));
+                    self.ir_lines.push(format!(
+                        "  store i64 0, i64* %{}",
+                        data_reg
+                    ));
+                }
+            }
+            ShahinType::Optional(inner) => {
+                if self.type_needs_null(inner) {
+                    let mut child_indices = indices.to_vec();
+                    child_indices.push(0);
+                    self.null_owned_value(local_id, base_type, inner, &child_indices);
+
+                    let mut flag_indices = indices.to_vec();
+                    flag_indices.push(1);
+                    let flag_reg = self.next_reg;
+                    self.next_reg += 1;
+                    self.ir_lines.push(format!(
+                        "  %{} = getelementptr {}, {}* %{} {}",
+                        flag_reg,
+                        base_type,
+                        base_type,
+                        local_id,
+                        flag_indices
+                            .iter()
+                            .map(|i| format!(", i32 {}", i))
+                            .collect::<String>()
+                    ));
+                    self.ir_lines.push(format!("  store i1 false, i1* %{}", flag_reg));
+                }
+            }
+            ShahinType::Generic(_, params) => {
+                for param in params {
+                    if self.type_needs_null(param) {
+                        self.null_owned_value(local_id, base_type, param, indices);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn null_owned_field(
+        &mut self,
+        local_id: LocalId,
+        base_type: &str,
+        field_type: &str,
+        indices: &[u32],
+    ) {
+        let indices_str: String = indices
+            .iter()
+            .map(|i| format!(", i32 {}", i))
+            .collect();
+        let gep_reg = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines.push(format!(
+            "  %{} = getelementptr {}, {}* %{} {}",
+            gep_reg, base_type, base_type, local_id, indices_str
+        ));
+        self.ir_lines.push(format!(
+            "  store {} null, {}* %{}",
+            field_type, field_type, gep_reg
+        ));
+    }
+
+    /// Generate IR for assignment
+    fn generate_assign_ir(&mut self, place: &Place, rvalue: &Rvalue) {
+        // Handle dereference assignment: *ptr = value
+        // The place has a Deref projection, meaning we need to:
+        // 1. Load the pointer value from the reference variable
+        // 2. Store the RHS value through that pointer
+        let Place::Local { local, projection , .. } = place;
+            if projection.len() == 1 && matches!(projection[0], Projection::Deref) {
+                let ptr_local = *local;
+                let ptr_type = self
+                    .local_types
+                    .get(&ptr_local)
+                    .cloned()
+                    .unwrap_or_else(|| "i64".to_string());
+                // Load the pointer value from the reference variable
+                let ptr_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = load {}, {}* %{}",
+                    ptr_reg, ptr_type, ptr_type, ptr_local
+                ));
+                // Determine if we need inttoptr (pointer stored as integer)
+                let actual_ptr = if ptr_type == "i64" {
+                    let inttoptr_reg = self.next_reg;
+                    self.next_reg += 1;
+                    let value_type = match rvalue {
+                        Rvalue::Use(op) => self.operand_to_type(op),
+                        _ => "i64".to_string(),
+                    };
+                    self.ir_lines.push(format!(
+                        "  %{} = inttoptr i64 %{} to {}*",
+                        inttoptr_reg, ptr_reg, value_type
+                    ));
+                    format!("%{}", inttoptr_reg)
+                } else {
+                    // Already a pointer type, use directly
+                    format!("%{}", ptr_reg)
+                };
+                // Store the RHS value through the pointer
+                match rvalue {
+                    Rvalue::Use(operand) => {
+                        let value_type = self.operand_to_type(operand);
+                        let src = self.operand_to_string(operand);
+                        if matches!(operand, Operand::Constant(_)) {
+                            self.ir_lines.push(format!(
+                                "  store {} {}, {}* {}",
+                                value_type, src, value_type, actual_ptr
+                            ));
+                        } else {
+                            let load_val_reg = self.next_reg;
+                            self.next_reg += 1;
+                            let src_type = self.operand_to_type(operand);
+                            self.ir_lines.push(format!(
+                                "  %{} = load {}, {}* {}",
+                                load_val_reg, src_type, src_type, src
+                            ));
+                            self.ir_lines.push(format!(
+                                "  store {} %{}, {}* {}",
+                                value_type, load_val_reg, value_type, actual_ptr
+                            ));
+                            if let Operand::Move(place) = operand {
+                                self.null_moved_place(place);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
+
+        let dest = self.place_to_string(place);
+
+        // Get the type for this place
+        let place_type = self
+            .local_types
+            .get(&place.local())
+            .cloned()
+            .unwrap_or_else(|| "i32".to_string());
+
+        match rvalue {
+            Rvalue::Use(operand) => {
+                let move_place = if let Operand::Move(place) = operand {
+                    Some(place.clone())
+                } else {
+                    None
+                };
+                let src = self.operand_to_string(operand);
+                // Check if this is a string constant - need to heap-allocate
+                if let Operand::Constant(Constant::String(s)) = operand {
+                    let global_name = format!("@.str.{}", self.global_strings.len());
+                    let len = s.len() + 1;
+                    self.global_strings.push((global_name.clone(), s.clone()));
+                    let ptr_var = format!("%ptr_{}", self.ir_lines.len());
+                    self.ir_lines.push(format!(
+                        "  {} = getelementptr [{} x i8], [{} x i8]* {}, i32 0, i32 0",
+                        ptr_var, len, len, global_name
+                    ));
+                    let heap_var = format!("%heap_str_{}", self.ir_lines.len());
+                    self.ir_lines.push(format!(
+                        "  {} = call i8* @shahin_strdup(i8* {})",
+                        heap_var, ptr_var
+                    ));
+                    self.ir_lines
+                        .push(format!("  store i8* {}, {}* {}", heap_var, place_type, dest));
+                } else if matches!(operand, Operand::Constant(_)) {
+                    // For constants, store directly without loading
+                    // But need to handle struct types specially - store each field
+                    if place_type.starts_with('{') && place_type.ends_with('}') {
+                        // This is a struct type - need to initialize field by field
+                        // For simple case of { i64, i64 } with integer constant, store to first field
+                        if let Operand::Constant(Constant::Int(n)) = operand {
+                            // Store the integer to the first field (tag)
+                            let field_reg = self.next_reg;
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  %{} = getelementptr {}, {}* {}, i32 0, i32 0",
+                                field_reg, place_type, place_type, dest
+                            ));
+                            self.ir_lines
+                                .push(format!("  store i64 {}, i64* %{}", n, field_reg));
+                            // If value is non-zero, also store to second field (data)
+                            if *n != 0 {
+                                let field_reg2 = self.next_reg;
+                                self.next_reg += 1;
+                                self.ir_lines.push(format!(
+                                    "  %{} = getelementptr {}, {}* {}, i32 0, i32 1",
+                                    field_reg2, place_type, place_type, dest
+                                ));
+                                self.ir_lines
+                                    .push(format!("  store i64 {}, i64* %{}", n, field_reg2));
+                            }
+                        } else {
+                            // For other constant types, just store directly (may fail for structs)
+                            self.ir_lines.push(format!(
+                                "  store {} {}, {}* {}",
+                                place_type, src, place_type, dest
+                            ));
+                        }
+                    } else {
+                        // Not a struct - store directly
+                        self.ir_lines.push(format!(
+                            "  store {} {}, {}* {}",
+                            place_type, src, place_type, dest
+                        ));
+                    }
+                } else {
+                    // For Copy/Move operands, we need to load the value first, then store
+                    // This handles both scalar values and struct values
+                    let load_reg = self.next_reg;
+                    self.next_reg += 1;
+                    self.ir_lines.push(format!(
+                        "  {} = load {}, {}* {}",
+                        format!("%{}", load_reg),
+                        place_type,
+                        place_type,
+                        src
+                    ));
+                    self.ir_lines.push(format!(
+                        "  store {} {}, {}* {}",
+                        place_type,
+                        format!("%{}", load_reg),
+                        place_type,
+                        dest
+                    ));
+                    if let Some(place) = move_place {
+                        self.null_moved_place(&place);
+                    }
+                }
+            }
+            Rvalue::Borrow(_kind, place) => {
+                // The source is the alloca pointer (e.g., %0 = alloca i32)
+                // We need to store this ADDRESS (not the VALUE) to dest
+                let src_local = place.local();
+                let src_type = self
+                    .local_types
+                    .get(&src_local)
+                    .cloned()
+                    .unwrap_or_else(|| "i64".to_string());
+                let ptr_reg = self.next_reg;
+                self.next_reg += 1;
+                // Convert alloca pointer to integer address
+                self.ir_lines.push(format!(
+                    "  %{} = ptrtoint {}* %{} to i64",
+                    ptr_reg, src_type, src_local
+                ));
+                // Store the integer address to the reference variable
+                self.ir_lines.push(format!(
+                    "  store i64 %{}, {}* {}",
+                    ptr_reg, place_type, dest
+                ));
+            }
+            Rvalue::BinaryOp(op, lhs, rhs) => {
+                let lhs_val = self.operand_to_string(lhs);
+                let rhs_val = self.operand_to_string(rhs);
+                let op_str = self.binary_op_to_string(op);
+                let lhs_type = self.operand_to_type(lhs);
+                let rhs_type = self.operand_to_type(rhs);
+
+                // Determine the result type - comparison operations return i1
+                let is_comparison = matches!(
+                    op,
+                    BinaryOp::Eq
+                        | BinaryOp::Ne
+                        | BinaryOp::Lt
+                        | BinaryOp::Le
+                        | BinaryOp::Gt
+                        | BinaryOp::Ge
+                );
+                let result_type = if is_comparison { "i1" } else { &lhs_type };
+
+                // Check if operands are local registers that need loading
+                // Local registers are allocas and need to be loaded
+                let lhs_is_local = lhs_val.starts_with('%')
+                    && !lhs_val.contains(".")
+                    && lhs_val[1..].chars().all(|c| c.is_ascii_digit());
+                let rhs_is_local = rhs_val.starts_with('%')
+                    && !rhs_val.contains(".")
+                    && rhs_val[1..].chars().all(|c| c.is_ascii_digit());
+
+                let (final_lhs, final_rhs, final_type) = if lhs_is_local || rhs_is_local {
+                    let mut lhs_loaded = lhs_val.clone();
+                    let mut rhs_loaded = rhs_val.clone();
+                    let mut op_type = lhs_type.clone();
+
+                    if lhs_is_local {
+                        let load_reg = format!("%{}", self.next_reg);
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  {} = load {}, {}* {}",
+                            load_reg, lhs_type, lhs_type, lhs_val
+                        ));
+                        lhs_loaded = load_reg;
+                    }
+
+                    if rhs_is_local {
+                        let load_reg = format!("%{}", self.next_reg);
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  {} = load {}, {}* {}",
+                            load_reg, rhs_type, rhs_type, rhs_val
+                        ));
+                        rhs_loaded = load_reg;
+                    }
+
+                    // Promote mismatched types in comparisons
+                    if is_comparison && lhs_type != rhs_type {
+                        if lhs_type == "i32" && rhs_type == "i64" {
+                            let cast_reg = format!("%{}", self.next_reg);
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  {} = zext i32 {} to i64",
+                                cast_reg, lhs_loaded
+                            ));
+                            lhs_loaded = cast_reg;
+                            op_type = "i64".to_string();
+                        } else if rhs_type == "i32" && lhs_type == "i64" {
+                            let cast_reg = format!("%{}", self.next_reg);
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  {} = zext i32 {} to i64",
+                                cast_reg, rhs_loaded
+                            ));
+                            rhs_loaded = cast_reg;
+                            op_type = "i64".to_string();
+                        }
+                    }
+
+                    (lhs_loaded, rhs_loaded, op_type)
+                } else {
+                    (lhs_val, rhs_val, lhs_type.clone())
+                };
+
+                // Use next_reg for the result to avoid conflicts with allocas
+                let result_reg = format!("%{}", self.next_reg);
+                self.next_reg += 1;
+
+                // Use the operand type for the icmp, not the result type
+                self.ir_lines.push(format!(
+                    "  {} = {} {} {}, {}",
+                    result_reg, op_str, final_type, final_lhs, final_rhs
+                ));
+
+                // Get the destination type for storing
+                let dest_type = self
+                    .local_types
+                    .get(&place.local())
+                    .cloned()
+                    .unwrap_or_else(|| "i64".to_string());
+
+                // If result type differs from destination type, zero-extend
+                let final_result = if result_type != dest_type {
+                    let cast_reg = format!("%{}", self.next_reg);
+                    self.next_reg += 1;
+                    self.ir_lines.push(format!(
+                        "  {} = zext {} {} to {}",
+                        cast_reg, result_type, result_reg, dest_type
+                    ));
+                    cast_reg
+                } else {
+                    result_reg
+                };
+
+                // Store the result to the destination place
+                self.ir_lines.push(format!(
+                    "  store {} {}, {}* {}",
+                    dest_type, final_result, dest_type, dest
+                ));
+            }
+            Rvalue::UnaryOp(op, operand) => {
+                let val_str = self.operand_to_string(operand);
+                let op_type = self.operand_to_type(operand);
+                let is_local = val_str.starts_with('%') && !val_str.contains(".") && val_str[1..].chars().all(|c| c.is_ascii_digit());
+                let loaded_val = if is_local {
+                    let load_reg = format!("%{}", self.next_reg);
+                    self.next_reg += 1;
+                    self.ir_lines.push(format!(
+                        "  {} = load {}, {}* {}",
+                        load_reg, op_type, op_type, val_str
+                    ));
+                    load_reg
+                } else {
+                    val_str
+                };
+                let result_reg = format!("%{}", self.next_reg);
+                self.next_reg += 1;
+                match op {
+                    UnaryOp::Not => {
+                        if op_type == "i1" {
+                            self.ir_lines.push(format!(
+                                "  {} = xor i1 {}, 1",
+                                result_reg, loaded_val
+                            ));
+                        } else {
+                            self.ir_lines.push(format!(
+                                "  {} = xor {} {}, -1",
+                                result_reg, op_type, loaded_val
+                            ));
+                        }
+                    }
+                    UnaryOp::Neg => {
+                        self.ir_lines.push(format!(
+                            "  {} = sub {} 0, {}",
+                            result_reg, op_type, loaded_val
+                        ));
+                    }
+                }
+                let dest_type = self
+                    .local_types
+                    .get(&place.local())
+                    .cloned()
+                    .unwrap_or_else(|| "i64".to_string());
+                let store_val = if op_type != dest_type {
+                    if op_type == "i1" && dest_type == "i64" {
+                        let cast_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = zext i1 {} to i64",
+                            cast_reg, result_reg
+                        ));
+                        format!("%{}", cast_reg)
+                    } else if op_type == "i32" && dest_type == "i64" {
+                        let cast_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = zext i32 {} to i64",
+                            cast_reg, result_reg
+                        ));
+                        format!("%{}", cast_reg)
+                    } else {
+                        result_reg.clone()
+                    }
+                } else {
+                    result_reg.clone()
+                };
+                self.ir_lines.push(format!(
+                    "  store {} {}, {}* {}",
+                    dest_type, store_val, dest_type, dest
+                ));
+            }
+            Rvalue::Cast(operand, _ty_id) => {
+                let val = self.operand_to_string(operand);
+                let op_type = self.operand_to_type(operand);
+                let is_local = val.starts_with('%') && !val.contains(".") && val[1..].chars().all(|c| c.is_ascii_digit());
+                let loaded_val = if is_local {
+                    let load_reg = format!("%{}", self.next_reg);
+                    self.next_reg += 1;
+                    self.ir_lines.push(format!(
+                        "  {} = load {}, {}* {}",
+                        load_reg, op_type, op_type, val
+                    ));
+                    load_reg
+                } else {
+                    val
+                };
+                // Use a new register for the result, then store to dest
+                let result_reg = format!("%{}", self.next_reg);
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  {} = {} {}",
+                    result_reg, place_type, loaded_val
+                ));
+                let dest_type = self
+                    .local_types
+                    .get(&place.local())
+                    .cloned()
+                    .unwrap_or_else(|| "i64".to_string());
+                self.ir_lines.push(format!(
+                    "  store {} {}, {}* {}",
+                    dest_type, result_reg, dest_type, dest
+                ));
+            }
+            Rvalue::Dereference(src_place) => {
+                let src_str = self.place_to_string(src_place);
+
+                let src_type = self
+                    .local_types
+                    .get(&src_place.local())
+                    .cloned()
+                    .unwrap_or_else(|| "i64".to_string());
+
+                let ptr_reg = format!("%ptr_{}", self.ir_lines.len());
+                self.ir_lines.push(format!(
+                    "  {} = load {}, {}* {}",
+                    ptr_reg, src_type, src_type, src_str
+                ));
+
+                // If the loaded value is an integer (i32/i64 handle), convert to pointer
+                let actual_ptr = if src_type == "i64" {
+                    // i64 handle -> directly inttoptr to pointer
+                    let inttoptr_reg = format!("%ptr_{}_as_ptr", self.ir_lines.len());
+                    self.ir_lines.push(format!(
+                        "  {} = inttoptr i64 {} to {}*",
+                        inttoptr_reg, ptr_reg, place_type
+                    ));
+                    inttoptr_reg
+                } else if src_type == "i32" {
+                    // i32 handle -> zext to i64 then inttoptr to pointer
+                    let ext_reg = format!("%ptr_{}_ext", self.ir_lines.len());
+                    self.ir_lines.push(format!(
+                        "  {} = zext i32 {} to i64",
+                        ext_reg, ptr_reg
+                    ));
+                    let inttoptr_reg = format!("%ptr_{}_as_ptr", self.ir_lines.len());
+                    self.ir_lines.push(format!(
+                        "  {} = inttoptr i64 {} to {}*",
+                        inttoptr_reg, ext_reg, place_type
+                    ));
+                    inttoptr_reg
+                } else {
+                    ptr_reg
+                };
+
+                let val_reg = format!("%val_{}", self.ir_lines.len());
+                self.ir_lines.push(format!(
+                    "  {} = load {}, {}* {}",
+                    val_reg, place_type, place_type, actual_ptr
+                ));
+
+                self.ir_lines.push(format!(
+                    "  store {} {}, {}* {}",
+                    place_type, val_reg, place_type, dest
+                ));
+            }
+            Rvalue::FieldAccess {
+                object,
+                field,
+                struct_type,
+            } => {
+                // Generate field access: getelementptr then load then store
+                let obj_str = self.operand_to_ptr_string(object);
+
+                // Get field offset from struct type
+                let field_offset = self.get_struct_field_offset(struct_type, field);
+
+                // Get the struct IR type (e.g., "{ i32, i32 }" for our struct)
+                let struct_ir_type = self.get_struct_ir_type(struct_type);
+
+                // Get the field type for loading
+                let field_ir_type = self.get_struct_field_type(struct_type, field);
+
+                // For field access, we need to get the address of the field.
+                // If the object is a parameter (local that hasn't been allocated yet),
+                // we need to load it first.
+                //
+                // Check if this is a parameter by seeing if the object string looks like a param
+                // If obj_str starts with "param_" or is just a number, it's a parameter
+                let base_ptr = if obj_str.starts_with("%") {
+                    obj_str.clone()
+                } else {
+                    // It's a local variable - use it directly
+                    obj_str.clone()
+                };
+
+                // Generate getelementptr into a new register (using next_reg)
+                let ptr_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = getelementptr {}, {}* {}, i32 0, i32 {}",
+                    ptr_reg, struct_ir_type, struct_ir_type, base_ptr, field_offset
+                ));
+
+                // Load from the pointer into another new register
+                let load_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = load {}, {}* %{}",
+                    load_reg, field_ir_type, field_ir_type, ptr_reg
+                ));
+
+                // Store to the destination place
+                self.ir_lines.push(format!(
+                    "  store {} %{}, {}* {}",
+                    field_ir_type, load_reg, field_ir_type, dest
+                ));
+
+                if let Some(field_shahin_type) = self.get_struct_field_shahin_type(struct_type, field) {
+                    if self.type_needs_null(&field_shahin_type) {
+                        if let Operand::Copy(place) | Operand::Move(place) = object {
+                            let field_indices = vec![0, field_offset as u32];
+                            self.null_owned_value(
+                                place.local(),
+                                &struct_ir_type,
+                                &field_shahin_type,
+                                &field_indices,
+                            );
+                        }
+                    }
+                }
+            }
+            Rvalue::StructConstruct {
+                struct_type,
+                fields,
+            } => {
+                // Generate struct construction: store fields directly into destination
+                // The dest is already an alloca for the variable, so we use it directly
+                let struct_ir_type = self.get_struct_ir_type(struct_type);
+
+                // Fill in each field directly into the destination
+                for (field_name, field_value) in fields {
+                    // Get the field value - need to handle local variables specially
+                    // Local variables are pointers (allocas), so we need to load them first
+                    let field_val: String;
+                    let field_val_type: String;
+
+                    match field_value {
+                        Operand::Constant(c) => {
+                            // Handle string constants specially - need to heap-allocate
+                            if let Constant::String(s) = c {
+                                let global_name = format!("@.str.{}", self.global_strings.len());
+                                let len = s.len() + 1;
+                                self.global_strings.push((global_name.clone(), s.clone()));
+                                let ptr_reg = self.next_reg;
+                                self.next_reg += 1;
+                                self.ir_lines.push(format!(
+                                    "  %{} = getelementptr [{} x i8], [{} x i8]* {}, i32 0, i32 0",
+                                    ptr_reg, len, len, global_name
+                                ));
+                                let strdup_reg = self.next_reg;
+                                self.next_reg += 1;
+                                self.ir_lines.push(format!(
+                                    "  %{} = call i8* @shahin_strdup(i8* %{})",
+                                    strdup_reg, ptr_reg
+                                ));
+                                field_val = format!("%{}", strdup_reg);
+                                field_val_type = "i8*".to_string();
+                            } else {
+                                field_val = self.constant_to_string(c);
+                                // Determine type from constant
+                                field_val_type = match c {
+                                    Constant::Int(_) => "i64".to_string(),
+                                    Constant::Float(_) => "double".to_string(),
+                                    Constant::Bool(_) => "i1".to_string(),
+                                    Constant::Char(_) => "i8".to_string(),
+                                    Constant::String(_) => "i8*".to_string(),
+                                };
+                            }
+                        }
+                        Operand::Copy(place) | Operand::Move(place) => {
+                            // For local variables, we need to load the value first
+                            let place_str = self.place_to_string(place);
+                            // Check if it's a local (starts with %)
+                            if place_str.starts_with('%') {
+                                // Load the value from the pointer
+                                let load_reg = self.next_reg;
+                                self.next_reg += 1;
+                                field_val_type = self.operand_to_type(field_value);
+                                self.ir_lines.push(format!(
+                                    "  %{} = load {}, {}* {}",
+                                    load_reg, field_val_type, field_val_type, place_str
+                                ));
+                                field_val = format!("%{}", load_reg);
+                            } else {
+                                field_val = place_str;
+                                field_val_type = self.operand_to_type(field_value);
+                            }
+                        }
+                    };
+
+                    let field_offset = self.get_struct_field_offset(struct_type, field_name);
+                    let field_reg = self.next_reg;
+                    self.next_reg += 1;
+                    // Use regular register numbering with proper struct type
+                    self.ir_lines.push(format!(
+                        "  %{} = getelementptr {}, {}* {}, i32 0, i32 {}",
+                        field_reg, struct_ir_type, struct_ir_type, dest, field_offset
+                    ));
+                    // Get the field type
+                    let field_type = self.get_struct_field_type(struct_type, field_name);
+                    // Convert value type to field type if they differ
+                    let (store_val, store_type) = if field_val_type != field_type {
+                        if field_val_type == "i8*" && field_type == "i64" {
+                            let cast_reg = self.next_reg;
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  %{} = ptrtoint i8* {} to i64",
+                                cast_reg, field_val
+                            ));
+                            (format!("%{}", cast_reg), "i64".to_string())
+                        } else {
+                            (field_val.clone(), field_val_type.clone())
+                        }
+                    } else {
+                        (field_val.clone(), field_val_type.clone())
+                    };
+                    self.ir_lines.push(format!(
+                        "  store {} {}, {}* %{}",
+                        store_type, store_val, field_type, field_reg
+                    ));
+                }
+                // No need to load - the struct is now in the destination
+            }
+        }
+    }
+
+    /// Generate IR for terminator
+    fn generate_terminator_ir(&mut self, term: &Terminator) {
+        match term {
+            Terminator::Goto(target) => {
+                self.ir_lines.push(format!("  br label %block_{}", target));
+            }
+            Terminator::SwitchInt {
+                discr,
+                targets,
+                otherwise,
+            } => {
+                let discr_val_raw = self.operand_to_string(discr);
+                let discr_type = self.operand_to_type(discr);
+
+                // If discr is a local, we MUST load it!
+                let is_local = discr_val_raw.starts_with('%')
+                    && !discr_val_raw.contains(".")
+                    && discr_val_raw[1..].chars().all(|c| c.is_ascii_digit());
+
+                let discr_val = if is_local {
+                    let load_reg = format!("%{}", self.next_reg);
+                    self.next_reg += 1;
+                    self.ir_lines.push(format!(
+                        "  {} = load {}, {}* {}",
+                        load_reg, discr_type, discr_type, discr_val_raw
+                    ));
+                    load_reg
+                } else {
+                    discr_val_raw
+                };
+
+                self.ir_lines.push(format!(
+                    "  switch {} {}, label %block_{} [",
+                    discr_type, discr_val, otherwise
+                ));
+                for (val, target) in targets {
+                    self.ir_lines.push(format!(
+                        "    {} {}, label %block_{}",
+                        discr_type, val, target
+                    ));
+                }
+                self.ir_lines.push("  ]".to_string());
+            }
+            Terminator::Call {
+                func,
+                args,
+                destination,
+                target,
+                unwind: _,
+                return_type: _,
+            } => {
+                // Handle special case: -1 indicates print function
+                let func_str = if let Operand::Constant(Constant::Int(-1)) = func {
+                    // Check first argument type to decide between print_i64 and print_str
+                    if args.len() > 0 {
+                        let arg_type = self.operand_to_type(&args[0]);
+                        if arg_type == "i8*" {
+                            "@print_str".to_string()
+                        } else if arg_type == "double" {
+                            "@print_double".to_string()
+                        } else {
+                            "@print_i64".to_string()
+                        }
+                    } else {
+                        "@print_i64".to_string()
+                    }
+                } else if let Operand::Constant(Constant::String(fn_name)) = func {
+                    // Map Arabic function names to C runtime functions
+                    // The fn_name is already sanitized, so we need to match against sanitized forms
+                    let mapped_name = if fn_name.contains(
+                        "645x635x641x648x641x647_x62bx646x627x626x64ax647_x627x639x645x62fx647",
+                    ) {
+                        // This is "مصفوفة_ثنائية_أعمدة" sanitized
+                        "shahin_array2d_cols"
+                    } else if fn_name
+                        .contains("645x635x641x648x641x647_x62bx646x634x645x62fx62ax633x62fx647")
+                    {
+                        // This is "مصفوفة_ثنائية_صفوف" sanitized
+                        "shahin_array2d_rows"
+                    } else if fn_name
+                        .contains("645x635x641x648x641x647_x62bx646x627x626x64ax631x645x634")
+                    {
+                        // This is "مصفوفة_ثنائية_حرر" sanitized
+                        "shahin_array2d_free"
+                    } else {
+                        fn_name.as_str()
+                    };
+                    // This is a direct function reference emitted as Constant::String
+                    // The name is already sanitized in ast_to_mir.rs, so use it directly
+                    // Don't sanitize again to avoid double-prefixing (e.g., w_w_x...)
+                    format!("@{}", mapped_name)
+                } else {
+                    let raw_name = self.operand_to_string(func);
+                    if raw_name.starts_with('@') {
+                        // Check if already a sanitized name (starts with w_ or shahin_ or print_ etc.)
+                        let name_without_at = raw_name.trim_start_matches('@');
+                        if name_without_at.starts_with("w_")
+                            || name_without_at.starts_with("shahin_")
+                            || name_without_at.starts_with("print_")
+                            || name_without_at.starts_with("read_")
+                        {
+                            // Already sanitized - use as-is
+                            raw_name
+                        } else if name_without_at
+                            .chars()
+                            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                        {
+                            // Name is ASCII-safe but not sanitized - sanitize it
+                            format!("@{}", NameSanitizer::sanitize(name_without_at))
+                        } else {
+                            // Need to sanitize Arabic name
+                            format!("@{}", NameSanitizer::sanitize(name_without_at))
+                        }
+                    } else {
+                        // Sanitize function name
+                        let sanitized = NameSanitizer::sanitize(&raw_name);
+                        // Avoid double-prefixing if already sanitized
+                        if sanitized.starts_with("w_w_") {
+                            format!("@{}", &sanitized[1..])
+                        } else {
+                            format!("@{}", sanitized)
+                        }
+                    }
+                };
+
+                // Process args - load values from pointers for function calls
+                // Each arg needs to be: type value
+                let mut args_str: Vec<String> = Vec::new();
+                let mut moved_args: Vec<Place> = Vec::new();
+
+                for a in args {
+                    // Check if this is a string constant - need special handling
+                    let arg_type = self.operand_to_type(a);
+                    let move_place = if let Operand::Move(place) = a {
+                        Some(place.clone())
+                    } else {
+                        None
+                    };
+
+                    if let Operand::Constant(Constant::String(s)) = a {
+                        let global_name = format!("@.str.arg{}", self.global_strings.len());
+                        let len = s.len() + 1;
+                        self.global_strings.push((global_name.clone(), s.clone()));
+                        let ptr_var = format!("%str_arg_{}", self.global_strings.len());
+                        self.ir_lines.push(format!(
+                            "  {} = getelementptr [{} x i8], [{} x i8]* {}, i32 0, i32 0",
+                            ptr_var, len, len, global_name
+                        ));
+                        let strdup_var = format!("%strdup_arg_{}", self.global_strings.len());
+                        self.ir_lines.push(format!(
+                            "  {} = call i8* @shahin_strdup(i8* {})",
+                            strdup_var, ptr_var
+                        ));
+                        args_str.push(format!("i8* {}", strdup_var));
+                    } else {
+                        let arg_str = self.operand_to_string(a);
+
+                        // Check if this is a local register (numeric) that needs loading
+                        // Local registers are allocas and need to be loaded
+                        let is_local = arg_str.starts_with('%')
+                            && !arg_str.contains(".")
+                            && arg_str[1..].chars().all(|c| c.is_ascii_digit());
+
+                        if is_local {
+                            // This is a local register - we need to load the value
+                            let load_reg = format!("%{}", self.next_reg);
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  {} = load {}, {}* {}",
+                                load_reg, arg_type, arg_type, arg_str
+                            ));
+                            // Include the type in the call argument
+                            args_str.push(format!("{} {}", arg_type, load_reg));
+                            if let Some(place) = move_place {
+                                moved_args.push(place);
+                            }
+                        } else {
+                            // Already a value or constant - include type
+                            args_str.push(format!("{} {}", arg_type, arg_str));
+                            if let Some(place) = move_place {
+                                moved_args.push(place);
+                            }
+                        }
+                    }
+                }
+
+                // Check if function returns a value and we have a destination
+                let has_destination = destination.is_some();
+
+                // Determine if this is a struct return that needs sret
+                // Check the destination ShahinType - only Struct types use sret
+                let mut needs_sret = false;
+                let mut sret_ret_type = String::new();
+                let mut sret_dest_str = String::new();
+                if let Some((place, _)) = destination {
+                    let local = place.local();
+                    if let Some(shahin_ty) = self.local_shahin_types.get(&local) {
+                        if matches!(shahin_ty, ShahinType::Struct(_, _)) {
+                            needs_sret = true;
+                            if let Some(ty) = self.local_types.get(&local) {
+                                sret_ret_type = ty.clone();
+                            }
+                            sret_dest_str = self.place_to_string(place);
+                        }
+                    }
+                }
+
+                // Check if this is a void function (print, array_set, etc.)
+                // by looking at function_return_types from semantic analysis
+                let func_name_for_lookup = func_str.trim_start_matches('@');
+                let is_void_function = {
+                    // First check: hardcoded list of known void functions (including Arabic->English mappings)
+                    if func_str.contains("print_i64")
+                        || func_str.contains("print_double")
+                        || func_str.contains("print_str")
+                        || func_str.contains("shahin_array_set")
+                        || func_str.contains("shahin_dict_add")
+                        || func_str.contains("shahin_dict_delete")
+                        || func_str.contains("shahin_free")
+                        || func_str.contains("shahin_copy_memory")
+                        || func_str.contains("exit")
+                        || func_str.contains("اطبع_عدد")
+                        || func_str.contains("اطبع_نص")
+                        || func_str.contains("اطبع_عشري")
+                    {
+                        true
+                    } else {
+                        // Second check: function_return_types from semantic analyzer
+                        let ret_type_opt = self.function_return_types.get(func_name_for_lookup);
+                        match ret_type_opt {
+                            Some(ret_type) => {
+                                // Check if return type is Void
+                                matches!(ret_type, ShahinType::Void)
+                            }
+                            None => false,
+                        }
+                    }
+                };
+
+                if needs_sret {
+                    // sret call: pass destination pointer as first arg, call is void
+                    // sret_dest_str is already computed as the destination's alloca pointer
+                    if !sret_dest_str.is_empty() {
+                        let mut sret_args = args_str.clone();
+                        sret_args.insert(0, format!("{}* {}", sret_ret_type, sret_dest_str));
+
+                        self.ir_lines.push(format!(
+                            "  call void @{}({})",
+                            func_str.trim_start_matches('@'),
+                            sret_args.join(", ")
+                        ));
+
+                        for place in &moved_args {
+                            self.null_moved_place(place);
+                        }
+
+                        if let Some((_place, block)) = destination {
+                            self.ir_lines.push(format!("  br label %block_{}", block));
+                        }
+                    }
+                } else if has_destination && !is_void_function {
+                    // Function returns a value - capture it
+                    // Get the return type from the destination's allocation type
+                    let ret_type = if let Some((place, _block)) = destination {
+                        let Place::Local { local, projection: _ } = place;
+                        // Get the type from local_types
+                        self.local_types
+                            .get(local)
+                            .cloned()
+                            .unwrap_or("i64".to_string())
+                    } else {
+                        "i64".to_string()
+                    };
+
+                    if let Some((place, block)) = destination {
+                        let dest_str = self.place_to_string(place);
+                        // Use a NEW temporary register for the call result, not the alloca register
+                        let temp_reg = format!("%tmp_{}", self.next_reg);
+                        self.next_reg += 1;
+
+                        self.ir_lines.push(format!(
+                            "  {} = call {} @{}({})",
+                            temp_reg,
+                            ret_type,
+                            func_str.trim_start_matches('@'),
+                            args_str.join(", ")
+                        ));
+
+                        // Store the result to the destination alloca
+                        self.ir_lines.push(format!(
+                            "  store {} {}, {}* {}",
+                            ret_type, temp_reg, ret_type, dest_str
+                        ));
+
+                        for place in &moved_args {
+                            self.null_moved_place(place);
+                        }
+
+                        self.ir_lines.push(format!("  br label %block_{}", block));
+                    }
+                } else {
+                    // Void function call
+                    self.ir_lines.push(format!(
+                        "  call void {}({})",
+                        func_str,
+                        args_str.join(", ")
+                    ));
+                    for place in &moved_args {
+                        self.null_moved_place(place);
+                    }
+                    if let Some((_place, block)) = destination {
+                        self.ir_lines.push(format!("  br label %block_{}", block));
+                    } else if *target != 0 {
+                        // If no destination but there's a target, generate the branch
+                        self.ir_lines.push(format!("  br label %block_{}", target));
+                    }
+                }
+            }
+            Terminator::Return { value } => {
+                // Get the function's return type for consistent returns
+                let func_return_type = self.get_current_function_return_type();
+                let is_sret = self.current_func_uses_sret;
+
+                if let Some(val) = value {
+                    // Handle string constant returns: need heap-allocate via shahin_strdup
+                    if let Operand::Constant(Constant::String(s)) = val {
+                        let global_name = format!("@.str.ret.{}", self.global_strings.len());
+                        let len = s.len() + 1;
+                        self.global_strings.push((global_name.clone(), s.clone()));
+                        let ptr_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = getelementptr [{} x i8], [{} x i8]* {}, i32 0, i32 0",
+                            ptr_reg, len, len, global_name
+                        ));
+                        let strdup_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = call i8* @shahin_strdup(i8* %{})",
+                            strdup_reg, ptr_reg
+                        ));
+                        if is_sret {
+                            self.ir_lines.push(format!(
+                                "  store i8* %{}, i8** %sret_ptr",
+                                strdup_reg
+                            ));
+                            self.ir_lines.push("  ret void".to_string());
+                        } else {
+                            self.ir_lines.push(format!("  ret i8* %{}", strdup_reg));
+                        }
+                        return;
+                    }
+
+                    let val_str = self.operand_to_string(val);
+                    let ret_type = self.operand_to_type(val);
+
+                    if is_sret {
+                        // sret: store the return value through the sret pointer, then ret void
+                        match val {
+                            Operand::Copy(place) | Operand::Move(place) => {
+                                let Place::Local { local, projection , .. } = place;
+                                if projection.is_empty() {
+                                    let load_reg = self.next_reg;
+                                    self.next_reg += 1;
+                                    self.ir_lines.push(format!(
+                                        "  %{} = load {}, {}* %{}",
+                                        load_reg, ret_type, ret_type, local
+                                    ));
+                                    self.ir_lines.push(format!(
+                                        "  store {} %{}, {}* %sret_ptr",
+                                        ret_type, load_reg, ret_type
+                                    ));
+                                } else {
+                                    self.ir_lines.push(format!(
+                                        "  store {} {}, {}* %sret_ptr",
+                                        ret_type, val_str, ret_type
+                                    ));
+                                }
+                            }
+                            Operand::Constant(_) => {
+                                self.ir_lines.push(format!(
+                                    "  store {} {}, {}* %sret_ptr",
+                                    ret_type, val_str, ret_type
+                                ));
+                            }
+                        }
+                        self.ir_lines.push("  ret void".to_string());
+                    } else {
+                        // Normal (non-sret) return
+                        match val {
+                            Operand::Copy(place) | Operand::Move(place) => {
+                                let Place::Local { local, projection , .. } = place;
+                                if projection.is_empty() {
+                                    let load_reg = self.next_reg;
+                                    self.next_reg += 1;
+                                    self.ir_lines.push(format!(
+                                        "  %{} = load {}, {}* %{}",
+                                        load_reg, ret_type, ret_type, local
+                                    ));
+                                    // Extend/truncate if return type differs from source type
+                                    let final_reg = if ret_type != func_return_type {
+                                        let cast_reg = self.next_reg;
+                                        self.next_reg += 1;
+                                        if ret_type == "i32" && func_return_type == "i64" {
+                                            self.ir_lines.push(format!(
+                                                "  %{} = zext i32 %{} to i64",
+                                                cast_reg, load_reg
+                                            ));
+                                            format!("%{}", cast_reg)
+                                        } else if ret_type == "i64" && func_return_type == "i32" {
+                                            self.ir_lines.push(format!(
+                                                "  %{} = trunc i64 %{} to i32",
+                                                cast_reg, load_reg
+                                            ));
+                                            format!("%{}", cast_reg)
+                                        } else if ret_type.starts_with('{') && func_return_type != "void" {
+                                            // Struct return but function expects scalar - extract field 0
+                                            self.ir_lines.push(format!(
+                                                "  %{} = getelementptr {}, {}* %{}, i32 0, i32 0",
+                                                cast_reg, ret_type, ret_type, local
+                                            ));
+                                            let load_field = self.next_reg;
+                                            self.next_reg += 1;
+                                            self.ir_lines.push(format!(
+                                                "  %{} = load {}, {}* %{}",
+                                                load_field, func_return_type, func_return_type, cast_reg
+                                            ));
+                                            format!("%{}", load_field)
+                                        } else if ret_type != "void" && func_return_type.starts_with('{') {
+                                            // Scalar return but function expects struct
+                                            // Allocate a temporary struct, store the scalar to field 0, then load the struct
+                                            let tmp_struct = self.next_reg;
+                                            self.next_reg += 1;
+                                            self.ir_lines.push(format!(
+                                                "  %{} = alloca {}, align 8",
+                                                tmp_struct, func_return_type
+                                            ));
+                                            let gep_reg = self.next_reg;
+                                            self.next_reg += 1;
+                                            self.ir_lines.push(format!(
+                                                "  %{} = getelementptr {}, {}* %{}, i32 0, i32 0",
+                                                gep_reg, func_return_type, func_return_type, tmp_struct
+                                            ));
+                                            self.ir_lines.push(format!(
+                                                "  store {} %{}, {}* %{}",
+                                                ret_type, load_reg, ret_type, gep_reg
+                                            ));
+                                            let struct_reg = self.next_reg;
+                                            self.next_reg += 1;
+                                            self.ir_lines.push(format!(
+                                                "  %{} = load {}, {}* %{}",
+                                                struct_reg, func_return_type, func_return_type, tmp_struct
+                                            ));
+                                            format!("%{}", struct_reg)
+                                        } else {
+                                            format!("%{}", load_reg)
+                                        }
+                                    } else {
+                                        format!("%{}", load_reg)
+                                    };
+                                    self.ir_lines
+                                        .push(format!("  ret {} {}", func_return_type, final_reg));
+                                } else {
+                                    self.ir_lines
+                                        .push(format!("  ret {} {}", func_return_type, val_str));
+                                }
+                            }
+                            Operand::Constant(_) => {
+                                self.ir_lines
+                                    .push(format!("  ret {} {}", func_return_type, val_str));
+                            }
+                        }
+                    }
+                } else {
+                    if is_sret {
+                        self.ir_lines.push("  ret void".to_string());
+                    } else {
+                        // Void return - use function's return type
+                        self.ir_lines.push(format!("  ret {} 0", func_return_type));
+                    }
+                }
+            }
+            Terminator::DropAndContinue(_place, target) => {
+                self.ir_lines
+                    .push(format!("  ; drop and continue to block_{}", target));
+            }
+            Terminator::Unreachable => {
+                self.ir_lines.push("  unreachable".to_string());
+            }
+            Terminator::Throw {
+                value,
+                catch_block: _,
+                cleanup_block,
+                catch_local_id,
+            } => {
+                // Store the thrown value into the catch variable's alloca
+                // This is how the catch block receives the exception value
+                let catch_type = self
+                    .local_types
+                    .get(&catch_local_id)
+                    .cloned()
+                    .unwrap_or_else(|| "i8*".to_string());
+
+                match value {
+                    Operand::Constant(Constant::String(s)) => {
+                        // String constant — need to heap-allocate via strdup
+                        let global_name = format!("@.str.{}", self.global_strings.len());
+                        let len = s.len() + 1;
+                        self.global_strings.push((global_name.clone(), s.clone()));
+                        let ptr_var = format!("%throw_ptr_{}", self.ir_lines.len());
+                        self.ir_lines.push(format!(
+                            "  {} = getelementptr [{} x i8], [{} x i8]* {}, i32 0, i32 0",
+                            ptr_var, len, len, global_name
+                        ));
+                        let heap_var = format!("%throw_heap_{}", self.ir_lines.len());
+                        self.ir_lines.push(format!(
+                            "  {} = call i8* @shahin_strdup(i8* {})",
+                            heap_var, ptr_var
+                        ));
+                        self.ir_lines.push(format!(
+                            "  store i8* {}, i8** %{}",
+                            heap_var, catch_local_id
+                        ));
+                    }
+                    Operand::Constant(c) => {
+                        // Non-string constant — store directly
+                        let const_str = self.constant_to_string(c);
+                        self.ir_lines.push(format!(
+                            "  store {} {}, {}* %{}",
+                            catch_type, const_str, catch_type, catch_local_id
+                        ));
+                    }
+                    Operand::Copy(place) | Operand::Move(place) => {
+                        // Local — load from source alloca then store to catch variable
+                        let load_reg = self.next_reg;
+                        self.next_reg += 1;
+                        let src_type = self
+                            .local_types
+                            .get(&place.local())
+                            .cloned()
+                            .unwrap_or_else(|| "i8*".to_string());
+                        let src_str = self.place_to_string(place);
+                        self.ir_lines.push(format!(
+                            "  %{} = load {}, {}* {}",
+                            load_reg, src_type, src_type, src_str
+                        ));
+                        self.ir_lines.push(format!(
+                            "  store {} %{}, {}* %{}",
+                            catch_type, load_reg, catch_type, catch_local_id
+                        ));
+                    }
+                }
+
+                // Jump to cleanup block for stack unwinding
+                self.ir_lines.push(format!(
+                    "  ; throw to cleanup_{} (value stored in %{})",
+                    cleanup_block, catch_local_id
+                ));
+                self.ir_lines
+                    .push(format!("  br label %block_{}", cleanup_block));
+            }
+            // الأنماط الجديدة للـ Terminators المتقدمة
+            Terminator::TailCall { func, args } => {
+                // Tail call — استدعاء مع إرجاع مباشر
+                let func_str = self.operand_to_string(func);
+                let args_str: Vec<String> =
+                    args.iter().map(|a| self.operand_to_string(a)).collect();
+                self.ir_lines.push(format!(
+                    "  ; tail call {}({})",
+                    func_str,
+                    args_str.join(", ")
+                ));
+                self.ir_lines
+                    .push("  ret i64 0 ; tail call returns directly".to_string());
+            }
+            Terminator::Yield {
+                value,
+                resume,
+                drop: _,
+            } => {
+                // Yield — إرجاع القيمة وحفظ نقطة الاستئناف
+                let val_str = self.operand_to_string(value);
+                self.ir_lines.push(format!(
+                    "  ; yield value: {}, resume at block_{}",
+                    val_str, resume
+                ));
+                self.ir_lines.push(format!("  br label %block_{}", resume));
+            }
+            Terminator::InlineAsm {
+                template,
+                target,
+                unwind,
+                ..
+            } => {
+                // Inline assembly — تمرير مباشرة
+                self.ir_lines.push(format!("  ; inline asm: {}", template));
+                self.ir_lines.push(format!("  br label %block_{}", target));
+                if let Some(u) = unwind {
+                    self.ir_lines.push(format!("  ; unwind to block_{}", u));
+                }
+            }
+            Terminator::CoroutineDrop {
+                continue_target, ..
+            } => {
+                // Coroutine drop — إسقاط واستمرار
+                self.ir_lines.push("; coroutine drop".to_string());
+                self.ir_lines
+                    .push(format!("  br label %block_{}", continue_target));
+            }
+            Terminator::Break { target } => {
+                self.ir_lines.push(format!("  br label %block_{}", target));
+            }
+            Terminator::Continue { target } => {
+                self.ir_lines.push(format!("  br label %block_{}", target));
+            }
+        }
+    }
+
+    /// Convert Place to string
+    fn place_to_string(&self, place: &Place) -> String {
+        match place {
+            Place::Local { local, projection , .. } => {
+                if projection.is_empty() {
+                    format!("%{}", local)
+                } else {
+                    format!("%{}.{:?}", local, projection)
+                }
+            }
+        }
+    }
+
+    /// Convert Operand to string for pointer context (converts "0" to "null" for LLVM)
+    fn operand_to_ptr_string(&self, operand: &Operand) -> String {
+        let s = self.operand_to_string(operand);
+        if s == "0" { "null".to_string() } else { s }
+    }
+
+    /// Convert Operand to string
+    fn operand_to_string(&self, operand: &Operand) -> String {
+        match operand {
+            Operand::Copy(place) | Operand::Move(place) => self.place_to_string(place),
+            Operand::Constant(c) => self.constant_to_string(c),
+        }
+    }
+
+    /// Convert Operand to type string
+    fn operand_to_type(&self, operand: &Operand) -> String {
+        match operand {
+            Operand::Copy(place) | Operand::Move(place) => {
+                let local_id = place.local();
+                self
+                    .local_types
+                    .get(&local_id)
+                    .cloned()
+                    .unwrap_or_else(|| "i64".to_string())
+            }
+            Operand::Constant(c) => match c {
+                Constant::Int(_) => "i64".to_string(), // Keep consistent with ast_to_mir treating numbers as i64
+                Constant::Float(_) => "double".to_string(),
+                Constant::Bool(_) => "i1".to_string(),
+                Constant::Char(_) => "i8".to_string(),
+                Constant::String(_) => "i8*".to_string(),
+            },
+        }
+    }
+
+    /// Convert Constant to string
+    fn constant_to_string(&self, constant: &Constant) -> String {
+        match constant {
+            Constant::Int(n) => n.to_string(),
+            Constant::Float(f) => {
+                let s = format!("{:?}", f);
+                if !s.contains('.') && !s.contains('e') && !s.contains('E') {
+                    format!("{}.0", s)
+                } else {
+                    s
+                }
+            },
+            Constant::Bool(b) => if *b { "1" } else { "0" }.to_string(),
+            Constant::Char(c) => (*c as i64).to_string(),
+            Constant::String(s) => format!("c\"{}\"", s),
+        }
+    }
+
+    /// Convert MIR type to IR type string
+    fn mir_type_to_ir(&self, ty: TypeId) -> String {
+        // Try to look up the type in the type context
+        if let Some(shahin_type) = self.type_context.lookup(ty) {
+            let ir = self.shahin_type_to_ir(shahin_type);
+            eprintln!("DEBUG mir_type_to_ir TypeId({}) -> shahin_type={:?} -> ir={}", ty.0, shahin_type, ir);
+            return ir;
+        }
+
+        eprintln!("DEBUG mir_type_to_ir TypeId({}) NOT FOUND in type_context, using fallback", ty.0);
+        // Fallback to simple mapping for primitive types
+        match ty.0 {
+            0 => "i32".to_string(),   // void
+            1 => "float".to_string(), // float
+            2 => "i8".to_string(),    // char
+            3 => "i64".to_string(),   // number
+            _ => "i32".to_string(),
+        }
+    }
+
+    /// Get proper alignment for a type
+    fn get_alignment(&self, ty: &TypeId) -> u32 {
+        // Try to look up the type in the type context
+        if let Some(shahin_type) = self.type_context.lookup(*ty) {
+            return self.shahin_type_alignment(&shahin_type);
+        }
+
+        // Fallback alignment based on TypeId
+        match ty.0 {
+            0 => 4, // i32 -> 4
+            1 => 4, // float -> 4
+            2 => 1, // i8 -> 1
+            3 => 8, // i64 -> 8
+            _ => 4,
+        }
+    }
+
+    /// Get alignment for a ShahinType
+    fn shahin_type_alignment(&self, ty: &ShahinType) -> u32 {
+        match ty {
+            ShahinType::Number | ShahinType::Int64 | ShahinType::Float64 => 8,
+            ShahinType::Int32 | ShahinType::Float32 | ShahinType::Float => 4,
+            ShahinType::Boolean | ShahinType::Char | ShahinType::Byte => 1,
+            ShahinType::Str => 8,
+            ShahinType::Pointer(_) | ShahinType::Ref(_, _) => 8,
+            ShahinType::Array(_) => 8,
+            ShahinType::Optional(_) => 8,
+            ShahinType::Struct(name, _) => {
+                // For structs, check if we have size info
+                if let Some(struct_info) = self.instantiated_struct_types.get(name) {
+                    if let ShahinType::Struct(_, fields) = struct_info {
+                        // Calculate max field alignment
+                        let mut max_align = 1u32;
+                        for (_, field_ty) in fields {
+                            let field_align = self.shahin_type_alignment(field_ty);
+                            if field_align > max_align {
+                                max_align = field_align;
+                            }
+                        }
+                        return max_align;
+                    }
+                }
+                8 // default
+            }
+            _ => 8,
+        }
+    }
+
+    /// Convert binary operator to string
+    fn binary_op_to_string(&self, op: &BinaryOp) -> String {
+        match op {
+            BinaryOp::Add => "add".to_string(),
+            BinaryOp::Sub => "sub".to_string(),
+            BinaryOp::Mul => "mul".to_string(),
+            BinaryOp::Div => "sdiv".to_string(),
+            BinaryOp::Mod => "srem".to_string(),
+            BinaryOp::And => "and".to_string(),
+            BinaryOp::Or => "or".to_string(),
+            BinaryOp::Xor => "xor".to_string(),
+            BinaryOp::Shl => "shl".to_string(),
+            BinaryOp::Shr => "lshr".to_string(),
+            BinaryOp::Eq => "icmp eq".to_string(),
+            BinaryOp::Ne => "icmp ne".to_string(),
+            BinaryOp::Lt => "icmp slt".to_string(),
+            BinaryOp::Le => "icmp sle".to_string(),
+            BinaryOp::Gt => "icmp sgt".to_string(),
+            BinaryOp::Ge => "icmp sge".to_string(),
+        }
+    }
+
+    /// Convert unary operator to string
+    #[allow(dead_code)]
+    fn unary_op_to_string(&self, op: &UnaryOp) -> String {
+        match op {
+            UnaryOp::Not => "xor".to_string(),
+            UnaryOp::Neg => "sub".to_string(),
+        }
+    }
+
+    /// Get the LLVM IR type string for a place.
+    /// Fallback: local_types cache → default "i64".
+    #[allow(dead_code)] // Legacy: replaced by local type inference in MIR passes
+    fn ir_type_for_place(&self, place: &Place) -> String {
+        let local_id = place.local();
+        self.local_types.get(&local_id).cloned().unwrap_or_else(|| "i64".to_string())
+    }
+
+    /// Get type context
+    pub fn type_context(&self) -> &TypeContext {
+        &self.type_context
+    }
+}
+
+/// Generate IR from MIR functions
+pub fn generate_ir_from_mir(
+    functions: &[MirFunction],
+    module_name: &str,
+    type_context: TypeContext,
+    instantiated_struct_types: &HashMap<String, ShahinType>,
+    function_return_types: &HashMap<String, ShahinType>, // Add this parameter
+) -> String {
+    let mut converter = MirToIr::new(module_name, type_context);
+    converter.instantiated_struct_types = instantiated_struct_types.clone();
+    converter.function_return_types = function_return_types.clone(); // Add this
+    converter.generate_ir(functions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mir_to_ir_creation() {
+        use crate::type_context::TypeContext;
+        let converter = MirToIr::new("test", TypeContext::new());
+        assert_eq!(converter.module_name, "test");
+    }
+
+    #[test]
+    fn test_generate_ir_empty() {
+        use crate::type_context::TypeContext;
+        let mut converter = MirToIr::new("test", TypeContext::new());
+        let ir = converter.generate_ir(&[]);
+        assert!(ir.contains("test"));
+    }
+
+    #[test]
+    fn test_generate_ir_simple_function() {
+        use crate::type_context::TypeContext;
+        let mut converter = MirToIr::new("test", TypeContext::new());
+        let mut func = MirFunction::new();
+        func.add_local(TypeId(0), Mutability::Immutable, Some("x".to_string()));
+
+        let ir = converter.generate_ir(&[func]);
+        // Check for module name and local variable allocation
+        assert!(ir.contains("test"));
+        assert!(ir.contains("%0"));
+    }
+}

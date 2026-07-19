@@ -1,0 +1,6 @@
+// Test: Simple variable to variable assignment
+دالة الرئيسي() {
+    متغير ع = 5
+    متغير ص = ع
+    ارجع ص
+}

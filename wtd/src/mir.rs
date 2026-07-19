@@ -1,0 +1,1505 @@
+//! # MIR - Mid-Level Intermediate Representation
+//!
+//! This module defines the MIR structures used for borrow checking and optimization.
+//! Based on rustc's MIR design.
+
+use std::collections::HashMap;
+
+/// ID types for efficiency (like rustc)
+pub type LocalId = usize;
+pub type FieldId = u32;
+pub type BorrowId = usize;
+pub type RegionId = usize;
+pub type BlockId = usize;
+
+// ============================================================================
+// Place - Location in memory that can be borrowed or moved
+// ============================================================================
+
+/// Place represents a memory location (like rustc's Place)
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+pub enum Place {
+    Local {
+        local: LocalId,
+        /// Projections are "flattened" - i.e., complex indices are pre-computed
+        projection: Vec<Projection>,
+    },
+}
+
+/// إسقاط (Projection) للوصول إلى الحقول والعناصر
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
+pub enum Projection {
+    /// الوصول إلى حقل: x.f
+    Field(FieldId),
+    /// الوصول إلى عنصر بمؤشر متغير: x[i]
+    Index(LocalId),
+    /// الوصول إلى عنصر بمؤشر ثابت (Constant Index) - يستخدم في نمط المطابقة (pattern matching)
+    /// offset: الإزاحة، min_length: الحد الأدنى للطول، from_end: هل يبدأ من النهاية؟
+    ConstantIndex {
+        offset: u64,
+        min_length: u64,
+        from_end: bool,
+    },
+    /// الوصول إلى شريحة فرعية (Subslice)
+    Subslice { from: u64, to: u64, from_end: bool },
+    /// "النزول" إلى نوع متغير في Enum (Enum Variant Downcast)
+    Downcast(usize),
+    /// إلغاء المرجع: *ptr
+    Deref,
+}
+
+impl Place {
+    /// Get the root local ID
+    pub fn local(&self) -> LocalId {
+        match self {
+            Place::Local { local, .. } => *local,
+        }
+    }
+
+    /// Get the projections list
+    pub fn projection(&self) -> &[Projection] {
+        match self {
+            Place::Local { projection, .. } => projection,
+        }
+    }
+
+    /// Check if place has no projections
+    pub fn is_simple(&self) -> bool {
+        match self {
+            Place::Local { projection, .. } => projection.is_empty(),
+        }
+    }
+
+    /// Create a simple local place
+    pub fn local_only(local: LocalId) -> Self {
+        Place::Local { local, projection: Vec::new() }
+    }
+
+    /// Add a field projection
+    pub fn field(self, field: FieldId) -> Self {
+        match self {
+            Place::Local { local, mut projection } => {
+                projection.push(Projection::Field(field));
+                Place::Local { local, projection }
+            }
+        }
+    }
+
+    /// Add an index projection (after flattening)
+    pub fn index(self, idx: LocalId) -> Self {
+        match self {
+            Place::Local { local, mut projection } => {
+                projection.push(Projection::Index(idx));
+                Place::Local { local, projection }
+            }
+        }
+    }
+
+    /// Add dereference
+    pub fn deref(self) -> Self {
+        match self {
+            Place::Local { local, mut projection } => {
+                projection.push(Projection::Deref);
+                Place::Local { local, projection }
+            }
+        }
+    }
+
+    /// Add a field projection to this place (chaining helper)
+    pub fn with_field(self, field_index: usize) -> Self {
+        self.field(field_index as FieldId)
+    }
+
+    /// Typed MIR: get the TypeId for this place.
+    /// For simple (non-projected) places, returns local.ty from MirFunction.
+    /// For projected places, returns None (requires TypeContext traversal).
+    pub fn place_type(&self, mir: &MirFunction) -> Option<TypeId> {
+        match self {
+            Place::Local { local, projection } => {
+                if projection.is_empty() {
+                    mir.locals.get(*local).map(|decl| decl.ty)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Mutability
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mutability {
+    Mutable,
+    Immutable,
+}
+
+// ============================================================================
+// Local Declaration
+// ============================================================================
+
+/// Declaration of a local variable
+#[derive(Debug, Clone)]
+pub struct LocalDecl {
+    pub ty: TypeId,
+    pub mutability: Mutability,
+    pub name: Option<String>, // For debugging
+}
+
+// ============================================================================
+// Operand - Values in MIR
+// ============================================================================
+
+/// Operand represents a value that can be used
+#[derive(Debug, Clone)]
+pub enum Operand {
+    /// Copy a value (for Copy types)
+    Copy(Place),
+    /// Move a value (for Move types)
+    Move(Place),
+    /// Constant value
+    Constant(Constant),
+}
+
+/// Constant value
+#[derive(Debug, Clone)]
+pub enum Constant {
+    Int(i64),
+    Float(f64),
+    Bool(bool),
+    Char(char),
+    String(String),
+}
+
+// ============================================================================
+// Rvalue - Results of operations
+// ============================================================================
+
+/// Rvalue represents the result of an operation
+#[derive(Debug, Clone)]
+pub enum Rvalue {
+    /// Use an operand
+    Use(Operand),
+    /// Create a borrow (this is NOT an instruction - it's an Rvalue!)
+    /// Example: r = &x → Assign(r, Rvalue::Borrow(BorrowKind::Shared, x))
+    Borrow(BorrowKind, Place),
+    /// Binary operation
+    BinaryOp(BinaryOp, Operand, Operand),
+    /// Unary operation
+    UnaryOp(UnaryOp, Operand),
+    /// Cast
+    Cast(Operand, TypeId),
+    /// Struct field access: object.field
+    /// Stores the result in a new place
+    FieldAccess {
+        /// The object being accessed (can be a place or operand)
+        object: Operand,
+        /// The field name
+        field: String,
+        /// The struct type name
+        struct_type: String,
+    },
+    /// Struct construction: StructType { field1: value1, field2: value2 }
+    StructConstruct {
+        /// The struct type name
+        struct_type: String,
+        /// Field values as (field_name, value)
+        fields: Vec<(String, Operand)>,
+    },
+    /// Dereference a reference: *ptr
+    /// Loads the value from the given place
+    Dereference(Place),
+}
+
+/// Binary operators
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+pub enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    And,
+    Or,
+    Xor,
+    Shl,
+    Shr,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+/// Unary operators
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+pub enum UnaryOp {
+    Not,
+    Neg,
+}
+
+// ============================================================================
+// Borrow Kind
+// ============================================================================
+
+/// Kind of borrow
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BorrowKind {
+    Shared,  // &x
+    Mutable, // &mut x
+}
+
+// ============================================================================
+// Borrow Data
+// ============================================================================
+
+/// Information about a borrow
+#[derive(Debug, Clone)]
+pub struct BorrowData {
+    pub place: Place,
+    pub kind: BorrowKind,
+    pub region: RegionId,
+    pub location: Location,
+}
+
+// ============================================================================
+// Location - Position in MIR
+// ============================================================================
+
+/// Location in MIR
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Location {
+    pub block: BlockId,
+    pub statement: usize,
+}
+
+// ============================================================================
+// Instruction - MIR Instructions
+// ============================================================================
+
+/// Instruction in MIR
+#[derive(Debug, Clone)]
+pub enum Instruction {
+    /// Start of variable lifetime
+    StorageLive(LocalId),
+    /// End of variable lifetime (key for NLL!)
+    StorageDead(LocalId),
+    /// Assignment: place = rvalue
+    Assign(Place, Rvalue),
+    /// Drop a value
+    Drop(Place),
+}
+
+// ============================================================================
+// Terminator - Block endings
+// ============================================================================
+
+/// Terminator - how a block ends
+#[derive(Debug, Clone)]
+pub enum Terminator {
+    /// Unconditional jump
+    Goto(BlockId),
+    /// Switch on integer value
+    SwitchInt {
+        discr: Operand,
+        targets: Vec<(i64, BlockId)>, // (value, target)
+        otherwise: BlockId,
+    },
+    /// Function call
+    Call {
+        func: Operand,
+        args: Vec<Operand>,
+        destination: Option<(Place, BlockId)>, // (place, target block)
+        target: BlockId,                       // return target
+        unwind: BlockId,                       // panic target
+        return_type: Option<TypeId>,           // return type for the call result
+    },
+    /// Return from function
+    Return {
+        /// The value to return
+        value: Option<Operand>,
+    },
+    /// Drop and continue
+    DropAndContinue(Place, BlockId),
+    /// Unreachable
+    Unreachable,
+    /// Exception/Error thrown - includes cleanup block for stack unwinding
+    Throw {
+        /// The value being thrown
+        value: Operand,
+        /// Target block for catching the exception (catch handler)
+        catch_block: BlockId,
+        /// Cleanup block that drops locals before going to catch
+        cleanup_block: BlockId,
+        /// Local ID where the caught value should be stored in the catch block
+        catch_local_id: LocalId,
+    },
+    /// Tail call — يطابق Rust's TerminatorKind::TailCall
+    /// استدعاء دالة مع إرجاع النتيجة مباشرة بدون إنشاء إطار جديد
+    TailCall {
+        /// الدالة المراد استدعاؤها
+        func: Operand,
+        /// المعاملات
+        args: Vec<Operand>,
+    },
+    /// Yield — يطابق Rust's TerminatorKind::Yield (للـ coroutines/generators)
+    /// يُعلق التنفيذ ويعيد القيمة، ثم يستأنف عند نقطة التوقف
+    Yield {
+        /// القيمة المُرجعة عند التوقف
+        value: Operand,
+        /// كتلة الاستئناف (حيث يستمر بعد yield)
+        resume: BlockId,
+        /// كتلة الإسقاط (cleanup عند drop)
+        drop: Option<BlockId>,
+    },
+    /// Inline Assembly — يطابق Rust's TerminatorKind::InlineAsm
+    /// كود Assembly مُدرج مباشرة
+    InlineAsm {
+        /// عناصر التجميع (template strings + operands)
+        template: String,
+        /// معاملات الإدخال والإخراج
+        operands: Vec<InlineAsmOperand>,
+        /// هل التجميع volatile؟
+        is_volatile: bool,
+        /// كتلة الاستمرار
+        target: BlockId,
+        /// كتلة التنظيف عند الخطأ
+        unwind: Option<BlockId>,
+    },
+    /// Coroutine Drop — يطابق Rust's TerminatorKind::CoroutineDrop
+    /// إسقاط coroutine (cleanup نهائي)
+    CoroutineDrop {
+        /// كتلة الاستمرار بعد الإسقاط
+        continue_target: BlockId,
+        /// كتلة التنظيف
+        unwind_target: Option<BlockId>,
+    },
+    /// Break — الخروج من الحلقة (loop)
+    /// يقفز إلى الكتلة الهدف (ما بعد الحلقة)
+    Break {
+        /// الكتلة الهدف بعد الحلقة
+        target: BlockId,
+    },
+    /// Continue — الاستمرار في الحلقة (loop)
+    /// يقفز إلى كتلة الشرط/التكرار
+    Continue {
+        /// الكتلة الهدف (شرط الحلقة)
+        target: BlockId,
+    },
+}
+
+/// معامل Inline Assembly — يطابق Rust's InlineAsmOperand
+#[derive(Debug, Clone)]
+pub enum InlineAsmOperand {
+    /// معامل إدخال (يتم استهلاكه)
+    In { reg: String, value: Operand },
+    /// معامل إخراج (يتم تعديله)
+    Out {
+        reg: String,
+        place: Option<Place>,
+        is_rw: bool, // هل هو read-write؟
+    },
+    /// معامل إدخال/إخراج
+    InOut {
+        reg: String,
+        in_value: Operand,
+        out_place: Option<Place>,
+    },
+    /// ثابت времени compile
+    Const { value: String },
+    /// رمز دالة
+    SymFn { function: String },
+    /// رمز متغير ثابت
+    SymStatic { static_name: String },
+    /// تسمية (label) للتجميع
+    Label { block: BlockId },
+}
+
+// ============================================================================
+// Basic Block
+// ============================================================================
+
+/// Basic block in MIR
+#[derive(Debug, Clone)]
+pub struct BasicBlock {
+    pub id: BlockId,
+    pub instructions: Vec<Instruction>,
+    pub terminator: Terminator,
+}
+
+impl BasicBlock {
+    pub fn new(id: BlockId) -> Self {
+        BasicBlock {
+            id,
+            instructions: Vec::new(),
+            terminator: Terminator::Unreachable,
+        }
+    }
+
+    pub fn push_instruction(&mut self, instr: Instruction) {
+        self.instructions.push(instr);
+    }
+
+    pub fn set_terminator(&mut self, term: Terminator) {
+        self.terminator = term;
+    }
+}
+
+// ============================================================================
+// Type ID (placeholder)
+// ============================================================================
+
+/// Type ID placeholder
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TypeId(pub usize);
+
+// ============================================================================
+// MIR Function
+// ============================================================================
+
+/// MIR representation of a function
+#[derive(Debug, Clone)]
+pub struct MirFunction {
+    /// Function name
+    pub name: Option<String>,
+    /// Number of parameters (for functions with parameters)
+    pub param_count: usize,
+    /// Local variable declarations
+    pub locals: Vec<LocalDecl>,
+    /// Basic blocks
+    pub blocks: Vec<BasicBlock>,
+    /// Entry block
+    pub entry: BlockId,
+    /// Return block for early returns (used by ? operator)
+    pub return_block: Option<BlockId>,
+    /// All borrows in this function
+    pub borrows: Vec<BorrowData>,
+    /// Whether this function returns a struct (for return-in-registers ABI)
+    pub returns_struct: bool,
+    /// Whether this function is the entry point (main)
+    pub is_entry: bool,
+    /// Priority for entry point selection (lower = higher priority)
+    pub entry_priority: u32,
+    /// معاملات النوع المعتمد (impl Trait) — يطابق Rust's opaque_types
+    pub opaque_types: Vec<OpaqueTypeDef>,
+    /// الثوابت المُرقّة (promoted constants) — يطابق Rust's promoted
+    pub promoted: Vec<MirFunction>,
+    /// معلومات الـ coroutine (إذا كانت هذه الدالة coroutine)
+    pub coroutine_info: Option<CoroutineInfo>,
+    /// C1: Number of locals created with explicit type information
+    pub typed_locals_count: usize,
+    /// C1: Number of locals created with fallback (default type)
+    pub fallback_locals_count: usize,
+    /// لكل ref_local (الذي يحمل استعارة) يُخزن أي local مصدر تمت استعارته منه
+    pub borrow_source: Vec<Option<LocalId>>,
+}
+
+/// تعريف نوع معتمد (Opaque Type) — يطابق Rust's OpaqueTypeDecl
+/// مثال: fn foo() -> impl Debug { ... }
+#[derive(Debug, Clone)]
+pub struct OpaqueTypeDef {
+    /// معرّف النوع المعتمد
+    pub def_id: usize,
+    /// اسم النوع المعتمد (للتشخيص)
+    pub name: String,
+    /// المناطق (lifetimes) المرتبطة
+    pub regions: Vec<RegionId>,
+    /// النوع المخفي الذي تم اكتشافه
+    pub hidden_type: Option<TypeId>,
+    /// هل هذا الاستخدام هو الاستخدام المُعرّف؟
+    pub is_defining_use: bool,
+    /// الموقع الذي تم اكتشاف النوع فيه
+    pub defining_location: Option<Location>,
+}
+
+/// معلومات الـ Coroutine/Generator — يطابق Rust's CoroutineInfo
+/// يُستخدم لتتبع نقاط yield وresume
+#[derive(Debug, Clone)]
+pub struct CoroutineInfo {
+    /// نوع الـ Coroutine
+    pub kind: CoroutineKind,
+    /// نوع القيمة المُرجعة عند yield
+    pub yield_ty: Option<TypeId>,
+    /// نوع القيمة المُستلمة عند resume
+    pub resume_ty: Option<TypeId>,
+    /// نوع الإرجاع النهائي
+    pub return_ty: Option<TypeId>,
+    /// نقاط التوقف (yield points) — كل yield يأخذ قيمة ويعيد استئناف
+    pub yield_points: Vec<YieldPoint>,
+    /// المتغيرات المُلتقطة (upvars) — المتغيرات من النطاق الخارجي
+    pub upvars: Vec<LocalId>,
+    /// هل الـ coroutine قابل للنقل (movable)؟
+    /// الـ coroutines القابلة للنقل لا تستطيع حمل borrows عبر yield
+    pub is_movable: bool,
+}
+
+/// نوع الـ Coroutine
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoroutineKind {
+    /// generator عادي
+    Coroutine,
+    /// async function
+    Async,
+    /// async closure
+    AsyncClosure,
+}
+
+/// نقطة توقف (yield point) في coroutine
+#[derive(Debug, Clone)]
+pub struct YieldPoint {
+    /// الموقع في MIR
+    pub location: Location,
+    /// كتلة الاستئناف
+    pub resume_block: BlockId,
+    /// كتلة الإسقاط
+    pub drop_block: Option<BlockId>,
+}
+
+impl MirFunction {
+    pub fn new() -> Self {
+        MirFunction {
+            name: None,
+            param_count: 0,
+            locals: Vec::new(),
+            blocks: Vec::new(),
+            entry: 0,
+            return_block: None,
+            borrows: Vec::new(),
+            returns_struct: false,
+            is_entry: false,
+            entry_priority: u32::MAX,
+            opaque_types: Vec::new(),
+            promoted: Vec::new(),
+            coroutine_info: None,
+            typed_locals_count: 0,
+            fallback_locals_count: 0,
+            borrow_source: Vec::new(),
+        }
+    }
+
+    /// Get or create the return block for this function
+    pub fn get_or_create_return_block(&mut self) -> BlockId {
+        if let Some(block_id) = self.return_block {
+            return block_id;
+        }
+        let block_id = self.add_block();
+        self.return_block = Some(block_id);
+        // Add a return instruction to the block (default return of 0)
+        if let Some(block) = self.blocks.get_mut(block_id) {
+            block.terminator = Terminator::Return {
+                value: Some(Operand::Constant(Constant::Int(0))),
+            };
+        }
+        block_id
+    }
+
+    /// Add a local variable
+    pub fn add_local(
+        &mut self,
+        ty: TypeId,
+        mutability: Mutability,
+        name: Option<String>,
+    ) -> LocalId {
+        let id = self.locals.len();
+        self.locals.push(LocalDecl {
+            ty,
+            mutability,
+            name,
+        });
+        id
+    }
+
+    /// Add a basic block
+    pub fn add_block(&mut self) -> BlockId {
+        let id = self.blocks.len();
+        self.blocks.push(BasicBlock::new(id));
+        id
+    }
+
+    /// Add a borrow
+    pub fn add_borrow(&mut self, data: BorrowData) -> BorrowId {
+        let id = self.borrows.len();
+        self.borrows.push(data);
+        id
+    }
+
+    /// Build Control Flow Graph for this function
+    pub fn build_cfg(&self) -> ControlFlowGraph {
+        let mut cfg = ControlFlowGraph::new(self.blocks.len());
+        for block in &self.blocks {
+            match &block.terminator {
+                Terminator::Goto(target) => {
+                    cfg.add_edge(block.id, *target);
+                }
+                Terminator::SwitchInt {
+                    targets, otherwise, ..
+                } => {
+                    for (_, target) in targets {
+                        cfg.add_edge(block.id, *target);
+                    }
+                    cfg.add_edge(block.id, *otherwise);
+                }
+                Terminator::Call { target, unwind, .. } => {
+                    cfg.add_edge(block.id, *target);
+                    cfg.add_edge(block.id, *unwind);
+                }
+                Terminator::DropAndContinue(_, target) => {
+                    cfg.add_edge(block.id, *target);
+                }
+                Terminator::Return { .. } => {
+                    // No outgoing edges — function ends
+                }
+                Terminator::Unreachable => {
+                    // No outgoing edges
+                }
+                Terminator::Throw {
+                    cleanup_block,
+                    ..
+                } => {
+                    // Throw goes only to cleanup_block (which then branches to catch_block).
+                    // Do NOT add a direct catch_block edge — that would create a spurious
+                    // CFG path that skips cleanup, causing false "use after drop" errors.
+                    cfg.add_edge(block.id, *cleanup_block);
+                }
+                Terminator::TailCall { .. } => {
+                    // Tail call replaces current frame — no outgoing edges for CFG
+                }
+                Terminator::Yield { resume, drop, .. } => {
+                    cfg.add_edge(block.id, *resume);
+                    if let Some(drop_block) = drop {
+                        cfg.add_edge(block.id, *drop_block);
+                    }
+                }
+                Terminator::InlineAsm { target, unwind, .. } => {
+                    cfg.add_edge(block.id, *target);
+                    if let Some(uw) = unwind {
+                        cfg.add_edge(block.id, *uw);
+                    }
+                }
+                Terminator::CoroutineDrop {
+                    continue_target,
+                    unwind_target,
+                } => {
+                    cfg.add_edge(block.id, *continue_target);
+                    if let Some(uw) = unwind_target {
+                        cfg.add_edge(block.id, *uw);
+                    }
+                }
+                Terminator::Break { target } => {
+                    cfg.add_edge(block.id, *target);
+                }
+                Terminator::Continue { target } => {
+                    cfg.add_edge(block.id, *target);
+                }
+            }
+        }
+        cfg
+    }
+}
+
+impl Default for MirFunction {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// Move Paths - Track where values can be moved (like rustc)
+// ============================================================================
+
+/// ID for a move path
+pub type MovePathId = usize;
+
+/// State of a move path
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MovePathState {
+    /// Variable has not been moved
+    Unmoved,
+    /// Variable has been moved
+    Moved,
+    /// Variable is borrowed (with kind)
+    Borrowed(BorrowKind),
+}
+
+/// A move path represents a location that can be moved
+#[derive(Debug, Clone)]
+pub struct MovePath {
+    /// The place this path represents
+    pub place: Place,
+    /// Parent move path (if this is a field/element)
+    pub parent: Option<MovePathId>,
+    /// Child move paths (fields/elements)
+    pub children: Vec<MovePathId>,
+    /// Current state
+    pub state: MovePathState,
+}
+
+impl MovePath {
+    pub fn new(place: Place, parent: Option<MovePathId>) -> Self {
+        MovePath {
+            place,
+            parent,
+            children: Vec::new(),
+            state: MovePathState::Unmoved,
+        }
+    }
+
+    pub fn mark_moved(&mut self) {
+        self.state = MovePathState::Moved;
+    }
+
+    pub fn mark_borrowed(&mut self, kind: BorrowKind) {
+        self.state = MovePathState::Borrowed(kind);
+    }
+
+    pub fn is_moved(&self) -> bool {
+        matches!(self.state, MovePathState::Moved)
+    }
+
+    pub fn is_borrowed(&self) -> bool {
+        matches!(self.state, MovePathState::Borrowed(_))
+    }
+}
+
+/// Move data contains all move paths for a function
+#[derive(Debug, Clone)]
+pub struct MoveData {
+    /// All move paths
+    paths: Vec<MovePath>,
+    /// Fast lookup: Place -> MovePathId
+    place_map: HashMap<Place, MovePathId>,
+}
+
+impl MoveData {
+    pub fn new() -> Self {
+        MoveData {
+            paths: Vec::new(),
+            place_map: HashMap::new(),
+        }
+    }
+
+    /// Create a move path for a place
+    pub fn create_path(&mut self, place: Place, parent: Option<MovePathId>) -> MovePathId {
+        let id = self.paths.len();
+
+        // Add to parent children
+        if let Some(pid) = parent {
+            if pid < self.paths.len() {
+                self.paths[pid].children.push(id);
+            }
+        }
+
+        // Create new path
+        let path = MovePath::new(place.clone(), parent);
+        self.paths.push(path);
+        self.place_map.insert(place, id);
+
+        id
+    }
+
+    /// Get a move path by ID
+    pub fn get_path(&self, id: MovePathId) -> Option<&MovePath> {
+        self.paths.get(id)
+    }
+
+    /// Get a mutable move path by ID
+    pub fn get_path_mut(&mut self, id: MovePathId) -> Option<&mut MovePath> {
+        self.paths.get_mut(id)
+    }
+
+    /// Get move path ID for a place
+    pub fn get_path_id(&self, place: &Place) -> Option<MovePathId> {
+        self.place_map.get(place).copied()
+    }
+
+    /// Mark a path as moved
+    pub fn mark_moved(&mut self, id: MovePathId) {
+        if let Some(path) = self.paths.get_mut(id) {
+            path.mark_moved();
+        }
+    }
+
+    /// Mark a path as borrowed
+    pub fn mark_borrowed(&mut self, id: MovePathId, kind: BorrowKind) {
+        if let Some(path) = self.paths.get_mut(id) {
+            path.mark_borrowed(kind);
+        }
+    }
+
+    /// Get all paths
+    pub fn paths(&self) -> &[MovePath] {
+        &self.paths
+    }
+}
+
+impl Default for MoveData {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ============================================================================
+// Control Flow Graph
+// ============================================================================
+
+/// Control Flow Graph for dataflow analysis
+#[derive(Debug, Clone)]
+pub struct ControlFlowGraph {
+    /// Successors for each block
+    successors: Vec<Vec<BlockId>>,
+    /// Predecessors for each block  
+    predecessors: Vec<Vec<BlockId>>,
+}
+
+impl ControlFlowGraph {
+    pub fn new(num_blocks: usize) -> Self {
+        ControlFlowGraph {
+            successors: vec![Vec::new(); num_blocks],
+            predecessors: vec![Vec::new(); num_blocks],
+        }
+    }
+
+    pub fn add_edge(&mut self, from: BlockId, to: BlockId) {
+        if from < self.successors.len() && to < self.predecessors.len() {
+            self.successors[from].push(to);
+            self.predecessors[to].push(from);
+        }
+    }
+
+    pub fn successors(&self, block: BlockId) -> &[BlockId] {
+        self.successors
+            .get(block)
+            .map(|s| s.as_slice())
+            .unwrap_or(&[])
+    }
+
+    pub fn predecessors(&self, block: BlockId) -> &[BlockId] {
+        self.predecessors
+            .get(block)
+            .map(|p| p.as_slice())
+            .unwrap_or(&[])
+    }
+}
+
+// ============================================================================
+// Dataflow Framework
+// ============================================================================
+
+/// Dataflow analysis trait - generic framework for liveness, borrow, and move analysis
+pub trait DataflowAnalysis {
+    /// The state type for the analysis
+    type State: Clone + PartialEq;
+
+    /// Initialize the state (entry of function)
+    fn init(&self) -> Self::State;
+
+    /// Transfer function - apply an instruction to update state
+    fn transfer(&self, state: &mut Self::State, instr: &Instruction);
+
+    /// Join two states together (for merge points)
+    fn join(&self, state1: &Self::State, state2: &Self::State) -> Self::State;
+}
+
+/// Worklist-based dataflow solver
+pub struct DataflowSolver<Analysis: DataflowAnalysis> {
+    analysis: Analysis,
+}
+
+impl<Analysis: DataflowAnalysis> DataflowSolver<Analysis> {
+    pub fn new(analysis: Analysis) -> Self {
+        DataflowSolver { analysis }
+    }
+
+    /// Solve dataflow using worklist algorithm
+    pub fn solve(&self, mir: &MirFunction, cfg: &ControlFlowGraph) -> Vec<Analysis::State> {
+        let num_blocks = mir.blocks.len();
+        if num_blocks == 0 {
+            return Vec::new();
+        }
+
+        // Initialize states for each block
+        let mut states: Vec<Analysis::State> = vec![self.analysis.init(); num_blocks];
+        let mut worklist: Vec<BlockId> = (0..num_blocks).collect();
+
+        // Worklist algorithm
+        while let Some(block_id) = worklist.pop() {
+            let old_state = states[block_id].clone();
+
+            // Compute new state by transfer function
+            let mut new_state = old_state.clone();
+
+            for instr in &mir.blocks[block_id].instructions {
+                self.analysis.transfer(&mut new_state, instr);
+            }
+
+            // Propagate to successors
+            for &succ in cfg.successors(block_id) {
+                let succ_state = &mut states[succ];
+                let joined = self.analysis.join(succ_state, &new_state);
+
+                if *succ_state != joined {
+                    *succ_state = joined;
+                    if !worklist.contains(&succ) {
+                        worklist.push(succ);
+                    }
+                }
+            }
+        }
+
+        states
+    }
+}
+
+/// Liveness analysis - example dataflow analysis
+#[derive(Clone)]
+pub struct LivenessAnalysis {
+    /// Variables that are live at each point
+    _live_variables: Vec<std::collections::HashSet<LocalId>>,
+}
+
+impl LivenessAnalysis {
+    pub fn new() -> Self {
+        LivenessAnalysis {
+            _live_variables: Vec::new(),
+        }
+    }
+}
+
+impl Default for LivenessAnalysis {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DataflowAnalysis for LivenessAnalysis {
+    type State = std::collections::HashSet<LocalId>;
+
+    fn init(&self) -> Self::State {
+        std::collections::HashSet::new()
+    }
+
+    fn transfer(&self, state: &mut Self::State, instr: &Instruction) {
+        match instr {
+            Instruction::StorageLive(local) => {
+                state.insert(*local);
+            }
+            Instruction::StorageDead(local) => {
+                state.remove(local);
+            }
+            Instruction::Assign(place, rvalue) => {
+                // If the place is used, the local becomes dead
+                let local = place.local();
+                state.remove(&local);
+
+                // If rvalue uses a local, it becomes live
+                self.transfer_rvalue(state, rvalue);
+            }
+            Instruction::Drop(place) => {
+                let local = place.local();
+                state.remove(&local);
+            }
+        }
+    }
+
+    fn join(&self, state1: &Self::State, state2: &Self::State) -> Self::State {
+        let mut result = state1.clone();
+        result.extend(state2.iter().cloned());
+        result
+    }
+}
+
+impl LivenessAnalysis {
+    fn transfer_rvalue(&self, state: &mut std::collections::HashSet<LocalId>, rvalue: &Rvalue) {
+        match rvalue {
+            Rvalue::Use(op) => {
+                self.transfer_operand(state, op);
+            }
+            Rvalue::Borrow(_, place) => {
+                // Borrow doesn't move ownership, but the place is accessed
+                let local = place.local();
+                state.insert(local);
+            }
+            Rvalue::BinaryOp(_, op1, op2) => {
+                self.transfer_operand(state, op1);
+                self.transfer_operand(state, op2);
+            }
+            Rvalue::UnaryOp(_, op) => {
+                self.transfer_operand(state, op);
+            }
+            Rvalue::Cast(op, _) => {
+                self.transfer_operand(state, op);
+            }
+            Rvalue::FieldAccess { object, .. } => {
+                self.transfer_operand(state, object);
+            }
+            Rvalue::StructConstruct { fields, .. } => {
+                for (_, op) in fields {
+                    self.transfer_operand(state, op);
+                }
+            }
+            Rvalue::Dereference(place) => {
+                // Dereference reads from the place
+                state.insert(place.local());
+            }
+        }
+    }
+
+    fn transfer_operand(&self, state: &mut std::collections::HashSet<LocalId>, operand: &Operand) {
+        match operand {
+            Operand::Copy(place) | Operand::Move(place) => {
+                state.insert(place.local());
+            }
+            Operand::Constant(_) => {}
+        }
+    }
+}
+
+// ============================================================================
+// ============================================================================
+// Type Classification (Copy vs Move)
+// ============================================================================
+
+/// Classification of types for ownership purposes
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TypeKind {
+    /// Copy type - value is copied when assigned
+    Copy,
+    /// Move type - value is moved when assigned
+    Move,
+    /// Reference type - borrowed pointer
+    Reference,
+    /// Primitive type - can be copied
+    Primitive,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ============================================================================
+    // Place Tests
+    // ============================================================================
+
+    #[test]
+    fn test_place_construction() {
+        let p = Place::local_only(0).field(1).index(2);
+
+        assert_eq!(p.local(), 0);
+    }
+
+    #[test]
+    fn test_place_field_projection() {
+        let p = Place::local_only(5).field(2);
+        assert_eq!(p.local(), 5);
+    }
+
+    #[test]
+    fn test_place_deref() {
+        let p = Place::local_only(3).deref();
+        assert_eq!(p.local(), 3);
+    }
+
+    #[test]
+    fn test_place_chained_projections() {
+        // Test: x.field[0].deref
+        let p = Place::local_only(1).field(0).index(1).deref();
+
+        assert_eq!(p.local(), 1);
+    }
+
+    // ============================================================================
+    // MIR Function Tests
+    // ============================================================================
+
+    #[test]
+    fn test_mir_function() {
+        let mut mir = MirFunction::new();
+
+        let x = mir.add_local(TypeId(0), Mutability::Immutable, Some("x".to_string()));
+        let y = mir.add_local(TypeId(0), Mutability::Mutable, Some("y".to_string()));
+
+        assert_eq!(x, 0);
+        assert_eq!(y, 1);
+    }
+
+    #[test]
+    fn test_mir_blocks() {
+        let mut mir = MirFunction::new();
+
+        let entry = mir.add_block();
+        let loop_block = mir.add_block();
+        let exit = mir.add_block();
+
+        assert_eq!(entry, 0);
+        assert_eq!(loop_block, 1);
+        assert_eq!(exit, 2);
+        assert_eq!(mir.blocks.len(), 3);
+    }
+
+    #[test]
+    fn test_mir_borrows() {
+        let mut mir = MirFunction::new();
+
+        let borrow_id = mir.add_borrow(BorrowData {
+            place: Place::local_only(0),
+            kind: BorrowKind::Shared,
+            region: 0,
+            location: Location {
+                block: 0,
+                statement: 0,
+            },
+        });
+
+        assert_eq!(borrow_id, 0);
+        assert_eq!(mir.borrows.len(), 1);
+    }
+
+    // ============================================================================
+    // Control Flow Graph Tests
+    // ============================================================================
+
+    #[test]
+    fn test_cfg_basic() {
+        let mut cfg = ControlFlowGraph::new(3);
+
+        cfg.add_edge(0, 1); // entry -> loop
+        cfg.add_edge(1, 1); // loop -> loop (self-loop)
+        cfg.add_edge(1, 2); // loop -> exit
+
+        // Check successors
+        assert_eq!(cfg.successors(0), vec![1].as_slice());
+        assert_eq!(cfg.successors(1), vec![1, 2].as_slice());
+        assert_eq!(cfg.successors(2), &[] as &[usize]);
+
+        // Check predecessors
+        assert_eq!(cfg.predecessors(0), &[] as &[usize]);
+        assert_eq!(cfg.predecessors(1), vec![0, 1].as_slice());
+        assert_eq!(cfg.predecessors(2), vec![1].as_slice());
+    }
+
+    // ============================================================================
+    // Move Path Tests
+    // ============================================================================
+
+    #[test]
+    fn test_move_path_creation() {
+        let mut move_data = MoveData::new();
+
+        let root_id = move_data.create_path(Place::local_only(0), None);
+        let field_id = move_data.create_path(Place::local_only(0).field(1), Some(root_id));
+
+        assert_eq!(root_id, 0);
+        assert_eq!(field_id, 1);
+
+        // Check parent relationship
+        let root = move_data.get_path(root_id).unwrap();
+        assert_eq!(root.parent, None);
+
+        let field = move_data.get_path(field_id).unwrap();
+        assert_eq!(field.parent, Some(root_id));
+    }
+
+    #[test]
+    fn test_move_path_state() {
+        let mut move_data = MoveData::new();
+        let path_id = move_data.create_path(Place::local_only(0), None);
+
+        // Initial state should be Unmoved
+        let path = move_data.get_path(path_id).unwrap();
+        assert!(matches!(path.state, MovePathState::Unmoved));
+
+        // Mark as moved
+        move_data.mark_moved(path_id);
+        let path = move_data.get_path(path_id).unwrap();
+        assert!(matches!(path.state, MovePathState::Moved));
+    }
+
+    #[test]
+    fn test_move_path_borrowed() {
+        let mut move_data = MoveData::new();
+        let path_id = move_data.create_path(Place::local_only(0), None);
+
+        // Mark as borrowed
+        move_data.mark_borrowed(path_id, BorrowKind::Mutable);
+
+        let path = move_data.get_path(path_id).unwrap();
+        assert!(matches!(
+            path.state,
+            MovePathState::Borrowed(BorrowKind::Mutable)
+        ));
+    }
+
+    #[test]
+    fn test_place_map_lookup() {
+        let mut move_data = MoveData::new();
+        let place = Place::local_only(5);
+        let path_id = move_data.create_path(place.clone(), None);
+
+        // Check lookup
+        let found_id = move_data.get_path_id(&place);
+        assert_eq!(found_id, Some(path_id));
+
+        // Check non-existent
+        let not_found = move_data.get_path_id(&Place::local_only(99));
+        assert_eq!(not_found, None);
+    }
+
+    // ============================================================================
+    // Liveness Analysis Tests
+    // ============================================================================
+
+    #[test]
+    fn test_liveness_analysis_storage_live() {
+        let analysis = LivenessAnalysis::new();
+        let state = analysis.init();
+
+        // StorageLive should add variable to live set
+        let mut live_set = state;
+        analysis.transfer(&mut live_set, &Instruction::StorageLive(5));
+
+        assert!(live_set.contains(&5));
+    }
+
+    #[test]
+    fn test_liveness_analysis_storage_dead() {
+        let analysis = LivenessAnalysis::new();
+        let mut live_set = std::collections::HashSet::new();
+        live_set.insert(3);
+
+        // StorageDead should remove variable from live set
+        analysis.transfer(&mut live_set, &Instruction::StorageDead(3));
+
+        assert!(!live_set.contains(&3));
+    }
+
+    #[test]
+    fn test_liveness_analysis_assign() {
+        let analysis = LivenessAnalysis::new();
+        let mut live_set = std::collections::HashSet::new();
+        live_set.insert(1); // Variable 1 is live
+
+        // Assign to variable 0 should make 0 dead and use 1
+        let place = Place::local_only(0);
+        let rvalue = Rvalue::Use(Operand::Copy(Place::local_only(1)));
+        analysis.transfer(&mut live_set, &Instruction::Assign(place, rvalue));
+
+        assert!(!live_set.contains(&0)); // 0 is now dead (assigned to)
+        assert!(live_set.contains(&1)); // 1 is still live (used)
+    }
+
+    #[test]
+    fn test_liveness_join() {
+        let analysis = LivenessAnalysis::new();
+
+        let set1: std::collections::HashSet<LocalId> = vec![1, 2].into_iter().collect();
+        let set2: std::collections::HashSet<LocalId> = vec![2, 3].into_iter().collect();
+
+        let joined = analysis.join(&set1, &set2);
+
+        assert!(joined.contains(&1));
+        assert!(joined.contains(&2));
+        assert!(joined.contains(&3));
+    }
+
+    // ============================================================================
+    // TypeKind Tests
+    // ============================================================================
+
+    #[test]
+    fn test_type_kind_equality() {
+        assert_eq!(TypeKind::Copy, TypeKind::Copy);
+        assert_eq!(TypeKind::Move, TypeKind::Move);
+        assert_eq!(TypeKind::Reference, TypeKind::Reference);
+        assert_eq!(TypeKind::Primitive, TypeKind::Primitive);
+    }
+
+    #[test]
+    fn test_type_kind_inequality() {
+        assert_ne!(TypeKind::Copy, TypeKind::Move);
+        assert_ne!(TypeKind::Reference, TypeKind::Primitive);
+    }
+}
+
+// ============================================================================
+// MIR JSON Printer
+// ============================================================================
+
+/// Convert MIR to JSON format for debugging/comparison
+impl MirFunction {
+    pub fn to_json(&self) -> String {
+        let mut json = String::new();
+        json.push_str("{\n");
+        json.push_str(&format!("  \"name\": \"{}\",\n", self.name.as_deref().unwrap_or("<unnamed>")));
+        json.push_str(&format!("  \"entry\": {},\n", self.entry));
+        json.push_str(&format!("  \"param_count\": {},\n", self.param_count));
+        json.push_str(&format!("  \"locals\": {},\n", self.locals_to_json()));
+        json.push_str(&format!("  \"blocks\": {},\n", self.blocks_to_json()));
+        json.push_str(&format!("  \"is_entry\": {}\n", self.is_entry));
+        json.push_str("}\n");
+        json
+    }
+
+    fn locals_to_json(&self) -> String {
+        let entries: Vec<String> = self.locals.iter()
+            .enumerate()
+            .map(|(i, local)| format!("    \"{}\": {{\"ty\": {}}}", i, local.ty.0))
+            .collect();
+        format!("[\n{}\n  ]", entries.join(",\n"))
+    }
+
+    fn blocks_to_json(&self) -> String {
+        let entries: Vec<String> = self.blocks.iter()
+            .map(|b| format!("    {}", b.to_json()))
+            .collect();
+        format!("[\n{}\n  ]", entries.join(",\n"))
+    }
+}
+
+impl BasicBlock {
+    pub fn to_json(&self) -> String {
+        let mut json = String::new();
+        json.push_str("{\n");
+        json.push_str(&format!("      \"id\": {},\n", self.id));
+        json.push_str(&format!("      \"instructions\": {},\n", self.instructions_to_json()));
+        json.push_str(&format!("      \"terminator\": {}\n", self.terminator_to_json()));
+        json.push_str("    }");
+        json
+    }
+
+    fn instructions_to_json(&self) -> String {
+        let entries: Vec<String> = self.instructions.iter()
+            .map(|i| format!("\"{}\"", instruction_to_json(i)))
+            .collect();
+        format!("[{}]", entries.join(", "))
+    }
+
+    fn terminator_to_json(&self) -> String {
+        terminator_to_json(&self.terminator)
+    }
+}
+
+fn instruction_to_json(instr: &Instruction) -> String {
+    match instr {
+        Instruction::StorageLive(l) => format!("StorageLive({})", l),
+        Instruction::StorageDead(l) => format!("StorageDead({})", l),
+        Instruction::Assign(place, rvalue) => {
+            format!("Assign({}, {})", place_to_json(place), rvalue_to_json(rvalue))
+        }
+        Instruction::Drop(place) => format!("Drop({})", place_to_json(place)),
+    }
+}
+
+fn place_to_json(place: &Place) -> String {
+    match place {
+        Place::Local { local, projection, .. } => {
+            if projection.is_empty() {
+                format!("{}", local)
+            } else {
+                format!("{}[{}]", local, projections_to_json(projection))
+            }
+        }
+    }
+}
+
+fn projections_to_json(proj: &[Projection]) -> String {
+    proj.iter().map(|p| match p {
+        Projection::Field(f) => format!(".f{}", f),
+        Projection::Index(i) => format!(".i[{}]", i),
+        Projection::ConstantIndex { offset, .. } => format!(".ci({})", offset),
+        Projection::Subslice { from, to, .. } => format!(".slice({},{})", from, to),
+        Projection::Downcast(d) => format!(".variant({})", d),
+        Projection::Deref => ".deref".to_string(),
+    }).collect()
+}
+
+fn rvalue_to_json(rv: &Rvalue) -> String {
+    match rv {
+        Rvalue::Use(op) => format!("use({})", operand_to_json(op)),
+        Rvalue::Borrow(kind, place) => format!("borrow({:?}, {})", kind, place_to_json(place)),
+        Rvalue::BinaryOp(op, lhs, rhs) => {
+            format!("binop({:?}, {}, {})", op, operand_to_json(lhs), operand_to_json(rhs))
+        }
+        Rvalue::UnaryOp(op, op2) => format!("unaryop({:?}, {})", op, operand_to_json(op2)),
+        Rvalue::Cast(op, ty) => format!("cast({}, {})", operand_to_json(op), ty.0),
+        Rvalue::FieldAccess { object, field, .. } => {
+            format!("field_access({}, \"{}\")", operand_to_json(object), field)
+        }
+        Rvalue::StructConstruct { struct_type, fields } => {
+            let f: Vec<String> = fields.iter()
+                .map(|(n, o)| format!("\"{}\": {}", n, operand_to_json(o)))
+                .collect();
+            format!("struct_construct(\"{}\", {{{}}}", struct_type, f.join(", "))
+        }
+        Rvalue::Dereference(place) => format!("deref({})", place_to_json(place)),
+    }
+}
+
+fn operand_to_json(op: &Operand) -> String {
+    match op {
+        Operand::Copy(place) => format!("copy({})", place_to_json(place)),
+        Operand::Move(place) => format!("move({})", place_to_json(place)),
+        Operand::Constant(c) => constant_to_json(c),
+    }
+}
+
+fn constant_to_json(c: &Constant) -> String {
+    match c {
+        Constant::Int(i) => format!("Int({})", i),
+        Constant::Float(f) => format!("Float({})", f),
+        Constant::Bool(b) => format!("Bool({})", b),
+        Constant::Char(ch) => format!("Char('{}')", ch),
+        Constant::String(s) => format!("String(\"{}\")", s),
+    }
+}
+
+fn terminator_to_json(term: &Terminator) -> String {
+    match term {
+        Terminator::Goto(target) => format!("Goto({})", target),
+        Terminator::SwitchInt { discr, targets, otherwise } => {
+            let t: Vec<String> = targets.iter().map(|(v, t)| format!("({},{})", v, t)).collect();
+            format!("SwitchInt(discr={}, targets=[{}], otherwise={})", 
+                operand_to_json(discr), t.join(", "), otherwise)
+        }
+        Terminator::Call { func, args, target, .. } => {
+            let a: Vec<String> = args.iter().map(|arg| operand_to_json(arg)).collect();
+            format!("Call(func={}, args=[{}], target={})", operand_to_json(func), a.join(", "), target)
+        }
+        Terminator::Return { value } => {
+            match value {
+                Some(v) => format!("Return(Some({}))", operand_to_json(v)),
+                None => "Return(None)".to_string(),
+            }
+        }
+        Terminator::Unreachable => "Unreachable".to_string(),
+        Terminator::DropAndContinue(place, target) => {
+            format!("DropAndContinue({}, {})", place_to_json(place), target)
+        }
+        Terminator::Throw { value, catch_block, .. } => {
+            format!("Throw(value={}, catch={})", operand_to_json(value), catch_block)
+        }
+        Terminator::TailCall { func, args } => {
+            let a: Vec<String> = args.iter().map(|arg| operand_to_json(arg)).collect();
+            format!("TailCall(func={}, args=[{}])", operand_to_json(func), a.join(", "))
+        }
+        Terminator::Yield { value, resume, .. } => {
+            format!("Yield(value={}, resume={})", operand_to_json(value), resume)
+        }
+        Terminator::InlineAsm { template, target, .. } => {
+            format!("InlineAsm(template=\"{}\", target={})", template, target)
+        }
+        Terminator::CoroutineDrop { continue_target, .. } => {
+            format!("CoroutineDrop(continue={})", continue_target)
+        }
+        Terminator::Break { target } | Terminator::Continue { target } => {
+            let name = match term {
+                Terminator::Break { .. } => "Break",
+                Terminator::Continue { .. } => "Continue",
+                _ => "Unknown",
+            };
+            format!("{}(target={})", name, target)
+        }
+    }
+}

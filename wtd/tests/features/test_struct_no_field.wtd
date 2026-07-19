@@ -1,0 +1,10 @@
+// Test struct without field access
+هيكل نقطة {
+    س: عدد
+}
+
+دالة الرئيسي() {
+    متغير ع = نقطة { س: 5 }
+    // Don't use field access yet - just use the variable
+    ارجع ع.س  // This should fail too
+}

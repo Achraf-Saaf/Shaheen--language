@@ -1,0 +1,9 @@
+// Test: struct literal then variable on next line
+دالة الرئيسي() {
+    هيكل نقطة {
+        س: عدد
+    }
+    متغير ع = نقطة { س: 5 }
+    متغير ص = 10
+    ارجع ص
+}

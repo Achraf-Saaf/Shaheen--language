@@ -1,0 +1,14 @@
+// Test Throw inside Try-Catch with stack unwinding
+
+دالة الرئيسي() {
+    متغير أ = جرب {
+        متغير ب = 100
+        متغير ج = 200
+        رمّ(ب + ج)  // throw the sum
+        0  // this won't execute
+    } التقط(سبب) {
+        سبب  // return the caught value
+    }
+    أرجع أ
+}
+// 

@@ -1,0 +1,2124 @@
+//! NLL (Non-Lexical Lifetimes) Analyzer Module
+//! This module provides advanced NLL analysis for MIR.
+//! Unlike lexical lifetimes (where borrow ends at scope exit), NLL allows
+//! borrows to end at their last use, enabling more mutations.
+//! ## نظام الملكية الكامل (Complete Ownership System):
+//! - Move Validation: منع استخدام القيم المنقولة
+//! - Borrow Checking: التحقق من صحة التعليقات
+//! - Lifetime Analysis: تحليل فترات الحياة
+use crate::mir::{TypeId, *};
+use crate::polonius::{FactDatabase, PoloniusEngine};
+use crate::semantic::ShahinType;
+use crate::type_context::TypeContext;
+use std::collections::{HashMap, HashSet};
+/// Enhanced NLL Analyzer with last-use tracking
+pub struct NllAnalyzer {
+    /// Map from borrow ID to its end location
+    borrow_ends: HashMap<BorrowId, Location>,
+    /// Map from local ID to its last use location
+    last_use: HashMap<LocalId, Location>,
+    /// Map from local ID to where it's dead (no further uses)
+    dead_after: HashMap<LocalId, Location>,
+    /// Map from local ID to where it was moved
+    moved_at: HashMap<LocalId, Location>,
+    /// Map from local ID to its borrows (for borrow checking)
+    local_borrows: HashMap<LocalId, Vec<BorrowId>>,
+    /// Map from borrow ID to its kind (shared or mutable)
+    borrow_kinds: HashMap<BorrowId, BorrowKind>,
+    /// Map from local ID to its storage live/dead locations
+    storage_live: HashMap<LocalId, Location>,
+    storage_dead: HashMap<LocalId, Location>,
+}
+
+impl NllAnalyzer {
+    /// Create a new NLL analyzer
+    pub fn new() -> Self {
+        Self {
+            borrow_ends: HashMap::new(),
+            last_use: HashMap::new(),
+            dead_after: HashMap::new(),
+            moved_at: HashMap::new(),
+            local_borrows: HashMap::new(),
+            borrow_kinds: HashMap::new(),
+            storage_live: HashMap::new(),
+            storage_dead: HashMap::new(),
+        }
+    }
+
+    /// Analyze a MIR function and compute NLL information
+    pub fn analyze(&mut self, mir: &MirFunction, cfg: &ControlFlowGraph) {
+        // Reset state
+        self.borrow_ends.clear();
+        self.last_use.clear();
+        self.dead_after.clear();
+        self.moved_at.clear();
+        self.local_borrows.clear();
+        self.borrow_kinds.clear();
+        self.storage_live.clear();
+        self.storage_dead.clear();
+
+        // Step 1: Compute liveness using dataflow analysis
+        let (_live_in, live_out) = self.compute_liveness(mir, cfg);
+
+        // Step 2: Find last uses based on liveness
+        self.find_last_uses_from_liveness(mir, &live_out);
+
+        // Step 3: Compute when borrows end based on last use
+        self.compute_borrow_ends_from_uses(mir);
+
+        // Step 4: Compute dead locations
+        self.compute_dead_locations(mir);
+
+        // Step 5: Build borrow tracking maps
+        self.build_borrow_tracking(mir);
+
+        // Step 6: Build storage tracking maps
+        self.build_storage_tracking(mir);
+    }
+
+    /// Compute liveness using fixed-point dataflow analysis
+    fn compute_liveness(
+        &self,
+        mir: &MirFunction,
+        cfg: &ControlFlowGraph,
+    ) -> (Vec<HashSet<LocalId>>, Vec<HashSet<LocalId>>) {
+        let num_blocks = mir.blocks.len();
+        let mut gen = vec![HashSet::new(); num_blocks];
+        let mut kill = vec![HashSet::new(); num_blocks];
+
+        // Step 1.1: Compute Gen and Kill sets for each block
+        for (i, block) in mir.blocks.iter().enumerate() {
+            for instr in &block.instructions {
+                match instr {
+                    Instruction::Assign(place, rvalue) => {
+                        let def = place.local();
+                        kill[i].insert(def);
+                        // Uses in rvalue
+                        self.collect_rvalue_uses(rvalue, &mut gen[i], &kill[i]);
+                    }
+                    Instruction::Drop(place) => {
+                        let use_id = place.local();
+                        if !kill[i].contains(&use_id) {
+                            gen[i].insert(use_id);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // Check terminator
+            self.collect_terminator_uses(&block.terminator, &mut gen[i], &kill[i]);
+        }
+
+        // Step 1.2: Iterative fixed-point solving
+        let mut live_in = vec![HashSet::new(); num_blocks];
+        let mut live_out = vec![HashSet::new(); num_blocks];
+        let mut changed = true;
+
+        while changed {
+            changed = false;
+            // Iterate backwards for faster convergence in liveness
+            for i in (0..num_blocks).rev() {
+                // LiveOut[i] = Union(LiveIn[succ] for all succ in successors(i))
+                let mut new_live_out = HashSet::new();
+                for &succ in cfg.successors(i) {
+                    new_live_out.extend(live_in[succ].iter().cloned());
+                }
+
+                if new_live_out != live_out[i] {
+                    live_out[i] = new_live_out;
+                    changed = true;
+                }
+
+                // LiveIn[i] = Gen[i] U (LiveOut[i] - Kill[i])
+                let mut new_live_in = gen[i].clone();
+                for &id in &live_out[i] {
+                    if !kill[i].contains(&id) {
+                        new_live_in.insert(id);
+                    }
+                }
+
+                if new_live_in != live_in[i] {
+                    live_in[i] = new_live_in;
+                    changed = true;
+                }
+            }
+        }
+
+        (live_in, live_out)
+    }
+
+    fn collect_rvalue_uses(
+        &self,
+        rvalue: &Rvalue,
+        gen: &mut HashSet<LocalId>,
+        kill: &HashSet<LocalId>,
+    ) {
+        match rvalue {
+            Rvalue::Use(op) | Rvalue::UnaryOp(_, op) | Rvalue::Cast(op, _) => {
+                self.collect_operand_uses(op, gen, kill);
+            }
+            Rvalue::BinaryOp(_, lhs, rhs) => {
+                self.collect_operand_uses(lhs, gen, kill);
+                self.collect_operand_uses(rhs, gen, kill);
+            }
+            Rvalue::Borrow(_, place) => {
+                let id = place.local();
+                if !kill.contains(&id) {
+                    gen.insert(id);
+                }
+            }
+            Rvalue::FieldAccess { object, .. } => {
+                self.collect_operand_uses(object, gen, kill);
+            }
+            Rvalue::StructConstruct { fields, .. } => {
+                for (_, op) in fields {
+                    self.collect_operand_uses(op, gen, kill);
+                }
+            }
+            Rvalue::Dereference(place) => {
+                // Dereference reads from the place
+                let id = place.local();
+                if !kill.contains(&id) {
+                    gen.insert(id);
+                }
+            }
+        }
+    }
+
+    fn collect_operand_uses(
+        &self,
+        op: &Operand,
+        gen: &mut HashSet<LocalId>,
+        kill: &HashSet<LocalId>,
+    ) {
+        if let Operand::Copy(place) | Operand::Move(place) = op {
+            let id = place.local();
+            if !kill.contains(&id) {
+                gen.insert(id);
+            }
+        }
+    }
+
+    fn collect_terminator_uses(
+        &self,
+        term: &Terminator,
+        gen: &mut HashSet<LocalId>,
+        kill: &HashSet<LocalId>,
+    ) {
+        match term {
+            Terminator::SwitchInt { discr, .. } => {
+                self.collect_operand_uses(discr, gen, kill);
+            }
+            Terminator::Call {
+                func,
+                args,
+                destination,
+                ..
+            } => {
+                self.collect_operand_uses(func, gen, kill);
+                for arg in args {
+                    self.collect_operand_uses(arg, gen, kill);
+                }
+                if let Some((place, _)) = destination {
+                    // Destination is a def (kill), not a use
+                    let _ = place;
+                }
+            }
+            Terminator::Return { value } => {
+                if let Some(op) = value {
+                    self.collect_operand_uses(op, gen, kill);
+                }
+            }
+            Terminator::Throw { value, .. } => {
+                self.collect_operand_uses(value, gen, kill);
+            }
+            Terminator::Yield { value, .. } => {
+                self.collect_operand_uses(value, gen, kill);
+            }
+            Terminator::TailCall { func, args } => {
+                self.collect_operand_uses(func, gen, kill);
+                for arg in args {
+                    self.collect_operand_uses(arg, gen, kill);
+                }
+            }
+            Terminator::InlineAsm { operands, .. } => {
+                for op in operands {
+                    match op {
+                        crate::mir::InlineAsmOperand::In { value, .. }
+                        | crate::mir::InlineAsmOperand::InOut {
+                            in_value: value, ..
+                        } => {
+                            self.collect_operand_uses(value, gen, kill);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Find last use locations by scanning backwards through blocks with liveness info
+    fn find_last_uses_from_liveness(&mut self, mir: &MirFunction, live_out: &[HashSet<LocalId>]) {
+        for (i, block) in mir.blocks.iter().enumerate() {
+            let mut current_live = live_out[i].clone();
+            let term_stmt = block.instructions.len();
+
+            // First, process the terminator (backward scan starts here)
+            self.track_last_use_in_terminator(&block.terminator, i, term_stmt, &mut current_live);
+
+            // Scan backwards through instructions
+            for (j, instr) in block.instructions.iter().enumerate().rev() {
+                let location = Location {
+                    block: i,
+                    statement: j,
+                };
+
+                self.track_last_use_in_instr(instr, location, &mut current_live);
+            }
+        }
+    }
+
+    fn track_last_use_in_terminator(
+        &mut self,
+        terminator: &Terminator,
+        block: usize,
+        stmt: usize,
+        live: &mut HashSet<LocalId>,
+    ) {
+        let term_location = Location {
+            block,
+            statement: stmt,
+        };
+        match terminator {
+            Terminator::Call { args, .. } | Terminator::TailCall { args, .. } => {
+                for arg in args {
+                    if let Operand::Copy(place) | Operand::Move(place) = arg {
+                        let id = place.local();
+                        if !live.contains(&id) {
+                            self.update_last_use(id, term_location);
+                        }
+                        live.insert(id);
+                    }
+                }
+            }
+            Terminator::Return { value: Some(op) }
+            | Terminator::Throw { value: op, .. }
+            | Terminator::Yield { value: op, .. } => {
+                if let Operand::Copy(place) | Operand::Move(place) = op {
+                    let id = place.local();
+                    if !live.contains(&id) {
+                        self.update_last_use(id, term_location);
+                    }
+                    live.insert(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn track_last_use_in_instr(
+        &mut self,
+        instr: &Instruction,
+        loc: Location,
+        live: &mut HashSet<LocalId>,
+    ) {
+        match instr {
+            Instruction::Assign(place, rvalue) => {
+                let def = place.local();
+                // Track uses in rvalue - if a variable is used here and
+                // NOT in the live set after this point, it's a last use
+                let mut used_locals = Vec::new();
+                Self::collect_used_locals_from_rvalue(rvalue, &mut used_locals);
+                for used_id in &used_locals {
+                    if !live.contains(used_id) {
+                        self.update_last_use(*used_id, loc);
+                    }
+                }
+                // Kill the def (going backwards)
+                live.remove(&def);
+                // Add uses to live set
+                live.extend(used_locals);
+            }
+            Instruction::Drop(place) => {
+                let id = place.local();
+                self.update_last_use(id, loc);
+                live.insert(id);
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_used_locals_from_rvalue(rvalue: &Rvalue, locals: &mut Vec<LocalId>) {
+        match rvalue {
+            Rvalue::Use(op) | Rvalue::UnaryOp(_, op) | Rvalue::Cast(op, _) => {
+                Self::collect_used_locals_from_operand(op, locals);
+            }
+            Rvalue::BinaryOp(_, lhs, rhs) => {
+                Self::collect_used_locals_from_operand(lhs, locals);
+                Self::collect_used_locals_from_operand(rhs, locals);
+            }
+            Rvalue::Borrow(_, place) => {
+                locals.push(place.local());
+            }
+            Rvalue::FieldAccess { object, .. } => {
+                Self::collect_used_locals_from_operand(object, locals);
+            }
+            Rvalue::StructConstruct { fields, .. } => {
+                for (_, op) in fields {
+                    Self::collect_used_locals_from_operand(op, locals);
+                }
+            }
+            Rvalue::Dereference(place) => {
+                locals.push(place.local());
+            }
+        }
+    }
+
+    fn collect_used_locals_from_operand(op: &Operand, locals: &mut Vec<LocalId>) {
+        if let Operand::Copy(place) | Operand::Move(place) = op {
+            locals.push(place.local());
+        }
+    }
+
+    #[allow(dead_code)]
+    fn track_rvalue_last_uses(
+        &mut self,
+        rvalue: &Rvalue,
+        loc: Location,
+        live: &mut HashSet<LocalId>,
+    ) {
+        match rvalue {
+            Rvalue::Use(op) | Rvalue::UnaryOp(_, op) | Rvalue::Cast(op, _) => {
+                self.track_operand_last_uses(op, loc, live);
+            }
+            Rvalue::BinaryOp(_, lhs, rhs) => {
+                self.track_operand_last_uses(lhs, loc, live);
+                self.track_operand_last_uses(rhs, loc, live);
+            }
+            Rvalue::Borrow(_, place) => {
+                let id = place.local();
+                self.update_last_use(id, loc);
+                live.insert(id);
+            }
+            Rvalue::FieldAccess { object, .. } => {
+                self.track_operand_last_uses(object, loc, live);
+            }
+            Rvalue::StructConstruct { fields, .. } => {
+                for (_, op) in fields {
+                    self.track_operand_last_uses(op, loc, live);
+                }
+            }
+            Rvalue::Dereference(place) => {
+                // Dereference reads from the place
+                let id = place.local();
+                self.update_last_use(id, loc);
+                live.insert(id);
+            }
+        }
+    }
+
+    #[allow(dead_code)]
+    fn track_operand_last_uses(
+        &mut self,
+        op: &Operand,
+        loc: Location,
+        live: &mut HashSet<LocalId>,
+    ) {
+        if let Operand::Copy(place) | Operand::Move(place) = op {
+            let id = place.local();
+            self.update_last_use(id, loc);
+            live.insert(id);
+        }
+    }
+
+    /// Update the last use location for a local
+    fn update_last_use(&mut self, local: LocalId, location: Location) {
+        if let Some(existing) = self.last_use.get(&local) {
+            if location.block > existing.block
+                || (location.block == existing.block && location.statement > existing.statement)
+            {
+                self.last_use.insert(local, location);
+            }
+        } else {
+            self.last_use.insert(local, location);
+        }
+    }
+
+    /// Compute borrow end locations based on last uses
+    /// في راست: borrow ينتهي عند آخر استخدام للمرجع (نهاية الاستعارة)
+    /// وليس عند آخر استخدام للمقترض
+    /// مثال: let r = &x; use(r); use(x); → borrow ينتهي عند use(r) فقط
+    fn compute_borrow_ends_from_uses(&mut self, mir: &MirFunction) {
+        for (borrow_id, borrow) in mir.borrows.iter().enumerate() {
+            // نحتاج تتبع: أي متغير يحمل مرجع هذا الـ borrow؟
+            // نبحث عن Assign(r, Borrow(_, place)) → r هو حامل المرجع
+            let mut ref_holder: Option<LocalId> = None;
+
+            for (block_id, block) in mir.blocks.iter().enumerate() {
+                for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+                    if let Instruction::Assign(place, rvalue) = instr {
+                        if let Rvalue::Borrow(_, borrowed_place) = rvalue {
+                            if *borrowed_place == borrow.place
+                                && borrow.location.block == block_id
+                                && borrow.location.statement == stmt_idx
+                            {
+                                ref_holder = Some(place.local());
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some(holder_local) = ref_holder {
+                // Borrow ends at the last use of the reference holder
+                if let Some(last_use) = self.last_use.get(&holder_local) {
+                    self.borrow_ends.insert(borrow_id, *last_use);
+                } else if let Some(last_use) = self.last_use.get(&borrow.place.local()) {
+                    // Fallback: last use of borrowed variable
+                    self.borrow_ends.insert(borrow_id, *last_use);
+                } else {
+                    // No use found — borrow ends at scope end
+                    if let Some(last_block) = mir.blocks.last() {
+                        self.borrow_ends.insert(
+                            borrow_id,
+                            Location {
+                                block: last_block.id,
+                                statement: last_block.instructions.len(),
+                            },
+                        );
+                    }
+                }
+            } else {
+                // Could not find ref holder — fallback to last use of borrowed var
+                if let Some(last_use) = self.last_use.get(&borrow.place.local()) {
+                    self.borrow_ends.insert(borrow_id, *last_use);
+                } else if let Some(last_block) = mir.blocks.last() {
+                    self.borrow_ends.insert(
+                        borrow_id,
+                        Location {
+                            block: last_block.id,
+                            statement: last_block.instructions.len(),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// Compute where locals become dead (no further uses)
+    fn compute_dead_locations(&mut self, _mir: &MirFunction) {
+        // A local is dead after its last use
+        for (local, last_use) in &self.last_use {
+            // Dead after the last use instruction
+            let dead_location = Location {
+                block: last_use.block,
+                statement: last_use.statement + 1,
+            };
+            self.dead_after.insert(*local, dead_location);
+        }
+    }
+
+    /// Build borrow tracking maps
+    fn build_borrow_tracking(&mut self, mir: &MirFunction) {
+        for (borrow_id, borrow) in mir.borrows.iter().enumerate() {
+            let local = borrow.place.local();
+            self.local_borrows
+                .entry(local)
+                .or_insert_with(Vec::new)
+                .push(borrow_id);
+            self.borrow_kinds.insert(borrow_id, borrow.kind);
+        }
+    }
+
+    /// Build storage tracking maps
+    fn build_storage_tracking(&mut self, mir: &MirFunction) {
+        for (block_id, block) in mir.blocks.iter().enumerate() {
+            for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+                let location = Location {
+                    block: block_id,
+                    statement: stmt_idx,
+                };
+                match instr {
+                    Instruction::StorageLive(local_id) => {
+                        self.storage_live.entry(*local_id).or_insert(location);
+                    }
+                    Instruction::StorageDead(local_id) => {
+                        self.storage_dead.entry(*local_id).or_insert(location);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Get the end location of a borrow
+    pub fn get_borrow_end(&self, borrow_id: BorrowId) -> Option<Location> {
+        self.borrow_ends.get(&borrow_id).copied()
+    }
+
+    /// Check if a location is after a borrow ends (for mutation permission)
+    pub fn can_mutate_at(&self, borrow_id: BorrowId, location: Location) -> bool {
+        if let Some(end) = self.get_borrow_end(borrow_id) {
+            location.block > end.block
+                || (location.block == end.block && location.statement > end.statement)
+        } else {
+            true
+        }
+    }
+
+    /// Check if a local is dead at a given location
+    pub fn is_dead_at(&self, local: LocalId, location: Location) -> bool {
+        if let Some(dead) = self.dead_after.get(&local) {
+            location.block > dead.block
+                || (location.block == dead.block && location.statement > dead.statement)
+        } else {
+            false
+        }
+    }
+
+    /// Check if a local has active borrows at a given location
+    pub fn has_active_borrows_at(&self, local: LocalId, location: Location) -> bool {
+        if let Some(borrows) = self.local_borrows.get(&local) {
+            for &borrow_id in borrows {
+                if let Some(end) = self.get_borrow_end(borrow_id) {
+                    // Borrow is active if location is before or at the end
+                    if location.block < end.block
+                        || (location.block == end.block && location.statement <= end.statement)
+                    {
+                        return true;
+                    }
+                } else {
+                    // No end location found - assume active
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Check if a local has mutable borrows at a given location
+    pub fn has_mutable_borrows_at(&self, local: LocalId, location: Location) -> bool {
+        if let Some(borrows) = self.local_borrows.get(&local) {
+            for &borrow_id in borrows {
+                if let Some(kind) = self.borrow_kinds.get(&borrow_id) {
+                    if *kind == BorrowKind::Mutable {
+                        if let Some(end) = self.get_borrow_end(borrow_id) {
+                            // Borrow is active if location is before or at the end
+                            if location.block < end.block
+                                || (location.block == end.block
+                                    && location.statement <= end.statement)
+                            {
+                                return true;
+                            }
+                        } else {
+                            // No end location found - assume active
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Check if a local is storage live at a given location
+    pub fn is_storage_live_at(&self, local: LocalId, location: Location) -> bool {
+        if let Some(live_loc) = self.storage_live.get(&local) {
+            if let Some(dead_loc) = self.storage_dead.get(&local) {
+                // Storage is live if location is between live and dead
+                (location.block > live_loc.block
+                    || (location.block == live_loc.block
+                        && location.statement >= live_loc.statement))
+                    && (location.block < dead_loc.block
+                        || (location.block == dead_loc.block
+                            && location.statement < dead_loc.statement))
+            } else {
+                // No dead location - assume live after live location
+                location.block > live_loc.block
+                    || (location.block == live_loc.block
+                        && location.statement >= live_loc.statement)
+            }
+        } else {
+            // No live location - assume always live
+            true
+        }
+    }
+}
+
+// ========================================================================
+// Standalone Ownership Validation Functions
+// ========================================================================
+
+/// Helper to check operand for moved values
+fn check_operand_for_moves(
+    rvalue: &Rvalue,
+    moved_locals: &HashMap<LocalId, Location>,
+    location: Location,
+    errors: &mut Vec<String>,
+) {
+    match rvalue {
+        Rvalue::Use(op) => {
+            if let Operand::Move(place) = op {
+                let local = place.local();
+                if let Some(move_loc) = moved_locals.get(&local) {
+                    errors.push(format!(
+                        "Use of moved value: local {} at {:?} was moved at {:?}",
+                        local, location, move_loc
+                    ));
+                }
+            }
+        }
+        Rvalue::BinaryOp(_, lhs, rhs) => {
+            check_operand_for_moves(&Rvalue::Use(lhs.clone()), moved_locals, location, errors);
+            check_operand_for_moves(&Rvalue::Use(rhs.clone()), moved_locals, location, errors);
+        }
+        Rvalue::UnaryOp(_, op) => {
+            check_operand_for_moves(&Rvalue::Use(op.clone()), moved_locals, location, errors);
+        }
+        Rvalue::Cast(op, _) => {
+            check_operand_for_moves(&Rvalue::Use(op.clone()), moved_locals, location, errors);
+        }
+        Rvalue::FieldAccess { object, .. } => {
+            check_operand_for_moves(&Rvalue::Use(object.clone()), moved_locals, location, errors);
+        }
+        Rvalue::StructConstruct { fields, .. } => {
+            for (_, field_op) in fields {
+                check_operand_for_moves(
+                    &Rvalue::Use(field_op.clone()),
+                    moved_locals,
+                    location,
+                    errors,
+                );
+            }
+        }
+        Rvalue::Borrow(_, _) => {}
+        Rvalue::Dereference(place) => {
+            // Dereference uses the value at the place
+            check_operand_for_moves(
+                &Rvalue::Use(Operand::Copy(place.clone())),
+                moved_locals,
+                location,
+                errors,
+            );
+        }
+    }
+}
+
+/// تسجيل النقل من Rvalue — يدعم جميع أنواع Rvalue
+fn record_moves_in_rvalue(
+    rvalue: &Rvalue,
+    moved_locals: &mut HashMap<LocalId, Location>,
+    location: Location,
+) {
+    match rvalue {
+        Rvalue::Use(op) => {
+            if let Operand::Move(src_place) = op {
+                moved_locals.insert(src_place.local(), location);
+            }
+        }
+        Rvalue::BinaryOp(_, lhs, rhs) => {
+            if let Operand::Move(p) = lhs {
+                moved_locals.insert(p.local(), location);
+            }
+            if let Operand::Move(p) = rhs {
+                moved_locals.insert(p.local(), location);
+            }
+        }
+        Rvalue::UnaryOp(_, op) => {
+            if let Operand::Move(p) = op {
+                moved_locals.insert(p.local(), location);
+            }
+        }
+        Rvalue::Cast(op, _) => {
+            if let Operand::Move(p) = op {
+                moved_locals.insert(p.local(), location);
+            }
+        }
+        Rvalue::FieldAccess { object, .. } => {
+            if let Operand::Move(p) = object {
+                moved_locals.insert(p.local(), location);
+            }
+        }
+        Rvalue::StructConstruct { fields, .. } => {
+            for (_, op) in fields {
+                if let Operand::Move(p) = op {
+                    moved_locals.insert(p.local(), location);
+                }
+            }
+        }
+        Rvalue::Borrow(_, _) | Rvalue::Dereference(_) => {}
+    }
+}
+
+/// التحقق من استخدام القيم المنقولة - Validate move semantics
+pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
+    let mut errors = Vec::new();
+
+    let cfg = mir.build_cfg();
+    let n_blocks = mir.blocks.len();
+
+    let mut block_in: Vec<HashMap<LocalId, Location>> = vec![HashMap::new(); n_blocks];
+    let mut block_out: Vec<Option<HashMap<LocalId, Location>>> = vec![None; n_blocks];
+
+    // Worklist: blocks whose IN has changed
+    let mut worklist: Vec<BlockId> = (0..n_blocks).collect();
+
+    while let Some(block_id) = worklist.pop() {
+        let block = &mir.blocks[block_id];
+
+        // Start with the entry IN set for this block
+        let mut moved_locals = block_in[block_id].clone();
+
+        // Process instructions
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            let location = Location {
+                block: block_id,
+                statement: stmt_idx,
+            };
+
+            match instr {
+                Instruction::Assign(place, rvalue) => {
+                    let dest_local = place.local();
+
+                    // Validate operands before recording moves so the current move source is not
+                    // reported as already moved at the same location.
+                    check_operand_for_moves(rvalue, &moved_locals, location, &mut errors);
+
+                    // Record moves from Rvalue
+                    record_moves_in_rvalue(rvalue, &mut moved_locals, location);
+
+                    // Assignment removes the move
+                    moved_locals.remove(&dest_local);
+                }
+                Instruction::Drop(_place) => {}
+                _ => {}
+            }
+        }
+
+        // Process terminator
+        let term_loc = Location {
+            block: block_id,
+            statement: block.instructions.len(),
+        };
+        match &block.terminator {
+            Terminator::Call {
+                args, destination, ..
+            } => {
+                for arg in args {
+                    if let Operand::Move(src_place) = arg {
+                        let src_local = src_place.local();
+                        if let Some(prev_move) = moved_locals.get(&src_local) {
+                            errors.push(format!(
+                                "Use of moved value: local {} at {:?} (call arg) was already moved at {:?}",
+                                src_local, term_loc, prev_move
+                            ));
+                        }
+                        moved_locals.insert(src_local, term_loc);
+                    }
+                }
+                if let Some((place, _)) = destination {
+                    moved_locals.remove(&place.local());
+                }
+            }
+            Terminator::TailCall { func, args } => {
+                for op in std::iter::once(func).chain(args.iter()) {
+                    if let Operand::Move(src_place) = op {
+                        let src_local = src_place.local();
+                        if let Some(prev_move) = moved_locals.get(&src_local) {
+                            errors.push(format!(
+                                "Use of moved value: local {} at {:?} (tail call arg) was already moved at {:?}",
+                                src_local, term_loc, prev_move
+                            ));
+                        }
+                        moved_locals.insert(src_local, term_loc);
+                    }
+                }
+            }
+            _ => {}
+        }
+
+        // OUT set for this block
+        let out_set = moved_locals;
+
+        // Check if OUT changed
+        let changed = match &block_out[block_id] {
+            Some(prev) => *prev != out_set,
+            None => true,
+        };
+
+        if changed {
+            block_out[block_id] = Some(out_set.clone());
+
+            // Propagate to successors: update their IN sets (intersection of predecessor OUTs)
+            for &succ_id in cfg.successors(block_id) {
+                let preds = cfg.predecessors(succ_id).to_vec();
+                let new_in = if preds.is_empty() {
+                    HashMap::new()
+                } else {
+                    // Intersection: a local is "moved at entry" only if moved at exit of ALL predecessors
+                    let mut merged: Option<HashMap<LocalId, Location>> = None;
+                    for &pred_id in &preds {
+                        if let Some(ref pred_out) = block_out[pred_id] {
+                            merged = Some(match merged {
+                                None => pred_out.clone(),
+                                Some(mut acc) => {
+                                    acc.retain(|k, _| pred_out.contains_key(k));
+                                    acc
+                                }
+                            });
+                        }
+                    }
+                    merged.unwrap_or_default()
+                };
+
+                if new_in != block_in[succ_id] {
+                    block_in[succ_id] = new_in;
+                    if !worklist.contains(&succ_id) {
+                        worklist.push(succ_id);
+                    }
+                }
+            }
+        }
+    }
+
+    errors
+}
+
+/// التحقق من صحة الاستعارات - Validate borrows (NLL-aware)
+/// Uses NLL analysis to determine borrow end locations instead of lexical scope
+pub fn validate_borrows(mir: &MirFunction) -> Vec<String> {
+    let mut errors = Vec::new();
+
+    // Build NLL analyzer for accurate borrow end detection
+    let mut analyzer = NllAnalyzer::new();
+    let cfg = mir.build_cfg();
+    analyzer.analyze(mir, &cfg);
+
+    // Track active borrows across all blocks (not per-block!)
+    // Collect all borrows from MIR with their NLL-computed end locations
+    let mut all_borrows: Vec<(
+        BorrowId,
+        LocalId,
+        BorrowKind,
+        Location,
+        Option<Location>,
+        Place,
+    )> = Vec::new();
+
+    for (borrow_id, borrow) in mir.borrows.iter().enumerate() {
+        let local = borrow.place.local();
+        let end = analyzer.get_borrow_end(borrow_id);
+        all_borrows.push((
+            borrow_id,
+            local,
+            borrow.kind,
+            borrow.location,
+            end,
+            borrow.place.clone(),
+        ));
+    }
+
+    // Also scan instructions for borrow operations not in mir.borrows
+    // to catch inline borrow instructions
+    let mir_borrow_count = mir.borrows.len();
+    // Build a set of (block, stmt) locations already in mir.borrows
+    // so we don't duplicate entries (which would have no borrow_end computed)
+    let registered_locations: std::collections::HashSet<Location> =
+        mir.borrows.iter().map(|b| b.location).collect();
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            let location = Location {
+                block: block_id,
+                statement: stmt_idx,
+            };
+
+            if registered_locations.contains(&location) {
+                continue;
+            }
+
+            if let Instruction::Assign(_, rvalue) = instr {
+                if let Rvalue::Borrow(kind, borrow_place) = rvalue {
+                    let local = borrow_place.local();
+                    // Use offset index for inline borrows
+                    let borrow_id = mir_borrow_count + all_borrows.len();
+                    let end = analyzer.get_borrow_end(borrow_id);
+                    all_borrows.push((
+                        borrow_id,
+                        local,
+                        *kind,
+                        location,
+                        end,
+                        borrow_place.clone(),
+                    ));
+                }
+            }
+        }
+    }
+
+    // Check for borrow conflicts using NLL-computed lifetimes
+    // يطابق راست: تعارض المواضع (projection-aware) وليس فقط نفس المتغير
+    for i in 0..all_borrows.len() {
+        for j in (i + 1)..all_borrows.len() {
+            let (_, _local_i, kind_i, start_i, end_i, place_i) = &all_borrows[i];
+            let (_, _local_j, kind_j, start_j, _end_j, place_j) = &all_borrows[j];
+
+            // Check place conflict (projection-aware) — يطابق راست
+            // في راست: &s.field1 و &mut s.field2 لا يتعارضان (حقول مستقلة)
+            let places_conflict = crate::polonius::places_conflict_mir(
+                place_i,
+                place_j,
+                crate::ownership::AccessDepth::Deep,
+                crate::ownership::PlaceConflictBias::Overlap,
+            );
+
+            if !places_conflict {
+                continue; // Places don't overlap — no conflict even if same local
+            }
+
+            // Check if the borrows overlap in time using NLL end locations
+            let i_alive_when_j_starts = match end_i {
+                Some(end) => {
+                    start_j.block < end.block
+                        || (start_j.block == end.block && start_j.statement <= end.statement)
+                }
+                None => true, // No end found — assume still alive
+            };
+
+            if !i_alive_when_j_starts {
+                continue; // Borrow i has ended before j starts — no conflict
+            }
+
+            // Both borrows are alive at the same time — check for conflicts
+            match (kind_i, kind_j) {
+                (BorrowKind::Mutable, BorrowKind::Mutable) => {
+                    errors.push(format!(
+                        "تعارض استعارة: لا يمكن إنشاء استعارة متغيرة مزدوجة للمكان (الأولى at {:?}, الثانية at {:?})",
+                        start_i, start_j
+                    ));
+                }
+                (BorrowKind::Mutable, BorrowKind::Shared)
+                | (BorrowKind::Shared, BorrowKind::Mutable) => {
+                    errors.push(format!(
+                        "تعارض استعارة: لا يمكن استعارة المكان كمتغير ومشترك في نفس الوقت (الأولى at {:?}, الثانية at {:?})",
+                        start_i, start_j
+                    ));
+                }
+                // Multiple shared borrows are OK
+                (BorrowKind::Shared, BorrowKind::Shared) => {}
+            }
+        }
+    }
+
+    // Check for drop while borrowed (NLL-aware)
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            let location = Location {
+                block: block_id,
+                statement: stmt_idx,
+            };
+
+            if let Instruction::Drop(place) = instr {
+                let local = place.local();
+                for (_, borrow_local, _, borrow_start, borrow_end, _borrow_place) in &all_borrows {
+                    if *borrow_local == local {
+                        let still_alive = match borrow_end {
+                            Some(end) => {
+                                location.block < end.block
+                                    || (location.block == end.block
+                                        && location.statement <= end.statement)
+                            }
+                            None => true,
+                        };
+                        if still_alive {
+                            errors.push(format!(
+                                "لا يمكن حذف المتغير '{}' بينما هو مُعار (استعارة at {:?}, حذف at {:?})",
+                                local, borrow_start, location
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    errors
+}
+
+/// التحقق من الملكية باستخدام NLL - Validate ownership with NLL
+/// يتحقق من: تعديل المتغيرات المستعارة، استخدام بعد drop، وتعارضات NLL
+fn validate_nll_for_ownership(mir: &MirFunction) -> Vec<String> {
+    let mut errors = Vec::new();
+
+    // Build NLL analyzer
+    let mut analyzer = NllAnalyzer::new();
+    let cfg = mir.build_cfg();
+    analyzer.analyze(mir, &cfg);
+
+    // Build borrow info with NLL end tracking: which variable is borrowed and until when
+    let mut borrow_info: Vec<(LocalId, BorrowKind, Location, Option<Location>)> = Vec::new();
+
+    for (borrow_id, borrow) in mir.borrows.iter().enumerate() {
+        let end = analyzer.get_borrow_end(borrow_id);
+        borrow_info.push((borrow.place.local(), borrow.kind, borrow.location, end));
+    }
+
+    // Check for mutations of variables that have active borrows (NLL-aware)
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            let location = Location {
+                block: block_id,
+                statement: stmt_idx,
+            };
+
+            if let Instruction::Assign(place, rvalue) = instr {
+                // Skip if this IS a borrow instruction (not a mutation)
+                if matches!(rvalue, Rvalue::Borrow(_, _)) {
+                    continue;
+                }
+
+                let assigned_local = place.local();
+
+                // Check if this variable has active borrows at this location
+                // Using NLL: the borrow may have ended before this point
+                for (borrowed_local, _kind, borrow_start, borrow_end) in &borrow_info {
+                    if *borrowed_local != assigned_local {
+                        continue;
+                    }
+
+                    // Check if the borrow is still active at this mutation location (NLL)
+                    let borrow_active_at_mutation = match borrow_end {
+                        Some(end) => {
+                            // Borrow is active if mutation happens before or at the end
+                            location.block < end.block
+                                || (location.block == end.block
+                                    && location.statement <= end.statement)
+                        }
+                        None => true, // No end found — assume still active
+                    };
+
+                    // The borrow must have been created before this mutation
+                    let borrow_before_mutation = borrow_start.block < location.block
+                        || (borrow_start.block == location.block
+                            && borrow_start.statement < location.statement);
+
+                    if borrow_active_at_mutation && borrow_before_mutation {
+                        errors.push(format!(
+                            "خطأ ملكية: لا يمكن تعديل المتغير '{}' بينما توجد استعارة نشطة (استعارة at {:?}, تعديل at {:?})",
+                            assigned_local, borrow_start, location
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // Check for use of dropped variables
+    // Per-block tracking: reset at each block boundary to avoid false positives
+    // from cross-block propagation (e.g., cleanup block StorageDead affecting merge block).
+    // Note: Only Instruction::Drop causes semantic "use after move" errors.
+    // StorageDead is an optimization hint and does not indicate the variable was moved.
+    let mut dropped_locals: HashSet<LocalId> = HashSet::new();
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        dropped_locals.clear();
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            let location = Location {
+                block: block_id,
+                statement: stmt_idx,
+            };
+
+            match instr {
+                Instruction::Drop(place) => {
+                    dropped_locals.insert(place.local());
+                }
+                Instruction::Assign(place, rvalue) => {
+                    // Check if assignment target is dropped
+                    if dropped_locals.contains(&place.local()) {
+                        errors.push(format!(
+                            "خطأ ملكية: استخدام المتغير '{}' بعد حذفه at {:?}",
+                            place.local(),
+                            location
+                        ));
+                    }
+                    // Check if any used locals are dropped
+                    let used_locals = collect_rvalue_locals(rvalue);
+                    for used_local in used_locals {
+                        if dropped_locals.contains(&used_local) {
+                            errors.push(format!(
+                                "خطأ ملكية: استخدام المتغير '{}' بعد حذفه at {:?}",
+                                used_local, location
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    errors
+}
+
+/// Helper: collect all LocalIds used in an Rvalue
+fn collect_rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
+    let mut locals = Vec::new();
+    match rvalue {
+        Rvalue::Use(op) | Rvalue::UnaryOp(_, op) | Rvalue::Cast(op, _) => {
+            collect_operand_locals(op, &mut locals);
+        }
+        Rvalue::BinaryOp(_, lhs, rhs) => {
+            collect_operand_locals(lhs, &mut locals);
+            collect_operand_locals(rhs, &mut locals);
+        }
+        Rvalue::Borrow(_, place) => {
+            locals.push(place.local());
+        }
+        Rvalue::FieldAccess { object, .. } => {
+            collect_operand_locals(object, &mut locals);
+        }
+        Rvalue::StructConstruct { fields, .. } => {
+            for (_, op) in fields {
+                collect_operand_locals(op, &mut locals);
+            }
+        }
+        Rvalue::Dereference(place) => {
+            locals.push(place.local());
+        }
+    }
+    locals
+}
+
+/// Helper: collect LocalIds from an Operand
+fn collect_operand_locals(op: &Operand, locals: &mut Vec<LocalId>) {
+    if let Operand::Copy(place) | Operand::Move(place) = op {
+        locals.push(place.local());
+    }
+}
+
+/// التحقق الشامل من نظام الملكية - Full ownership validation
+pub fn validate_ownership(mir: &MirFunction) -> Vec<String> {
+    let mut errors = Vec::new();
+    errors.extend(validate_moves(mir));
+    errors.extend(validate_borrows(mir));
+    errors.extend(validate_nll_for_ownership(mir));
+    errors
+}
+
+/// ============================================================
+/// نظام الإسقاط التلقائي (Automatic Drop System)
+/// عند اكتشاف أن المتغير وصل لآخر استخدام، نُدرج تعليمة Drop
+/// ============================================================
+
+/// Check if a type needs dropping (non-primitive types)
+/// Types that need dropping:
+/// - Strings (Str) - heap allocated
+/// - Pointers - heap allocated
+/// - Arrays - heap allocated
+/// - Structs with heap fields - needs special handling
+/// - Enums with heap fields - needs special handling
+///
+/// Types that DON'T need dropping:
+/// - i64, i32, f32, f64 (primitives)
+/// - bool, char, byte (small primitives)
+/// - References (just pointers, no ownership)
+fn needs_drop(ty: &TypeId, type_context: &crate::type_context::TypeContext) -> bool {
+    // Look up the actual type from the context
+    if let Some(shahin_ty) = type_context.lookup(*ty) {
+        match shahin_ty {
+            // Primitives - NO drop needed
+            ShahinType::Number | ShahinType::Int32 | ShahinType::Int64 => false,
+            ShahinType::Float | ShahinType::Float32 | ShahinType::Float64 => false,
+            ShahinType::Boolean | ShahinType::Char | ShahinType::Byte => false,
+            ShahinType::Void => false,
+
+            // References - NO drop needed (they're just pointers)
+            ShahinType::Ref(_, _) => false,
+
+            // Strings - YES, heap allocated
+            ShahinType::Str => true,
+
+            // Pointers - YES, point to heap
+            ShahinType::Pointer(_) => true,
+
+            // Arrays - YES, heap allocated
+            ShahinType::Array(_) => true,
+
+            // Optional - YES, may contain heap data
+            ShahinType::Optional(_) => true,
+
+            // Futures - YES, heap allocated
+            ShahinType::Future(_) => true,
+
+            // Functions - treat as move (rarely needs explicit drop)
+            ShahinType::Function(_, _) => false,
+
+            // Region - YES, manages heap
+            ShahinType::Region(_) => true,
+
+            // Unknown - assume safe to not drop
+            ShahinType::Unknown => false,
+
+            // Send/Sync markers - no data
+            ShahinType::Send | ShahinType::Sync => false,
+
+            // TypeVar/Generic - assume no drop (conservative)
+            ShahinType::TypeVar(_) | ShahinType::Generic(_, _) => false,
+
+            // Structs/Enums - check if they have heap fields
+            ShahinType::Struct(name, fields) => {
+                // Check if struct name indicates heap allocation
+                // or has heap-allocated fields
+                if name.contains("String") || name.contains("Vec") || name.contains("Box") {
+                    return true;
+                }
+                // Check each field
+                for (_, field_ty) in fields {
+                    if needs_drop_field(field_ty, type_context) {
+                        return true;
+                    }
+                }
+                false
+            }
+
+            ShahinType::Enum(name, variants) => {
+                // Check if enum name indicates heap
+                if name.contains("String") || name.contains("Box") {
+                    return true;
+                }
+                // Check each variant
+                for variant in variants {
+                    for (_, field_ty) in &variant.fields {
+                        if needs_drop_field(field_ty, type_context) {
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
+
+            ShahinType::EnumVariant(_, _) => false,
+        }
+    } else {
+        // Unknown type - conservative: don't drop
+        false
+    }
+}
+
+/// Check if a field type needs dropping
+fn needs_drop_field(ty: &ShahinType, type_context: &crate::type_context::TypeContext) -> bool {
+    match ty {
+        ShahinType::Str => true,
+        ShahinType::Pointer(_) => true,
+        ShahinType::Array(_) => true,
+        ShahinType::Optional(_) => true,
+        ShahinType::Future(_) => true,
+        ShahinType::Region(_) => true,
+        ShahinType::Struct(name, fields) => {
+            if name.contains("String") || name.contains("Vec") || name.contains("Box") {
+                return true;
+            }
+            for (_, field_ty) in fields {
+                if needs_drop_field(field_ty, type_context) {
+                    return true;
+                }
+            }
+            false
+        }
+        ShahinType::Enum(name, variants) => {
+            if name.contains("String") || name.contains("Box") {
+                return true;
+            }
+            for variant in variants {
+                for (_, field_ty) in &variant.fields {
+                    if needs_drop_field(field_ty, type_context) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Insert automatic Drop instructions at the last use of each variable
+/// This implements automatic memory management without GC
+pub fn insert_automatic_drops(mir: &mut MirFunction, type_context: &TypeContext) {
+    let mut analyzer = NllAnalyzer::new();
+    let cfg = mir.build_cfg();
+    analyzer.analyze(mir, &cfg);
+
+    for (local_id, local_decl) in mir.locals.iter().enumerate() {
+        if !needs_drop(&local_decl.ty, type_context) {
+            continue;
+        }
+
+        if let Some(last_use) = analyzer.last_use.get(&local_id) {
+            // Skip if last use is in the terminator — the terminator Move
+            // transfers ownership, so no Drop is needed by the caller
+            let block_len = mir.blocks[last_use.block].instructions.len();
+            if last_use.statement >= block_len {
+                continue;
+            }
+
+            // Insert Drop instruction after the last instruction use
+            let drop_location = Location {
+                block: last_use.block,
+                statement: last_use.statement + 1,
+            };
+
+            if drop_location.block < mir.blocks.len() {
+                let block = &mut mir.blocks[drop_location.block];
+                let place = Place::local_only(local_id);
+                let drop_instr = Instruction::Drop(place);
+
+                let insert_idx = drop_location.statement.min(block.instructions.len());
+                block.instructions.insert(insert_idx, drop_instr);
+            }
+        } else {
+            // No last use found — variable is never used after init.
+            // Insert Drop at the end of the first block that returns.
+            for block in &mut mir.blocks {
+                if matches!(block.terminator, Terminator::Return { .. }) {
+                    let place = Place::local_only(local_id);
+                    block.instructions.push(Instruction::Drop(place));
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Validate NLL constraints - returns errors for violations
+pub fn validate_nll(mir: &MirFunction) -> Vec<String> {
+    let mut errors = Vec::new();
+
+    // 1. Polonius-style dataflow analysis (production-grade)
+    let db = FactDatabase::build_from_mir(mir);
+    let mut polonius_engine = PoloniusEngine::new(db);
+    let polonius_errors = polonius_engine.analyze(mir);
+
+    // Convert Polonius errors to string errors
+    for perr in polonius_errors {
+        let mut msg = perr.message.clone();
+        if !perr.suggestions.is_empty() {
+            msg.push_str("\n  اقتراحات:");
+            for suggestion in &perr.suggestions {
+                msg.push_str(&format!("\n    - {}", suggestion));
+            }
+        }
+        errors.push(msg);
+    }
+
+    // 2. Basic NLL analyzer checks (backward compatible)
+    let mut analyzer = NllAnalyzer::new();
+    let cfg = mir.build_cfg();
+    analyzer.analyze(mir, &cfg);
+
+    // Check for mutable borrow conflicts
+    for (borrow_id, borrow) in mir.borrows.iter().enumerate() {
+        if borrow.kind == BorrowKind::Mutable {
+            // Check if there are other borrows active during this one
+            if let Some(end) = analyzer.get_borrow_end(borrow_id) {
+                for (other_id, other) in mir.borrows.iter().enumerate() {
+                    if other_id != borrow_id && other.kind == BorrowKind::Mutable {
+                        if let Some(other_end) = analyzer.get_borrow_end(other_id) {
+                            // Check for overlap
+                            if end.block == other_end.block
+                                || (end.block > other_end.block
+                                    && other_end.block >= borrow.location.block)
+                            {
+                                errors.push(format!(
+                                    "تعارض استعارة متغيرة: الاستعارة {} و {} تتداخل في نفس الوقت",
+                                    borrow_id, other_id
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Comprehensive Ownership System Validation
+    errors.extend(validate_borrows(mir));
+    errors.extend(validate_nll_for_ownership(mir));
+    errors.extend(validate_moves(mir));
+    errors.extend(validate_dangling_references(mir));
+
+    errors
+}
+
+/// التحقق من المؤشرات المعلقة (Dangling References)
+/// إذا مات المتغير المُستعار منه قبل آخر استخدام للمؤشر → خطأ
+pub fn validate_dangling_references(mir: &MirFunction) -> Vec<String> {
+    let mut errors = Vec::new();
+
+    // Step 1: Find all StorageLive and StorageDead locations for each local
+    let mut storage_live: HashMap<LocalId, Location> = HashMap::new();
+    let mut storage_dead: HashMap<LocalId, Location> = HashMap::new();
+
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            let location = Location {
+                block: block_id,
+                statement: stmt_idx,
+            };
+            match instr {
+                Instruction::StorageLive(local_id) => {
+                    // Only set if not already set (first StorageLive)
+                    storage_live.entry(*local_id).or_insert(location);
+                }
+                Instruction::StorageDead(local_id) => {
+                    // Use entry() to only set if not already set (first StorageDead)
+                    storage_dead.entry(*local_id).or_insert(location);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Step 2: Build borrow map - track which reference was borrowed from which variable
+    let mut borrow_map: HashMap<LocalId, LocalId> = HashMap::new();
+
+    // First, collect all borrows: reference_var -> borrowed_var
+    // When we have: مرجع_خطر = &س
+    // This creates a mapping: borrow_map[ref_local_id] = borrowed_local_id
+    for (_block_id, block) in mir.blocks.iter().enumerate() {
+        for (_stmt_idx, instr) in block.instructions.iter().enumerate() {
+            if let Instruction::Assign(place, rvalue) = instr {
+                if let Rvalue::Borrow(_, borrow_place) = rvalue {
+                    // This is a borrow instruction: place = &borrow_place
+                    // Store: ref_local -> borrowed_local
+                    let ref_local = place.local();
+                    let borrowed_local = borrow_place.local();
+                    borrow_map.insert(ref_local, borrowed_local);
+                }
+            }
+        }
+    }
+
+    // Build a map of borrows: ref_local -> (borrowed_local, borrow_location)
+    let mut borrow_info: HashMap<LocalId, (LocalId, Location)> = HashMap::new();
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            if let Instruction::Assign(place, rvalue) = instr {
+                if let Rvalue::Borrow(_, borrow_place) = rvalue {
+                    let ref_local = place.local();
+                    let borrowed_local = borrow_place.local();
+                    let borrow_loc = Location {
+                        block: block_id,
+                        statement: stmt_idx,
+                    };
+                    borrow_info.insert(ref_local, (borrowed_local, borrow_loc));
+                }
+            }
+        }
+    }
+
+    // Build a copy chain: dest -> src (for assignments like y = x where x came from a borrow)
+    let mut copy_chain: HashMap<LocalId, LocalId> = HashMap::new();
+    for (_block_id, block) in mir.blocks.iter().enumerate() {
+        for (_stmt_idx, instr) in block.instructions.iter().enumerate() {
+            if let Instruction::Assign(place, rvalue) = instr {
+                let dest = place.local();
+                match rvalue {
+                    Rvalue::Use(operand) => {
+                        if let Operand::Copy(src_place) = operand {
+                            let src = src_place.local();
+                            copy_chain.insert(dest, src);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // Helper function to trace back through copy chain to find original borrow
+    fn find_original_borrow(
+        local: LocalId,
+        borrow_info: &HashMap<LocalId, (LocalId, Location)>,
+        copy_chain: &HashMap<LocalId, LocalId>,
+    ) -> Option<(LocalId, Location)> {
+        // First check if this local is directly a borrow
+        if let Some(info) = borrow_info.get(&local) {
+            return Some(info.clone());
+        }
+
+        // Otherwise trace through copy chain
+        let mut current = local;
+        let mut visited = HashSet::new();
+
+        while let Some(&src) = copy_chain.get(&current) {
+            if visited.contains(&src) {
+                break; // Prevent infinite loop
+            }
+            visited.insert(src);
+
+            // Check if this source is a borrow
+            if let Some(info) = borrow_info.get(&src) {
+                return Some(info.clone());
+            }
+
+            current = src;
+        }
+
+        None
+    }
+
+    // Step 3: For each dereference, check if the borrowed variable dies before it
+    // Key insight: We need to detect when a reference outlives its borrowed variable.
+    //
+    // The key difference between valid and invalid code:
+    // - Valid: Borrow and dereference are in the SAME scope (same block in MIR terms)
+    // - Invalid: Borrow is in inner scope, dereference is in outer scope (different blocks)
+    //
+    // Additionally, we check if StorageDead happens before the dereference.
+
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            let deref_loc = Location {
+                block: block_id,
+                statement: stmt_idx,
+            };
+
+            if let Instruction::Assign(_place, rvalue) = instr {
+                if let Rvalue::Dereference(deref_place) = rvalue {
+                    let deref_local = deref_place.local();
+                    // Check if this dereference uses a borrowed reference
+
+                    // Find which variable this reference was borrowed from (including through copy chain)
+                    if let Some((borrowed_local, borrow_loc)) =
+                        find_original_borrow(deref_local, &borrow_info, &copy_chain)
+                    {
+                        // Found the variable that was borrowed from
+                        // Check if the borrowed variable dies AFTER the borrow but BEFORE the dereference
+                        if let Some(die_loc) = storage_dead.get(&borrowed_local) {
+                            // Determine if died before deref
+                            let died_before_deref = if die_loc.block == borrow_loc.block {
+                                // Same block check: die must be before deref statement
+                                die_loc.statement < deref_loc.statement
+                            } else {
+                                // Cross-block check
+                                // If the die block is earlier than the deref block, it died before the dereference.
+                                // Typically, blocks flow linearly or structurally, so a die block < deref block
+                                // inside the same function means it went out of scope (like an inner block ending).
+                                die_loc.block < deref_loc.block
+                                    || (die_loc.block == deref_loc.block
+                                        && die_loc.statement < deref_loc.statement)
+                            };
+
+                            if died_before_deref {
+                                errors.push(format!(
+                                    "✨مؤشر معلق (Dangling Reference)✨: المتغير المقترض '{}' انتهت صلاحيته وتم حذفه من الذاكرة (at {:?})، لكنك لا تزال تحاول استخدام المؤشر الخاص به (at {:?})! هذا غير آمن.",
+                                    borrowed_local, die_loc, deref_loc
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ============================================================
+    // Step 4: Check for returning borrowed references to local variables
+    // This detects: fn foo() -> &T { let x = 5; return &x; }
+    // ============================================================
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        // Check the terminator for Return
+        if let Terminator::Return { value } = &block.terminator {
+            if let Some(operand) = value {
+                // Check if the return value is a borrow of a local variable
+                if let Operand::Copy(place) = operand {
+                    let return_local = place.local();
+
+                    // Check if this local is a reference (borrow)
+                    if let Some((borrowed_local, borrow_loc)) =
+                        find_original_borrow(return_local, &borrow_info, &copy_chain)
+                    {
+                        // Now check: does the borrowed_local die at or after the return?
+                        if let Some(die_loc) = storage_dead.get(&borrowed_local) {
+                            // Find the statement index of the return (last instruction)
+                            let return_stmt_idx = block.instructions.len();
+                            let return_loc = Location {
+                                block: block_id,
+                                statement: return_stmt_idx,
+                            };
+
+                            // The borrowed variable dies AFTER the borrow location
+                            // but at or before the return location = DANGLING!
+                            let dies_after_borrow = die_loc.block > borrow_loc.block
+                                || (die_loc.block == borrow_loc.block
+                                    && die_loc.statement >= borrow_loc.statement);
+
+                            let dies_at_or_before_return = die_loc.block < return_loc.block
+                                || (die_loc.block == return_loc.block
+                                    && die_loc.statement <= return_loc.statement);
+
+                            if dies_after_borrow && dies_at_or_before_return {
+                                errors.push(format!(
+                                    "مؤشر معلق (Dangling Reference): لا يمكن إرجاع مرجع لمتغير محلي! \
+                                    المتغير (LocalId {}) يموت at {:?} لكن يتم إرجاع مرجع له at {:?}",
+                                    borrowed_local, die_loc, return_loc
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ============================================================
+    // Step 5: Check for mutation while there are active borrows (NLL-aware)
+    // This detects: let x = 10; let r = &x; x = 20; // ERROR!
+    // But allows: let x = 10; { let r = &x; } x = 20; // OK (borrow ended)
+    // ============================================================
+    // Build NLL analyzer for proper borrow end detection
+    let mut nll_analyzer = NllAnalyzer::new();
+    let nll_cfg = mir.build_cfg();
+    nll_analyzer.analyze(mir, &nll_cfg);
+
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            if let Instruction::Assign(place, rvalue) = instr {
+                let assigned_local = place.local();
+                let assign_loc = Location {
+                    block: block_id,
+                    statement: stmt_idx,
+                };
+
+                // Skip if this is a borrow instruction itself
+                if matches!(rvalue, Rvalue::Borrow(_, _)) {
+                    continue;
+                }
+
+                // Check each borrow on this variable using NLL end locations
+                for (_ref_local, (borrowed_local, borrow_loc)) in &borrow_info {
+                    if *borrowed_local != assigned_local {
+                        continue;
+                    }
+
+                    // Borrow must have been created before this assignment
+                    let borrow_before_assign = borrow_loc.block < assign_loc.block
+                        || (borrow_loc.block == assign_loc.block
+                            && borrow_loc.statement < assign_loc.statement);
+
+                    if !borrow_before_assign {
+                        continue;
+                    }
+
+                    // Use NLL to check if the borrow is still active at the assignment
+                    // Find the borrow ID for this borrow_info entry
+                    let borrow_still_active =
+                        nll_analyzer.has_active_borrows_at(assigned_local, assign_loc);
+
+                    if borrow_still_active {
+                        errors.push(format!(
+                            "خطأ ملكية: لا يمكن تعديل المتغير '{}' بينما توجد استعارة نشطة! \
+                            تم إنشاء الاستعارة at {:?} but يتم التعديل at {:?}",
+                            assigned_local, borrow_loc, assign_loc
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    errors
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_nll_analyzer_creation() {
+        let analyzer = NllAnalyzer::new();
+        assert!(analyzer.borrow_ends.is_empty());
+    }
+
+    #[test]
+    fn test_last_use_tracking() {
+        let mut analyzer = NllAnalyzer::new();
+
+        // Create simple MIR with a local
+        let mut mir = MirFunction::new();
+        mir.add_local(TypeId(0), Mutability::Immutable, Some("x".to_string()));
+
+        let block = mir.add_block();
+
+        // Add instruction that uses local 0
+        let place = Place::local_only(0);
+        let operand = Operand::Copy(place.clone());
+        let rvalue = Rvalue::Use(operand);
+        mir.blocks[block].push_instruction(Instruction::Assign(place, rvalue));
+
+        let cfg = ControlFlowGraph::new(1);
+        analyzer.analyze(&mir, &cfg);
+
+        // Should track last use of local 0
+        assert!(analyzer.last_use.contains_key(&0));
+    }
+
+    #[test]
+    fn test_borrow_end_from_last_use() {
+        let mut analyzer = NllAnalyzer::new();
+
+        // Create MIR with borrow
+        let mut mir = MirFunction::new();
+        mir.add_local(TypeId(0), Mutability::Immutable, Some("x".to_string()));
+
+        let _block = mir.add_block();
+
+        // Add borrow
+        let borrow_data = BorrowData {
+            place: Place::local_only(0),
+            kind: BorrowKind::Shared,
+            region: 0,
+            location: Location {
+                block: 0,
+                statement: 0,
+            },
+        };
+        mir.add_borrow(borrow_data);
+
+        let cfg = ControlFlowGraph::new(1);
+        analyzer.analyze(&mir, &cfg);
+
+        // Should have computed borrow end
+        assert!(!analyzer.borrow_ends.is_empty());
+    }
+
+    #[test]
+    fn test_can_mutate_after_borrow() {
+        let mut analyzer = NllAnalyzer::new();
+
+        // Borrow ends at block 1
+        analyzer.borrow_ends.insert(
+            0,
+            Location {
+                block: 1,
+                statement: 0,
+            },
+        );
+
+        // Can mutate at block 2 (after borrow ends)
+        assert!(analyzer.can_mutate_at(
+            0,
+            Location {
+                block: 2,
+                statement: 0
+            }
+        ));
+
+        // Cannot mutate at block 0 (before borrow ends)
+        assert!(!analyzer.can_mutate_at(
+            0,
+            Location {
+                block: 0,
+                statement: 10
+            }
+        ));
+    }
+
+    #[test]
+    fn test_is_dead_after_last_use() {
+        let mut analyzer = NllAnalyzer::new();
+
+        // Local is dead after statement 5 in block 1
+        analyzer.dead_after.insert(
+            0,
+            Location {
+                block: 1,
+                statement: 5,
+            },
+        );
+
+        // Dead at statement 6 in same block
+        assert!(analyzer.is_dead_at(
+            0,
+            Location {
+                block: 1,
+                statement: 6
+            }
+        ));
+
+        // Not dead at statement 4
+        assert!(!analyzer.is_dead_at(
+            0,
+            Location {
+                block: 1,
+                statement: 4
+            }
+        ));
+    }
+
+    // ========================================================================
+    // اختبارات نظام الملكية - Ownership System Tests
+    // ========================================================================
+
+    #[test]
+    fn test_validate_moves_detects_double_use() {
+        // Create MIR: y = move(z); x = move(z); (second move of z after it's already moved)
+        let mut mir = MirFunction::new();
+        mir.add_local(TypeId(0), Mutability::Mutable, Some("z".to_string()));
+        mir.add_local(TypeId(0), Mutability::Mutable, Some("y".to_string()));
+        mir.add_local(TypeId(0), Mutability::Mutable, Some("x".to_string()));
+
+        let block = mir.add_block();
+        let place_z = Place::local_only(0);
+        let place_y = Place::local_only(1);
+        let place_x = Place::local_only(2);
+
+        // y = move(z)  — move z into y
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            place_y.clone(),
+            Rvalue::Use(Operand::Move(place_z.clone())),
+        ));
+
+        // x = move(z)  — use after move! z was already moved
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            place_x.clone(),
+            Rvalue::Use(Operand::Move(place_z.clone())),
+        ));
+
+        let errors = validate_moves(&mir);
+        // Should detect the use after move
+        assert!(!errors.is_empty(), "Should detect use after move");
+    }
+
+    #[test]
+    fn test_validate_borrows_detects_conflict() {
+        // Create MIR with two mutable borrows
+        let mut mir = MirFunction::new();
+        mir.add_local(TypeId(0), Mutability::Mutable, Some("x".to_string()));
+
+        let block = mir.add_block();
+        let place = Place::local_only(0);
+
+        // First mutable borrow
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            place.clone(),
+            Rvalue::Borrow(BorrowKind::Mutable, place.clone()),
+        ));
+
+        // Second mutable borrow (conflict!)
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            place.clone(),
+            Rvalue::Borrow(BorrowKind::Mutable, place.clone()),
+        ));
+
+        // Add borrow data
+        mir.add_borrow(BorrowData {
+            place: place.clone(),
+            kind: BorrowKind::Mutable,
+            region: 0,
+            location: Location {
+                block: 0,
+                statement: 0,
+            },
+        });
+
+        let errors = validate_borrows(&mir);
+        // Should detect the conflict
+        assert!(
+            !errors.is_empty(),
+            "Should detect mutable borrow conflict: {:?}",
+            errors
+        );
+    }
+
+    #[test]
+    fn test_validate_ownership_comprehensive() {
+        // Test the comprehensive validation
+        let mut mir = MirFunction::new();
+        mir.add_local(TypeId(0), Mutability::Mutable, Some("x".to_string()));
+        mir.add_local(TypeId(0), Mutability::Mutable, Some("y".to_string()));
+
+        let block = mir.add_block();
+        let place_x = Place::local_only(0);
+        let place_y = Place::local_only(1);
+
+        // x = y (copy)
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            place_x.clone(),
+            Rvalue::Use(Operand::Copy(place_y.clone())),
+        ));
+
+        // This should pass validation
+        let errors = validate_ownership(&mir);
+        assert!(
+            errors.is_empty(),
+            "Basic ownership should pass: {:?}",
+            errors
+        );
+    }
+
+    #[test]
+    fn test_move_semantics_with_strings() {
+        // Test that strings are properly handled as Move types
+        let mut mir = MirFunction::new();
+        mir.add_local(TypeId(0), Mutability::Mutable, Some("s".to_string()));
+
+        let block = mir.add_block();
+        let place = Place::local_only(0);
+
+        // Assign a string (constant)
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            place.clone(),
+            Rvalue::Use(Operand::Constant(Constant::String("hello".to_string()))),
+        ));
+
+        // Move the string
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            Place::local_only(1), // new local
+            Rvalue::Use(Operand::Move(place.clone())),
+        ));
+
+        // Try to use after move
+        let _errors = validate_moves(&mir);
+    }
+
+    #[test]
+    fn test_borrow_lifetime_tracking() {
+        // Test NLL borrow lifetime tracking
+        let mut analyzer = NllAnalyzer::new();
+
+        // Setup: borrow from block 0, statement 0 ends at block 2
+        analyzer.borrow_ends.insert(
+            0,
+            Location {
+                block: 2,
+                statement: 0,
+            },
+        );
+
+        // Can mutate at block 3 (after borrow ends)
+        assert!(analyzer.can_mutate_at(
+            0,
+            Location {
+                block: 3,
+                statement: 0
+            }
+        ));
+
+        // Cannot mutate at block 1 (during borrow)
+        assert!(!analyzer.can_mutate_at(
+            0,
+            Location {
+                block: 1,
+                statement: 5
+            }
+        ));
+    }
+
+    #[test]
+    fn test_has_active_borrows() {
+        let mut analyzer = NllAnalyzer::new();
+
+        // Setup: local 0 has a borrow that ends at block 2
+        analyzer.local_borrows.insert(0, vec![0]);
+        analyzer.borrow_kinds.insert(0, BorrowKind::Shared);
+        analyzer.borrow_ends.insert(
+            0,
+            Location {
+                block: 2,
+                statement: 0,
+            },
+        );
+
+        // Should have active borrows at block 1
+        assert!(analyzer.has_active_borrows_at(
+            0,
+            Location {
+                block: 1,
+                statement: 0
+            }
+        ));
+
+        // Should not have active borrows at block 3
+        assert!(!analyzer.has_active_borrows_at(
+            0,
+            Location {
+                block: 3,
+                statement: 0
+            }
+        ));
+    }
+
+    #[test]
+    fn test_has_mutable_borrows() {
+        let mut analyzer = NllAnalyzer::new();
+
+        // Setup: local 0 has a mutable borrow that ends at block 2
+        analyzer.local_borrows.insert(0, vec![0]);
+        analyzer.borrow_kinds.insert(0, BorrowKind::Mutable);
+        analyzer.borrow_ends.insert(
+            0,
+            Location {
+                block: 2,
+                statement: 0,
+            },
+        );
+
+        // Should have mutable borrows at block 1
+        assert!(analyzer.has_mutable_borrows_at(
+            0,
+            Location {
+                block: 1,
+                statement: 0
+            }
+        ));
+
+        // Should not have mutable borrows at block 3
+        assert!(!analyzer.has_mutable_borrows_at(
+            0,
+            Location {
+                block: 3,
+                statement: 0
+            }
+        ));
+    }
+
+    #[test]
+    fn test_is_storage_live() {
+        let mut analyzer = NllAnalyzer::new();
+
+        // Setup: local 0 is live from block 0 to block 2
+        analyzer.storage_live.insert(
+            0,
+            Location {
+                block: 0,
+                statement: 0,
+            },
+        );
+        analyzer.storage_dead.insert(
+            0,
+            Location {
+                block: 2,
+                statement: 0,
+            },
+        );
+
+        // Should be live at block 1
+        assert!(analyzer.is_storage_live_at(
+            0,
+            Location {
+                block: 1,
+                statement: 0
+            }
+        ));
+
+        // Should not be live at block 3
+        assert!(!analyzer.is_storage_live_at(
+            0,
+            Location {
+                block: 3,
+                statement: 0
+            }
+        ));
+    }
+}

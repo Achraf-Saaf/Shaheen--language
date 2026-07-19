@@ -1,0 +1,198 @@
+# Engineering Roadmap — خريطة الطريق الهندسية
+
+> هذا الملف يوثق **الخطة الهندسية** للإصدارات القادمة من مترجم شاهين.
+> ليست Roadmap تسويقية، بل **Engineering Roadmap**: الميزات، التحسينات، والديون التقنية المخطط لها لكل إصدار.
+>
+> **القاعدة**: لا إصدار بدون:
+> - ✅ جميع اختبارات C1-C5 ناجحة
+> - ✅ Golden LLVM tests محدثة
+> - ✅ جميع الديون التقنية P0 مغلقة أو في المعالجة
+>
+> آخر تحديث: 2026-07-17
+
+---
+
+## الإصدارات القادمة
+
+```mermaid
+gantt
+    title Shahin Compiler Roadmap
+    dateFormat  YYYY-MM
+    axisFormat  %Y-%m
+    
+    section v0.5 (H2 2026)
+    Arena Default          : 2026-07, 2026-09
+    Typed MIR              : 2026-08, 2026-10
+    Borrow Checker Polish  : 2026-08, 2026-09
+    
+    section v0.6 (H1 2027)
+    Generics               : 2027-01, 2027-03
+    Traits                 : 2027-02, 2027-04
+    Pattern Matching       : 2027-03, 2027-05
+    
+    section v0.7 (H2 2027)
+    Optimizer              : 2027-07, 2027-09
+    Exception Handling     : 2027-08, 2027-10
+    
+    section v0.8 (H1 2028)
+    LSP                    : 2028-01, 2028-03
+    Package Manager        : 2028-02, 2028-04
+    Module System          : 2028-03, 2028-05
+    
+    section v1.0 (H2 2028)
+    Stable Language        : 2028-07, 2028-09
+    Self-hosting Complete  : 2028-08, 2028-10
+```
+
+---
+
+## v0.5 — Arena Default (هدف: نهاية 2026)
+
+### الميزات الجديدة
+
+| الميزة | الوصف | الأولوية |
+|--------|-------|----------|
+| **Arena Pipeline becomes Default** | المسار الجديد (Arena) يصبح default. المسار القديم يبقى متاحًا عبر flag لكنه لا يحصل على ميزات جديدة. | P0 |
+| **Typed MIR** | MIR يحمل معلومات النوع (type information) لكل قيمة — ينهي اعتماد MIR على إعادة استعلام الـ Semantic. | P0 |
+| **Borrow Checker Polish** | تحسين نظام الملكية: تغطية حالات edge, تحسين رسائل الأخطاء, دعم أنماط الاقتراض المعقدة. | P1 |
+
+### الديون التقنية المستهدفة
+
+| المعرف | الدين | الخطة |
+|--------|------|-------|
+| TD-001 | `resolve_type_from_identifier` | **C5: إزالة كاملة** |
+| TD-002 | Old Pipeline | **C5: إزالة كاملة** |
+| TD-004 | ArenaToMir compatibility layers | إزالة مع المسار القديم |
+| TD-011 | Phase 3 Span Migration | **إكمال: كل عقدة تحمل Span** |
+
+### معايير النجاح
+
+- ✅ جميع اختبارات 659+ ناجحة (باستثناء `test_self_host_trace`)
+- ✅ 20+ Golden LLVM tests
+- ✅ Old pipeline يمكن تشغيله عبر `--old-pipeline` flag فقط
+- ✅ Cross-Pipeline Equivalence Suite مدمجة في CI
+
+---
+
+## v0.6 — Generics & Traits (هدف: منتصف 2027)
+
+### الميزات الجديدة
+
+| الميزة | الوصف | الأولوية |
+|--------|-------|----------|
+| **Generics (Full)** | Monomorphization كامل، generic constraints، type inference للـ generics. | P0 |
+| **Traits (Full)** | تعريف traits، implement traits، dispatch (static + dynamic trait objects). | P0 |
+| **Pattern Matching** | Destructuring، guards، range patterns، exhaustiveness checking. | P1 |
+| **Closures (Full)** | Nested closures, closure return type inference, capturing by move/borrow. | P1 |
+
+### الديون التقنية المستهدفة
+
+| المعرف | الدين | الخطة |
+|--------|------|-------|
+| TD-003 | Three type systems | توحيد تحت SemanticArena |
+| TD-012 | Dual Pipeline Test Duplication | إزالة اختبارات المسار القديم |
+
+### معايير النجاح
+
+- ✅ البرامج المكتوبة بـ generics تُترجم بشكل صحيح
+- ✅ Traits مع static dispatch تعمل
+- ✅ Pattern matching الشامل (exhaustive) يعمل
+- ✅ جميع golden tests محدثة للـ generics و traits
+
+---
+
+## v0.7 — Optimizer & Robustness (هدف: نهاية 2027)
+
+### الميزات الجديدة
+
+| الميزة | الوصف | الأولوية |
+|--------|-------|----------|
+| **Optimizer Passes** | Constant folding (متقدم)، Dead Code Elimination، Inlining، Loop Invariant Code Motion. | P0 |
+| **Exception Handling** | Try/Catch/Finally أو Result type مع `?` operator. | P1 |
+| **Alias Analysis** | تحليل الـ aliases لتحسين جودة الكود المولد وتقليل الـ bounds checks. | P2 |
+| **Memory SSA** | تحويل MIR إلى Memory SSA form لتحسين تحليل الذاكرة. | P2 |
+
+### الديون التقنية المستهدفة
+
+| المعرف | الدين | الخطة |
+|--------|------|-------|
+| TD-020 | Text-based LLVM IR | الانتقال إلى LLVM IR Builder |
+| TD-031 | Benchmark Suite | إضافة معايير أداء للمترجم |
+
+### معايير النجاح
+
+- ✅ تحسين زمن التنفيذ (performance benchmarks تظهر تحسنًا)
+- ✅ DCE + Inlining تعمل بشكل صحيح على برامج حقيقية
+- ✅ التعامل مع الأخطاء لا ينهي البرنامج فجأة
+
+---
+
+## v0.8 — Developer Experience (هدف: منتصف 2028)
+
+### الميزات الجديدة
+
+| الميزة | الوصف | الأولوية |
+|--------|-------|----------|
+| **LSP (Full)** | Autocomplete, go-to-definition, find-all-references, diagnostics in real-time, hover info, code actions. | P0 |
+| **Formatter** | Formatter آلي للكود (يشبه rustfmt أو prettier). | P1 |
+| **Package Manager** | نظام إدارة الحزم (npm/cargo-like). | P1 |
+| **Module System (Full)** | الاستيراد/التصدير الكامل، namespaces, re-export. | P1 |
+| **Async/Await (Full)** | البرمجة غير المتزامنة المكتملة. | P1 |
+
+### الديون التقنية المستهدفة
+
+| المعرف | الدين | الخطة |
+|--------|------|-------|
+| TD-021 | Lexer Identifier Normalization | توثيق مع خيار تعطيل |
+| TD-030 | Self-hosted Parser Test | إصلاح اختبار self-hosting |
+
+### معايير النجاح
+
+- ✅ LSP يعمل مع VS Code (أو أي محرر LSP)
+- ✅ Formatter ينتج كودًا قابلاً للقراءة
+- ✅ Package manager يمكنه تثبيت ونشر الحزم
+- ✅ Self-hosting test ينجح (93 → 0 parser errors)
+
+---
+
+## v1.0 — Stable Language (هدف: نهاية 2028)
+
+### الميزات الجديدة
+
+| الميزة | الوصف | الأولوية |
+|--------|-------|----------|
+| **Stable Language** | Grammar 1.0 نهائي — لا تغييرات breaking بعد الإصدار. | P0 |
+| **Incremental Compilation** | إعادة ترجمة الملفات المتغيرة فقط — تسريع الـ edit-compile loop. | P1 |
+| **Backward Compatibility Policy** | سياسة توافق محدد: ما يتغير، وما يبقى ثابتًا بين الإصدارات. | P1 |
+
+### الديون التقنية المستهدفة
+
+| المعرف | الدين | الخطة |
+|--------|------|-------|
+| كل ما تبقى | جميع الديون P0-P3 | إغلاق أو تأجيل بشكل رسمي |
+
+### معايير النجاح
+
+- ✅ الإصدار 1.0 — أول إصدار مستقر
+- ✅ التوثيق الكامل (جميع الملفات الخمسة مكتملة)
+- ✅ لا أخطاء معروفة في bug tracker
+- ✅ المترجم يبني نفسه (Self-hosting: Shahin written in Shahin)
+
+---
+
+## ملاحظات
+
+1. **التواريخ تقديرية**: هذه التواريخ تعتمد على الموارد المتاحة. قد تتغير.
+2. **الأولويات قابلة للتعديل**: إذا ظهرت حاجة ملحة (مثل bug أمني)، الأولوية تتغير.
+3. **الجودة قبل السرعة**: لا إصدار بدون اختبارات كاملة.
+4. **المسار القديم**: مع v0.5، المسار القديم يصبح opt-in. مع v0.6، يختفي تمامًا.
+
+---
+
+## انظر أيضًا
+
+- `ARCHITECTURE_DECISIONS.md`: لماذا اتخذنا هذه القرارات
+- `TECHNICAL_DEBT.md`: ما الذي نصلحه قبل كل إصدار
+- `COMPILER_INVARIANTS.md`: القواعد التي لا نكسرها
+- `KNOWN_LIMITATIONS.md`: ما لم نبنِ بعد
+- `docs/compiler/history/`: السجل الزمني للتطور

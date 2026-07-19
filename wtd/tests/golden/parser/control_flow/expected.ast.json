@@ -1,0 +1,33 @@
+{
+  "type": "Program",
+  "statements": [
+  {
+      "type": "VarStatement",
+      "name": "س",
+      "value": {"type": "IntegerLiteral", "value": 10}
+    },
+  {
+      "type": "ExpressionStatement",
+      "expression": {"type": "اذا"}
+    },
+  {
+      "type": "ExpressionStatement",
+      "expression": {"type": "بينما"}
+    },
+  {
+      "type": "ForStatement",
+      "variable": "م",
+      "start": {"type": "IntegerLiteral", "value": 1},
+      "end": {"type": "IntegerLiteral", "value": 5},
+      "body": {
+        "type": "BlockStatement",
+        "statements": [
+          {
+              "type": "ExpressionStatement",
+              "expression": {"type": "InfixExpression", "operator": "=", "left": {"type": "Identifier", "value": "س"}, "right": {"type": "InfixExpression", "operator": "+", "left": {"type": "Identifier", "value": "س"}, "right": {"type": "Identifier", "value": "م"}}}
+            }
+        ]
+      }
+    }
+  ]
+}

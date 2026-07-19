@@ -1,0 +1,21 @@
+// Test calling generic function that returns struct and accessing field
+
+هيكل زوج<أ, ب> {
+    اول: أ
+    ثاني: ب
+}
+
+دالة swap<أ, ب>(ا: أ, ب: ب) -> زوج<ب, أ> {
+    ارجع زوج<ب, أ> { اول: ب, ثاني: ا }
+}
+
+دالة الرئيسي() {
+    // Return the field directly - swap returns زوج<نص, عدد>
+    // first field is نص (second param), which is "test" 
+    // But wait - swap returns زوج<ب, ا> = زوج<نص, عدد>, so:
+    // اول = ب = نص = "test"
+    // second = ا = عدد = 42
+    // So .اول should return "test" which is i8*, not a number
+    // Let's return .ثاني instead which is عدد
+    ارجع swap(42, "test").ثاني
+}

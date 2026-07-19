@@ -1,0 +1,25 @@
+{
+  "type": "Program",
+  "statements": [
+  {
+      "type": "VarStatement",
+      "name": "س",
+      "value": {"type": "IntegerLiteral", "value": 5}
+    },
+  {
+      "type": "VarStatement",
+      "name": "ص",
+      "value": {"type": "InfixExpression", "operator": "+", "left": {"type": "Identifier", "value": "س"}, "right": {"type": "IntegerLiteral", "value": 3}}
+    },
+  {
+      "type": "VarStatement",
+      "name": "س",
+      "value": {"type": "StringLiteral", "value": "مرحبا"}
+    },
+  {
+      "type": "VarStatement",
+      "name": "ب",
+      "value": {"type": "BooleanLiteral", "value": true}
+    }
+  ]
+}
