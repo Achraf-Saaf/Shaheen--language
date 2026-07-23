@@ -154,28 +154,28 @@ impl NllAnalyzer {
         kill: &HashSet<LocalId>,
     ) {
         match rvalue {
-            Rvalue::Use(op) | Rvalue::UnaryOp(_, op) | Rvalue::Cast(op, _) => {
+            Rvalue::Use(_, op) | Rvalue::UnaryOp(_, _, op) | Rvalue::Cast(_, op, _) => {
                 self.collect_operand_uses(op, gen, kill);
             }
-            Rvalue::BinaryOp(_, lhs, rhs) => {
+            Rvalue::BinaryOp(_, _, lhs, rhs) => {
                 self.collect_operand_uses(lhs, gen, kill);
                 self.collect_operand_uses(rhs, gen, kill);
             }
-            Rvalue::Borrow(_, place) => {
+            Rvalue::Borrow(_, _, place) => {
                 let id = place.local();
                 if !kill.contains(&id) {
                     gen.insert(id);
                 }
             }
-            Rvalue::FieldAccess { object, .. } => {
+            Rvalue::FieldAccess { result_ty: _, object, .. } => {
                 self.collect_operand_uses(object, gen, kill);
             }
-            Rvalue::StructConstruct { fields, .. } => {
+            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                 for (_, op) in fields {
                     self.collect_operand_uses(op, gen, kill);
                 }
             }
-            Rvalue::Dereference(place) => {
+            Rvalue::Dereference(_, place) => {
                 // Dereference reads from the place
                 let id = place.local();
                 if !kill.contains(&id) {
@@ -191,7 +191,7 @@ impl NllAnalyzer {
         gen: &mut HashSet<LocalId>,
         kill: &HashSet<LocalId>,
     ) {
-        if let Operand::Copy(place) | Operand::Move(place) = op {
+        if let Operand::Copy(_, place) | Operand::Move(_, place) = op {
             let id = place.local();
             if !kill.contains(&id) {
                 gen.insert(id);
@@ -293,7 +293,7 @@ impl NllAnalyzer {
         match terminator {
             Terminator::Call { args, .. } | Terminator::TailCall { args, .. } => {
                 for arg in args {
-                    if let Operand::Copy(place) | Operand::Move(place) = arg {
+                    if let Operand::Copy(_, place) | Operand::Move(_, place) = arg {
                         let id = place.local();
                         if !live.contains(&id) {
                             self.update_last_use(id, term_location);
@@ -305,7 +305,7 @@ impl NllAnalyzer {
             Terminator::Return { value: Some(op) }
             | Terminator::Throw { value: op, .. }
             | Terminator::Yield { value: op, .. } => {
-                if let Operand::Copy(place) | Operand::Move(place) = op {
+                if let Operand::Copy(_, place) | Operand::Move(_, place) = op {
                     let id = place.local();
                     if !live.contains(&id) {
                         self.update_last_use(id, term_location);
@@ -351,32 +351,32 @@ impl NllAnalyzer {
 
     fn collect_used_locals_from_rvalue(rvalue: &Rvalue, locals: &mut Vec<LocalId>) {
         match rvalue {
-            Rvalue::Use(op) | Rvalue::UnaryOp(_, op) | Rvalue::Cast(op, _) => {
+            Rvalue::Use(_, op) | Rvalue::UnaryOp(_, _, op) | Rvalue::Cast(_, op, _) => {
                 Self::collect_used_locals_from_operand(op, locals);
             }
-            Rvalue::BinaryOp(_, lhs, rhs) => {
+            Rvalue::BinaryOp(_, _, lhs, rhs) => {
                 Self::collect_used_locals_from_operand(lhs, locals);
                 Self::collect_used_locals_from_operand(rhs, locals);
             }
-            Rvalue::Borrow(_, place) => {
+            Rvalue::Borrow(_, _, place) => {
                 locals.push(place.local());
             }
-            Rvalue::FieldAccess { object, .. } => {
+            Rvalue::FieldAccess { result_ty: _, object, .. } => {
                 Self::collect_used_locals_from_operand(object, locals);
             }
-            Rvalue::StructConstruct { fields, .. } => {
+            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                 for (_, op) in fields {
                     Self::collect_used_locals_from_operand(op, locals);
                 }
             }
-            Rvalue::Dereference(place) => {
+            Rvalue::Dereference(_, place) => {
                 locals.push(place.local());
             }
         }
     }
 
     fn collect_used_locals_from_operand(op: &Operand, locals: &mut Vec<LocalId>) {
-        if let Operand::Copy(place) | Operand::Move(place) = op {
+        if let Operand::Copy(_, place) | Operand::Move(_, place) = op {
             locals.push(place.local());
         }
     }
@@ -389,27 +389,27 @@ impl NllAnalyzer {
         live: &mut HashSet<LocalId>,
     ) {
         match rvalue {
-            Rvalue::Use(op) | Rvalue::UnaryOp(_, op) | Rvalue::Cast(op, _) => {
+            Rvalue::Use(_, op) | Rvalue::UnaryOp(_, _, op) | Rvalue::Cast(_, op, _) => {
                 self.track_operand_last_uses(op, loc, live);
             }
-            Rvalue::BinaryOp(_, lhs, rhs) => {
+            Rvalue::BinaryOp(_, _, lhs, rhs) => {
                 self.track_operand_last_uses(lhs, loc, live);
                 self.track_operand_last_uses(rhs, loc, live);
             }
-            Rvalue::Borrow(_, place) => {
+            Rvalue::Borrow(_, _, place) => {
                 let id = place.local();
                 self.update_last_use(id, loc);
                 live.insert(id);
             }
-            Rvalue::FieldAccess { object, .. } => {
+            Rvalue::FieldAccess { result_ty: _, object, .. } => {
                 self.track_operand_last_uses(object, loc, live);
             }
-            Rvalue::StructConstruct { fields, .. } => {
+            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                 for (_, op) in fields {
                     self.track_operand_last_uses(op, loc, live);
                 }
             }
-            Rvalue::Dereference(place) => {
+            Rvalue::Dereference(_, place) => {
                 // Dereference reads from the place
                 let id = place.local();
                 self.update_last_use(id, loc);
@@ -425,7 +425,7 @@ impl NllAnalyzer {
         loc: Location,
         live: &mut HashSet<LocalId>,
     ) {
-        if let Operand::Copy(place) | Operand::Move(place) = op {
+        if let Operand::Copy(_, place) | Operand::Move(_, place) = op {
             let id = place.local();
             self.update_last_use(id, loc);
             live.insert(id);
@@ -458,7 +458,7 @@ impl NllAnalyzer {
             for (block_id, block) in mir.blocks.iter().enumerate() {
                 for (stmt_idx, instr) in block.instructions.iter().enumerate() {
                     if let Instruction::Assign(place, rvalue) = instr {
-                        if let Rvalue::Borrow(_, borrowed_place) = rvalue {
+                        if let Rvalue::Borrow(_, _, borrowed_place) = rvalue {
                             if *borrowed_place == borrow.place
                                 && borrow.location.block == block_id
                                 && borrow.location.statement == stmt_idx
@@ -658,8 +658,8 @@ fn check_operand_for_moves(
     errors: &mut Vec<String>,
 ) {
     match rvalue {
-        Rvalue::Use(op) => {
-            if let Operand::Move(place) = op {
+        Rvalue::Use(_, op) => {
+            if let Operand::Move(_, place) = op {
                 let local = place.local();
                 if let Some(move_loc) = moved_locals.get(&local) {
                     errors.push(format!(
@@ -669,34 +669,34 @@ fn check_operand_for_moves(
                 }
             }
         }
-        Rvalue::BinaryOp(_, lhs, rhs) => {
-            check_operand_for_moves(&Rvalue::Use(lhs.clone()), moved_locals, location, errors);
-            check_operand_for_moves(&Rvalue::Use(rhs.clone()), moved_locals, location, errors);
+        Rvalue::BinaryOp(_, _, lhs, rhs) => {
+            check_operand_for_moves(&Rvalue::Use(TypeId(0), lhs.clone()), moved_locals, location, errors);
+            check_operand_for_moves(&Rvalue::Use(TypeId(0), rhs.clone()), moved_locals, location, errors);
         }
-        Rvalue::UnaryOp(_, op) => {
-            check_operand_for_moves(&Rvalue::Use(op.clone()), moved_locals, location, errors);
+        Rvalue::UnaryOp(_, _, op) => {
+            check_operand_for_moves(&Rvalue::Use(TypeId(0), op.clone()), moved_locals, location, errors);
         }
-        Rvalue::Cast(op, _) => {
-            check_operand_for_moves(&Rvalue::Use(op.clone()), moved_locals, location, errors);
+        Rvalue::Cast(_, op, _) => {
+            check_operand_for_moves(&Rvalue::Use(TypeId(0), op.clone()), moved_locals, location, errors);
         }
-        Rvalue::FieldAccess { object, .. } => {
-            check_operand_for_moves(&Rvalue::Use(object.clone()), moved_locals, location, errors);
+        Rvalue::FieldAccess { result_ty: _, object, .. } => {
+            check_operand_for_moves(&Rvalue::Use(TypeId(0), object.clone()), moved_locals, location, errors);
         }
-        Rvalue::StructConstruct { fields, .. } => {
+        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             for (_, field_op) in fields {
                 check_operand_for_moves(
-                    &Rvalue::Use(field_op.clone()),
+                    &Rvalue::Use(TypeId(0), field_op.clone()),
                     moved_locals,
                     location,
                     errors,
                 );
             }
         }
-        Rvalue::Borrow(_, _) => {}
-        Rvalue::Dereference(place) => {
+        Rvalue::Borrow(_, _, _) => {}
+        Rvalue::Dereference(_, place) => {
             // Dereference uses the value at the place
             check_operand_for_moves(
-                &Rvalue::Use(Operand::Copy(place.clone())),
+                &Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), place.clone())),
                 moved_locals,
                 location,
                 errors,
@@ -712,42 +712,42 @@ fn record_moves_in_rvalue(
     location: Location,
 ) {
     match rvalue {
-        Rvalue::Use(op) => {
-            if let Operand::Move(src_place) = op {
+        Rvalue::Use(_, op) => {
+            if let Operand::Move(_, src_place) = op {
                 moved_locals.insert(src_place.local(), location);
             }
         }
-        Rvalue::BinaryOp(_, lhs, rhs) => {
-            if let Operand::Move(p) = lhs {
+        Rvalue::BinaryOp(_, _, lhs, rhs) => {
+            if let Operand::Move(_, p) = lhs {
                 moved_locals.insert(p.local(), location);
             }
-            if let Operand::Move(p) = rhs {
-                moved_locals.insert(p.local(), location);
-            }
-        }
-        Rvalue::UnaryOp(_, op) => {
-            if let Operand::Move(p) = op {
+            if let Operand::Move(_, p) = rhs {
                 moved_locals.insert(p.local(), location);
             }
         }
-        Rvalue::Cast(op, _) => {
-            if let Operand::Move(p) = op {
+        Rvalue::UnaryOp(_, _, op) => {
+            if let Operand::Move(_, p) = op {
                 moved_locals.insert(p.local(), location);
             }
         }
-        Rvalue::FieldAccess { object, .. } => {
-            if let Operand::Move(p) = object {
+        Rvalue::Cast(_, op, _) => {
+            if let Operand::Move(_, p) = op {
                 moved_locals.insert(p.local(), location);
             }
         }
-        Rvalue::StructConstruct { fields, .. } => {
+        Rvalue::FieldAccess { result_ty: _, object, .. } => {
+            if let Operand::Move(_, p) = object {
+                moved_locals.insert(p.local(), location);
+            }
+        }
+        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             for (_, op) in fields {
-                if let Operand::Move(p) = op {
+                if let Operand::Move(_, p) = op {
                     moved_locals.insert(p.local(), location);
                 }
             }
         }
-        Rvalue::Borrow(_, _) | Rvalue::Dereference(_) => {}
+        Rvalue::Borrow(_, _, _) | Rvalue::Dereference(_, _) => {}
     }
 }
 
@@ -806,7 +806,7 @@ pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
                 args, destination, ..
             } => {
                 for arg in args {
-                    if let Operand::Move(src_place) = arg {
+                    if let Operand::Move(_, src_place) = arg {
                         let src_local = src_place.local();
                         if let Some(prev_move) = moved_locals.get(&src_local) {
                             errors.push(format!(
@@ -823,7 +823,7 @@ pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
             }
             Terminator::TailCall { func, args } => {
                 for op in std::iter::once(func).chain(args.iter()) {
-                    if let Operand::Move(src_place) = op {
+                    if let Operand::Move(_, src_place) = op {
                         let src_local = src_place.local();
                         if let Some(prev_move) = moved_locals.get(&src_local) {
                             errors.push(format!(
@@ -938,7 +938,7 @@ pub fn validate_borrows(mir: &MirFunction) -> Vec<String> {
             }
 
             if let Instruction::Assign(_, rvalue) = instr {
-                if let Rvalue::Borrow(kind, borrow_place) = rvalue {
+                if let Rvalue::Borrow(_, kind, borrow_place) = rvalue {
                     let local = borrow_place.local();
                     // Use offset index for inline borrows
                     let borrow_id = mir_borrow_count + all_borrows.len();
@@ -1073,7 +1073,7 @@ fn validate_nll_for_ownership(mir: &MirFunction) -> Vec<String> {
 
             if let Instruction::Assign(place, rvalue) = instr {
                 // Skip if this IS a borrow instruction (not a mutation)
-                if matches!(rvalue, Rvalue::Borrow(_, _)) {
+                if matches!(rvalue, Rvalue::Borrow(_, _, _)) {
                     continue;
                 }
 
@@ -1163,25 +1163,25 @@ fn validate_nll_for_ownership(mir: &MirFunction) -> Vec<String> {
 fn collect_rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
     let mut locals = Vec::new();
     match rvalue {
-        Rvalue::Use(op) | Rvalue::UnaryOp(_, op) | Rvalue::Cast(op, _) => {
+        Rvalue::Use(_, op) | Rvalue::UnaryOp(_, _, op) | Rvalue::Cast(_, op, _) => {
             collect_operand_locals(op, &mut locals);
         }
-        Rvalue::BinaryOp(_, lhs, rhs) => {
+        Rvalue::BinaryOp(_, _, lhs, rhs) => {
             collect_operand_locals(lhs, &mut locals);
             collect_operand_locals(rhs, &mut locals);
         }
-        Rvalue::Borrow(_, place) => {
+        Rvalue::Borrow(_, _, place) => {
             locals.push(place.local());
         }
-        Rvalue::FieldAccess { object, .. } => {
+        Rvalue::FieldAccess { result_ty: _, object, .. } => {
             collect_operand_locals(object, &mut locals);
         }
-        Rvalue::StructConstruct { fields, .. } => {
+        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             for (_, op) in fields {
                 collect_operand_locals(op, &mut locals);
             }
         }
-        Rvalue::Dereference(place) => {
+        Rvalue::Dereference(_, place) => {
             locals.push(place.local());
         }
     }
@@ -1190,7 +1190,7 @@ fn collect_rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
 
 /// Helper: collect LocalIds from an Operand
 fn collect_operand_locals(op: &Operand, locals: &mut Vec<LocalId>) {
-    if let Operand::Copy(place) | Operand::Move(place) = op {
+    if let Operand::Copy(_, place) | Operand::Move(_, place) = op {
         locals.push(place.local());
     }
 }
@@ -1392,9 +1392,16 @@ pub fn insert_automatic_drops(mir: &mut MirFunction, type_context: &TypeContext)
 /// Validate NLL constraints - returns errors for violations
 pub fn validate_nll(mir: &MirFunction) -> Vec<String> {
     let mut errors = Vec::new();
+    let db = FactDatabase::build_from_mir(mir);
+    errors.extend(validate_nll_with_db(mir, &db));
+    errors
+}
+
+/// Validate NLL using a pre-built FactDatabase (avoids redundant builds)
+pub fn validate_nll_with_db(mir: &MirFunction, db: &FactDatabase) -> Vec<String> {
+    let mut errors = Vec::new();
 
     // 1. Polonius-style dataflow analysis (production-grade)
-    let db = FactDatabase::build_from_mir(mir);
     let mut polonius_engine = PoloniusEngine::new(db);
     let polonius_errors = polonius_engine.analyze(mir);
 
@@ -1487,7 +1494,7 @@ pub fn validate_dangling_references(mir: &MirFunction) -> Vec<String> {
     for (_block_id, block) in mir.blocks.iter().enumerate() {
         for (_stmt_idx, instr) in block.instructions.iter().enumerate() {
             if let Instruction::Assign(place, rvalue) = instr {
-                if let Rvalue::Borrow(_, borrow_place) = rvalue {
+                if let Rvalue::Borrow(_, _, borrow_place) = rvalue {
                     // This is a borrow instruction: place = &borrow_place
                     // Store: ref_local -> borrowed_local
                     let ref_local = place.local();
@@ -1503,7 +1510,7 @@ pub fn validate_dangling_references(mir: &MirFunction) -> Vec<String> {
     for (block_id, block) in mir.blocks.iter().enumerate() {
         for (stmt_idx, instr) in block.instructions.iter().enumerate() {
             if let Instruction::Assign(place, rvalue) = instr {
-                if let Rvalue::Borrow(_, borrow_place) = rvalue {
+                if let Rvalue::Borrow(_, _, borrow_place) = rvalue {
                     let ref_local = place.local();
                     let borrowed_local = borrow_place.local();
                     let borrow_loc = Location {
@@ -1523,8 +1530,8 @@ pub fn validate_dangling_references(mir: &MirFunction) -> Vec<String> {
             if let Instruction::Assign(place, rvalue) = instr {
                 let dest = place.local();
                 match rvalue {
-                    Rvalue::Use(operand) => {
-                        if let Operand::Copy(src_place) = operand {
+                    Rvalue::Use(_, operand) => {
+                        if let Operand::Copy(_, src_place) = operand {
                             let src = src_place.local();
                             copy_chain.insert(dest, src);
                         }
@@ -1584,7 +1591,7 @@ pub fn validate_dangling_references(mir: &MirFunction) -> Vec<String> {
             };
 
             if let Instruction::Assign(_place, rvalue) = instr {
-                if let Rvalue::Dereference(deref_place) = rvalue {
+                if let Rvalue::Dereference(_, deref_place) = rvalue {
                     let deref_local = deref_place.local();
                     // Check if this dereference uses a borrowed reference
 
@@ -1631,7 +1638,7 @@ pub fn validate_dangling_references(mir: &MirFunction) -> Vec<String> {
         if let Terminator::Return { value } = &block.terminator {
             if let Some(operand) = value {
                 // Check if the return value is a borrow of a local variable
-                if let Operand::Copy(place) = operand {
+                if let Operand::Copy(_, place) = operand {
                     let return_local = place.local();
 
                     // Check if this local is a reference (borrow)
@@ -1691,7 +1698,7 @@ pub fn validate_dangling_references(mir: &MirFunction) -> Vec<String> {
                 };
 
                 // Skip if this is a borrow instruction itself
-                if matches!(rvalue, Rvalue::Borrow(_, _)) {
+                if matches!(rvalue, Rvalue::Borrow(_, _, _)) {
                     continue;
                 }
 
@@ -1752,8 +1759,8 @@ mod tests {
 
         // Add instruction that uses local 0
         let place = Place::local_only(0);
-        let operand = Operand::Copy(place.clone());
-        let rvalue = Rvalue::Use(operand);
+        let operand = Operand::Copy(TypeId(0), place.clone());
+        let rvalue = Rvalue::Use(TypeId(0), operand);
         mir.blocks[block].push_instruction(Instruction::Assign(place, rvalue));
 
         let cfg = ControlFlowGraph::new(1);
@@ -1876,13 +1883,13 @@ mod tests {
         // y = move(z)  — move z into y
         mir.blocks[block].push_instruction(Instruction::Assign(
             place_y.clone(),
-            Rvalue::Use(Operand::Move(place_z.clone())),
+            Rvalue::Use(TypeId(0), Operand::Move(TypeId(0), place_z.clone())),
         ));
 
         // x = move(z)  — use after move! z was already moved
         mir.blocks[block].push_instruction(Instruction::Assign(
             place_x.clone(),
-            Rvalue::Use(Operand::Move(place_z.clone())),
+            Rvalue::Use(TypeId(0), Operand::Move(TypeId(0), place_z.clone())),
         ));
 
         let errors = validate_moves(&mir);
@@ -1902,13 +1909,13 @@ mod tests {
         // First mutable borrow
         mir.blocks[block].push_instruction(Instruction::Assign(
             place.clone(),
-            Rvalue::Borrow(BorrowKind::Mutable, place.clone()),
+            Rvalue::Borrow(TypeId(0), BorrowKind::Mutable, place.clone()),
         ));
 
         // Second mutable borrow (conflict!)
         mir.blocks[block].push_instruction(Instruction::Assign(
             place.clone(),
-            Rvalue::Borrow(BorrowKind::Mutable, place.clone()),
+            Rvalue::Borrow(TypeId(0), BorrowKind::Mutable, place.clone()),
         ));
 
         // Add borrow data
@@ -1945,7 +1952,7 @@ mod tests {
         // x = y (copy)
         mir.blocks[block].push_instruction(Instruction::Assign(
             place_x.clone(),
-            Rvalue::Use(Operand::Copy(place_y.clone())),
+            Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), place_y.clone())),
         ));
 
         // This should pass validation
@@ -1969,13 +1976,13 @@ mod tests {
         // Assign a string (constant)
         mir.blocks[block].push_instruction(Instruction::Assign(
             place.clone(),
-            Rvalue::Use(Operand::Constant(Constant::String("hello".to_string()))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::String("hello".to_string()))),
         ));
 
         // Move the string
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(1), // new local
-            Rvalue::Use(Operand::Move(place.clone())),
+            Rvalue::Use(TypeId(0), Operand::Move(TypeId(0), place.clone())),
         ));
 
         // Try to use after move

@@ -16,6 +16,7 @@
  * - Pattern Matching Ownership
  * - Generic Type Ownership Tracking
  */
+use crate::mir::TypeId;
 use crate::ast::{CaptureMode, Span};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -5043,13 +5044,13 @@ mod tests {
             instructions: vec![
                 crate::mir::Instruction::Assign(
                     crate::mir::Place::local_only(0),
-                    crate::mir::Rvalue::Use(crate::mir::Operand::Constant(
+                    crate::mir::Rvalue::Use(TypeId(0), crate::mir::Operand::Constant(TypeId(0), 
                         crate::mir::Constant::Int(5),
                     )),
                 ),
                 crate::mir::Instruction::Assign(
                     crate::mir::Place::local_only(1),
-                    crate::mir::Rvalue::Borrow(
+                    crate::mir::Rvalue::Borrow(TypeId(0), 
                         crate::mir::BorrowKind::Shared,
                         crate::mir::Place::local_only(0),
                     ),
@@ -5072,7 +5073,7 @@ mod tests {
 
         // Run Polonius analysis
         let db = crate::polonius::FactDatabase::build_from_mir(&mir);
-        let mut engine = crate::polonius::PoloniusEngine::new(db);
+        let mut engine = crate::polonius::PoloniusEngine::new(&db);
         let _errors = engine.analyze(&mir);
 
         // Stats should be available

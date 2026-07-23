@@ -376,7 +376,7 @@ pub fn validate_ssa(mir: &MirFunction) -> ValidationResult {
     // 2. فحص φ nodes (إذا وجدت)
     for (_bi, block) in mir.blocks.iter().enumerate() {
         for (_ii, instr) in block.instructions.iter().enumerate() {
-            if let Instruction::Assign(_place, Rvalue::Use(Operand::Constant(Constant::Int(_)))) = instr {
+            if let Instruction::Assign(_place, Rvalue::Use(_, Operand::Constant(_, Constant::Int(_)))) = instr {
                 // نمط بسيط للتحقق — يمكن توسيعه
             }
         }
@@ -397,7 +397,7 @@ pub fn validate_optimization(mir: &MirFunction) -> ValidationResult {
     for (_bi, block) in mir.blocks.iter().enumerate() {
         for (_ii, instr) in block.instructions.iter().enumerate() {
             // إذا كانت التعليمة تستخدم Operand::Move — تحقق من عدم فقدان القيمة
-            if let Instruction::Assign(_, Rvalue::Use(Operand::Move(place))) = instr {
+            if let Instruction::Assign(_, Rvalue::Use(_, Operand::Move(_, place))) = instr {
                 let local = place.local();
                 if local >= mir.locals.len() {
                     continue;
@@ -422,7 +422,7 @@ pub fn validate_backend(mir: &MirFunction) -> ValidationResult {
         for (_ii, instr) in block.instructions.iter().enumerate() {
             // تعليمات غير مدعومة
             match instr {
-                Instruction::Assign(_, Rvalue::Borrow(..)) => {
+                Instruction::Assign(_, Rvalue::Borrow(_, ..)) => {
                     // Borrow قد لا يدعمها LLVM backend مباشرة
                 }
                 _ => {}
@@ -607,8 +607,8 @@ fn inline_asm_operand_locals(op: &crate::mir::InlineAsmOperand) -> Vec<LocalId> 
 
 fn operand_locals(op: &Operand) -> Vec<LocalId> {
     match op {
-        Operand::Copy(place) | Operand::Move(place) => place_locals(place),
-        Operand::Constant(_) => vec![],
+        Operand::Copy(_, place) | Operand::Move(_, place) => place_locals(place),
+        Operand::Constant(_, _) => vec![],
     }
 }
 
@@ -636,17 +636,17 @@ fn instruction_storage_effects(instr: &Instruction) -> Vec<(LocalId, bool)> {
 
 fn rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
     match rvalue {
-        Rvalue::Use(op) => operand_locals(op),
-        Rvalue::Borrow(_, place) | Rvalue::Dereference(place) => place_locals(place),
-        Rvalue::BinaryOp(_, lhs, rhs) => {
+        Rvalue::Use(_, op) => operand_locals(op),
+        Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => place_locals(place),
+        Rvalue::BinaryOp(_, _, lhs, rhs) => {
             let mut v = operand_locals(lhs);
             v.extend(operand_locals(rhs));
             v
         }
-        Rvalue::UnaryOp(_, op) => operand_locals(op),
-        Rvalue::Cast(op, _) => operand_locals(op),
-        Rvalue::FieldAccess { object, .. } => operand_locals(object),
-        Rvalue::StructConstruct { fields, .. } => {
+        Rvalue::UnaryOp(_, _, op) => operand_locals(op),
+        Rvalue::Cast(_, op, _) => operand_locals(op),
+        Rvalue::FieldAccess { result_ty: _, object, .. } => operand_locals(object),
+        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             let mut v = Vec::new();
             for (_, op) in fields {
                 v.extend(operand_locals(op));
@@ -792,7 +792,7 @@ fn check_ownership_invariants(
                 }
 
                 // 2) سجل الـ Move
-                if let Rvalue::Use(Operand::Move(moved_place)) = rvalue {
+                if let Rvalue::Use(_, Operand::Move(_, moved_place)) = rvalue {
                     moved_locals.insert(moved_place.local());
                 }
 
@@ -875,15 +875,15 @@ mod tests {
         if let Some(b) = mir.blocks.get_mut(entry) {
             b.instructions.push(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(Constant::Int(42))),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
             ));
             b.instructions.push(Instruction::Assign(
                 Place::local_only(1),
-                Rvalue::Use(Operand::Move(Place::local_only(0))),
+                Rvalue::Use(TypeId(0), Operand::Move(TypeId(0), Place::local_only(0))),
             ));
             b.instructions.push(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Copy(Place::local_only(0))),
+                Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(0))),
             ));
             b.terminator = Terminator::Return { value: None };
         }
@@ -906,15 +906,15 @@ mod tests {
         if let Some(b) = mir.blocks.get_mut(entry) {
             b.instructions.push(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(Constant::Int(42))),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
             ));
             b.instructions.push(Instruction::Assign(
                 Place::local_only(1),
-                Rvalue::Use(Operand::Move(Place::local_only(0))),
+                Rvalue::Use(TypeId(0), Operand::Move(TypeId(0), Place::local_only(0))),
             ));
             b.instructions.push(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(Constant::Int(100))),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(100))),
             ));
             b.terminator = Terminator::Return { value: None };
         }
@@ -937,13 +937,13 @@ mod tests {
             b.instructions.push(Instruction::StorageLive(0));
             b.instructions.push(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(Constant::Int(1))),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(1))),
             ));
             b.terminator = Terminator::Goto(blocks[1]);
         }
         if let Some(b) = mir.blocks.get_mut(blocks[1]) {
             b.terminator = Terminator::SwitchInt {
-                discr: Operand::Copy(Place::local_only(0)),
+                discr: Operand::Copy(TypeId(0), Place::local_only(0)),
                 targets: vec![(1, blocks[2]), (0, blocks[3])],
                 otherwise: blocks[7],
             };
@@ -983,7 +983,7 @@ mod tests {
 
         if let Some(b) = mir.blocks.get_mut(entry) {
             b.terminator = Terminator::SwitchInt {
-                discr: Operand::Constant(Constant::Int(1)),
+                discr: Operand::Constant(TypeId(0), Constant::Int(1)),
                 targets: vec![(1, b2)],
                 otherwise: b3,
             };

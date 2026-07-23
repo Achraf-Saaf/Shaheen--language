@@ -11,12 +11,15 @@ use crate::arena_visitor::{ArenaVisitor, WalkControl};
 use crate::ast_arena::{Node, ConditionalBranch, ConditionalBranchKind, LoopKind};
 use crate::intern::{Arena, NodeId, SpanId, SymbolId};
 use crate::ownership_context::{OwnershipContext, OwnershipDiagnostic};
+use crate::type_properties::{TypeProperties, TypePropertyMap};
 
 /// The ownership analysis pass.
 pub struct OwnershipPass {
     pub ctx: OwnershipContext,
     /// NodeId → type_id (usize index into TypePropertyMap).
-    node_type_ids: HashMap<NodeId, usize>,
+    type_id_map: HashMap<NodeId, usize>,
+    /// A2.3: Type properties from SemanticArena (single source of truth).
+    type_props: TypePropertyMap,
     /// Per-scope declaration maps for name resolution (handles shadowing).
     scope_stack: Vec<HashMap<SymbolId, NodeId>>,
     /// Pre-computed mapping: SymbolId → human-readable string.
@@ -27,7 +30,8 @@ impl OwnershipPass {
     pub fn new() -> Self {
         let mut pass = OwnershipPass {
             ctx: OwnershipContext::new(),
-            node_type_ids: HashMap::new(),
+            type_id_map: HashMap::new(),
+            type_props: TypePropertyMap::new(),
             scope_stack: Vec::new(),
             symbol_strings: HashMap::new(),
         };
@@ -37,11 +41,23 @@ impl OwnershipPass {
     }
 
     pub fn set_node_type_ids(&mut self, ids: HashMap<NodeId, usize>) {
-        self.node_type_ids = ids;
+        self.type_id_map = ids;
+    }
+
+    /// A2.3: Set type properties from SemanticArena (single source of truth).
+    pub fn set_type_props(&mut self, props: TypePropertyMap) {
+        self.type_props = props;
+    }
+
+    /// A2.3: Look up TypeProperties for a NodeId.
+    #[allow(dead_code)]
+    fn props_for_node(&self, node: NodeId) -> TypeProperties {
+        let type_id = self.type_id_for(node);
+        self.type_props.get(type_id)
     }
 
     fn type_id_for(&self, node: NodeId) -> usize {
-        self.node_type_ids.get(&node).copied().unwrap_or(0)
+        self.type_id_map.get(&node).copied().unwrap_or(0)
     }
 
     fn sym_str(&self, sym: SymbolId) -> String {
@@ -324,7 +340,8 @@ impl ArenaVisitor for OwnershipPass {
     ) -> ((), WalkControl) {
         let name_str = self.sym_str(name);
         let type_id = self.type_id_for(id);
-        self.ctx.declare_variable(name, id, type_id, self.scope_stack.len(), SpanId(0xFFFF), mutable, &name_str);
+        let props = self.type_props.get(type_id);
+        self.ctx.declare_variable(name, id, type_id, self.scope_stack.len(), SpanId(0xFFFF), mutable, &name_str, props);
         self.scope_declare(name, id);
         ((), WalkControl::Continue)
     }
@@ -336,7 +353,8 @@ impl ArenaVisitor for OwnershipPass {
         self.visit_node(arena, value);
         let type_id = self.type_id_for(value);
         let name_str = self.sym_str(name);
-        self.ctx.declare_variable(name, id, type_id, self.scope_stack.len(), SpanId(0xFFFF), mutable, &name_str);
+        let props = self.type_props.get(type_id);
+        self.ctx.declare_variable(name, id, type_id, self.scope_stack.len(), SpanId(0xFFFF), mutable, &name_str, props);
         self.scope_declare(name, id);
         ((), WalkControl::Continue)
     }

@@ -4,6 +4,7 @@
 use crate::ast::*;
 use crate::closure_capture::ClosureCaptureAnalyzer;
 use crate::diagnostic::{error_codes, ErrorCode};
+use crate::intern::InternPool;
 use crate::ownership::{BorrowKind, LocalId, OwnershipSystem, ParamOwnership, FunctionOwnershipSignature};
 use std::collections::{HashMap, HashSet};
 
@@ -165,8 +166,8 @@ pub struct StructFieldInfo {
 #[derive(Debug, Clone)]
 pub struct GenericParamInfo {
     pub name: String,
-    pub type_var: ShahinType, // TypeVar
-    pub bounds: Vec<String>,  // قائمة أسماء السمات
+    pub type_var: usize,     // TypeVar ID (was ShahinType::TypeVar)
+    pub bounds: Vec<String>, // قائمة أسماء السمات
 }
 
 /// خريطة الإزاحات للهيكل (اسم الحقل -> إزاحة)
@@ -731,6 +732,18 @@ impl std::fmt::Display for SemanticError {
 
 impl std::error::Error for SemanticError {}
 
+// ==================== Registration Queue Types ====================
+
+/// A single pending function registration, queued before flush to
+/// SemanticArena. Registration is an Event, not Storage — this struct
+/// exists only in the transient buffer between Producer and Arena.
+/// Stores raw ShahinType data; TypeId conversion happens at flush time.
+pub struct PendingFunctionRegistration {
+    pub name: String,
+    pub params: Vec<ShahinType>,
+    pub return_type: ShahinType,
+}
+
 // ==================== Semantic Analyzer ====================
 
 /// المحلل الدلالي المُحسّن - يعمل على AST مباشرة
@@ -740,24 +753,32 @@ pub struct SemanticAnalyzer {
     current_function_return: Option<ShahinType>,
     in_loop: bool,
     in_async: bool,
-    // Track defined functions for validation
-    pub defined_functions: HashMap<String, (Vec<ShahinType>, ShahinType)>,
+    /// Transitional: when set, function metadata is stored in SemanticArena instead of pending buffers.
+    arena_for_analysis: Option<*mut crate::semantic_arena::SemanticArena>,
+    pool_for_analysis: Option<*mut InternPool>,
+    // Buffer for functions registered before SemanticArena is set.
+    // Flushed to arena in analyze_with_arena(). Empty in production.
+    pending_functions: Vec<PendingFunctionRegistration>,
     // Track methods: StructName -> (MethodName -> (ParamTypes, ReturnType))
-    pub struct_methods: HashMap<String, HashMap<String, (Vec<ShahinType>, ShahinType)>>,
-    // Added for type resolution
-    pub structs: HashMap<String, Vec<(String, ShahinType)>>,
-    pub enums: HashMap<String, Vec<EnumVariantInfo>>,
+    // Buffer for struct methods registered before SemanticArena is set.
+    // Flushed to arena in analyze_with_arena(). Empty in production.
+    pending_struct_methods: HashMap<String, HashMap<String, (Vec<ShahinType>, ShahinType)>>,
+    // Buffer for structs registered before SemanticArena is set.
+    // Flushed to arena in analyze_with_arena(). Empty in production.
+    pending_structs: Vec<(String, Vec<(String, ShahinType)>)>,
+    // Buffer for enums registered before SemanticArena is set.
+    // Flushed to arena in analyze_with_arena(). Empty in production.
+    pending_enums: Vec<(String, Vec<EnumVariantInfo>)>,
     // Store instantiated generic types for MIR generation
-    pub instantiated_struct_types: HashMap<String, ShahinType>,
+    instantiated_struct_types: HashMap<String, ShahinType>,
     // Store function return types for MIR-to-IR conversion (especially for extern functions)
-    pub function_return_types: HashMap<String, ShahinType>,
+    function_return_types: HashMap<String, ShahinType>,
 
     // ==================== نظام السمات (Traits) ====================
-    // جدول السمات المعرّفة: اسم السمة -> معلومات السمة
-    traits: HashMap<String, TraitInfo>,
-    // جدول تطبيق السمات: اسم السمة -> (اسم الهيكل -> دوال السمة المُطبَّقة)
-    pub trait_impls:
-        HashMap<String, HashMap<String, HashMap<String, (Vec<ShahinType>, ShahinType)>>>,
+    // Buffers for traits and trait impls registered before SemanticArena is set.
+    // Flushed to arena in analyze_with_arena(). Empty in production.
+    pending_traits: Vec<(String, TraitInfo)>,
+    pending_trait_impls: Vec<(String, String, HashMap<String, (Vec<ShahinType>, ShahinType)>)>,
 
     // Type Inference Engine
     next_type_var: usize,
@@ -765,23 +786,17 @@ pub struct SemanticAnalyzer {
     // Override types for variables (for type coercion like int -> &int)
     var_type_overrides: HashMap<String, ShahinType>,
 
-    // ==================== دعم الأنواع العامة (Generics) - مُخطط لها مستقبلاً ====================
-    #[allow(dead_code)]
-    // اسم الدالة -> قائمة المعاملات العامة
-    pub generic_functions: HashMap<String, Vec<GenericParamInfo>>,
-    // اسم الهيكل -> قائمة المعاملات العامة
-    pub generic_structs: HashMap<String, Vec<GenericParamInfo>>,
-    // اسم التعداد -> قائمة المعاملات العامة
-    pub generic_enums: HashMap<String, Vec<GenericParamInfo>>,
+    // ==================== Generics Support ====================
+    // Buffers for generic parameter info.
+    pending_generic_functions: Vec<(String, Vec<GenericParamInfo>)>,
+    pending_generic_structs: Vec<(String, Vec<GenericParamInfo>)>,
+    pending_generic_enums: Vec<(String, Vec<GenericParamInfo>)>,
 
     // ==================== نظام الوحدات (Module System) ====================
     // رأس المكتبة القياسية (يُضاف للملفات المستوردة)
     stdlib_header: String,
     // تتبع الاستيرادات للدوائر
     import_stack: Vec<String>,
-    // تخزين الدوال المُستوردة
-    #[allow(dead_code)]
-    imported_functions: HashMap<String, (Vec<ShahinType>, ShahinType)>,
     // تخزين برامج الملفات المستوردة لتوليد الكود
     pub imported_programs: Vec<crate::ast::Program>,
     // تتبع الرموز العامة (العامة) للتحكم في الرؤية عند الاستيراد
@@ -796,7 +811,7 @@ pub struct SemanticAnalyzer {
     // هيكل له destructor مخصص -> اسم دالة الـ destructor
     pub custom_destructors: HashMap<String, String>,
     // اسم الدالة -> مجموعة قائمة الأنواع الملموسة (Concrete Types) المطلوبة للمونومورفيزم
-    pub required_instantiations: HashMap<String, HashSet<Vec<ShahinType>>>,
+    required_instantiations: HashMap<String, HashSet<Vec<ShahinType>>>,
 
     /// جدول القيود البرمجية للأنواع العامة: TypeVar ID -> قائمة أسماء السمات (Bounds)
     pub type_bounds: HashMap<usize, Vec<String>>,
@@ -846,8 +861,8 @@ pub struct TraitInfo {
 #[derive(Debug, Clone)]
 pub struct AssociatedTypeInfo {
     pub name: String,
-    pub bounds: Vec<String>,                   // قيود النوع
-    pub default_type: Option<Box<ShahinType>>, // النوع الافتراضي
+    pub bounds: Vec<String>,                                // قيود النوع
+    pub default_type: Option<crate::type_id::CompilerTypeId>, // النوع الافتراضي (TypeId)
 }
 
 /// معلومات دالة السمة
@@ -860,8 +875,26 @@ pub struct TraitMethodInfo {
 }
 
 impl SemanticAnalyzer {
-    pub fn get_function_type(&self, name: &str) -> Option<(Vec<ShahinType>, ShahinType)> {
-        self.defined_functions.get(name).cloned()
+    /// Access the transitional SemanticArena (if set) for function registration/lookup.
+    fn with_arena_mut<F, T>(&mut self, f: F) -> Option<T>
+    where
+        F: FnOnce(&mut crate::semantic_arena::SemanticArena, &mut InternPool) -> T,
+    {
+        let arena = self.arena_for_analysis?;
+        let pool = self.pool_for_analysis?;
+        // SAFETY: arena/pool are set at the start of analyze_with_arena() and
+        // cleared afterward. The caller ensures they outlive the analysis session.
+        Some(f(unsafe { &mut *arena }, unsafe { &mut *pool }))
+    }
+
+    #[allow(dead_code)]
+    fn with_arena<F, T>(&self, f: F) -> Option<T>
+    where
+        F: FnOnce(&crate::semantic_arena::SemanticArena, &InternPool) -> T,
+    {
+        let arena = self.arena_for_analysis?;
+        let pool = self.pool_for_analysis?;
+        Some(f(unsafe { &*arena }, unsafe { &*pool }))
     }
 
     /// Check if a type is safe for cross-thread operations (Send)
@@ -988,21 +1021,23 @@ impl SemanticAnalyzer {
             current_function_return: None,
             in_loop: false,
             in_async: false,
-            defined_functions: HashMap::new(),
-            struct_methods: HashMap::new(),
+            arena_for_analysis: None,
+            pool_for_analysis: None,
+            pending_functions: Vec::new(),
+            pending_struct_methods: HashMap::new(),
             // Add these to facilitate type resolution
-            structs: HashMap::new(),
-            enums: HashMap::new(),
-            // نظام السمات
-            traits: HashMap::new(),
-            trait_impls: HashMap::new(),
+            pending_structs: Vec::new(),
+            pending_enums: Vec::new(),
+            // نظام السمات (pending buffers)
+            pending_traits: Vec::new(),
+            pending_trait_impls: Vec::new(),
             next_type_var: 0,
             type_subst: HashMap::new(),
             var_type_overrides: HashMap::new(),
-            // دعم الأنواع العامة (Generics)
-            generic_functions: HashMap::new(),
-            generic_structs: HashMap::new(),
-            generic_enums: HashMap::new(),
+            // دعم الأنواع العامة (pending buffers)
+            pending_generic_functions: Vec::new(),
+            pending_generic_structs: Vec::new(),
+            pending_generic_enums: Vec::new(),
             instantiated_generics: HashMap::new(),
             required_instantiations: HashMap::new(),
             type_bounds: HashMap::new(),
@@ -1031,7 +1066,6 @@ impl SemanticAnalyzer {
             // نظام الوحدات
             stdlib_header: String::new(),
             import_stack: Vec::new(),
-            imported_functions: HashMap::new(),
             imported_programs: Vec::new(),
             public_symbols: HashSet::new(),
             discovered_functions: Vec::new(),
@@ -1104,7 +1138,7 @@ impl SemanticAnalyzer {
         }
 
         // إضافة السمات القياسية (Std Traits)
-        Self::register_std_traits(&mut result.traits);
+        Self::register_std_traits(&mut result);
 
         // Pre-register self-hosted compiler structs so forward references resolve
         // (parser/type_parser.sha uses &محلل before parser/parser.sha defines the struct)
@@ -1116,7 +1150,7 @@ impl SemanticAnalyzer {
             ("الموقع".to_string(), ShahinType::Number),
         ];
         let _ = result.scopes[0].define("تيار_مفردات".to_string(), ShahinType::Struct("تيار_مفردات".to_string(), tiar_fields.clone()));
-        result.structs.insert("تيار_مفردات".to_string(), tiar_fields.clone());
+        result.pending_structs.push(("تيار_مفردات".to_string(), tiar_fields.clone()));
 
         let majmo3_fields = vec![
             ("الرموز".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown))),
@@ -1127,7 +1161,7 @@ impl SemanticAnalyzer {
             ("العدد".to_string(), ShahinType::Number),
         ];
         let _ = result.scopes[0].define("مجمع_تشخيصات".to_string(), ShahinType::Struct("مجمع_تشخيصات".to_string(), majmo3_fields.clone()));
-        result.structs.insert("مجمع_تشخيصات".to_string(), majmo3_fields.clone());
+        result.pending_structs.push(("مجمع_تشخيصات".to_string(), majmo3_fields.clone()));
 
         let mohallil_fields = vec![
             ("التيار".to_string(), ShahinType::Ref(Box::new(ShahinType::Struct("تيار_مفردات".to_string(), tiar_fields.clone())), false)),
@@ -1139,7 +1173,7 @@ impl SemanticAnalyzer {
         ];
         let mohallil_type = ShahinType::Struct("محلل".to_string(), mohallil_fields.clone());
         let _ = result.scopes[0].define("محلل".to_string(), mohallil_type);
-        result.structs.insert("محلل".to_string(), mohallil_fields);
+        result.pending_structs.push(("محلل".to_string(), mohallil_fields));
 
         // Pre-register self-host helper functions (for forward references)
         // Only register if not already defined in the scope
@@ -1154,7 +1188,6 @@ impl SemanticAnalyzer {
             if !result.scopes[0].contains(name) {
                 let func_type = ShahinType::Function(params.clone(), Box::new(ret.clone()));
                 let _ = result.scopes[0].define(name.to_string(), func_type.clone());
-                result.defined_functions.insert(name.to_string(), (params, ret));
             }
         }
 
@@ -1170,9 +1203,9 @@ impl SemanticAnalyzer {
     }
 
     // إضافة السمات القياسية (Debug, Clone, Copy)
-    fn register_std_traits(traits: &mut HashMap<String, TraitInfo>) {
+    fn register_std_traits(&mut self) {
         // سمة التصحيح (Debug)
-        traits.insert(
+        self.add_trait(
             "تصحيح".to_string(),
             TraitInfo {
                 name: "تصحيح".to_string(),
@@ -1186,7 +1219,7 @@ impl SemanticAnalyzer {
         );
 
         // سمة النسخ (Clone)
-        traits.insert(
+        self.add_trait(
             "نسخ".to_string(),
             TraitInfo {
                 name: "نسخ".to_string(),
@@ -1205,7 +1238,7 @@ impl SemanticAnalyzer {
         );
 
         // سمة النسخ المباشر (Copy)
-        traits.insert(
+        self.add_trait(
             "نسخ_مباشر".to_string(),
             TraitInfo {
                 name: "نسخ_مباشر".to_string(),
@@ -1219,7 +1252,7 @@ impl SemanticAnalyzer {
         );
 
         // سمة الطباعة (Print/Debug)
-        traits.insert(
+        self.add_trait(
             "قابل_للطباعة".to_string(),
             TraitInfo {
                 name: "قابل_للطباعة".to_string(),
@@ -1238,7 +1271,7 @@ impl SemanticAnalyzer {
         );
 
         // سمة الـ Drop (Destructor) - RAII
-        traits.insert(
+        self.add_trait(
             "حذف".to_string(),
             TraitInfo {
                 name: "حذف".to_string(),
@@ -1426,10 +1459,10 @@ impl SemanticAnalyzer {
         base_name: &str,
         params: Vec<ShahinType>,
     ) -> ShahinType {
-        let tp_info = if let Some(info) = self.generic_structs.get(base_name) {
-            Some(info.clone())
-        } else if let Some(info) = self.generic_enums.get(base_name) {
-            Some(info.clone())
+        let tp_info = if let Some(info) = self.get_generic_struct(base_name) {
+            Some(info.to_vec())
+        } else if let Some(info) = self.get_generic_enum(base_name) {
+            Some(info.to_vec())
         } else {
             None
         };
@@ -1442,18 +1475,19 @@ impl SemanticAnalyzer {
 
             let mut subst = HashMap::new();
             for (i, info) in tp_info.iter().enumerate() {
-                if let ShahinType::TypeVar(id) = &info.type_var {
+                {
+                    let id = info.type_var;
                     let arg_type = params[i].clone();
 
                     // Check trait bounds
                     self.check_trait_bounds(&arg_type, &info.bounds, None);
 
-                    subst.insert(*id, arg_type);
+                    subst.insert(id, arg_type);
                 }
             }
 
             // Check if it's a struct
-            if let Some(fields) = self.structs.get(base_name).cloned() {
+            if let Some(fields) = self.get_struct(base_name) {
                 let instantiated_fields = fields
                     .into_iter()
                     .map(|(n, t)| (n, self.apply_subst(t, &subst)))
@@ -1471,7 +1505,7 @@ impl SemanticAnalyzer {
             }
 
             // Check if it's an enum
-            if let Some(variants) = self.enums.get(base_name).cloned() {
+            if let Some(variants) = self.get_enum(base_name) {
                 let instantiated_variants = variants
                     .into_iter()
                     .map(|v| EnumVariantInfo {
@@ -1527,16 +1561,16 @@ impl SemanticAnalyzer {
             return true;
         }
 
-        if let Some(impls) = self.trait_impls.get(&normalized_trait) {
-            match ty {
-                ShahinType::Struct(name, _) => impls.contains_key(&name),
-                ShahinType::Enum(name, _) => impls.contains_key(&name),
-                // Check if trait is implemented for any type
-                _ => false,
+        if let Some(name) = match ty {
+            ShahinType::Struct(name, _) | ShahinType::Enum(name, _) => Some(name),
+            _ => None,
+        } {
+            if self.has_trait_impl(&normalized_trait, &name) {
+                return true;
             }
-        } else {
-            false
         }
+
+        false
     }
 
     /// Check standard (built-in) traits
@@ -1855,9 +1889,8 @@ impl SemanticAnalyzer {
                         // Check if the base type is a generic enum definition
                         // Try both normalized and original name
                         let type_params = self
-                            .generic_enums
-                            .get(&normalized)
-                            .or_else(|| self.generic_enums.get(base_name));
+                            .get_generic_enum(&normalized)
+                            .or_else(|| self.get_generic_enum(base_name));
 
                         if let Some(_type_params) = type_params {
                             // This is a generic type being instantiated
@@ -1865,7 +1898,7 @@ impl SemanticAnalyzer {
                             // We need to substitute the type parameters
 
                             // Create a new enum type with substituted type parameters
-                            if let Some(variants) = self.enums.get(&normalized) {
+                            if let Some(variants) = self.get_enum(&normalized) {
                                 // Clone the variants and substitute type variables
                                 let mut substituted_variants: Vec<EnumVariantInfo> = Vec::new();
                                 for variant in variants {
@@ -1887,13 +1920,13 @@ impl SemanticAnalyzer {
                         }
 
                         // Also check generic structs
-                        if let Some(type_param_info) = self.generic_structs.get(&normalized) {
+                        if let Some(type_param_info) = self.get_generic_struct(&normalized) {
                             eprintln!(
                                 "DEBUG string_to_type: FOUND generic_structs for '{}'",
                                 normalized
                             );
                             // This is a generic struct being used
-                            if let Some(fields) = self.structs.get(&normalized) {
+                            if let Some(fields) = self.get_struct(&normalized) {
                                 // Create substitution mapping: struct's type var ID -> provided type
                                 // The key insight: we need to use the type param's TYPE VAR ID from the struct definition
                                 // not from the provided params (which may be Unknown if type param is out of scope)
@@ -1903,9 +1936,9 @@ impl SemanticAnalyzer {
                                 for (i, param_info) in type_param_info.iter().enumerate() {
                                     if i < params.len() {
                                         // Get the type var ID from the struct's param
-                                        if let ShahinType::TypeVar(struct_tp_id) =
-                                            &param_info.type_var
                                         {
+                                            let struct_tp_id = param_info.type_var;
+
                                             // The provided param might be Unknown if type param is out of scope
                                             // So we need to look it up from the param_info directly
                                             // Actually, let's use the param name and look it up
@@ -1921,13 +1954,13 @@ impl SemanticAnalyzer {
                                                     // Use the struct's type var - this shouldn't happen normally
                                                     // but let's handle it gracefully
                                                     subst.insert(
-                                                        *struct_tp_id,
-                                                        param_info.type_var.clone(),
+                                                        struct_tp_id,
+                                                        ShahinType::TypeVar(param_info.type_var),
                                                     );
                                                 }
                                                 _ => {
                                                     subst.insert(
-                                                        *struct_tp_id,
+                                                        struct_tp_id,
                                                         provided_type.clone(),
                                                     );
                                                 }
@@ -1979,10 +2012,10 @@ impl SemanticAnalyzer {
         }
 
         // Check user-defined structs/enums FIRST to allow names that normalize to built-in keywords
-        if let Some(fields) = self.structs.get(&normalized).cloned() {
+        if let Some(fields) = self.get_struct(&normalized) {
             return ShahinType::Struct(normalized, fields);
         }
-        if let Some(variants) = self.enums.get(&normalized).cloned() {
+        if let Some(variants) = self.get_enum(&normalized) {
             return ShahinType::Enum(normalized, variants);
         }
 
@@ -2096,7 +2129,7 @@ impl SemanticAnalyzer {
         self.scopes.last_mut().unwrap_or_else(|| {
             // INV-S2: Scope stack must never be empty
             // If empty, this indicates a critical invariant violation
-            panic!("ICE-019: Scope stack empty - INV-S2 violated. This should never happen in production code.")
+            panic!("[ICE-019] INV-S2 violated: Scope stack empty")
         })
     }
 
@@ -2252,7 +2285,793 @@ impl SemanticAnalyzer {
         self.ownership.register_function_signature(sig);
     }
 
+    /// Insert a function into the active storage (arena if available, else pending buffer).
+    fn add_function(&mut self, name: String, params: Vec<ShahinType>, ret: ShahinType) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, pool| {
+                arena.register_function_legacy(&name, params, ret, pool);
+            });
+        } else {
+            self.pending_functions.push(
+                PendingFunctionRegistration { name, params, return_type: ret }
+            );
+        }
+    }
+
+    /// Look up a function from the active storage.
+    fn get_function(&self, name: &str) -> Option<(Vec<ShahinType>, ShahinType)> {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_function_legacy(name, &*pool) }
+        } else {
+            self.pending_functions.iter()
+                .find(|f| f.name == name)
+                .map(|f| (f.params.clone(), f.return_type.clone()))
+        }
+    }
+
+    /// Check if a function exists in the active storage.
+    fn has_function(&self, name: &str) -> bool {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).has_function_legacy(name, &*pool) }
+        } else {
+            self.pending_functions.iter().any(|f| f.name == name)
+        }
+    }
+
+    /// Iterate over all functions in the active storage.
+    fn for_each_function(
+        &self,
+        mut f: impl FnMut(&str, &[ShahinType], &ShahinType),
+    ) {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            let items = unsafe { (*arena).iter_function_registry_legacy(&*pool) };
+            for (name, params, ret) in items {
+                f(&name, &params, &ret);
+            }
+        } else {
+            for reg in &self.pending_functions {
+                f(&reg.name, &reg.params, &reg.return_type);
+            }
+        }
+    }
+
+    // ── Function return type helpers (transitional) ────────────────
+    // SSOT: function_registry in Arena. This helper provides read access
+    // to the Arena when available, falling back to self.function_return_types.
+
+    fn add_function_return_type(&mut self, name: String, ret_type: ShahinType) {
+        // Always write to the legacy fallback (needed by ast_to_mir's @name lookups)
+        self.function_return_types.insert(name.clone(), ret_type.clone());
+        self.function_return_types.insert(format!("@{}", name), ret_type);
+    }
+
+    #[allow(dead_code)]
+    fn get_function_return_type(&self, name: &str) -> Option<ShahinType> {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_function_return_type_legacy(name, &*pool) }
+                .or_else(|| self.function_return_types.get(name).cloned())
+        } else {
+            self.function_return_types.get(name).cloned()
+        }
+    }
+
+    fn has_function_return_type(&self, name: &str) -> bool {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            let found = unsafe { (*arena).lookup_function_return_type_legacy(name, &*pool).is_some() };
+            found
+                || self.function_return_types.contains_key(name)
+                || self.function_return_types.contains_key(&format!("@{}", name))
+        } else {
+            self.function_return_types.contains_key(name)
+                || self.function_return_types.contains_key(&format!("@{}", name))
+        }
+    }
+
+    // ── Struct helpers (transitional, mirror defined_functions pattern) ──
+
+    pub fn add_struct(&mut self, name: String, fields: Vec<(String, ShahinType)>) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, pool| {
+                arena.register_struct_legacy(&name, fields, pool);
+            });
+        } else {
+            self.pending_structs.push((name, fields));
+        }
+    }
+
+    fn get_struct(&self, name: &str) -> Option<Vec<(String, ShahinType)>> {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_struct_legacy(name, &*pool) }
+        } else {
+            self.pending_structs.iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, fields)| fields.clone())
+        }
+    }
+
+    fn has_struct(&self, name: &str) -> bool {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).has_struct_legacy(name, &*pool) }
+        } else {
+            self.pending_structs.iter().any(|(n, _)| n == name)
+        }
+    }
+
+    /// Build a snapshot HashMap from all structs (arena + pending) for external callers.
+    /// Used by the legacy MIR generation path.
+    pub fn get_structs_snapshot(&self) -> HashMap<String, Vec<(String, ShahinType)>> {
+        let mut map = HashMap::new();
+        self.for_each_struct(|name, fields| {
+            map.insert(name.to_string(), fields.to_vec());
+        });
+        map
+    }
+
+    pub fn get_enums_snapshot(&self) -> HashMap<String, Vec<EnumVariantInfo>> {
+        let mut map = HashMap::new();
+        self.for_each_enum(|name, variants| {
+            map.insert(name.to_string(), variants.to_vec());
+        });
+        map
+    }
+
+    /// Build a snapshot HashMap from all function return types (arena SSOT + fallback).
+    /// Includes both `name` and `@name` entries needed by ast_to_mir's internal lookups.
+    /// Used by the legacy MIR/IR generation path.
+    pub fn get_function_return_types_snapshot(&self) -> HashMap<String, ShahinType> {
+        let mut map = HashMap::new();
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            let items = unsafe { (*arena).iter_function_registry_legacy(&*pool) };
+            for (name, _params, ret_type) in items {
+                map.insert(name.clone(), ret_type.clone());
+                map.insert(format!("@{}", name), ret_type);
+            }
+        } else {
+            map = self.function_return_types.clone();
+        }
+        map
+    }
+
+    /// Build a snapshot HashMap from all instantiated struct types.
+    pub fn get_instantiated_struct_types_snapshot(&self) -> HashMap<String, ShahinType> {
+        self.instantiated_struct_types.clone()
+    }
+
+    /// Build a snapshot HashMap from all required instantiations.
+    pub fn get_required_instantiations_snapshot(&self) -> HashMap<String, HashSet<Vec<ShahinType>>> {
+        self.required_instantiations.clone()
+    }
+
+    fn for_each_struct(
+        &self,
+        mut f: impl FnMut(&str, &[(String, ShahinType)]),
+    ) {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            let items = unsafe { (*arena).iter_structs_legacy(&*pool) };
+            for (name, fields) in items {
+                f(&name, &fields);
+            }
+        } else {
+            for (name, fields) in &self.pending_structs {
+                f(name, fields);
+            }
+        }
+    }
+
+    // ── Enum helpers (transitional, same pattern as structs) ───────
+
+    pub fn add_enum(&mut self, name: String, variants: Vec<EnumVariantInfo>) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, pool| {
+                arena.register_enum_legacy(&name, variants, pool);
+            });
+        } else {
+            self.pending_enums.push((name, variants));
+        }
+    }
+
+    pub fn get_enum(&self, name: &str) -> Option<Vec<EnumVariantInfo>> {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_enum_legacy(name, &*pool) }
+        } else {
+            self.pending_enums.iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+        }
+    }
+
+    fn has_enum(&self, name: &str) -> bool {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).has_enum_legacy(name, &*pool) }
+        } else {
+            self.pending_enums.iter().any(|(n, _)| n == name)
+        }
+    }
+
+    fn for_each_enum(
+        &self,
+        mut f: impl FnMut(&str, &[EnumVariantInfo]),
+    ) {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            let items = unsafe { (*arena).iter_enums_legacy(&*pool) };
+            for (name, variants) in items {
+                f(&name, &variants);
+            }
+        } else {
+            for (name, variants) in &self.pending_enums {
+                f(name, variants);
+            }
+        }
+    }
+
+    // ── Struct Methods helpers (transitional, same pattern) ──────────
+
+    fn add_struct_method(
+        &mut self,
+        struct_name: &str,
+        method_name: &str,
+        param_types: Vec<ShahinType>,
+        return_type: ShahinType,
+    ) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, pool| {
+                arena.register_struct_method_legacy(struct_name, method_name, param_types, return_type, pool);
+            });
+        } else {
+            self.pending_struct_methods
+                .entry(struct_name.to_string())
+                .or_insert_with(HashMap::new)
+                .insert(method_name.to_string(), (param_types, return_type));
+        }
+    }
+
+    fn set_struct_methods(
+        &mut self,
+        struct_name: &str,
+        methods: HashMap<String, (Vec<ShahinType>, ShahinType)>,
+    ) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, pool| {
+                arena.register_struct_methods_bulk_legacy(struct_name, methods, pool);
+            });
+        } else {
+            self.pending_struct_methods.insert(struct_name.to_string(), methods);
+        }
+    }
+
+    fn get_struct_method(
+        &self,
+        struct_name: &str,
+        method_name: &str,
+    ) -> Option<(Vec<ShahinType>, ShahinType)> {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_struct_method_legacy(struct_name, method_name, &*pool) }
+        } else {
+            self.pending_struct_methods
+                .get(struct_name)?
+                .get(method_name)
+                .cloned()
+        }
+    }
+
+    fn has_struct_methods_for_struct(&self, struct_name: &str) -> bool {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).has_struct_methods_legacy(struct_name, &*pool) }
+        } else {
+            self.pending_struct_methods.contains_key(struct_name)
+        }
+    }
+
+    #[allow(dead_code)]
+    fn get_struct_methods_owned(
+        &self,
+        struct_name: &str,
+    ) -> Option<HashMap<String, (Vec<ShahinType>, ShahinType)>> {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).get_struct_methods_legacy(struct_name, &*pool) }
+        } else {
+            self.pending_struct_methods.get(struct_name).cloned()
+        }
+    }
+
+    fn iter_struct_methods(
+        &self,
+    ) -> Vec<(String, HashMap<String, (Vec<ShahinType>, ShahinType)>)> {
+        if let Some((arena, pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).iter_struct_methods_legacy(&*pool) }
+        } else {
+            self.pending_struct_methods
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        }
+    }
+
+    // ── Destructor helper (transitional) ────────────────────────────
+
+    fn register_destructor(&mut self, type_name: &str, destructor_name: &str) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, _pool| {
+                arena.register_destructor(type_name, destructor_name);
+            });
+        } else {
+            self.custom_destructors
+                .insert(type_name.to_string(), destructor_name.to_string());
+        }
+    }
+
+    #[allow(dead_code)]
+    fn has_destructor(&self, type_name: &str) -> bool {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).has_destructor(type_name) }
+        } else {
+            self.custom_destructors.contains_key(type_name)
+        }
+    }
+
+    #[allow(dead_code)]
+    fn lookup_destructor(&self, type_name: &str) -> Option<&str> {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_destructor(type_name) }
+        } else {
+            self.custom_destructors.get(type_name).map(|s| s.as_str())
+        }
+    }
+
+    // ── Trait helpers (transitional) ────────────────────────────────
+
+    fn add_trait(&mut self, name: String, info: TraitInfo) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, pool| {
+                arena.register_trait_legacy(&name, info, pool);
+            });
+        } else {
+            self.pending_traits.retain(|(n, _)| n != &name);
+            self.pending_traits.push((name, info));
+        }
+    }
+
+    fn get_trait(&self, name: &str) -> Option<&TraitInfo> {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_trait_legacy(name) }
+        } else {
+            self.pending_traits.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v)
+        }
+    }
+
+    fn has_trait(&self, name: &str) -> bool {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).has_trait_legacy(name) }
+        } else {
+            self.pending_traits.iter().rev().any(|(n, _)| n == name)
+        }
+    }
+
+    #[allow(dead_code)]
+    fn for_each_trait(&self, mut f: impl FnMut(&str, &TraitInfo)) {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            let items = unsafe { (*arena).iter_traits_legacy() };
+            for (name, info) in items {
+                f(&name, &info);
+            }
+        } else {
+            for (name, info) in &self.pending_traits {
+                f(name, info);
+            }
+        }
+    }
+
+    // ── Trait Impl helpers (transitional) ───────────────────────────
+
+    fn add_trait_impl(
+        &mut self,
+        trait_name: String,
+        struct_name: String,
+        methods: HashMap<String, (Vec<ShahinType>, ShahinType)>,
+    ) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, pool| {
+                arena.register_trait_impl_legacy(&trait_name, &struct_name, methods, pool);
+            });
+        } else {
+            self.pending_trait_impls.retain(|(t, s, _)| t != &trait_name || s != &struct_name);
+            self.pending_trait_impls.push((trait_name, struct_name, methods));
+        }
+    }
+
+    #[allow(dead_code)]
+    fn get_trait_impl(
+        &self,
+        trait_name: &str,
+        struct_name: &str,
+    ) -> Option<&HashMap<String, (Vec<ShahinType>, ShahinType)>> {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_trait_impl_legacy(trait_name, struct_name) }
+        } else {
+            self.pending_trait_impls
+                .iter()
+                .rev()
+                .find(|(t, s, _)| t == trait_name && s == struct_name)
+                .map(|(_, _, m)| m)
+        }
+    }
+
+    fn has_trait_impl(&self, trait_name: &str, struct_name: &str) -> bool {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).has_trait_impl_legacy(trait_name, struct_name) }
+        } else {
+            self.pending_trait_impls
+                .iter()
+                .any(|(t, s, _)| t == trait_name && s == struct_name)
+        }
+    }
+
+    fn for_each_trait_impl(
+        &self,
+        mut f: impl FnMut(&str, &HashMap<String, HashMap<String, (Vec<ShahinType>, ShahinType)>>),
+    ) {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            let items = unsafe { (*arena).iter_trait_impls_legacy() };
+            for (trait_name, impls) in items {
+                f(&trait_name, &impls);
+            }
+        } else {
+            // Group pending entries by trait name
+            let mut grouped: HashMap<&str, HashMap<&str, &HashMap<String, (Vec<ShahinType>, ShahinType)>>> = HashMap::new();
+            for (t, s, m) in &self.pending_trait_impls {
+                grouped.entry(t).or_default().insert(s, m);
+            }
+            // Convert to expected format
+            let grouped_owned: HashMap<String, HashMap<String, HashMap<String, (Vec<ShahinType>, ShahinType)>>> = grouped
+                .into_iter()
+                .map(|(t, inner)| {
+                    let inner_owned = inner.into_iter().map(|(s, m)| (s.to_string(), (*m).clone())).collect();
+                    (t.to_string(), inner_owned)
+                })
+                .collect();
+            for (trait_name, impls) in &grouped_owned {
+                f(trait_name, impls);
+            }
+        }
+    }
+
+    // ── Generic Struct helpers (transitional) ───────────────────────
+
+    fn add_generic_struct(&mut self, name: String, params: Vec<GenericParamInfo>) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, _pool| {
+                arena.register_generic_struct_legacy(&name, params);
+            });
+        } else {
+            self.pending_generic_structs.retain(|(n, _)| n != &name);
+            self.pending_generic_structs.push((name, params));
+        }
+    }
+
+    fn get_generic_struct(&self, name: &str) -> Option<&[GenericParamInfo]> {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_generic_struct_legacy(name) }
+        } else {
+            self.pending_generic_structs
+                .iter()
+                .rev()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.as_slice())
+        }
+    }
+
+    fn has_generic_struct(&self, name: &str) -> bool {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).has_generic_struct_legacy(name) }
+        } else {
+            self.pending_generic_structs.iter().rev().any(|(n, _)| n == name)
+        }
+    }
+
+    #[allow(dead_code)]
+    fn for_each_generic_struct(&self, mut f: impl FnMut(&str, &[GenericParamInfo])) {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            let items = unsafe { (*arena).iter_generic_structs_legacy() };
+            for (name, params) in items {
+                f(&name, &params);
+            }
+        } else {
+            for (name, params) in &self.pending_generic_structs {
+                f(name, params);
+            }
+        }
+    }
+
+    // ── Generic Function helpers (transitional) ─────────────────────
+
+    fn add_generic_function(&mut self, name: String, params: Vec<GenericParamInfo>) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, _pool| {
+                arena.register_generic_function_legacy(&name, params);
+            });
+        } else {
+            self.pending_generic_functions.retain(|(n, _)| n != &name);
+            self.pending_generic_functions.push((name, params));
+        }
+    }
+
+    fn get_generic_function(&self, name: &str) -> Option<&[GenericParamInfo]> {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_generic_function_legacy(name) }
+        } else {
+            self.pending_generic_functions
+                .iter()
+                .rev()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.as_slice())
+        }
+    }
+
+    fn has_generic_function(&self, name: &str) -> bool {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).has_generic_function_legacy(name) }
+        } else {
+            self.pending_generic_functions.iter().rev().any(|(n, _)| n == name)
+        }
+    }
+
+    #[allow(dead_code)]
+    fn for_each_generic_function(&self, mut f: impl FnMut(&str, &[GenericParamInfo])) {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            let items = unsafe { (*arena).iter_generic_functions_legacy() };
+            for (name, params) in items {
+                f(&name, &params);
+            }
+        } else {
+            for (name, params) in &self.pending_generic_functions {
+                f(name, params);
+            }
+        }
+    }
+
+    // ── Generic Enum helpers (transitional) ─────────────────────────
+
+    fn add_generic_enum(&mut self, name: String, params: Vec<GenericParamInfo>) {
+        if self.arena_for_analysis.is_some() {
+            self.with_arena_mut(|arena, _pool| {
+                arena.register_generic_enum_legacy(&name, params);
+            });
+        } else {
+            self.pending_generic_enums.retain(|(n, _)| n != &name);
+            self.pending_generic_enums.push((name, params));
+        }
+    }
+
+    fn get_generic_enum(&self, name: &str) -> Option<&[GenericParamInfo]> {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).lookup_generic_enum_legacy(name) }
+        } else {
+            self.pending_generic_enums
+                .iter()
+                .rev()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.as_slice())
+        }
+    }
+
+    #[allow(dead_code)]
+    fn has_generic_enum(&self, name: &str) -> bool {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            unsafe { (*arena).has_generic_enum_legacy(name) }
+        } else {
+            self.pending_generic_enums.iter().rev().any(|(n, _)| n == name)
+        }
+    }
+
+    #[allow(dead_code)]
+    fn for_each_generic_enum(&self, mut f: impl FnMut(&str, &[GenericParamInfo])) {
+        if let Some((arena, _pool)) = self
+            .arena_for_analysis
+            .zip(self.pool_for_analysis)
+        {
+            let items = unsafe { (*arena).iter_generic_enums_legacy() };
+            for (name, params) in items {
+                f(&name, &params);
+            }
+        } else {
+            for (name, params) in &self.pending_generic_enums {
+                f(name, params);
+            }
+        }
+    }
+
+    /// Run semantic analysis, storing function metadata in the provided
+    /// SemanticArena. This is the canonical analysis path.
+    pub fn analyze_with_arena(
+        &mut self,
+        program: &Program,
+        pool: &mut InternPool,
+        arena: &mut crate::semantic_arena::SemanticArena,
+    ) {
+        // Flush any pre-registered structs (from new()) into the arena
+        let pending = std::mem::take(&mut self.pending_structs);
+        for (name, fields) in pending {
+            arena.register_struct_legacy(&name, fields, pool);
+        }
+        // INV-12: After flush, pending buffers must be empty — Arena is the sole owner
+        debug_assert!(self.pending_structs.is_empty());
+
+        // Flush any pre-registered functions (from new() or pre-analysis) into the arena
+        let pending_fns = std::mem::take(&mut self.pending_functions);
+        for reg in pending_fns {
+            arena.register_function_legacy(&reg.name, reg.params, reg.return_type, pool);
+        }
+        // INV-12, INV-13: Registration Queues are ephemeral
+        debug_assert!(self.pending_functions.is_empty());
+
+        // Flush any pre-registered struct methods into the arena
+        let pending_sm = std::mem::take(&mut self.pending_struct_methods);
+        for (struct_name, methods) in pending_sm {
+            arena.register_struct_methods_bulk_legacy(&struct_name, methods, pool);
+        }
+        debug_assert!(self.pending_struct_methods.is_empty());
+
+        // Flush any pre-registered enums into the arena
+        let pending_enums = std::mem::take(&mut self.pending_enums);
+        for (name, variants) in pending_enums {
+            arena.register_enum_legacy(&name, variants, pool);
+        }
+        debug_assert!(self.pending_enums.is_empty());
+
+        // Flush traits
+        let pending_traits = std::mem::take(&mut self.pending_traits);
+        for (name, info) in pending_traits {
+            arena.register_trait_legacy(&name, info, pool);
+        }
+        debug_assert!(self.pending_traits.is_empty());
+
+        // Flush trait impls (group by trait name)
+        let pending_trait_impls = std::mem::take(&mut self.pending_trait_impls);
+        let mut grouped_trait_impls: HashMap<String, HashMap<String, HashMap<String, (Vec<ShahinType>, ShahinType)>>> = HashMap::new();
+        for (trait_name, struct_name, methods) in pending_trait_impls {
+            grouped_trait_impls
+                .entry(trait_name)
+                .or_default()
+                .insert(struct_name, methods);
+        }
+        for (trait_name, impls_for_trait) in grouped_trait_impls {
+            for (struct_name, methods) in impls_for_trait {
+                arena.register_trait_impl_legacy(&trait_name, &struct_name, methods, pool);
+            }
+        }
+        debug_assert!(self.pending_trait_impls.is_empty());
+
+        // Flush generic structs
+        let pending_generic_structs = std::mem::take(&mut self.pending_generic_structs);
+        for (name, params) in pending_generic_structs {
+            arena.register_generic_struct_legacy(&name, params);
+        }
+        debug_assert!(self.pending_generic_structs.is_empty());
+
+        // Flush generic functions
+        let pending_generic_functions = std::mem::take(&mut self.pending_generic_functions);
+        for (name, params) in pending_generic_functions {
+            arena.register_generic_function_legacy(&name, params);
+        }
+        debug_assert!(self.pending_generic_functions.is_empty());
+
+        // Flush generic enums
+        let pending_generic_enums = std::mem::take(&mut self.pending_generic_enums);
+        for (name, params) in pending_generic_enums {
+            arena.register_generic_enum_legacy(&name, params);
+        }
+        debug_assert!(self.pending_generic_enums.is_empty());
+
+        self.arena_for_analysis = Some(arena as *mut _);
+        self.pool_for_analysis = Some(pool as *mut _);
+        self.analyze_inner(program);
+        self.arena_for_analysis = None;
+        self.pool_for_analysis = None;
+    }
+
+    /// Backward-compatible analyze (for tests). Uses pending buffers internally.
     pub fn analyze(&mut self, program: &Program) {
+        self.analyze_inner(program);
+    }
+
+    /// Shared analysis logic, called by both analyze() and analyze_with_arena().
+    fn analyze_inner(&mut self, program: &Program) {
         println!("🔍 بدء التحليل الدلالي (على AST)...");
 
         // Phase 1: Pre-register all function signatures (without analyzing bodies)
@@ -2462,7 +3281,7 @@ impl SemanticAnalyzer {
         }
 
         // Register the trait
-        self.traits.insert(
+        self.add_trait(
             trait_name.clone(),
             TraitInfo {
                 name: trait_name,
@@ -2486,7 +3305,7 @@ impl SemanticAnalyzer {
         println!("  ✓ تطبيق سمة '{}' على هيكل '{}'", trait_name, struct_name);
 
         // Verify the trait exists (clone to avoid borrow issues)
-        let trait_exists = self.traits.contains_key(&trait_name);
+        let trait_exists = self.has_trait(&trait_name);
         if !trait_exists {
             self.add_error(
                 format!("السمة '{}' غير معرَّفة", trait_name),
@@ -2498,8 +3317,8 @@ impl SemanticAnalyzer {
 
         // Verify the struct exists - check both original and normalized names
         let normalized_struct = Self::normalize_arabic_name(&struct_name);
-        let struct_exists = self.structs.contains_key(&struct_name)
-            || self.structs.contains_key(&normalized_struct);
+        let struct_exists = self.has_struct(&struct_name)
+            || self.has_struct(&normalized_struct);
         if !struct_exists {
             self.add_error(
                 format!("الهيكل '{}' غير معرَّف", struct_name),
@@ -2511,17 +3330,15 @@ impl SemanticAnalyzer {
 
         // Get the trait info (clone it)
         let trait_info = self
-            .traits
-            .get(&trait_name)
+            .get_trait(&trait_name)
             .cloned()
             .or_else(|| {
-                self.traits
-                    .get(&Self::normalize_arabic_name(&trait_name))
+                self.get_trait(&Self::normalize_arabic_name(&trait_name))
                     .cloned()
             })
             .unwrap_or_else(|| {
                 // Fallback to std trait if not found
-                self.traits.get("قابل_للطباعة").cloned().unwrap_or_else(|| {
+                self.get_trait("قابل_للطباعة").cloned().unwrap_or_else(|| {
                     // If std trait also not found, create default
                     TraitInfo {
                         name: String::new(),
@@ -2664,22 +3481,16 @@ impl SemanticAnalyzer {
 
         // Store the trait implementation (normalize struct name for consistent lookup)
         let normalized_struct_for_impl = Self::normalize_arabic_name(&struct_name);
-        let trait_impls_for_struct = self
-            .trait_impls
-            .entry(trait_name.clone())
-            .or_insert_with(HashMap::new);
-        trait_impls_for_struct.insert(normalized_struct_for_impl.clone(), impl_methods.clone());
+        self.add_trait_impl(trait_name.clone(), normalized_struct_for_impl.clone(), impl_methods.clone());
 
         // Also add trait methods to struct_methods so MIR generator can find them
         // This is needed because trait methods are generated as regular functions
-        let struct_methods_entry = self
-            .struct_methods
-            .entry(normalized_struct_for_impl.clone())
-            .or_insert_with(HashMap::new);
         for (method_name, (param_types, return_type)) in &impl_methods {
-            struct_methods_entry.insert(
-                method_name.clone(),
-                (param_types.clone(), return_type.clone()),
+            self.add_struct_method(
+                &normalized_struct_for_impl,
+                method_name,
+                param_types.clone(),
+                return_type.clone(),
             );
         }
 
@@ -2742,18 +3553,18 @@ impl SemanticAnalyzer {
                 self.imported_programs.push(imported_program);
 
                 // Copy over the types from the imported module — only public symbols
-                for (name, func) in import_analyzer.defined_functions {
-                    if import_analyzer.public_symbols.contains(&name)
-                        && !self.defined_functions.contains_key(&name)
+                import_analyzer.for_each_function(|name, params, ret| {
+                    if import_analyzer.public_symbols.contains(name)
+                        && !self.has_function(name)
                     {
-                        self.defined_functions.insert(name.clone(), func.clone());
+                        self.add_function(name.to_string(), params.to_vec(), ret.clone());
 
                         // Also add to scope so it can be found during call resolution
                         let func_type =
-                            ShahinType::Function(func.0.clone(), Box::new(func.1.clone()));
-                        let _ = self.current_scope().define(name, func_type);
+                            ShahinType::Function(params.to_vec(), Box::new(ret.clone()));
+                        let _ = self.current_scope().define(name.to_string(), func_type);
                     }
-                }
+                });
 
                 // Copy function ownership signatures from imported module
                 let import_sigs: Vec<(String, FunctionOwnershipSignature)> = import_analyzer
@@ -2771,56 +3582,57 @@ impl SemanticAnalyzer {
                 }
 
                 // Copy structs
-                for (name, fields) in import_analyzer.structs {
+                let import_structs = import_analyzer.get_structs_snapshot();
+                for (name, fields) in import_structs {
                     if import_analyzer.public_symbols.contains(&name)
-                        && !self.structs.contains_key(&name)
+                        && !self.has_struct(&name)
                     {
-                        self.structs.insert(name, fields);
+                        self.add_struct(name, fields);
                     }
                 }
 
                 // Copy enums
-                for (name, variants) in import_analyzer.enums {
-                    if import_analyzer.public_symbols.contains(&name)
-                        && !self.enums.contains_key(&name)
+                for (name, variants) in &import_analyzer.pending_enums {
+                    if import_analyzer.public_symbols.contains(name)
+                        && !self.has_enum(name)
                     {
-                        self.enums.insert(name, variants);
+                        self.add_enum(name.clone(), variants.clone());
                     }
                 }
 
                 // Copy generic functions
-                for (name, params) in import_analyzer.generic_functions {
-                    if import_analyzer.public_symbols.contains(&name)
-                        && !self.generic_functions.contains_key(&name)
+                for (name, params) in &import_analyzer.pending_generic_functions {
+                    if import_analyzer.public_symbols.contains(name)
+                        && !self.has_generic_function(name)
                     {
-                        self.generic_functions.insert(name, params);
+                        self.add_generic_function(name.clone(), params.clone());
                     }
                 }
 
                 // Copy generic structs
-                for (name, params) in import_analyzer.generic_structs {
-                    if import_analyzer.public_symbols.contains(&name)
-                        && !self.generic_structs.contains_key(&name)
+                for (name, params) in &import_analyzer.pending_generic_structs {
+                    if import_analyzer.public_symbols.contains(name)
+                        && !self.has_generic_struct(name)
                     {
-                        self.generic_structs.insert(name, params);
+                        self.add_generic_struct(name.clone(), params.clone());
                     }
                 }
 
                 // Copy struct methods (only for public structs)
-                for (struct_name, methods) in import_analyzer.struct_methods {
+                for (struct_name, methods) in import_analyzer.iter_struct_methods() {
                     if import_analyzer.public_symbols.contains(&struct_name)
-                        && !self.struct_methods.contains_key(&struct_name)
+                        && !self.has_struct_methods_for_struct(&struct_name)
                     {
-                        self.struct_methods.insert(struct_name, methods);
+                        self.set_struct_methods(&struct_name, methods);
                     }
                 }
 
                 // Copy function return types
-                for (name, ret_type) in import_analyzer.function_return_types {
+                for (name, ret_type) in import_analyzer.get_function_return_types_snapshot() {
                     if import_analyzer.public_symbols.contains(&name)
-                        && !self.function_return_types.contains_key(&name)
+                        && !self.has_function_return_type(&name)
                     {
-                        self.function_return_types.insert(name, ret_type);
+                        self.add_function_return_type(name, ret_type);
                     }
                 }
 
@@ -2965,7 +3777,7 @@ impl SemanticAnalyzer {
         // Add type parameters from the struct to the scope so methods can use them
         // Use the SAME TypeVars from generic_structs to ensure consistency
         let type_params: Vec<(String, ShahinType)> =
-            if let Some(tp_info) = self.generic_structs.get(&normalized_struct_name) {
+            if let Some(tp_info) = self.get_generic_struct(&normalized_struct_name) {
                 tp_info
                     .iter()
                     .map(|tp| {
@@ -2973,7 +3785,7 @@ impl SemanticAnalyzer {
                             "    - Using existing TypeVar {:?} for type param '{}'",
                             tp.type_var, tp.name
                         );
-                        (tp.name.clone(), tp.type_var.clone())
+                        (tp.name.clone(), ShahinType::TypeVar(tp.type_var))
                     })
                     .collect()
             } else {
@@ -3034,7 +3846,7 @@ impl SemanticAnalyzer {
                     );
                 }
             }
-            self.struct_methods.insert(name.clone(), methods_map);
+            self.set_struct_methods(&name, methods_map);
         } else {
             self.add_error(
                 format!("الهيكل '{}' غير معرّف", struct_name),
@@ -3059,13 +3871,14 @@ impl SemanticAnalyzer {
 
         for tp in &stmt.type_params {
             let tv = self.new_type_var();
+            let var_id = match &tv { ShahinType::TypeVar(id) => *id, _ => 0 };
             let tp_name = tp.name.value.clone();
 
             let bounds: Vec<String> = tp.bounds.iter().map(|b| b.value.clone()).collect();
 
             type_params_info.push(GenericParamInfo {
                 name: tp_name.clone(),
-                type_var: tv.clone(),
+                type_var: var_id,
                 bounds: bounds.clone(),
             });
 
@@ -3084,7 +3897,7 @@ impl SemanticAnalyzer {
             );
             // Use normalized name to be consistent with lookup in string_to_type
             let normalized = Self::normalize_arabic_name(&struct_name);
-            self.generic_structs.insert(normalized, type_params_info);
+            self.add_generic_struct(normalized, type_params_info);
         }
 
         let mut fields = Vec::new();
@@ -3117,7 +3930,7 @@ impl SemanticAnalyzer {
             normalized_struct_name.clone(),
             ShahinType::Struct(normalized_struct_name.clone(), fields.clone()),
         );
-        self.structs.insert(normalized_struct_name.clone(), fields);
+        self.add_struct(normalized_struct_name.clone(), fields);
 
         // Check for custom destructor (method named "حذف")
         if !stmt.methods.is_empty() {
@@ -3129,8 +3942,7 @@ impl SemanticAnalyzer {
                         "  ✓ Found custom destructor for struct: {}",
                         normalized_struct_name
                     );
-                    self.custom_destructors
-                        .insert(normalized_struct_name.clone(), method_name);
+                    self.register_destructor(&normalized_struct_name, &method_name);
                     break;
                 }
                 }
@@ -3145,12 +3957,12 @@ impl SemanticAnalyzer {
             // Use the SAME TypeVars from generic_structs to ensure consistency
             let normalized = Self::normalize_arabic_name(&struct_name);
             let tp_info_clone: Option<Vec<GenericParamInfo>> =
-                self.generic_structs.get(&normalized).cloned();
+                self.get_generic_struct(&normalized).map(|s| s.to_vec());
             if let Some(tp_info) = tp_info_clone {
                 for tp in tp_info {
                     let tp_name = tp.name.clone();
-                    let tv = tp.type_var.clone();
-                    let _ = self.current_scope().define(tp_name.clone(), tv);
+                    let tv = tp.type_var;
+                    let _ = self.current_scope().define(tp_name.clone(), ShahinType::TypeVar(tv));
                     println!(
                         "    - أضفت معامل النوع '{}' (TypeVar {:?}) للنطاق للطرق",
                         tp_name, tp.type_var
@@ -3251,29 +4063,26 @@ impl SemanticAnalyzer {
                 // Support multiple Arabic forms: ذات, هذا, أنا, etc.
                 let receiver_var_name = "ذات".to_string();
                 if let Some(receiver) = &method.receiver {
-                    // Get the actual struct fields from self.structs
                     // For generic structs, we need to use the fields with type parameters substituted
                     let struct_fields = self
-                        .structs
-                        .get(&normalized_struct_name_for_methods)
-                        .cloned()
+                        .get_struct(&normalized_struct_name_for_methods)
                         .unwrap_or_default();
 
                     // For generic structs, apply type parameter substitution to field types
                     let mut final_fields = struct_fields;
                     // Clone the generic struct info to avoid borrow issues
                     let generic_info = self
-                        .generic_structs
-                        .get(&normalized_struct_name_for_methods)
-                        .cloned();
+                        .get_generic_struct(&normalized_struct_name_for_methods)
+                        .map(|s| s.to_vec());
                     if let Some(tp_info) = generic_info {
                         // Create substitution mapping from type params to their type vars
                         let mut subst = HashMap::new();
                         for tp in &tp_info {
-                            if let ShahinType::TypeVar(id) = &tp.type_var {
+                            {
+                                let id = tp.type_var;
                                 // Check if type param is in scope (was added earlier)
                                 if let Some(in_scope_type) = self.current_scope().get(&tp.name) {
-                                    subst.insert(*id, in_scope_type.clone());
+                                    subst.insert(id, in_scope_type.clone());
                                 }
                             }
                         }
@@ -3347,8 +4156,7 @@ impl SemanticAnalyzer {
                 }
             }
 
-            self.struct_methods
-                .insert(normalized_struct_name_for_methods, methods_map);
+            self.set_struct_methods(&normalized_struct_name_for_methods, methods_map);
         }
     }
 
@@ -3361,6 +4169,7 @@ impl SemanticAnalyzer {
 
         for tp in &stmt.type_params {
             let tv = self.new_type_var();
+            let var_id = match &tv { ShahinType::TypeVar(id) => *id, _ => 0 };
             let tp_name = tp.name.value.clone();
 
             // Extract bounds
@@ -3368,15 +4177,14 @@ impl SemanticAnalyzer {
 
             type_params_info.push(GenericParamInfo {
                 name: tp_name.clone(),
-                type_var: tv.clone(),
+                type_var: var_id,
                 bounds,
             });
             let _ = self.current_scope().define(tp_name, tv);
         }
 
         if !type_params_info.is_empty() {
-            self.generic_enums
-                .insert(enum_name.clone(), type_params_info);
+            self.add_generic_enum(enum_name.clone(), type_params_info);
         }
 
         let mut variant_infos = Vec::new();
@@ -3440,7 +4248,7 @@ impl SemanticAnalyzer {
             .define(normalized_enum_name.clone(), enum_type);
 
         // Also keep a mapping for type resolution
-        self.enums.insert(normalized_enum_name.clone(), variant_infos);
+        self.add_enum(normalized_enum_name.clone(), variant_infos);
 
         // Track public symbols for import visibility
         if stmt.is_public {
@@ -3735,7 +4543,7 @@ impl SemanticAnalyzer {
 
             type_params_info.push(GenericParamInfo {
                 name: param_name.clone(),
-                type_var: type_var.clone(),
+                type_var: match &type_var { ShahinType::TypeVar(id) => *id, _ => 0 },
                 bounds,
             });
         }
@@ -3745,8 +4553,7 @@ impl SemanticAnalyzer {
                 "    - الدالة '{}' تحتوي على معاملات عامة: {:?}",
                 func_name, type_params_info
             );
-            self.generic_functions
-                .insert(func_name.clone(), type_params_info.clone());
+            self.add_generic_function(func_name.clone(), type_params_info.clone());
         }
 
         // --- NEW: Push scope early so signature can use type parameters ---
@@ -3754,7 +4561,7 @@ impl SemanticAnalyzer {
         for tp_info in &type_params_info {
             let _ = self
                 .current_scope()
-                .define(tp_info.name.clone(), tp_info.type_var.clone());
+                .define(tp_info.name.clone(), ShahinType::TypeVar(tp_info.type_var));
         }
 
         // Define function type with parameters and return type
@@ -3779,8 +4586,7 @@ impl SemanticAnalyzer {
         let func_type = ShahinType::Function(param_types.clone(), Box::new(ret_type.clone()));
 
         // Add to defined functions for later validation
-        self.defined_functions
-            .insert(func_name.clone(), (param_types.clone(), ret_type.clone()));
+        self.add_function(func_name.clone(), param_types.clone(), ret_type.clone());
 
         // Check if already defined in the PARENT scope
         let scope_depth = self.scopes.len();
@@ -3796,8 +4602,7 @@ impl SemanticAnalyzer {
             if scope_depth >= 2 {
                 let _ = self.scopes[scope_depth - 2].define(func_name.clone(), func_type.clone());
             }
-            self.defined_functions
-                .insert(func_name.clone(), (param_types.clone(), ret_type.clone()));
+            self.add_function(func_name.clone(), param_types.clone(), ret_type.clone());
             self.pop_scope();
             return;
         }
@@ -3872,12 +4677,7 @@ impl SemanticAnalyzer {
         };
 
         // Store the function return type for MIR-to-IR conversion
-        self.function_return_types
-            .insert(func_name.clone(), ret_type.clone());
-
-        // Also store with Arabic name for lookup
-        self.function_return_types
-            .insert(format!("@{}", func_name.clone()), ret_type.clone());
+        self.add_function_return_type(func_name.clone(), ret_type.clone());
 
         let func_type = ShahinType::Function(param_types, Box::new(ret_type));
         let func_type_str = format!("{}", func_type); // Clone for printing
@@ -4085,13 +4885,13 @@ impl SemanticAnalyzer {
             } else {
                 // Check if this identifier is a type name (for static method calls like TypeName.method())
                 let normalized = Self::normalize_arabic_name(var_name);
-                if let Some(fields) = self.structs.get(&normalized).cloned() {
+                if let Some(fields) = self.get_struct(&normalized) {
                     println!("    ✓ استخدام ك类型: {} : هيكل {}", var_name, normalized);
                     return ShahinType::Struct(normalized, fields);
                 }
 
                 // Also check if it's an enum type name
-                if let Some(variants) = self.enums.get(&normalized).cloned() {
+                if let Some(variants) = self.get_enum(&normalized) {
                     println!("    ✓ استخدام كنوع: {} : تعداد {}", var_name, normalized);
                     return ShahinType::Enum(normalized, variants);
                 }
@@ -4586,11 +5386,7 @@ impl SemanticAnalyzer {
 
                     // Look up the static method in struct_methods
                     let method_result =
-                        if let Some(methods) = self.struct_methods.get(&struct_name_owned) {
-                            methods.get(&method_name).cloned()
-                        } else {
-                            None
-                        };
+                        self.get_struct_method(&struct_name_owned, &method_name);
 
                     if let Some((param_types, ret_type)) = method_result {
                         println!(
@@ -4700,8 +5496,8 @@ impl SemanticAnalyzer {
             self.ownership.end_borrows_at_last_use(*local_id, Span::new(end_line, 1));
         }
 
-        // Check if function is defined (check defined_functions first for pre-registered helper functions)
-        let func_lookup = self.defined_functions.get(&func_name)
+        // Check if function is defined (check function registry first for pre-registered helper functions)
+        let func_lookup = self.get_function(&func_name)
             .map(|(params, ret)| {
                 ShahinType::Function(params.clone(), Box::new(ret.clone()))
             })
@@ -4711,12 +5507,13 @@ impl SemanticAnalyzer {
         if let Some(func_type) = func_lookup {
             // Check if it's a generic function
             let (fresh_func_type, param_mapping) =
-                if let Some(gp_infos) = self.generic_functions.get(&func_name).cloned() {
+                if let Some(gp_infos) = self.get_generic_function(&func_name).map(|s| s.to_vec()) {
                     let mut mapping = HashMap::new();
                     let mut fresh_vars = Vec::new();
 
                     for info in gp_infos {
-                        if let ShahinType::TypeVar(id) = info.type_var {
+                        {
+                            let id = info.type_var;
                             let fresh_v = self.new_type_var();
                             mapping.insert(id, fresh_v.clone());
                             fresh_vars.push((fresh_v, info.bounds));
@@ -5152,11 +5949,11 @@ impl SemanticAnalyzer {
         if let ShahinType::TypeVar(id) = resolved_object {
             // Find which struct has this field
             let mut matches = Vec::new();
-            for (s_name, s_fields) in &self.structs {
+            self.for_each_struct(|s_name, s_fields| {
                 if s_fields.iter().any(|(f, _)| f == field_name) {
-                    matches.push((s_name.clone(), s_fields.clone()));
+                    matches.push((s_name.to_string(), s_fields.to_vec()));
                 }
-            }
+            });
 
             if matches.len() == 1 {
                 let (s_name, s_fields) = matches[0].clone();
@@ -5190,8 +5987,8 @@ impl SemanticAnalyzer {
             // For non-identifier objects or identifiers not found as type names,
             // check if the resolved object type is an Enum
             if let ShahinType::Enum(e_name, _) = &resolved_object {
-                self.enums.get(e_name).map(|variants| {
-                    ShahinType::Enum(e_name.clone(), variants.clone())
+                self.get_enum(e_name).map(|variants| {
+                    ShahinType::Enum(e_name.clone(), variants)
                 })
             } else {
                 None
@@ -5952,7 +6749,7 @@ impl SemanticAnalyzer {
                 let normalized = Self::normalize_arabic_name(&type_name);
 
                 // Check if it's an enum - clone variants to avoid borrow issues
-                let enum_variants = self.enums.get(&normalized).cloned();
+                let enum_variants = self.get_enum(&normalized);
                 if let Some(variants) = enum_variants {
                     if let Some(variant) = variants.iter().find(|v| &v.name == method_name) {
                         // Validate argument count
@@ -6066,14 +6863,13 @@ impl SemanticAnalyzer {
             };
 
             // First check struct methods (traditional methods)
-            if let Some(methods) = self.struct_methods.get(base_name) {
-                if let Some((param_types, ret_type)) = methods.get(method_name) {
+            if let Some((param_types, ret_type)) = self.get_struct_method(base_name, method_name) {
                     println!("    ✓ استدعاء طريقة: {}.{}", full_name, method_name);
 
                     // If it's a generic struct, we might need to instantiate the method types
                     // based on the type parameters used for this struct instance.
                     let (inst_params, inst_ret) =
-                        if let Some(tp_info) = self.generic_structs.get(base_name) {
+                        if let Some(tp_info) = self.get_generic_struct(base_name) {
                             // Extract actual params from the full_name
                             if let (Some(start), Some(end)) =
                                 (full_name.find('<'), full_name.rfind('>'))
@@ -6088,8 +6884,9 @@ impl SemanticAnalyzer {
                                 if actual_params.len() == tp_info.len() {
                                     let mut subst = HashMap::new();
                                     for (i, info) in tp_info.iter().enumerate() {
-                                        if let ShahinType::TypeVar(id) = &info.type_var {
-                                            subst.insert(*id, actual_params[i].clone());
+                                        {
+                                            let id = info.type_var;
+                                            subst.insert(id, actual_params[i].clone());
                                         }
                                     }
                                     let s_params = param_types
@@ -6143,11 +6940,11 @@ impl SemanticAnalyzer {
 
                     return inst_ret;
                 }
-            }
 
             // Check trait implementations (Static Dispatch)
             let mut found_trait_method = None;
-            for (trait_name, impls_for_trait) in &self.trait_impls {
+            self.for_each_trait_impl(|trait_name, impls_for_trait| {
+                if found_trait_method.is_some() { return; }
                 if let Some(methods) = impls_for_trait.get(base_name) {
                     if let Some((_params, _ret)) = methods.get(method_name) {
                         println!(
@@ -6155,11 +6952,10 @@ impl SemanticAnalyzer {
                             trait_name, method_name
                         );
                         found_trait_method =
-                            Some((trait_name.clone(), full_name.clone(), method_name.clone()));
-                        break;
+                            Some((trait_name.to_string(), full_name.clone(), method_name.clone()));
                     }
                 }
-            }
+            });
 
             if let Some((trait_name, struct_full_name, method_name)) = found_trait_method {
                 // Register the trait method call for IR generation
@@ -6190,7 +6986,7 @@ impl SemanticAnalyzer {
             if let Some(bounds) = self.type_bounds.get(id) {
                 for bound in bounds {
                     let normalized_trait = Self::normalize_arabic_name(bound);
-                    if let Some(trait_info) = self.traits.get(&normalized_trait) {
+                    if let Some(trait_info) = self.get_trait(&normalized_trait) {
                         if let Some(method_info) =
                             trait_info.methods.iter().find(|m| &m.name == method_name)
                         {
@@ -6312,11 +7108,10 @@ impl SemanticAnalyzer {
                 };
 
                 // Check for static method in struct_methods
-                if let Some(methods) = self.struct_methods.get(base_name) {
-                    if let Some((param_types, ret_type)) = methods.get(method_name) {
+                if let Some((param_types, ret_type)) = self.get_struct_method(base_name, method_name) {
                         // For static methods, we also need to apply generic substitutions
                         let (inst_params, inst_ret) =
-                            if let Some(tp_info) = self.generic_structs.get(base_name) {
+                        if let Some(tp_info) = self.get_generic_struct(base_name) {
                                 if let (Some(start), Some(end)) =
                                     (s_full_name.find('<'), s_full_name.rfind('>'))
                                 {
@@ -6329,8 +7124,9 @@ impl SemanticAnalyzer {
                                     if actual_params.len() == tp_info.len() {
                                         let mut subst = HashMap::new();
                                         for (i, info) in tp_info.iter().enumerate() {
-                                            if let ShahinType::TypeVar(id) = &info.type_var {
-                                                subst.insert(*id, actual_params[i].clone());
+                                            {
+                                                let id = info.type_var;
+                                                subst.insert(id, actual_params[i].clone());
                                             }
                                         }
                                         let s_params = param_types
@@ -6370,7 +7166,6 @@ impl SemanticAnalyzer {
 
                         return inst_ret;
                     }
-                }
 
                 self.add_error(
                     format!(

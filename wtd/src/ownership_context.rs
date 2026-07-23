@@ -9,7 +9,7 @@
 
 use crate::intern::{NodeId, SpanId, SymbolId};
 use crate::ownership::{BorrowKind, LocalId, OwnershipSystem};
-use crate::type_properties::TypePropertyMap;
+use crate::type_properties::TypeProperties;
 use crate::variable_id::{VariableId, VariableTable};
 use crate::ast::Span;
 
@@ -30,8 +30,6 @@ pub struct OwnershipContext {
     system: OwnershipSystem,
     /// Maps VariableId ↔ VariableInfo.
     variables: VariableTable,
-    /// Maps TypeId → Copy/Move/Drop properties.
-    type_props: TypePropertyMap,
     /// Next available LocalId.
     next_local_id: usize,
     /// Accumulated diagnostics.
@@ -46,7 +44,6 @@ impl OwnershipContext {
         OwnershipContext {
             system,
             variables: VariableTable::new(),
-            type_props: TypePropertyMap::new(),
             next_local_id: 0,
             diagnostics: Vec::new(),
             valid: true,
@@ -66,6 +63,7 @@ impl OwnershipContext {
     // ── Variable declaration ───────────────────────────────────────
 
     /// Declare a new variable, returning its `VariableId`.
+    /// A2.3: Takes TypeProperties directly (no internal TypePropertyMap).
     pub fn declare_variable(
         &mut self,
         symbol: SymbolId,
@@ -75,11 +73,11 @@ impl OwnershipContext {
         span: SpanId,
         is_mutable: bool,
         name_str: &str,
+        props: TypeProperties,
     ) -> VariableId {
         let local_id = self.next_local_id;
         self.next_local_id += 1;
 
-        let props = self.type_props.get(type_id);
         self.system.declare_variable(local_id, name_str, is_mutable, dummy_span());
         if props.is_copy {
             self.system.mark_no_drop(local_id);
@@ -158,16 +156,6 @@ impl OwnershipContext {
                 false
             }
         }
-    }
-
-    // ── Type properties ────────────────────────────────────────────
-
-    pub fn type_props_mut(&mut self) -> &mut TypePropertyMap {
-        &mut self.type_props
-    }
-
-    pub fn type_props(&self) -> &TypePropertyMap {
-        &self.type_props
     }
 
     // ── Diagnostics ────────────────────────────────────────────────

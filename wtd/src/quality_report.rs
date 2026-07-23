@@ -133,8 +133,8 @@ fn scan_file(path: &Path, report: &mut QualityReport) {
             });
         }
 
-        // Deprecated: resolve_type_from_identifier
-        if trimmed.contains("resolve_type_from_identifier") && !trimmed.starts_with("//") {
+        // LEGACY: legacy_type_adapter
+        if trimmed.contains("legacy_type_adapter") && !trimmed.starts_with("//") {
             report.total_deprecated += 1;
             report.details.deprecated.push(IssueItem {
                 file: file_name.clone(),

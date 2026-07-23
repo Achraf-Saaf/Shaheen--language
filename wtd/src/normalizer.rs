@@ -363,7 +363,7 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
     } else if let Some(extern_stmt) = stmt.as_any().downcast_ref::<ExternStatement>() {
         Box::new(extern_stmt.clone())
     } else {
-        panic!("Unsupported statement type in normalizer!");
+        panic!("[ICE-028] INV-N1 violated: unsupported canonical AST node reached Normalizer");
     }
 }
 
@@ -650,6 +650,65 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
     } else if let Some(pattern) = expr.as_any().downcast_ref::<Pattern>() {
         Box::new(pattern.clone())
     } else {
-        panic!("Unsupported expression type in normalizer!");
+        panic!("[ICE-029] INV-N2 violated: unsupported expression reached Normalizer");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Mock statement type not handled by normalize_statement
+    #[derive(Clone)]
+    struct UnsupportedStmt;
+    impl crate::ast::Node for UnsupportedStmt {
+        fn token_literal(&self) -> String { String::new() }
+        fn string(&self) -> String { String::new() }
+        fn as_any(&self) -> &dyn std::any::Any { self }
+    }
+    impl crate::ast::Statement for UnsupportedStmt {
+        fn statement_node(&self) {}
+        fn clone_box(&self) -> Box<dyn crate::ast::Statement> { Box::new(self.clone()) }
+    }
+
+    /// Mock expression type not handled by normalize_expression
+    #[derive(Clone)]
+    struct UnsupportedExpr;
+    impl crate::ast::Node for UnsupportedExpr {
+        fn token_literal(&self) -> String { String::new() }
+        fn string(&self) -> String { String::new() }
+        fn as_any(&self) -> &dyn std::any::Any { self }
+    }
+    impl crate::ast::Expression for UnsupportedExpr {
+        fn expression_node(&self) {}
+        fn clone_box(&self) -> Box<dyn crate::ast::Expression> { Box::new(self.clone()) }
+    }
+
+    #[test]
+    fn ice028_unsupported_statement_panics_with_code() {
+        let stmt = UnsupportedStmt;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            normalize_statement(&stmt)
+        }));
+        assert!(result.is_err(), "normalize_statement must panic");
+        if let Err(payload) = result {
+            let msg = payload.downcast_ref::<&str>()
+                .expect("panic with literal string produces &str");
+            assert!(msg.contains("[ICE-028]"), "Expected [ICE-028] in: {}", msg);
+        }
+    }
+
+    #[test]
+    fn ice029_unsupported_expression_panics_with_code() {
+        let expr = UnsupportedExpr;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            normalize_expression(&expr)
+        }));
+        assert!(result.is_err(), "normalize_expression must panic");
+        if let Err(payload) = result {
+            let msg = payload.downcast_ref::<&str>()
+                .expect("panic with literal string produces &str");
+            assert!(msg.contains("[ICE-029]"), "Expected [ICE-029] in: {}", msg);
+        }
     }
 }

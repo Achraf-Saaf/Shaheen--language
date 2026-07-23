@@ -13,7 +13,7 @@
 
 use crate::mir::{
     BasicBlock, BinaryOp, Constant, Instruction, LocalId, Operand, Place, Rvalue, Terminator,
-    UnaryOp,
+    TypeId, UnaryOp,
 };
 
 /// Dead code elimination: remove unreachable basic blocks and dead instructions
@@ -171,25 +171,25 @@ fn get_place_locals(place: &Place) -> Vec<LocalId> {
 /// Get locals from an operand
 fn get_operand_locals(operand: &Operand) -> Vec<LocalId> {
     match operand {
-        Operand::Copy(place) | Operand::Move(place) => get_place_locals(place),
-        Operand::Constant(_) => vec![],
+        Operand::Copy(_, place) | Operand::Move(_, place) => get_place_locals(place),
+        Operand::Constant(_, _) => vec![],
     }
 }
 
 /// Get locals from an rvalue
 fn get_rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
     match rvalue {
-        Rvalue::Use(op) => get_operand_locals(op),
-        Rvalue::Borrow(_, place) | Rvalue::Dereference(place) => get_place_locals(place),
-        Rvalue::BinaryOp(_, lhs, rhs) => {
+        Rvalue::Use(_, op) => get_operand_locals(op),
+        Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => get_place_locals(place),
+        Rvalue::BinaryOp(_, _, lhs, rhs) => {
             let mut v = get_operand_locals(lhs);
             v.extend(get_operand_locals(rhs));
             v
         }
-        Rvalue::UnaryOp(_, op) => get_operand_locals(op),
-        Rvalue::Cast(op, _) => get_operand_locals(op),
-        Rvalue::FieldAccess { object, .. } => get_operand_locals(object),
-        Rvalue::StructConstruct { fields, .. } => {
+        Rvalue::UnaryOp(_, _, op) => get_operand_locals(op),
+        Rvalue::Cast(_, op, _) => get_operand_locals(op),
+        Rvalue::FieldAccess { result_ty: _, object, .. } => get_operand_locals(object),
+        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             let mut v = Vec::new();
             for (_, op) in fields {
                 v.extend(get_operand_locals(op));
@@ -202,7 +202,7 @@ fn get_rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
 /// Check if an rvalue has side effects
 fn has_side_effects(rvalue: &Rvalue) -> bool {
     match rvalue {
-        Rvalue::Borrow(_, _) => true, // Borrows have side effects
+        Rvalue::Borrow(_, _, _) => true, // Borrows have side effects
         _ => false,
     }
 }
@@ -239,11 +239,11 @@ pub fn constant_propagation(blocks: &mut Vec<BasicBlock>) -> usize {
                     let dest_local = place.local();
 
                     // Check if this is a constant assignment
-                    if let Rvalue::Use(Operand::Constant(c)) = rvalue {
+                    if let Rvalue::Use(_, Operand::Constant(_, c)) = rvalue {
                         const_map.insert(dest_local, c.clone());
                     } else if let Some(folded) = fold_constant_with_map(rvalue, &const_map) {
                         // If the folded result is a constant, store it before moving
-                        if let Rvalue::Use(Operand::Constant(ref c)) = &folded {
+                        if let Rvalue::Use(_, Operand::Constant(_, ref c)) = &folded {
                             const_map.insert(dest_local, c.clone());
                         } else {
                             const_map.remove(&dest_local);
@@ -271,7 +271,7 @@ pub fn constant_propagation(blocks: &mut Vec<BasicBlock>) -> usize {
 /// Fold constant with known constant map
 fn fold_constant_with_map(rvalue: &Rvalue, const_map: &std::collections::HashMap<LocalId, Constant>) -> Option<Rvalue> {
     match rvalue {
-        Rvalue::BinaryOp(op, lhs, rhs) => {
+        Rvalue::BinaryOp(_, op, lhs, rhs) => {
             let lit_l = eval_constant_with_map(lhs, const_map);
             let lit_r = eval_constant_with_map(rhs, const_map);
             if let (Some(l), Some(r)) = (lit_l, lit_r) {
@@ -280,17 +280,17 @@ fn fold_constant_with_map(rvalue: &Rvalue, const_map: &std::collections::HashMap
                 None
             }
         }
-        Rvalue::UnaryOp(op, operand) => {
+        Rvalue::UnaryOp(_, op, operand) => {
             if let Some(lit) = eval_constant_with_map(operand, const_map) {
                 fold_unary_op(op, &lit)
             } else {
                 None
             }
         }
-        Rvalue::Use(Operand::Copy(place)) | Rvalue::Use(Operand::Move(place)) => {
+        Rvalue::Use(_, Operand::Copy(_, place)) | Rvalue::Use(_, Operand::Move(_, place)) => {
             let Place::Local { local, .. } = place;
             if let Some(c) = const_map.get(local) {
-                return Some(Rvalue::Use(Operand::Constant(c.clone())));
+                return Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), c.clone())));
             }
             None
         }
@@ -301,8 +301,8 @@ fn fold_constant_with_map(rvalue: &Rvalue, const_map: &std::collections::HashMap
 /// Evaluate constant with known constant map
 fn eval_constant_with_map(op: &Operand, const_map: &std::collections::HashMap<LocalId, Constant>) -> Option<Constant> {
     match op {
-        Operand::Constant(c) => Some(c.clone()),
-        Operand::Copy(place) | Operand::Move(place) => {
+        Operand::Constant(_, c) => Some(c.clone()),
+        Operand::Copy(_, place) | Operand::Move(_, place) => {
             let Place::Local { local, .. } = place;
             const_map.get(local).cloned()
         }
@@ -312,14 +312,14 @@ fn eval_constant_with_map(op: &Operand, const_map: &std::collections::HashMap<Lo
 /// Fold a constant expression if possible
 fn fold_constant(rvalue: &Rvalue) -> Option<Rvalue> {
     match rvalue {
-        Rvalue::BinaryOp(op, lhs, rhs) => {
+        Rvalue::BinaryOp(_, op, lhs, rhs) => {
             if let (Some(lit_l), Some(lit_r)) = (eval_constant(lhs), eval_constant(rhs)) {
                 fold_binary_op(op, &lit_l, &lit_r)
             } else {
                 None
             }
         }
-        Rvalue::UnaryOp(op, operand) => {
+        Rvalue::UnaryOp(_, op, operand) => {
             if let Some(lit) = eval_constant(operand) {
                 fold_unary_op(op, &lit)
             } else {
@@ -334,43 +334,43 @@ fn fold_constant(rvalue: &Rvalue) -> Option<Rvalue> {
 fn fold_binary_op(op: &BinaryOp, lhs: &Constant, rhs: &Constant) -> Option<Rvalue> {
     match (op, lhs, rhs) {
         (BinaryOp::Add, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Int(a + b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(a + b))))
         }
         (BinaryOp::Sub, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Int(a - b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(a - b))))
         }
         (BinaryOp::Mul, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Int(a * b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(a * b))))
         }
         (BinaryOp::Div, Constant::Int(a), Constant::Int(b)) if *b != 0 => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Int(a / b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(a / b))))
         }
         (BinaryOp::Mod, Constant::Int(a), Constant::Int(b)) if *b != 0 => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Int(a % b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(a % b))))
         }
         (BinaryOp::Eq, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Bool(a == b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a == b))))
         }
         (BinaryOp::Ne, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Bool(a != b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a != b))))
         }
         (BinaryOp::Lt, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Bool(a < b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a < b))))
         }
         (BinaryOp::Le, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Bool(a <= b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a <= b))))
         }
         (BinaryOp::Gt, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Bool(a > b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a > b))))
         }
         (BinaryOp::Ge, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Bool(a >= b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a >= b))))
         }
         (BinaryOp::And, Constant::Bool(a), Constant::Bool(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Bool(*a && *b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(*a && *b))))
         }
         (BinaryOp::Or, Constant::Bool(a), Constant::Bool(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Bool(*a || *b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(*a || *b))))
         }
         _ => None,
     }
@@ -380,10 +380,10 @@ fn fold_binary_op(op: &BinaryOp, lhs: &Constant, rhs: &Constant) -> Option<Rvalu
 fn fold_unary_op(op: &UnaryOp, operand: &Constant) -> Option<Rvalue> {
     match (op, operand) {
         (UnaryOp::Not, Constant::Bool(b)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Bool(!*b))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(!*b))))
         }
         (UnaryOp::Neg, Constant::Int(n)) => {
-            Some(Rvalue::Use(Operand::Constant(Constant::Int(-*n))))
+            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(-*n))))
         }
         _ => None,
     }
@@ -392,7 +392,7 @@ fn fold_unary_op(op: &UnaryOp, operand: &Constant) -> Option<Rvalue> {
 /// Evaluate a constant operand if possible
 fn eval_constant(op: &Operand) -> Option<Constant> {
     match op {
-        Operand::Constant(c) => Some(c.clone()),
+        Operand::Constant(_, c) => Some(c.clone()),
         _ => None,
     }
 }
@@ -410,7 +410,7 @@ pub fn copy_propagation(blocks: &mut Vec<BasicBlock>) -> usize {
                 Instruction::Assign(place, rvalue) => {
                     let dest_local = place.local();
 
-                    if let Rvalue::Use(Operand::Copy(src)) | Rvalue::Use(Operand::Move(src)) =
+                    if let Rvalue::Use(_, Operand::Copy(_, src)) | Rvalue::Use(_, Operand::Move(_, src)) =
                         rvalue
                     {
                         let src_local = src.local();
@@ -448,32 +448,32 @@ pub fn copy_propagation(blocks: &mut Vec<BasicBlock>) -> usize {
 /// Replace operands in rvalue with copy sources
 fn replace_operands_in_rvalue(rvalue: &mut Rvalue, copy_map: &std::collections::HashMap<LocalId, LocalId>, changes: &mut usize) {
     match rvalue {
-        Rvalue::Use(Operand::Copy(place)) | Rvalue::Use(Operand::Move(place)) => {
+        Rvalue::Use(_, Operand::Copy(_, place)) | Rvalue::Use(_, Operand::Move(_, place)) => {
             let Place::Local { local, .. } = place;
             if let Some(&src) = copy_map.get(local) {
                 *local = src;
                 *changes += 1;
             }
         }
-        Rvalue::BinaryOp(_, lhs, rhs) => {
+        Rvalue::BinaryOp(_, _, lhs, rhs) => {
             replace_operand(lhs, copy_map, changes);
             replace_operand(rhs, copy_map, changes);
         }
-        Rvalue::UnaryOp(_, operand) => {
+        Rvalue::UnaryOp(_, _, operand) => {
             replace_operand(operand, copy_map, changes);
         }
-        Rvalue::Cast(operand, _) => {
+        Rvalue::Cast(_, operand, _) => {
             replace_operand(operand, copy_map, changes);
         }
-        Rvalue::FieldAccess { object, .. } => {
+        Rvalue::FieldAccess { result_ty: _, object, .. } => {
             replace_operand(object, copy_map, changes);
         }
-        Rvalue::StructConstruct { fields, .. } => {
+        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             for (_, operand) in fields {
                 replace_operand(operand, copy_map, changes);
             }
         }
-        Rvalue::Borrow(_, place) | Rvalue::Dereference(place) => {
+        Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => {
             let Place::Local { local, .. } = place;
             if let Some(&src) = copy_map.get(local) {
                 *local = src;
@@ -487,14 +487,14 @@ fn replace_operands_in_rvalue(rvalue: &mut Rvalue, copy_map: &std::collections::
 /// Replace operand with copy source
 fn replace_operand(operand: &mut Operand, copy_map: &std::collections::HashMap<LocalId, LocalId>, changes: &mut usize) {
     match operand {
-        Operand::Copy(place) | Operand::Move(place) => {
+        Operand::Copy(_, place) | Operand::Move(_, place) => {
             let Place::Local { local, .. } = place;
             if let Some(&src) = copy_map.get(local) {
                 *local = src;
                 *changes += 1;
             }
         }
-        Operand::Constant(_) => {}
+        Operand::Constant(_, _) => {}
     }
 }
 
@@ -576,7 +576,7 @@ fn gvn_on_function(func: &mut crate::mir::MirFunction) -> usize {
                     // Replace with copy of existing value
                     *instr = Instruction::Assign(
                         place.clone(),
-                        Rvalue::Use(Operand::Copy(Place::local_only(*existing_local))),
+                        Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(*existing_local))),
                     );
                     changes += 1;
                 } else {
@@ -596,39 +596,39 @@ fn compute_rvalue_hash(rvalue: &Rvalue) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     
     match rvalue {
-        Rvalue::Use(op) => {
+        Rvalue::Use(_, op) => {
             hash_operand(op, &mut hasher);
         }
-        Rvalue::BinaryOp(op, lhs, rhs) => {
+        Rvalue::BinaryOp(_, op, lhs, rhs) => {
             op.hash(&mut hasher);
             hash_operand(lhs, &mut hasher);
             hash_operand(rhs, &mut hasher);
         }
-        Rvalue::UnaryOp(op, operand) => {
+        Rvalue::UnaryOp(_, op, operand) => {
             op.hash(&mut hasher);
             hash_operand(operand, &mut hasher);
         }
-        Rvalue::Cast(operand, type_id) => {
+        Rvalue::Cast(_, operand, type_id) => {
             hash_operand(operand, &mut hasher);
             type_id.hash(&mut hasher);
         }
-        Rvalue::FieldAccess { object, field, struct_type } => {
+        Rvalue::FieldAccess { result_ty: _, object, field, struct_type } => {
             hash_operand(object, &mut hasher);
             field.hash(&mut hasher);
             struct_type.hash(&mut hasher);
         }
-        Rvalue::StructConstruct { struct_type, fields } => {
+        Rvalue::StructConstruct { result_ty: _, struct_type, fields } => {
             struct_type.hash(&mut hasher);
             for (field, operand) in fields {
                 field.hash(&mut hasher);
                 hash_operand(operand, &mut hasher);
             }
         }
-        Rvalue::Borrow(kind, place) => {
+        Rvalue::Borrow(_, kind, place) => {
             kind.hash(&mut hasher);
             hash_place(place, &mut hasher);
         }
-        Rvalue::Dereference(place) => {
+        Rvalue::Dereference(_, place) => {
             hash_place(place, &mut hasher);
         }
     }
@@ -639,15 +639,15 @@ fn compute_rvalue_hash(rvalue: &Rvalue) -> u64 {
 /// Hash an operand
 fn hash_operand(op: &Operand, hasher: &mut impl Hasher) {
     match op {
-        Operand::Constant(c) => {
+        Operand::Constant(_, c) => {
             "const".hash(hasher);
             format!("{:?}", c).hash(hasher);
         }
-        Operand::Copy(place) => {
+        Operand::Copy(_, place) => {
             "copy".hash(hasher);
             hash_place(place, hasher);
         }
-        Operand::Move(place) => {
+        Operand::Move(_, place) => {
             "move".hash(hasher);
             hash_place(place, hasher);
         }
@@ -867,23 +867,23 @@ mod tests {
                 instructions: vec![
                     Instruction::Assign(
                         Place::local_only(0),
-                        Rvalue::BinaryOp(BinaryOp::Add, Operand::Constant(Constant::Int(5)), Operand::Constant(Constant::Int(3))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::Add, Operand::Constant(TypeId(0), Constant::Int(5)), Operand::Constant(TypeId(0), Constant::Int(3))),
                     ),
                     Instruction::Assign(
                         Place::local_only(1),
-                        Rvalue::BinaryOp(BinaryOp::Sub, Operand::Constant(Constant::Int(10)), Operand::Constant(Constant::Int(4))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::Sub, Operand::Constant(TypeId(0), Constant::Int(10)), Operand::Constant(TypeId(0), Constant::Int(4))),
                     ),
                     Instruction::Assign(
                         Place::local_only(2),
-                        Rvalue::BinaryOp(BinaryOp::Mul, Operand::Constant(Constant::Int(6)), Operand::Constant(Constant::Int(7))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::Mul, Operand::Constant(TypeId(0), Constant::Int(6)), Operand::Constant(TypeId(0), Constant::Int(7))),
                     ),
                     Instruction::Assign(
                         Place::local_only(3),
-                        Rvalue::BinaryOp(BinaryOp::Div, Operand::Constant(Constant::Int(20)), Operand::Constant(Constant::Int(4))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::Div, Operand::Constant(TypeId(0), Constant::Int(20)), Operand::Constant(TypeId(0), Constant::Int(4))),
                     ),
                     Instruction::Assign(
                         Place::local_only(4),
-                        Rvalue::BinaryOp(BinaryOp::Mod, Operand::Constant(Constant::Int(17)), Operand::Constant(Constant::Int(5))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::Mod, Operand::Constant(TypeId(0), Constant::Int(17)), Operand::Constant(TypeId(0), Constant::Int(5))),
                     ),
                 ],
                 terminator: Terminator::Return { value: None },
@@ -903,15 +903,15 @@ mod tests {
                 instructions: vec![
                     Instruction::Assign(
                         Place::local_only(0),
-                        Rvalue::BinaryOp(BinaryOp::Eq, Operand::Constant(Constant::Int(5)), Operand::Constant(Constant::Int(5))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::Eq, Operand::Constant(TypeId(0), Constant::Int(5)), Operand::Constant(TypeId(0), Constant::Int(5))),
                     ),
                     Instruction::Assign(
                         Place::local_only(1),
-                        Rvalue::BinaryOp(BinaryOp::Lt, Operand::Constant(Constant::Int(3)), Operand::Constant(Constant::Int(7))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::Lt, Operand::Constant(TypeId(0), Constant::Int(3)), Operand::Constant(TypeId(0), Constant::Int(7))),
                     ),
                     Instruction::Assign(
                         Place::local_only(2),
-                        Rvalue::BinaryOp(BinaryOp::Gt, Operand::Constant(Constant::Int(10)), Operand::Constant(Constant::Int(5))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::Gt, Operand::Constant(TypeId(0), Constant::Int(10)), Operand::Constant(TypeId(0), Constant::Int(5))),
                     ),
                 ],
                 terminator: Terminator::Return { value: None },
@@ -931,15 +931,15 @@ mod tests {
                 instructions: vec![
                     Instruction::Assign(
                         Place::local_only(0),
-                        Rvalue::BinaryOp(BinaryOp::And, Operand::Constant(Constant::Bool(true)), Operand::Constant(Constant::Bool(false))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::And, Operand::Constant(TypeId(0), Constant::Bool(true)), Operand::Constant(TypeId(0), Constant::Bool(false))),
                     ),
                     Instruction::Assign(
                         Place::local_only(1),
-                        Rvalue::BinaryOp(BinaryOp::Or, Operand::Constant(Constant::Bool(true)), Operand::Constant(Constant::Bool(false))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::Or, Operand::Constant(TypeId(0), Constant::Bool(true)), Operand::Constant(TypeId(0), Constant::Bool(false))),
                     ),
                     Instruction::Assign(
                         Place::local_only(2),
-                        Rvalue::UnaryOp(UnaryOp::Not, Operand::Constant(Constant::Bool(true))),
+                        Rvalue::UnaryOp(TypeId(0), UnaryOp::Not, Operand::Constant(TypeId(0), Constant::Bool(true))),
                     ),
                 ],
                 terminator: Terminator::Return { value: None },
@@ -988,8 +988,8 @@ mod tests {
             BasicBlock {
                 id: 0,
                 instructions: vec![
-                    Instruction::Assign(Place::local_only(0), Rvalue::Use(Operand::Constant(Constant::Int(42)))),
-                    Instruction::Assign(Place::local_only(1), Rvalue::Use(Operand::Constant(Constant::Int(42)))), // Same
+                    Instruction::Assign(Place::local_only(0), Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42)))),
+                    Instruction::Assign(Place::local_only(1), Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42)))), // Same
                 ],
                 terminator: Terminator::Return { value: None },
             },
@@ -1027,7 +1027,7 @@ mod tests {
                 instructions: vec![
                     Instruction::Assign(
                         Place::local_only(0),
-                        Rvalue::BinaryOp(BinaryOp::Add, Operand::Constant(Constant::Int(2)), Operand::Constant(Constant::Int(3))),
+                        Rvalue::BinaryOp(TypeId(0), BinaryOp::Add, Operand::Constant(TypeId(0), Constant::Int(2)), Operand::Constant(TypeId(0), Constant::Int(3))),
                     ),
                 ],
                 terminator: Terminator::Goto(1),

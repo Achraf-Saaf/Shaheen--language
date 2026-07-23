@@ -166,8 +166,6 @@ pub struct CompilerSession {
     pub interner: InternPool,
     /// Symbol table (for semantic analysis)
     pub symbol_table: HashMap<String, usize>,
-    /// Type table (for type checking)
-    pub type_table: HashMap<String, crate::semantic::ShahinType>,
     /// Compiler configuration
     pub config: CompilerConfig,
     /// Compilation target
@@ -185,7 +183,6 @@ impl CompilerSession {
             diagnostics: DiagnosticCollector::new(),
             interner: InternPool::new(),
             symbol_table: HashMap::new(),
-            type_table: HashMap::new(),
             target: config.target,
             config,
             arena: None,
@@ -229,7 +226,6 @@ impl CompilerSession {
     pub fn reset(&mut self) {
         self.diagnostics = DiagnosticCollector::new();
         self.symbol_table.clear();
-        self.type_table.clear();
     }
 
     /// Check if there are any error diagnostics

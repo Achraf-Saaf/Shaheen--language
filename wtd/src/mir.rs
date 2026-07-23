@@ -157,11 +157,11 @@ pub struct LocalDecl {
 #[derive(Debug, Clone)]
 pub enum Operand {
     /// Copy a value (for Copy types)
-    Copy(Place),
+    Copy(TypeId, Place),
     /// Move a value (for Move types)
-    Move(Place),
+    Move(TypeId, Place),
     /// Constant value
-    Constant(Constant),
+    Constant(TypeId, Constant),
 }
 
 /// Constant value
@@ -182,19 +182,21 @@ pub enum Constant {
 #[derive(Debug, Clone)]
 pub enum Rvalue {
     /// Use an operand
-    Use(Operand),
+    Use(TypeId, Operand),
     /// Create a borrow (this is NOT an instruction - it's an Rvalue!)
-    /// Example: r = &x → Assign(r, Rvalue::Borrow(BorrowKind::Shared, x))
-    Borrow(BorrowKind, Place),
+    /// Example: r = &x → Assign(r, Rvalue::Borrow(_, BorrowKind::Shared, x))
+    Borrow(TypeId, BorrowKind, Place),
     /// Binary operation
-    BinaryOp(BinaryOp, Operand, Operand),
+    BinaryOp(TypeId, BinaryOp, Operand, Operand),
     /// Unary operation
-    UnaryOp(UnaryOp, Operand),
+    UnaryOp(TypeId, UnaryOp, Operand),
     /// Cast
-    Cast(Operand, CompilerTypeId),
+    Cast(TypeId, Operand, CompilerTypeId),
     /// Struct field access: object.field
     /// Stores the result in a new place
     FieldAccess {
+        /// The type of the result
+        result_ty: TypeId,
         /// The object being accessed (can be a place or operand)
         object: Operand,
         /// The field name
@@ -204,6 +206,8 @@ pub enum Rvalue {
     },
     /// Struct construction: StructType { field1: value1, field2: value2 }
     StructConstruct {
+        /// The type of the result
+        result_ty: TypeId,
         /// The struct type name
         struct_type: String,
         /// Field values as (field_name, value)
@@ -211,7 +215,7 @@ pub enum Rvalue {
     },
     /// Dereference a reference: *ptr
     /// Loads the value from the given place
-    Dereference(Place),
+    Dereference(TypeId, Place),
 }
 
 /// Binary operators
@@ -592,7 +596,7 @@ impl MirFunction {
         // Add a return instruction to the block (default return of 0)
         if let Some(block) = self.blocks.get_mut(block_id) {
             block.terminator = Terminator::Return {
-                value: Some(Operand::Constant(Constant::Int(0))),
+                value: Some(Operand::Constant(TypeId(0), Constant::Int(0))),
             };
         }
         block_id
@@ -1024,33 +1028,33 @@ impl DataflowAnalysis for LivenessAnalysis {
 impl LivenessAnalysis {
     fn transfer_rvalue(&self, state: &mut std::collections::HashSet<LocalId>, rvalue: &Rvalue) {
         match rvalue {
-            Rvalue::Use(op) => {
+            Rvalue::Use(_, op) => {
                 self.transfer_operand(state, op);
             }
-            Rvalue::Borrow(_, place) => {
+            Rvalue::Borrow(_, _, place) => {
                 // Borrow doesn't move ownership, but the place is accessed
                 let local = place.local();
                 state.insert(local);
             }
-            Rvalue::BinaryOp(_, op1, op2) => {
+            Rvalue::BinaryOp(_, _, op1, op2) => {
                 self.transfer_operand(state, op1);
                 self.transfer_operand(state, op2);
             }
-            Rvalue::UnaryOp(_, op) => {
+            Rvalue::UnaryOp(_, _, op) => {
                 self.transfer_operand(state, op);
             }
-            Rvalue::Cast(op, _) => {
+            Rvalue::Cast(_, op, _) => {
                 self.transfer_operand(state, op);
             }
-            Rvalue::FieldAccess { object, .. } => {
+            Rvalue::FieldAccess { result_ty: _, object, .. } => {
                 self.transfer_operand(state, object);
             }
-            Rvalue::StructConstruct { fields, .. } => {
+            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                 for (_, op) in fields {
                     self.transfer_operand(state, op);
                 }
             }
-            Rvalue::Dereference(place) => {
+            Rvalue::Dereference(_, place) => {
                 // Dereference reads from the place
                 state.insert(place.local());
             }
@@ -1059,10 +1063,10 @@ impl LivenessAnalysis {
 
     fn transfer_operand(&self, state: &mut std::collections::HashSet<LocalId>, operand: &Operand) {
         match operand {
-            Operand::Copy(place) | Operand::Move(place) => {
+            Operand::Copy(_, place) | Operand::Move(_, place) => {
                 state.insert(place.local());
             }
-            Operand::Constant(_) => {}
+            Operand::Constant(_, _) => {}
         }
     }
 }
@@ -1293,7 +1297,7 @@ mod tests {
 
         // Assign to variable 0 should make 0 dead and use 1
         let place = Place::local_only(0);
-        let rvalue = Rvalue::Use(Operand::Copy(Place::local_only(1)));
+        let rvalue = Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(1)));
         analysis.transfer(&mut live_set, &Instruction::Assign(place, rvalue));
 
         assert!(!live_set.contains(&0)); // 0 is now dead (assigned to)
@@ -1427,31 +1431,31 @@ fn projections_to_json(proj: &[Projection]) -> String {
 
 fn rvalue_to_json(rv: &Rvalue) -> String {
     match rv {
-        Rvalue::Use(op) => format!("use({})", operand_to_json(op)),
-        Rvalue::Borrow(kind, place) => format!("borrow({:?}, {})", kind, place_to_json(place)),
-        Rvalue::BinaryOp(op, lhs, rhs) => {
+        Rvalue::Use(_, op) => format!("use({})", operand_to_json(op)),
+        Rvalue::Borrow(_, kind, place) => format!("borrow({:?}, {})", kind, place_to_json(place)),
+        Rvalue::BinaryOp(_, op, lhs, rhs) => {
             format!("binop({:?}, {}, {})", op, operand_to_json(lhs), operand_to_json(rhs))
         }
-        Rvalue::UnaryOp(op, op2) => format!("unaryop({:?}, {})", op, operand_to_json(op2)),
-        Rvalue::Cast(op, ty) => format!("cast({}, {})", operand_to_json(op), ty.0),
-        Rvalue::FieldAccess { object, field, .. } => {
+        Rvalue::UnaryOp(_, op, op2) => format!("unaryop({:?}, {})", op, operand_to_json(op2)),
+        Rvalue::Cast(_, op, ty) => format!("cast({}, {})", operand_to_json(op), ty.0),
+        Rvalue::FieldAccess { result_ty: _, object, field, .. } => {
             format!("field_access({}, \"{}\")", operand_to_json(object), field)
         }
-        Rvalue::StructConstruct { struct_type, fields } => {
+        Rvalue::StructConstruct { result_ty: _, struct_type, fields } => {
             let f: Vec<String> = fields.iter()
                 .map(|(n, o)| format!("\"{}\": {}", n, operand_to_json(o)))
                 .collect();
             format!("struct_construct(\"{}\", {{{}}}", struct_type, f.join(", "))
         }
-        Rvalue::Dereference(place) => format!("deref({})", place_to_json(place)),
+        Rvalue::Dereference(_, place) => format!("deref({})", place_to_json(place)),
     }
 }
 
 fn operand_to_json(op: &Operand) -> String {
     match op {
-        Operand::Copy(place) => format!("copy({})", place_to_json(place)),
-        Operand::Move(place) => format!("move({})", place_to_json(place)),
-        Operand::Constant(c) => constant_to_json(c),
+        Operand::Copy(_, place) => format!("copy({})", place_to_json(place)),
+        Operand::Move(_, place) => format!("move({})", place_to_json(place)),
+        Operand::Constant(_, c) => constant_to_json(c),
     }
 }
 

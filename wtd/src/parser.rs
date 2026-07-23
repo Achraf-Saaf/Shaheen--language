@@ -747,8 +747,10 @@ impl<'a> Parser<'a> {
     fn parse_reference_expression(&mut self) -> Option<Box<dyn Expression>> {
         let token = self.cur_token.clone();
         self.next_token();
-        // Check for mutable reference: &م or &متحرك
-        if matches!(&self.cur_token, Token::Identifier(s) if s == "م" || s == "متحرك") {
+        // Check for mutable reference: &mut or &متحرك
+        // Note: the lexer already produces Token::MutRef for &mut/&متحرك,
+        // but we keep this as a fallback for edge cases.
+        if matches!(&self.cur_token, Token::Identifier(s) if s == "mut" || s == "متحرك") {
             self.next_token();
             let expr = self.parse_expression(Precedence::Prefix)?;
             return Some(Box::new(ReferenceExpression {
@@ -956,7 +958,7 @@ impl<'a> Parser<'a> {
                 // This is a struct literal like "Type { ... }"
                 
                 // Extract the type name
-                let struct_type = left_exp.as_ref().expect("ICE-023: struct literal without left expression — parser invariant").as_any().downcast_ref::<Identifier>().expect("ICE-023: struct literal type is not an Identifier — parser invariant").clone();
+                let struct_type = left_exp.as_ref().expect("[ICE-023] INV-P1 violated: struct literal without left expression").as_any().downcast_ref::<Identifier>().expect("[ICE-023] INV-P1 violated: struct literal type is not an Identifier").clone();
                 
                 // Advance past the identifier and the {
                 self.next_token(); // now at {
@@ -2207,12 +2209,10 @@ impl<'a> Parser<'a> {
             }
 
             // Pattern - we don't advance BEFORE calling parse_match_pattern
-            let pattern = self.parse_match_pattern();
-            if pattern.is_none() {
+            let Some(pattern) = self.parse_match_pattern() else {
                 self.next_token();
                 continue;
-            }
-            let pattern = pattern.unwrap();
+            };
 
             // Skip optional pipe `|` after pattern (match pipe syntax)
             if self.peek_token_is(Token::Pipe) {

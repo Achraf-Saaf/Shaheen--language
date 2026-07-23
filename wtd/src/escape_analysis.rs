@@ -138,7 +138,7 @@ impl EscapeAnalysis {
         let _dest_local = place.local();
         
         match rvalue {
-            Rvalue::Borrow(_, borrowed_place) => {
+            Rvalue::Borrow(_, _, borrowed_place) => {
                 // Borrow creates a reference escape
                 let borrowed_local = borrowed_place.local();
                 if let Some(info) = self.escape_info.get_mut(&borrowed_local) {
@@ -146,28 +146,28 @@ impl EscapeAnalysis {
                     info.add_escape_location(block_id, stmt_id);
                 }
             }
-            Rvalue::Use(operand) => {
+            Rvalue::Use(_, operand) => {
                 self.analyze_operand(mir, block_id, stmt_id, operand);
             }
-            Rvalue::BinaryOp(_, left, right) => {
+            Rvalue::BinaryOp(_, _, left, right) => {
                 self.analyze_operand(mir, block_id, stmt_id, left);
                 self.analyze_operand(mir, block_id, stmt_id, right);
             }
-            Rvalue::UnaryOp(_, operand) => {
+            Rvalue::UnaryOp(_, _, operand) => {
                 self.analyze_operand(mir, block_id, stmt_id, operand);
             }
-            Rvalue::Cast(operand, _) => {
+            Rvalue::Cast(_, operand, _) => {
                 self.analyze_operand(mir, block_id, stmt_id, operand);
             }
-            Rvalue::FieldAccess { object, .. } => {
+            Rvalue::FieldAccess { result_ty: _, object, .. } => {
                 self.analyze_operand(mir, block_id, stmt_id, object);
             }
-            Rvalue::StructConstruct { fields, .. } => {
+            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                 for (_, operand) in fields {
                     self.analyze_operand(mir, block_id, stmt_id, operand);
                 }
             }
-            Rvalue::Dereference(place) => {
+            Rvalue::Dereference(_, place) => {
                 self.analyze_place(mir, block_id, stmt_id, place);
             }
         }
@@ -184,10 +184,10 @@ impl EscapeAnalysis {
         use crate::mir::Operand;
         
         match operand {
-            Operand::Copy(place) | Operand::Move(place) => {
+            Operand::Copy(_, place) | Operand::Move(_, place) => {
                 self.analyze_place(mir, block_id, stmt_id, place);
             }
-            Operand::Constant(_) => {
+            Operand::Constant(_, _) => {
                 // Constants don't escape
             }
         }
@@ -229,7 +229,7 @@ impl EscapeAnalysis {
                     self.analyze_operand(mir, block_id, block.instructions.len(), operand);
                     
                     // Mark the local in the operand as escaping
-                    if let crate::mir::Operand::Copy(place) | crate::mir::Operand::Move(place) = operand {
+                    if let crate::mir::Operand::Copy(_, place) | crate::mir::Operand::Move(_, place) = operand {
                         let local = place.local();
                         if let Some(info) = self.escape_info.get_mut(&local) {
                             info.status = EscapeStatus::ReturnEscape;
@@ -352,9 +352,9 @@ mod tests {
         if let Some(block) = mir.blocks.get_mut(entry) {
             block.push_instruction(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(Constant::Int(42)))
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42)))
             ));
-            block.terminator = Terminator::Return { value: Some(Operand::Copy(Place::local_only(0))) };
+            block.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
         }
         
         let mut analysis = EscapeAnalysis::new();
@@ -376,7 +376,7 @@ mod tests {
         if let Some(block) = mir.blocks.get_mut(entry) {
             block.push_instruction(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(Constant::Int(42)))
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42)))
             ));
             block.push_instruction(Instruction::Drop(Place::local_only(0)));
             block.terminator = Terminator::Return { value: None };
@@ -401,11 +401,11 @@ mod tests {
         if let Some(block) = mir.blocks.get_mut(entry) {
             block.push_instruction(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(Constant::Int(42)))
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42)))
             ));
             block.terminator = Terminator::Call {
-                func: Operand::Constant(Constant::Int(0)),
-                args: vec![Operand::Copy(Place::local_only(0))],
+                func: Operand::Constant(TypeId(0), Constant::Int(0)),
+                args: vec![Operand::Copy(TypeId(0), Place::local_only(0))],
                 destination: Some((Place::local_only(1), entry)),
                 target: entry,
                 unwind: entry,

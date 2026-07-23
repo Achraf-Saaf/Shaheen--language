@@ -9,12 +9,12 @@ use shahin::semantic::*;
 fn test_inv_s1_ice001_struct_storage_no_panic() {
     let mut analyzer = SemanticAnalyzer::new();
 
-    analyzer.structs.insert(
+    analyzer.add_struct(
         "نقطة".to_string(),
         vec![("س".to_string(), ShahinType::Number), ("ص".to_string(), ShahinType::Number)]
     );
 
-    let fields = analyzer.structs.get("نقطة");
+    let fields = analyzer.get_structs_snapshot().get("نقطة").cloned();
     assert!(fields.is_some());
     let fields = fields.unwrap();
     assert_eq!(fields.len(), 2);
@@ -24,7 +24,7 @@ fn test_inv_s1_ice001_struct_storage_no_panic() {
 fn test_inv_s1_ice001_enum_storage_no_panic() {
     let mut analyzer = SemanticAnalyzer::new();
 
-    analyzer.enums.insert(
+    analyzer.add_enum(
         "لون".to_string(),
         vec![
             EnumVariantInfo { name: "أحمر".to_string(), fields: vec![], discriminant: 0 },
@@ -33,7 +33,7 @@ fn test_inv_s1_ice001_enum_storage_no_panic() {
         ]
     );
 
-    let variants = analyzer.enums.get("لون");
+    let variants = analyzer.get_enum("لون");
     assert!(variants.is_some());
     let variants = variants.unwrap();
     assert_eq!(variants.len(), 3);
@@ -43,10 +43,10 @@ fn test_inv_s1_ice001_enum_storage_no_panic() {
 fn test_inv_s1_ice001_nonexistent_type_returns_none() {
     let analyzer = SemanticAnalyzer::new();
 
-    let result = analyzer.structs.get("غير_موجود");
+    let result = analyzer.get_structs_snapshot().get("غير_موجود").cloned();
     assert!(result.is_none());
 
-    let result = analyzer.enums.get("غير_موجود");
+    let result = analyzer.get_enum("غير_موجود");
     assert!(result.is_none());
 }
 
@@ -54,12 +54,12 @@ fn test_inv_s1_ice001_nonexistent_type_returns_none() {
 fn test_inv_s1_ice001_arabic_struct_resolution() {
     let mut analyzer = SemanticAnalyzer::new();
 
-    analyzer.structs.insert(
+    analyzer.add_struct(
         "مستطيل".to_string(),
         vec![("طول".to_string(), ShahinType::Number), ("عرض".to_string(), ShahinType::Number)]
     );
 
-    let fields = analyzer.structs.get("مستطيل");
+    let fields = analyzer.get_structs_snapshot().get("مستطيل").cloned();
     assert!(fields.is_some());
 }
 

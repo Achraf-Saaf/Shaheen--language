@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use crate::mir::TypeId;
 use crate::ast_arena::{LoopKind, Node};
 use crate::intern::{Arena, InternPool, NodeId, SymbolId};
 use crate::mir::*;
@@ -118,7 +119,7 @@ impl ArenaToMir {
         // Look up the Ref type directly from SemanticArena
         let kind = crate::semantic_arena::ArenaTypeKind::Ref(inner, is_mut);
         semantic.find_type_id_by_kind(&kind)
-            .unwrap_or(crate::semantic_arena::TypeId(0)) // Fallback to Void
+            .unwrap_or(TypeId(0)) // Fallback to Void
     }
 
     /// Translate a SemanticArena TypeId to a MIR TypeId.
@@ -243,7 +244,7 @@ impl ArenaToMir {
             self.number_type = Some(sem_tid);
         } else {
             // Unreachable in production — primitives are always registered
-            self.number_type = Some(crate::semantic_arena::TypeId(0));
+            self.number_type = Some(TypeId(0));
         }
     }
 
@@ -311,7 +312,7 @@ impl ArenaToMir {
         if let Some(b) = mir.blocks.get_mut(block) {
             for local_id in (0..total).rev() {
                 let mut is_excluded = false;
-                if let Some(Operand::Copy(p) | Operand::Move(p)) = exclude {
+                if let Some(Operand::Copy(_, p) | Operand::Move(_, p)) = exclude {
                     if p.local() == local_id {
                         is_excluded = true;
                     }
@@ -395,7 +396,7 @@ impl ArenaToMir {
     }
 
     fn get_reference_inner_type(&self, op: &Operand, mir: &MirFunction) -> Option<ShahinType> {
-        if let Operand::Copy(place) | Operand::Move(place) = op {
+        if let Operand::Copy(_, place) | Operand::Move(_, place) = op {
             let local_id = place.local();
             if local_id < mir.locals.len() {
                 let local = &mir.locals[local_id];
@@ -811,7 +812,7 @@ impl ArenaToMir {
     ) -> (Operand, BlockId) {
         let parts: Vec<&str> = fn_str.splitn(2, "::").collect();
         if parts.len() != 2 {
-            return (Operand::Constant(Constant::Int(0)), block);
+            return (Operand::Constant(TypeId(0), Constant::Int(0)), block);
         }
         let enum_name = parts[0];
         let variant_name = parts[1];
@@ -831,7 +832,7 @@ impl ArenaToMir {
 
         // Lower arguments
         let mut block_current = block;
-        let mut data_op = Operand::Constant(Constant::Int(0));
+        let mut data_op = Operand::Constant(TypeId(0), Constant::Int(0));
         for arg_id in arguments {
             let (op, blk) = self.lower_expression(arena, semantic, *arg_id, mir, block_current);
             data_op = op;
@@ -848,17 +849,17 @@ impl ArenaToMir {
         if let Some(b) = mir.blocks.get_mut(block_current) {
             b.push_instruction(Instruction::Assign(
                 place.clone(),
-                Rvalue::StructConstruct {
+                Rvalue::StructConstruct { result_ty: TypeId(0),
                     struct_type: format!("enum_{}", enum_name),
                     fields: vec![
-                        ("tag".to_string(), Operand::Constant(Constant::Int(discriminant))),
+                        ("tag".to_string(), Operand::Constant(TypeId(0), Constant::Int(discriminant))),
                         ("data".to_string(), data_op),
                     ],
                 },
             ));
         }
 
-        (Operand::Copy(place), block_current)
+        (Operand::Copy(TypeId(0), place), block_current)
     }
 
     /// Lower an enum variant access (EnumName::VariantName) to a StructConstruct
@@ -992,7 +993,7 @@ impl ArenaToMir {
                             let sn = self.sym_str(*struct_sym);
                             let struct_tid = semantic.lookup_type_id_by_name(&sn, self.pool())
                                 .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-                                .unwrap_or(crate::semantic_arena::TypeId(0)); // Fallback to Void
+                                .unwrap_or(TypeId(0)); // Fallback to Void
                             let tid = self.ref_type_of(semantic, struct_tid, false);
                             self.var_type_map.insert(*pname, tid);
                             tid
@@ -1072,7 +1073,7 @@ impl ArenaToMir {
                         // Get struct TypeId from SemanticArena (or fallback for tests)
                         let struct_tid = semantic.lookup_type_id_by_name(struct_name, self.pool())
                             .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-                            .unwrap_or(crate::semantic_arena::TypeId(0)); // Fallback to Void
+                            .unwrap_or(TypeId(0)); // Fallback to Void
 
                         let is_mut = receiver_kind == Some(crate::ast::Receiver::SelfMutRef);
                         let is_ref = is_mut || receiver_kind == Some(crate::ast::Receiver::SelfRef);
@@ -1154,7 +1155,7 @@ impl ArenaToMir {
         match node {
             Node::BlockStatement { statements, .. } => {
                 if statements.is_empty() {
-                    return (Operand::Constant(Constant::Int(0)), current_block);
+                    return (Operand::Constant(TypeId(0), Constant::Int(0)), current_block);
                 }
                 let last_idx = statements.len() - 1;
                 for (i, &stmt_id) in statements.iter().enumerate() {
@@ -1171,7 +1172,7 @@ impl ArenaToMir {
                         current_block = self.lower_statement(arena, semantic, stmt_id, mir, current_block);
                     }
                 }
-                (Operand::Constant(Constant::Int(0)), current_block)
+                (Operand::Constant(TypeId(0), Constant::Int(0)), current_block)
             }
             Node::ExpressionStatement { expression, .. } => {
                 self.lower_expression(arena, semantic, *expression, mir, current_block)
@@ -1209,7 +1210,7 @@ impl ArenaToMir {
                 block = new_block;
                 let place = Place::Local { local: local_id, projection: vec![] };
                 let b = mir.block_mut(block);
-                b.push_instruction(Instruction::Assign(place, Rvalue::Use(rhs)));
+                b.push_instruction(Instruction::Assign(place, Rvalue::Use(TypeId(0), rhs)));
                 block
             }
             Node::ExpressionStatement { expression, .. } => {
@@ -1243,7 +1244,7 @@ impl ArenaToMir {
                 let (start_op, block) = self.lower_expression(arena, semantic, *iterable, mir, block);
                 let start_place = Place::Local { local: var_local, projection: vec![] };
                 let b = mir.block_mut(block);
-                b.push_instruction(Instruction::Assign(start_place.clone(), Rvalue::Use(start_op)));
+                b.push_instruction(Instruction::Assign(start_place.clone(), Rvalue::Use(TypeId(0), start_op)));
 
                 let cond_block = mir.add_block();
                 let body_block = mir.add_block();
@@ -1264,11 +1265,11 @@ impl ArenaToMir {
                 let b = mir.block_mut(cond_block);
                 b.push_instruction(Instruction::Assign(
                     le_place.clone(),
-                    Rvalue::BinaryOp(BinaryOp::Le, Operand::Copy(start_place.clone()), end_op),
+                    Rvalue::BinaryOp(TypeId(0), BinaryOp::Le, Operand::Copy(TypeId(0), start_place.clone()), end_op),
                 ));
                 if let Some(b) = mir.blocks.get_mut(cond_block) {
                     b.terminator = Terminator::SwitchInt {
-                        discr: Operand::Copy(le_place),
+                        discr: Operand::Copy(TypeId(0), le_place),
                         targets: vec![(1, body_block)],
                         otherwise: exit_block,
                     };
@@ -1288,17 +1289,17 @@ impl ArenaToMir {
                 let b = mir.block_mut(inc_block);
                 b.push_instruction(Instruction::Assign(
                     one_place.clone(),
-                    Rvalue::Use(Operand::Constant(Constant::Int(1))),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(1))),
                 ));
                 let add_local = self.fresh_local(mir);
                 let add_place = Place::Local { local: add_local, projection: vec![] };
                 let b = mir.block_mut(inc_block);
                 b.push_instruction(Instruction::Assign(
                     add_place.clone(),
-                    Rvalue::BinaryOp(BinaryOp::Add, Operand::Copy(start_place.clone()), Operand::Copy(one_place)),
+                    Rvalue::BinaryOp(TypeId(0), BinaryOp::Add, Operand::Copy(TypeId(0), start_place.clone()), Operand::Copy(TypeId(0), one_place)),
                 ));
                 let b = mir.block_mut(inc_block);
-                b.push_instruction(Instruction::Assign(start_place.clone(), Rvalue::Use(Operand::Copy(add_place))));
+                b.push_instruction(Instruction::Assign(start_place.clone(), Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), add_place))));
                 if let Some(b) = mir.blocks.get_mut(inc_block) {
                     b.terminator = Terminator::Goto(cond_block);
                 }
@@ -1379,7 +1380,7 @@ impl ArenaToMir {
                 block = new_block;
                 let place = Place::Local { local: local_id, projection: vec![] };
                 let b = mir.block_mut(block);
-                b.push_instruction(Instruction::Assign(place, Rvalue::Use(rhs)));
+                b.push_instruction(Instruction::Assign(place, Rvalue::Use(TypeId(0), rhs)));
                 block
             }
             Node::IfStatement { condition, consequence, alternative, .. } => {
@@ -1436,17 +1437,17 @@ impl ArenaToMir {
         block: BlockId,
     ) -> (Operand, BlockId) {
         match arena.get(expr_id) {
-            Node::NumberLiteral { value, .. } => (Operand::Constant(Constant::Int(*value)), block),
-            Node::FloatLiteral { value, .. } => (Operand::Constant(Constant::Float(*value)), block),
+            Node::NumberLiteral { value, .. } => (Operand::Constant(TypeId(0), Constant::Int(*value)), block),
+            Node::FloatLiteral { value, .. } => (Operand::Constant(TypeId(0), Constant::Float(*value)), block),
             Node::BoolLiteral { value, .. } => {
-                (Operand::Constant(Constant::Int(if *value { 1 } else { 0 })), block)
+                (Operand::Constant(TypeId(0), Constant::Int(if *value { 1 } else { 0 })), block)
             }
             Node::StringLiteral { value, .. } => {
-                (Operand::Constant(Constant::String(self.sym_str(*value))), block)
+                (Operand::Constant(TypeId(0), Constant::String(self.sym_str(*value))), block)
             }
             Node::Identifier { name, .. } => {
                 if let Some(local_id) = self.lookup_var(*name) {
-                    (Operand::Copy(Place::Local { local: local_id, projection: vec![] }), block)
+                    (Operand::Copy(TypeId(0), Place::Local { local: local_id, projection: vec![] }), block)
                 } else {
                     let field_name = self.sym_str(*name);
                     if self.resolve_self_field(mir, &field_name).is_some() {
@@ -1456,16 +1457,16 @@ impl ArenaToMir {
                             let field_place = Place::Local { local: local_id, projection: vec![] };
                             let struct_type = self.get_self_struct_name(mir);
                             if let Some(b) = mir.blocks.get_mut(block) {
-                                b.push_instruction(Instruction::Assign(field_place.clone(), Rvalue::FieldAccess {
-                                    object: Operand::Copy(Place::Local { local: self_local_id, projection: vec![] }),
+                                b.push_instruction(Instruction::Assign(field_place.clone(), Rvalue::FieldAccess { result_ty: TypeId(0),
+                                    object: Operand::Copy(TypeId(0), Place::Local { local: self_local_id, projection: vec![] }),
                                     field: field_name,
                                     struct_type,
                                 }));
                             }
-                            return (Operand::Copy(field_place), block);
+                            return (Operand::Copy(TypeId(0), field_place), block);
                         }
                     }
-                    (Operand::Constant(Constant::Int(0)), block)
+                    (Operand::Constant(TypeId(0), Constant::Int(0)), block)
                 }
             }
             Node::InfixExpression { left, operator, right, .. } => {
@@ -1489,7 +1490,7 @@ impl ArenaToMir {
                     ">=" => BinaryOp::Ge,
                     "و" | "&&" => BinaryOp::And,
                     "أو" | "||" => BinaryOp::Or,
-                    _ => return (Operand::Constant(Constant::Int(0)), block),
+                    _ => return (Operand::Constant(TypeId(0), Constant::Int(0)), block),
                 };
                 // C1: Use semantic type for binary expression result
                 let local_id = if let Some(ty) = self.mir_type_of(semantic, expr_id) {
@@ -1499,8 +1500,8 @@ impl ArenaToMir {
                 };
                 let place = Place::Local { local: local_id, projection: vec![] };
                 let b = mir.block_mut(block);
-                b.push_instruction(Instruction::Assign(place.clone(), Rvalue::BinaryOp(binop, lhs, rhs)));
-                (Operand::Copy(place), block)
+                b.push_instruction(Instruction::Assign(place.clone(), Rvalue::BinaryOp(TypeId(0), binop, lhs, rhs)));
+                (Operand::Copy(TypeId(0), place), block)
             }
             Node::PrefixExpression { operator, right, .. } => {
                 let op_str = self.sym_str(*operator);
@@ -1514,8 +1515,8 @@ impl ArenaToMir {
                     };
                     let place = Place::Local { local: local_id, projection: vec![] };
                     let b = mir.block_mut(block);
-                    b.push_instruction(Instruction::Assign(place.clone(), Rvalue::UnaryOp(UnaryOp::Neg, rhs)));
-                    (Operand::Copy(place), block)
+                    b.push_instruction(Instruction::Assign(place.clone(), Rvalue::UnaryOp(TypeId(0), UnaryOp::Neg, rhs)));
+                    (Operand::Copy(TypeId(0), place), block)
                 } else if op_str == "!" {
                     // C1: Use semantic type for not result
                     let local_id = if let Some(ty) = self.mir_type_of(semantic, expr_id) {
@@ -1525,8 +1526,8 @@ impl ArenaToMir {
                     };
                     let place = Place::Local { local: local_id, projection: vec![] };
                     let b = mir.block_mut(block);
-                    b.push_instruction(Instruction::Assign(place.clone(), Rvalue::UnaryOp(UnaryOp::Not, rhs)));
-                    (Operand::Copy(place), block)
+                    b.push_instruction(Instruction::Assign(place.clone(), Rvalue::UnaryOp(TypeId(0), UnaryOp::Not, rhs)));
+                    (Operand::Copy(TypeId(0), place), block)
                 } else {
                     (rhs, block)
                 }
@@ -1540,13 +1541,13 @@ impl ArenaToMir {
                             let dest = Place::Local { local: local_id2, projection: vec![] };
                             let kind = if *mutable { BorrowKind::Mutable } else { BorrowKind::Shared };
                             let b = mir.block_mut(block);
-                            b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::Borrow(kind, borrow_place)));
-                            (Operand::Copy(dest), block)
+                            b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::Borrow(TypeId(0), kind, borrow_place)));
+                            (Operand::Copy(TypeId(0), dest), block)
                         } else {
-                            (Operand::Constant(Constant::Int(0)), block)
+                            (Operand::Constant(TypeId(0), Constant::Int(0)), block)
                         }
                     }
-                    _ => (Operand::Constant(Constant::Int(0)), block),
+                    _ => (Operand::Constant(TypeId(0), Constant::Int(0)), block),
                 }
             }
             Node::ConditionalExpression { discriminant: _, branches, default, .. } => {
@@ -1601,7 +1602,7 @@ impl ArenaToMir {
                     }
                 }
 
-                (Operand::Constant(Constant::Int(0)), merge_block)
+                (Operand::Constant(TypeId(0), Constant::Int(0)), merge_block)
             }
             Node::MatchExpression { value: match_value, arms, .. } => {
                 return self.lower_match_expression(arena, semantic, *match_value, arms, mir, block);
@@ -1631,12 +1632,12 @@ impl ArenaToMir {
                 let local_id = self.fresh_local_typed(mir, struct_type_id);
                 let place = Place::Local { local: local_id, projection: vec![] };
                 if let Some(b) = mir.blocks.get_mut(cur_block) {
-                    b.push_instruction(Instruction::Assign(place.clone(), Rvalue::StructConstruct {
+                    b.push_instruction(Instruction::Assign(place.clone(), Rvalue::StructConstruct { result_ty: TypeId(0),
                         struct_type: struct_name,
                         fields: field_ops,
                     }));
                 }
-                (Operand::Copy(place), cur_block)
+                (Operand::Copy(TypeId(0), place), cur_block)
             }
             Node::FieldAccess { object, field, .. } => {
                 // Check if this is actually an enum variant access (EnumName::VariantName)
@@ -1656,14 +1657,14 @@ impl ArenaToMir {
                 while let Some(_inner_ty) = self.get_reference_inner_type(&obj_op, mir) {
                     let deref_local = self.fresh_local(mir);
                     let deref_place = Place::Local { local: deref_local, projection: vec![] };
-                    if let Operand::Copy(p) | Operand::Move(p) = &obj_op {
+                    if let Operand::Copy(_, p) | Operand::Move(_, p) = &obj_op {
                         if let Some(b) = mir.blocks.get_mut(blk) {
                             b.push_instruction(Instruction::Assign(
                                 deref_place.clone(),
-                                Rvalue::Dereference(p.clone()),
+                                Rvalue::Dereference(TypeId(0), p.clone()),
                             ));
                         }
-                        obj_op = Operand::Copy(deref_place);
+                        obj_op = Operand::Copy(TypeId(0), deref_place);
                     } else {
                         break;
                     }
@@ -1676,7 +1677,7 @@ impl ArenaToMir {
                     self.fresh_local(mir)
                 };
                 let dest = Place::Local { local: local_id, projection: vec![] };
-                let struct_type_name = if let Operand::Copy(p) | Operand::Move(p) = &obj_op {
+                let struct_type_name = if let Operand::Copy(_, p) | Operand::Move(_, p) = &obj_op {
                     self.get_struct_name_from_local(p.local(), mir)
                 } else {
                     semantic.type_of(*object)
@@ -1684,13 +1685,13 @@ impl ArenaToMir {
                         .unwrap_or_default()
                 };
                 if let Some(b) = mir.blocks.get_mut(blk) {
-                    b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::FieldAccess {
+                    b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::FieldAccess { result_ty: TypeId(0),
                         object: obj_op,
                         field: field_name,
                         struct_type: struct_type_name,
                     }));
                 }
-                (Operand::Copy(dest), blk)
+                (Operand::Copy(TypeId(0), dest), blk)
             }
             Node::CallExpression { function, arguments, .. } => {
                 // Check if this is an enum constructor (EnumName::VariantName)
@@ -1724,10 +1725,10 @@ impl ArenaToMir {
                                 })
                                 .collect();
                             let mangled = self.mangle_name(&fn_str, &concrete_types);
-                            Operand::Constant(Constant::String(mangled))
+                            Operand::Constant(TypeId(0), Constant::String(mangled))
                         } else {
                             let runtime_name = crate::ast_to_mir::get_c_runtime_name(&fn_str);
-                            Operand::Constant(Constant::String(runtime_name))
+                            Operand::Constant(TypeId(0), Constant::String(runtime_name))
                         }
                     }
                     _other => {
@@ -1767,7 +1768,7 @@ impl ArenaToMir {
                         return_type: Some(ret_type),
                     };
                 }
-                (Operand::Copy(dest), next_block)
+                (Operand::Copy(TypeId(0), dest), next_block)
             }
             Node::MethodCall { object, method, arguments, .. } => {
                 // Check if this is an enum constructor: EnumName::VariantName(args)
@@ -1795,7 +1796,7 @@ impl ArenaToMir {
                     method_str.clone()
                 };
                 let func_name = crate::name_sanitizer::NameSanitizer::sanitize(&raw_func_name);
-                let func_op = Operand::Constant(Constant::String(func_name));
+                let func_op = Operand::Constant(TypeId(0), Constant::String(func_name));
 
                 // 4. Receiver is the first argument (matching legacy pipeline)
                 let mut args = vec![receiver_op];
@@ -1836,7 +1837,7 @@ impl ArenaToMir {
                         return_type: Some(ret_type),
                     };
                 }
-                (Operand::Copy(dest), next_block)
+                (Operand::Copy(TypeId(0), dest), next_block)
             }
             Node::IfExpression { condition, consequence, alternative, .. } => {
                 let (cond_op, block) = self.lower_expression(arena, semantic, *condition, mir, block);
@@ -1856,7 +1857,7 @@ impl ArenaToMir {
                 self.enter_scope();
                 let (then_op, then_end) = self.lower_block_with_result(arena, semantic, *consequence, mir, then_block);
                 if let Some(b) = mir.blocks.get_mut(then_end) {
-                    b.push_instruction(Instruction::Assign(result_place.clone(), Rvalue::Use(then_op)));
+                    b.push_instruction(Instruction::Assign(result_place.clone(), Rvalue::Use(TypeId(0), then_op)));
                     if matches!(b.terminator, Terminator::Unreachable) {
                         b.terminator = Terminator::Goto(merge_block);
                     } else if !matches!(b.terminator, Terminator::Goto(_)) {
@@ -1868,7 +1869,7 @@ impl ArenaToMir {
                 let else_end = if let Some(alt) = alternative {
                     let (else_op, else_end) = self.lower_block_with_result(arena, semantic, *alt, mir, else_block);
                     if let Some(b) = mir.blocks.get_mut(else_end) {
-                        b.push_instruction(Instruction::Assign(result_place.clone(), Rvalue::Use(else_op)));
+                        b.push_instruction(Instruction::Assign(result_place.clone(), Rvalue::Use(TypeId(0), else_op)));
                         if matches!(b.terminator, Terminator::Unreachable) {
                             b.terminator = Terminator::Goto(merge_block);
                         } else if !matches!(b.terminator, Terminator::Goto(_)) {
@@ -1880,7 +1881,7 @@ impl ArenaToMir {
                     if let Some(b) = mir.blocks.get_mut(else_block) {
                         b.push_instruction(Instruction::Assign(
                             result_place.clone(),
-                            Rvalue::Use(Operand::Constant(Constant::Int(0))),
+                            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(0))),
                         ));
                         if matches!(b.terminator, Terminator::Unreachable) {
                             b.terminator = Terminator::Goto(merge_block);
@@ -1892,7 +1893,7 @@ impl ArenaToMir {
                 };
                 let _ = else_end;
                 self.exit_scope();
-                (Operand::Copy(result_place), merge_block)
+                (Operand::Copy(TypeId(0), result_place), merge_block)
             }
             Node::LoopExpression { kind, body, .. } => {
                 match kind {
@@ -1923,7 +1924,7 @@ impl ArenaToMir {
                         }
                         self.exit_scope();
                         self.loop_stack.pop();
-                        (Operand::Constant(Constant::Int(0)), exit_block)
+                        (Operand::Constant(TypeId(0), Constant::Int(0)), exit_block)
                     }
                     LoopKind::Loop => {
                         let body_block = mir.add_block();
@@ -1943,7 +1944,7 @@ impl ArenaToMir {
                         }
                         self.exit_scope();
                         self.loop_stack.pop();
-                        (Operand::Constant(Constant::Int(0)), exit_block)
+                        (Operand::Constant(TypeId(0), Constant::Int(0)), exit_block)
                     }
                     LoopKind::Repeat(count_id) => {
                         let cond_block = mir.add_block();
@@ -1961,20 +1962,20 @@ impl ArenaToMir {
                         b.push_instruction(Instruction::StorageLive(counter_local));
                         let (count_op, after_count) = self.lower_expression(arena, semantic, *count_id, mir, cond_block);
                         let b = mir.block_mut(after_count);
-                        b.push_instruction(Instruction::Assign(counter_place.clone(), Rvalue::Use(count_op)));
+                        b.push_instruction(Instruction::Assign(counter_place.clone(), Rvalue::Use(TypeId(0), count_op)));
                         let one_local = self.fresh_local(mir);
                         let one_place = Place::Local { local: one_local, projection: vec![] };
                         let b = mir.block_mut(after_count);
                         b.push_instruction(Instruction::StorageLive(one_local));
-                        b.push_instruction(Instruction::Assign(one_place.clone(), Rvalue::Use(Operand::Constant(Constant::Int(1)))));
+                        b.push_instruction(Instruction::Assign(one_place.clone(), Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(1)))));
                         let zero_local = self.fresh_local(mir);
                         let zero_place = Place::Local { local: zero_local, projection: vec![] };
                         let b = mir.block_mut(after_count);
                         b.push_instruction(Instruction::StorageLive(zero_local));
-                        b.push_instruction(Instruction::Assign(zero_place.clone(), Rvalue::Use(Operand::Constant(Constant::Int(0)))));
+                        b.push_instruction(Instruction::Assign(zero_place.clone(), Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(0)))));
                         if let Some(b) = mir.blocks.get_mut(after_count) {
                             b.terminator = Terminator::SwitchInt {
-                                discr: Operand::Copy(counter_place.clone()),
+                                discr: Operand::Copy(TypeId(0), counter_place.clone()),
                                 targets: vec![(1, body_block)],
                                 otherwise: exit_block,
                             };
@@ -1993,14 +1994,14 @@ impl ArenaToMir {
                         mir.block_mut(inc_block).push_instruction(Instruction::StorageLive(sub_local));
                         mir.block_mut(inc_block).push_instruction(Instruction::Assign(
                             sub_place.clone(),
-                            Rvalue::BinaryOp(BinaryOp::Sub, Operand::Copy(counter_place.clone()), Operand::Copy(one_place)),
+                            Rvalue::BinaryOp(TypeId(0), BinaryOp::Sub, Operand::Copy(TypeId(0), counter_place.clone()), Operand::Copy(TypeId(0), one_place)),
                         ));
-                        mir.block_mut(inc_block).push_instruction(Instruction::Assign(counter_place.clone(), Rvalue::Use(Operand::Copy(sub_place))));
+                        mir.block_mut(inc_block).push_instruction(Instruction::Assign(counter_place.clone(), Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), sub_place))));
                         mir.block_mut(inc_block).terminator = Terminator::Goto(cond_block);
                         self.loop_stack.pop();
-                        (Operand::Constant(Constant::Int(0)), exit_block)
+                        (Operand::Constant(TypeId(0), Constant::Int(0)), exit_block)
                     }
-                    _ => (Operand::Constant(Constant::Int(0)), block),
+                    _ => (Operand::Constant(TypeId(0), Constant::Int(0)), block),
                 }
             }
             Node::ArrayLiteral { elements, .. } => {
@@ -2017,9 +2018,9 @@ impl ArenaToMir {
                         projection: vec![Projection::Field(i as u32)],
                     };
                     let b = mir.block_mut(cur);
-                    b.push_instruction(Instruction::Assign(field_place, Rvalue::Use(op)));
+                    b.push_instruction(Instruction::Assign(field_place, Rvalue::Use(TypeId(0), op)));
                 }
-                (Operand::Copy(place), cur)
+                (Operand::Copy(TypeId(0), place), cur)
             }
             Node::IndexExpression { left, index, .. } => {
                 let (obj_op, blk) = self.lower_expression(arena, semantic, *left, mir, block);
@@ -2029,9 +2030,9 @@ impl ArenaToMir {
                 let b = mir.block_mut(cur);
                 b.push_instruction(Instruction::Assign(
                     dest.clone(),
-                    Rvalue::BinaryOp(BinaryOp::Add, obj_op, idx_op),
+                    Rvalue::BinaryOp(TypeId(0), BinaryOp::Add, obj_op, idx_op),
                 ));
-                (Operand::Copy(dest), cur)
+                (Operand::Copy(TypeId(0), dest), cur)
             }
             Node::DereferenceExpression { target, .. } => {
                 match arena.get(*target) {
@@ -2041,10 +2042,10 @@ impl ArenaToMir {
                             let dest = Place::Local { local: local_id, projection: vec![] };
                             let ptr_place = Place::Local { local: ptr_local, projection: vec![] };
                             let b = mir.block_mut(block);
-                            b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::Dereference(ptr_place)));
-                            (Operand::Copy(dest), block)
+                            b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::Dereference(TypeId(0), ptr_place)));
+                            (Operand::Copy(TypeId(0), dest), block)
                         } else {
-                            (Operand::Constant(Constant::Int(0)), block)
+                            (Operand::Constant(TypeId(0), Constant::Int(0)), block)
                         }
                     }
                     _ => {
@@ -2053,16 +2054,16 @@ impl ArenaToMir {
                         let dest = Place::Local { local: local_id, projection: vec![] };
                         let b = mir.block_mut(cur);
                         let ptr_place = match &op {
-                            Operand::Copy(p) | Operand::Move(p) => p.clone(),
+                            Operand::Copy(_, p) | Operand::Move(_, p) => p.clone(),
                             _ => Place::Local { local: 0, projection: vec![] },
                         };
-                        b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::Dereference(ptr_place)));
-                        (Operand::Copy(dest), cur)
+                        b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::Dereference(TypeId(0), ptr_place)));
+                        (Operand::Copy(TypeId(0), dest), cur)
                     }
                 }
             }
             Node::CharLiteral { value, .. } => {
-                (Operand::Constant(Constant::Char(*value)), block)
+                (Operand::Constant(TypeId(0), Constant::Char(*value)), block)
             }
             Node::MapLiteral { pairs: _, .. } => {
                 // Map literal: { key1: val1, key2: val2 }
@@ -2073,10 +2074,10 @@ impl ArenaToMir {
                     b.push_instruction(Instruction::StorageLive(local_id));
                     b.push_instruction(Instruction::Assign(
                         place.clone(),
-                        Rvalue::Use(Operand::Constant(Constant::Int(0))), // placeholder
+                        Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(0))), // placeholder
                     ));
                 }
-                (Operand::Copy(place), block)
+                (Operand::Copy(TypeId(0), place), block)
             }
             Node::FunctionLiteral { params, body, .. } => {
                 self.closure_counter += 1;
@@ -2130,9 +2131,9 @@ impl ArenaToMir {
                 self.var_type_map = saved_var_type_map;
                 self.next_local_id = saved_next_local_id;
 
-                (Operand::Constant(Constant::String(closure_name)), block)
+                (Operand::Constant(TypeId(0), Constant::String(closure_name)), block)
             }
-            _ => (Operand::Constant(Constant::Int(0)), block),
+            _ => (Operand::Constant(TypeId(0), Constant::Int(0)), block),
         }
     }
 
@@ -2151,8 +2152,8 @@ impl ArenaToMir {
                     let (rhs, block) = self.lower_expression(arena, semantic, right, mir, block);
                     let place = Place::Local { local: local_id, projection: vec![] };
                     let b = mir.block_mut(block);
-                    b.push_instruction(Instruction::Assign(place, Rvalue::Use(rhs)));
-                    return (Operand::Constant(Constant::Int(0)), block);
+                    b.push_instruction(Instruction::Assign(place, Rvalue::Use(TypeId(0), rhs)));
+                    return (Operand::Constant(TypeId(0), Constant::Int(0)), block);
                 }
             }
             Node::FieldAccess { object, field, .. } => {
@@ -2160,14 +2161,14 @@ impl ArenaToMir {
                 while let Some(_inner_ty) = self.get_reference_inner_type(&obj_op, mir) {
                     let deref_local = self.fresh_local(mir);
                     let deref_place = Place::Local { local: deref_local, projection: vec![] };
-                    if let Operand::Copy(p) | Operand::Move(p) = &obj_op {
+                    if let Operand::Copy(_, p) | Operand::Move(_, p) = &obj_op {
                         if let Some(b) = mir.blocks.get_mut(cur) {
                             b.push_instruction(Instruction::Assign(
                                 deref_place.clone(),
-                                Rvalue::Dereference(p.clone()),
+                                Rvalue::Dereference(TypeId(0), p.clone()),
                             ));
                         }
-                        obj_op = Operand::Copy(deref_place);
+                        obj_op = Operand::Copy(TypeId(0), deref_place);
                     } else {
                         break;
                     }
@@ -2176,7 +2177,7 @@ impl ArenaToMir {
                 cur = blk;
                 let local_id = self.fresh_local(mir);
                 let dest = Place::Local { local: local_id, projection: vec![] };
-                let struct_type_name = if let Operand::Copy(p) | Operand::Move(p) = &obj_op {
+                let struct_type_name = if let Operand::Copy(_, p) | Operand::Move(_, p) = &obj_op {
                     self.get_struct_name_from_local(p.local(), mir)
                 } else {
                     semantic.type_of(*object)
@@ -2186,13 +2187,13 @@ impl ArenaToMir {
                 let b = mir.block_mut(cur);
                 b.push_instruction(Instruction::Assign(
                     dest.clone(),
-                    Rvalue::FieldAccess {
+                    Rvalue::FieldAccess { result_ty: TypeId(0),
                         object: obj_op.clone(),
                         field: self.sym_str(*field),
                         struct_type: struct_type_name.clone(),
                     },
                 ));
-                if let Operand::Copy(struct_place) | Operand::Move(struct_place) = obj_op {
+                if let Operand::Copy(_, struct_place) | Operand::Move(_, struct_place) = obj_op {
                     let field_name_str = self.sym_str(*field);
                     if let Some(struct_tid) = self.type_context.lookup_by_name(&struct_type_name) {
                         if let Some(fields) = self.type_context.get_struct_fields(struct_tid) {
@@ -2202,17 +2203,17 @@ impl ArenaToMir {
                                     projection: vec![Projection::Field(field_idx as u32)],
                                 };
                                 let b = mir.block_mut(cur);
-                                b.push_instruction(Instruction::Assign(field_place, Rvalue::Use(rhs)));
-                                return (Operand::Constant(Constant::Int(0)), cur);
+                                b.push_instruction(Instruction::Assign(field_place, Rvalue::Use(TypeId(0), rhs)));
+                                return (Operand::Constant(TypeId(0), Constant::Int(0)), cur);
                             }
                         }
                     }
                 }
-                return (Operand::Copy(dest), cur);
+                return (Operand::Copy(TypeId(0), dest), cur);
             }
             _ => {}
         }
-        (Operand::Constant(Constant::Int(0)), block)
+        (Operand::Constant(TypeId(0), Constant::Int(0)), block)
     }
 
     /// Lower a match expression to SwitchInt-based control flow.
@@ -2254,7 +2255,7 @@ impl ArenaToMir {
                 if let Some(b) = mir.blocks.get_mut(arm_end) {
                     b.push_instruction(Instruction::Assign(
                         result_place.clone(),
-                        Rvalue::Use(arm_op),
+                        Rvalue::Use(TypeId(0), arm_op),
                     ));
                     b.terminator = Terminator::Goto(merge_block);
                 }
@@ -2271,7 +2272,7 @@ impl ArenaToMir {
             }
         }
 
-        (Operand::Copy(result_place), merge_block)
+        (Operand::Copy(TypeId(0), result_place), merge_block)
     }
 
     /// Lower a single match arm pattern — emits comparison instructions and a terminator
@@ -2288,9 +2289,9 @@ impl ArenaToMir {
         mir: &mut MirFunction,
     ) -> BlockId {
         let bool_tid = _semantic.find_type_id_by_kind(&crate::semantic_arena::ArenaTypeKind::Boolean)
-            .unwrap_or(crate::semantic_arena::TypeId(0));
+            .unwrap_or(TypeId(0));
         let num_tid = _semantic.find_type_id_by_kind(&crate::semantic_arena::ArenaTypeKind::Number)
-            .unwrap_or(crate::semantic_arena::TypeId(0));
+            .unwrap_or(TypeId(0));
         match arena.get(pattern) {
             Node::PatternWildcard { .. } => {
                 let b = mir.block_mut(current_block);
@@ -2304,10 +2305,10 @@ impl ArenaToMir {
                         let b = mir.block_mut(current_block);
                         b.push_instruction(Instruction::Assign(
                             cond_place.clone(),
-                            Rvalue::BinaryOp(BinaryOp::Eq, val_op.clone(), Operand::Constant(Constant::Int(*value))),
+                            Rvalue::BinaryOp(TypeId(0), BinaryOp::Eq, val_op.clone(), Operand::Constant(TypeId(0), Constant::Int(*value))),
                         ));
                         b.terminator = Terminator::SwitchInt {
-                            discr: Operand::Copy(cond_place),
+                            discr: Operand::Copy(TypeId(0), cond_place),
                             targets: vec![(1, match_block)],
                             otherwise: next_block,
                         };
@@ -2318,10 +2319,10 @@ impl ArenaToMir {
                         let b = mir.block_mut(current_block);
                         b.push_instruction(Instruction::Assign(
                             cond_place.clone(),
-                            Rvalue::BinaryOp(BinaryOp::Eq, val_op.clone(), Operand::Constant(Constant::Int(if *value { 1 } else { 0 }))),
+                            Rvalue::BinaryOp(TypeId(0), BinaryOp::Eq, val_op.clone(), Operand::Constant(TypeId(0), Constant::Int(if *value { 1 } else { 0 }))),
                         ));
                         b.terminator = Terminator::SwitchInt {
-                            discr: Operand::Copy(cond_place),
+                            discr: Operand::Copy(TypeId(0), cond_place),
                             targets: vec![(1, match_block)],
                             otherwise: next_block,
                         };
@@ -2336,7 +2337,7 @@ impl ArenaToMir {
                 let local_id = self.fresh_local_typed(mir, num_tid);
                 let place = Place::Local { local: local_id, projection: vec![] };
                 let b = mir.block_mut(current_block);
-                b.push_instruction(Instruction::Assign(place, Rvalue::Use(val_op.clone())));
+                b.push_instruction(Instruction::Assign(place, Rvalue::Use(TypeId(0), val_op.clone())));
                 b.terminator = Terminator::Goto(match_block);
                 self.define_var(*name, local_id);
             }
@@ -2350,7 +2351,7 @@ impl ArenaToMir {
                 let b = mir.block_mut(current_block);
                 b.push_instruction(Instruction::Assign(
                     tag_place.clone(),
-                    Rvalue::FieldAccess {
+                    Rvalue::FieldAccess { result_ty: TypeId(0),
                         object: val_op.clone(),
                         field: "tag".to_string(),
                         struct_type: format!("enum_{}", enum_name),
@@ -2368,7 +2369,7 @@ impl ArenaToMir {
                         let b = mir.block_mut(current_block);
                         b.push_instruction(Instruction::Assign(
                             payload_place,
-                            Rvalue::FieldAccess {
+                            Rvalue::FieldAccess { result_ty: TypeId(0),
                                 object: val_op.clone(),
                                 field: format!("data{}", i),
                                 struct_type: format!("enum_{}", enum_name),
@@ -2381,7 +2382,7 @@ impl ArenaToMir {
                 // SwitchInt on tag
                 let b = mir.block_mut(current_block);
                 b.terminator = Terminator::SwitchInt {
-                    discr: Operand::Move(tag_place),
+                    discr: Operand::Move(TypeId(0), tag_place),
                     targets: vec![(discriminant, match_block)],
                     otherwise: next_block,
                 };

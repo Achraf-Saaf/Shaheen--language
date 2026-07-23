@@ -277,6 +277,7 @@ impl std::error::Error for CompilerError {}
 /// Result type alias for compiler operations
 pub type CompilerResult<T> = Result<T, CompilerError>;
 
+#[allow(unused_macros)]
 macro_rules! compiler_error {
     ($stage:expr, $number:expr, $message:expr) => {
         CompilerError::UserError(UserError::ParseError(ParseError {

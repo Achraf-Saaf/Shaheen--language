@@ -5,6 +5,7 @@
 //! يتحقق من أن جميع العمليات على MIR تستخدم أنواعاً صحيحة.
 //! يكتشف أخطاء الأنواع التي قد يفوتها التحليل الدلالي.
 
+use crate::mir::TypeId;
 use crate::mir::*;
 use std::collections::HashMap;
 
@@ -108,31 +109,31 @@ impl MirTypeChecker {
     /// فحص قيمة يمين (Rvalue)
     fn check_rvalue(&mut self, rvalue: &Rvalue, mir: &MirFunction) {
         match rvalue {
-            Rvalue::Use(operand) => {
+            Rvalue::Use(_, operand) => {
                 self.check_operand(operand, mir);
             }
-            Rvalue::Borrow(_, place) => {
+            Rvalue::Borrow(_, _, place) => {
                 self.check_place(place, mir);
             }
-            Rvalue::BinaryOp(_, lhs, rhs) => {
+            Rvalue::BinaryOp(_, _, lhs, rhs) => {
                 self.check_operand(lhs, mir);
                 self.check_operand(rhs, mir);
             }
-            Rvalue::UnaryOp(_, operand) => {
+            Rvalue::UnaryOp(_, _, operand) => {
                 self.check_operand(operand, mir);
             }
-            Rvalue::Cast(operand, _) => {
+            Rvalue::Cast(_, operand, _) => {
                 self.check_operand(operand, mir);
             }
-            Rvalue::FieldAccess { object, .. } => {
+            Rvalue::FieldAccess { result_ty: _, object, .. } => {
                 self.check_operand(object, mir);
             }
-            Rvalue::StructConstruct { fields, .. } => {
+            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                 for (_, op) in fields {
                     self.check_operand(op, mir);
                 }
             }
-            Rvalue::Dereference(place) => {
+            Rvalue::Dereference(_, place) => {
                 self.check_place(place, mir);
             }
         }
@@ -141,10 +142,10 @@ impl MirTypeChecker {
     /// فحص معامل (Operand)
     fn check_operand(&mut self, operand: &Operand, mir: &MirFunction) {
         match operand {
-            Operand::Copy(place) | Operand::Move(place) => {
+            Operand::Copy(_, place) | Operand::Move(_, place) => {
                 self.check_place(place, mir);
             }
-            Operand::Constant(_) => {}
+            Operand::Constant(_, _) => {}
         }
     }
 
@@ -245,7 +246,7 @@ impl MirTypeChecker {
     /// الحصول على نوع قيمة يمين
     fn get_rvalue_type(&self, rvalue: &Rvalue) -> Option<String> {
         match rvalue {
-            Rvalue::Use(Operand::Constant(c)) => Some(
+            Rvalue::Use(_, Operand::Constant(_, c)) => Some(
                 format!("{:?}", c)
                     .split('(')
                     .next()
@@ -307,7 +308,7 @@ mod tests {
                     local: 999,
                     projection: vec![crate::mir::Projection::Field(0)],
                 },
-                Rvalue::Use(Operand::Constant(Constant::Int(0))),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(0))),
             )],
             terminator: Terminator::Return { value: None },
         });

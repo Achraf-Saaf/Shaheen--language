@@ -160,7 +160,7 @@ fn normalize_terminators(mir: &mut MirFunction) -> usize {
     let mut const_map: HashMap<LocalId, Constant> = HashMap::new();
     for block in &mir.blocks {
         for instr in &block.instructions {
-            if let Instruction::Assign(place, Rvalue::Use(Operand::Constant(c))) = instr {
+            if let Instruction::Assign(place, Rvalue::Use(_, Operand::Constant(_, c))) = instr {
                 if place.is_simple() {
                     const_map.insert(place.local(), c.clone());
                 }
@@ -174,9 +174,9 @@ fn normalize_terminators(mir: &mut MirFunction) -> usize {
             Terminator::Goto(_) => {}
             Terminator::SwitchInt { discr, targets, .. } => {
                 // Normalize discr: if it's a Copy of a constant, replace with Constant
-                if let Operand::Copy(place) = discr {
+                if let Operand::Copy(_, place) = discr {
                     if let Some(c) = const_map.get(&place.local()) {
-                        *discr = Operand::Constant(c.clone());
+                        *discr = Operand::Constant(TypeId(0), c.clone());
                         changes += 1;
                     }
                 }
@@ -186,9 +186,9 @@ fn normalize_terminators(mir: &mut MirFunction) -> usize {
             Terminator::Call { args, .. } => {
                 // Normalize args: replace Copy(const) with Constant
                 for arg in args.iter_mut() {
-                    if let Operand::Copy(place) = arg {
+                    if let Operand::Copy(_, place) = arg {
                         if let Some(c) = const_map.get(&place.local()) {
-                            *arg = Operand::Constant(c.clone());
+                            *arg = Operand::Constant(TypeId(0), c.clone());
                             changes += 1;
                         }
                     }
@@ -210,10 +210,10 @@ fn normalize_branches(mir: &mut MirFunction) -> usize {
     for block in &mut mir.blocks {
         if let Terminator::SwitchInt { discr, targets, .. } = &mut block.terminator {
             // Check for negation pattern: discr is a UnaryOp(Not, ...)
-            if let Operand::Copy(place) = discr {
+            if let Operand::Copy(_, place) = discr {
                 // Look through the block's instructions for: place = Not(operand)
                 for instr in &block.instructions {
-                    if let Instruction::Assign(dest, Rvalue::UnaryOp(UnaryOp::Not, ref operand)) = instr {
+                    if let Instruction::Assign(dest, Rvalue::UnaryOp(_, UnaryOp::Not, ref operand)) = instr {
                         if *dest == *place {
                             // We found: place = Not(operand)
                             // Replace discr with the operand and swap the targets
@@ -249,10 +249,10 @@ fn normalize_constants(mir: &mut MirFunction) -> usize {
     for block in &mut mir.blocks {
         for instr in &mut block.instructions {
             if let Instruction::Assign(_, ref mut rvalue) = instr {
-                if let Rvalue::BinaryOp(op, ref lhs, ref rhs) = rvalue {
+                if let Rvalue::BinaryOp(_, op, ref lhs, ref rhs) = rvalue {
                     if let (Some(lv), Some(rv)) = (eval_const_operand(lhs), eval_const_operand(rhs)) {
                         if let Some(result) = eval_binary_op(*op, lv, rv) {
-                            *rvalue = Rvalue::Use(Operand::Constant(result));
+                            *rvalue = Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), result));
                             changes += 1;
                         }
                     }
@@ -271,7 +271,7 @@ fn normalize_struct_construct(mir: &mut MirFunction) -> usize {
     let changes = 0usize;
     for block in &mut mir.blocks {
         for instr in &mut block.instructions {
-            if let Instruction::Assign(_, Rvalue::StructConstruct { fields, .. }) = instr {
+            if let Instruction::Assign(_, Rvalue::StructConstruct { result_ty: _, fields, .. }) = instr {
                 let len_before = fields.len();
                 fields.sort_by(|a, b| a.0.cmp(&b.0));
                 if fields.len() != len_before || {
@@ -521,8 +521,8 @@ fn update_block_refs(term: &mut Terminator, mapping: &HashMap<BlockId, BlockId>)
 /// Evaluate an operand to a constant integer if possible
 fn eval_const_operand(op: &Operand) -> Option<i64> {
     match op {
-        Operand::Constant(Constant::Int(v)) => Some(*v),
-        Operand::Copy(_p) | Operand::Move(_p) => {
+        Operand::Constant(_, Constant::Int(v)) => Some(*v),
+        Operand::Copy(_, _p) | Operand::Move(_, _p) => {
             // Try to find a constant assignment to this place
             None
         }
@@ -585,10 +585,10 @@ mod tests {
         let mut b0 = BasicBlock::new(0);
         b0.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::BinaryOp(
+            Rvalue::BinaryOp(TypeId(0), 
                 BinaryOp::Add,
-                Operand::Constant(Constant::Int(1)),
-                Operand::Constant(Constant::Int(2)),
+                Operand::Constant(TypeId(0), Constant::Int(1)),
+                Operand::Constant(TypeId(0), Constant::Int(2)),
             ),
         ));
         b0.terminator = Terminator::Return { value: None };
@@ -622,7 +622,7 @@ mod tests {
         let mut b0 = BasicBlock::new(0);
         b0.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(42))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
         ));
         b0.terminator = Terminator::Goto(1);
         mir.blocks.push(b0);
@@ -630,7 +630,7 @@ mod tests {
         let mut b1 = BasicBlock::new(1);
         b1.instructions.push(Instruction::Assign(
             Place::local_only(1),
-            Rvalue::Use(Operand::Constant(Constant::Int(7))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(7))),
         ));
         b1.terminator = Terminator::Return { value: None };
         mir.blocks.push(b1);

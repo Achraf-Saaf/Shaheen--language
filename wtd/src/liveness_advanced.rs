@@ -5,6 +5,7 @@
 //! بدلاً من تحليل على مستوى الكتلة، نحلل كل متغير على حدة
 //! بـ DFS عكسي من كل استخدام.
 
+use crate::mir::TypeId;
 use crate::mir::{
     Instruction, LocalId, MirFunction, Rvalue,
 };
@@ -74,8 +75,8 @@ impl LivenessAnalyzer {
                         let used = collect_used_locals_rvalue(rvalue);
                         self.uses_at_point.entry(point).or_default().extend(used);
 
-                        // إذا كان Rvalue::Use(Operand::Move(p))، نقتل p
-                        if let Rvalue::Use(crate::mir::Operand::Move(moved_place)) = rvalue {
+                        // إذا كان Rvalue::Use(_, Operand::Move(_, p))، نقتل p
+                        if let Rvalue::Use(_, crate::mir::Operand::Move(_, moved_place)) = rvalue {
                             self.kills_at_point
                                 .entry(point)
                                 .or_default()
@@ -213,31 +214,31 @@ impl LivenessAnalyzer {
 fn collect_used_locals_rvalue(rvalue: &Rvalue) -> Vec<LocalId> {
     let mut locals = Vec::new();
     match rvalue {
-        Rvalue::Use(op) => {
+        Rvalue::Use(_, op) => {
             collect_used_locals_operand(op, &mut locals);
         }
-        Rvalue::Borrow(_, place) => {
+        Rvalue::Borrow(_, _, place) => {
             locals.push(place.local());
         }
-        Rvalue::BinaryOp(_, lhs, rhs) => {
+        Rvalue::BinaryOp(_, _, lhs, rhs) => {
             collect_used_locals_operand(lhs, &mut locals);
             collect_used_locals_operand(rhs, &mut locals);
         }
-        Rvalue::UnaryOp(_, op) => {
+        Rvalue::UnaryOp(_, _, op) => {
             collect_used_locals_operand(op, &mut locals);
         }
-        Rvalue::Cast(op, _) => {
+        Rvalue::Cast(_, op, _) => {
             collect_used_locals_operand(op, &mut locals);
         }
-        Rvalue::FieldAccess { object, .. } => {
+        Rvalue::FieldAccess { result_ty: _, object, .. } => {
             collect_used_locals_operand(object, &mut locals);
         }
-        Rvalue::StructConstruct { fields, .. } => {
+        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             for (_, op) in fields {
                 collect_used_locals_operand(op, &mut locals);
             }
         }
-        Rvalue::Dereference(place) => {
+        Rvalue::Dereference(_, place) => {
             locals.push(place.local());
         }
     }
@@ -246,10 +247,10 @@ fn collect_used_locals_rvalue(rvalue: &Rvalue) -> Vec<LocalId> {
 
 fn collect_used_locals_operand(operand: &crate::mir::Operand, locals: &mut Vec<LocalId>) {
     match operand {
-        crate::mir::Operand::Copy(place) | crate::mir::Operand::Move(place) => {
+        crate::mir::Operand::Copy(_, place) | crate::mir::Operand::Move(_, place) => {
             locals.push(place.local());
         }
-        crate::mir::Operand::Constant(_) => {}
+        crate::mir::Operand::Constant(_, _) => {}
     }
 }
 
@@ -299,7 +300,7 @@ pub fn compute_drop_tracking(mir: &MirFunction, liveness: &LivenessAnalyzer) -> 
 fn is_primitive_type(type_str: &str) -> bool {
     matches!(
         type_str,
-        "TypeId(0)"
+        "_"
             | "TypeId(1)"
             | "TypeId(2)"
             | "TypeId(3)"
@@ -328,7 +329,7 @@ mod tests {
             id: 0,
             instructions: vec![Instruction::Assign(
                 crate::mir::Place::local_only(0),
-                Rvalue::Use(crate::mir::Operand::Constant(crate::mir::Constant::Int(5))),
+                Rvalue::Use(TypeId(0), crate::mir::Operand::Constant(TypeId(0), crate::mir::Constant::Int(5))),
             )],
             terminator: crate::mir::Terminator::Return { value: None },
         });

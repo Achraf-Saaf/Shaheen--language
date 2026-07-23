@@ -160,7 +160,7 @@ impl PassManager {
                 for (i, func) in ctx.mir_functions.iter().enumerate() {
                     for block in &func.blocks {
                         if let crate::mir::Terminator::Call { ref func, .. } = &block.terminator {
-                            if let crate::mir::Operand::Constant(crate::mir::Constant::String(n)) = func {
+                            if let crate::mir::Operand::Constant(_, crate::mir::Constant::String(n)) = func {
                                 edges.push((i, n.clone()));
                             }
                         }

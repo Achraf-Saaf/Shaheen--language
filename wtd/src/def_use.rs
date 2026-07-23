@@ -242,17 +242,17 @@ impl DefUseClassifier {
     /// تصنيف Rvalue
     fn classify_rvalue(&mut self, rvalue: &Rvalue, block_id: usize, stmt_idx: usize) {
         match rvalue {
-            Rvalue::Use(operand) => {
+            Rvalue::Use(_, operand) => {
                 self.classify_operand(operand, block_id, stmt_idx, false);
             }
-            Rvalue::BinaryOp(_, lhs, rhs) => {
+            Rvalue::BinaryOp(_, _, lhs, rhs) => {
                 self.classify_operand(lhs, block_id, stmt_idx, false);
                 self.classify_operand(rhs, block_id, stmt_idx, false);
             }
-            Rvalue::UnaryOp(_, operand) => {
+            Rvalue::UnaryOp(_, _, operand) => {
                 self.classify_operand(operand, block_id, stmt_idx, false);
             }
-            Rvalue::Borrow(kind, place) => {
+            Rvalue::Borrow(_, kind, place) => {
                 let ctx = match kind {
                     crate::mir::BorrowKind::Shared => {
                         PlaceContext::NonMutatingUse(NonMutatingUseContext::SharedBorrow)
@@ -264,18 +264,18 @@ impl DefUseClassifier {
                 self.add_context(place.clone(), ctx, block_id, stmt_idx);
                 self.uses.push((block_id, stmt_idx, place.local()));
             }
-            Rvalue::FieldAccess { object, .. } => {
+            Rvalue::FieldAccess { result_ty: _, object, .. } => {
                 self.classify_operand(object, block_id, stmt_idx, false);
             }
-            Rvalue::StructConstruct { fields, .. } => {
+            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                 for (_, operand) in fields {
                     self.classify_operand(operand, block_id, stmt_idx, false);
                 }
             }
-            Rvalue::Cast(operand, _) => {
+            Rvalue::Cast(_, operand, _) => {
                 self.classify_operand(operand, block_id, stmt_idx, false);
             }
-            Rvalue::Dereference(place) => {
+            Rvalue::Dereference(_, place) => {
                 self.add_context(
                     place.clone(),
                     PlaceContext::NonMutatingUse(NonMutatingUseContext::Inspect),
@@ -296,7 +296,7 @@ impl DefUseClassifier {
         _is_move_context: bool,
     ) {
         match operand {
-            crate::mir::Operand::Copy(place) => {
+            crate::mir::Operand::Copy(_, place) => {
                 self.add_context(
                     place.clone(),
                     PlaceContext::NonMutatingUse(NonMutatingUseContext::Copy),
@@ -305,7 +305,7 @@ impl DefUseClassifier {
                 );
                 self.uses.push((block_id, stmt_idx, place.local()));
             }
-            crate::mir::Operand::Move(place) => {
+            crate::mir::Operand::Move(_, place) => {
                 self.add_context(
                     place.clone(),
                     PlaceContext::NonMutatingUse(NonMutatingUseContext::Move),
@@ -314,7 +314,7 @@ impl DefUseClassifier {
                 );
                 self.uses.push((block_id, stmt_idx, place.local()));
             }
-            crate::mir::Operand::Constant(_) => {}
+            crate::mir::Operand::Constant(_, _) => {}
         }
     }
 
@@ -437,7 +437,7 @@ mod tests {
         let block = mir.add_block();
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(42))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
         ));
 
         let mut classifier = DefUseClassifier::new();
@@ -457,12 +457,12 @@ mod tests {
         // x = 42
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(42))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
         ));
         // y = move x
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(1),
-            Rvalue::Use(Operand::Move(Place::local_only(0))),
+            Rvalue::Use(TypeId(0), Operand::Move(TypeId(0), Place::local_only(0))),
         ));
 
         let mut classifier = DefUseClassifier::new();
@@ -488,7 +488,7 @@ mod tests {
         // r = &x
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(1),
-            Rvalue::Borrow(BorrowKind::Shared, Place::local_only(0)),
+            Rvalue::Borrow(TypeId(0), BorrowKind::Shared, Place::local_only(0)),
         ));
 
         let mut classifier = DefUseClassifier::new();
@@ -524,17 +524,17 @@ mod tests {
         // x = 1
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(1))),
         ));
         // y = copy x
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(1),
-            Rvalue::Use(Operand::Copy(Place::local_only(0))),
+            Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(0))),
         ));
         // z = copy x
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(2),
-            Rvalue::Use(Operand::Copy(Place::local_only(0))),
+            Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(0))),
         ));
 
         let mut classifier = DefUseClassifier::new();

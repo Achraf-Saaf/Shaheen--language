@@ -84,21 +84,21 @@ pub fn analyze_interprocedural(functions: &[MirFunction]) -> InterproceduralResu
 /// Analyze rvalue for function calls
 fn analyze_rvalue_for_calls(rvalue: &crate::mir::Rvalue, caller: &str, call_graph: &mut CallGraph) {
     match rvalue {
-        crate::mir::Rvalue::Use(operand) => analyze_operand_for_calls(operand, caller, call_graph),
-        crate::mir::Rvalue::BinaryOp(_, lhs, rhs) => {
+        crate::mir::Rvalue::Use(_, operand) => analyze_operand_for_calls(operand, caller, call_graph),
+        crate::mir::Rvalue::BinaryOp(_, _, lhs, rhs) => {
             analyze_operand_for_calls(lhs, caller, call_graph);
             analyze_operand_for_calls(rhs, caller, call_graph);
         }
-        crate::mir::Rvalue::UnaryOp(_, operand) => {
+        crate::mir::Rvalue::UnaryOp(_, _, operand) => {
             analyze_operand_for_calls(operand, caller, call_graph);
         }
-        crate::mir::Rvalue::Cast(operand, _) => {
+        crate::mir::Rvalue::Cast(_, operand, _) => {
             analyze_operand_for_calls(operand, caller, call_graph);
         }
-        crate::mir::Rvalue::FieldAccess { object, .. } => {
+        crate::mir::Rvalue::FieldAccess { result_ty: _, object, .. } => {
             analyze_operand_for_calls(object, caller, call_graph);
         }
-        crate::mir::Rvalue::StructConstruct { fields, .. } => {
+        crate::mir::Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             for (_, operand) in fields {
                 analyze_operand_for_calls(operand, caller, call_graph);
             }
@@ -109,7 +109,7 @@ fn analyze_rvalue_for_calls(rvalue: &crate::mir::Rvalue, caller: &str, call_grap
 
 /// Analyze operand for function calls
 fn analyze_operand_for_calls(operand: &crate::mir::Operand, caller: &str, call_graph: &mut CallGraph) {
-    if let crate::mir::Operand::Constant(crate::mir::Constant::String(func_name)) = operand {
+    if let crate::mir::Operand::Constant(_, crate::mir::Constant::String(func_name)) = operand {
         call_graph.add_call(caller, func_name);
     }
 }
@@ -120,12 +120,12 @@ fn analyze_terminator_for_calls(terminator: &crate::mir::Terminator, caller: &st
     
     match terminator {
         Terminator::Call { func, .. } => {
-            if let crate::mir::Operand::Constant(crate::mir::Constant::String(func_name)) = func {
+            if let crate::mir::Operand::Constant(_, crate::mir::Constant::String(func_name)) = func {
                 call_graph.add_call(caller, func_name);
             }
         }
         Terminator::TailCall { func, .. } => {
-            if let crate::mir::Operand::Constant(crate::mir::Constant::String(func_name)) = func {
+            if let crate::mir::Operand::Constant(_, crate::mir::Constant::String(func_name)) = func {
                 call_graph.add_call(caller, func_name);
             }
         }
@@ -175,17 +175,17 @@ fn analyze_function_side_effects(func: &MirFunction, call_graph: &CallGraph) -> 
 /// Analyze rvalue for side effects
 fn analyze_rvalue_side_effects(rvalue: &crate::mir::Rvalue, effects: &mut FunctionSideEffects) {
     match rvalue {
-        crate::mir::Rvalue::Borrow(_, _) => {
+        crate::mir::Rvalue::Borrow(_, _, _) => {
             // Borrows have side effects
             effects.reads_memory = true;
         }
-        crate::mir::Rvalue::BinaryOp(op, _, _) => {
+        crate::mir::Rvalue::BinaryOp(_, op, _, _) => {
             if matches!(op, crate::mir::BinaryOp::Div | crate::mir::BinaryOp::Mod) {
                 // Division/modulo can panic on division by zero
                 effects.can_panic = true;
             }
         }
-        crate::mir::Rvalue::Use(operand) => {
+        crate::mir::Rvalue::Use(_, operand) => {
             analyze_operand_side_effects(operand, effects);
         }
         _ => {}
@@ -194,7 +194,7 @@ fn analyze_rvalue_side_effects(rvalue: &crate::mir::Rvalue, effects: &mut Functi
 
 /// Analyze operand for side effects
 fn analyze_operand_side_effects(operand: &crate::mir::Operand, effects: &mut FunctionSideEffects) {
-    if let crate::mir::Operand::Constant(crate::mir::Constant::String(_)) = operand {
+    if let crate::mir::Operand::Constant(_, crate::mir::Constant::String(_)) = operand {
         // Function call - assume side effects
         effects.reads_memory = true;
         effects.writes_memory = true;
@@ -239,7 +239,7 @@ fn analyze_function_constants(
     for block in &func.blocks {
         for instr in &block.instructions {
             if let crate::mir::Instruction::Assign(place, rvalue) = instr {
-                if let crate::mir::Rvalue::Use(crate::mir::Operand::Constant(c)) = rvalue {
+                if let crate::mir::Rvalue::Use(_, crate::mir::Operand::Constant(_, c)) = rvalue {
                     constants.insert(place.local(), c.clone());
                 }
             }
@@ -324,9 +324,9 @@ mod tests {
         if let Some(b) = func1.blocks.get_mut(entry1) {
             b.instructions.push(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(Constant::Int(42))),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
             ));
-            b.terminator = Terminator::Return { value: Some(Operand::Copy(Place::local_only(0))) };
+            b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
         }
         functions.push(func1);
         

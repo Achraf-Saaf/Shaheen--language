@@ -408,7 +408,7 @@ mod tests {
     fn test_dominators_if_else() {
         // Entry → if_cond → then / else → merge → return
         let b0 = block(0, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 1)],
             otherwise: 2,
         });
@@ -428,7 +428,7 @@ mod tests {
         // Entry → header → body → header → exit → return
         let b0 = block(0, Terminator::Goto(1));
         let b1 = block(1, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 2)],
             otherwise: 3,
         });
@@ -447,7 +447,7 @@ mod tests {
     fn test_loop_depth() {
         let b0 = block(0, Terminator::Goto(1));
         let b1 = block(1, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 2)],
             otherwise: 3,
         });
@@ -465,7 +465,7 @@ mod tests {
     fn test_is_in_loop() {
         let b0 = block(0, Terminator::Goto(1));
         let b1 = block(1, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 2)],
             otherwise: 3,
         });
@@ -487,17 +487,17 @@ mod tests {
         // exit: b5
         let b0 = block(0, Terminator::Goto(1));
         let b1 = block(1, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 2)],
             otherwise: 5,
         });
         let b2 = block(2, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 3)],
             otherwise: 1,
         });
         let b3 = block(3, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 4)],
             otherwise: 2,
         });
@@ -524,7 +524,7 @@ mod tests {
         // Block 3: after break (exit)
         let b0 = block(0, Terminator::Goto(1));
         let b1 = block(1, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 2)],
             otherwise: 3,
         });
@@ -543,12 +543,12 @@ mod tests {
         // Entry -> while_cond -> body_with_if -> while_cond/exit
         let b0 = block(0, Terminator::Goto(1));
         let b1 = block(1, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 2)],
             otherwise: 4,
         });
         let b2 = block(2, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 3)],
             otherwise: 0, // continue back to while header
         });
@@ -587,7 +587,7 @@ mod tests {
     fn test_dominance_frontier() {
         // Two blocks merge into one - the merge point should be in frontier
         let b0 = block(0, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 1), (0, 2)],
             otherwise: 3,
         });
@@ -609,7 +609,7 @@ mod tests {
         // Diamond pattern: entry -> left, right -> merge
         let b0 = block(0, Terminator::Goto(1));
         let b1 = block(1, Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, 2), (0, 3)],
             otherwise: 4,
         });

@@ -134,19 +134,19 @@ impl MoveData {
 
                         // النقل: إذا Rvalue يحتوي على Move
                         match rvalue {
-                            Rvalue::Use(crate::mir::Operand::Move(moved_place)) => {
+                            Rvalue::Use(_, crate::mir::Operand::Move(_, moved_place)) => {
                                 data.record_move(moved_place.clone(), location);
                             }
-                            Rvalue::FieldAccess { object, .. } => {
+                            Rvalue::FieldAccess { result_ty: _, object, .. } => {
                                 // If the object is moved, it's a partial field move
-                                if let crate::mir::Operand::Move(object_place) = object {
+                                if let crate::mir::Operand::Move(_, object_place) = object {
                                     data.record_move(object_place.clone(), location);
                                 }
                             }
-                            Rvalue::StructConstruct { fields, .. } => {
+                            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                                 // For struct construction, track any moved operands
                                 for (_, op) in fields {
-                                    if let crate::mir::Operand::Move(moved_place) = op {
+                                    if let crate::mir::Operand::Move(_, moved_place) = op {
                                         data.record_move(moved_place.clone(), location);
                                     }
                                 }
@@ -570,11 +570,11 @@ mod tests {
             instructions: vec![
                 Instruction::Assign(
                     Place::local_only(0),
-                    Rvalue::Use(Operand::Constant(Constant::Int(5))),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(5))),
                 ),
                 Instruction::Assign(
                     Place::local_only(1),
-                    Rvalue::Use(Operand::Move(Place::local_only(0))),
+                    Rvalue::Use(TypeId(0), Operand::Move(TypeId(0), Place::local_only(0))),
                 ),
             ],
             terminator: Terminator::Return { value: None },
@@ -618,7 +618,7 @@ mod tests {
             instructions: vec![
                 Instruction::Assign(
                     Place::local_only(0),
-                    Rvalue::Use(Operand::Constant(Constant::Int(5))),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(5))),
                 ),
                 Instruction::StorageDead(0),
             ],
@@ -643,18 +643,18 @@ mod tests {
             instructions: vec![
                 Instruction::Assign(
                     Place::local_only(0),
-                    Rvalue::StructConstruct {
+                    Rvalue::StructConstruct { result_ty: TypeId(0),
                         struct_type: "S".into(),
                         fields: vec![
-                            ("x".into(), Operand::Constant(Constant::Int(1))),
-                            ("y".into(), Operand::Constant(Constant::Int(2))),
+                            ("x".into(), Operand::Constant(TypeId(0), Constant::Int(1))),
+                            ("y".into(), Operand::Constant(TypeId(0), Constant::Int(2))),
                         ],
                     },
                 ),
                 Instruction::Assign(
                     Place::local_only(2),
-                    Rvalue::FieldAccess {
-                        object: Operand::Move(Place::local_only(0)),
+                    Rvalue::FieldAccess { result_ty: TypeId(0),
+                        object: Operand::Move(TypeId(0), Place::local_only(0)),
                         field: "x".into(),
                         struct_type: "S".into(),
                     },
@@ -685,15 +685,15 @@ mod tests {
             instructions: vec![
                 Instruction::Assign(
                     Place::local_only(0),
-                    Rvalue::Use(Operand::Constant(Constant::Int(42))),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
                 ),
                 Instruction::Assign(
                     Place::local_only(2),
-                    Rvalue::StructConstruct {
+                    Rvalue::StructConstruct { result_ty: TypeId(0),
                         struct_type: "S".into(),
                         fields: vec![
-                            ("x".into(), Operand::Move(Place::local_only(0))),
-                            ("y".into(), Operand::Constant(Constant::Int(99))),
+                            ("x".into(), Operand::Move(TypeId(0), Place::local_only(0))),
+                            ("y".into(), Operand::Constant(TypeId(0), Constant::Int(99))),
                         ],
                     },
                 ),
@@ -776,7 +776,7 @@ mod tests {
                 Instruction::StorageLive(0),
                 Instruction::Assign(
                     Place::local_only(0),
-                    Rvalue::Use(Operand::Constant(Constant::Int(5))),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(5))),
                 ),
                 Instruction::StorageDead(0),
             ],

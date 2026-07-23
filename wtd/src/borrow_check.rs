@@ -149,8 +149,7 @@ pub struct UnifiedBorrowChecker {
     universal_regions: UniversalRegions,
     /// سياق استنتاج المنطقة
     region_inference: Option<RegionInferenceContext>,
-    /// محرك Polonius
-    polonius: Option<PoloniusEngine>,
+    /// محرك Polonius (محلي داخل run_polonius_analysis فقط)
     /// محرك Polonius الجديد
     #[allow(dead_code)]
     polonius_next: Option<PoloniusNextEngine>,
@@ -174,7 +173,6 @@ impl UnifiedBorrowChecker {
         Self {
             universal_regions: UniversalRegions::new(),
             region_inference: None,
-            polonius: None,
             polonius_next: None,
             type_tests: TypeTestChecker::new(),
             closure_requirements: ClosureRegionRequirements::new(),
@@ -311,7 +309,7 @@ impl UnifiedBorrowChecker {
         mir: &MirFunction,
     ) {
         match rvalue {
-            Rvalue::Borrow(kind, borrowed_place) => {
+            Rvalue::Borrow(_, kind, borrowed_place) => {
                 // إنشاء استعارة: dest = &borrowed_place
                 // القيد الأساسي: 'borrowed: 'borrow
                 let borrow_region = mir.borrows.len();
@@ -359,7 +357,7 @@ impl UnifiedBorrowChecker {
                     }
                 }
             }
-            Rvalue::Use(Operand::Move(src_place)) => {
+            Rvalue::Use(_, Operand::Move(_, src_place)) => {
                 // نقل الملكية: dest = move src
                 // ينهي أي استعارة على src
                 let src_local = src_place.local();
@@ -373,7 +371,7 @@ impl UnifiedBorrowChecker {
                     }
                 }
             }
-            Rvalue::Use(Operand::Copy(src_place)) => {
+            Rvalue::Use(_, Operand::Copy(_, src_place)) => {
                 // نسخ القيمة: dest = copy src
                 // لا ينهي borrows لكن يُولد قيد بقاء
                 let src_local = src_place.local();
@@ -388,7 +386,7 @@ impl UnifiedBorrowChecker {
                     }
                 }
             }
-            Rvalue::Dereference(place) => {
+            Rvalue::Dereference(_, place) => {
                 // *ptr — يجب أن ptr يشير إلى بيانات صالحة
                 // ملاحظة: تمت إزالة اختبار نوع dereference لأنه استخدم LocalIds
                 // كـ RegionVids مما أنتج إيجابيات خاطئة. التحقق من صحة
@@ -412,9 +410,9 @@ impl UnifiedBorrowChecker {
                     }
                 }
             }
-            Rvalue::Cast(operand, _) => {
+            Rvalue::Cast(_, operand, _) => {
                 // Cast — يحول النوع، القيد: المصدر يعيش بما فيه الكفاية
-                if let Operand::Move(place) = operand {
+                if let Operand::Move(_, place) = operand {
                     let local = place.local();
                     for borrow in &mir.borrows {
                         if borrow.place.local() == local {
@@ -427,19 +425,19 @@ impl UnifiedBorrowChecker {
                     }
                 }
             }
-            Rvalue::Use(Operand::Constant(_)) => {
+            Rvalue::Use(_, Operand::Constant(_, _)) => {
                 // ثابت — لا يحتاج قيود
             }
-            Rvalue::BinaryOp(_, lhs, rhs) => {
+            Rvalue::BinaryOp(_, _, lhs, rhs) => {
                 // عملية ثنائية — كل operand يجب أن يكون صالحاً
                 self.check_operand_liveness(lhs, constraints, stmt_idx, mir);
                 self.check_operand_liveness(rhs, constraints, stmt_idx, mir);
             }
-            Rvalue::UnaryOp(_, operand) => {
+            Rvalue::UnaryOp(_, _, operand) => {
                 // عملية أحادية — operand يجب أن يكون صالحاً
                 self.check_operand_liveness(operand, constraints, stmt_idx, mir);
             }
-            Rvalue::FieldAccess {
+            Rvalue::FieldAccess { result_ty: _,
                 object,
                 field: _,
                 struct_type: _,
@@ -447,7 +445,7 @@ impl UnifiedBorrowChecker {
                 // وصول حقل — يحفظ borrows على الكائن
                 // في راست: حقل من struct مُعار → القيد مغاير
                 match object {
-                    Operand::Move(place) => {
+                    Operand::Move(_, place) => {
                         // نقل الكائن — ينهي borrows عليه
                         let local = place.local();
                         for borrow in &mir.borrows {
@@ -460,7 +458,7 @@ impl UnifiedBorrowChecker {
                             }
                         }
                     }
-                    Operand::Copy(place) => {
+                    Operand::Copy(_, place) => {
                         // نسخ — يحافظ على borrows
                         let local = place.local();
                         for borrow in &mir.borrows {
@@ -473,10 +471,10 @@ impl UnifiedBorrowChecker {
                             }
                         }
                     }
-                    Operand::Constant(_) => {}
+                    Operand::Constant(_, _) => {}
                 }
             }
-            Rvalue::StructConstruct {
+            Rvalue::StructConstruct { result_ty: _,
                 struct_type: _,
                 fields,
             } => {
@@ -497,7 +495,7 @@ impl UnifiedBorrowChecker {
         mir: &MirFunction,
     ) {
         match op {
-            Operand::Move(place) => {
+            Operand::Move(_, place) => {
                 let local = place.local();
                 for borrow in &mir.borrows {
                     if borrow.place.local() == local {
@@ -509,7 +507,7 @@ impl UnifiedBorrowChecker {
                     }
                 }
             }
-            Operand::Copy(place) => {
+            Operand::Copy(_, place) => {
                 let local = place.local();
                 for borrow in &mir.borrows {
                     if borrow.place.local() == local {
@@ -521,7 +519,7 @@ impl UnifiedBorrowChecker {
                     }
                 }
             }
-            Operand::Constant(_) => {}
+            Operand::Constant(_, _) => {}
         }
     }
 
@@ -537,7 +535,7 @@ impl UnifiedBorrowChecker {
         match terminator {
             Terminator::Return { value } => {
                 // إذا كان الإرجاع مرجع، يجب أن يعيش أطول من دالة
-                if let Some(Operand::Copy(place)) = value {
+                if let Some(Operand::Copy(_, place)) = value {
                     let local = place.local();
                     // التحقق: هل هذا مرجع لمتغير محلي؟
                     for borrow in &mir.borrows {
@@ -557,7 +555,7 @@ impl UnifiedBorrowChecker {
             } => {
                 // استدعاء دالة: نقل أو استعارة المعاملات
                 for arg in args {
-                    if let Operand::Move(place) = arg {
+                    if let Operand::Move(_, place) = arg {
                         let local = place.local();
                         // Move argument: end borrows on it
                         for borrow in &mir.borrows {
@@ -576,7 +574,7 @@ impl UnifiedBorrowChecker {
             Terminator::TailCall { func, args } => {
                 // استهلاك الدالة والمعاملات
                 for op in std::iter::once(func).chain(args.iter()) {
-                    if let Operand::Move(place) = op {
+                    if let Operand::Move(_, place) = op {
                         let local = place.local();
                         for borrow in &mir.borrows {
                             if borrow.place.local() == local {
@@ -595,7 +593,7 @@ impl UnifiedBorrowChecker {
             // Yield — يطابق Rust: التحقق من عدم وجود borrows عبر yield في coroutines قابلة للنقل
             Terminator::Yield { value,  .. } => {
                 // استهلاك القيمة المُرجعة
-                if let Operand::Move(place) = value {
+                if let Operand::Move(_, place) = value {
                     let local = place.local();
                     for borrow in &mir.borrows {
                         if borrow.place.local() == local {
@@ -625,7 +623,7 @@ impl UnifiedBorrowChecker {
                 for op in operands {
                     match op {
                         InlineAsmOperand::In { value, .. } => {
-                            if let Operand::Move(place) = value {
+                            if let Operand::Move(_, place) = value {
                                 let local = place.local();
                                 for borrow in &mir.borrows {
                                     if borrow.place.local() == local {
@@ -1250,45 +1248,45 @@ impl UnifiedBorrowChecker {
 
         // Collect all locals used in this rvalue
         match rvalue {
-            Rvalue::Use(op) => match op {
-                Operand::Move(place) | Operand::Copy(place) => {
+            Rvalue::Use(_, op) => match op {
+                Operand::Move(_, place) | Operand::Copy(_, place) => {
                     check_local(place.local());
                 }
-                Operand::Constant(_) => {}
+                Operand::Constant(_, _) => {}
             },
-            Rvalue::BinaryOp(_, lhs, rhs) => {
+            Rvalue::BinaryOp(_, _, lhs, rhs) => {
                 for op in [lhs, rhs] {
-                    if let Operand::Move(place) | Operand::Copy(place) = op {
+                    if let Operand::Move(_, place) | Operand::Copy(_, place) = op {
                         check_local(place.local());
                     }
                 }
             }
-            Rvalue::UnaryOp(_, op) => {
-                if let Operand::Move(place) | Operand::Copy(place) = op {
+            Rvalue::UnaryOp(_, _, op) => {
+                if let Operand::Move(_, place) | Operand::Copy(_, place) = op {
                     check_local(place.local());
                 }
             }
-            Rvalue::Cast(op, _) => {
-                if let Operand::Move(place) | Operand::Copy(place) = op {
+            Rvalue::Cast(_, op, _) => {
+                if let Operand::Move(_, place) | Operand::Copy(_, place) = op {
                     check_local(place.local());
                 }
             }
-            Rvalue::FieldAccess { object, .. } => {
-                if let Operand::Move(place) | Operand::Copy(place) = object {
+            Rvalue::FieldAccess { result_ty: _, object, .. } => {
+                if let Operand::Move(_, place) | Operand::Copy(_, place) = object {
                     check_local(place.local());
                 }
             }
-            Rvalue::StructConstruct { fields, .. } => {
+            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                 for (_, op) in fields {
-                    if let Operand::Move(place) | Operand::Copy(place) = op {
+                    if let Operand::Move(_, place) | Operand::Copy(_, place) = op {
                         check_local(place.local());
                     }
                 }
             }
-            Rvalue::Borrow(_, place) => {
+            Rvalue::Borrow(_, _, place) => {
                 check_local(place.local());
             }
-            Rvalue::Dereference(place) => {
+            Rvalue::Dereference(_, place) => {
                 check_local(place.local());
             }
         }
@@ -1343,13 +1341,12 @@ impl UnifiedBorrowChecker {
     // الخطوة 6: تحليل Polonius
     // ========================================================================
 
-    fn run_polonius_analysis(&mut self, mir: &MirFunction) {
-        let db = FactDatabase::build_from_mir(mir);
-        let mut engine = PoloniusEngine::new(db);
-        engine.analyze(mir);
+    fn run_polonius_analysis(&mut self, mir: &MirFunction, fact_db: &FactDatabase) {
+        let mut engine = PoloniusEngine::new(fact_db);
+        let engine_errors = engine.analyze(mir);
 
         // تحويل أخطاء Polonius إلى BorrowCheckErrors
-        for error in engine.get_errors() {
+        for error in engine_errors {
             let kind = match error.kind {
                 PoloniusErrorKind::UseAfterMove => BorrowCheckErrorKind::UseAfterMove,
                 PoloniusErrorKind::BorrowConflict => BorrowCheckErrorKind::BorrowConflict,
@@ -1369,8 +1366,6 @@ impl UnifiedBorrowChecker {
                 suggestions: error.suggestions.clone(),
             });
         }
-
-        self.polonius = Some(engine);
     }
 
     // ========================================================================
@@ -1415,10 +1410,10 @@ impl UnifiedBorrowChecker {
                     match instr {
                         Instruction::Assign(_, rvalue) => {
                             // إذا كان Rvalue يقرأ من مكان Discr، قد يكون guard
-                            if let Rvalue::Use(Operand::Copy(p)) | Rvalue::Use(Operand::Move(p)) =
+                            if let Rvalue::Use(_, Operand::Copy(_, p)) | Rvalue::Use(_, Operand::Move(_, p)) =
                                 rvalue
                             {
-                                if let Operand::Copy(discr_place) | Operand::Move(discr_place) =
+                                if let Operand::Copy(_, discr_place) | Operand::Move(_, discr_place) =
                                     discr
                                 {
                                     if p.local() == discr_place.local() {
@@ -1438,7 +1433,7 @@ impl UnifiedBorrowChecker {
                         statement: block.instructions.len(), // بعد instruction، قبل terminator
                     };
 
-                    if let Operand::Copy(place) | Operand::Move(place) = discr {
+                    if let Operand::Copy(_, place) | Operand::Move(_, place) = discr {
                         // Deep fake borrow — يمنع التعديل الكامل
                         self.fake_borrows
                             .add(place.clone(), FakeBorrowKind::Deep, location);
@@ -1468,7 +1463,7 @@ impl UnifiedBorrowChecker {
                 match instr {
                     Instruction::Assign(place, rvalue) => {
                         // هل هذا تعديل (وليس إنشاء borrow)؟
-                        let is_modification = !matches!(rvalue, Rvalue::Borrow(_, _));
+                        let is_modification = !matches!(rvalue, Rvalue::Borrow(_, _, _));
 
                         if is_modification {
                             // Deep fake borrow: يمنع التعديل الكامل
@@ -1598,7 +1593,7 @@ impl UnifiedBorrowChecker {
 
                 if let Instruction::Assign(place, rvalue) = instr {
                     // Skip if this is a borrow (not an overwrite)
-                    if matches!(rvalue, Rvalue::Borrow(_, _)) {
+                    if matches!(rvalue, Rvalue::Borrow(_, _, _)) {
                         continue;
                     }
 
@@ -1677,8 +1672,9 @@ impl UnifiedBorrowChecker {
         // الخطوة 5: استنتاج المنطقة وحل القيود
         self.solve_region_constraints(constraints.clone(), mir);
 
-        // الخطوة 6: تحليل Polonius
-        self.run_polonius_analysis(mir);
+        // الخطوة 6: تحليل Polonius (يستخدم FactDatabase)
+        let fact_db = FactDatabase::build_from_mir(mir);
+        self.run_polonius_analysis(mir, &fact_db);
 
         // الخطوة 7: فحص الاستعارات الوهمية
         self.check_fake_borrow_violations(mir);
@@ -1751,7 +1747,7 @@ impl UnifiedBorrowChecker {
         for (block_id, block) in mir.blocks.iter().enumerate() {
             if let Terminator::Return { value } = &block.terminator {
                 let return_place = match value {
-                    Some(Operand::Copy(place)) | Some(Operand::Move(place)) => Some(place),
+                    Some(Operand::Copy(_, place)) | Some(Operand::Move(_, place)) => Some(place),
                     _ => None,
                 };
 
@@ -1881,28 +1877,28 @@ impl UnifiedBorrowChecker {
         mir: &MirFunction,
     ) {
         match rvalue {
-            Rvalue::Use(op) => {
+            Rvalue::Use(_, op) => {
                 self.check_operand_init(op, initialized, location, mir);
             }
-            Rvalue::BinaryOp(_, lhs, rhs) => {
+            Rvalue::BinaryOp(_, _, lhs, rhs) => {
                 self.check_operand_init(lhs, initialized, location, mir);
                 self.check_operand_init(rhs, initialized, location, mir);
             }
-            Rvalue::UnaryOp(_, op) => {
+            Rvalue::UnaryOp(_, _, op) => {
                 self.check_operand_init(op, initialized, location, mir);
             }
-            Rvalue::Cast(op, _) => {
+            Rvalue::Cast(_, op, _) => {
                 self.check_operand_init(op, initialized, location, mir);
             }
-            Rvalue::FieldAccess { object, .. } => {
+            Rvalue::FieldAccess { result_ty: _, object, .. } => {
                 self.check_operand_init(object, initialized, location, mir);
             }
-            Rvalue::StructConstruct { fields, .. } => {
+            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                 for (_, op) in fields {
                     self.check_operand_init(op, initialized, location, mir);
                 }
             }
-            Rvalue::Borrow(_, place) => {
+            Rvalue::Borrow(_, _, place) => {
                 if initialized.contains(&place.local()) {
                     self.errors.push(BorrowCheckError {
                         kind: BorrowCheckErrorKind::UseOfUninitialized,
@@ -1919,7 +1915,7 @@ impl UnifiedBorrowChecker {
                     });
                 }
             }
-            Rvalue::Dereference(place) => {
+            Rvalue::Dereference(_, place) => {
                 if initialized.contains(&place.local()) {
                     self.errors.push(BorrowCheckError {
                         kind: BorrowCheckErrorKind::UseOfUninitialized,
@@ -1941,7 +1937,7 @@ impl UnifiedBorrowChecker {
         _mir: &MirFunction,
     ) {
         match op {
-            Operand::Move(place) | Operand::Copy(place) => {
+            Operand::Move(_, place) | Operand::Copy(_, place) => {
                 if initialized.contains(&place.local()) {
                     self.errors.push(BorrowCheckError {
                         kind: BorrowCheckErrorKind::UseOfUninitialized,
@@ -1958,7 +1954,7 @@ impl UnifiedBorrowChecker {
                     });
                 }
             }
-            Operand::Constant(_) => {}
+            Operand::Constant(_, _) => {}
         }
     }
 
@@ -2238,7 +2234,7 @@ impl UnifiedBorrowChecker {
                 // نتحقق من أن المتغير في الثابت لا يُرجع مرجع لبيانات محلية
                 for block in &promoted.blocks {
                     if let Terminator::Return { value } = &block.terminator {
-                        if let Some(Operand::Copy(ret_place)) = value {
+                        if let Some(Operand::Copy(_, ret_place)) = value {
                             if ret_place.local() == local {
                                 // الثابت يُرجع مرجع — يجب أن المصدر يعيش
                                 self.type_tests.add_region_outlives(
@@ -2455,7 +2451,7 @@ mod tests {
 
     #[test]
     fn test_unified_checker_empty() {
-        let tc = TypeContext::new();
+        let tc = TypeContext::new_with_interner();
         let mut checker = UnifiedBorrowChecker::new();
         let mut mir = MirFunction::new();
         let result = checker.check(&mut mir, &tc);
@@ -2464,14 +2460,14 @@ mod tests {
 
     #[test]
     fn test_unified_checker_simple() {
-        let tc = TypeContext::new();
+        let tc = TypeContext::new_with_interner();
         let mut mir = MirFunction::new();
         mir.add_local(TypeId(0), Mutability::Mutable, Some("x".to_string()));
 
         let block = mir.add_block();
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(5))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(5))),
         ));
 
         let mut checker = UnifiedBorrowChecker::new();
@@ -2481,7 +2477,7 @@ mod tests {
 
     #[test]
     fn test_unified_checker_borrow_conflict() {
-        let tc = TypeContext::new();
+        let tc = TypeContext::new_with_interner();
         let mut mir = MirFunction::new();
         mir.add_local(TypeId(0), Mutability::Mutable, Some("x".to_string()));
 
@@ -2489,17 +2485,17 @@ mod tests {
         // x = 5
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(5))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(5))),
         ));
         // r1 = &mut x
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(1),
-            Rvalue::Borrow(BorrowKind::Mutable, Place::local_only(0)),
+            Rvalue::Borrow(TypeId(0), BorrowKind::Mutable, Place::local_only(0)),
         ));
         // r2 = &mut x — conflict!
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(2),
-            Rvalue::Borrow(BorrowKind::Mutable, Place::local_only(0)),
+            Rvalue::Borrow(TypeId(0), BorrowKind::Mutable, Place::local_only(0)),
         ));
 
         // Add borrow data
@@ -2537,14 +2533,14 @@ mod tests {
     #[test]
     fn test_borrow_check_diagnostics() {
         let mut mir = MirFunction::new();
-        let tc = TypeContext::new();
+        let tc = TypeContext::new_with_interner();
         let (_result, diag) = borrow_check_with_diagnostics(&mut mir, &tc);
         assert!(diag.contains("تقرير فحص الاستعارات"));
     }
 
     #[test]
     fn test_diagnostic_report() {
-        let tc = TypeContext::new();
+        let tc = TypeContext::new_with_interner();
         let mut mir = MirFunction::new();
         mir.name = Some("test_func".to_string());
         mir.add_local(TypeId(0), Mutability::Mutable, Some("x".to_string()));
@@ -2562,7 +2558,7 @@ mod tests {
 
     #[test]
     fn test_opaque_types_check() {
-        let tc = TypeContext::new();
+        let tc = TypeContext::new_with_interner();
         let mut mir = MirFunction::new();
         mir.opaque_types.push(OpaqueTypeDef {
             def_id: 0,
@@ -2591,13 +2587,13 @@ mod tests {
 
     #[test]
     fn test_tail_call_handling() {
-        let tc = TypeContext::new();
+        let tc = TypeContext::new_with_interner();
         let mut mir = MirFunction::new();
         mir.add_local(TypeId(0), Mutability::Mutable, Some("f".to_string()));
 
         let block = mir.add_block();
         mir.blocks[block].terminator = Terminator::TailCall {
-            func: Operand::Constant(Constant::Int(0)),
+            func: Operand::Constant(TypeId(0), Constant::Int(0)),
             args: vec![],
         };
 
@@ -2608,7 +2604,7 @@ mod tests {
 
     #[test]
     fn test_coroutine_yield_check() {
-        let tc = TypeContext::new();
+        let tc = TypeContext::new_with_interner();
         let mut mir = MirFunction::new();
         mir.coroutine_info = Some(CoroutineInfo {
             kind: CoroutineKind::Coroutine,
@@ -2625,11 +2621,11 @@ mod tests {
         // Create a borrow
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(1),
-            Rvalue::Borrow(BorrowKind::Shared, Place::local_only(0)),
+            Rvalue::Borrow(TypeId(0), BorrowKind::Shared, Place::local_only(0)),
         ));
         // Yield with active borrow — should error in movable coroutine
         mir.blocks[block].terminator = Terminator::Yield {
-            value: Operand::Constant(Constant::Int(0)),
+            value: Operand::Constant(TypeId(0), Constant::Int(0)),
             resume: 0,
             drop: None,
         };
@@ -2657,14 +2653,14 @@ mod tests {
 
     #[test]
     fn test_inline_asm_handling() {
-        let tc = TypeContext::new();
+        let tc = TypeContext::new_with_interner();
         let mut mir = MirFunction::new();
         mir.add_local(TypeId(0), Mutability::Mutable, Some("x".to_string()));
 
         let block = mir.add_block();
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(42))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
         ));
         mir.blocks[block].terminator = Terminator::InlineAsm {
             template: "nop".to_string(),

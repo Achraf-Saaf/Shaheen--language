@@ -111,6 +111,7 @@ impl IceEntry {
 /// ICE Registry
 pub struct IceRegistry {
     entries: HashMap<String, IceEntry>,
+    #[allow(dead_code)]
     next_id: usize,
 }
 
@@ -304,6 +305,131 @@ impl Default for IceRegistry {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Populate the registry with all known ICEs
+pub fn all_known_ices() -> Vec<IceEntry> {
+    vec![
+        // === Parser ===
+        IceEntry::new(
+            "ICE-023".to_string(),
+            "INV-P1".to_string(),
+            "struct literal invariant".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/parser.rs".to_string(),
+            959,
+        ),
+
+        // === Converter ===
+        IceEntry::new(
+            "ICE-020".to_string(),
+            "INV-C1".to_string(),
+            "ExpressionStatement without expression".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/convert.rs".to_string(),
+            33,
+        ),
+        IceEntry::new(
+            "ICE-021".to_string(),
+            "INV-C2".to_string(),
+            "Unknown statement type in converter".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/convert.rs".to_string(),
+            156,
+        ),
+        IceEntry::new(
+            "ICE-022".to_string(),
+            "INV-C3".to_string(),
+            "Unknown expression type in converter".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/convert.rs".to_string(),
+            329,
+        ),
+
+        // === Semantic ===
+        IceEntry::new(
+            "ICE-019".to_string(),
+            "INV-S2".to_string(),
+            "Scope stack empty".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/semantic.rs".to_string(),
+            2099,
+        ),
+
+        // === MIR ===
+        IceEntry::new(
+            "ICE-024".to_string(),
+            "INV-M1".to_string(),
+            "Block not found in function".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/mir.rs".to_string(),
+            626,
+        ),
+        IceEntry::new(
+            "ICE-025".to_string(),
+            "INV-M2".to_string(),
+            "StructLiteral downcast failed".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/ast_to_mir.rs".to_string(),
+            2042,
+        ),
+        IceEntry::new(
+            "ICE-026".to_string(),
+            "INV-M3".to_string(),
+            "Generic return type parse".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/ast_to_mir.rs".to_string(),
+            2382,
+        ),
+        IceEntry::new(
+            "ICE-027".to_string(),
+            "INV-M4".to_string(),
+            "src_local_id is None".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/ast_to_mir.rs".to_string(),
+            4869,
+        ),
+
+        // === Normalizer ===
+        IceEntry::new(
+            "ICE-028".to_string(),
+            "INV-N1".to_string(),
+            "unsupported canonical AST node reached Normalizer".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/normalizer.rs".to_string(),
+            366,
+        ),
+        IceEntry::new(
+            "ICE-029".to_string(),
+            "INV-N2".to_string(),
+            "unsupported expression reached Normalizer".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/normalizer.rs".to_string(),
+            653,
+        ),
+
+        // === Polonius (Borrow Checker) ===
+        IceEntry::new(
+            "ICE-030".to_string(),
+            "INV-B1".to_string(),
+            "impossible BorrowKind reached Polonius".to_string(),
+            IceSeverity::P3,
+            IceCategory::InternalOnly,
+            "src/polonius.rs".to_string(),
+            768,
+        ),
+    ]
 }
 
 /// ICE Statistics

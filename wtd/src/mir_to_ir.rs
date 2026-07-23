@@ -1276,7 +1276,7 @@ impl<'a> MirToIr<'a> {
                     let inttoptr_reg = self.next_reg;
                     self.next_reg += 1;
                     let value_type = match rvalue {
-                        Rvalue::Use(op) => self.operand_to_type(op),
+                        Rvalue::Use(_, op) => self.operand_to_type(op),
                         _ => "i64".to_string(),
                     };
                     self.ir_lines.push(format!(
@@ -1290,10 +1290,10 @@ impl<'a> MirToIr<'a> {
                 };
                 // Store the RHS value through the pointer
                 match rvalue {
-                    Rvalue::Use(operand) => {
+                    Rvalue::Use(_, operand) => {
                         let value_type = self.operand_to_type(operand);
                         let src = self.operand_to_string(operand);
-                        if matches!(operand, Operand::Constant(_)) {
+                        if matches!(operand, Operand::Constant(_, _)) {
                             self.ir_lines.push(format!(
                                 "  store {} {}, {}* {}",
                                 value_type, src, value_type, actual_ptr
@@ -1310,7 +1310,7 @@ impl<'a> MirToIr<'a> {
                                 "  store {} %{}, {}* {}",
                                 value_type, load_val_reg, value_type, actual_ptr
                             ));
-                            if let Operand::Move(place) = operand {
+                            if let Operand::Move(_, place) = operand {
                                 self.null_moved_place(place);
                             }
                         }
@@ -1330,15 +1330,15 @@ impl<'a> MirToIr<'a> {
             .unwrap_or_else(|| "i32".to_string());
 
         match rvalue {
-            Rvalue::Use(operand) => {
-                let move_place = if let Operand::Move(place) = operand {
+            Rvalue::Use(_, operand) => {
+                let move_place = if let Operand::Move(_, place) = operand {
                     Some(place.clone())
                 } else {
                     None
                 };
                 let src = self.operand_to_string(operand);
                 // Check if this is a string constant - need to heap-allocate
-                if let Operand::Constant(Constant::String(s)) = operand {
+                if let Operand::Constant(_, Constant::String(s)) = operand {
                     let global_name = format!("@.str.{}", self.global_strings.len());
                     let len = s.len() + 1;
                     self.global_strings.push((global_name.clone(), s.clone()));
@@ -1354,13 +1354,13 @@ impl<'a> MirToIr<'a> {
                     ));
                     self.ir_lines
                         .push(format!("  store i8* {}, {}* {}", heap_var, place_type, dest));
-                } else if matches!(operand, Operand::Constant(_)) {
+                } else if matches!(operand, Operand::Constant(_, _)) {
                     // For constants, store directly without loading
                     // But need to handle struct types specially - store each field
                     if place_type.starts_with('{') && place_type.ends_with('}') {
                         // This is a struct type - need to initialize field by field
                         // For simple case of { i64, i64 } with integer constant, store to first field
-                        if let Operand::Constant(Constant::Int(n)) = operand {
+                        if let Operand::Constant(_, Constant::Int(n)) = operand {
                             // Store the integer to the first field (tag)
                             let field_reg = self.next_reg;
                             self.next_reg += 1;
@@ -1419,7 +1419,7 @@ impl<'a> MirToIr<'a> {
                     }
                 }
             }
-            Rvalue::Borrow(_kind, place) => {
+            Rvalue::Borrow(_, _kind, place) => {
                 // The source is the alloca pointer (e.g., %0 = alloca i32)
                 // We need to store this ADDRESS (not the VALUE) to dest
                 let src_local = place.local();
@@ -1441,7 +1441,7 @@ impl<'a> MirToIr<'a> {
                     ptr_reg, place_type, dest
                 ));
             }
-            Rvalue::BinaryOp(op, lhs, rhs) => {
+            Rvalue::BinaryOp(_, op, lhs, rhs) => {
                 let lhs_val = self.operand_to_string(lhs);
                 let rhs_val = self.operand_to_string(rhs);
                 let op_str = self.binary_op_to_string(op);
@@ -1558,7 +1558,7 @@ impl<'a> MirToIr<'a> {
                     dest_type, final_result, dest_type, dest
                 ));
             }
-            Rvalue::UnaryOp(op, operand) => {
+            Rvalue::UnaryOp(_, op, operand) => {
                 let val_str = self.operand_to_string(operand);
                 let op_type = self.operand_to_type(operand);
                 let is_local = val_str.starts_with('%') && !val_str.contains(".") && val_str[1..].chars().all(|c| c.is_ascii_digit());
@@ -1629,7 +1629,7 @@ impl<'a> MirToIr<'a> {
                     dest_type, store_val, dest_type, dest
                 ));
             }
-            Rvalue::Cast(operand, _ty_id) => {
+            Rvalue::Cast(_, operand, _ty_id) => {
                 let val = self.operand_to_string(operand);
                 let op_type = self.operand_to_type(operand);
                 let is_local = val.starts_with('%') && !val.contains(".") && val[1..].chars().all(|c| c.is_ascii_digit());
@@ -1661,7 +1661,7 @@ impl<'a> MirToIr<'a> {
                     dest_type, result_reg, dest_type, dest
                 ));
             }
-            Rvalue::Dereference(src_place) => {
+            Rvalue::Dereference(_, src_place) => {
                 let src_str = self.place_to_string(src_place);
 
                 let src_type = self
@@ -1713,7 +1713,7 @@ impl<'a> MirToIr<'a> {
                     place_type, val_reg, place_type, dest
                 ));
             }
-            Rvalue::FieldAccess {
+            Rvalue::FieldAccess { result_ty: _,
                 object,
                 field,
                 struct_type,
@@ -1767,7 +1767,7 @@ impl<'a> MirToIr<'a> {
 
                 if let Some(field_shahin_type) = self.get_struct_field_shahin_type(struct_type, field) {
                     if self.type_needs_null(&field_shahin_type) {
-                        if let Operand::Copy(place) | Operand::Move(place) = object {
+                        if let Operand::Copy(_, place) | Operand::Move(_, place) = object {
                             let field_indices = vec![0, field_offset as u32];
                             self.null_owned_value(
                                 place.local(),
@@ -1779,7 +1779,7 @@ impl<'a> MirToIr<'a> {
                     }
                 }
             }
-            Rvalue::StructConstruct {
+            Rvalue::StructConstruct { result_ty: _,
                 struct_type,
                 fields,
             } => {
@@ -1795,7 +1795,7 @@ impl<'a> MirToIr<'a> {
                     let field_val_type: String;
 
                     match field_value {
-                        Operand::Constant(c) => {
+                        Operand::Constant(_, c) => {
                             // Handle string constants specially - need to heap-allocate
                             if let Constant::String(s) = c {
                                 let global_name = format!("@.str.{}", self.global_strings.len());
@@ -1827,7 +1827,7 @@ impl<'a> MirToIr<'a> {
                                 };
                             }
                         }
-                        Operand::Copy(place) | Operand::Move(place) => {
+                        Operand::Copy(_, place) | Operand::Move(_, place) => {
                             // For local variables, we need to load the value first
                             let place_str = self.place_to_string(place);
                             // Check if it's a local (starts with %)
@@ -1936,7 +1936,7 @@ impl<'a> MirToIr<'a> {
                 return_type: _,
             } => {
                 // Handle special case: -1 indicates print function
-                let func_str = if let Operand::Constant(Constant::Int(-1)) = func {
+                let func_str = if let Operand::Constant(_, Constant::Int(-1)) = func {
                     // Check first argument type to decide between print_i64 and print_str
                     if args.len() > 0 {
                         let arg_type = self.operand_to_type(&args[0]);
@@ -1950,7 +1950,7 @@ impl<'a> MirToIr<'a> {
                     } else {
                         "@print_i64".to_string()
                     }
-                } else if let Operand::Constant(Constant::String(fn_name)) = func {
+                } else if let Operand::Constant(_, Constant::String(fn_name)) = func {
                     // Map Arabic function names to C runtime functions
                     // The fn_name is already sanitized, so we need to match against sanitized forms
                     let mapped_name = if fn_name.contains(
@@ -2017,13 +2017,13 @@ impl<'a> MirToIr<'a> {
                 for a in args {
                     // Check if this is a string constant - need special handling
                     let arg_type = self.operand_to_type(a);
-                    let move_place = if let Operand::Move(place) = a {
+                    let move_place = if let Operand::Move(_, place) = a {
                         Some(place.clone())
                     } else {
                         None
                     };
 
-                    if let Operand::Constant(Constant::String(s)) = a {
+                    if let Operand::Constant(_, Constant::String(s)) = a {
                         let global_name = format!("@.str.arg{}", self.global_strings.len());
                         let len = s.len() + 1;
                         self.global_strings.push((global_name.clone(), s.clone()));
@@ -2209,7 +2209,7 @@ impl<'a> MirToIr<'a> {
 
                 if let Some(val) = value {
                     // Handle string constant returns: need heap-allocate via shahin_strdup
-                    if let Operand::Constant(Constant::String(s)) = val {
+                    if let Operand::Constant(_, Constant::String(s)) = val {
                         let global_name = format!("@.str.ret.{}", self.global_strings.len());
                         let len = s.len() + 1;
                         self.global_strings.push((global_name.clone(), s.clone()));
@@ -2243,7 +2243,7 @@ impl<'a> MirToIr<'a> {
                     if is_sret {
                         // sret: store the return value through the sret pointer, then ret void
                         match val {
-                            Operand::Copy(place) | Operand::Move(place) => {
+                            Operand::Copy(_, place) | Operand::Move(_, place) => {
                                 let Place::Local { local, projection , .. } = place;
                                 if projection.is_empty() {
                                     let load_reg = self.next_reg;
@@ -2263,7 +2263,7 @@ impl<'a> MirToIr<'a> {
                                     ));
                                 }
                             }
-                            Operand::Constant(_) => {
+                            Operand::Constant(_, _) => {
                                 self.ir_lines.push(format!(
                                     "  store {} {}, {}* %sret_ptr",
                                     ret_type, val_str, ret_type
@@ -2274,7 +2274,7 @@ impl<'a> MirToIr<'a> {
                     } else {
                         // Normal (non-sret) return
                         match val {
-                            Operand::Copy(place) | Operand::Move(place) => {
+                            Operand::Copy(_, place) | Operand::Move(_, place) => {
                                 let Place::Local { local, projection , .. } = place;
                                 if projection.is_empty() {
                                     let load_reg = self.next_reg;
@@ -2351,7 +2351,7 @@ impl<'a> MirToIr<'a> {
                                         .push(format!("  ret {} {}", func_return_type, val_str));
                                 }
                             }
-                            Operand::Constant(_) => {
+                            Operand::Constant(_, _) => {
                                 self.ir_lines
                                     .push(format!("  ret {} {}", func_return_type, val_str));
                             }
@@ -2388,7 +2388,7 @@ impl<'a> MirToIr<'a> {
                     .unwrap_or_else(|| "i8*".to_string());
 
                 match value {
-                    Operand::Constant(Constant::String(s)) => {
+                    Operand::Constant(_, Constant::String(s)) => {
                         // String constant — need to heap-allocate via strdup
                         let global_name = format!("@.str.{}", self.global_strings.len());
                         let len = s.len() + 1;
@@ -2408,7 +2408,7 @@ impl<'a> MirToIr<'a> {
                             heap_var, catch_local_id
                         ));
                     }
-                    Operand::Constant(c) => {
+                    Operand::Constant(_, c) => {
                         // Non-string constant — store directly
                         let const_str = self.constant_to_string(c);
                         self.ir_lines.push(format!(
@@ -2416,7 +2416,7 @@ impl<'a> MirToIr<'a> {
                             catch_type, const_str, catch_type, catch_local_id
                         ));
                     }
-                    Operand::Copy(place) | Operand::Move(place) => {
+                    Operand::Copy(_, place) | Operand::Move(_, place) => {
                         // Local — load from source alloca then store to catch variable
                         let load_reg = self.next_reg;
                         self.next_reg += 1;
@@ -2524,15 +2524,15 @@ impl<'a> MirToIr<'a> {
     /// Convert Operand to string
     fn operand_to_string(&self, operand: &Operand) -> String {
         match operand {
-            Operand::Copy(place) | Operand::Move(place) => self.place_to_string(place),
-            Operand::Constant(c) => self.constant_to_string(c),
+            Operand::Copy(_, place) | Operand::Move(_, place) => self.place_to_string(place),
+            Operand::Constant(_, c) => self.constant_to_string(c),
         }
     }
 
     /// Convert Operand to type string
     fn operand_to_type(&self, operand: &Operand) -> String {
         match operand {
-            Operand::Copy(place) | Operand::Move(place) => {
+            Operand::Copy(_, place) | Operand::Move(_, place) => {
                 let local_id = place.local();
                 self
                     .local_types
@@ -2540,7 +2540,7 @@ impl<'a> MirToIr<'a> {
                     .cloned()
                     .unwrap_or_else(|| "i64".to_string())
             }
-            Operand::Constant(c) => match c {
+            Operand::Constant(_, c) => match c {
                 Constant::Int(_) => "i64".to_string(), // Keep consistent with ast_to_mir treating numbers as i64
                 Constant::Float(_) => "double".to_string(),
                 Constant::Bool(_) => "i1".to_string(),

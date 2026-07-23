@@ -192,21 +192,21 @@ fn create_simple_function() -> MirFunction {
     if let Some(b) = mir.blocks.get_mut(entry) {
         b.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(1))),
         ));
         b.instructions.push(Instruction::Assign(
             Place::local_only(1),
-            Rvalue::Use(Operand::Constant(Constant::Int(2))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(2))),
         ));
         b.instructions.push(Instruction::Assign(
             Place::local_only(2),
-            Rvalue::BinaryOp(
+            Rvalue::BinaryOp(TypeId(0), 
                 crate::mir::BinaryOp::Add,
-                Operand::Copy(Place::local_only(0)),
-                Operand::Copy(Place::local_only(1)),
+                Operand::Copy(TypeId(0), Place::local_only(0)),
+                Operand::Copy(TypeId(0), Place::local_only(1)),
             ),
         ));
-        b.terminator = Terminator::Return { value: Some(Operand::Copy(Place::local_only(2))) };
+        b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(2))) };
     }
     
     mir
@@ -225,21 +225,21 @@ fn create_function_with_constants() -> MirFunction {
     if let Some(b) = mir.blocks.get_mut(entry) {
         b.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::BinaryOp(
+            Rvalue::BinaryOp(TypeId(0), 
                 crate::mir::BinaryOp::Mul,
-                Operand::Constant(Constant::Int(5)),
-                Operand::Constant(Constant::Int(3)),
+                Operand::Constant(TypeId(0), Constant::Int(5)),
+                Operand::Constant(TypeId(0), Constant::Int(3)),
             ),
         ));
         b.instructions.push(Instruction::Assign(
             Place::local_only(1),
-            Rvalue::BinaryOp(
+            Rvalue::BinaryOp(TypeId(0), 
                 crate::mir::BinaryOp::Add,
-                Operand::Copy(Place::local_only(0)),
-                Operand::Constant(Constant::Int(10)),
+                Operand::Copy(TypeId(0), Place::local_only(0)),
+                Operand::Constant(TypeId(0), Constant::Int(10)),
             ),
         ));
-        b.terminator = Terminator::Return { value: Some(Operand::Copy(Place::local_only(1))) };
+        b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(1))) };
     }
     
     mir
@@ -257,9 +257,9 @@ fn create_function_with_escapes() -> MirFunction {
     if let Some(b) = mir.blocks.get_mut(entry) {
         b.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(42))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
         ));
-        b.terminator = Terminator::Return { value: Some(Operand::Copy(Place::local_only(0))) };
+        b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
     }
     
     mir
@@ -279,7 +279,7 @@ fn create_function_with_critical_edge() -> MirFunction {
     
     if let Some(b) = mir.blocks.get_mut(entry) {
         b.terminator = Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, b2)],
             otherwise: b3,
         };
@@ -310,13 +310,13 @@ fn create_function_with_moves() -> MirFunction {
     if let Some(b) = mir.blocks.get_mut(entry) {
         b.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(42))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
         ));
         b.instructions.push(Instruction::Assign(
             Place::local_only(1),
-            Rvalue::Use(Operand::Move(Place::local_only(0))),
+            Rvalue::Use(TypeId(0), Operand::Move(TypeId(0), Place::local_only(0))),
         ));
-        b.terminator = Terminator::Return { value: Some(Operand::Copy(Place::local_only(1))) };
+        b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(1))) };
     }
     
     mir
@@ -337,10 +337,10 @@ fn create_function_with_phi() -> MirFunction {
     if let Some(b) = mir.blocks.get_mut(entry) {
         b.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(1))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(1))),
         ));
         b.terminator = Terminator::SwitchInt {
-            discr: Operand::Constant(Constant::Int(1)),
+            discr: Operand::Constant(TypeId(0), Constant::Int(1)),
             targets: vec![(1, b1)],
             otherwise: b2,
         };
@@ -348,12 +348,12 @@ fn create_function_with_phi() -> MirFunction {
     if let Some(b) = mir.blocks.get_mut(b1) {
         b.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(2))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(2))),
         ));
         b.terminator = Terminator::Goto(b2);
     }
     if let Some(b) = mir.blocks.get_mut(b2) {
-        b.terminator = Terminator::Return { value: Some(Operand::Copy(Place::local_only(0))) };
+        b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
     }
     
     mir
@@ -375,7 +375,7 @@ fn create_function_with_dead_code() -> MirFunction {
     if let Some(b) = mir.blocks.get_mut(dead) {
         b.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::Use(Operand::Constant(Constant::Int(42))),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
         ));
         b.terminator = Terminator::Return { value: None };
     }
@@ -395,13 +395,13 @@ fn create_function_with_expressions() -> MirFunction {
     if let Some(b) = mir.blocks.get_mut(entry) {
         b.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::BinaryOp(
+            Rvalue::BinaryOp(TypeId(0), 
                 crate::mir::BinaryOp::Add,
-                Operand::Constant(Constant::Int(10)),
-                Operand::Constant(Constant::Int(20)),
+                Operand::Constant(TypeId(0), Constant::Int(10)),
+                Operand::Constant(TypeId(0), Constant::Int(20)),
             ),
         ));
-        b.terminator = Terminator::Return { value: Some(Operand::Copy(Place::local_only(0))) };
+        b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
     }
     
     mir

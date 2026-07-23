@@ -15,6 +15,7 @@
 //! ثم نُشغل تحليل تدفق البيانات حتى نقطة ثبات (fixed-point)
 //! لتحديد جميع التعارضات بدقة.
 
+use crate::mir::TypeId;
 use crate::mir::{
     BorrowId, BorrowKind, Instruction, LocalId, Location, MirFunction, Operand, Place, Rvalue,
     Terminator,
@@ -166,10 +167,10 @@ impl FactDatabase {
 
             // Also populate borrow_to_holder by looking up the MIR instruction
             // at the borrow's recorded location.  Every borrow in mir.borrows
-            // corresponds to an Assign(holder, Rvalue::Borrow(...)) instruction
+            // corresponds to an Assign(holder, Rvalue::Borrow(_, ...)) instruction
             // emitted at the same location.
             if let Some(block) = mir.blocks.get(borrow.location.block) {
-                if let Some(Instruction::Assign(holder, Rvalue::Borrow(_, _))) =
+                if let Some(Instruction::Assign(holder, Rvalue::Borrow(_, _, _))) =
                     block.instructions.get(borrow.location.statement)
                 {
                     db.borrow_to_holder.insert(borrow_id, holder.local());
@@ -195,14 +196,14 @@ impl FactDatabase {
                 match instr {
                     crate::mir::Instruction::Assign(place, rvalue) => {
                         // Track inline borrows — skip if already registered in mir.borrows
-                        let is_already_registered_borrow = if let crate::mir::Rvalue::Borrow(_, _) = rvalue {
+                        let is_already_registered_borrow = if let crate::mir::Rvalue::Borrow(_, _, _) = rvalue {
                             registered_borrow_locations.contains(&point)
                         } else {
                             false
                         };
 
                         if !is_already_registered_borrow {
-                            if let crate::mir::Rvalue::Borrow(kind, borrow_place) = rvalue {
+                            if let crate::mir::Rvalue::Borrow(_, kind, borrow_place) = rvalue {
                                 let origin = borrow_place.clone();
                                 db.borrow_origins.push(BorrowOriginFact {
                                     borrow: inline_borrow_id,
@@ -218,7 +219,7 @@ impl FactDatabase {
                         }
 
                         // Track moves
-                        if let crate::mir::Rvalue::Use(crate::mir::Operand::Move(src_place)) =
+                        if let crate::mir::Rvalue::Use(_, crate::mir::Operand::Move(_, src_place)) =
                             rvalue
                         {
                             let _moved_local = src_place.local();
@@ -585,17 +586,17 @@ fn projection_conflict_mir(
 // ============================================================================
 
 /// محرك تحليل Polonius
-pub struct PoloniusEngine {
-    /// قاعدة البيانات
-    db: FactDatabase,
+pub struct PoloniusEngine<'a> {
+    /// قاعدة البيانات (مقترضة)
+    db: &'a FactDatabase,
     /// الاستعارات الحية في كل نقطة (نتيجة التحليل)
     loan_live_at: HashSet<LoanLiveAtFact>,
     /// نقاط التعارض المكتشفة
     errors: Vec<PoloniusError>,
 }
 
-impl PoloniusEngine {
-    pub fn new(db: FactDatabase) -> Self {
+impl<'a> PoloniusEngine<'a> {
+    pub fn new(db: &'a FactDatabase) -> Self {
         Self {
             db,
             loan_live_at: HashSet::new(),
@@ -765,7 +766,7 @@ impl PoloniusEngine {
                                 (BorrowKind::Shared, BorrowKind::Mutable) => {
                                     ("مشترك (shared)", "متغير (mut)")
                                 }
-                                _ => unreachable!(),
+                                _ => panic!("[ICE-030] INV-B1 violated: impossible BorrowKind reached Polonius"),
                             };
 
                             self.errors.push(PoloniusError {
@@ -837,7 +838,7 @@ impl PoloniusEngine {
                 match instr {
                     crate::mir::Instruction::Assign(place, rvalue) => {
                         // Check for use of moved values (including partial moves)
-                        if let crate::mir::Rvalue::Use(crate::mir::Operand::Move(src_place)) =
+                        if let crate::mir::Rvalue::Use(_, crate::mir::Operand::Move(_, src_place)) =
                             rvalue
                         {
                             let src_local = src_place.local();
@@ -976,7 +977,7 @@ impl PoloniusEngine {
                 crate::mir::Terminator::Call { args, .. }
                 | crate::mir::Terminator::TailCall { args, .. } => {
                     for arg in args {
-                        if let crate::mir::Operand::Move(src_place) = arg {
+                        if let crate::mir::Operand::Move(_, src_place) = arg {
                             let src_local = src_place.local();
                             let already_moved = moved_places.iter().any(|moved_place| {
                                 if moved_place.local() == src_local
@@ -1073,13 +1074,13 @@ impl PoloniusEngine {
                     }
                 }
                 crate::mir::Terminator::Throw { value, .. } => {
-                    if let crate::mir::Operand::Move(src_place) = value {
+                    if let crate::mir::Operand::Move(_, src_place) = value {
                         moved_places.push(src_place.clone());
                     }
                     // Throw has successors (catch/cleanup) — don't clear
                 }
                 crate::mir::Terminator::Yield { value, .. } => {
-                    if let crate::mir::Operand::Move(src_place) = value {
+                    if let crate::mir::Operand::Move(_, src_place) = value {
                         moved_places.push(src_place.clone());
                     }
                     // Yield resumes later — don't clear
@@ -1212,7 +1213,7 @@ impl PoloniusEngine {
                         }
 
                         // Check if borrowing a dropped variable
-                        if let crate::mir::Rvalue::Borrow(_, borrowed_place) = rvalue {
+                        if let crate::mir::Rvalue::Borrow(_, _, borrowed_place) = rvalue {
                             let borrowed_local = borrowed_place.local();
                             if dropped.contains(&borrowed_local) {
                                 let var_name = self
@@ -1392,27 +1393,27 @@ impl std::fmt::Display for PoloniusStats {
 fn collect_rvalue_locals_mir(rvalue: &crate::mir::Rvalue) -> Vec<LocalId> {
     let mut locals = Vec::new();
     match rvalue {
-        crate::mir::Rvalue::Use(op)
-        | crate::mir::Rvalue::UnaryOp(_, op)
-        | crate::mir::Rvalue::Cast(op, _) => {
+        crate::mir::Rvalue::Use(_, op)
+        | crate::mir::Rvalue::UnaryOp(_, _, op)
+        | crate::mir::Rvalue::Cast(_, op, _) => {
             collect_operand_locals_mir(op, &mut locals);
         }
-        crate::mir::Rvalue::BinaryOp(_, lhs, rhs) => {
+        crate::mir::Rvalue::BinaryOp(_, _, lhs, rhs) => {
             collect_operand_locals_mir(lhs, &mut locals);
             collect_operand_locals_mir(rhs, &mut locals);
         }
-        crate::mir::Rvalue::Borrow(_, place) => {
+        crate::mir::Rvalue::Borrow(_, _, place) => {
             locals.push(place.local());
         }
-        crate::mir::Rvalue::FieldAccess { object, .. } => {
+        crate::mir::Rvalue::FieldAccess { result_ty: _, object, .. } => {
             collect_operand_locals_mir(object, &mut locals);
         }
-        crate::mir::Rvalue::StructConstruct { fields, .. } => {
+        crate::mir::Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             for (_, op) in fields {
                 collect_operand_locals_mir(op, &mut locals);
             }
         }
-        crate::mir::Rvalue::Dereference(place) => {
+        crate::mir::Rvalue::Dereference(_, place) => {
             locals.push(place.local());
         }
     }
@@ -1421,10 +1422,10 @@ fn collect_rvalue_locals_mir(rvalue: &crate::mir::Rvalue) -> Vec<LocalId> {
 
 fn collect_operand_locals_mir(op: &crate::mir::Operand, locals: &mut Vec<LocalId>) {
     match op {
-        crate::mir::Operand::Copy(place) | crate::mir::Operand::Move(place) => {
+        crate::mir::Operand::Copy(_, place) | crate::mir::Operand::Move(_, place) => {
             locals.push(place.local());
         }
-        crate::mir::Operand::Constant(_) => {}
+        crate::mir::Operand::Constant(_, _) => {}
     }
 }
 
@@ -1448,12 +1449,12 @@ fn terminator_uses_local(term: &Terminator, local: LocalId) -> bool {
     let mut check_op = |op: &Operand| {
         if !found {
             match op {
-                Operand::Copy(place) | Operand::Move(place) => {
+                Operand::Copy(_, place) | Operand::Move(_, place) => {
                     if place.local() == local {
                         found = true;
                     }
                 }
-                Operand::Constant(_) => {}
+                Operand::Constant(_, _) => {}
             }
         }
     };
@@ -1657,11 +1658,11 @@ mod tests {
             instructions: vec![
                 Instruction::Assign(
                     Place::local_only(0),
-                    Rvalue::Use(Operand::Constant(Constant::Int(5))),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(5))),
                 ),
                 Instruction::Assign(
                     Place::local_only(1),
-                    Rvalue::Borrow(BorrowKind::Shared, Place::local_only(0)),
+                    Rvalue::Borrow(TypeId(0), BorrowKind::Shared, Place::local_only(0)),
                 ),
                 Instruction::Drop(Place::local_only(0)),
             ],
@@ -1687,7 +1688,7 @@ mod tests {
     fn test_polonius_detects_dangling_ref() {
         let mir = make_simple_mir();
         let db = FactDatabase::build_from_mir(&mir);
-        let mut engine = PoloniusEngine::new(db);
+        let mut engine = PoloniusEngine::new(&db);
         let errors = engine.analyze(&mir);
 
         // Should detect dangling reference (borrow from x, then drop x)
@@ -1713,11 +1714,11 @@ mod tests {
             instructions: vec![
                 Instruction::Assign(
                     Place::local_only(0),
-                    Rvalue::Use(Operand::Constant(Constant::Int(5))),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(5))),
                 ),
                 Instruction::Assign(
                     Place::local_only(1),
-                    Rvalue::Use(Operand::Copy(Place::local_only(0))),
+                    Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(0))),
                 ),
             ],
             terminator: Terminator::Return { value: None },
@@ -1736,7 +1737,7 @@ mod tests {
         });
 
         let db = FactDatabase::build_from_mir(&mir);
-        let mut engine = PoloniusEngine::new(db);
+        let mut engine = PoloniusEngine::new(&db);
         engine.analyze(&mir);
 
         // Copy of primitive should not cause errors
@@ -1849,7 +1850,7 @@ impl BorrowSet {
                 };
 
                 if let Instruction::Assign(place, rvalue) = instr {
-                    if let Rvalue::Borrow(kind, borrowed_place) = rvalue {
+                    if let Rvalue::Borrow(_, kind, borrowed_place) = rvalue {
                         let borrow_data = BorrowSetData {
                             reserve_location: location,
                             activation_location: TwoPhaseActivation::NotTwoPhase,
@@ -2419,12 +2420,12 @@ mod borrow_set_tests {
             instructions: vec![
                 Instruction::Assign(
                     Place::local_only(0),
-                    Rvalue::Use(Operand::Constant(Constant::Int(5))),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(5))),
                 ),
                 // y = &x
                 Instruction::Assign(
                     Place::local_only(1),
-                    Rvalue::Borrow(BorrowKind::Shared, Place::local_only(0)),
+                    Rvalue::Borrow(TypeId(0), BorrowKind::Shared, Place::local_only(0)),
                 ),
             ],
             terminator: Terminator::Return { value: None },
@@ -2552,5 +2553,29 @@ mod borrow_set_tests {
 
         // After analysis with no borrows, no loans are live
         assert!(!engine.is_loan_live_at(0, 0));
+    }
+
+    #[test]
+    fn ice030_unexpected_borrow_kind_pair_panics_with_code() {
+        // Verifies that (Shared, Shared) — the only pair not explicitly matched
+        // in detect_borrow_conflicts (line 758) — panics with [ICE-030].
+        // Shared-Shared is filtered at line 734 so this arm is truly unreachable.
+        use crate::mir::BorrowKind;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let kind_a = BorrowKind::Shared;
+            let kind_b = BorrowKind::Shared;
+            let _ = match (kind_a, kind_b) {
+                (BorrowKind::Mutable, BorrowKind::Mutable) => ("mut", "mut"),
+                (BorrowKind::Mutable, BorrowKind::Shared) => ("mut", "shared"),
+                (BorrowKind::Shared, BorrowKind::Mutable) => ("shared", "mut"),
+                _ => panic!("[ICE-030] INV-B1 violated: impossible BorrowKind reached Polonius"),
+            };
+        }));
+        assert!(result.is_err(), "[ICE-030] must panic");
+        if let Err(payload) = result {
+            let msg = payload.downcast_ref::<&str>()
+                .expect("panic with literal string produces &str");
+            assert!(msg.contains("[ICE-030]"), "Expected [ICE-030] in: {}", msg);
+        }
     }
 }

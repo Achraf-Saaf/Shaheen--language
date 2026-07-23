@@ -230,26 +230,26 @@ impl ClosureCaptureAnalyzer {
 
     fn analyze_rvalue(&mut self, rvalue: &crate::mir::Rvalue) {
         match rvalue {
-            crate::mir::Rvalue::Use(operand) => {
+            crate::mir::Rvalue::Use(_, operand) => {
                 self.analyze_operand(operand);
             }
-            crate::mir::Rvalue::Borrow(_, place) => {
+            crate::mir::Rvalue::Borrow(_, _, place) => {
                 self.record_read(place.local());
             }
-            crate::mir::Rvalue::BinaryOp(_, lhs, rhs) => {
+            crate::mir::Rvalue::BinaryOp(_, _, lhs, rhs) => {
                 self.analyze_operand(lhs);
                 self.analyze_operand(rhs);
             }
-            crate::mir::Rvalue::UnaryOp(_, operand) => {
+            crate::mir::Rvalue::UnaryOp(_, _, operand) => {
                 self.analyze_operand(operand);
             }
-            crate::mir::Rvalue::FieldAccess { object, .. } => {
-                if let crate::mir::Operand::Copy(place) | crate::mir::Operand::Move(place) = object
+            crate::mir::Rvalue::FieldAccess { result_ty: _, object, .. } => {
+                if let crate::mir::Operand::Copy(_, place) | crate::mir::Operand::Move(_, place) = object
                 {
                     self.record_read(place.local());
                 }
             }
-            crate::mir::Rvalue::StructConstruct { fields, .. } => {
+            crate::mir::Rvalue::StructConstruct { result_ty: _, fields, .. } => {
                 for (_, op) in fields {
                     self.analyze_operand(op);
                 }
@@ -260,13 +260,13 @@ impl ClosureCaptureAnalyzer {
 
     fn analyze_operand(&mut self, operand: &crate::mir::Operand) {
         match operand {
-            crate::mir::Operand::Copy(place) => {
+            crate::mir::Operand::Copy(_, place) => {
                 self.record_read(place.local());
             }
-            crate::mir::Operand::Move(place) => {
+            crate::mir::Operand::Move(_, place) => {
                 self.record_move(place.local());
             }
-            crate::mir::Operand::Constant(_) => {}
+            crate::mir::Operand::Constant(_, _) => {}
         }
     }
 }

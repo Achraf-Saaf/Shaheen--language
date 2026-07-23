@@ -36,10 +36,10 @@ fn lower_source(source: &str) -> LowerResult {
         let programs = [&program];
         generate_mir_from_program(
             &programs[..],
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         )
     } else {
         (Vec::new(), shahin::type_context::TypeContext::default(), shahin::diagnostic_collector::DiagnosticCollector::new())

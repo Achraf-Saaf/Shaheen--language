@@ -6,6 +6,7 @@
 //! 3. Insert phi nodes
 //! 4. Rename variables
 
+use crate::mir::TypeId;
 use crate::mir::{MirFunction, BlockId, LocalId, Place, Rvalue, Instruction, Operand};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -206,7 +207,7 @@ fn insert_phi_nodes(mir: &mut MirFunction, df: &[HashSet<BlockId>]) -> Vec<(Bloc
                     // Use a copy as placeholder for phi node
                     block.instructions.insert(0, Instruction::Assign(
                         Place::local_only(phi_local),
-                        Rvalue::Use(Operand::Copy(Place::local_only(local_id))),
+                        Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(local_id))),
                     ));
                     
                     phi_nodes.push((frontier, phi_local));
@@ -246,7 +247,7 @@ fn rename_variables(mir: &mut MirFunction, entry: BlockId, idom: &[Option<BlockI
         if let Some(block) = mir.blocks.get_mut(block_id) {
             // Process phi nodes first (placeholder copies)
             for instr in &mut block.instructions {
-                if let Instruction::Assign(place, Rvalue::Use(Operand::Copy(_))) = instr {
+                if let Instruction::Assign(place, Rvalue::Use(_, Operand::Copy(_, _))) = instr {
                     let local = place.local();
                     stacks[local].push(local);
                     rename_count += 1;
@@ -258,7 +259,7 @@ fn rename_variables(mir: &mut MirFunction, entry: BlockId, idom: &[Option<BlockI
             let mut renames: Vec<(usize, LocalId, crate::mir::TypeId, crate::mir::Mutability)> = Vec::new();
             
             for instr_idx in 0..instructions_len {
-                let is_phi_placeholder = instr_idx == 0 && matches!(block.instructions.get(0), Some(Instruction::Assign(_, Rvalue::Use(Operand::Copy(_)))));
+                let is_phi_placeholder = instr_idx == 0 && matches!(block.instructions.get(0), Some(Instruction::Assign(_, Rvalue::Use(_, Operand::Copy(_, _)))));
                 
                 if is_phi_placeholder {
                     continue;
@@ -315,26 +316,26 @@ fn rename_variables(mir: &mut MirFunction, entry: BlockId, idom: &[Option<BlockI
 /// Rename uses in an rvalue
 fn rename_uses_in_rvalue(rvalue: &mut Rvalue, stacks: &mut [Vec<LocalId>]) {
     match rvalue {
-        Rvalue::Use(operand) => rename_operand(operand, stacks),
-        Rvalue::BinaryOp(_, lhs, rhs) => {
+        Rvalue::Use(_, operand) => rename_operand(operand, stacks),
+        Rvalue::BinaryOp(_, _, lhs, rhs) => {
             rename_operand(lhs, stacks);
             rename_operand(rhs, stacks);
         }
-        Rvalue::UnaryOp(_, operand) => {
+        Rvalue::UnaryOp(_, _, operand) => {
             rename_operand(operand, stacks);
         }
-        Rvalue::Cast(operand, _) => {
+        Rvalue::Cast(_, operand, _) => {
             rename_operand(operand, stacks);
         }
-        Rvalue::FieldAccess { object, .. } => {
+        Rvalue::FieldAccess { result_ty: _, object, .. } => {
             rename_operand(object, stacks);
         }
-        Rvalue::StructConstruct { fields, .. } => {
+        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             for (_, operand) in fields {
                 rename_operand(operand, stacks);
             }
         }
-        Rvalue::Borrow(_, place) | Rvalue::Dereference(place) => {
+        Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => {
             rename_place(place, stacks);
         }
     }
@@ -343,10 +344,10 @@ fn rename_uses_in_rvalue(rvalue: &mut Rvalue, stacks: &mut [Vec<LocalId>]) {
 /// Rename an operand
 fn rename_operand(operand: &mut Operand, stacks: &mut [Vec<LocalId>]) {
     match operand {
-        Operand::Copy(place) | Operand::Move(place) => {
+        Operand::Copy(_, place) | Operand::Move(_, place) => {
             rename_place(place, stacks);
         }
-        Operand::Constant(_) => {}
+        Operand::Constant(_, _) => {}
     }
 }
 
@@ -462,7 +463,7 @@ fn resolve_phi_nodes(mir: &mut MirFunction) -> (usize, usize) {
         // Collect phi placeholder nodes at the beginning of the block (first copy instruction)
         if let Some(block) = mir.blocks.get(block_id) {
             if let Some(instr) = block.instructions.first() {
-                if let Instruction::Assign(place, Rvalue::Use(Operand::Copy(src))) = instr {
+                if let Instruction::Assign(place, Rvalue::Use(_, Operand::Copy(_, src))) = instr {
                     phi_instructions.push((place.clone(), src.clone()));
                 }
             }
@@ -479,7 +480,7 @@ fn resolve_phi_nodes(mir: &mut MirFunction) -> (usize, usize) {
                     let insert_pos = pred_block_mut.instructions.len();
                     pred_block_mut.instructions.insert(insert_pos, Instruction::Assign(
                         phi_place.clone(),
-                        Rvalue::Use(Operand::Copy(src_place.clone())),
+                        Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), src_place.clone())),
                     ));
                     copies_inserted += 1;
                 }
@@ -513,7 +514,7 @@ fn coalesce_variables(mir: &mut MirFunction) {
         for instr in &mut block.instructions {
             if let Instruction::Assign(place, rvalue) = instr {
                 // If this is a simple copy, we can coalesce
-                if let Rvalue::Use(Operand::Copy(src_place)) = rvalue {
+                if let Rvalue::Use(_, Operand::Copy(_, src_place)) = rvalue {
                     if place.local() != src_place.local() {
                         // Map destination to source
                         version_map.insert(place.local(), src_place.local());
@@ -548,26 +549,26 @@ fn coalesce_variables(mir: &mut MirFunction) {
 /// Replace locals in rvalue with mapped versions
 fn replace_locals_in_rvalue(rvalue: &mut Rvalue, version_map: &HashMap<LocalId, LocalId>) {
     match rvalue {
-        Rvalue::Use(operand) => replace_locals_in_operand(operand, version_map),
-        Rvalue::BinaryOp(_, lhs, rhs) => {
+        Rvalue::Use(_, operand) => replace_locals_in_operand(operand, version_map),
+        Rvalue::BinaryOp(_, _, lhs, rhs) => {
             replace_locals_in_operand(lhs, version_map);
             replace_locals_in_operand(rhs, version_map);
         }
-        Rvalue::UnaryOp(_, operand) => {
+        Rvalue::UnaryOp(_, _, operand) => {
             replace_locals_in_operand(operand, version_map);
         }
-        Rvalue::Cast(operand, _) => {
+        Rvalue::Cast(_, operand, _) => {
             replace_locals_in_operand(operand, version_map);
         }
-        Rvalue::FieldAccess { object, .. } => {
+        Rvalue::FieldAccess { result_ty: _, object, .. } => {
             replace_locals_in_operand(object, version_map);
         }
-        Rvalue::StructConstruct { fields, .. } => {
+        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             for (_, operand) in fields {
                 replace_locals_in_operand(operand, version_map);
             }
         }
-        Rvalue::Borrow(_, place) | Rvalue::Dereference(place) => {
+        Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => {
             replace_locals_in_place(place, version_map);
         }
     }
@@ -576,10 +577,10 @@ fn replace_locals_in_rvalue(rvalue: &mut Rvalue, version_map: &HashMap<LocalId, 
 /// Replace locals in operand
 fn replace_locals_in_operand(operand: &mut Operand, version_map: &HashMap<LocalId, LocalId>) {
     match operand {
-        Operand::Copy(place) | Operand::Move(place) => {
+        Operand::Copy(_, place) | Operand::Move(_, place) => {
             replace_locals_in_place(place, version_map);
         }
-        Operand::Constant(_) => {}
+        Operand::Constant(_, _) => {}
     }
 }
 
@@ -720,13 +721,13 @@ mod tests {
         if let Some(b) = mir.blocks.get_mut(entry) {
             b.instructions.push(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(crate::mir::Constant::Int(1))),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), crate::mir::Constant::Int(1))),
             ));
             b.instructions.push(Instruction::Assign(
                 Place::local_only(1),
-                Rvalue::Use(Operand::Copy(Place::local_only(0))),
+                Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(0))),
             ));
-            b.terminator = Terminator::Return { value: Some(Operand::Copy(Place::local_only(1))) };
+            b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(1))) };
         }
         
         let _result = construct_ssa(&mut mir);
@@ -744,9 +745,9 @@ mod tests {
         if let Some(b) = mir.blocks.get_mut(entry) {
             b.instructions.push(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(crate::mir::Constant::Int(1))),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), crate::mir::Constant::Int(1))),
             ));
-            b.terminator = Terminator::Return { value: Some(Operand::Copy(Place::local_only(0))) };
+            b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
         }
         
         // First construct SSA

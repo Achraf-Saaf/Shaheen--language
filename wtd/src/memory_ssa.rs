@@ -209,11 +209,11 @@ fn is_memory_write(instr: &Instruction) -> bool {
 
 fn is_memory_read(instr: &Instruction) -> bool {
     match instr {
-        Instruction::Assign(_, Rvalue::Use(..)) |
-        Instruction::Assign(_, Rvalue::Dereference(..)) |
-        Instruction::Assign(_, Rvalue::FieldAccess { .. }) |
-        Instruction::Assign(_, Rvalue::BinaryOp(..)) |
-        Instruction::Assign(_, Rvalue::UnaryOp(..)) => true,
+        Instruction::Assign(_, Rvalue::Use(_, ..)) |
+        Instruction::Assign(_, Rvalue::Dereference(_, ..)) |
+        Instruction::Assign(_, Rvalue::FieldAccess { result_ty: _, .. }) |
+        Instruction::Assign(_, Rvalue::BinaryOp(_, ..)) |
+        Instruction::Assign(_, Rvalue::UnaryOp(_, ..)) => true,
         _ => false,
     }
 }
@@ -227,9 +227,9 @@ fn extract_write_place(instr: &Instruction) -> Place {
 
 fn extract_read_place(instr: &Instruction) -> Place {
     match instr {
-        Instruction::Assign(_, Rvalue::Use(crate::mir::Operand::Copy(p))) |
-        Instruction::Assign(_, Rvalue::Use(crate::mir::Operand::Move(p))) |
-        Instruction::Assign(_, Rvalue::Dereference(p)) => p.clone(),
+        Instruction::Assign(_, Rvalue::Use(_, crate::mir::Operand::Copy(_, p))) |
+        Instruction::Assign(_, Rvalue::Use(_, crate::mir::Operand::Move(_, p))) |
+        Instruction::Assign(_, Rvalue::Dereference(_, p)) => p.clone(),
         _ => Place::local_only(0), // Dummy fallback
     }
 }

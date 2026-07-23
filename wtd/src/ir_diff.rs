@@ -167,7 +167,7 @@ mod tests {
         if let Some(b) = before.blocks.get_mut(e) {
             b.instructions.push(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(Constant::Int(1))),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(1))),
             ));
             b.terminator = Terminator::Return { value: None };
         }
@@ -176,7 +176,7 @@ mod tests {
         if let Some(b) = after.blocks.get_mut(e) {
             b.instructions[0] = Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(Operand::Constant(Constant::Int(42))),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
             );
         }
 

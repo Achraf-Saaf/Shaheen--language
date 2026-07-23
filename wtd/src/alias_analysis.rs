@@ -36,13 +36,13 @@ pub fn analyze_alias(mir: &MirFunction) -> AliasResult {
     for block in &mir.blocks {
         for instr in &block.instructions {
             match instr {
-                Instruction::Assign(place, Rvalue::Borrow(kind, target)) => {
+                Instruction::Assign(place, Rvalue::Borrow(_, kind, target)) => {
                     let borrower = place.local();
                     let target_local = target.local();
                     let is_mut = matches!(kind, BorrowKind::Mutable);
                     borrow_edges.push((borrower, target_local, is_mut));
                 }
-                Instruction::Assign(place, Rvalue::Dereference(src)) => {
+                Instruction::Assign(place, Rvalue::Dereference(_, src)) => {
                     let dest = place.local();
                     let src_local = src.local();
                     // *src → dest: dest may alias what src points to
@@ -117,7 +117,7 @@ mod tests {
                 BasicBlock {
                     id: 0,
                     instructions: vec![
-                        Instruction::Assign(Place::local_only(0), Rvalue::Use(Operand::Constant(Constant::Int(42)))),
+                        Instruction::Assign(Place::local_only(0), Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42)))),
                     ],
                     terminator: Terminator::Return { value: None },
                 },
@@ -156,11 +156,11 @@ mod tests {
                     instructions: vec![
                         Instruction::Assign(
                             Place::local_only(0),
-                            Rvalue::Use(Operand::Constant(Constant::Int(42))),
+                            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
                         ),
                         Instruction::Assign(
                             Place::local_only(1),
-                            Rvalue::Borrow(BorrowKind::Shared, Place::local_only(0)),
+                            Rvalue::Borrow(TypeId(0), BorrowKind::Shared, Place::local_only(0)),
                         ),
                     ],
                     terminator: Terminator::Return { value: None },

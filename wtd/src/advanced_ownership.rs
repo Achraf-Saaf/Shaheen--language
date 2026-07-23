@@ -7,6 +7,7 @@
 //! - Higher-Ranked Lifetimes (for<'a>)
 //! - Send/Sync Marker Validation
 
+use crate::mir::TypeId;
 use crate::mir::{BorrowKind, LocalId, Operand, Place, Rvalue};
 use crate::ownership::{OwnershipError, OwnershipSystem};
 use std::collections::{HashMap, HashSet};
@@ -474,10 +475,10 @@ impl DerefCoercionChecker {
         place: &Place,
     ) -> Option<Rvalue> {
         match self.find_coercion(from_type, to_type) {
-            DerefCoercion::StringToStr => Some(Rvalue::Dereference(place.clone())),
-            DerefCoercion::VecToSlice => Some(Rvalue::Dereference(place.clone())),
-            DerefCoercion::BoxToInner => Some(Rvalue::Dereference(place.clone())),
-            DerefCoercion::Identity => Some(Rvalue::Use(Operand::Copy(place.clone()))),
+            DerefCoercion::StringToStr => Some(Rvalue::Dereference(TypeId(0), place.clone())),
+            DerefCoercion::VecToSlice => Some(Rvalue::Dereference(TypeId(0), place.clone())),
+            DerefCoercion::BoxToInner => Some(Rvalue::Dereference(TypeId(0), place.clone())),
+            DerefCoercion::Identity => Some(Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), place.clone()))),
             DerefCoercion::None => None,
             DerefCoercion::Chained(chain) => {
                 // Apply the first coercion in the chain
@@ -485,8 +486,8 @@ impl DerefCoercionChecker {
                     match first {
                         DerefCoercion::StringToStr
                         | DerefCoercion::VecToSlice
-                        | DerefCoercion::BoxToInner => Some(Rvalue::Dereference(place.clone())),
-                        DerefCoercion::Identity => Some(Rvalue::Use(Operand::Copy(place.clone()))),
+                        | DerefCoercion::BoxToInner => Some(Rvalue::Dereference(TypeId(0), place.clone())),
+                        DerefCoercion::Identity => Some(Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), place.clone()))),
                         _ => None,
                     }
                 } else {
