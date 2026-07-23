@@ -378,5 +378,8 @@ C4 (Legacy Storage Encapsulation) — ✅ منجز
 | — | `SemanticAnalyzer.required_instantiations` | `SemanticAnalyzer` | `SemanticAnalyzer` (private + snapshot) | C4 | ✅ |
 | 19-24 | `AstToMir` (6 حقول) | `AstToMir` | محذوف | C5 | ⬜ |
 | — | `mir_to_ir.rs` type queries | `type_context.lookup()` | `SemanticArena` (resolve_shahin_type) | Phase B | ✅ |
+| — | `MirToIr.type_context` field | `TypeContext` | Removed (arena-only struct) | Phase D | ✅ |
+| — | `mir_to_ir.rs` fallback iterations | `type_context.types()` | Eliminated (zero fallbacks) | Phase D | ✅ |
+| — | `generate_ir_from_mir` bridge | `type_context: TypeContext` param | Accepts TypeContext, bridges into arena | Phase D | ✅ |
 
 **Producer/Owner Separation**: 9/12 = **75%** (pending_structs + pending_functions + pending_struct_methods + pending_enums + pending_traits + pending_trait_impls + pending_generic_structs + pending_generic_functions + pending_generic_enums = 9 Queues)

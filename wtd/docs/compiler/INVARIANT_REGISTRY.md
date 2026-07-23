@@ -669,7 +669,7 @@ SemanticArena  ← source of truth
 
 ### INV-TM1: Typed MIR — Arena-First Type Resolution
 
-**Description:** `mir_to_ir.rs` must carry `SemanticArena` reference and use arena-first type resolution. The `resolve_shahin_type()` helper must be the primary path for TypeId → ShahinType conversion. Direct `type_context.lookup()` calls are forbidden outside the `resolve_shahin_type` fallback (max 1 allowed). Direct `type_context.lookup_by_name()` calls are forbidden — must use `type_arena.lookup_type_id_by_name()`.
+**Description:** `mir_to_ir.rs` must carry `SemanticArena` reference and use arena-only type resolution. The `resolve_shahin_type()` helper is the exclusive path for TypeId → ShahinType conversion. All `type_context` references are eliminated from `MirToIr` struct (Phase D). `generate_ir_from_mir()` bridge accepts TypeContext as input parameter and imports types into arena before creating arena-only `MirToIr`. Zero direct `type_context.lookup()` calls allowed in mir_to_ir.rs.
 
 **Owner:** Architecture Team
 
@@ -687,7 +687,7 @@ SemanticArena  ← source of truth
 **Related Tests:**
 - `typed_mir_arena_threaded` — asserts MirToIr carries `&'a SemanticArena`
 - `typed_mir_resolve_helper_exists` — asserts `resolve_shahin_type()` exists and calls arena
-- `typed_mir_arena_first_resolution` — asserts no direct `type_context.lookup()` outside fallback
+- `typed_mir_arena_first_resolution` — asserts zero direct `type_context.lookup()` (Phase D: no fallbacks allowed)
 
 **Related ICE:** None
 
@@ -699,7 +699,7 @@ SemanticArena  ← source of truth
 
 **Violations:** 0
 
-**Last Failure:** None (Phase B completed 2026-07-23)
+**Last Failure:** None (Phase D completed 2026-07-24 — arena-only, zero fallbacks)
 
 **Affected Features:**
 - MIR to IR conversion
@@ -947,6 +947,7 @@ Health = 77.5%
 
 ## Version History
 
+- v2.3 (2026-07-24): Typed MIR Phase D — TypeContext removed from MirToIr struct. Arena-only resolution. generate_ir_from_mir() bridge. 30 callers updated across 10 files. Zero type_context fallbacks in mir_to_ir.rs. 718/718 + 30/30 Architecture CI.
 - v2.2 (2026-07-23): Typed MIR Phase B — SemanticArena threaded into mir_to_ir.rs. resolve_shahin_type() helper (arena-first, type_context fallback). 40 callers updated. 3 Architecture CI tests for INV-TM1. type_context usages reduced 16→6.
 - v2.1 (2026-07-23): INV-08 migration complete — 0 violations. All `node_type_ids` direct access eliminated. Added `iter_node_type_ids()` API. OwnershipPass field renamed to `type_id_map`.
 - v2.0 (2026-07-23): Campaign 2 (Canonical Type System) complete — Architecture Freeze v1.0. Added INV-05 through INV-15. TypeInterner deleted. Zero Allocation Proof achieved. 718/718 unit tests + 27/27 Architecture CI.
