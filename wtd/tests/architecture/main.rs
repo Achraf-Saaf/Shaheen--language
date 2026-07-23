@@ -1,0 +1,10 @@
+mod inv05_single_channel;
+mod inv06_append_replace;
+mod inv07_no_external_mutation;
+mod inv08_no_storage_exposure;
+mod inv09_canonical_representation;
+mod inv10_single_typeid;
+mod inv11_no_type_reconstruction;
+mod inv12_pending_buffers;
+mod inv13_ephemeral_queues;
+mod inv_static_common;

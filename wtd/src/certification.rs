@@ -445,10 +445,10 @@ pub fn run_old_pipeline(source: &str) -> OldPipelineOutput {
     let (mir_functions, mut mir_errors) = if parser_ok && semantic_valid {
         let (fns, _tc, dc) = crate::ast_to_mir::generate_mir_from_program(
             &[&normalized],
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         let errs: Vec<String> = if !dc.is_empty() {
             dc.diagnostics().iter().map(|d| d.message.clone()).collect()
@@ -474,11 +474,15 @@ pub fn run_old_pipeline(source: &str) -> OldPipelineOutput {
     let mir_ok = mir_errors.is_empty();
 
     let llvm_ir = if mir_ok && !mir_functions.is_empty() {
-        let type_context = crate::type_context::TypeContext::new();
+        let type_context = crate::type_context::TypeContext::new_with_interner();
+        let mut type_arena = SemanticArena::new();
+        let mut intern_pool = InternPool::new();
         Some(generate_ir_from_mir(
             &mir_functions,
             "old_module",
             type_context,
+            &mut type_arena,
+            &mut intern_pool,
             &HashMap::new(),
             &HashMap::new(),
         ))
@@ -547,11 +551,15 @@ pub fn run_arena_pipeline(source: &str) -> ArenaPipelineOutput {
     let mir_ok = mir_errors.is_empty();
 
     let llvm_ir = if mir_ok && !mir_functions.is_empty() {
-        let type_context = crate::type_context::TypeContext::new();
+        let type_context = crate::type_context::TypeContext::new_with_interner();
+        let mut type_arena = SemanticArena::new();
+        let mut intern_pool = InternPool::new();
         Some(generate_ir_from_mir(
             &mir_functions,
             "arena_module",
             type_context,
+            &mut type_arena,
+            &mut intern_pool,
             &HashMap::new(),
             &HashMap::new(),
         ))

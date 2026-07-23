@@ -1,14 +1,16 @@
 //! MIR to IR Conversion Module
 //! This module translates MIR (Mid-level Intermediate Representation) to LLVM IR.
 //! This is the final step before generating executable code.
+use crate::intern::InternPool;
 use crate::mir::*;
 use crate::name_sanitizer::NameSanitizer;
 use crate::semantic::ShahinType;
+use crate::semantic_arena::{ArenaTypeKind, SemanticArena};
 use crate::type_context::TypeContext;
 use std::collections::HashMap;
 
 /// Context for MIR-to-IR conversion
-pub struct MirToIr {
+pub struct MirToIr<'a> {
     /// Map from LocalId to LLVM value
     locals: HashMap<LocalId, IrValue>,
     /// Map from LocalId to LLVM type string
@@ -17,8 +19,10 @@ pub struct MirToIr {
     local_shahin_types: HashMap<LocalId, ShahinType>,
     /// Global string constants to emit
     global_strings: Vec<(String, String)>, // (name, value)
-    /// Type context for type conversion
-    type_context: TypeContext,
+    /// Semantic arena for canonical type resolution
+    type_arena: &'a SemanticArena,
+    /// Intern pool for symbol resolution (needed by arena lookups)
+    intern_pool: &'a InternPool,
     /// Current function name
     _current_function: Option<String>,
     /// Current function's return type
@@ -59,15 +63,20 @@ pub enum ConstantValue {
     String(String),
 }
 
-impl MirToIr {
+impl<'a> MirToIr<'a> {
     /// Create a new MIR-to-IR converter
-    pub fn new(module_name: &str, type_context: TypeContext) -> Self {
+    pub fn new(
+        module_name: &str,
+        type_arena: &'a SemanticArena,
+        intern_pool: &'a InternPool,
+    ) -> Self {
         Self {
             locals: HashMap::new(),
             local_types: HashMap::new(),
             local_shahin_types: HashMap::new(),
             global_strings: Vec::new(),
-            type_context,
+            type_arena,
+            intern_pool,
             _current_function: None,
             current_return_type: "i32".to_string(),
             current_func_uses_sret: false,
@@ -613,29 +622,12 @@ impl MirToIr {
             }
         }
 
-        // Try lookup by name first
-        if let Some(type_id) = self.type_context.lookup_by_name(&normalized_type) {
-            let types = self.type_context.types();
-            if let Some(ty) = types.get(type_id.0) {
-                if let ShahinType::Struct(_, fields) = ty {
-                    for (i, (field_name, _)) in fields.iter().enumerate() {
-                        if field_name == field {
-                            return i;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Fallback: iterate
-        for (_id, ty) in self.type_context.types().iter().enumerate() {
-            if let ShahinType::Struct(name, fields) = ty {
-                let normalized_name = name.replace('\u{0647}', "\u{0629}");
-                if normalized_name == normalized_type {
-                    for (i, (field_name, _)) in fields.iter().enumerate() {
-                        if field_name == field {
-                            return i;
-                        }
+        // Arena lookup: resolve struct fields by name
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type, self.intern_pool) {
+            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
+                for (i, (field_name, _field_type)) in fields.iter().enumerate() {
+                    if self.intern_pool.get(*field_name) == field {
+                        return i;
                     }
                 }
             }
@@ -650,13 +642,10 @@ impl MirToIr {
 
         // Special case for enums
         if normalized_type == "enum" || normalized_type.starts_with("enum_") {
-            // Find the enum type in context to get its IR representation
-            for ty in self.type_context.types() {
-                if let ShahinType::Enum(name, _) = ty {
-                    let normalized_name = name.replace('\u{0647}', "\u{0629}");
-                    if normalized_name == normalized_type {
-                        return self.shahin_type_to_ir(ty);
-                    }
+            if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type, self.intern_pool) {
+                if let Some(ArenaTypeKind::Enum(_, _)) = self.type_arena.lookup_type_by_id(type_id) {
+                    let shahin_ty = self.type_arena.type_id_to_shahin_type(type_id, self.intern_pool);
+                    return self.shahin_type_to_ir(&shahin_ty);
                 }
             }
             return "{ i64, i64 }".to_string(); // Default: tag + data as i64
@@ -676,35 +665,17 @@ impl MirToIr {
             }
         }
 
-        // Try to look up by normalized name first
-        if let Some(type_id) = self.type_context.lookup_by_name(&normalized_type) {
-            let types = self.type_context.types();
-            if let Some(ty) = types.get(type_id.0) {
-                if let ShahinType::Struct(_, fields) = ty {
-                    let field_types: Vec<String> = fields
-                        .iter()
-                        .map(|(_field_name, field_type)| self.shahin_type_to_ir(field_type))
-                        .collect();
-                    return format!("{{ {} }}", field_types.join(", "));
-                }
+        // Arena lookup: find struct fields by name
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type, self.intern_pool) {
+            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
+                let field_types: Vec<String> = fields
+                    .iter()
+                    .map(|(_field_name, field_tid)| self.mir_type_to_ir(*field_tid))
+                    .collect();
+                return format!("{{ {} }}", field_types.join(", "));
             }
         }
 
-        // Fallback: iterate through all types
-        for (_id, ty) in self.type_context.types().iter().enumerate() {
-            if let ShahinType::Struct(name, fields) = ty {
-                let normalized_name = name.replace('\u{0647}', "\u{0629}");
-                if normalized_name == normalized_type {
-                    let field_types: Vec<String> = fields
-                        .iter()
-                        .map(|(_field_name, field_type)| self.shahin_type_to_ir(field_type))
-                        .collect();
-                    eprintln!("DEBUG get_struct_ir_type found struct={:?} fields={:?} ir={:?}", name, fields.iter().map(|(n, t)| format!("{}:{:?}", n, t)).collect::<Vec<_>>(), format!("{{ {} }}", field_types.join(", ")));
-                    return format!("{{ {} }}", field_types.join(", "));
-                }
-            }
-        }
-        eprintln!("DEBUG get_struct_ir_type NOT FOUND for {:?} -> default {{ i32 }}", struct_type);
         "{ i32 }".to_string() // Default
     }
 
@@ -737,29 +708,12 @@ impl MirToIr {
             }
         }
 
-        // Try lookup by name first
-        if let Some(type_id) = self.type_context.lookup_by_name(&normalized_type) {
-            let types = self.type_context.types();
-            if let Some(ty) = types.get(type_id.0) {
-                if let ShahinType::Struct(_, fields) = ty {
-                    for (field_name, field_type) in fields.iter() {
-                        if field_name == field {
-                            return self.shahin_type_to_ir(field_type);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Fallback: iterate
-        for (_id, ty) in self.type_context.types().iter().enumerate() {
-            if let ShahinType::Struct(name, fields) = ty {
-                let normalized_name = name.replace('\u{0647}', "\u{0629}");
-                if normalized_name == normalized_type {
-                    for (field_name, field_type) in fields.iter() {
-                        if field_name == field {
-                            return self.shahin_type_to_ir(field_type);
-                        }
+        // Arena lookup: find struct field by name
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type, self.intern_pool) {
+            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
+                for (field_name, field_tid) in fields.iter() {
+                    if self.intern_pool.get(*field_name) == field {
+                        return self.mir_type_to_ir(*field_tid);
                     }
                 }
             }
@@ -783,27 +737,12 @@ impl MirToIr {
             }
         }
 
-        if let Some(type_id) = self.type_context.lookup_by_name(&normalized_type) {
-            let types = self.type_context.types();
-            if let Some(ty) = types.get(type_id.0) {
-                if let ShahinType::Struct(_, fields) = ty {
-                    for (field_name, field_type) in fields.iter() {
-                        if field_name == field {
-                            return Some(field_type.clone());
-                        }
-                    }
-                }
-            }
-        }
-
-        for ty in self.type_context.types().iter() {
-            if let ShahinType::Struct(name, fields) = ty {
-                let normalized_name = name.replace('\u{0647}', "\u{0629}");
-                if normalized_name == normalized_type {
-                    for (field_name, field_type) in fields.iter() {
-                        if field_name == field {
-                            return Some(field_type.clone());
-                        }
+        // Arena lookup
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type, self.intern_pool) {
+            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
+                for (field_name, field_tid) in fields.iter() {
+                    if self.intern_pool.get(*field_name) == field {
+                        return Some(self.type_arena.type_id_to_shahin_type(*field_tid, self.intern_pool));
                     }
                 }
             }
@@ -866,7 +805,7 @@ impl MirToIr {
             let type_name = self.mir_type_to_ir(local.ty);
             self.locals.insert(idx, IrValue::Register(idx));
             self.local_types.insert(idx, type_name.clone());
-            if let Some(shahin_ty) = self.type_context.lookup(local.ty) {
+            if let Some(shahin_ty) = self.resolve_shahin_type(local.ty) {
                 self.local_shahin_types.insert(idx, shahin_ty.clone());
             }
         }
@@ -2629,16 +2568,16 @@ impl MirToIr {
         }
     }
 
+    /// Resolve a TypeId to ShahinType — arena only (canonical source).
+    fn resolve_shahin_type(&self, ty: TypeId) -> Option<ShahinType> {
+        self.type_arena.type_id_to_shahin_type_opt(ty, self.intern_pool)
+    }
+
     /// Convert MIR type to IR type string
     fn mir_type_to_ir(&self, ty: TypeId) -> String {
-        // Try to look up the type in the type context
-        if let Some(shahin_type) = self.type_context.lookup(ty) {
-            let ir = self.shahin_type_to_ir(shahin_type);
-            eprintln!("DEBUG mir_type_to_ir TypeId({}) -> shahin_type={:?} -> ir={}", ty.0, shahin_type, ir);
-            return ir;
+        if let Some(shahin_type) = self.resolve_shahin_type(ty) {
+            return self.shahin_type_to_ir(&shahin_type);
         }
-
-        eprintln!("DEBUG mir_type_to_ir TypeId({}) NOT FOUND in type_context, using fallback", ty.0);
         // Fallback to simple mapping for primitive types
         match ty.0 {
             0 => "i32".to_string(),   // void
@@ -2651,8 +2590,8 @@ impl MirToIr {
 
     /// Get proper alignment for a type
     fn get_alignment(&self, ty: &TypeId) -> u32 {
-        // Try to look up the type in the type context
-        if let Some(shahin_type) = self.type_context.lookup(*ty) {
+        // Try to look up the type via arena (canonical source)
+        if let Some(shahin_type) = self.resolve_shahin_type(*ty) {
             return self.shahin_type_alignment(&shahin_type);
         }
 
@@ -2736,23 +2675,27 @@ impl MirToIr {
         self.local_types.get(&local_id).cloned().unwrap_or_else(|| "i64".to_string())
     }
 
-    /// Get type context
-    pub fn type_context(&self) -> &TypeContext {
-        &self.type_context
-    }
 }
 
 /// Generate IR from MIR functions
+/// The bridge imports any type_context types into the arena before IR generation,
+/// ensuring the arena has complete type information.
 pub fn generate_ir_from_mir(
     functions: &[MirFunction],
     module_name: &str,
     type_context: TypeContext,
+    type_arena: &mut SemanticArena,
+    intern_pool: &mut InternPool,
     instantiated_struct_types: &HashMap<String, ShahinType>,
-    function_return_types: &HashMap<String, ShahinType>, // Add this parameter
+    function_return_types: &HashMap<String, ShahinType>,
 ) -> String {
-    let mut converter = MirToIr::new(module_name, type_context);
+    // Bridge: import all type_context types into arena so arena is complete
+    for ty in type_context.types() {
+        type_arena.shahin_type_to_type_id(ty, intern_pool);
+    }
+    let mut converter = MirToIr::new(module_name, &*type_arena, &*intern_pool);
     converter.instantiated_struct_types = instantiated_struct_types.clone();
-    converter.function_return_types = function_return_types.clone(); // Add this
+    converter.function_return_types = function_return_types.clone();
     converter.generate_ir(functions)
 }
 
@@ -2760,25 +2703,29 @@ pub fn generate_ir_from_mir(
 mod tests {
     use super::*;
 
+    fn test_arena_and_pool() -> (SemanticArena, InternPool) {
+        (SemanticArena::new(), InternPool::new())
+    }
+
     #[test]
     fn test_mir_to_ir_creation() {
-        use crate::type_context::TypeContext;
-        let converter = MirToIr::new("test", TypeContext::new());
+        let (arena, pool) = test_arena_and_pool();
+        let converter = MirToIr::new("test", &arena, &pool);
         assert_eq!(converter.module_name, "test");
     }
 
     #[test]
     fn test_generate_ir_empty() {
-        use crate::type_context::TypeContext;
-        let mut converter = MirToIr::new("test", TypeContext::new());
+        let (arena, pool) = test_arena_and_pool();
+        let mut converter = MirToIr::new("test", &arena, &pool);
         let ir = converter.generate_ir(&[]);
         assert!(ir.contains("test"));
     }
 
     #[test]
     fn test_generate_ir_simple_function() {
-        use crate::type_context::TypeContext;
-        let mut converter = MirToIr::new("test", TypeContext::new());
+        let (arena, pool) = test_arena_and_pool();
+        let mut converter = MirToIr::new("test", &arena, &pool);
         let mut func = MirFunction::new();
         func.add_local(TypeId(0), Mutability::Immutable, Some("x".to_string()));
 

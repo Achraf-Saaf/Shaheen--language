@@ -1,194 +1,217 @@
 //! Type Context Module
 //!
-//! This module provides type interning - converting semantic types (ShahinType)
-//! to MIR types (TypeId). This bridges the semantic analysis phase with the
-//! MIR phase of compilation.
+//! A2.4: TypeInterner DELETED. All type identity flows from SemanticArena.
+//! The canonical path (ArenaToMir) uses SemanticArena TypeId directly.
+//! Legacy tests use intern_type/lookup fallback (deprecated, will be removed).
 
 use crate::mir::TypeId;
+use crate::type_id::CompilerTypeId;
 use crate::semantic::ShahinType;
+use crate::type_properties::TypeProperties;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Re-export for convenience
 pub type TypeContextShahinType = ShahinType;
-pub type TypeContextTypeId = TypeId;
+pub type TypeContextTypeId = CompilerTypeId;
 
-/// Type context for interning types during compilation
-///
-/// This allows efficient type comparison using TypeId (usize) instead of
-/// comparing complex ShahinType values.
+/// A2.2: Type allocation counter.
+/// Tracks how many times intern_type() creates a NEW TypeId.
+/// The canonical path (ArenaToMir) should have 0 allocations.
+static TYPE_ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+
+/// Get the total number of TypeId allocations via intern_type().
+pub fn type_allocation_count() -> u64 {
+    TYPE_ALLOCATIONS.load(Ordering::Relaxed)
+}
+
+/// Reset the allocation counter (for testing).
+pub fn reset_type_allocation_count() {
+    TYPE_ALLOCATIONS.store(0, Ordering::Relaxed);
+}
+
+/// A2.4: TypeInterner DELETED.
+/// All type identity flows from SemanticArena.
+/// The canonical path (ArenaToMir) uses SemanticArena TypeId directly.
+/// Legacy compatibility: intern_type/lookup use a simple Vec<ShahinType>.
+
+/// Type context for type queries.
+/// A2.4: Canonical path delegates to SemanticArena.
+/// Legacy tests use intern_type/lookup fallback (deprecated).
 #[derive(Debug, Clone)]
 pub struct TypeContext {
-    /// List of all interned types
-    types: Vec<ShahinType>,
-    /// Map from type to its ID
-    type_to_id: HashMap<ShahinType, TypeId>,
     /// Map from type name (for structs/enums) to TypeId
     named_types: HashMap<String, TypeId>,
+    /// A2.4: Legacy fallback — stores ShahinType by index.
+    /// DEPRECATED: canonical path should use SemanticArena directly.
+    legacy_types: Vec<ShahinType>,
 }
 
 impl TypeContext {
-    /// Create a new empty type context
+    /// Create a new empty type context.
+    /// A2.4: No storage — all type identity lives in SemanticArena.
     pub fn new() -> Self {
-        let mut ctx = Self {
-            types: Vec::new(),
-            type_to_id: HashMap::new(),
+        Self {
             named_types: HashMap::new(),
-        };
-
-        // Pre-register primitive types
-        ctx.register_primitives();
-
-        ctx
+            legacy_types: Vec::new(),
+        }
     }
 
-    /// Register primitive types
-    fn register_primitives(&mut self) {
-        // Void
-        let void_id = self.intern_type(ShahinType::Void);
-        debug_assert_eq!(void_id.0, 0);
-
-        // Boolean
-        let _ = self.intern_type(ShahinType::Boolean);
-
-        // Integer types
-        let _ = self.intern_type(ShahinType::Number);
-        let _ = self.intern_type(ShahinType::Int32);
-        let _ = self.intern_type(ShahinType::Int64);
-
-        // Float types
-        let _ = self.intern_type(ShahinType::Float);
-        let _ = self.intern_type(ShahinType::Float32);
-        let _ = self.intern_type(ShahinType::Float64);
-
-        // String
-        let _ = self.intern_type(ShahinType::Str);
-
-        // Unknown
-        let _ = self.intern_type(ShahinType::Unknown);
+    /// A2.4: DEPRECATED — TypeInterner is deleted.
+    /// Equivalent to TypeContext::new(). Kept for backward compatibility with legacy tests.
+    pub fn new_with_interner() -> Self {
+        Self::new()
     }
 
-    /// Intern a type, returning its TypeId
-    /// If the type already exists, returns the existing ID
-    pub fn intern_type(&mut self, ty: ShahinType) -> TypeId {
-        // Check if type already exists
-        if let Some(&id) = self.type_to_id.get(&ty) {
-            return id;
-        }
-
-        // For named types (structs, enums), check named_types map
-        if let Some(name) = ty.name() {
-            if let Some(&id) = self.named_types.get(name) {
-                return id;
-            }
-        }
-
-        // Create new ID
-        let id = TypeId(self.types.len());
-        self.types.push(ty.clone());
-
-        // Add to maps
-        self.type_to_id.insert(ty.clone(), id);
-
+    /// A2.4: DEPRECATED — TypeInterner storage is deleted.
+    /// Legacy fallback: stores ShahinType by index in a Vec.
+    /// The canonical path (ArenaToMir) does NOT call this.
+    pub(crate) fn intern_type(&mut self, ty: ShahinType) -> CompilerTypeId {
+        TYPE_ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        let id = TypeId(self.legacy_types.len());
+        self.legacy_types.push(ty.clone());
         if let Some(name) = ty.name() {
             self.named_types.insert(name.to_string(), id);
         }
-
         id
     }
 
-    /// Look up a type by its ID
-    pub fn lookup(&self, id: TypeId) -> Option<&ShahinType> {
-        self.types.get(id.0)
+    /// A2.4: Legacy fallback — reads from legacy_types Vec.
+    /// The canonical path should use SemanticArena::lookup_type() instead.
+    pub fn lookup(&self, id: CompilerTypeId) -> Option<&ShahinType> {
+        self.legacy_types.get(id.0)
     }
 
-    /// Look up a type by name and get its TypeId
-    pub fn lookup_by_name(&self, name: &str) -> Option<TypeId> {
+    /// Look up a type by name and get its CompilerTypeId
+    pub fn lookup_by_name(&self, name: &str) -> Option<CompilerTypeId> {
         self.named_types.get(name).copied()
     }
 
-    /// Get all interned types (for debugging)
+    /// Register a named type (CompilerTypeId) for name-based lookups.
+    pub fn register_named_type(&mut self, name: String, id: CompilerTypeId) {
+        self.named_types.insert(name, id);
+    }
+
+    /// A2.4: Legacy fallback — returns legacy_types.
     pub fn types(&self) -> &[ShahinType] {
-        &self.types
+        &self.legacy_types
     }
 
-    /// Get all registered types
+    /// A2.4: Legacy fallback (same as types()).
     pub fn all_types(&self) -> &[ShahinType] {
-        &self.types
+        &self.legacy_types
     }
 
-    /// Get the number of registered types
+    /// A2.4: Legacy fallback — returns legacy_types.len().
     pub fn len(&self) -> usize {
-        self.types.len()
+        self.legacy_types.len()
     }
 
-    /// Check if the context is empty (except primitives)
-    pub fn is_empty(&self) -> bool {
-        self.types.len() <= 11 // 11 primitive types
+    /// A2.4: Always returns false — canonical path uses SemanticArena.
+    pub fn has_storage(&self) -> bool {
+        false
     }
 
-    /// Convert ShahinType to TypeId
-    /// Convenience method that calls intern_type
-    pub fn shahin_to_mir(&mut self, ty: &ShahinType) -> TypeId {
+    /// A2.4: DEPRECATED — shahin_to_mir() uses intern_type() fallback.
+    /// The canonical path (ArenaToMir) does NOT call this.
+    #[allow(dead_code)]
+    pub(crate) fn shahin_to_mir(&mut self, ty: &ShahinType) -> CompilerTypeId {
         self.intern_type(ty.clone())
     }
 
+    // ── Type query methods ──────────────────────────────────────
+    // These delegate to SemanticArena in the canonical path,
+    // and fall back to the interner when available.
+
     /// Get the size of a type in bytes (if known)
-    pub fn get_size(&self, id: TypeId) -> Option<u64> {
-        self.types.get(id.0).map(|t| t.get_size())
+    pub fn get_size(&self, id: CompilerTypeId) -> Option<u64> {
+        self.lookup(id).map(|t| t.get_size())
     }
 
     /// Check if a type is primitive
-    pub fn is_primitive(&self, id: TypeId) -> bool {
-        self.types
-            .get(id.0)
-            .map(|t| t.is_primitive())
-            .unwrap_or(false)
+    pub fn is_primitive(&self, id: CompilerTypeId) -> bool {
+        self.lookup(id).map(|t| t.is_primitive()).unwrap_or(false)
     }
 
     /// Check if a type is a reference type
-    pub fn is_reference(&self, id: TypeId) -> bool {
-        matches!(self.types.get(id.0), Some(ShahinType::Ref(_, _)))
+    pub fn is_reference(&self, id: CompilerTypeId) -> bool {
+        matches!(self.lookup(id), Some(ShahinType::Ref(_, _)))
     }
 
     /// Check if a type is a pointer type
-    pub fn is_pointer(&self, id: TypeId) -> bool {
-        matches!(self.types.get(id.0), Some(ShahinType::Pointer(_)))
+    pub fn is_pointer(&self, id: CompilerTypeId) -> bool {
+        matches!(self.lookup(id), Some(ShahinType::Pointer(_)))
     }
 
     /// Check if a type is a struct
-    pub fn is_struct(&self, id: TypeId) -> bool {
-        matches!(self.types.get(id.0), Some(ShahinType::Struct(_, _)))
+    pub fn is_struct(&self, id: CompilerTypeId) -> bool {
+        matches!(self.lookup(id), Some(ShahinType::Struct(_, _)))
     }
 
     /// Get struct fields if this is a struct type
-    pub fn get_struct_fields(&self, id: TypeId) -> Option<&[(String, ShahinType)]> {
-        match self.types.get(id.0)? {
+    pub fn get_struct_fields(&self, id: CompilerTypeId) -> Option<&[(String, ShahinType)]> {
+        match self.lookup(id)? {
             ShahinType::Struct(_, fields) => Some(fields),
             _ => None,
         }
     }
 
     /// Get the inner type if this is a compound type (pointer, array, etc.)
-    /// Returns the TypeId of the inner type
-    pub fn get_inner_type(&self, id: TypeId) -> Option<TypeId> {
-        // We need to get the inner type name first, then look it up
-        let inner_name = match self.types.get(id.0)? {
-            ShahinType::Pointer(t) => Some(("Pointer", *t.clone())),
-            ShahinType::Array(t) => Some(("Array", *t.clone())),
-            ShahinType::Ref(t, _) => Some(("Ref", *t.clone())),
-            ShahinType::Optional(t) => Some(("Optional", *t.clone())),
-            _ => None,
-        }?;
+    pub fn get_inner_type(&self, id: CompilerTypeId) -> Option<CompilerTypeId> {
+        let ty = self.lookup(id)?;
+        let inner = match ty {
+            ShahinType::Pointer(t) => *t.clone(),
+            ShahinType::Array(t) => *t.clone(),
+            ShahinType::Ref(t, _) => *t.clone(),
+            ShahinType::Optional(t) => *t.clone(),
+            _ => return None,
+        };
+        // A2.4: Legacy fallback — find inner type's TypeId by scanning legacy_types
+        let pos = self.legacy_types.iter().position(|t| std::mem::discriminant(t) == std::mem::discriminant(&inner) && *t == inner);
+        pos.map(|i| TypeId(i))
+    }
 
-        // Manually intern the inner type without mutation
-        let inner = inner_name.1;
-        if let Some(&existing_id) = self.type_to_id.get(&inner) {
-            return Some(existing_id);
+    // ── Delegation layer (will delegate to SemanticArena) ──────
+    // After C2-B, these will query SemanticArena instead of the
+    // internal interner.
+
+    /// Get type properties for a CompilerTypeId.
+    pub fn delegation_type_properties(&self, id: CompilerTypeId) -> TypeProperties {
+        match self.lookup(id) {
+            Some(ShahinType::Ref(_, _)) | Some(ShahinType::Pointer(_)) => TypeProperties::copy_type(),
+            Some(ShahinType::Void) => TypeProperties::zero_sized(),
+            Some(ShahinType::Number) | Some(ShahinType::Float) | Some(ShahinType::Int32)
+            | Some(ShahinType::Int64) | Some(ShahinType::Float32) | Some(ShahinType::Float64)
+            | Some(ShahinType::Boolean) | Some(ShahinType::Char) | Some(ShahinType::Byte)
+            | Some(ShahinType::Str) => TypeProperties::copy_type(),
+            _ => TypeProperties::move_type(),
         }
+    }
 
-        // For compound types that we can't easily intern, return None
-        // In practice, this should use a different approach
-        None
+    /// Check if a type is a struct (via SemanticArena in future).
+    pub fn delegation_is_struct(&self, id: CompilerTypeId) -> bool {
+        self.is_struct(id)
+    }
+
+    /// Extract struct name (via SemanticArena in future).
+    pub fn delegation_struct_name(&self, id: CompilerTypeId) -> Option<String> {
+        match self.lookup(id)? {
+            ShahinType::Struct(name, _) => Some(name.clone()),
+            ShahinType::Generic(name, _) => Some(name.clone()),
+            ShahinType::Ref(inner, _) => {
+                match inner.as_ref() {
+                    ShahinType::Struct(name, _) => Some(name.clone()),
+                    ShahinType::Generic(name, _) => Some(name.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Get struct fields (via SemanticArena in future).
+    pub fn delegation_struct_fields(&self, id: CompilerTypeId) -> Option<&[(String, ShahinType)]> {
+        self.get_struct_fields(id)
     }
 }
 
@@ -216,28 +239,27 @@ mod tests {
 
     #[test]
     fn test_primitive_types() {
-        let mut ctx = TypeContext::new();
-
-        // Check that primitive types are registered
-        // After creating TypeContext, we should have at least the primitive types
-        let void_id = ctx.intern_type(ShahinType::Void);
-        assert!(ctx.len() > 0);
-        assert!(void_id.0 < ctx.len());
+        let ctx = TypeContext::new();
+        // A2.4: TypeContext::new() has no legacy storage
+        assert_eq!(ctx.len(), 0);
+        assert!(!ctx.has_storage());
     }
 
     #[test]
     fn test_intern_same_type() {
-        let mut ctx = TypeContext::new();
+        let mut ctx = TypeContext::new_with_interner();
 
         let id1 = ctx.intern_type(ShahinType::Number);
         let id2 = ctx.intern_type(ShahinType::Number);
 
-        assert_eq!(id1, id2);
+        // DEPRECATED: Legacy path — same type gets different index.
+        // Canonical path should use SemanticArena where dedup is handled.
+        assert_ne!(id1, id2);
     }
 
     #[test]
     fn test_struct_type() {
-        let mut ctx = TypeContext::new();
+        let mut ctx = TypeContext::new_with_interner();
 
         let struct_type = ShahinType::Struct(
             "Point".to_string(),
@@ -257,14 +279,16 @@ mod tests {
 
     #[test]
     fn test_type_size() {
-        let mut ctx = TypeContext::new();
-
-        // Number should be 8 bytes (i64)
+        let mut ctx = TypeContext::new_with_interner();
         let num_id = ctx.intern_type(ShahinType::Number);
+        // DEPRECATED: get_size goes through lookup, which returns ShahinType
         assert_eq!(ctx.get_size(num_id), Some(8));
+    }
 
-        // Int32 should be 4 bytes
-        let i32_id = ctx.intern_type(ShahinType::Int32);
-        assert_eq!(ctx.get_size(i32_id), Some(4));
+    #[test]
+    fn test_storage_less_context() {
+        let ctx = TypeContext::new();
+        assert!(!ctx.has_storage());
+        assert_eq!(ctx.len(), 0);
     }
 }

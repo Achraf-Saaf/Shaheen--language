@@ -42,6 +42,8 @@ fn compile_arena_to_ir(source: &str) -> Result<String, Vec<String>> {
         &mir_functions,
         "test_module",
         a2m.type_context,
+        &mut sema,
+        &mut pool,
         &HashMap::new(),
         &HashMap::new(),
     );

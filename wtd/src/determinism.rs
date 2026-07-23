@@ -5,6 +5,8 @@ use digest::Digest;
 use crate::ast::Program;
 use crate::pass_manager::{PassManager, PassContext, DebugFlags};
 use crate::metrics::CompilerMetrics;
+use crate::semantic_arena::SemanticArena;
+use crate::intern::InternPool;
 
 #[derive(Clone)]
 pub struct DeterminismReport {
@@ -57,17 +59,17 @@ pub fn run_determinism_pipeline(source: &str) -> DeterminismReport {
     analyzer.analyze(&normalized_program);
     let semantic_hash = hash_str(&format!(
         "structs={};enums={}",
-        hash_map_sorted(&analyzer.structs),
-        hash_map_sorted(&analyzer.enums),
+        hash_map_sorted(&analyzer.get_structs_snapshot()),
+        hash_map_sorted(&analyzer.get_enums_snapshot()),
     ));
 
     let all_programs: Vec<&Program> = vec![&normalized_program];
     let (mut mir_functions, mut type_context, _) = crate::ast_to_mir::generate_mir_from_program(
         &all_programs[..],
-        &analyzer.structs,
-        &analyzer.enums,
-        &analyzer.required_instantiations,
-        &analyzer.instantiated_struct_types,
+        &analyzer.get_structs_snapshot(),
+        &analyzer.get_enums_snapshot(),
+        &analyzer.get_required_instantiations_snapshot(),
+        &analyzer.get_instantiated_struct_types_snapshot(),
     );
 
     canonicalize_mir_names(&mut mir_functions);
@@ -98,12 +100,16 @@ pub fn run_determinism_pipeline(source: &str) -> DeterminismReport {
         hash_str(&format!("{:?}", opt_funcs))
     };
 
+    let mut type_arena = SemanticArena::new();
+    let mut intern_pool = InternPool::new();
     let llvm_ir = crate::mir_to_ir::generate_ir_from_mir(
         &mir_functions,
         "determinism_test",
         type_context,
-        &analyzer.instantiated_struct_types,
-        &analyzer.function_return_types,
+        &mut type_arena,
+        &mut intern_pool,
+        &analyzer.get_instantiated_struct_types_snapshot(),
+        &analyzer.get_function_return_types_snapshot(),
     );
     let llvm_ir_hash = hash_str(&llvm_ir);
 

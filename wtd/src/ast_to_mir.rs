@@ -111,7 +111,7 @@ impl<'a> AstToMir<'a> {
             var_map_stack: vec![HashMap::new()],
             current_function: None,
             next_local_id: 0,
-            type_context: TypeContext::new(),
+            type_context: TypeContext::new_with_interner(),
             moved_locals: HashSet::new(),
             move_data: MoveData::new(),
             required_instantiations: HashMap::new(),
@@ -290,7 +290,7 @@ impl<'a> AstToMir<'a> {
                 for field in &struct_stmt.fields {
                     fields.push((
                         field.name.value.clone(),
-                        self.resolve_type_from_identifier(&field.field_type),
+                        self.legacy_type_adapter(&field.field_type),
                     ));
                 }
                 let struct_type = ShahinType::Struct(struct_stmt.name.value.clone(), fields);
@@ -331,7 +331,7 @@ impl<'a> AstToMir<'a> {
                 if func.type_params.is_empty() {
                     // Register function return type so it can be found during call lowering
                     if let Some(ref return_type) = func.return_type {
-                        let ret_ty = self.resolve_type_from_identifier(return_type);
+                        let ret_ty = self.legacy_type_adapter(return_type);
                         self.function_return_types.insert(func.name.value.clone(), ret_ty);
                     }
                     // Non-generic function - we'll process in a separate pass
@@ -429,7 +429,7 @@ impl<'a> AstToMir<'a> {
                 let ret_type = extern_stmt
                     .return_type
                     .as_ref()
-                    .map(|ty| self.resolve_type_from_identifier(ty))
+                    .map(|ty| self.legacy_type_adapter(ty))
                     .unwrap_or(ShahinType::Number);
                 let ir_name = crate::ast_to_mir::get_c_runtime_name(&extern_stmt.name.value);
                 self.function_return_types.insert(ir_name, ret_type);
@@ -640,7 +640,7 @@ impl<'a> AstToMir<'a> {
         // Store the return type for this specialized method
         // This is needed for method call return type lookup
         if let Some(ret_type) = &method.return_type {
-            let raw_return_type = self.resolve_type_from_identifier(ret_type);
+            let raw_return_type = self.legacy_type_adapter(ret_type);
             let specialized_return = self.specialize_type(raw_return_type);
             // Use the IR name for lookup
             use crate::name_sanitizer::NameSanitizer;
@@ -745,7 +745,7 @@ impl<'a> AstToMir<'a> {
             self.define_var(param.name.value.clone(), local_id);
 
             let param_raw_type = if let Some(ty_id) = &param.param_type {
-                self.resolve_type_from_identifier(ty_id)
+                self.legacy_type_adapter(ty_id)
             } else {
                 ShahinType::Number
             };
@@ -757,7 +757,7 @@ impl<'a> AstToMir<'a> {
 
         // Add return type local (for return value)
         let return_type = match &method.return_type {
-            Some(ret) => self.resolve_type_from_identifier(ret),
+            Some(ret) => self.legacy_type_adapter(ret),
             None => ShahinType::Void,
         };
         let return_type = self.specialize_type(return_type);
@@ -867,7 +867,7 @@ impl<'a> AstToMir<'a> {
                         ShahinType::Number // Fallback
                     }
                 } else if let Some(ty_id) = &param.param_type {
-                    let ty = self.resolve_type_from_identifier(ty_id);
+                    let ty = self.legacy_type_adapter(ty_id);
                     self.specialize_type(ty)
                 } else {
                     ShahinType::Number
@@ -885,7 +885,7 @@ impl<'a> AstToMir<'a> {
 
         // Set returns_struct flag for sret (struct return pointer) convention
         if let Some(ret) = &func_stmt.return_type {
-            let return_type = self.resolve_type_from_identifier(ret);
+            let return_type = self.legacy_type_adapter(ret);
             let return_type = self.specialize_type(return_type);
             mir.returns_struct = matches!(return_type, ShahinType::Struct(_, _));
         }
@@ -994,7 +994,7 @@ impl<'a> AstToMir<'a> {
                         ShahinType::Number // Fallback
                     }
                 } else if let Some(ty_id) = &param.param_type {
-                    let ty = self.resolve_type_from_identifier(ty_id);
+                    let ty = self.legacy_type_adapter(ty_id);
                     self.specialize_type(ty)
                 } else {
                     ShahinType::Number
@@ -1012,7 +1012,7 @@ impl<'a> AstToMir<'a> {
 
         // Set returns_struct flag for sret (struct return pointer) convention
         if let Some(ret) = &func_stmt.return_type {
-            let return_type = self.resolve_type_from_identifier(ret);
+            let return_type = self.legacy_type_adapter(ret);
             let return_type = self.specialize_type(return_type);
             mir.returns_struct = matches!(return_type, ShahinType::Struct(_, _));
         }
@@ -1047,20 +1047,12 @@ impl<'a> AstToMir<'a> {
         mir
     }
 
-    /// Resolve a type from an identifier (basic type resolution)
+    /// LEGACY TYPE ADAPTER — AST→MIR pipeline only.
     ///
-    /// ?? DEPRECATED — Shahin Compiler Policy v1.1, Rule 2
-    ///
-    /// This function re-resolves types from raw string annotations,
-    /// duplicating the SemanticAnalyzer's type resolution. It has been
-    /// superseded by `SemanticArena::type_of(node_id)` and will be
-    /// removed in C5.
-    ///
-    /// Replacement: `SemanticArena::type_of()` (Single Source of Truth).
-    /// All new features MUST use SemanticArena types, not this function.
-    /// See `docs/ARCHITECTURE_DECISIONS.md` for details.
-    #[deprecated(note = "Use SemanticArena::type_of(node_id) instead. See docs/ARCHITECTURE_DECISIONS.md")]
-    fn resolve_type_from_identifier(&self, ident: &Identifier) -> ShahinType {
+    /// Resolves types from raw string annotations for the old AST path.
+    /// Remove this function when ast_to_mir is fully retired.
+    /// Do NOT use in new code — use SemanticArena::type_of() instead.
+    fn legacy_type_adapter(&self, ident: &Identifier) -> ShahinType {
         // First check if it's a generic parameter name - direct mapping to concrete type!
         if let Some(concrete) = self.current_generic_params.get(&ident.value) {
             return concrete.clone();
@@ -1107,7 +1099,7 @@ impl<'a> AstToMir<'a> {
                                 value: current_param.trim().to_string(),
                                 span: SourceSpan::default(),
                             };
-                            params.push(self.resolve_type_from_identifier(&param_ident));
+                            params.push(self.legacy_type_adapter(&param_ident));
                             current_param = String::new();
                         }
                         _ => current_param.push(c),
@@ -1120,7 +1112,7 @@ impl<'a> AstToMir<'a> {
                         value: current_param.trim().to_string(),
                         span: SourceSpan::default(),
                     };
-                    params.push(self.resolve_type_from_identifier(&param_ident));
+                    params.push(self.legacy_type_adapter(&param_ident));
                 }
 
                 // Now look up the base type and create instantiated version
@@ -1129,7 +1121,7 @@ impl<'a> AstToMir<'a> {
                     value: base_name.to_string(),
                     span: SourceSpan::default(),
                 };
-                let base_type = self.resolve_type_from_identifier(&base_ident);
+                let base_type = self.legacy_type_adapter(&base_ident);
 
                 // If base type is a struct with generic params, substitute them
                 if let ShahinType::Struct(base_struct_name, base_fields) = base_type {
@@ -1184,12 +1176,12 @@ impl<'a> AstToMir<'a> {
                 &type_str["&mut ".len()..]
             };
             let inner_ident = Identifier { token: ident.token.clone(), value: inner_str.to_string(), span: ident.span };
-            let inner_type = self.resolve_type_from_identifier(&inner_ident);
+            let inner_type = self.legacy_type_adapter(&inner_ident);
             return ShahinType::Pointer(Box::new(inner_type));
         }
         if let Some(inner) = type_str.strip_prefix('&') {
             let inner_ident = Identifier { token: ident.token.clone(), value: inner.to_string(), span: ident.span };
-            let inner_type = self.resolve_type_from_identifier(&inner_ident);
+            let inner_type = self.legacy_type_adapter(&inner_ident);
             return ShahinType::Pointer(Box::new(inner_type));
         }
 
@@ -1649,7 +1641,7 @@ impl<'a> AstToMir<'a> {
         // Store function return type for later use in call expressions
         // Use the IR name (ir_name) as the key, not the Arabic name (func_name)
         let return_type = if let Some(ref ret_id) = func.return_type {
-            self.resolve_type_from_identifier(ret_id)
+            self.legacy_type_adapter(ret_id)
         } else {
             ShahinType::Number // Default return type
         };
@@ -1679,7 +1671,7 @@ impl<'a> AstToMir<'a> {
 
             // Get parameter type
             let param_raw_type = if let Some(ty_id) = &param.param_type {
-                self.resolve_type_from_identifier(ty_id)
+                self.legacy_type_adapter(ty_id)
             } else {
                 ShahinType::Number
             };
@@ -2039,7 +2031,7 @@ impl<'a> AstToMir<'a> {
                     if value.as_any().downcast_ref::<StructLiteral>().is_some() {
                         // Pass the target place for struct literals
                         self.lower_struct_literal(
-                            value.as_any().downcast_ref::<StructLiteral>().unwrap(),
+                            value.as_any().downcast_ref::<StructLiteral>().expect("[ICE-025] INV-M2 violated: StructLiteral downcast failed after is_some() check"),
                             mir,
                             current_block,
                             Some(target_place.clone()),
@@ -2379,8 +2371,8 @@ impl<'a> AstToMir<'a> {
                                     let ret_type_name = ret_id.value.clone();
                                     if ret_type_name.contains('<') {
                                         // Parse type args from return type: "زوج<ب, ا>"
-                                        let args_start = ret_type_name.find('<').unwrap() + 1;
-                                        let args_end = ret_type_name.rfind('>').unwrap();
+                                        let args_start = ret_type_name.find('<').expect("[ICE-026] INV-M3 violated: '<' not found in generic return type") + 1;
+                                        let args_end = ret_type_name.rfind('>').expect("[ICE-026] INV-M3 violated: '>' not found in generic return type");
                                         let type_arg_order: Vec<&str> = ret_type_name
                                             [args_start..args_end]
                                             .split(',')
@@ -4866,7 +4858,7 @@ impl<'a> AstToMir<'a> {
                     // Perform the assignment
                     if rhs_is_ref_expr && src_local_id.is_some() {
                         // This is an assignment capturing a reference: `x = &y`
-                        let src_id = src_local_id.unwrap();
+                        let src_id = src_local_id.expect("[ICE-027] INV-M4 violated: src_local_id is None after is_some() check");
                         let borrow_kind = if is_mutable_ref {
                             BorrowKind::Mutable
                         } else {
@@ -5361,8 +5353,8 @@ impl<'a> AstToMir<'a> {
                     // Build the expected field types based on the function's concrete types
                     // For "زوج<ب, ا>": field 0 uses type param "ب" = function param 1 = Str, field 1 uses type param "ا" = function param 0 = Number
                     let expected_fields: Vec<ShahinType> = if ret_type_name.contains('<') {
-                        let args_start = ret_type_name.find('<').unwrap() + 1;
-                        let args_end = ret_type_name.rfind('>').unwrap();
+                        let args_start = ret_type_name.find('<').expect("[ICE-026] INV-M3 violated: '<' not found in generic return type") + 1;
+                        let args_end = ret_type_name.rfind('>').expect("[ICE-026] INV-M3 violated: '>' not found in generic return type");
                         let type_args: Vec<&str> = ret_type_name[args_start..args_end]
                             .split(',')
                             .map(|s| s.trim())
@@ -5412,8 +5404,8 @@ impl<'a> AstToMir<'a> {
 
                     // Parse the type args from the return type string (e.g., "ب, ا" from "زوج<ب, ا>")
                     let type_arg_order: Vec<&str> = if ret_type_name.contains('<') {
-                        let args_start = ret_type_name.find('<').unwrap() + 1;
-                        let args_end = ret_type_name.rfind('>').unwrap();
+                        let args_start = ret_type_name.find('<').expect("[ICE-026] INV-M3 violated: '<' not found in generic return type") + 1;
+                        let args_end = ret_type_name.rfind('>').expect("[ICE-026] INV-M3 violated: '>' not found in generic return type");
                         ret_type_name[args_start..args_end]
                             .split(',')
                             .map(|s| s.trim())

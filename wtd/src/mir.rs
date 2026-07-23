@@ -4,6 +4,7 @@
 //! Based on rustc's MIR design.
 
 use std::collections::HashMap;
+use crate::type_id::CompilerTypeId;
 
 /// ID types for efficiency (like rustc)
 pub type LocalId = usize;
@@ -113,7 +114,7 @@ impl Place {
     /// Typed MIR: get the TypeId for this place.
     /// For simple (non-projected) places, returns local.ty from MirFunction.
     /// For projected places, returns None (requires TypeContext traversal).
-    pub fn place_type(&self, mir: &MirFunction) -> Option<TypeId> {
+    pub fn place_type(&self, mir: &MirFunction) -> Option<CompilerTypeId> {
         match self {
             Place::Local { local, projection } => {
                 if projection.is_empty() {
@@ -143,7 +144,7 @@ pub enum Mutability {
 /// Declaration of a local variable
 #[derive(Debug, Clone)]
 pub struct LocalDecl {
-    pub ty: TypeId,
+    pub ty: CompilerTypeId,
     pub mutability: Mutability,
     pub name: Option<String>, // For debugging
 }
@@ -190,7 +191,7 @@ pub enum Rvalue {
     /// Unary operation
     UnaryOp(UnaryOp, Operand),
     /// Cast
-    Cast(Operand, TypeId),
+    Cast(Operand, CompilerTypeId),
     /// Struct field access: object.field
     /// Stores the result in a new place
     FieldAccess {
@@ -315,7 +316,7 @@ pub enum Terminator {
         destination: Option<(Place, BlockId)>, // (place, target block)
         target: BlockId,                       // return target
         unwind: BlockId,                       // panic target
-        return_type: Option<TypeId>,           // return type for the call result
+        return_type: Option<CompilerTypeId>,           // return type for the call result
     },
     /// Return from function
     Return {
@@ -452,9 +453,10 @@ impl BasicBlock {
 // Type ID (placeholder)
 // ============================================================================
 
-/// Type ID placeholder
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct TypeId(pub usize);
+/// Type ID — re-export of semantic_arena::TypeId (canonical definition).
+/// A1.1: Single Type Identity Universe — all layers share one TypeId.
+/// A1.2: pub(crate) — hidden from public API, only CompilerTypeId is visible.
+pub(crate) use crate::semantic_arena::TypeId;
 
 // ============================================================================
 // MIR Function
@@ -508,7 +510,7 @@ pub struct OpaqueTypeDef {
     /// المناطق (lifetimes) المرتبطة
     pub regions: Vec<RegionId>,
     /// النوع المخفي الذي تم اكتشافه
-    pub hidden_type: Option<TypeId>,
+    pub hidden_type: Option<CompilerTypeId>,
     /// هل هذا الاستخدام هو الاستخدام المُعرّف؟
     pub is_defining_use: bool,
     /// الموقع الذي تم اكتشاف النوع فيه
@@ -522,11 +524,11 @@ pub struct CoroutineInfo {
     /// نوع الـ Coroutine
     pub kind: CoroutineKind,
     /// نوع القيمة المُرجعة عند yield
-    pub yield_ty: Option<TypeId>,
+    pub yield_ty: Option<CompilerTypeId>,
     /// نوع القيمة المُستلمة عند resume
-    pub resume_ty: Option<TypeId>,
+    pub resume_ty: Option<CompilerTypeId>,
     /// نوع الإرجاع النهائي
-    pub return_ty: Option<TypeId>,
+    pub return_ty: Option<CompilerTypeId>,
     /// نقاط التوقف (yield points) — كل yield يأخذ قيمة ويعيد استئناف
     pub yield_points: Vec<YieldPoint>,
     /// المتغيرات المُلتقطة (upvars) — المتغيرات من النطاق الخارجي
@@ -599,7 +601,7 @@ impl MirFunction {
     /// Add a local variable
     pub fn add_local(
         &mut self,
-        ty: TypeId,
+        ty: CompilerTypeId,
         mutability: Mutability,
         name: Option<String>,
     ) -> LocalId {
@@ -617,6 +619,14 @@ impl MirFunction {
         let id = self.blocks.len();
         self.blocks.push(BasicBlock::new(id));
         id
+    }
+
+    /// Get a mutable reference to a block, with a descriptive ICE panic on failure
+    pub fn block_mut(&mut self, id: BlockId) -> &mut BasicBlock {
+        let name = self.name.as_deref().unwrap_or("<unnamed>");
+        self.blocks.get_mut(id).unwrap_or_else(|| {
+            panic!("[ICE-024] INV-M1 violated: Block {} not found in function {:?}", id, name)
+        })
     }
 
     /// Add a borrow

@@ -35,6 +35,7 @@ pub mod drop_elaboration; // Drop elaboration — conditional drops based on ini
 pub mod lexer;
 pub mod liveness_advanced; // Per-variable trace-based liveness analysis
 pub mod mir; // MIR - Mid-level Intermediate Representation
+pub mod type_id; // CompilerTypeId — canonical type identity (A1.0)
 pub mod memory_ssa; // Memory SSA representation
 pub mod metrics; // Compiler Metrics (timers, counters, memory, optimization report)
 pub mod mir_canonicalize; // MIR Canonicalizer (8 transforms)
@@ -238,7 +239,7 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_null_expression() {
-        let code = "متغير س = عدم";
+        let code = "متغير س = فارغ";
         let result = check(code);
         assert!(result.is_ok(), "Null expression failed: {:?}", result.err());
     }
@@ -294,7 +295,7 @@ use crate::source_manager::FileId;
         let mut found_closure = false;
         for stmt in &program.statements {
             if let Some(var_stmt) = stmt.as_any().downcast_ref::<ast::VarStatement>() {
-                if var_stmt.name.value == "س" {
+                if var_stmt.name.value == "ز" {
                     if let Some(expr) = &var_stmt.value {
                         if let Some(closure) = expr.as_any().downcast_ref::<ast::ClosureLiteral>() {
                             found_closure = true;
@@ -331,7 +332,7 @@ use crate::source_manager::FileId;
         let mut found_closure = false;
         for stmt in &program.statements {
             if let Some(var_stmt) = stmt.as_any().downcast_ref::<ast::VarStatement>() {
-                if var_stmt.name.value == "س" {
+                if var_stmt.name.value == "ز" {
                     if let Some(expr) = &var_stmt.value {
                         if let Some(closure) = expr.as_any().downcast_ref::<ast::ClosureLiteral>() {
                             found_closure = true;
@@ -367,7 +368,7 @@ use crate::source_manager::FileId;
         let mut found_closure = false;
         for stmt in &program.statements {
             if let Some(var_stmt) = stmt.as_any().downcast_ref::<ast::VarStatement>() {
-                if var_stmt.name.value == "س" {
+                if var_stmt.name.value == "ز" {
                     if let Some(expr) = &var_stmt.value {
                         if let Some(closure) = expr.as_any().downcast_ref::<ast::ClosureLiteral>() {
                             found_closure = true;
@@ -436,21 +437,25 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "خطأ MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "يجب وجود دالة MIR واحدة");
 
         // LLVM IR generation
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("test_module"), "يجب أن يحتوي IR على اسم الوحدة");
         assert!(ir.contains("define"), "يجب أن يحتوي IR على define الدالة");
@@ -478,10 +483,10 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
@@ -492,12 +497,16 @@ use crate::source_manager::FileId;
         );
 
         // LLVM IR generation
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("test_module"));
         assert!(ir.contains("define"));
@@ -508,8 +517,8 @@ use crate::source_manager::FileId;
     #[test]
     fn test_end_to_end_closure_mut_borrow_ir_generation() {
         let code = "
-            ????? ? = 5
-            ????? ? = || { ? = 10 }
+            متغير س = 5
+            متغير ز = || { س = 10 }
         ";
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
@@ -524,10 +533,10 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "متحرك MIR: {:?}", mir_errors);
 
@@ -537,12 +546,16 @@ use crate::source_manager::FileId;
             mir_functions.len()
         );
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("test_module"));
         assert!(ir.contains("w_closure_0"), "نقل ?? متحرك نقل ???? closure");
@@ -552,8 +565,8 @@ use crate::source_manager::FileId;
     #[test]
     fn test_end_to_end_closure_move_ir_generation() {
         let code = "
-            ????? ? = 5
-            ????? ? = نقل || { ? + 1 }
+            متغير س = 5
+            متغير ز = نقل || { س + 1 }
         ";
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
@@ -568,18 +581,22 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, _mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("test_module"));
     }
@@ -588,7 +605,7 @@ use crate::source_manager::FileId;
     #[test]
     fn test_end_to_end_closure_no_capture_ir_generation() {
         let code = "
-            ????? ? = || { ????? ? = 5; ? + 1 }
+            متغير ز = || { متغير س = 5; س + 1 }
         ";
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
@@ -603,19 +620,23 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("w_closure_0"));
     }
@@ -624,8 +645,8 @@ use crate::source_manager::FileId;
     #[test]
     fn test_end_to_end_closure_as_function_arg() {
         let code = "
-            وظيفة ? = 5
-            دالة(|| { ? + 1 })
+            متغير س = 5
+            اطبع(|| { س + 1 })
         ";
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
@@ -639,19 +660,23 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, _mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(!mir_functions.is_empty(), "عمل وظيفة دالة MIR");
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("w_closure_0"), "عمل ?? وظيفة عمل دالة closure");
     }
@@ -660,10 +685,10 @@ use crate::source_manager::FileId;
     #[test]
     fn test_end_to_end_nested_closures() {
         let code = "
-            ????? ? = 5
-            ????? ? = || {
-                ????? ?2 = || { ? + 1 }
-                ? + 2
+            متغير س = 5
+            متغير ص = || {
+                متغير ن = || { س + 1 }
+                س + 2
             }
         ";
         let lexer = Lexer::new(code);
@@ -679,10 +704,10 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         if !mir_errors.is_empty() {
             // Nested closures ?? ???? ????? MIR ???? ??? ????? ??? captures ??? ??????
@@ -695,12 +720,16 @@ use crate::source_manager::FileId;
             return;
         }
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("w_closure_0"), "نقل ?? ????? نقل closure ?????");
         assert!(ir.contains("w_closure_1"), "نقل ?? ????? نقل closure ?????");
@@ -711,9 +740,9 @@ use crate::source_manager::FileId;
     #[test]
     fn test_end_to_end_struct_literal_capture() {
         let code = "
-            ???? ???? { ???: ??? }
-            ????? ? = 10
-            ????? ? = || { ???? { ???: ? } }
+            هيكل نقطة { قيم: صحيح }
+            متغير س = 10
+            متغير ز = || { نقطة { قيم: س } }
         ";
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
@@ -730,29 +759,29 @@ use crate::source_manager::FileId;
         let mut found_closure = false;
         for stmt in &program.statements {
             if let Some(var_stmt) = stmt.as_any().downcast_ref::<ast::VarStatement>() {
-                if var_stmt.name.value == "س" {
+                if var_stmt.name.value == "ز" {
                     if let Some(expr) = &var_stmt.value {
                         if let Some(closure) = expr.as_any().downcast_ref::<ast::ClosureLiteral>() {
                             found_closure = true;
                             let captures = closure.captures.borrow();
-                            assert!(!captures.is_empty(), "??? ?????? هيكلة هيكلة ???? ??? ?????");
+                            assert!(!captures.is_empty(), "يجب أن يكون هناك التقاط في closure");
                             let captured_names: Vec<&str> = captures.iter().map(|c| c.name.as_str()).collect();
-                            assert!(captured_names.contains(&"?"), "??? ?????? '?'? ??????????: {:?}", captured_names);
+                            assert!(captured_names.contains(&"س"), "يجب التقاط 'س': {:?}", captured_names);
                         }
                     }
                 }
             }
         }
-        assert!(found_closure, "?? ??? ?????? ??? closure");
+        assert!(found_closure, "لم يتم العثور على أي closure");
     }
 
     /// ?????? ????: ?????? ??? ??? struct ??? ????? ????? ???? closure
     #[test]
     fn test_end_to_end_closure_field_access_capture() {
         let code = "
-            غلاق غلاق { ???: ??? }
-            ????? ? = غلاق { ???: 10 }
-            ????? ? = || { ?.??? + 1 }
+            هيكل نقطة { قيم: صحيح }
+            متغير س = نقطة { قيم: 10 }
+            متغير ز = || { س.قيم + 1 }
         ";
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
@@ -767,19 +796,23 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("define"), "نقل ?? ????? نقل define ??????");
     }
@@ -788,10 +821,10 @@ use crate::source_manager::FileId;
     #[test]
     fn test_end_to_end_closure_call_struct_field_access() {
         let code = "
-            ???? ???? { ???: ??? }
-            ????? ? = ???? { ???: 10 }
-            ????? ? = || { ?.??? + 1 }
-            ????? result = ?()
+            هيكل نقطة { قيم: صحيح }
+            متغير س = نقطة { قيم: 10 }
+            متغير ز = || { س.قيم + 1 }
+            متغير النتيجة = ز()
         ";
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
@@ -806,20 +839,24 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "هيكلة MIR: {:?}", mir_errors);
         assert!(mir_functions.len() >= 2, "نقل ?? هيكلة نقل ????? ?????? (?????? + closure)");
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("define"), "نقل ?? هيكلة نقل define ??????");
     }
@@ -828,9 +865,9 @@ use crate::source_manager::FileId;
     #[test]
     fn test_end_to_end_closure_call_with_capture() {
         let code = "
-            ????? ? = 5
-            ????? ? = || { ? + 1 }
-            ????? result = ?()
+            متغير س = 5
+            متغير ز = || { س + 1 }
+            متغير النتيجة = ز()
         ";
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
@@ -845,10 +882,10 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(
@@ -867,12 +904,16 @@ use crate::source_manager::FileId;
             closure_func.param_count
         );
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("w_closure_0"), "نقل ?? ????? نقل غلاق closure");
         // ?????? ?? ?? غلاق closure ?????? capture ?????? ?? IR
@@ -883,9 +924,9 @@ use crate::source_manager::FileId;
     #[test]
     fn test_end_to_end_move_closure_call_with_capture() {
         let code = "
-            ????? ? = 5
-            ????? ? = نقل || { ? + 1 }
-            ????? result = ?()
+            متغير س = 5
+            متغير ز = نقل || { س + 1 }
+            متغير النتيجة = ز()
         ";
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
@@ -899,10 +940,10 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, _mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(
             mir_functions.len() >= 2,
@@ -910,12 +951,16 @@ use crate::source_manager::FileId;
             mir_functions.len()
         );
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("w_closure_0"), "نقل ?? ????? نقل غلاق closure");
     }
@@ -924,9 +969,9 @@ use crate::source_manager::FileId;
     #[test]
     fn test_end_to_end_closure_with_params_and_capture() {
         let code = "
-            ????? ? = 10
-            ????? ? = |?| { ? + ? }
-            ????? result = ?(5)
+            متغير س = 10
+            متغير ز = |ص| { س + ص }
+            متغير النتيجة = ز(5)
         ";
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
@@ -940,10 +985,10 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, _mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(
             mir_functions.len() >= 2,
@@ -951,12 +996,16 @@ use crate::source_manager::FileId;
             mir_functions.len()
         );
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("w_closure_0"), "نقل ?? ????? نقل غلاق closure");
     }
@@ -965,154 +1014,154 @@ use crate::source_manager::FileId;
     /// ???? ???? ????? ????? ?? ?????? ??? ?????? ???????
     #[test]
     fn test_comprehensive_self_hosting_readiness() {
-        // ====== ??????? 1: ????????? — ???????? ??????? ????? ======
+        // ====== المستوى 1: الأساسيات — الأنواع والتعبيرات الأساسية ======
         let level1 = r#"
-            ????? ???_???? = 42
-            ????? ???_???? = -10
-            ????? ?? = "?????"
-            ????? ????? = ????
-            ????? ??? = ???
-            ????? ??? = 5 + 3
-            ????? ??? = 10 - 4
-            ????? ??? = 6 * 7
-            ????? ???? = 20 / 4
-            ????? ???? = 17 % 5
-            ????? ????? = 10 + 2 * 3
+            متغير عدد_صحيح = 42
+            متغير عدد_سالب = -10
+            متغير ن = "مرحبا"
+            متغير ص = صحيح
+            متغير خ = خطأ
+            متغير ع = 5 + 3
+            متغير ب = 10 - 4
+            متغير ج = 6 * 7
+            متغير د = 20 / 4
+            متغير ه = 17 % 5
+            متغير ز = 10 + 2 * 3
         "#;
         let result = check(level1);
-        assert!(result.is_ok(), "ذات ??????? 1 (?????????): {:?}", result.err());
+        assert!(result.is_ok(), "ذات المستوى 1 (الأساسيات): {:?}", result.err());
 
-        // ====== ??????? 2: ?????? ?? ?????? — if, while, for, loop ======
+        // ====== المستوى 2: التحكم — if, while, for, loop ======
         let level2 = r#"
-            ????? ? = 10
-            ??? ? > 5 {
-                ? = ? + 1
+            متغير س = 10
+            اذا س > 5 {
+                س = س + 1
             }
-            ??? ? < 0 {
-                ? = 0
-            } ???? {
-                ? = 100
+            اذا س < 0 {
+                س = 0
+            } والا {
+                س = 100
             }
-            ????? ? > 0 {
-                ? = ? - 1
+            طالما س > 0 {
+                س = س - 1
             }
         "#;
         let result = check(level2);
-        assert!(result.is_ok(), "ذات ??????? 2 (?????? ?? ??????): {:?}", result.err());
+        assert!(result.is_ok(), "ذات المستوى 2 (التحكم والحلقات): {:?}", result.err());
 
-        // ====== ??????? 3: ?????? — ?????? ???????? return ======
+        // ====== المستوى 3: الدوال — تعريف واستدعاء return ======
         let level3 = r#"
-            ???? ???(?, ?) {
-                ???? ? + ?
+            دالة جمع(س, ص) {
+                ارجع س + ص
             }
-            ???? ???(?) {
-                ???? ? * 2
+            دالة ضرب(س) {
+                ارجع س * 2
             }
-            ???? ????_???????() {
-                ????? ? = 1
+            دالة الرئيسية() {
+                متغير ع = 1
             }
-            ????? ? = ???(5, 3)
-            ????? ? = ???(???(2, 3))
+            متغير ن = جمع(5, 3)
+            متغير م = ضرب(جمع(2, 3))
         "#;
         let result = check(level3);
-        assert!(result.is_ok(), "ذات ??????? 3 (??????): {:?}", result.err());
+        assert!(result.is_ok(), "ذات المستوى 3 (الدوال): {:?}", result.err());
 
-        // ====== ??????? 4: closures — ???? ??????? ?? ??????? ??? ======
+        // ====== المستوى 4: closures — تعريف واستخدام ======
         let level4 = r#"
-            ????? ????_?????? = || { 42 }
-            ????? ? = 5
-            ????? ??????_????? = || { ? + 1 }
-            ????? ????? = ??? || { ? + 1 }
-            ????? ??_????? = |?| { ? * 2 }
+            متغير الدالة_العامة = || { 42 }
+            متغير س = 5
+            متغير الدالة_مع_عدم = || { س + 1 }
+            متغير صحيح = نقل || { س + 1 }
+            متغير الدالة_بلا_عدم = |ع| { ع * 2 }
         "#;
         let result = check(level4);
-        assert!(result.is_ok(), "ذات ??????? 4 (closures): {:?}", result.err());
+        assert!(result.is_ok(), "ذات المستوى 4 (closures): {:?}", result.err());
 
-        // ====== ??????? 5: ??????? closure ?? ??? ======
+        // ====== المستوى 5: استدعاء closure ======
         let level5 = r#"
-            ????? ? = 5
-            ????? ? = || { ? + 1 }
-            ????? ????? = ?()
+            متغير س = 5
+            متغير ص = || { س + 1 }
+            متغير النتيجة = ص()
         "#;
 
-        // ====== ??????? 5?: move closure ======
+        // ====== المستوى 5ب: move closure ======
         let _level5b = r#"
-            ????? ? = 5
-            ????? ? = ??? || { ? + 1 }
+            متغير س = 5
+            متغير ص = نقل || { س + 1 }
         "#;
         let result = check(level5);
-        assert!(result.is_ok(), "ذات ??????? 5 (??????? closure): {:?}", result.err());
+        assert!(result.is_ok(), "ذات المستوى 5 (استدعاء closure): {:?}", result.err());
 
-        // ====== ??????? 6: ??????? (structs) ======
+        // ====== المستوى 6: الهياكل (structs) ======
         let level6 = r#"
-            ???? ???? {
-                ?: ???
-                ?: ???
+            هيكل نقطة {
+                س: عدد
+                ص: عدد
             }
-            ????? ? = ???? { ?: 10, ?: 20 }
+            متغير ع = نقطة { س: 10, ص: 20 }
         "#;
         let result = check(level6);
-        assert!(result.is_ok(), "ذات ??????? 6 (???????): {:?}", result.err());
+        assert!(result.is_ok(), "ذات المستوى 6 (الهياكل): {:?}", result.err());
 
-        // ====== ??????? 7: ??????? ? ??? print ======
+        // ====== المستوى 7: النصوص والطباعة ======
         let level7 = r#"
-            ????? ? = "????? ???????"
-            ????(?)
+            متغير س = "مرحبا بالعالم"
+            اطبع(س)
         "#;
         let result = check(level7);
-        assert!(result.is_ok(), "ذات ??????? 7 (??????? ????????): {:?}", result.err());
+        assert!(result.is_ok(), "ذات المستوى 7 (النصوص والطباعة): {:?}", result.err());
 
-        // ====== ??????? 8: closures ??????? ======
+        // ====== المستوى 8: closures متداخلة ======
         let level8 = r#"
-            ????? ? = 10
-            ????? ???? = || {
-                ????? ? = || { ? + 1 }
-                ???? ?()
+            متغير س = 10
+            متغير ص = || {
+                متغير ع = || { س + 1 }
+                ع()
             }
         "#;
         let result = check(level8);
-        assert!(result.is_ok(), "ذات ??????? 8 (closures ???????): {:?}", result.err());
+        assert!(result.is_ok(), "ذات المستوى 8 (closures متداخلة): {:?}", result.err());
 
-        // ====== ??????? 9: ??????? ????? — ???? + closures + structs ======
+        // ====== المستوى 9: ميزات مركبة — دوال + closures + هياكل ======
         let level9 = r#"
-            ???? ???? {
-                ?: ???
-                ?: ???
+            هيكل نقطة {
+                س: عدد
+                ص: عدد
             }
-            ???? ?????_????(?, ?) {
-                ???? ???? { ?: ?, ?: ? }
+            دالة اصنع_نقطة(س, ص) {
+                ارجع نقطة { س: س, ص: ص }
             }
-            ????? ? = ?????_????(1, 2)
+            متغير ع = اصنع_نقطة(1, 2)
         "#;
         let result = check(level9);
-        assert!(result.is_ok(), "ذات ??????? 9 (??????? ?????): {:?}", result.err());
+        assert!(result.is_ok(), "ذات المستوى 9 (ميزات مركبة): {:?}", result.err());
 
-        // ====== ??????? 10: ???? ?????? ??????? ?? ?????/??? ======
+        // ====== المستوى 10: اختبار شامل يجمع كل الميزات ======
         let level10 = r#"
-            ???? ??????() {
-                ????? ? = 0
-                ????? ? < 5 {
-                    ? = ? + 1
+            دالة اختبار() {
+                متغير س = 0
+                طالما س < 5 {
+                    س = س + 1
                 }
-                ??? ? == 5 {
-                    ? = 100
-                } ???? {
-                    ? = 0
+                اذا س == 5 {
+                    س = 100
+                } والا {
+                    س = 0
                 }
             }
         "#;
         let result = check(level10);
-        assert!(result.is_ok(), "ذات ??????? 10 (شامل ??????): {:?}", result.err());
+        assert!(result.is_ok(), "ذات المستوى 10 (شامل الميزات): {:?}", result.err());
     }
 
     /// ?????? ???? ??? ?? ?????? ??????
     #[test]
     fn test_for_loop_full_pipeline() {
         let code = "
-            ???? ??????() {
-                ????? ? = 0
-                ??? ? ?? 1 ??? 5 {
-                    ? = ? + ?
+            دالة اختبار() {
+                متغير س = 0
+                لكل ص من 1 الى 5 {
+                    س = س + ص
                 }
             }
         ";
@@ -1129,20 +1178,24 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "كرر ????? كامل MIR");
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("switch"), "كرر ?? ????? كرر switch ??????");
     }
@@ -1150,10 +1203,10 @@ use crate::source_manager::FileId;
     #[test]
     fn test_c_for_loop_full_pipeline() {
         let code = "
-            ???? ??????() {
-                ????? ? = 0
-                ?? (????? ? = 1; ? < 5; ? = ? + 1) {
-                    ? = ? + ?
+            دالة اختبار() {
+                متغير س = 0
+                لكل (متغير ص = 1; ص < 5; ص = ص + 1) {
+                    س = س + ص
                 }
             }
         ";
@@ -1170,20 +1223,24 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "كرر ????? كامل MIR");
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("switch"), "كرر ?? ????? كرر switch ??????");
     }
@@ -1191,16 +1248,16 @@ use crate::source_manager::FileId;
     #[test]
     fn test_c_for_break_continue() {
         let code = "
-            ???? ??????() {
-                ????? ? = 0
-                ?? (????? ? = 1; ? < 10; ? = ? + 1) {
-                    ??? ? == 5 {
-                        ????
+            دالة اختبار() {
+                متغير س = 0
+                لكل (متغير ص = 1; ص < 10; ص = ص + 1) {
+                    اذا ص == 5 {
+                        اكسر
                     }
-                    ??? ? == 8 {
-                        ????
+                    اذا ص == 8 {
+                        اكمل
                     }
-                    ? = ? + ?
+                    س = س + ص
                 }
             }
         ";
@@ -1217,10 +1274,10 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (_mir_functions, _, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
     }
@@ -1228,11 +1285,11 @@ use crate::source_manager::FileId;
     #[test]
     fn test_c_for_no_init() {
         let code = "
-            ???? ??????() {
-                ????? ? = 0
-                ????? ? = 1
-                ?? (; ? < 5; ? = ? + 1) {
-                    ? = ? + ?
+            دالة اختبار() {
+                متغير س = 0
+                متغير ص = 1
+                لكل (; ص < 5; ص = ص + 1) {
+                    س = س + ص
                 }
             }
         ";
@@ -1247,80 +1304,80 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? ??????: {:?}", analyzer.errors());
     }
 
-    /// ?????? ???? ?? ?????? ?????? (MIR + IR) ???? ???????
+    /// اختبار شامل للخطوات الكاملة (MIR + IR) مع ميزات متعددة
     #[test]
     fn test_comprehensive_full_pipeline() {
-        // ??? ???????? ??? ??? ?????? ??????: ?? ? ????? ???? ? ????? ????? ? MIR ? IR
-        // اختبار ??????? ???? ???? ???? ???? ?? ?????? ??????
+        // اختبار شامل يجمع عدة ميزات: متغيرات، تعابير، MIR و IR
+        // اختبارات متعددة تمر بجميع مراحل التجميع
 
-        // اختبار 1: ??????? ??????? ????? ? MIR + IR
+        // اختبار 1: متغيرات وتعبيرات بسيطة مع MIR + IR
         let code1 = "
-            ????? ? = 10
-            ????? ? = ? + 5
+            متغير س = 10
+            متغير ص = س + 5
         ";
         let lexer = Lexer::new(code1);
         let mut _session = crate::compiler_session::CompilerSession::default();
         let mut parser = Parser::new(lexer, &mut _session, FileId::new());
         let program = parser.parse_program();
-        assert!(parser.errors().is_empty(), "????? ????? 1: {:?}", parser.errors());
+        assert!(parser.errors().is_empty(), "خطأ اختبار 1: {:?}", parser.errors());
 
         let mut analyzer = SemanticAnalyzer::new();
         analyzer.analyze(&program);
-        assert!(analyzer.errors().is_empty(), "????? اختبار 1: {:?}", analyzer.errors());
+        assert!(analyzer.errors().is_empty(), "خطأ اختبار 1: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, _type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
-        assert!(mir_errors.is_empty(), "????? MIR 1: {:?}", mir_errors);
-        assert!(!mir_functions.is_empty(), "??? ????? شامل MIR");
+        assert!(mir_errors.is_empty(), "خطأ MIR 1: {:?}", mir_errors);
+        assert!(!mir_functions.is_empty(), "يجب وجود دوال MIR شاملة");
 
-        // اختبار 2: closures ?? ?????? Borrow ? MIR + IR
+        // اختبار 2: closures مع借用 في MIR + IR
         let code2 = "
-            ????? ? = 5
-            ????? ? = || { ? + 1 }
-            ????? result = ?()
+            متغير س = 5
+            متغير ص = || { س + 1 }
+            متغير النتيجة = ص()
         ";
         let lexer = Lexer::new(code2);
         let mut _session = crate::compiler_session::CompilerSession::default();
         let mut parser = Parser::new(lexer, &mut _session, FileId::new());
         let program = parser.parse_program();
-        assert!(parser.errors().is_empty(), "????? ????? 2: {:?}", parser.errors());
+        assert!(parser.errors().is_empty(), "خطأ اختبار 2: {:?}", parser.errors());
 
         let mut analyzer = SemanticAnalyzer::new();
         analyzer.analyze(&program);
-        assert!(analyzer.errors().is_empty(), "????? اختبار 2: {:?}", analyzer.errors());
+        assert!(analyzer.errors().is_empty(), "خطأ اختبار 2: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, _type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
-        assert!(mir_errors.is_empty(), "????? MIR 2: {:?}", mir_errors);
+        assert!(mir_errors.is_empty(), "خطأ MIR 2: {:?}", mir_errors);
         assert!(
             mir_functions.len() >= 2,
-            "??? ?? ????? ??? ????? ?????? (?????? + closure): {}",
+            "يجب وجود دالتين على الأقل (الرئيسية + closure): {}",
             mir_functions.len()
         );
 
-        // اختبار 3: move closure ? MIR + IR
+        // اختبار 3: move closure في MIR + IR
         let code3 = "
-            ????? ? = 5
-            ????? ? = ??? || { ? + 1 }
-            ????? result = ?()
+            متغير س = 5
+            متغير ص = نقل || { س + 1 }
+            متغير النتيجة = ص()
         ";
         let lexer = Lexer::new(code3);
         let mut _session = crate::compiler_session::CompilerSession::default();
         let mut parser = Parser::new(lexer, &mut _session, FileId::new());
         let program = parser.parse_program();
-        assert!(parser.errors().is_empty(), "????? ????? 3: {:?}", parser.errors());
+        assert!(parser.errors().is_empty(), "خطأ اختبار 3: {:?}", parser.errors());
 
         let mut analyzer = SemanticAnalyzer::new();
         analyzer.analyze(&program);
@@ -1328,42 +1385,42 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, _type_context, _mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(
             mir_functions.len() >= 2,
-            "??? ?? ????? ??? ????? ?????? (?????? + closure): {}",
+            "يجب وجود دالتين على الأقل (الرئيسية + closure): {}",
             mir_functions.len()
         );
 
-        // اختبار 4: ???? ????? ? MIR + IR
+        // اختبار 4: تعريف دالة في MIR + IR
         let code4 = "
-            ???? ???(?, ?) {
-                ???? ? + ?
+            دالة جمع(س, ص) {
+                ارجع س + ص
             }
         ";
         let lexer = Lexer::new(code4);
         let mut _session = crate::compiler_session::CompilerSession::default();
         let mut parser = Parser::new(lexer, &mut _session, FileId::new());
         let program = parser.parse_program();
-        assert!(parser.errors().is_empty(), "????? ????? 4: {:?}", parser.errors());
+        assert!(parser.errors().is_empty(), "خطأ اختبار 4: {:?}", parser.errors());
 
         let mut analyzer = SemanticAnalyzer::new();
         analyzer.analyze(&program);
-        assert!(analyzer.errors().is_empty(), "????? اختبار 4: {:?}", analyzer.errors());
+        assert!(analyzer.errors().is_empty(), "خطأ اختبار 4: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
         let (_mir_functions, _type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
-        assert!(mir_errors.is_empty(), "????? MIR 4: {:?}", mir_errors);
+        assert!(mir_errors.is_empty(), "خطأ MIR 4: {:?}", mir_errors);
     }
 
     // ====== ?????? ?????? ??? ????? ????? ======
@@ -1372,219 +1429,226 @@ use crate::source_manager::FileId;
     fn test_calculator_basic_check() {
         // ?????? ?????? ??? ????? ?? ???? ?????? ??????
         let source = r#"
-            ???? ???(?, ?) {
-                ???? ? + ?
+            دالة جمع(س, ص) {
+                ارجع س + ص
             }
-            ???? ???(?, ?) {
-                ???? ? - ?
+            دالة طرح(س, ص) {
+                ارجع س - ص
             }
-            ???? ???(?, ?) {
-                ???? ? * ?
+            دالة ضرب(س, ص) {
+                ارجع س * ص
             }
-            ???? ????(?, ?) {
-                ???? ? / ?
+            دالة قسمة(س, ص) {
+                ارجع س / ص
             }
-            ???? ????_??????(?, ?) {
-                ???? ? % ?
+            دالة باقي_القسمة(س, ص) {
+                ارجع س % ص
             }
-            ???? ??????() {
-                ????("??? ????? ?????")
-                ????? ? = 10
-                ????? ? = 5
-                ????? ?1 = ???(?, ?)
-                ????(?1)
-                ????? ?2 = ???(?, ?)
-                ????(?2)
-                ????? ?3 = ???(?, ?)
-                ????(?3)
-                ????? ?4 = ????(?, ?)
-                ????(?4)
-                ????? ?5 = ????_??????(?, ?)
-                ????(?5)
+            دالة الرئيسية() {
+                اطبع("عدد الحساب الأساسي")
+                متغير س = 10
+                متغير ص = 5
+                متغير ن1 = جمع(س, ص)
+                اطبع(ن1)
+                متغير ن2 = طرح(س, ص)
+                اطبع(ن2)
+                متغير ن3 = ضرب(س, ص)
+                اطبع(ن3)
+                متغير ن4 = قسمة(س, ص)
+                اطبع(ن4)
+                متغير ن5 = باقي_القسمة(س, ص)
+                اطبع(ن5)
             }
         "#;
         let result = check(source);
-        assert!(result.is_ok(), "عدد ?????? أساسي ??????? ???????: {:?}", result.err());
+        assert!(result.is_ok(), "عدد الحساب الأساسي فشل: {:?}", result.err());
     }
 
     #[test]
     fn test_calculator_with_control_flow() {
         // ?????? ??? ????? ?? ???? ?? ?????? (???? ?????)
         let source = r#"
-            ???? ??????_???????(?) {
-                ??? ? < 0 {
-                    ???? 0 - ?
-                } ???? {
-                    ???? ?
+            دالة القيمة_المطلقة(س) {
+                اذا س < 0 {
+                    ارجع 0 - س
+                } والا {
+                    ارجع س
                 }
             }
-            ???? ??????() {
-                ????? ? = 0
-                ????? ? < 5 {
-                    ????(?)
-                    ? = ? + 1
+            دالة الرئيسية() {
+                متغير س = 0
+                طالما س < 5 {
+                    اطبع(س)
+                    س = س + 1
                 }
-                ????? ? = ??????_???????(-3)
-                ????(?)
-                ??? ? == 3 {
-                    ????("????")
-                } ???? {
-                    ????("???")
+                متغير ص = القيمة_المطلقة(-3)
+                اطبع(ص)
+                اذا ص == 3 {
+                    اطبع("صحيح")
+                } والا {
+                    اطبع("خطأ")
                 }
             }
         "#;
         let result = check(source);
-        assert!(result.is_ok(), "عدد ?????? ?????? ?? ??????: {:?}", result.err());
+        assert!(result.is_ok(), "عدد الحساب مع التحكم فشل: {:?}", result.err());
     }
 
     #[test]
     fn test_calculator_complex_expressions() {
         // ?????? ?????? ????? ?????????? ???????
         let source = r#"
-            ???? ???(?, ?) {
-                ???? ? + ?
+            دالة جمع(س, ص) {
+                ارجع س + ص
             }
-            ???? ???(?, ?) {
-                ???? ? * ?
+            دالة ضرب(س, ص) {
+                ارجع س * ص
             }
-            ???? ??????() {
-                ????? ?1 = ???(???(1, 2), 3)
-                ????(?1)
-                ????? ?2 = ???(???(2, 3), ???(4, 1))
-                ????(?2)
-                ????? ?3 = (1 + 2) * (3 + 4)
-                ????(?3)
-                ????? ?4 = (((10 + 2) * 3) - 4) / 2
-                ????(?4)
+            دالة الرئيسية() {
+                متغير ن1 = جمع(جمع(1, 2), 3)
+                اطبع(ن1)
+                متغير ن2 = جمع(ضرب(2, 3), ضرب(4, 1))
+                اطبع(ن2)
+                متغير ن3 = (1 + 2) * (3 + 4)
+                اطبع(ن3)
+                متغير ن4 = (((10 + 2) * 3) - 4) / 2
+                اطبع(ن4)
             }
         "#;
         let result = check(source);
-        assert!(result.is_ok(), "عدد ?????? ???????? ???????: {:?}", result.err());
+        assert!(result.is_ok(), "عدد الحساب التعبيرات المعقدة فشل: {:?}", result.err());
     }
 
     #[test]
     fn test_calculator_structs() {
         // ?????? ??????? ??????? ?? ????? ???????
         let source = r#"
-            ???? ????? {
-                ????: ???
-                ????: ???
+            هيكل ناتج {
+                ناتج: عدد
+                باقي: عدد
             }
-            ???? ????_??_????(?, ?) {
-                ???? ????? { ????: ? / ?, ????: ? % ? }
+            دالة قسمة_مع_باقي(س, ص) {
+                ارجع ناتج { ناتج: س / ص, باقي: س % ص }
             }
-            ???? ??????() {
-                ????? ? = ????_??_????(10, 3)
-                ????(?.????)
-                ????(?.????)
+            دالة الرئيسية() {
+                متغير س = قسمة_مع_باقي(10, 3)
+                اطبع(س.ناتج)
+                اطبع(س.باقي)
             }
         "#;
         let result = check(source);
-        assert!(result.is_ok(), "عدد ?????? ??????? ?? هيكلة ???????: {:?}", result.err());
+        assert!(result.is_ok(), "عدد الحساب الهياكل فشل: {:?}", result.err());
     }
 
     #[test]
     fn test_calculator_nested_functions() {
         // متداخل دالة ??????? ?? وظيفة ??????? (??????? دالة دالة دالة)
         let source = r#"
-            دالة وظيفة(?) {
-                دالة ? * ?
+            دالة ضرب(س, ص) {
+                ارجع س * ص
             }
-            وظيفة ? = وظيفة(وظيفة(2))
-            دالة(?)
+            دالة مربع(س) {
+                ارجع ضرب(س, س)
+            }
+            متغير ن = مربع(مربع(2))
+            اطبع(ن)
         "#;
         let result = check(source);
-        assert!(result.is_ok(), "عمل متداخل متداخل ?????????: {:?}", result.err());
+        assert!(result.is_ok(), "عمل المتداخل الدوال فشل: {:?}", result.err());
     }
 
     #[test]
     fn test_calculator_multiple_calls() {
         // ?????? ??????? ??? ?????? ??? ???? ???? ??????
         let source = r#"
-            ???? ???(?, ?) {
-                ???? ? + ?
+            دالة جمع(س, ص) {
+                ارجع س + ص
             }
-            ????? ?1 = ???(1, 2)
-            ????? ?2 = ???(3, 4)
-            ????? ?3 = ???(5, 6)
+            متغير ن1 = جمع(1, 2)
+            متغير ن2 = جمع(3, 4)
+            متغير ن3 = جمع(5, 6)
         "#;
         let result = check(source);
-        assert!(result.is_ok(), "عدد ?????? ??????????? ????????: {:?}", result.err());
+        assert!(result.is_ok(), "عدد الحساب الاستدعاءات المتعددة فشل: {:?}", result.err());
     }
 
     #[test]
     fn test_calculator_function_chaining() {
         // ?????? وظيفة ????????? ??????
         let source = r#"
-            دالة عمل(?, ?) {
-                دالة ? + ?
+            دالة جمع(س, ص) {
+                ارجع س + ص
             }
-            دالة عمل(?, ?) {
-                دالة ? * ?
+            دالة ضرب(س, ص) {
+                ارجع س * ص
             }
-            وظيفة ? = عمل(عمل(2, 3), عمل(4, 5))
-            دالة(?)
+            متغير ن = جمع(ضرب(2, 3), ضرب(4, 5))
+            اطبع(ن)
         "#;
         let result = check(source);
-        assert!(result.is_ok(), "عمل ?????? وظيفة ??????: {:?}", result.err());
+        assert!(result.is_ok(), "عمل الدوال التسلسلية فشل: {:?}", result.err());
     }
 
     #[test]
     fn test_calculator_full_pipeline() {
         // اختبار ?????? ?????? (MIR + IR) ????? ???????
         let code = r#"
-            ???? ???(?, ?) {
-                ???? ? + ?
+            دالة جمع(س, ص) {
+                ارجع س + ص
             }
-            ???? ??????() {
-                ????? ? = 5
-                ????? ? = 3
-                ????? ? = ???(?, ?)
-                ????(?)
+            دالة الرئيسية() {
+                متغير س = 5
+                متغير ص = 3
+                متغير ن = جمع(س, ص)
+                اطبع(ن)
             }
         "#;
         let lexer = Lexer::new(code);
         let mut _session = crate::compiler_session::CompilerSession::default();
         let mut parser = Parser::new(lexer, &mut _session, FileId::new());
         let program = parser.parse_program();
-        assert!(parser.errors().is_empty(), "????? ?????: {:?}", parser.errors());
+        assert!(parser.errors().is_empty(), "خطأ في التحليل: {:?}", parser.errors());
 
         let mut analyzer = SemanticAnalyzer::new();
         analyzer.analyze(&program);
-        assert!(analyzer.errors().is_empty(), "????? اختبار: {:?}", analyzer.errors());
+        assert!(analyzer.errors().is_empty(), "خطأ في التحليل الدلالي: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(mir_functions.len() >= 2, "عدد ?? ????? عدد ????? ?????? (?????? + ???): {}", mir_functions.len());
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_calculator",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("@عدد") || ir.contains("@shahin_"), "??? ?? ????? IR ??? ???? ???");
     }
 
     #[test]
     fn test_for_loop_nested() {
-        // متداخل ????? ??? ???????
+        // متداخل حلقات تكرارية
         let source = r#"
-            ???? ??????() {
-                ????? ? = 0
-                ????? ? = 0
-                ????? ? = 0
-                ??? ? ?? 1 ??? 3 {
-                    ??? ? ?? 1 ??? 2 {
-                        ? = ? + 1
+            دالة اختبار() {
+                متغير س = 0
+                متغير ص = 0
+                متغير ع = 0
+                لكل ن من 1 الى 3 {
+                    لكل م من 1 الى 2 {
+                        س = س + 1
                     }
                 }
             }
@@ -1597,14 +1661,14 @@ use crate::source_manager::FileId;
     fn test_closure_with_function_calls() {
         // ?????? closures ?? ??????? دالة
         let source = r#"
-            دالة عمل(?, ?) {
-                دالة ? + ?
+            دالة جمع(س, ص) {
+                ارجع س + ص
             }
-            دالة ??????() {
-                وظيفة ? = 5
-                وظيفة ? = || { عمل(?, 3) }
-                وظيفة ? = ?()
-                دالة(?)
+            دالة الرئيسية() {
+                متغير س = 5
+                متغير ص = || { جمع(س, 3) }
+                متغير ن = ص()
+                اطبع(ن)
             }
         "#;
         let result = check(source);
@@ -1615,14 +1679,14 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_text_processor_basic_strings() {
-        // ?????? ???????? ???????? ??? ??????
+        // اختبار العمليات النصية الأساسية
         let source = r#"
-            ????? ? = "????? ??? ?? ??? ?????"
-            ????(?)
-            ????? ?1 = "??????"
-            ????? ?2 = "?????"
-            ????? ???? = ?1 + ?2
-            ????(????)
+            متغير س = "مرحبا يا عالم جميل"
+            اطبع(س)
+            متغير ص1 = "مرحبا"
+            متغير ص2 = "عالم"
+            متغير النتيجة = ص1 + ص2
+            اطبع(النتيجة)
         "#;
         let result = check(source);
         assert!(result.is_ok(), "??? ?????? ?????? ????????: {:?}", result.err());
@@ -1630,31 +1694,29 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_text_processor_string_functions() {
-        // ?????? دالة دالة وظيفة دالة
+        // اختبار دالة تحدد نص
         let source = r#"
-            دالة وظيفة(عمل: ??) -> ?? {
-                دالة "وظيفة " + عمل
+            دالة ترحيب(ق) {
+                ارجع "مرحبا " + ق
             }
-            دالة ??????() {
-                وظيفة وظيفة = وظيفة("وظيفة")
-                دالة(وظيفة)
-            }
+            متغير ن = ترحيب("عالم")
+            اطبع(ن)
         "#;
         let result = check(source);
-        assert!(result.is_ok(), "عمل ?????? دالة ??????: {:?}", result.err());
+        assert!(result.is_ok(), "خطأ في دالة معالجة النص: {:?}", result.err());
     }
 
     #[test]
     fn test_text_processor_count_loop() {
-        // ?????? ?? ?????? ???????? ???? ???
+        // اختبار عد مع حلقة تكرارية
         let source = r#"
-            ???? ??????() {
-                ????? ? = "?????"
-                ????? ???_?????? = 0
-                ??? ? ?? 1 ??? 6 {
-                    ???_?????? = ???_?????? + 1
+            دالة اختبار() {
+                متغير س = "مرحبا"
+                متغير العدد = 0
+                لكل ع من 1 الى 6 {
+                    العدد = العدد + 1
                 }
-                ????(???_??????)
+                اطبع(العدد)
             }
         "#;
         let result = check(source);
@@ -1663,14 +1725,14 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_text_processor_string_while() {
-        // ?????? ???? ?? ????? ?????
+        // اختبار نص مع حلقة بينما
         let source = r#"
-            ???? ??????() {
-                ????? ? = "abc"
-                ????? ? = 1
-                ????? ? <= 3 {
-                    ????(?)
-                    ? = ? + 1
+            دالة اختبار() {
+                متغير س = "abc"
+                متغير ص = 1
+                طالما ص <= 3 {
+                    اطبع(س)
+                    ص = ص + 1
                 }
             }
         "#;
@@ -1680,15 +1742,15 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_text_processor_if_string() {
-        // ?????? ??????? ?????? ?? ??????
+        // اختبار شرط مع نص
         let source = r#"
-            ???? ??????() {
-                ????? ? = "?????"
-                ????? ? = "?????"
-                ??? ? == ? {
-                    ????("????????")
-                } ???? {
-                    ????("???????")
+            دالة اختبار() {
+                متغير س = "مرحبا"
+                متغير ص = "مرحبا"
+                اذا س == ص {
+                    اطبع("متطابقان")
+                } والا {
+                    اطبع("مختلفان")
                 }
             }
         "#;
@@ -1698,13 +1760,13 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_text_processor_nested_funcs_with_strings() {
-        // متداخل ???? ??????? ?? ????
+        // اختبار دوال متداخلة مع نصوص
         let source = r#"
-            ???? ??(?, ?) {
-                ???? ? + ?
+            دالة دمج(أ, ب) {
+                ارجع أ + ب
             }
-            ????? ?1 = ??("?", "?")
-            ????? ?2 = ??(?1, "?")
+            متغير ص1 = دمج("مرحبا", "عالم")
+            متغير ص2 = دمج(ص1, "!")
         "#;
         let result = check(source);
         assert!(result.is_ok(), "عمل متداخل متداخل ????????? ?? ????: {:?}", result.err());
@@ -1712,20 +1774,20 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_text_processor_for_range_loop() {
-        // ?????? ???? ??? ?? ?? (?????? ????? ??????)
+        // اختبار حلقة for مع نطاق شرطي
         let source = r#"
-            ???? ??????() {
-                ????? ? = ""
-                ??? ? ?? 1 ??? 5 {
-                    ??? ? == 1 {
-                        ? = "?"
-                    } ???? ??? ? == 2 {
-                        ? = "?"
-                    } ???? {
-                        ? = "?"
+            دالة اختبار() {
+                متغير س = ""
+                لكل ع من 1 الى 5 {
+                    اذا ع == 1 {
+                        س = "أ"
+                    } والا اذا ع == 2 {
+                        س = "ب"
+                    } والا {
+                        س = "ج"
                     }
                 }
-                ????(?)
+                اطبع(س)
             }
         "#;
         let result = check(source);
@@ -1734,14 +1796,14 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_text_processor_full_pipeline() {
-        // اختبار ?????? ?????? (MIR + IR) ?????? ??????
+        // اختبار معالج نصي كامل (MIR + IR) مع نصوص
         let code = r#"
-            ???? ?????(???: ??) -> ?? {
-                ???? "????? " + ???
+            دالة معالج(النص: نص) -> نص {
+                ارجع "مرحبا " + النص
             }
-            ???? ??????() {
-                ????? ????? = ?????("?????")
-                ????(?????)
+            دالة اختبار() {
+                متغير النتيجة = معالج("عالم")
+                اطبع(النتيجة)
             }
         "#;
         let lexer = Lexer::new(code);
@@ -1757,20 +1819,24 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "معالج MIR: {:?}", mir_errors);
         assert!(mir_functions.len() >= 2, "??? ?? معالج ??? ????? ??????: {}", mir_functions.len());
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_text_processor",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("@معالج") || ir.contains("@shahin_"), "??? ?? ????? IR ??? ???? ?????");
     }
@@ -1779,17 +1845,17 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_array_extern_declarations_check() {
-        // مصفوفة ????? ???????? ???? ????????? ????????
+        // مصفوفة اختبار التصريحات الخارجية للدوال
         let source = r#"
-            ????? ???? ??????_?????(???: ???) -> ??????
-            ????? ???? ??????_????(?: &??????, ????: ???) -> ???
-            ????? ???? ??????_???(?: &??????, ????: ???, ????: ???)
-            ????? ???? ??????_???(?: &??????) -> ???
+            خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
+            خارجي دالة مصفوفة_أضف(م: &مصفوفة, قيمة: عدد)
+            خارجي دالة مصفوفة_احصل(م: &مصفوفة, مؤشر: عدد) -> عدد
+            خارجي دالة مصفوفة_طول(م: &مصفوفة) -> عدد
 
-            ???? ??????() {
-                ????? ? = ??????_?????(5)
-                ????? ? = ??????_???(?)
-                ????(?)
+            دالة اختبار() {
+                متغير س = مصفوفة_جديدة(5)
+                متغير ص = مصفوفة_طول(س)
+                اطبع(ص)
             }
         "#;
         let result = check(source);
@@ -1798,20 +1864,20 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_array_set_get_operations() {
-        // مصفوفة ????? ?????? ????? ???????? — ??????? ???????? ????? ??? ????
+        // مصفوفة اختبار عمليات التعيين والجلب
         let source = r#"
-            ????? ???? ??????_?????(???: ???) -> ??????
-            ????? ???? ??????_???(?: &??????, ????: ???, ????: ???)
-            ????? ???? ??????_????(?: &??????, ????: ???) -> ???
+            خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
+            خارجي دالة مصفوفة_عين(م: &مصفوفة, مؤشر: عدد, قيمة: عدد)
+            خارجي دالة مصفوفة_احصل(م: &مصفوفة, مؤشر: عدد) -> عدد
 
-            ???? ??????() {
-                ????? ? = ??????_?????(3)
-                ??????_???(?, 0, 10)
-                ??????_???(?, 1, 20)
-                ??????_???(?, 2, 30)
-                ????? ?0 = ??????_????(?, 0)
-                ????? ?1 = ??????_????(?, 1)
-                ????? ?2 = ??????_????(?, 2)
+            دالة اختبار() {
+                متغير س = مصفوفة_جديدة(3)
+                مصفوفة_عين(س, 0, 10)
+                مصفوفة_عين(س, 1, 20)
+                مصفوفة_عين(س, 2, 30)
+                متغير ص0 = مصفوفة_احصل(س, 0)
+                متغير ص1 = مصفوفة_احصل(س, 1)
+                متغير ص2 = مصفوفة_احصل(س, 2)
             }
         "#;
         let result = check(source);
@@ -1820,14 +1886,14 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_array_get_operations() {
-        // مصفوفة ????? ????? ????????
+        // مصفوفة اختبار جلب العنصر
         let source = r#"
-            ????? ???? ??????_?????(???: ???) -> ??????
-            ????? ???? ??????_????(?: &??????, ????: ???) -> ???
+            خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
+            خارجي دالة مصفوفة_احصل(م: &مصفوفة, مؤشر: عدد) -> عدد
 
-            ???? ??????() {
-                ????? ? = ??????_?????(1)
-                ????? ? = ??????_????(?, 0)
+            دالة اختبار() {
+                متغير س = مصفوفة_جديدة(1)
+                متغير ص = مصفوفة_احصل(س, 0)
             }
         "#;
         let result = check(source);
@@ -1836,21 +1902,21 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_array_with_loop() {
-        // مصفوفة ????????? ?? ????? ??????? — ??????? ???????? ????? ?? ??????
+        // مصفوفة متكررة مع حلقة تكرارية
         let source = r#"
-            ????? ???? ??????_?????(???: ???) -> ??????
-            ????? ???? ??????_???(?: &??????, ????: ???, ????: ???)
-            ????? ???? ??????_???(?: &??????) -> ???
+            خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
+            خارجي دالة مصفوفة_عين(م: &مصفوفة, مؤشر: عدد, قيمة: عدد)
+            خارجي دالة مصفوفة_طول(م: &مصفوفة) -> عدد
 
-            ???? ??????() {
-                ????? ? = ??????_?????(5)
-                ????? ? = 0
-                ????? ? < 5 {
-                    ??????_???(?, ?, ? * 10)
-                    ? = ? + 1
+            دالة اختبار() {
+                متغير س = مصفوفة_جديدة(5)
+                متغير ص = 0
+                طالما ص < 5 {
+                    مصفوفة_عين(س, ص, ص * 10)
+                    ص = ص + 1
                 }
-                ????? ? = ??????_???(?)
-                ????(?)
+                متغير ع = مصفوفة_طول(س)
+                اطبع(ع)
             }
         "#;
         let result = check(source);
@@ -1859,23 +1925,23 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_array_for_loop() {
-        // مصفوفة ????????? ?? ???? ???
+        // مصفوفة متكررة مع حلقة for
         let source = r#"
-            ????? ???? ??????_?????(???: ???) -> ??????
-            ????? ???? ??????_???(?: &??????, ????: ???, ????: ???)
-            ????? ???? ??????_????(?: &??????, ????: ???) -> ???
+            خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
+            خارجي دالة مصفوفة_عين(م: &مصفوفة, مؤشر: عدد, قيمة: عدد)
+            خارجي دالة مصفوفة_احصل(م: &مصفوفة, مؤشر: عدد) -> عدد
 
-            ???? ??????() {
-                ????? ? = ??????_?????(3)
-                ??????_???(?, 0, 100)
-                ??????_???(?, 1, 200)
-                ??????_???(?, 2, 300)
-                ????? ????? = 0
-                ??? ???? ?? 0 ??? 2 {
-                    ????? ???? = ??????_????(?, ????)
-                    ????? = ????? + ????
+            دالة اختبار() {
+                متغير س = مصفوفة_جديدة(3)
+                مصفوفة_عين(س, 0, 100)
+                مصفوفة_عين(س, 1, 200)
+                مصفوفة_عين(س, 2, 300)
+                متغير المجموع = 0
+                لكل ع من 0 الى 2 {
+                    متغير قيمة = مصفوفة_احصل(س, ع)
+                    المجموع = المجموع + قيمة
                 }
-                ????(?????)
+                اطبع(المجموع)
             }
         "#;
         let result = check(source);
@@ -1884,15 +1950,15 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_array_length() {
-        // مصفوفة ?????? ??? ??? ????????
+        // مصفوفة اختبار طول المصفوفة
         let source = r#"
-            ????? ???? ??????_?????(???: ???) -> ??????
-            ????? ???? ??????_???(?: &??????) -> ???
+            خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
+            خارجي دالة مصفوفة_طول(م: &مصفوفة) -> عدد
 
-            ???? ??????() {
-                ????? ? = ??????_?????(10)
-                ????? ? = ??????_???(?)
-                ????(?)
+            دالة اختبار() {
+                متغير س = مصفوفة_جديدة(10)
+                متغير ص = مصفوفة_طول(س)
+                اطبع(ص)
             }
         "#;
         let result = check(source);
@@ -1901,16 +1967,16 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_array_multiple_arrays() {
-        // مصفوفة ????? ???????? ??????? ??????
+        // مصفوفة اختبار مصفوفات متعددة
         let source = r#"
-            ????? ???? ??????_?????(???: ???) -> ??????
-            ????? ???? ??????_???(?: &??????) -> ???
+            خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
+            خارجي دالة مصفوفة_طول(م: &مصفوفة) -> عدد
 
-            ???? ??????() {
-                ????? ?1 = ??????_?????(5)
-                ????? ?1 = ??????_???(?1)
-                ????? ?2 = ??????_?????(10)
-                ????? ?2 = ??????_???(?2)
+            دالة اختبار() {
+                متغير س1 = مصفوفة_جديدة(5)
+                متغير ص1 = مصفوفة_طول(س1)
+                متغير س2 = مصفوفة_جديدة(10)
+                متغير ص2 = مصفوفة_طول(س2)
             }
         "#;
         let result = check(source);
@@ -1919,22 +1985,22 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_array_full_pipeline_multi_use() {
-        // مصفوفة ?????? ?????? ???????? ???????? ??? ???? (MIR+IR)
+        // مصفوفة اختبار استخدامات متعددة مع المpipeline الكاملة (MIR+IR)
         let code = r#"
-            ????? ???? ??????_?????(???: ???) -> ??????
-            ????? ???? ??????_???(?: &??????, ????: ???, ????: ???)
-            ????? ???? ??????_????(?: &??????, ????: ???) -> ???
-            ????? ???? ??????_???(?: &??????) -> ???
+            خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
+            خارجي دالة مصفوفة_عين(م: &مصفوفة, مؤشر: عدد, قيمة: عدد)
+            خارجي دالة مصفوفة_احصل(م: &مصفوفة, مؤشر: عدد) -> عدد
+            خارجي دالة مصفوفة_طول(م: &مصفوفة) -> عدد
 
-            ???? ??????() {
-                ????? ? = ??????_?????(3)
-                ??????_???(?, 0, 10)
-                ??????_???(?, 1, 20)
-                ??????_???(?, 2, 30)
-                ????? ?0 = ??????_????(?, 0)
-                ????? ? = ??????_???(?)
-                ????(?0)
-                ????(?)
+            دالة اختبار() {
+                متغير س = مصفوفة_جديدة(3)
+                مصفوفة_عين(س, 0, 10)
+                مصفوفة_عين(س, 1, 20)
+                مصفوفة_عين(س, 2, 30)
+                متغير ص0 = مصفوفة_احصل(س, 0)
+                متغير ع = مصفوفة_طول(س)
+                اطبع(ص0)
+                اطبع(ع)
             }
         "#;
         let lexer = Lexer::new(code);
@@ -1950,20 +2016,24 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? كامل MIR");
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_array_multi",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("shahin_array_new"), "??? ?? ????? IR ??? ??????? shahin_array_new");
         assert!(ir.contains("shahin_array_set"), "??? ?? ????? IR ??? ??????? shahin_array_set");
@@ -1973,15 +2043,15 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_array_full_pipeline() {
-        // ?????? ?????? ?????? (MIR + IR) ?????????
+        // اختبار المpipeline الكاملة للمصفوفة (MIR + IR) مع استخدامات متعددة
         let code = r#"
-            ????? ???? ??????_?????(???: ???) -> ??????
-            ????? ???? ??????_???(?: &??????) -> ???
+            خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
+            خارجي دالة مصفوفة_طول(م: &مصفوفة) -> عدد
 
-            ???? ??????() {
-                ????? ? = ??????_?????(5)
-                ????? ? = ??????_???(?)
-                ????(?)
+            دالة اختبار() {
+                متغير س = مصفوفة_جديدة(5)
+                متغير ص = مصفوفة_طول(س)
+                اطبع(ص)
             }
         "#;
         let lexer = Lexer::new(code);
@@ -1997,20 +2067,24 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? ???? MIR");
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_array",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("shahin_array_new"), "??? ?? ????? IR ??? ??????? shahin_array_new");
         assert!(ir.contains("shahin_array_length"), "??? ?? ????? IR ??? ??????? shahin_array_length");
@@ -2019,11 +2093,11 @@ use crate::source_manager::FileId;
     #[test]
     fn test_match_pipe_syntax_full_pipeline() {
         let code = r#"
-            ???? ??????() {
-                ?????? (1) {
-                    |1| { ????("????") }
-                    |2| { ????("?????") }
-                    |_| { ????("??? ?????") }
+            دالة اختبار() {
+                مطابقه (1) {
+                    |1| { اطبع("واحد") }
+                    |2| { اطبع("اثنان") }
+                    |_| { اطبع("عدد أخرى") }
                 }
             }
         "#;
@@ -2040,20 +2114,24 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_match_pipe",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("switch"), "??? ?? ????? IR ??? switch");
         assert!(ir.contains("print_str"), "??? ?? ????? IR ??? print_str ???????");
@@ -2062,11 +2140,11 @@ use crate::source_manager::FileId;
     #[test]
     fn test_match_fat_arrow_full_pipeline() {
         let code = r#"
-            ???? ??????() {
-                ?????? (2) {
-                    1 => { ????("????") }
-                    2 => { ????("?????") }
-                    _ => { ????("??? ?????") }
+            دالة اختبار() {
+                مطابقه (2) {
+                    1 => { اطبع("واحد") }
+                    2 => { اطبع("اثنان") }
+                    _ => { اطبع("عدد أخرى") }
                 }
             }
         "#;
@@ -2083,20 +2161,24 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_match_fat_arrow",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("switch"), "??? ?? ????? IR ??? switch");
         assert!(ir.contains("print_str"), "??? ?? ????? IR ??? print_str ???????");
@@ -2105,10 +2187,10 @@ use crate::source_manager::FileId;
     #[test]
     fn test_match_default_arm_full_pipeline() {
         let code = r#"
-            ???? ??????() {
-                ?????? (99) {
-                    1 => { ????("????") }
-                    _ => { ????("???????") }
+            دالة اختبار() {
+                مطابقه (99) {
+                    1 => { اطبع("واحد") }
+                    _ => { اطبع("افتراضي") }
                 }
             }
         "#;
@@ -2125,20 +2207,24 @@ use crate::source_manager::FileId;
         let all_programs: Vec<&Program> = vec![&program];
         let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
             &all_programs,
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
 
+        let mut _arena = crate::semantic_arena::SemanticArena::new();
+        let mut _pool = crate::intern::InternPool::new();
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_match_default",
             type_context,
-            &analyzer.instantiated_struct_types,
-            &analyzer.function_return_types,
+            &mut _arena,
+            &mut _pool,
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_function_return_types_snapshot(),
         );
         assert!(ir.contains("switch"), "??? ?? ????? IR ??? switch");
     }
@@ -2153,15 +2239,15 @@ use crate::source_manager::FileId;
 #[test]
 fn test_break_in_while() {
     let code = r#"
-        ???? ??????() {
-            ????? ? = 0
-            ????? (? < 10) {
-                ??? (? == 5) {
-                    ????
+        دالة اختبار() {
+            متغير س = 0
+            طالما (س < 10) {
+                اذا (س == 5) {
+                    اكسر
                 }
-                ? = ? + 1
+                س = س + 1
             }
-            ????(?)
+            اطبع(س)
         }
     "#;
     let result = check(code);
@@ -2171,14 +2257,14 @@ fn test_break_in_while() {
 #[test]
 fn test_continue_in_while() {
     let code = r#"
-        ???? ??????() {
-            ????? ? = 0
-            ????? (? < 3) {
-                ? = ? + 1
-                ??? (? < 2) {
-                    ????
+        دالة اختبار() {
+            متغير س = 0
+            طالما (س < 3) {
+                س = س + 1
+                اذا (س < 2) {
+                    اكمل
                 }
-                ????(?)
+                اطبع(س)
             }
         }
     "#;
@@ -2189,15 +2275,15 @@ fn test_continue_in_while() {
 #[test]
 fn test_break_in_for() {
     let code = r#"
-        ???? ??????() {
-            ????? ? = 0
-            ??? ? ?? 0 ??? 10 {
-                ??? (? == 5) {
-                    ????
+        دالة اختبار() {
+            متغير س = 0
+            لكل ع من 0 الى 10 {
+                اذا (ع == 5) {
+                    اكسر
                 }
-                ? = ? + 1
+                س = س + 1
             }
-            ????(?)
+            اطبع(س)
         }
     "#;
     let result = check(code);
@@ -2207,12 +2293,12 @@ fn test_break_in_for() {
 #[test]
 fn test_continue_in_for() {
     let code = r#"
-        ???? ??????() {
-            ??? ? ?? 0 ??? 10 {
-                ??? (? < 5) {
-                    ????
+        دالة اختبار() {
+            لكل ع من 0 الى 10 {
+                اذا (ع < 5) {
+                    اكمل
                 }
-                ????(?)
+                اطبع(ع)
             }
         }
     "#;
@@ -2223,8 +2309,8 @@ fn test_continue_in_for() {
 #[test]
 fn test_break_outside_loop_error() {
     let code = r#"
-        ???? ??????() {
-            ????
+        دالة اختبار() {
+            اكسر
         }
     "#;
     let result = check(code);
@@ -2234,8 +2320,8 @@ fn test_break_outside_loop_error() {
 #[test]
 fn test_continue_outside_loop_error() {
     let code = r#"
-        ???? ??????() {
-            ????
+        دالة اختبار() {
+            اكمل
         }
     "#;
     let result = check(code);
@@ -2245,17 +2331,17 @@ fn test_continue_outside_loop_error() {
 #[test]
 fn test_switch_basic() {
     let code = r#"
-        ???? ??????() {
-            ????? ? = 2
-            ???? (?) {
-                ???? 1 {
-                    ????("????")
+        دالة اختبار() {
+            متغير س = 2
+            اختر (س) {
+                حالة 1 {
+                    اطبع("واحد")
                 }
-                ???? 2 {
-                    ????("?????")
+                حالة 2 {
+                    اطبع("اثنان")
                 }
-                ??????? {
-                    ????("??? ?????")
+                افتراضي {
+                    اطبع("عدد آخر")
                 }
             }
         }
@@ -2267,14 +2353,14 @@ fn test_switch_basic() {
 #[test]
 fn test_switch_duplicate_case_error() {
     let code = r#"
-        ???? ??????() {
-            ????? ? = 1
-            ???? (?) {
-                ???? 1 {
-                    ????("????")
+        دالة اختبار() {
+            متغير س = 1
+            اختر (س) {
+                حالة 1 {
+                    اطبع("واحد")
                 }
-                ???? 1 {
-                    ????("???? ????")
+                حالة 1 {
+                    اطبع("مكرر")
                 }
             }
         }
@@ -2286,11 +2372,11 @@ fn test_switch_duplicate_case_error() {
 #[test]
 fn test_switch_type_mismatch_error() {
     let code = r#"
-        ???? ??????() {
-            ????? ? = 1
-            ???? (?) {
-                ???? "??" {
-                    ????("???")
+        دالة اختبار() {
+            متغير س = 1
+            اختر (س) {
+                حالة "نص" {
+                    اطبع("خطأ")
                 }
             }
         }
@@ -2302,14 +2388,14 @@ fn test_switch_type_mismatch_error() {
 #[test]
 fn test_switch_no_default() {
     let code = r#"
-        ???? ??????() {
-            ????? ? = 5
-            ???? (?) {
-                ???? 1 {
-                    ????("????")
+        دالة اختبار() {
+            متغير س = 5
+            اختر (س) {
+                حالة 1 {
+                    اطبع("واحد")
                 }
-                ???? 2 {
-                    ????("?????")
+                حالة 2 {
+                    اطبع("اثنان")
                 }
             }
         }
@@ -2321,15 +2407,15 @@ fn test_switch_no_default() {
 #[test]
 fn test_switch_with_break_in_loop() {
     let code = r#"
-        ???? ??????() {
-            ????? ? = 0
-            ????? (? < 10) {
-                ???? (?) {
-                    ???? 5 {
-                        ????
+        دالة اختبار() {
+            متغير س = 0
+            طالما (س < 10) {
+                اختر (س) {
+                    حالة 5 {
+                        اكسر
                     }
-                    ??????? {
-                        ? = ? + 1
+                    افتراضي {
+                        س = س + 1
                     }
                 }
             }
@@ -2349,14 +2435,14 @@ fn test_compile_parser_sha() {
 /// Extern declarations needed by lexer.sha (from stdlib)
 #[allow(dead_code)]
 const LEXER_EXTERN_HEADER: &str = r#"
-    ????? ???? ???_??_????(??????: ??, ??????: ???) -> ???
-    ????? ???? ???_???_??(?: ???) -> ??
-    ????? ???? ??_???_???(??: ??) -> ???
-    ????? ???? ???_??(?: ??) -> ???
-    ????? ???? ??_????(?: ??, ?: ???, ?????: ???) -> ??
-    ????? ???? ??????_????(?: ??, ?: ??) -> ?????
-    ????? ???? ???_????(?: &??, ?: &??) -> ??
-    ????? ???? ????_??_???????() -> ??
+خارجي دالة طول_نص(ن: &نص) -> عدد
+خارجي دالة حرف_في_موضع(ن: نص, م: عدد) -> حرف
+خارجي دالة حرف_إلى_نص(ح: حرف) -> نص
+خارجي دالة ربط_نصوص(أ: نص, ب: نص) -> نص
+خارجي دالة نص_فرعي(ن: نص, بداية: عدد, نهاية: عدد) -> نص
+خارجي دالة مقارنة_نصوص(أ: نص, ب: نص) -> منطقي
+خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
+خارجي دالة مصفوفة_طول(م: &مصفوفة) -> عدد
 "#;
 
 /// Strip import lines (??????) from Shahin source code.
@@ -2422,10 +2508,10 @@ fn test_compiler_lexer_sha_mir() {
     let all_programs: Vec<&Program> = vec![&program];
     let (mir_functions, _, mir_errors) = crate::ast_to_mir::generate_mir_from_program(
         &all_programs,
-        &analyzer.structs,
-        &analyzer.enums,
-        &analyzer.required_instantiations,
-        &analyzer.instantiated_struct_types,
+        &analyzer.get_structs_snapshot(),
+        &analyzer.get_enums_snapshot(),
+        &analyzer.get_required_instantiations_snapshot(),
+        &analyzer.get_instantiated_struct_types_snapshot(),
     );
     assert!(mir_errors.is_empty(), "MIR errors: {:?}", mir_errors);
     assert!(!mir_functions.is_empty(), "should generate MIR functions");
@@ -2456,10 +2542,10 @@ fn test_compiler_self_host_pipeline() {
     let all_programs: Vec<&Program> = vec![&program];
     let (mir_functions, _, mir_errors) = crate::ast_to_mir::generate_mir_from_program(
         &all_programs,
-        &analyzer.structs,
-        &analyzer.enums,
-        &analyzer.required_instantiations,
-        &analyzer.instantiated_struct_types,
+        &analyzer.get_structs_snapshot(),
+        &analyzer.get_enums_snapshot(),
+        &analyzer.get_required_instantiations_snapshot(),
+        &analyzer.get_instantiated_struct_types_snapshot(),
     );
     assert!(mir_errors.is_empty(), "MIR errors: {:?}", mir_errors);
     assert!(!mir_functions.is_empty(), "should generate MIR functions");
@@ -2470,8 +2556,8 @@ fn test_compiler_self_host_pipeline() {
 #[test]
 fn test_signature_validator_passes_for_normal_program() {
     let source = r#"
-        ???? ??????() {
-            ????? ? = 10
+        دالة اختبار() {
+            متغير س = 10
         }
     "#;
     let result = check(source);
@@ -2481,8 +2567,8 @@ fn test_signature_validator_passes_for_normal_program() {
 #[test]
 fn test_signature_validator_catches_missing_signature() {
     let source = r#"
-        ???? ??????() {
-            ????? ? = 10
+        دالة اختبار() {
+            متغير س = 10
         }
     "#;
     let lexer = Lexer::new(source);
@@ -2519,13 +2605,13 @@ fn test_error_code_compiler_missing_signature_format() {
 
 #[test]
 fn test_enum_variants_debug() {
-    let input = "??? ????? {
-    ????(???: ??),
-    ???(????: ???),
-    ???_????(????: ????),
-    ??(????: ??),
-    ?????_????,
-    ?????_?????,
+    let input = "نوع الرموز {
+    احمر(اسم: نص),
+    نور(لون: عدد),
+    نار_فاتح(قيمة: صحيح),
+    قم(قيمة: نص),
+    رمادي_فاتح,
+    زرقاء_فاتحة,
 }
 ";
     let lexer = crate::lexer::Lexer::new(input);

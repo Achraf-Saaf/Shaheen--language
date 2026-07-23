@@ -353,15 +353,15 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
     let (mir_functions, _type_context, mut mir_errors) = if semantic_valid {
         crate::ast_to_mir::generate_mir_from_program(
             &[&normalized],
-            &analyzer.structs,
-            &analyzer.enums,
-            &analyzer.required_instantiations,
-            &analyzer.instantiated_struct_types,
+            &analyzer.get_structs_snapshot(),
+            &analyzer.get_enums_snapshot(),
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         )
     } else {
         let mut dc = crate::diagnostic_collector::DiagnosticCollector::new();
         dc.push_message("Semantic errors, skipping MIR".to_string());
-        (Vec::new(), crate::type_context::TypeContext::new(), dc)
+        (Vec::new(), crate::type_context::TypeContext::new_with_interner(), dc)
     };
 
     if mir_errors.is_empty() {
@@ -378,11 +378,15 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
     let mir_summaries: Vec<MirFunctionSummary> = mir_functions.iter().map(|f| summarize_mir(f)).collect();
 
     let llvm_ir = if mir_errors.is_empty() && !mir_functions.is_empty() {
-        let type_context = crate::type_context::TypeContext::new();
+        let type_context = crate::type_context::TypeContext::new_with_interner();
+        let mut arena = SemanticArena::new();
+        let mut intern_pool = InternPool::new();
         Some(generate_ir_from_mir(
             &mir_functions,
             "old_module",
             type_context,
+            &mut arena,
+            &mut intern_pool,
             &HashMap::new(),
             &HashMap::new(),
         ))
@@ -486,11 +490,15 @@ fn run_arena_pipeline(source: &str) -> PipelineSnapshot {
     let mir_summaries: Vec<MirFunctionSummary> = mir_functions.iter().map(|f| summarize_mir(f)).collect();
 
     let llvm_ir = if mir_errors.is_empty() && !mir_functions.is_empty() {
-        let type_context = crate::type_context::TypeContext::new();
+        let type_context = crate::type_context::TypeContext::new_with_interner();
+        let mut arena = SemanticArena::new();
+        let mut intern_pool = InternPool::new();
         Some(generate_ir_from_mir(
             &mir_functions,
             "arena_module",
             type_context,
+            &mut arena,
+            &mut intern_pool,
             &HashMap::new(),
             &HashMap::new(),
         ))
