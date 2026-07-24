@@ -877,8 +877,8 @@ impl UnifiedBorrowChecker {
     // ========================================================================
 
     /// تنفيذ الإسقاط المتقدم
-    fn run_drop_elaboration(&self, mir: &mut MirFunction, type_context: &TypeContext) {
-        crate::drop_elaboration::elaborate_drops(mir, type_context);
+    fn run_drop_elaboration(&self, mir: &mut MirFunction, type_context: &TypeContext, bool_type: TypeId) {
+        crate::drop_elaboration::elaborate_drops(mir, type_context, bool_type);
     }
 
     // ========================================================================
@@ -1650,7 +1650,7 @@ impl UnifiedBorrowChecker {
     /// تشغيل الفحص الكامل — هذا هو المدخل الرئيسي
     ///
     /// يطابق `borrowck_fns` في Rust
-    pub fn check(&mut self, mir: &mut MirFunction, type_context: &TypeContext) -> BorrowCheckResult {
+    pub fn check(&mut self, mir: &mut MirFunction, type_context: &TypeContext, bool_type: TypeId) -> BorrowCheckResult {
         self.errors.clear();
         self.warnings.clear();
 
@@ -1661,7 +1661,7 @@ impl UnifiedBorrowChecker {
         let constraints = self.generate_constraints(mir);
 
         // الخطوة 3: Drop Elaboration
-        self.run_drop_elaboration(mir, type_context);
+        self.run_drop_elaboration(mir, type_context, bool_type);
 
         // الخطوة 4: تحليل NLL
         let _nll_analyzer = self.run_nll_analysis(mir);
@@ -1698,7 +1698,7 @@ impl UnifiedBorrowChecker {
         self.check_opaque_types(mir);
 
         // الخطوة 14: التحقق من الثوابت المُرقّة
-        self.check_promoted_constants(mir, type_context);
+        self.check_promoted_constants(mir, type_context, bool_type);
 
         // الخطوة 15: التحقق من متطلبات closure
         self.check_closure_requirements();
@@ -2197,10 +2197,10 @@ impl UnifiedBorrowChecker {
     /// 2. قيود البقاء من الثابت تُدمج مع الموقع الذي تم استخدامه فيه
     /// 3. أي منطقة حية في الثابت يجب أن تبقى حيّة في موقع الاستخدام
     /// 4. فئة القيد (Return, UseAsConst) تُعاد تصنيفها إلى Boring
-    fn check_promoted_constants(&mut self, mir: &MirFunction, type_context: &TypeContext) {
+    fn check_promoted_constants(&mut self, mir: &MirFunction, type_context: &TypeContext, bool_type: TypeId) {
         for (idx, promoted) in mir.promoted.iter().enumerate() {
             // الخطوة 1: فحص الثابت المُرقّ بشكل مستقل
-            let promoted_result = borrow_check(&mut promoted.clone(), type_context);
+            let promoted_result = borrow_check(&mut promoted.clone(), type_context, bool_type);
 
             // الخطوة 2: نقل أخطاء الثابت المُرقّ
             // في راست: هذه أخطاء حقيقية وليس تحذيرات
@@ -2404,14 +2404,14 @@ impl UnifiedBorrowChecker {
 
 /// فحص استعارات دالة MIR واحدة
 /// هذا هو الدالة الرئيسية التي تستدعى من بقية المترجم
-pub fn borrow_check(mir: &mut MirFunction, type_context: &TypeContext) -> BorrowCheckResult {
+pub fn borrow_check(mir: &mut MirFunction, type_context: &TypeContext, bool_type: TypeId) -> BorrowCheckResult {
     let mut checker = UnifiedBorrowChecker::new();
-    checker.check(mir, type_context)
+    checker.check(mir, type_context, bool_type)
 }
 
 /// فحص استعارات مع تشخيص مفصل
-pub fn borrow_check_with_diagnostics(mir: &mut MirFunction, type_context: &TypeContext) -> (BorrowCheckResult, String) {
-    let result = borrow_check(mir, type_context);
+pub fn borrow_check_with_diagnostics(mir: &mut MirFunction, type_context: &TypeContext, bool_type: TypeId) -> (BorrowCheckResult, String) {
+    let result = borrow_check(mir, type_context, bool_type);
 
     let mut diagnostics = String::new();
     diagnostics.push_str(&format!("=== تقرير فحص الاستعارات ===\n"));
@@ -2454,7 +2454,7 @@ mod tests {
         let tc = TypeContext::new_with_interner();
         let mut checker = UnifiedBorrowChecker::new();
         let mut mir = MirFunction::new();
-        let result = checker.check(&mut mir, &tc);
+        let result = checker.check(&mut mir, &tc, TypeId(0));
         assert!(result.is_clean);
     }
 
@@ -2471,7 +2471,7 @@ mod tests {
         ));
 
         let mut checker = UnifiedBorrowChecker::new();
-        let result = checker.check(&mut mir, &tc);
+        let result = checker.check(&mut mir, &tc, TypeId(0));
         assert!(result.is_clean);
     }
 
@@ -2518,7 +2518,7 @@ mod tests {
             },
         });
 
-        let result = borrow_check(&mut mir, &tc);
+        let result = borrow_check(&mut mir, &tc, TypeId(0));
         // Should detect borrow conflict
         assert!(
             !result.errors.is_empty()
@@ -2534,7 +2534,7 @@ mod tests {
     fn test_borrow_check_diagnostics() {
         let mut mir = MirFunction::new();
         let tc = TypeContext::new_with_interner();
-        let (_result, diag) = borrow_check_with_diagnostics(&mut mir, &tc);
+        let (_result, diag) = borrow_check_with_diagnostics(&mut mir, &tc, TypeId(0));
         assert!(diag.contains("تقرير فحص الاستعارات"));
     }
 
@@ -2548,7 +2548,7 @@ mod tests {
         mir.blocks[block].terminator = Terminator::Return { value: None };
 
         let mut checker = UnifiedBorrowChecker::new();
-        let _result = checker.check(&mut mir, &tc);
+        let _result = checker.check(&mut mir, &tc, TypeId(0));
         let report = checker.generate_diagnostic_report(&mir);
 
         assert!(report.contains("test_func"));
@@ -2573,7 +2573,7 @@ mod tests {
         });
 
         let mut checker = UnifiedBorrowChecker::new();
-        let result = checker.check(&mut mir, &tc);
+        let result = checker.check(&mut mir, &tc, TypeId(0));
 
         // Should report error for missing hidden type
         assert!(
@@ -2597,7 +2597,7 @@ mod tests {
             args: vec![],
         };
 
-        let result = borrow_check(&mut mir, &tc);
+        let result = borrow_check(&mut mir, &tc, TypeId(0));
         // Tail call with no borrows should be clean
         assert!(result.errors.is_empty() || result.stats.num_errors == 0);
     }
@@ -2640,7 +2640,7 @@ mod tests {
             },
         });
 
-        let result = borrow_check(&mut mir, &tc);
+        let result = borrow_check(&mut mir, &tc, TypeId(0));
         // Should detect borrow across yield in movable coroutine
         assert!(
             result
@@ -2670,7 +2670,7 @@ mod tests {
             unwind: None,
         };
 
-        let result = borrow_check(&mut mir, &tc);
+        let result = borrow_check(&mut mir, &tc, TypeId(0));
         assert!(result.errors.is_empty());
     }
 }

@@ -269,29 +269,31 @@ pub fn constant_propagation(blocks: &mut Vec<BasicBlock>) -> usize {
 }
 
 /// Fold constant with known constant map
-/// NOTE: TypeId(0) is kept as a placeholder — types propagate from original operands.
 fn fold_constant_with_map(rvalue: &Rvalue, const_map: &std::collections::HashMap<LocalId, Constant>) -> Option<Rvalue> {
     match rvalue {
-        Rvalue::BinaryOp(_, op, lhs, rhs) => {
+        Rvalue::BinaryOp(type_id, op, lhs, rhs) => {
+            let result_type = *type_id;
             let lit_l = eval_constant_with_map(lhs, const_map);
             let lit_r = eval_constant_with_map(rhs, const_map);
             if let (Some(l), Some(r)) = (lit_l, lit_r) {
-                fold_binary_op(op, &l, &r)
+                fold_binary_op(op, &l, &r, result_type)
             } else {
                 None
             }
         }
-        Rvalue::UnaryOp(_, op, operand) => {
+        Rvalue::UnaryOp(type_id, op, operand) => {
+            let result_type = *type_id;
             if let Some(lit) = eval_constant_with_map(operand, const_map) {
-                fold_unary_op(op, &lit)
+                fold_unary_op(op, &lit, result_type)
             } else {
                 None
             }
         }
-        Rvalue::Use(_, Operand::Copy(_, place)) | Rvalue::Use(_, Operand::Move(_, place)) => {
+        Rvalue::Use(type_id, Operand::Copy(operand_type, place)) | Rvalue::Use(type_id, Operand::Move(operand_type, place)) => {
+            let result_type = *type_id;
             let Place::Local { local, .. } = place;
             if let Some(c) = const_map.get(local) {
-                return Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), c.clone())));
+                return Some(Rvalue::Use(result_type, Operand::Constant(*operand_type, c.clone())));
             }
             None
         }
@@ -313,16 +315,18 @@ fn eval_constant_with_map(op: &Operand, const_map: &std::collections::HashMap<Lo
 /// Fold a constant expression if possible
 fn fold_constant(rvalue: &Rvalue) -> Option<Rvalue> {
     match rvalue {
-        Rvalue::BinaryOp(_, op, lhs, rhs) => {
+        Rvalue::BinaryOp(type_id, op, lhs, rhs) => {
+            let result_type = *type_id;
             if let (Some(lit_l), Some(lit_r)) = (eval_constant(lhs), eval_constant(rhs)) {
-                fold_binary_op(op, &lit_l, &lit_r)
+                fold_binary_op(op, &lit_l, &lit_r, result_type)
             } else {
                 None
             }
         }
-        Rvalue::UnaryOp(_, op, operand) => {
+        Rvalue::UnaryOp(type_id, op, operand) => {
+            let result_type = *type_id;
             if let Some(lit) = eval_constant(operand) {
-                fold_unary_op(op, &lit)
+                fold_unary_op(op, &lit, result_type)
             } else {
                 None
             }
@@ -331,63 +335,60 @@ fn fold_constant(rvalue: &Rvalue) -> Option<Rvalue> {
     }
 }
 
-/// Fold binary operation
-/// NOTE: TypeId(0) is kept as a placeholder — these functions operate on Constant values
-/// without type context; types propagate correctly from the original operands.
-fn fold_binary_op(op: &BinaryOp, lhs: &Constant, rhs: &Constant) -> Option<Rvalue> {
+/// Fold binary operation with explicit result type
+fn fold_binary_op(op: &BinaryOp, lhs: &Constant, rhs: &Constant, result_type: TypeId) -> Option<Rvalue> {
     match (op, lhs, rhs) {
         (BinaryOp::Add, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(a + b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Int(a + b))))
         }
         (BinaryOp::Sub, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(a - b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Int(a - b))))
         }
         (BinaryOp::Mul, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(a * b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Int(a * b))))
         }
         (BinaryOp::Div, Constant::Int(a), Constant::Int(b)) if *b != 0 => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(a / b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Int(a / b))))
         }
         (BinaryOp::Mod, Constant::Int(a), Constant::Int(b)) if *b != 0 => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(a % b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Int(a % b))))
         }
         (BinaryOp::Eq, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a == b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Bool(a == b))))
         }
         (BinaryOp::Ne, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a != b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Bool(a != b))))
         }
         (BinaryOp::Lt, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a < b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Bool(a < b))))
         }
         (BinaryOp::Le, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a <= b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Bool(a <= b))))
         }
         (BinaryOp::Gt, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a > b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Bool(a > b))))
         }
         (BinaryOp::Ge, Constant::Int(a), Constant::Int(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(a >= b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Bool(a >= b))))
         }
         (BinaryOp::And, Constant::Bool(a), Constant::Bool(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(*a && *b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Bool(*a && *b))))
         }
         (BinaryOp::Or, Constant::Bool(a), Constant::Bool(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(*a || *b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Bool(*a || *b))))
         }
         _ => None,
     }
 }
 
-/// Fold unary operation
-/// NOTE: TypeId(0) is kept as a placeholder — types propagate from original operands.
-fn fold_unary_op(op: &UnaryOp, operand: &Constant) -> Option<Rvalue> {
+/// Fold unary operation with explicit result type
+fn fold_unary_op(op: &UnaryOp, operand: &Constant, result_type: TypeId) -> Option<Rvalue> {
     match (op, operand) {
         (UnaryOp::Not, Constant::Bool(b)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(!*b))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Bool(!*b))))
         }
         (UnaryOp::Neg, Constant::Int(n)) => {
-            Some(Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(-*n))))
+            Some(Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Int(-*n))))
         }
         _ => None,
     }
@@ -568,7 +569,6 @@ pub fn global_value_numbering(functions: &mut Vec<crate::mir::MirFunction>) -> u
 }
 
 /// GVN: replace redundant rvalue with copy of existing local
-/// NOTE: TypeId(0) is kept as a placeholder — types propagate from original operands.
 fn gvn_on_function(func: &mut crate::mir::MirFunction) -> usize {
     let mut changes = 0;
     let mut value_table: std::collections::HashMap<u64, LocalId> = std::collections::HashMap::new();
@@ -579,10 +579,11 @@ fn gvn_on_function(func: &mut crate::mir::MirFunction) -> usize {
                 let hash = compute_rvalue_hash(rvalue);
                 
                 if let Some(existing_local) = value_table.get(&hash) {
-                    // Replace with copy of existing value
+                    // Use the existing local's type for the copy
+                    let ty = func.locals[*existing_local].ty;
                     *instr = Instruction::Assign(
                         place.clone(),
-                        Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(*existing_local))),
+                        Rvalue::Use(ty, Operand::Copy(ty, Place::local_only(*existing_local))),
                     );
                     changes += 1;
                 } else {

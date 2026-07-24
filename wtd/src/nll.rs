@@ -670,22 +670,22 @@ fn check_operand_for_moves(
             }
         }
         Rvalue::BinaryOp(_, _, lhs, rhs) => {
-            check_operand_for_moves(&Rvalue::Use(TypeId(0), lhs.clone()), moved_locals, location, errors);
-            check_operand_for_moves(&Rvalue::Use(TypeId(0), rhs.clone()), moved_locals, location, errors);
+            check_operand_for_moves(&Rvalue::Use(operand_type_id(lhs), lhs.clone()), moved_locals, location, errors);
+            check_operand_for_moves(&Rvalue::Use(operand_type_id(rhs), rhs.clone()), moved_locals, location, errors);
         }
         Rvalue::UnaryOp(_, _, op) => {
-            check_operand_for_moves(&Rvalue::Use(TypeId(0), op.clone()), moved_locals, location, errors);
+            check_operand_for_moves(&Rvalue::Use(operand_type_id(op), op.clone()), moved_locals, location, errors);
         }
         Rvalue::Cast(_, op, _) => {
-            check_operand_for_moves(&Rvalue::Use(TypeId(0), op.clone()), moved_locals, location, errors);
+            check_operand_for_moves(&Rvalue::Use(operand_type_id(op), op.clone()), moved_locals, location, errors);
         }
         Rvalue::FieldAccess { result_ty: _, object, .. } => {
-            check_operand_for_moves(&Rvalue::Use(TypeId(0), object.clone()), moved_locals, location, errors);
+            check_operand_for_moves(&Rvalue::Use(operand_type_id(object), object.clone()), moved_locals, location, errors);
         }
         Rvalue::StructConstruct { result_ty: _, fields, .. } => {
             for (_, field_op) in fields {
                 check_operand_for_moves(
-                    &Rvalue::Use(TypeId(0), field_op.clone()),
+                    &Rvalue::Use(operand_type_id(field_op), field_op.clone()),
                     moved_locals,
                     location,
                     errors,
@@ -694,7 +694,6 @@ fn check_operand_for_moves(
         }
         Rvalue::Borrow(_, _, _) => {}
         Rvalue::Dereference(_, place) => {
-            // Dereference uses the value at the place
             check_operand_for_moves(
                 &Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), place.clone())),
                 moved_locals,

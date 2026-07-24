@@ -21,6 +21,7 @@
 //! 4. Initialize all drop flags to `true` at function entry
 
 use crate::mir::*;
+use crate::semantic::ShahinType;
 use crate::type_context::TypeContext;
 use std::collections::{HashMap, HashSet};
 
@@ -92,12 +93,14 @@ pub struct DropElaboration<'tcx> {
     next_flag_id: LocalId,
     /// Type context for struct field lookups
     type_context: &'tcx TypeContext,
+    /// Cached bool TypeId for drop flags
+    bool_type: TypeId,
     /// Dataflow-based move tracking (built from MIR for supplementary analysis)
     move_data: Option<crate::move_tracking::MoveData>,
 }
 
 impl<'tcx> DropElaboration<'tcx> {
-    pub fn new(mir_local_count: usize, type_context: &'tcx TypeContext) -> Self {
+    pub fn new(mir_local_count: usize, type_context: &'tcx TypeContext, bool_type: TypeId) -> Self {
         Self {
             init_states: HashMap::new(),
             field_init_states: HashMap::new(),
@@ -108,6 +111,7 @@ impl<'tcx> DropElaboration<'tcx> {
             needs_flag: HashSet::new(),
             next_flag_id: mir_local_count + 10000,
             type_context,
+            bool_type,
             move_data: None,
         }
     }
@@ -484,12 +488,12 @@ impl<'tcx> DropElaboration<'tcx> {
                                 let flag_place = Place::local_only(flag_id);
                                 new_instructions.push(Instruction::Assign(
                                     Place::local_only(cond_reg),
-                                    Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), flag_place)),
+                                    Rvalue::Use(self.bool_type, Operand::Copy(self.bool_type, flag_place)),
                                 ));
                                 new_instructions.push(instr.clone());
                                 new_instructions.push(Instruction::Assign(
                                     Place::local_only(flag_id),
-                                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(false))),
+                                    Rvalue::Use(self.bool_type, Operand::Constant(self.bool_type, Constant::Bool(false))),
                                 ));
                             } else {
                                 new_instructions.push(instr.clone());
@@ -533,12 +537,12 @@ impl<'tcx> DropElaboration<'tcx> {
                                     let flag_place = Place::local_only(flag_id);
                                     new_instructions.push(Instruction::Assign(
                                         Place::local_only(cond_reg),
-                                        Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), flag_place)),
+                                        Rvalue::Use(self.bool_type, Operand::Copy(self.bool_type, flag_place)),
                                     ));
                                     new_instructions.push(Instruction::Drop(field_place));
                                     new_instructions.push(Instruction::Assign(
                                         Place::local_only(flag_id),
-                                        Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(false))),
+                                        Rvalue::Use(self.bool_type, Operand::Constant(self.bool_type, Constant::Bool(false))),
                                     ));
                                 } else {
                                     // No per-field flag — generate unconditional field drop
@@ -550,7 +554,7 @@ impl<'tcx> DropElaboration<'tcx> {
                             if let Some(&flag_id) = self.drop_flags.get(&local) {
                                 new_instructions.push(Instruction::Assign(
                                     Place::local_only(flag_id),
-                                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(false))),
+                                    Rvalue::Use(self.bool_type, Operand::Constant(self.bool_type, Constant::Bool(false))),
                                 ));
                             }
                         }
@@ -586,7 +590,7 @@ impl<'tcx> DropElaboration<'tcx> {
 
             init_instructions.push(Instruction::Assign(
                 Place::local_only(flag_id),
-                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(initial_value))),
+                Rvalue::Use(self.bool_type, Operand::Constant(self.bool_type, Constant::Bool(initial_value))),
             ));
         }
 
@@ -605,7 +609,7 @@ impl<'tcx> DropElaboration<'tcx> {
 
             init_instructions.push(Instruction::Assign(
                 Place::local_only(flag_id),
-                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Bool(initial_value))),
+                Rvalue::Use(self.bool_type, Operand::Constant(self.bool_type, Constant::Bool(initial_value))),
             ));
         }
 
@@ -629,8 +633,8 @@ pub struct DropElaborationSnapshot {
 
 /// Run drop elaboration on a MIR function
 /// This is the entry point called from the MIR transformation pipeline
-pub fn elaborate_drops(mir: &mut MirFunction, type_context: &TypeContext) {
-    let mut elaboration = DropElaboration::new(mir.locals.len(), type_context);
+pub fn elaborate_drops(mir: &mut MirFunction, type_context: &TypeContext, bool_type: TypeId) {
+    let mut elaboration = DropElaboration::new(mir.locals.len(), type_context, bool_type);
     elaboration.build_move_data(mir);
     elaboration.elaborate_function(mir);
 }
@@ -643,7 +647,7 @@ mod tests {
     #[test]
     fn test_drop_style_static() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
         assert_eq!(de.drop_style(0), DropStyle::Static);
     }
@@ -651,7 +655,7 @@ mod tests {
     #[test]
     fn test_drop_style_dead() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_moved(0);
         assert_eq!(de.drop_style(0), DropStyle::Dead);
     }
@@ -659,7 +663,7 @@ mod tests {
     #[test]
     fn test_drop_style_conditional() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
         de.mark_moved(0);
         de.mark_initialized(0); // Re-init after move → MaybeInit
@@ -670,7 +674,7 @@ mod tests {
     #[test]
     fn test_merge_branches_both_init() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         let mut then_snap = DropElaborationSnapshot {
             init_states: HashMap::new(),
             moved_locals: HashSet::new(),
@@ -693,7 +697,7 @@ mod tests {
     #[test]
     fn test_merge_branches_one_init_one_uninit() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         let mut then_snap = DropElaborationSnapshot {
             init_states: HashMap::new(),
             moved_locals: HashSet::new(),
@@ -717,7 +721,7 @@ mod tests {
     #[test]
     fn test_snapshot_and_merge() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
         de.mark_initialized(1);
 
@@ -737,7 +741,7 @@ mod tests {
     #[test]
     fn test_drop_style_open() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
 
         // Mark field 0 of local 0 as moved (partial move)
@@ -750,7 +754,7 @@ mod tests {
     #[test]
     fn test_drop_style_open_not_partial() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
 
         // No fields moved → not Open
@@ -768,7 +772,7 @@ mod tests {
         let struct_type = ShahinType::Struct("Point".to_string(), fields);
         let _struct_type_id = tc.intern_type(struct_type);
 
-        let de = DropElaboration::new(10, &tc);
+        let de = DropElaboration::new(10, &tc, TypeId(0));
 
         // Find field "x" → should be index 0
         let idx = de.find_field_index("Point", "x");
@@ -799,7 +803,7 @@ mod tests {
         let struct_type = ShahinType::Struct("Pair".to_string(), fields);
         let struct_type_id = tc.intern_type(struct_type);
 
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
 
         // Mark field 0 as moved out (partial move)
@@ -841,7 +845,7 @@ mod tests {
     #[test]
     fn test_partial_reinit_single_field() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
 
         // Move field 0 out → Open
@@ -858,7 +862,7 @@ mod tests {
     #[test]
     fn test_partial_reinit_multiple_fields() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
 
         // Move fields 0 and 1 out
@@ -880,7 +884,7 @@ mod tests {
     #[test]
     fn test_merge_branches_field_level_partial() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
 
         // Move field 0 out in both branches
@@ -906,7 +910,7 @@ mod tests {
     #[test]
     fn test_merge_branches_field_reinit_one_branch() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
 
         // Then branch: field 0 was moved but then reinit
@@ -933,7 +937,7 @@ mod tests {
     #[test]
     fn test_merge_branches_field_reinit_both_branches() {
         let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         de.mark_initialized(0);
 
         // Both branches reinit field 0 after moving it
@@ -967,7 +971,7 @@ mod tests {
         let st = ShahinType::Struct("Pair".to_string(), fields);
         let st_id = tc.intern_type(st);
 
-        let mut de = DropElaboration::new(10, &tc);
+        let mut de = DropElaboration::new(10, &tc, TypeId(0));
         let mut mir = MirFunction::new();
         mir.name = Some("test".to_string());
         mir.add_local(st_id, Mutability::Mutable, Some("s".to_string()));
@@ -993,7 +997,7 @@ mod tests {
 
         // Step 3: simulate field reinit: s.x = val
         // After collect_init_states, field 0 should be Init again
-        let mut de2 = DropElaboration::new(10, &tc);
+        let mut de2 = DropElaboration::new(10, &tc, TypeId(0));
         de2.mark_initialized(0);
         // Replay step 2 state
         de2.mark_field_moved(0, 0);
@@ -1030,7 +1034,7 @@ mod tests {
     #[test]
     fn test_type_needs_drop() {
         let tc = TypeContext::new_with_interner();
-        let de = DropElaboration::new(10, &tc);
+        let de = DropElaboration::new(10, &tc, TypeId(0));
 
         assert!(!de.type_needs_drop(&ShahinType::Number));
         assert!(!de.type_needs_drop(&ShahinType::Boolean));

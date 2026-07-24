@@ -486,12 +486,14 @@ impl<'a> AstToMir<'a> {
         }
 
         // Validate NLL for each compiled function
+        // Compute bool TypeId once for drop elaboration
+        let bool_type = self.type_context_mut().intern_type(ShahinType::Boolean);
         for func in &mut functions {
             // Insert automatic Drop instructions at the last use of each variable
             nll::insert_automatic_drops(func, self.type_context());
 
             // Drop Elaboration — convert drops to conditional based on init state
-            drop_elaboration::elaborate_drops(func, self.type_context());
+            drop_elaboration::elaborate_drops(func, self.type_context(), bool_type);
 
             // MIR Type Check — validate types on MIR
             let type_errors = mir_type_check::type_check_mir(func);
@@ -512,7 +514,7 @@ impl<'a> AstToMir<'a> {
             }
 
             // Unified Borrow Checker — comprehensive Rust-style ownership validation
-            let bc_result = borrow_check::borrow_check(func, self.type_context());
+            let bc_result = borrow_check::borrow_check(func, self.type_context(), bool_type);
             for error in &bc_result.errors {
                 self.emit_diagnostic(error.message.clone());
             }
@@ -525,7 +527,7 @@ impl<'a> AstToMir<'a> {
         for mut closure_func in closure_functions {
             let tc = unsafe { &*type_context };
             // Validate NLL for closure functions too
-            drop_elaboration::elaborate_drops(&mut closure_func, tc);
+            drop_elaboration::elaborate_drops(&mut closure_func, tc, bool_type);
             let type_errors = mir_type_check::type_check_mir(&closure_func);
             for error in type_errors {
                 self.emit_diagnostic(error);
@@ -541,7 +543,7 @@ impl<'a> AstToMir<'a> {
             }
 
             // Unified Borrow Checker for closures too
-            let bc_result = borrow_check::borrow_check(&mut closure_func, tc);
+            let bc_result = borrow_check::borrow_check(&mut closure_func, tc, bool_type);
             for error in &bc_result.errors {
                 self.emit_diagnostic(error.message.clone());
             }
