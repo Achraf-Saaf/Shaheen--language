@@ -351,12 +351,14 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
         .collect();
 
     let (mir_functions, _type_context, mut mir_errors) = if semantic_valid {
+        let semantic = crate::semantic_arena::SemanticArena::new();
         crate::ast_to_mir::generate_mir_from_program(
             &[&normalized],
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+            &semantic,
         )
     } else {
         let mut dc = crate::diagnostic_collector::DiagnosticCollector::new();

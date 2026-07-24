@@ -15,6 +15,7 @@ use crate::mir_type_check;
 use crate::nll;
 use crate::region_inference;
 use crate::semantic::{EnumVariantInfo, ShahinType};
+use crate::semantic_arena::SemanticArena;
 use crate::token::Token;
 use crate::type_context::TypeContext;
 use std::collections::{HashMap, HashSet};
@@ -50,6 +51,8 @@ pub struct AstToMir<'a> {
     current_function: Option<MirFunction>,
     /// Next available LocalId
     next_local_id: usize,
+    /// Semantic arena for canonical type lookup
+    semantic: &'a SemanticArena,
     /// Type context for type conversion
     type_context: TypeContext,
     /// Set of locals that have been moved (to avoid double drop)
@@ -107,12 +110,25 @@ pub struct AstToMir<'a> {
 #[allow(deprecated)]
 impl<'a> AstToMir<'a> {
     /// Create a new AST-to-MIR converter
-    pub fn new() -> Self {
+    pub fn new(semantic: &'a SemanticArena) -> Self {
+        let mut type_context = TypeContext::new_with_interner();
+        // Pre-register primitives in type_context in the SAME order as SemanticArena
+        // so that TypeIds are consistent between the two arenas.
+        type_context.intern_type(ShahinType::Number);
+        type_context.intern_type(ShahinType::Int32);
+        type_context.intern_type(ShahinType::Float);
+        type_context.intern_type(ShahinType::Float32);
+        type_context.intern_type(ShahinType::Boolean);
+        type_context.intern_type(ShahinType::Str);
+        type_context.intern_type(ShahinType::Char);
+        type_context.intern_type(ShahinType::Byte);
+        type_context.intern_type(ShahinType::Void);
         Self {
             var_map_stack: vec![HashMap::new()],
             current_function: None,
             next_local_id: 0,
-            type_context: TypeContext::new_with_interner(),
+            semantic,
+            type_context,
             moved_locals: HashSet::new(),
             move_data: MoveData::new(),
             required_instantiations: HashMap::new(),
@@ -487,7 +503,7 @@ impl<'a> AstToMir<'a> {
 
         // Validate NLL for each compiled function
         // Compute bool TypeId once for drop elaboration
-        let bool_type = self.type_context_mut().intern_type(ShahinType::Boolean);
+        let bool_type = self.semantic.boolean_type();
         for func in &mut functions {
             // Insert automatic Drop instructions at the last use of each variable
             nll::insert_automatic_drops(func, self.type_context());
@@ -908,7 +924,7 @@ impl<'a> AstToMir<'a> {
             self.drop_all_active_locals(&mut mir, end_block, None);
             if let Some(b) = mir.blocks.get_mut(end_block) {
                 b.terminator = Terminator::Return {
-                    value: Some(Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0))),
+                    value: Some(Operand::Constant(self.semantic.number_type(), Constant::Int(0))),
                 };
             }
         }
@@ -1042,7 +1058,7 @@ impl<'a> AstToMir<'a> {
             self.drop_all_active_locals(&mut mir, end_block, None);
             if let Some(b) = mir.blocks.get_mut(end_block) {
                 b.terminator = Terminator::Return {
-                    value: Some(Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0))),
+                    value: Some(Operand::Constant(self.semantic.number_type(), Constant::Int(0))),
                 };
             }
         }
@@ -1725,7 +1741,7 @@ impl<'a> AstToMir<'a> {
         // enter a new scope
         self.enter_scope();
 
-        let mut last_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0));
+        let mut last_op = Operand::Constant(self.semantic.number_type(), Constant::Int(0));
 
         // Track the next_local_id before entering the block so we can find
         // which locals were declared inside it, and emit StorageDead on exit.
@@ -1868,7 +1884,7 @@ impl<'a> AstToMir<'a> {
             if let Operand::Copy(_, place) = &operand {
                 if self.needs_drop(place.local(), mir) {
                     self.moved_locals.insert(place.local());
-                    let ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                    let ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.semantic.number_type() };
                     return (Operand::Move(ty, place.clone()), next_block);
                 }
             }
@@ -1891,7 +1907,7 @@ impl<'a> AstToMir<'a> {
         let var_type = if let Some(ref value) = var.value {
             self.infer_type_from_expression(value.as_ref(), mir)
         } else {
-            self.type_context.intern_type(ShahinType::Number)
+            self.semantic.number_type()
         };
 
         let mutability = Mutability::Immutable;
@@ -2105,7 +2121,7 @@ impl<'a> AstToMir<'a> {
 
         if let Some(b) = mir.blocks.get_mut(current_block) {
             b.terminator = Terminator::Call {
-                func: Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(-1)), // -1 indicates print
+                func: Operand::Constant(self.semantic.number_type(), Constant::Int(-1)), // -1 indicates print
                 args: vec![arg_op],
                 destination: None,
                 target: map_block,
@@ -2122,16 +2138,16 @@ impl<'a> AstToMir<'a> {
         let any = expr.as_any();
 
         if any.downcast_ref::<IntegerLiteral>().is_some() {
-            return self.type_context.intern_type(ShahinType::Number);
+            return self.semantic.number_type();
         }
         if any.downcast_ref::<StringLiteral>().is_some() {
-            return self.type_context.intern_type(ShahinType::Str);
+            return self.semantic.string_type();
         }
         if any.downcast_ref::<BooleanLiteral>().is_some() {
-            return self.type_context.intern_type(ShahinType::Boolean);
+            return self.semantic.boolean_type();
         }
         if any.downcast_ref::<FloatLiteral>().is_some() {
-            return self.type_context.intern_type(ShahinType::Float);
+            return self.semantic.float_type();
         }
 
         // Handle identifiers - look up their type in MIR locals
@@ -2448,7 +2464,7 @@ impl<'a> AstToMir<'a> {
             let elem_type_id = if let Some(first) = arr.elements.first() {
                 self.infer_type_from_expression(first.as_ref(), mir)
             } else {
-                self.type_context.intern_type(ShahinType::Number)
+                self.semantic.number_type()
             };
             let elem_type = self.type_context.lookup(elem_type_id)
                 .cloned()
@@ -2457,7 +2473,7 @@ impl<'a> AstToMir<'a> {
         }
 
         // Default to Number
-        self.type_context.intern_type(ShahinType::Number)
+        self.semantic.number_type()
     }
 
     /// Lower an expression to an operand
@@ -2471,28 +2487,28 @@ impl<'a> AstToMir<'a> {
 
         // Handle different expression types
         if let Some(int_lit) = any.downcast_ref::<IntegerLiteral>() {
-            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(int_lit.value)), block);
+            return (Operand::Constant(self.semantic.number_type(), Constant::Int(int_lit.value)), block);
         }
         if let Some(string_lit) = any.downcast_ref::<StringLiteral>() {
             return (
-                Operand::Constant(self.type_context.intern_type(ShahinType::Str), Constant::String(string_lit.value.clone())),
+                Operand::Constant(self.semantic.string_type(), Constant::String(string_lit.value.clone())),
                 block,
             );
         }
         if let Some(bool_lit) = any.downcast_ref::<BooleanLiteral>() {
             return (
-                Operand::Constant(self.type_context.intern_type(ShahinType::Boolean), Constant::Int(if bool_lit.value { 1 } else { 0 })),
+                Operand::Constant(self.semantic.boolean_type(), Constant::Int(if bool_lit.value { 1 } else { 0 })),
                 block,
             );
         }
         if let Some(float_lit) = any.downcast_ref::<FloatLiteral>() {
-            return (Operand::Constant(self.type_context.intern_type(ShahinType::Float), Constant::Float(float_lit.value)), block);
+            return (Operand::Constant(self.semantic.float_type(), Constant::Float(float_lit.value)), block);
         }
         if let Some(ident) = any.downcast_ref::<Identifier>() {
             // First, try to find as a local variable.
             // Lowering always returns a copy; consuming contexts decide when to move.
             if let Some(local_id) = self.lookup_var(&ident.value) {
-                let ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                let ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.semantic.number_type() };
                 return (Operand::Copy(ty, Place::local_only(local_id)), block);
             }
 
@@ -2726,7 +2742,7 @@ impl<'a> AstToMir<'a> {
                 }
             }
 
-            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), block);
+            return (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), block);
         }
         if let Some(infix) = any.downcast_ref::<InfixExpression>() {
             return self.lower_infix_expression(infix, mir, block);
@@ -2742,11 +2758,11 @@ impl<'a> AstToMir<'a> {
         }
         if let Some(while_expr) = any.downcast_ref::<WhileExpression>() {
             let new_block = self.lower_while_expression(while_expr, mir, block);
-            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), new_block); // While returns void/0
+            return (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), new_block); // While returns void/0
         }
         if let Some(while_let_expr) = any.downcast_ref::<WhileLetExpression>() {
             let new_block = self.lower_while_let_expression(while_let_expr, mir, block);
-            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), new_block); // WhileLet returns void/0
+            return (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), new_block); // WhileLet returns void/0
         }
         if let Some(match_expr) = any.downcast_ref::<MatchExpression>() {
             return self.lower_match_expression(match_expr, mir, block);
@@ -2780,13 +2796,13 @@ impl<'a> AstToMir<'a> {
                 if let Some(ShahinType::Enum(_, variants)) = self.type_context.lookup(type_id) {
                     for (index, variant) in variants.iter().enumerate() {
                         if variant.name == *variant_name {
-                            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(index as i64)), block);
+                            return (Operand::Constant(self.semantic.number_type(), Constant::Int(index as i64)), block);
                         }
                     }
                 }
             }
             // Fallback: return 0
-            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), block);
+            return (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), block);
         }
         // Handle dereference expressions: *ptr
         if let Some(deref_expr) = any.downcast_ref::<DereferenceExpression>() {
@@ -2808,7 +2824,7 @@ impl<'a> AstToMir<'a> {
                             if let Some(b) = mir.blocks.get_mut(b2) {
                                 b.push_instruction(Instruction::Assign(
                                     dest_place.clone(),
-                                    Rvalue::Use(self.type_context.intern_type(ShahinType::Number), right_op.clone()),
+                                    Rvalue::Use(self.semantic.number_type(), right_op.clone()),
                                 ));
                             }
                             return (right_op, b2);
@@ -2826,7 +2842,7 @@ impl<'a> AstToMir<'a> {
                     self.next_local_id += 1;
 
                     // Add the result local to MIR - use Number type
-                    let var_type = self.type_context.intern_type(ShahinType::Number);
+                    let var_type = self.semantic.number_type();
                     mir.add_local(var_type, Mutability::Immutable, None);
                     let result_place = Place::local_only(result_local_id);
 
@@ -2848,7 +2864,7 @@ impl<'a> AstToMir<'a> {
                 }
             }
             // If we can't find the variable, return 0
-            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), block);
+            return (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), block);
         }
 
         // Handle ClosureLiteral (lambda/closure expression)
@@ -2876,7 +2892,7 @@ impl<'a> AstToMir<'a> {
             let (right_op, right_block) = self.lower_expression(prefix.right.as_ref(), mir, block);
             let result_local_id = self.next_local_id;
             self.next_local_id += 1;
-            let result_type = self.type_context.intern_type(ShahinType::Number);
+            let result_type = self.semantic.number_type();
             mir.add_local(result_type, Mutability::Mutable, None);
             let result_place = Place::local_only(result_local_id);
 
@@ -2901,14 +2917,14 @@ impl<'a> AstToMir<'a> {
                             Rvalue::BinaryOp(result_type, 
                                 BinaryOp::Xor,
                                 right_op,
-                                Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(-1)),
+                                Operand::Constant(self.semantic.number_type(), Constant::Int(-1)),
                             ),
                         ));
                     }
                     _ => {
                         b.push_instruction(Instruction::Assign(
                             result_place.clone(),
-                            Rvalue::Use(result_type, Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0))),
+                            Rvalue::Use(result_type, Operand::Constant(self.semantic.number_type(), Constant::Int(0))),
                         ));
                     }
                 }
@@ -2923,7 +2939,7 @@ impl<'a> AstToMir<'a> {
         }
 
         // For other expressions, return 0 as placeholder
-        (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), block)
+        (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), block)
     }
 
     /// Lower a Try-Catch expression to MIR
@@ -2942,7 +2958,7 @@ impl<'a> AstToMir<'a> {
         // Create a local to hold the result of the try-catch expression
         let result_local_id = self.next_local_id;
         self.next_local_id += 1;
-        let result_type = self.type_context.intern_type(ShahinType::Number);
+        let result_type = self.semantic.number_type();
         mir.add_local(result_type, Mutability::Mutable, None);
         let result_place = Place::local_only(result_local_id);
 
@@ -2951,7 +2967,7 @@ impl<'a> AstToMir<'a> {
         // so that throw expressions can reference it
         let catch_local_id = self.next_local_id;
         self.next_local_id += 1;
-        let catch_var_type = self.type_context.intern_type(ShahinType::Str);
+        let catch_var_type = self.semantic.string_type();
         mir.add_local(catch_var_type, Mutability::Mutable, Some(expr.catch_var.value.clone()));
 
         if let Some(b) = mir.blocks.get_mut(block) {
@@ -3105,7 +3121,7 @@ impl<'a> AstToMir<'a> {
             // Create a local to store the tag
             let tag_local_id = self.next_local_id;
             self.next_local_id += 1;
-            let tag_type = self.type_context.intern_type(ShahinType::Number);
+            let tag_type = self.semantic.number_type();
             mir.add_local(tag_type, Mutability::Immutable, None);
             let tag_place = Place::local_only(tag_local_id);
 
@@ -3142,7 +3158,7 @@ impl<'a> AstToMir<'a> {
             // Create value local outside the block borrow
             let value_local_id = self.next_local_id;
             self.next_local_id += 1;
-            let value_type = self.type_context.intern_type(ShahinType::Number);
+            let value_type = self.semantic.number_type();
             mir.add_local(value_type, Mutability::Immutable, None);
             let value_place = Place::local_only(value_local_id);
 
@@ -3294,13 +3310,13 @@ impl<'a> AstToMir<'a> {
                 }
 
                 // Return a dummy operand - won't be used since we throw
-                return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), cleanup_block);
+                return (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), cleanup_block);
             } else {
                 // No try-catch info - shouldn't happen but handle gracefully
                 if let Some(b) = mir.blocks.get_mut(current_block) {
                     b.terminator = Terminator::Unreachable;
                 }
-                return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), current_block);
+                return (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), current_block);
             }
         } else {
             // Not in a try block - this is an unhandled exception
@@ -3308,7 +3324,7 @@ impl<'a> AstToMir<'a> {
             if let Some(b) = mir.blocks.get_mut(current_block) {
                 b.terminator = Terminator::Unreachable;
             }
-            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), current_block);
+            return (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), current_block);
         }
     }
 
@@ -3432,7 +3448,7 @@ impl<'a> AstToMir<'a> {
             self.define_var(param.value.clone(), local_id);
 
             // Add local for parameter (use Number as default type)
-            let param_type = self.type_context.intern_type(ShahinType::Number);
+            let param_type = self.semantic.number_type();
             closure_mir.add_local(param_type, Mutability::Immutable, Some(param.value.clone()));
         }
 
@@ -3502,7 +3518,7 @@ impl<'a> AstToMir<'a> {
         // Return a constant operand with the closure name
         // The name will be resolved to a function pointer in IR generation
         // For now, we return a special marker that will be recognized
-        (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::String(closure_name)), block)
+        (Operand::Constant(self.semantic.number_type(), Constant::String(closure_name)), block)
     }
 
     fn lower_array_literal(
@@ -3516,7 +3532,7 @@ impl<'a> AstToMir<'a> {
         let elem_type_id = if let Some(first) = array_expr.elements.first() {
             self.infer_type_from_expression(first.as_ref(), mir)
         } else {
-            self.type_context.intern_type(ShahinType::Number)
+            self.semantic.number_type()
         };
         let elem_type = self.type_context.lookup(elem_type_id)
             .cloned()
@@ -3560,7 +3576,7 @@ impl<'a> AstToMir<'a> {
         if let Operand::Copy(_, place) | Operand::Move(_, place) = left_op {
             let ret_local_id = self.next_local_id;
             self.next_local_id += 1;
-            let type_id = self.type_context.intern_type(ShahinType::Number);
+            let type_id = self.semantic.number_type();
             mir.add_local(type_id, Mutability::Immutable, None);
             let ret_place = Place::local_only(ret_local_id);
 
@@ -3574,7 +3590,7 @@ impl<'a> AstToMir<'a> {
             return (Operand::Copy(type_id, ret_place), b2);
         }
 
-        (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), b2)
+        (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), b2)
     }
 
     fn lower_struct_literal(
@@ -3695,14 +3711,14 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(current_block) {
             b.push_instruction(Instruction::Assign(
                 place.clone(),
-                Rvalue::StructConstruct { result_ty: self.type_context.intern_type(ShahinType::Number),
+                Rvalue::StructConstruct { result_ty: self.semantic.number_type(),
                     struct_type: specialized_struct_name,
                     fields: field_values,
                 },
             ));
         }
 
-        let result_ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.type_context.intern_type(ShahinType::Number) };
+        let result_ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.semantic.number_type() };
         (Operand::Copy(result_ty, place), current_block)
     }
 
@@ -4060,7 +4076,7 @@ impl<'a> AstToMir<'a> {
         // Create result local if it's used as an expression (or just always for simplicity)
         let result_local = self.next_local_id;
         self.next_local_id += 1;
-        let if_type = self.type_context.intern_type(ShahinType::Number);
+        let if_type = self.semantic.number_type();
         mir.add_local(
             if_type,
             Mutability::Mutable,
@@ -4084,7 +4100,7 @@ impl<'a> AstToMir<'a> {
                 } else {
                     // If it's a single statement (like another 'if'), lower it
                     let b = self.lower_statement(alt.as_ref(), mir, else_block);
-                    (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), b)
+                    (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), b)
                 };
 
             if let Some(b) = mir.blocks.get_mut(else_end) {
@@ -4099,7 +4115,7 @@ impl<'a> AstToMir<'a> {
             if let Some(b) = mir.blocks.get_mut(else_block) {
                 b.push_instruction(Instruction::Assign(
                     result_place.clone(),
-                    Rvalue::Use(if_type, Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0))),
+                    Rvalue::Use(if_type, Operand::Constant(self.semantic.number_type(), Constant::Int(0))),
                 ));
                 b.terminator = Terminator::Goto(merge_block);
             }
@@ -4141,7 +4157,7 @@ impl<'a> AstToMir<'a> {
         }
 
         // Lower arguments (simplified: only first argument into i64 data)
-        let mut data_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0));
+        let mut data_op = Operand::Constant(self.semantic.number_type(), Constant::Int(0));
         if !enum_ctor.arguments.is_empty() {
             let (op, next_b) =
                 self.lower_expression(enum_ctor.arguments[0].as_ref(), mir, current_block);
@@ -4157,7 +4173,7 @@ impl<'a> AstToMir<'a> {
                     fields: vec![
                         (
                             "tag".to_string(),
-                            Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(variant_discriminant)),
+                            Operand::Constant(self.semantic.number_type(), Constant::Int(variant_discriminant)),
                         ),
                         ("data".to_string(), data_op),
                     ],
@@ -4181,7 +4197,7 @@ impl<'a> AstToMir<'a> {
 
         let result_local_id = self.next_local_id;
         self.next_local_id += 1;
-        let var_type = self.type_context.intern_type(ShahinType::Number);
+        let var_type = self.semantic.number_type();
         mir.add_local(var_type, Mutability::Mutable, None);
         let result_place = Place::local_only(result_local_id);
 
@@ -4198,7 +4214,7 @@ impl<'a> AstToMir<'a> {
                 Pattern::IntLiteral(v) => {
                     let cond_local_id = self.next_local_id;
                     self.next_local_id += 1;
-                    let bool_type = self.type_context.intern_type(ShahinType::Boolean);
+                    let bool_type = self.semantic.boolean_type();
                     mir.add_local(bool_type, Mutability::Immutable, None);
                     let cond_place = Place::local_only(cond_local_id);
 
@@ -4208,7 +4224,7 @@ impl<'a> AstToMir<'a> {
                             Rvalue::BinaryOp(bool_type, 
                                 BinaryOp::Eq,
                                 val_op.clone(),
-                                Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(*v)),
+                                Operand::Constant(self.semantic.number_type(), Constant::Int(*v)),
                             ),
                         ));
                         b.terminator = Terminator::SwitchInt {
@@ -4221,7 +4237,7 @@ impl<'a> AstToMir<'a> {
                 Pattern::BoolLiteral(v) => {
                     let cond_local_id = self.next_local_id;
                     self.next_local_id += 1;
-                    let bool_type = self.type_context.intern_type(ShahinType::Boolean);
+                    let bool_type = self.semantic.boolean_type();
                     mir.add_local(bool_type, Mutability::Immutable, None);
                     let cond_place = Place::local_only(cond_local_id);
 
@@ -4231,7 +4247,7 @@ impl<'a> AstToMir<'a> {
                             Rvalue::BinaryOp(bool_type, 
                                 BinaryOp::Eq,
                                 val_op.clone(),
-                                Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(if *v { 1 } else { 0 })),
+                                Operand::Constant(self.semantic.number_type(), Constant::Int(if *v { 1 } else { 0 })),
                             ),
                         ));
                         b.terminator = Terminator::SwitchInt {
@@ -4246,7 +4262,7 @@ impl<'a> AstToMir<'a> {
                     let local_id = self.next_local_id;
                     self.next_local_id += 1;
                     mir.add_local(
-                        self.type_context.intern_type(ShahinType::Number),
+                        self.semantic.number_type(),
                         Mutability::Immutable,
                         Some(name.clone()),
                     );
@@ -4255,7 +4271,7 @@ impl<'a> AstToMir<'a> {
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.push_instruction(Instruction::Assign(
                             Place::local_only(local_id),
-                            Rvalue::Use(self.type_context.intern_type(ShahinType::Number), val_op.clone()),
+                            Rvalue::Use(self.semantic.number_type(), val_op.clone()),
                         ));
                         b.terminator = Terminator::Goto(arm_body_block);
                     }
@@ -4266,7 +4282,7 @@ impl<'a> AstToMir<'a> {
                     let tag_local_id = self.next_local_id;
                     self.next_local_id += 1;
                     mir.add_local(
-                        self.type_context.intern_type(ShahinType::Number),
+                        self.semantic.number_type(),
                         Mutability::Immutable,
                         None,
                     );
@@ -4275,7 +4291,7 @@ impl<'a> AstToMir<'a> {
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.push_instruction(Instruction::Assign(
                             tag_place.clone(),
-                            Rvalue::FieldAccess { result_ty: self.type_context.intern_type(ShahinType::Number),
+                            Rvalue::FieldAccess { result_ty: self.semantic.number_type(),
                                 object: val_op.clone(),
                                 field: "tag".to_string(),
                                 struct_type: format!("enum_{}", actual_enum_name),
@@ -4297,7 +4313,7 @@ impl<'a> AstToMir<'a> {
                         }
                     }
 
-                    let tag_op = Operand::Move(self.type_context.intern_type(ShahinType::Number), tag_place);
+                    let tag_op = Operand::Move(self.semantic.number_type(), tag_place);
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.terminator = Terminator::SwitchInt {
                             discr: tag_op,
@@ -4317,7 +4333,7 @@ impl<'a> AstToMir<'a> {
                     let tag_local_id = self.next_local_id;
                     self.next_local_id += 1;
                     mir.add_local(
-                        self.type_context.intern_type(ShahinType::Number),
+                        self.semantic.number_type(),
                         Mutability::Immutable,
                         None,
                     );
@@ -4326,7 +4342,7 @@ impl<'a> AstToMir<'a> {
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.push_instruction(Instruction::Assign(
                             tag_place.clone(),
-                            Rvalue::FieldAccess { result_ty: self.type_context.intern_type(ShahinType::Number),
+                            Rvalue::FieldAccess { result_ty: self.semantic.number_type(),
                                 object: val_op.clone(),
                                 field: "tag".to_string(),
                                 struct_type: format!("enum_{}", actual_enum_name),
@@ -4391,7 +4407,7 @@ impl<'a> AstToMir<'a> {
                         }
                     }
 
-                    let tag_op = Operand::Move(self.type_context.intern_type(ShahinType::Number), tag_place);
+                    let tag_op = Operand::Move(self.semantic.number_type(), tag_place);
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.terminator = Terminator::SwitchInt {
                             discr: tag_op,
@@ -4488,7 +4504,7 @@ impl<'a> AstToMir<'a> {
         // Create a local variable for the binding
         let local_id = self.next_local_id;
         self.next_local_id += 1;
-        let var_type = self.type_context.intern_type(ShahinType::Unknown);
+        let var_type = self.semantic.unknown_type();
         mir.add_local(var_type, Mutability::Mutable, None);
 
         // Define the variable in our local scope
@@ -4513,10 +4529,10 @@ impl<'a> AstToMir<'a> {
             // For now, just analyze the else block without the binding
             // A proper implementation would handle the else case properly
             let alt_block = self.lower_statement(alt.as_ref(), mir, cons_block);
-            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), alt_block);
+            return (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), alt_block);
         }
 
-        (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), cons_block)
+        (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), cons_block)
     }
 
     fn lower_while_let_expression(
@@ -4548,7 +4564,7 @@ impl<'a> AstToMir<'a> {
         // Create a local variable for the binding
         let local_id = self.next_local_id;
         self.next_local_id += 1;
-        let var_type = self.type_context.intern_type(ShahinType::Unknown);
+        let var_type = self.semantic.unknown_type();
         mir.add_local(var_type, Mutability::Mutable, None);
 
         // Define the variable in our local scope
@@ -4597,7 +4613,7 @@ impl<'a> AstToMir<'a> {
 
         let local_id = self.next_local_id;
         self.next_local_id += 1;
-        let var_type = self.type_context.intern_type(ShahinType::Number);
+        let var_type = self.semantic.number_type();
         mir.add_local(
             var_type,
             Mutability::Mutable,
@@ -4621,7 +4637,7 @@ impl<'a> AstToMir<'a> {
 
         let cond_op_local = self.next_local_id;
         self.next_local_id += 1;
-        let bool_type = self.type_context.intern_type(ShahinType::Boolean);
+        let bool_type = self.semantic.boolean_type();
         mir.add_local(bool_type, Mutability::Immutable, None);
         let cond_place = Place::local_only(cond_op_local);
 
@@ -4653,7 +4669,7 @@ impl<'a> AstToMir<'a> {
                 Rvalue::BinaryOp(var_type, 
                     BinaryOp::Add,
                     Operand::Copy(var_type, place.clone()),
-                    Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(1)),
+                    Operand::Constant(self.semantic.number_type(), Constant::Int(1)),
                 ),
             ));
             b.terminator = Terminator::Goto(cond_block);
@@ -4746,7 +4762,7 @@ impl<'a> AstToMir<'a> {
                         if let Some(b) = mir.blocks.get_mut(b2) {
                             b.push_instruction(Instruction::Assign(
                                 dest_place.clone(),
-                                Rvalue::Use(self.type_context.intern_type(ShahinType::Number), right_op.clone()),
+                                Rvalue::Use(self.semantic.number_type(), right_op.clone()),
                             ));
                         }
                         return (right_op, b2);
@@ -4840,7 +4856,7 @@ impl<'a> AstToMir<'a> {
                                                     b.push_instruction(Instruction::Drop(dest_place.clone()));
                                                 }
                                                 let stmt_idx = b.instructions.len();
-                                                let dest_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                                                let dest_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.semantic.number_type() };
                                                 b.push_instruction(Instruction::Assign(
                                                     dest_place.clone(),
                                                     Rvalue::Borrow(dest_ty, borrow_kind, borrow_place.clone()),
@@ -4875,7 +4891,7 @@ impl<'a> AstToMir<'a> {
 
                         let borrow_place = Place::local_only(src_id);
                         let stmt_idx = b.instructions.len();
-                        let dest_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                        let dest_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.semantic.number_type() };
                         b.push_instruction(Instruction::Assign(
                             dest_place.clone(),
                             Rvalue::Borrow(dest_ty, borrow_kind, borrow_place.clone()),
@@ -4883,7 +4899,7 @@ impl<'a> AstToMir<'a> {
                         self.register_borrow(mir, borrow_kind, borrow_place, b2, stmt_idx);
                     } else {
                         // Normal assignment
-                        let dest_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                        let dest_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.semantic.number_type() };
                         b.push_instruction(Instruction::Assign(
                             dest_place.clone(),
                             Rvalue::Use(dest_ty, right_op.clone()),
@@ -4918,7 +4934,7 @@ impl<'a> AstToMir<'a> {
 
         let local_id = self.next_local_id;
         self.next_local_id += 1;
-        let var_type = self.type_context.intern_type(ShahinType::Number);
+        let var_type = self.semantic.number_type();
         mir.add_local(var_type, Mutability::Immutable, None);
 
         let place = Place::local_only(local_id);
@@ -4959,7 +4975,7 @@ impl<'a> AstToMir<'a> {
 
         if let Some((fn_name, cap_names)) = closure_info {
             // This is a closure call - use the closure function name directly
-            let func_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::String(fn_name.clone()));
+            let func_op = Operand::Constant(self.semantic.number_type(), Constant::String(fn_name.clone()));
             let mut current_block = block;
             let mut args = Vec::new();
 
@@ -4972,7 +4988,7 @@ impl<'a> AstToMir<'a> {
                         let place = Place::local_only(local_id);
                         match cap_mode {
                             CaptureMode::Move => {
-                                let move_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                                let move_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.semantic.number_type() };
                                 args.push(Operand::Move(move_ty, place));
                                 println!(
                                     "  [Closure Call] تمرير '{}' (local_id={}, mode=Move) بالنقل",
@@ -5601,7 +5617,7 @@ impl<'a> AstToMir<'a> {
             }
         };
 
-        let func_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::String(func_name.clone()));
+        let func_op = Operand::Constant(self.semantic.number_type(), Constant::String(func_name.clone()));
 
         let mut current_block = block;
         let mut args = Vec::new();
@@ -5622,7 +5638,7 @@ impl<'a> AstToMir<'a> {
                     if needs_borrow {
                         // Undo the Move -> use Copy instead so the NLL checker doesn't flag reuse
                         self.moved_locals.remove(&place.local());
-                        let copy_ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                        let copy_ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.semantic.number_type() };
                         arg_op = Operand::Copy(copy_ty, place.clone());
                     }
                 }
@@ -5647,7 +5663,7 @@ impl<'a> AstToMir<'a> {
                     return_type: Some(var_type),
                 };
             }
-            (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), map_block)
+            (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), map_block)
         } else {
             let local_id = self.next_local_id;
             self.next_local_id += 1;
@@ -5745,7 +5761,7 @@ impl<'a> AstToMir<'a> {
 
                 // Lower arguments
                 let mut current_block = block;
-        let mut data_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0));
+        let mut data_op = Operand::Constant(self.semantic.number_type(), Constant::Int(0));
 
                 if !call.arguments.is_empty() {
                     // For enum constructors, the first argument is the data
@@ -5764,7 +5780,7 @@ impl<'a> AstToMir<'a> {
                             fields: vec![
                                 (
                                     "tag".to_string(),
-                                    Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(variant_discriminant)),
+                                    Operand::Constant(self.semantic.number_type(), Constant::Int(variant_discriminant)),
                                 ),
                                 ("data".to_string(), data_op),
                             ],
@@ -6020,7 +6036,7 @@ impl<'a> AstToMir<'a> {
         let func_name = NameSanitizer::sanitize(&raw_func_name);
 
         // Create a constant for the function name
-        let func_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::String(func_name.clone()));
+        let func_op = Operand::Constant(self.semantic.number_type(), Constant::String(func_name.clone()));
 
         // Convert receiver to pointer if needed
         // The method expects a pointer (&T) but we might be passing the value directly
@@ -6312,12 +6328,6 @@ impl<'a> AstToMir<'a> {
     }
 }
 
-impl Default for AstToMir<'_> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// Generate MIR from a program after semantic analysis
 /// Takes the struct and enum definitions from the semantic analyzer
 /// Also takes required_instantiations for generic function monomorphization
@@ -6376,8 +6386,9 @@ pub fn generate_mir_from_program(
     enum_defs: &HashMap<String, Vec<EnumVariantInfo>>,
     required_instantiations: &HashMap<String, HashSet<Vec<ShahinType>>>,
     instantiated_struct_types: &HashMap<String, ShahinType>,
+    semantic: &SemanticArena,
 ) -> (Vec<MirFunction>, TypeContext, crate::diagnostic_collector::DiagnosticCollector) {
-    let mut converter = AstToMir::new();
+    let mut converter = AstToMir::new(semantic);
     // Initialize type context with struct and enum definitions from semantic analysis
     converter.init_struct_types(struct_defs);
     converter.init_enum_types(enum_defs);
@@ -6409,13 +6420,15 @@ mod tests {
 
     #[test]
     fn test_ast_to_mir_creation() {
-        let converter = AstToMir::new();
+        let semantic = SemanticArena::new();
+        let converter = AstToMir::new(&semantic);
         assert_eq!(converter.next_local_id, 0);
     }
 
     #[test]
     fn test_generate_mir_empty_program() {
-        let mut converter = AstToMir::new();
+        let semantic = SemanticArena::new();
+        let mut converter = AstToMir::new(&semantic);
         let program = Program { span: SourceSpan::default(), statements: vec![] };
         let functions = converter.generate_mir(&program);
         assert!(functions.is_empty());

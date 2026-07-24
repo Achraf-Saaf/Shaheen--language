@@ -1,4 +1,4 @@
-﻿// ????? ????? ??? ?????
+// ????? ????? ??? ?????
 // Shahin Arabic Programming Language Compiler Library
 //
 // ## ????? ?????? (Session Summary)
@@ -441,6 +441,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "خطأ MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "يجب وجود دالة MIR واحدة");
@@ -487,6 +489,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
@@ -537,6 +541,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "متحرك MIR: {:?}", mir_errors);
 
@@ -585,6 +591,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
@@ -624,6 +632,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
@@ -664,6 +674,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(!mir_functions.is_empty(), "عمل وظيفة دالة MIR");
 
@@ -708,6 +720,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         if !mir_errors.is_empty() {
             // Nested closures ?? ???? ????? MIR ???? ??? ????? ??? captures ??? ??????
@@ -800,6 +814,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
@@ -843,6 +859,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "هيكلة MIR: {:?}", mir_errors);
         assert!(mir_functions.len() >= 2, "نقل ?? هيكلة نقل ????? ?????? (?????? + closure)");
@@ -886,6 +904,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(
@@ -944,6 +964,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(
             mir_functions.len() >= 2,
@@ -989,6 +1011,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(
             mir_functions.len() >= 2,
@@ -1182,6 +1206,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "كرر ????? كامل MIR");
@@ -1227,6 +1253,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "كرر ????? كامل MIR");
@@ -1278,6 +1306,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
     }
@@ -1332,6 +1362,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "خطأ MIR 1: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "يجب وجود دوال MIR شاملة");
@@ -1359,6 +1391,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "خطأ MIR 2: {:?}", mir_errors);
         assert!(
@@ -1389,6 +1423,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(
             mir_functions.len() >= 2,
@@ -1419,6 +1455,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "خطأ MIR 4: {:?}", mir_errors);
     }
@@ -1620,6 +1658,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(mir_functions.len() >= 2, "عدد ?? ????? عدد ????? ?????? (?????? + ???): {}", mir_functions.len());
@@ -1823,6 +1863,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "معالج MIR: {:?}", mir_errors);
         assert!(mir_functions.len() >= 2, "??? ?? معالج ??? ????? ??????: {}", mir_functions.len());
@@ -2020,6 +2062,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? كامل MIR");
@@ -2071,6 +2115,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? ???? MIR");
@@ -2118,6 +2164,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
@@ -2165,6 +2213,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
@@ -2211,6 +2261,8 @@ use crate::source_manager::FileId;
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
@@ -2512,6 +2564,8 @@ fn test_compiler_lexer_sha_mir() {
         &analyzer.get_enums_snapshot(),
         &analyzer.get_required_instantiations_snapshot(),
         &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
     );
     assert!(mir_errors.is_empty(), "MIR errors: {:?}", mir_errors);
     assert!(!mir_functions.is_empty(), "should generate MIR functions");
@@ -2546,6 +2600,8 @@ fn test_compiler_self_host_pipeline() {
         &analyzer.get_enums_snapshot(),
         &analyzer.get_required_instantiations_snapshot(),
         &analyzer.get_instantiated_struct_types_snapshot(),
+
+            &crate::semantic_arena::SemanticArena::new(),
     );
     assert!(mir_errors.is_empty(), "MIR errors: {:?}", mir_errors);
     assert!(!mir_functions.is_empty(), "should generate MIR functions");

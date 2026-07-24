@@ -1015,6 +1015,7 @@ fn main() {
             &enums_view,
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+            &sema_arena,
         )
     };
 

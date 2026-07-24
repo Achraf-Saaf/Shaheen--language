@@ -873,6 +873,7 @@ fn phase_e_no_new_primitive_interns() {
         "E0 VIOLATION: SemanticArena::void_type() not found");
 
     // E1: Count primitive intern_type() calls in ast_to_mir.rs
+    // Baseline after E1: 9 pre-registration calls in new() (one per primitive)
     let primitives = [
         ("Number", ast.matches("intern_type(ShahinType::Number)").count()),
         ("Boolean", ast.matches("intern_type(ShahinType::Boolean)").count()),
@@ -883,30 +884,37 @@ fn phase_e_no_new_primitive_interns() {
 
     let total: usize = primitives.iter().map(|(_, c)| c).sum();
     let baseline = 82; // E0.5a measurement (2026-07-24)
+    let e1_target = 9; // Pre-registration calls in new() — expected
 
     println!("=== INV-TM4: Phase E Primitive Migration Status ===");
     for (name, count) in &primitives {
         if *count > 0 {
-            println!("  {}::intern_type(ShahinType::{}) = {} ← MIGRATE", "self.type_context", name, count);
+            println!("  {}::intern_type(ShahinType::{}) = {}", "self.type_context", name, count);
         } else {
             println!("  {}::intern_type(ShahinType::{}) = 0 ✓", "self.type_context", name);
         }
     }
-    println!("  Total: {} / {}", total, baseline);
+    println!("  Total: {} / {} (E1 target: {})", total, baseline, e1_target);
     println!("================================================");
 
-    // Gate: after E1 completes, total must be 0
-    // For now, just track the baseline
+    // Gate: after E1, only pre-registration calls remain (≤ e1_target)
+    assert!(
+        total <= e1_target,
+        "E1 REGRESSION: primitive intern_type() count {} exceeds E1 target {}. Scattered primitive calls not fully migrated.",
+        total, e1_target
+    );
+
+    // Also gate against baseline regression
     assert!(
         total <= baseline,
         "REGRESSION: primitive intern_type() count {} exceeds baseline {}. New primitives were added without migrating to SemanticArena.",
         total, baseline
     );
 
-    if total == 0 {
-        println!("INV-TM4: All primitives migrated to SemanticArena ✓");
+    if total <= e1_target {
+        println!("INV-TM4: E1 complete — only {} pre-registration calls remain ✓", total);
     } else {
-        println!("INV-TM4: {} primitive calls remaining (baseline: {})", total, baseline);
+        println!("INV-TM4: {} primitive calls remaining (E1 target: {})", total, e1_target);
     }
 }
 

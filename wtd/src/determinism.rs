@@ -64,12 +64,14 @@ pub fn run_determinism_pipeline(source: &str) -> DeterminismReport {
     ));
 
     let all_programs: Vec<&Program> = vec![&normalized_program];
+    let semantic = crate::semantic_arena::SemanticArena::new();
     let (mut mir_functions, mut type_context, _) = crate::ast_to_mir::generate_mir_from_program(
         &all_programs[..],
         &analyzer.get_structs_snapshot(),
         &analyzer.get_enums_snapshot(),
         &analyzer.get_required_instantiations_snapshot(),
         &analyzer.get_instantiated_struct_types_snapshot(),
+        &semantic,
     );
 
     canonicalize_mir_names(&mut mir_functions);
