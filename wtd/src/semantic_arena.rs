@@ -295,6 +295,169 @@ impl SemanticArena {
         self.types.iter().position(|t| t == kind).map(TypeId)
     }
 
+    // ========================================================================
+    // E0: TypeId Convenience Helpers (replaces type_context.intern_type())
+    // ========================================================================
+
+    /// Get the TypeId for a primitive type, or panic if not registered.
+    fn require_kind(&self, kind: &ArenaTypeKind) -> TypeId {
+        self.find_type_id_by_kind(kind)
+            .unwrap_or_else(|| panic!("SemanticArena: primitive type {:?} not registered", kind))
+    }
+
+    /// عدد (Number) — equivalent to ShahinType::Number
+    pub fn number_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Number) }
+
+    /// صحيح32 (Int32)
+    pub fn int32_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Int32) }
+
+    /// صحيح64 (Int64)
+    pub fn int64_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Int64) }
+
+    /// عائم (Float) — equivalent to ShahinType::Float
+    pub fn float_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Float) }
+
+    /// عائم32 (Float32)
+    pub fn float32_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Float32) }
+
+    /// عائم64 (Float64)
+    pub fn float64_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Float64) }
+
+    /// منطق (Boolean) — equivalent to ShahinType::Boolean
+    pub fn boolean_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Boolean) }
+
+    /// حرف (Char)
+    pub fn char_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Char) }
+
+    /// بايت (Byte)
+    pub fn byte_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Byte) }
+
+    /// نص (Str) — equivalent to ShahinType::Str
+    pub fn string_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Str) }
+
+    /// خلاء (Void) — equivalent to ShahinType::Void
+    pub fn void_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Void) }
+
+    /// Unknown type
+    pub fn unknown_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Unknown) }
+
+    // E0 Composite helpers (require &mut self for interning)
+
+    /// مرجع &T or &mut T
+    pub fn ref_type(&mut self, inner: TypeId, is_mut: bool) -> TypeId {
+        self.intern_type(ArenaTypeKind::Ref(inner, is_mut))
+    }
+
+    /// مصفوفة [T]
+    pub fn array_type(&mut self, element: TypeId) -> TypeId {
+        self.intern_type(ArenaTypeKind::Array(element))
+    }
+
+    /// مؤشر *T
+    pub fn pointer_type(&mut self, inner: TypeId) -> TypeId {
+        self.intern_type(ArenaTypeKind::Pointer(inner))
+    }
+
+    /// اختياري T?
+    pub fn optional_type(&mut self, inner: TypeId) -> TypeId {
+        self.intern_type(ArenaTypeKind::Optional(inner))
+    }
+
+    /// دالة (T1, T2) -> R
+    pub fn function_type(&mut self, params: Vec<TypeId>, ret: TypeId) -> TypeId {
+        self.intern_type(ArenaTypeKind::Function(params, ret))
+    }
+
+    /// مستقبل Future<T>
+    pub fn future_type(&mut self, inner: TypeId) -> TypeId {
+        self.intern_type(ArenaTypeKind::Future(inner))
+    }
+
+    /// ShahinType → ArenaTypeKind conversion (for E2 dynamic types)
+    pub fn shahin_type_to_kind(&mut self, ty: &ShahinType, pool: &mut InternPool) -> ArenaTypeKind {
+        match ty {
+            ShahinType::Number => ArenaTypeKind::Number,
+            ShahinType::Int32 => ArenaTypeKind::Int32,
+            ShahinType::Int64 => ArenaTypeKind::Int64,
+            ShahinType::Float => ArenaTypeKind::Float,
+            ShahinType::Float32 => ArenaTypeKind::Float32,
+            ShahinType::Float64 => ArenaTypeKind::Float64,
+            ShahinType::Boolean => ArenaTypeKind::Boolean,
+            ShahinType::Char => ArenaTypeKind::Char,
+            ShahinType::Byte => ArenaTypeKind::Byte,
+            ShahinType::Str => ArenaTypeKind::Str,
+            ShahinType::Void => ArenaTypeKind::Void,
+            ShahinType::Send => ArenaTypeKind::Send,
+            ShahinType::Sync => ArenaTypeKind::Sync,
+            ShahinType::Unknown => ArenaTypeKind::Unknown,
+            ShahinType::Ref(inner, is_mut) => {
+                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                ArenaTypeKind::Ref(inner_id, *is_mut)
+            }
+            ShahinType::Pointer(inner) => {
+                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                ArenaTypeKind::Pointer(inner_id)
+            }
+            ShahinType::Array(inner) => {
+                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                ArenaTypeKind::Array(inner_id)
+            }
+            ShahinType::Optional(inner) => {
+                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                ArenaTypeKind::Optional(inner_id)
+            }
+            ShahinType::Function(params, ret) => {
+                let param_ids: Vec<TypeId> = params.iter().map(|p| self.shahin_type_to_type_id(p, pool)).collect();
+                let ret_id = self.shahin_type_to_type_id(ret, pool);
+                ArenaTypeKind::Function(param_ids, ret_id)
+            }
+            ShahinType::Future(inner) => {
+                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                ArenaTypeKind::Future(inner_id)
+            }
+            ShahinType::Struct(name, fields) => {
+                let name_sid = pool.intern(name);
+                let field_ids: Vec<(SymbolId, TypeId)> = fields.iter().map(|(field_name, field_type)| {
+                    let sid = pool.intern(field_name);
+                    let tid = self.shahin_type_to_type_id(field_type, pool);
+                    (sid, tid)
+                }).collect();
+                ArenaTypeKind::Struct(name_sid, field_ids)
+            }
+            ShahinType::Enum(name, variants) => {
+                let name_sid = pool.intern(name);
+                let arena_variants: Vec<ArenaEnumVariantInfo> = variants.iter().map(|v| {
+                    let var_name_sid = pool.intern(&v.name);
+                    ArenaEnumVariantInfo {
+                        name: var_name_sid,
+                        fields: v.fields.iter().map(|f| {
+                            let sid = f.0.as_ref().map(|s| pool.intern(s));
+                            let tid = self.shahin_type_to_type_id(&f.1, pool);
+                            (sid, tid)
+                        }).collect(),
+                        discriminant: v.discriminant,
+                    }
+                }).collect();
+                ArenaTypeKind::Enum(name_sid, arena_variants)
+            }
+            ShahinType::EnumVariant(enum_name, var_name) => {
+                let enum_sid = pool.intern(enum_name);
+                let var_sid = pool.intern(var_name);
+                ArenaTypeKind::EnumVariant(enum_sid, var_sid)
+            }
+            ShahinType::TypeVar(id) => ArenaTypeKind::TypeVar(*id),
+            ShahinType::Generic(name, args) => {
+                let name_sid = pool.intern(name);
+                let arg_ids: Vec<TypeId> = args.iter().map(|a| self.shahin_type_to_type_id(a, pool)).collect();
+                ArenaTypeKind::Generic(name_sid, arg_ids)
+            }
+            ShahinType::Region(inner) => {
+                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                ArenaTypeKind::Region(inner_id)
+            }
+        }
+    }
+
     /// Determine TypeProperties for a given ArenaTypeKind.
     fn type_properties_for_kind(kind: &ArenaTypeKind) -> TypeProperties {
         match kind {
