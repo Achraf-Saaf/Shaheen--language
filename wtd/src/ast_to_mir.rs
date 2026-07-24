@@ -906,7 +906,7 @@ impl<'a> AstToMir<'a> {
             self.drop_all_active_locals(&mut mir, end_block, None);
             if let Some(b) = mir.blocks.get_mut(end_block) {
                 b.terminator = Terminator::Return {
-                    value: Some(Operand::Constant(TypeId(0), Constant::Int(0))),
+                    value: Some(Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0))),
                 };
             }
         }
@@ -1040,7 +1040,7 @@ impl<'a> AstToMir<'a> {
             self.drop_all_active_locals(&mut mir, end_block, None);
             if let Some(b) = mir.blocks.get_mut(end_block) {
                 b.terminator = Terminator::Return {
-                    value: Some(Operand::Constant(TypeId(0), Constant::Int(0))),
+                    value: Some(Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0))),
                 };
             }
         }
@@ -1723,7 +1723,7 @@ impl<'a> AstToMir<'a> {
         // enter a new scope
         self.enter_scope();
 
-        let mut last_op = Operand::Constant(TypeId(0), Constant::Int(0));
+        let mut last_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0));
 
         // Track the next_local_id before entering the block so we can find
         // which locals were declared inside it, and emit StorageDead on exit.
@@ -1866,7 +1866,8 @@ impl<'a> AstToMir<'a> {
             if let Operand::Copy(_, place) = &operand {
                 if self.needs_drop(place.local(), mir) {
                     self.moved_locals.insert(place.local());
-                    return (Operand::Move(TypeId(0), place.clone()), next_block);
+                    let ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                    return (Operand::Move(ty, place.clone()), next_block);
                 }
             }
         }
@@ -1946,7 +1947,7 @@ impl<'a> AstToMir<'a> {
 
                         let src_place = Place::local_only(src_local_id);
                         let src_place_for_borrow = src_place.clone();
-                        let rvalue = Rvalue::Borrow(TypeId(0), borrow_kind, src_place);
+                        let rvalue = Rvalue::Borrow(ref_type, borrow_kind, src_place);
                         let instruction = Instruction::Assign(ref_place.clone(), rvalue);
 
                         if let Some(b) = mir.blocks.get_mut(current_block) {
@@ -2004,7 +2005,7 @@ impl<'a> AstToMir<'a> {
                                             projection: vec![Projection::Field(field_idx as FieldId)],
                                         };
 
-                                        let rvalue = Rvalue::Borrow(TypeId(0), borrow_kind, borrow_place.clone());
+                                        let rvalue = Rvalue::Borrow(ref_type, borrow_kind, borrow_place.clone());
                                         let instruction = Instruction::Assign(ref_place.clone(), rvalue);
 
                                         if let Some(b) = mir.blocks.get_mut(current_block) {
@@ -2069,7 +2070,7 @@ impl<'a> AstToMir<'a> {
                 // Add assignment instruction (only if not struct literal, which already wrote to target)
                 if value.as_any().downcast_ref::<StructLiteral>().is_none() {
                     let place = Place::local_only(local_id);
-                    let rvalue = Rvalue::Use(TypeId(0), operand);
+                    let rvalue = Rvalue::Use(var_type, operand);
                     let instruction = Instruction::Assign(place, rvalue);
 
                     if let Some(b) = mir.blocks.get_mut(current_block) {
@@ -2102,7 +2103,7 @@ impl<'a> AstToMir<'a> {
 
         if let Some(b) = mir.blocks.get_mut(current_block) {
             b.terminator = Terminator::Call {
-                func: Operand::Constant(TypeId(0), Constant::Int(-1)), // -1 indicates print
+                func: Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(-1)), // -1 indicates print
                 args: vec![arg_op],
                 destination: None,
                 target: map_block,
@@ -2468,28 +2469,29 @@ impl<'a> AstToMir<'a> {
 
         // Handle different expression types
         if let Some(int_lit) = any.downcast_ref::<IntegerLiteral>() {
-            return (Operand::Constant(TypeId(0), Constant::Int(int_lit.value)), block);
+            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(int_lit.value)), block);
         }
         if let Some(string_lit) = any.downcast_ref::<StringLiteral>() {
             return (
-                Operand::Constant(TypeId(0), Constant::String(string_lit.value.clone())),
+                Operand::Constant(self.type_context.intern_type(ShahinType::Str), Constant::String(string_lit.value.clone())),
                 block,
             );
         }
         if let Some(bool_lit) = any.downcast_ref::<BooleanLiteral>() {
             return (
-                Operand::Constant(TypeId(0), Constant::Int(if bool_lit.value { 1 } else { 0 })),
+                Operand::Constant(self.type_context.intern_type(ShahinType::Boolean), Constant::Int(if bool_lit.value { 1 } else { 0 })),
                 block,
             );
         }
         if let Some(float_lit) = any.downcast_ref::<FloatLiteral>() {
-            return (Operand::Constant(TypeId(0), Constant::Float(float_lit.value)), block);
+            return (Operand::Constant(self.type_context.intern_type(ShahinType::Float), Constant::Float(float_lit.value)), block);
         }
         if let Some(ident) = any.downcast_ref::<Identifier>() {
             // First, try to find as a local variable.
             // Lowering always returns a copy; consuming contexts decide when to move.
             if let Some(local_id) = self.lookup_var(&ident.value) {
-                return (Operand::Copy(TypeId(0), Place::local_only(local_id)), block);
+                let ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                return (Operand::Copy(ty, Place::local_only(local_id)), block);
             }
 
             // If not found as local variable, check if it's a field of 'self' (ذات/هذا)
@@ -2526,15 +2528,15 @@ impl<'a> AstToMir<'a> {
                                     if let Some(b) = mir.blocks.get_mut(block) {
                                         b.push_instruction(Instruction::Assign(
                                             place.clone(),
-                                            Rvalue::FieldAccess { result_ty: TypeId(0),
-                                                object: Operand::Copy(TypeId(0), self_place),
+                                            Rvalue::FieldAccess { result_ty: type_id,
+                                                object: Operand::Copy(mir.locals[self_local_id].ty, self_place),
                                                 field: field_name.clone(),
                                                 struct_type: "".to_string(), // Will be resolved later
                                             },
                                         ));
                                     }
 
-                                    return (Operand::Copy(TypeId(0), place), block);
+                                    return (Operand::Copy(type_id, place), block);
                                 }
                             }
                         }
@@ -2583,15 +2585,15 @@ impl<'a> AstToMir<'a> {
                                             if let Some(b) = mir.blocks.get_mut(block) {
                                                 b.push_instruction(Instruction::Assign(
                                                     place.clone(),
-                                                    Rvalue::FieldAccess { result_ty: TypeId(0),
-                                                        object: Operand::Copy(TypeId(0), self_place),
+                                                    Rvalue::FieldAccess { result_ty: type_id,
+                                                        object: Operand::Copy(mir.locals[self_local_id].ty, self_place),
                                                         field: field_name.clone(),
                                                         struct_type: found_inst_name.clone(),
                                                     },
                                                 ));
                                             }
 
-                                            return (Operand::Copy(TypeId(0), place), block);
+                                            return (Operand::Copy(type_id, place), block);
                                         }
                                     }
                                 }
@@ -2616,15 +2618,15 @@ impl<'a> AstToMir<'a> {
                                 if let Some(b) = mir.blocks.get_mut(block) {
                                     b.push_instruction(Instruction::Assign(
                                         place.clone(),
-                                        Rvalue::FieldAccess { result_ty: TypeId(0),
-                                            object: Operand::Copy(TypeId(0), self_place),
+                                        Rvalue::FieldAccess { result_ty: type_id,
+                                            object: Operand::Copy(mir.locals[self_local_id].ty, self_place),
                                             field: field_name.clone(),
                                             struct_type: struct_name.clone(),
                                         },
                                     ));
                                 }
 
-                                return (Operand::Copy(TypeId(0), place), block);
+                                return (Operand::Copy(type_id, place), block);
                             }
                         }
                     }
@@ -2662,7 +2664,7 @@ impl<'a> AstToMir<'a> {
 
                     let borrow_place = place.clone();
                     let instruction =
-                        Instruction::Assign(ref_place.clone(), Rvalue::Borrow(TypeId(0), borrow_kind, place));
+                        Instruction::Assign(ref_place.clone(), Rvalue::Borrow(ref_type, borrow_kind, place));
 
                     if let Some(b) = mir.blocks.get_mut(block) {
                         let stmt_idx = b.instructions.len();
@@ -2670,7 +2672,7 @@ impl<'a> AstToMir<'a> {
                         self.register_borrow(mir, borrow_kind, borrow_place, block, stmt_idx);
                     }
 
-                    return (Operand::Copy(TypeId(0), ref_place), block);
+                    return (Operand::Copy(ref_type, ref_place), block);
                 }
             }
 
@@ -2705,7 +2707,7 @@ impl<'a> AstToMir<'a> {
 
                                     let instruction = Instruction::Assign(
                                         ref_place.clone(),
-                                        Rvalue::Borrow(TypeId(0), borrow_kind, borrow_place.clone()),
+                                        Rvalue::Borrow(ref_type, borrow_kind, borrow_place.clone()),
                                     );
 
                                     if let Some(b) = mir.blocks.get_mut(block) {
@@ -2714,7 +2716,7 @@ impl<'a> AstToMir<'a> {
                                         self.register_borrow(mir, borrow_kind, borrow_place, block, stmt_idx);
                                     }
 
-                                    return (Operand::Copy(TypeId(0), ref_place), block);
+                                    return (Operand::Copy(ref_type, ref_place), block);
                                 }
                             }
                         }
@@ -2722,7 +2724,7 @@ impl<'a> AstToMir<'a> {
                 }
             }
 
-            return (Operand::Constant(TypeId(0), Constant::Int(0)), block);
+            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), block);
         }
         if let Some(infix) = any.downcast_ref::<InfixExpression>() {
             return self.lower_infix_expression(infix, mir, block);
@@ -2738,11 +2740,11 @@ impl<'a> AstToMir<'a> {
         }
         if let Some(while_expr) = any.downcast_ref::<WhileExpression>() {
             let new_block = self.lower_while_expression(while_expr, mir, block);
-            return (Operand::Constant(TypeId(0), Constant::Int(0)), new_block); // While returns void/0
+            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), new_block); // While returns void/0
         }
         if let Some(while_let_expr) = any.downcast_ref::<WhileLetExpression>() {
             let new_block = self.lower_while_let_expression(while_let_expr, mir, block);
-            return (Operand::Constant(TypeId(0), Constant::Int(0)), new_block); // WhileLet returns void/0
+            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), new_block); // WhileLet returns void/0
         }
         if let Some(match_expr) = any.downcast_ref::<MatchExpression>() {
             return self.lower_match_expression(match_expr, mir, block);
@@ -2776,13 +2778,13 @@ impl<'a> AstToMir<'a> {
                 if let Some(ShahinType::Enum(_, variants)) = self.type_context.lookup(type_id) {
                     for (index, variant) in variants.iter().enumerate() {
                         if variant.name == *variant_name {
-                            return (Operand::Constant(TypeId(0), Constant::Int(index as i64)), block);
+                            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(index as i64)), block);
                         }
                     }
                 }
             }
             // Fallback: return 0
-            return (Operand::Constant(TypeId(0), Constant::Int(0)), block);
+            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), block);
         }
         // Handle dereference expressions: *ptr
         if let Some(deref_expr) = any.downcast_ref::<DereferenceExpression>() {
@@ -2804,7 +2806,7 @@ impl<'a> AstToMir<'a> {
                             if let Some(b) = mir.blocks.get_mut(b2) {
                                 b.push_instruction(Instruction::Assign(
                                     dest_place.clone(),
-                                    Rvalue::Use(TypeId(0), right_op.clone()),
+                                    Rvalue::Use(self.type_context.intern_type(ShahinType::Number), right_op.clone()),
                                 ));
                             }
                             return (right_op, b2);
@@ -2832,7 +2834,7 @@ impl<'a> AstToMir<'a> {
                     // Create the dereference instruction
                     let instruction = Instruction::Assign(
                         result_place.clone(),
-                        Rvalue::Dereference(TypeId(0), pointer_place),
+                        Rvalue::Dereference(var_type, pointer_place),
                     );
 
                     if let Some(b) = mir.blocks.get_mut(block) {
@@ -2840,11 +2842,11 @@ impl<'a> AstToMir<'a> {
                     }
 
                     // Return the result as an operand
-                    return (Operand::Copy(TypeId(0), result_place), block);
+                    return (Operand::Copy(var_type, result_place), block);
                 }
             }
             // If we can't find the variable, return 0
-            return (Operand::Constant(TypeId(0), Constant::Int(0)), block);
+            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), block);
         }
 
         // Handle ClosureLiteral (lambda/closure expression)
@@ -2881,36 +2883,36 @@ impl<'a> AstToMir<'a> {
                     "!" => {
                         b.push_instruction(Instruction::Assign(
                             result_place.clone(),
-                            Rvalue::UnaryOp(TypeId(0), UnaryOp::Not, right_op),
+                            Rvalue::UnaryOp(result_type, UnaryOp::Not, right_op),
                         ));
                     }
                     "-" => {
                         b.push_instruction(Instruction::Assign(
                             result_place.clone(),
-                            Rvalue::UnaryOp(TypeId(0), UnaryOp::Neg, right_op),
+                            Rvalue::UnaryOp(result_type, UnaryOp::Neg, right_op),
                         ));
                     }
                     "~" => {
                         // Bitwise NOT: value XOR -1
                         b.push_instruction(Instruction::Assign(
                             result_place.clone(),
-                            Rvalue::BinaryOp(TypeId(0), 
+                            Rvalue::BinaryOp(result_type, 
                                 BinaryOp::Xor,
                                 right_op,
-                                Operand::Constant(TypeId(0), Constant::Int(-1)),
+                                Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(-1)),
                             ),
                         ));
                     }
                     _ => {
                         b.push_instruction(Instruction::Assign(
                             result_place.clone(),
-                            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(0))),
+                            Rvalue::Use(result_type, Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0))),
                         ));
                     }
                 }
             }
 
-            return (Operand::Copy(TypeId(0), result_place), right_block);
+            return (Operand::Copy(result_type, result_place), right_block);
         }
 
         // Handle BlockExpression (blocks as expressions)
@@ -2919,7 +2921,7 @@ impl<'a> AstToMir<'a> {
         }
 
         // For other expressions, return 0 as placeholder
-        (Operand::Constant(TypeId(0), Constant::Int(0)), block)
+        (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), block)
     }
 
     /// Lower a Try-Catch expression to MIR
@@ -2990,7 +2992,7 @@ impl<'a> AstToMir<'a> {
             // Store the try result
             b.push_instruction(Instruction::Assign(
                 result_place.clone(),
-                Rvalue::Use(TypeId(0), try_result),
+                Rvalue::Use(result_type, try_result),
             ));
             b.terminator = Terminator::Goto(merge_block);
         }
@@ -3003,7 +3005,7 @@ impl<'a> AstToMir<'a> {
             let catch_place = Place::local_only(catch_local_id);
             b.push_instruction(Instruction::Assign(
                 catch_place,
-                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::String(String::new()))),
+                Rvalue::Use(catch_var_type, Operand::Constant(catch_var_type, Constant::String(String::new()))),
             ));
         }
 
@@ -3015,7 +3017,7 @@ impl<'a> AstToMir<'a> {
             let catch_place = Place::local_only(catch_local_id);
             b.push_instruction(Instruction::Assign(
                 catch_place,
-                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::String(String::new()))),
+                Rvalue::Use(catch_var_type, Operand::Constant(catch_var_type, Constant::String(String::new()))),
             ));
         }
 
@@ -3030,7 +3032,7 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(catch_end_block) {
             b.push_instruction(Instruction::Assign(
                 result_place.clone(),
-                Rvalue::Use(TypeId(0), catch_result),
+                Rvalue::Use(result_type, catch_result),
             ));
             b.terminator = Terminator::Goto(merge_block);
         }
@@ -3064,7 +3066,7 @@ impl<'a> AstToMir<'a> {
         self.try_block_locals = try_locals.into_iter().collect();
 
         // Return the result from the result local
-        let result_operand = Operand::Copy(TypeId(0), result_place);
+        let result_operand = Operand::Copy(result_type, result_place);
 
         (result_operand, merge_block)
     }
@@ -3109,7 +3111,7 @@ impl<'a> AstToMir<'a> {
             if let Some(b) = mir.blocks.get_mut(current_block) {
                 b.push_instruction(Instruction::Assign(
                     tag_place.clone(),
-                    Rvalue::FieldAccess { result_ty: TypeId(0),
+                    Rvalue::FieldAccess { result_ty: tag_type,
                         object: inner_operand.clone(),
                         field: "tag".to_string(),
                         struct_type: format!("enum_{}", enum_name),
@@ -3121,7 +3123,7 @@ impl<'a> AstToMir<'a> {
             // tag 0 = success (Ok/Some), tag 1 = error (Err/None)
             if let Some(b) = mir.blocks.get_mut(current_block) {
                 b.terminator = Terminator::SwitchInt {
-                    discr: Operand::Copy(TypeId(0), tag_place),
+                    discr: Operand::Copy(tag_type, tag_place),
                     targets: vec![(1, error_block)], // On error (tag=1), go to error block
                     otherwise: success_block,        // On success (tag=0), continue
                 };
@@ -3147,7 +3149,7 @@ impl<'a> AstToMir<'a> {
                 // Extract value from enum (second field)
                 b.push_instruction(Instruction::Assign(
                     value_place.clone(),
-                    Rvalue::FieldAccess { result_ty: TypeId(0),
+                    Rvalue::FieldAccess { result_ty: value_type,
                         object: inner_operand.clone(),
                         field: "value".to_string(),
                         struct_type: format!("enum_{}", enum_name),
@@ -3159,7 +3161,7 @@ impl<'a> AstToMir<'a> {
             }
 
             // Return from merge block with the unwrapped value
-            let result_operand = Operand::Move(TypeId(0), Place::local_only(value_local_id));
+            let result_operand = Operand::Move(value_type, Place::local_only(value_local_id));
             (result_operand, merge_block)
         } else {
             // Not an enum or couldn't determine type - pass through
@@ -3290,13 +3292,13 @@ impl<'a> AstToMir<'a> {
                 }
 
                 // Return a dummy operand - won't be used since we throw
-                return (Operand::Constant(TypeId(0), Constant::Int(0)), cleanup_block);
+                return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), cleanup_block);
             } else {
                 // No try-catch info - shouldn't happen but handle gracefully
                 if let Some(b) = mir.blocks.get_mut(current_block) {
                     b.terminator = Terminator::Unreachable;
                 }
-                return (Operand::Constant(TypeId(0), Constant::Int(0)), current_block);
+                return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), current_block);
             }
         } else {
             // Not in a try block - this is an unhandled exception
@@ -3304,7 +3306,7 @@ impl<'a> AstToMir<'a> {
             if let Some(b) = mir.blocks.get_mut(current_block) {
                 b.terminator = Terminator::Unreachable;
             }
-            return (Operand::Constant(TypeId(0), Constant::Int(0)), current_block);
+            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), current_block);
         }
     }
 
@@ -3412,7 +3414,7 @@ impl<'a> AstToMir<'a> {
             if let Some(block) = closure_mir.blocks.get_mut(entry) {
                 block.instructions.insert(0, Instruction::Assign(
                     Place::local_only(*val_local_id),
-                    Rvalue::Dereference(TypeId(0), Place::local_only(*ptr_local_id)),
+                    Rvalue::Dereference(closure_mir.locals[*val_local_id].ty, Place::local_only(*ptr_local_id)),
                 ));
             }
             println!(
@@ -3498,7 +3500,7 @@ impl<'a> AstToMir<'a> {
         // Return a constant operand with the closure name
         // The name will be resolved to a function pointer in IR generation
         // For now, we return a special marker that will be recognized
-        (Operand::Constant(TypeId(0), Constant::String(closure_name)), block)
+        (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::String(closure_name)), block)
     }
 
     fn lower_array_literal(
@@ -3536,11 +3538,11 @@ impl<'a> AstToMir<'a> {
             current_block = new_block;
             let field_place = place.clone().field(i as u32);
             if let Some(b) = mir.blocks.get_mut(current_block) {
-                b.push_instruction(Instruction::Assign(field_place, Rvalue::Use(TypeId(0), op)));
+                b.push_instruction(Instruction::Assign(field_place, Rvalue::Use(elem_type_id, op)));
             }
         }
 
-        (Operand::Copy(TypeId(0), place), current_block)
+        (Operand::Copy(type_id, place), current_block)
     }
 
     fn lower_index_expression(
@@ -3563,14 +3565,14 @@ impl<'a> AstToMir<'a> {
             if let Some(b) = mir.blocks.get_mut(b2) {
                 b.push_instruction(Instruction::Assign(
                     ret_place.clone(),
-                    Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), place)),
+                    Rvalue::Use(type_id, Operand::Copy(type_id, place)),
                 ));
             }
 
-            return (Operand::Copy(TypeId(0), ret_place), b2);
+            return (Operand::Copy(type_id, ret_place), b2);
         }
 
-        (Operand::Constant(TypeId(0), Constant::Int(0)), b2)
+        (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), b2)
     }
 
     fn lower_struct_literal(
@@ -3691,14 +3693,15 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(current_block) {
             b.push_instruction(Instruction::Assign(
                 place.clone(),
-                Rvalue::StructConstruct { result_ty: TypeId(0),
+                Rvalue::StructConstruct { result_ty: self.type_context.intern_type(ShahinType::Number),
                     struct_type: specialized_struct_name,
                     fields: field_values,
                 },
             ));
         }
 
-        (Operand::Copy(TypeId(0), place), current_block)
+        let result_ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.type_context.intern_type(ShahinType::Number) };
+        (Operand::Copy(result_ty, place), current_block)
     }
 
     /// Get the type of a field from a struct definition
@@ -3881,7 +3884,7 @@ impl<'a> AstToMir<'a> {
             } else {
                 // Non-primitive type, convert to copy to allow proper struct-level drop
                 self.moved_locals.remove(&local_id);
-                object_op = Operand::Copy(TypeId(0), p.clone());
+                object_op = Operand::Copy(mir.locals[local_id].ty, p.clone());
             }
         }
 
@@ -3907,10 +3910,10 @@ impl<'a> AstToMir<'a> {
                 if let Some(b) = mir.blocks.get_mut(current_block) {
                     b.push_instruction(Instruction::Assign(
                         deref_place.clone(),
-                        Rvalue::Dereference(TypeId(0), p),
+                        Rvalue::Dereference(type_id, p),
                     ));
                 }
-                object_op = Operand::Copy(TypeId(0), deref_place);
+                object_op = Operand::Copy(type_id, deref_place);
             } else {
                 break; // Should not happen for references
             }
@@ -3945,7 +3948,7 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(current_block) {
             b.push_instruction(Instruction::Assign(
                 place.clone(),
-                Rvalue::FieldAccess { result_ty: TypeId(0),
+                Rvalue::FieldAccess { result_ty: type_id,
                     object: object_op,
                     field: field_name,
                     struct_type,
@@ -3954,9 +3957,9 @@ impl<'a> AstToMir<'a> {
         }
 
         (if field_needs_drop {
-            Operand::Move(TypeId(0), place)
+            Operand::Move(type_id, place)
         } else {
-            Operand::Copy(TypeId(0), place)
+            Operand::Copy(type_id, place)
         }, current_block)
     }
 
@@ -4055,8 +4058,9 @@ impl<'a> AstToMir<'a> {
         // Create result local if it's used as an expression (or just always for simplicity)
         let result_local = self.next_local_id;
         self.next_local_id += 1;
+        let if_type = self.type_context.intern_type(ShahinType::Number);
         mir.add_local(
-            self.type_context.intern_type(ShahinType::Number),
+            if_type,
             Mutability::Mutable,
             None,
         );
@@ -4065,7 +4069,7 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(then_end) {
             b.push_instruction(Instruction::Assign(
                 result_place.clone(),
-                Rvalue::Use(TypeId(0), then_op),
+                Rvalue::Use(if_type, then_op),
             ));
             b.terminator = Terminator::Goto(merge_block);
         }
@@ -4078,13 +4082,13 @@ impl<'a> AstToMir<'a> {
                 } else {
                     // If it's a single statement (like another 'if'), lower it
                     let b = self.lower_statement(alt.as_ref(), mir, else_block);
-                    (Operand::Constant(TypeId(0), Constant::Int(0)), b)
+                    (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), b)
                 };
 
             if let Some(b) = mir.blocks.get_mut(else_end) {
                 b.push_instruction(Instruction::Assign(
                     result_place.clone(),
-                    Rvalue::Use(TypeId(0), else_op),
+                    Rvalue::Use(if_type, else_op),
                 ));
                 b.terminator = Terminator::Goto(merge_block);
             }
@@ -4093,13 +4097,13 @@ impl<'a> AstToMir<'a> {
             if let Some(b) = mir.blocks.get_mut(else_block) {
                 b.push_instruction(Instruction::Assign(
                     result_place.clone(),
-                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(0))),
+                    Rvalue::Use(if_type, Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0))),
                 ));
                 b.terminator = Terminator::Goto(merge_block);
             }
         }
 
-        (Operand::Copy(TypeId(0), result_place), merge_block)
+        (Operand::Copy(if_type, result_place), merge_block)
     }
 
     fn lower_enum_constructor(
@@ -4135,7 +4139,7 @@ impl<'a> AstToMir<'a> {
         }
 
         // Lower arguments (simplified: only first argument into i64 data)
-        let mut data_op = Operand::Constant(TypeId(0), Constant::Int(0));
+        let mut data_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0));
         if !enum_ctor.arguments.is_empty() {
             let (op, next_b) =
                 self.lower_expression(enum_ctor.arguments[0].as_ref(), mir, current_block);
@@ -4146,12 +4150,12 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(current_block) {
             b.push_instruction(Instruction::Assign(
                 place.clone(),
-                Rvalue::StructConstruct { result_ty: TypeId(0),
+                Rvalue::StructConstruct { result_ty: type_id,
                     struct_type: format!("enum_{}", enum_name).clone(),
                     fields: vec![
                         (
                             "tag".to_string(),
-                            Operand::Constant(TypeId(0), Constant::Int(variant_discriminant)),
+                            Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(variant_discriminant)),
                         ),
                         ("data".to_string(), data_op),
                     ],
@@ -4159,7 +4163,7 @@ impl<'a> AstToMir<'a> {
             ));
         }
 
-        (Operand::Copy(TypeId(0), place), current_block)
+        (Operand::Copy(type_id, place), current_block)
     }
 
     fn lower_match_expression(
@@ -4199,14 +4203,14 @@ impl<'a> AstToMir<'a> {
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.push_instruction(Instruction::Assign(
                             cond_place.clone(),
-                            Rvalue::BinaryOp(TypeId(0), 
+                            Rvalue::BinaryOp(bool_type, 
                                 BinaryOp::Eq,
                                 val_op.clone(),
-                                Operand::Constant(TypeId(0), Constant::Int(*v)),
+                                Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(*v)),
                             ),
                         ));
                         b.terminator = Terminator::SwitchInt {
-                            discr: Operand::Copy(TypeId(0), cond_place),
+                            discr: Operand::Copy(bool_type, cond_place),
                             targets: vec![(1, arm_body_block)],
                             otherwise: next_eval_block,
                         };
@@ -4222,14 +4226,14 @@ impl<'a> AstToMir<'a> {
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.push_instruction(Instruction::Assign(
                             cond_place.clone(),
-                            Rvalue::BinaryOp(TypeId(0), 
+                            Rvalue::BinaryOp(bool_type, 
                                 BinaryOp::Eq,
                                 val_op.clone(),
-                                Operand::Constant(TypeId(0), Constant::Int(if *v { 1 } else { 0 })),
+                                Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(if *v { 1 } else { 0 })),
                             ),
                         ));
                         b.terminator = Terminator::SwitchInt {
-                            discr: Operand::Copy(TypeId(0), cond_place),
+                            discr: Operand::Copy(bool_type, cond_place),
                             targets: vec![(1, arm_body_block)],
                             otherwise: next_eval_block,
                         };
@@ -4249,7 +4253,7 @@ impl<'a> AstToMir<'a> {
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.push_instruction(Instruction::Assign(
                             Place::local_only(local_id),
-                            Rvalue::Use(TypeId(0), val_op.clone()),
+                            Rvalue::Use(self.type_context.intern_type(ShahinType::Number), val_op.clone()),
                         ));
                         b.terminator = Terminator::Goto(arm_body_block);
                     }
@@ -4269,7 +4273,7 @@ impl<'a> AstToMir<'a> {
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.push_instruction(Instruction::Assign(
                             tag_place.clone(),
-                            Rvalue::FieldAccess { result_ty: TypeId(0),
+                            Rvalue::FieldAccess { result_ty: self.type_context.intern_type(ShahinType::Number),
                                 object: val_op.clone(),
                                 field: "tag".to_string(),
                                 struct_type: format!("enum_{}", actual_enum_name),
@@ -4291,7 +4295,7 @@ impl<'a> AstToMir<'a> {
                         }
                     }
 
-                    let tag_op = Operand::Move(TypeId(0), tag_place);
+                    let tag_op = Operand::Move(self.type_context.intern_type(ShahinType::Number), tag_place);
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.terminator = Terminator::SwitchInt {
                             discr: tag_op,
@@ -4320,7 +4324,7 @@ impl<'a> AstToMir<'a> {
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.push_instruction(Instruction::Assign(
                             tag_place.clone(),
-                            Rvalue::FieldAccess { result_ty: TypeId(0),
+                            Rvalue::FieldAccess { result_ty: self.type_context.intern_type(ShahinType::Number),
                                 object: val_op.clone(),
                                 field: "tag".to_string(),
                                 struct_type: format!("enum_{}", actual_enum_name),
@@ -4376,7 +4380,7 @@ impl<'a> AstToMir<'a> {
                         if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                             b.push_instruction(Instruction::Assign(
                                 payload_place.clone(),
-                            Rvalue::FieldAccess { result_ty: TypeId(0),
+                            Rvalue::FieldAccess { result_ty: payload_type_id,
                                 object: val_op.clone(),
                                 field: "tag".to_string(),
                                 struct_type: format!("enum_{}", actual_enum_name),
@@ -4385,7 +4389,7 @@ impl<'a> AstToMir<'a> {
                         }
                     }
 
-                    let tag_op = Operand::Move(TypeId(0), tag_place);
+                    let tag_op = Operand::Move(self.type_context.intern_type(ShahinType::Number), tag_place);
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.terminator = Terminator::SwitchInt {
                             discr: tag_op,
@@ -4412,7 +4416,7 @@ impl<'a> AstToMir<'a> {
             if let Some(b) = mir.blocks.get_mut(conseq_block) {
                 b.push_instruction(Instruction::Assign(
                     result_place.clone(),
-                    Rvalue::Use(TypeId(0), conseq_op),
+                    Rvalue::Use(var_type, conseq_op),
                 ));
                 b.terminator = Terminator::Goto(merge_block);
             }
@@ -4424,7 +4428,7 @@ impl<'a> AstToMir<'a> {
             b.terminator = Terminator::Goto(merge_block);
         }
 
-        (Operand::Copy(TypeId(0), result_place), merge_block)
+        (Operand::Copy(var_type, result_place), merge_block)
     }
 
     fn lower_while_expression(
@@ -4495,7 +4499,7 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(init_block) {
             b.push_instruction(Instruction::Assign(
                 place.clone(),
-                Rvalue::Use(TypeId(0), init_op.clone()),
+                Rvalue::Use(var_type, init_op.clone()),
             ));
         }
 
@@ -4507,10 +4511,10 @@ impl<'a> AstToMir<'a> {
             // For now, just analyze the else block without the binding
             // A proper implementation would handle the else case properly
             let alt_block = self.lower_statement(alt.as_ref(), mir, cons_block);
-            return (Operand::Constant(TypeId(0), Constant::Int(0)), alt_block);
+            return (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), alt_block);
         }
 
-        (Operand::Constant(TypeId(0), Constant::Int(0)), cons_block)
+        (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), cons_block)
     }
 
     fn lower_while_let_expression(
@@ -4555,7 +4559,7 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(init_block) {
             b.push_instruction(Instruction::Assign(
                 place.clone(),
-                Rvalue::Use(TypeId(0), init_op.clone()),
+                Rvalue::Use(var_type, init_op.clone()),
             ));
         }
 
@@ -4601,7 +4605,7 @@ impl<'a> AstToMir<'a> {
 
         let place = Place::local_only(local_id);
         if let Some(b) = mir.blocks.get_mut(current_block) {
-            b.push_instruction(Instruction::Assign(place.clone(), Rvalue::Use(TypeId(0), start_op)));
+            b.push_instruction(Instruction::Assign(place.clone(), Rvalue::Use(var_type, start_op)));
         }
 
         let cond_block = mir.add_block();
@@ -4622,10 +4626,10 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(cond_block) {
             b.push_instruction(Instruction::Assign(
                 cond_place.clone(),
-                Rvalue::BinaryOp(TypeId(0), BinaryOp::Le, Operand::Copy(TypeId(0), place.clone()), end_op.clone()),
+                Rvalue::BinaryOp(bool_type, BinaryOp::Le, Operand::Copy(var_type, place.clone()), end_op.clone()),
             ));
             b.terminator = Terminator::SwitchInt {
-                discr: Operand::Copy(TypeId(0), cond_place),
+                discr: Operand::Copy(bool_type, cond_place),
                 targets: vec![(1, body_block)],
                 otherwise: exit_block,
             };
@@ -4644,10 +4648,10 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(inc_block) {
             b.push_instruction(Instruction::Assign(
                 place.clone(),
-                Rvalue::BinaryOp(TypeId(0), 
+                Rvalue::BinaryOp(var_type, 
                     BinaryOp::Add,
-                    Operand::Copy(TypeId(0), place.clone()),
-                    Operand::Constant(TypeId(0), Constant::Int(1)),
+                    Operand::Copy(var_type, place.clone()),
+                    Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(1)),
                 ),
             ));
             b.terminator = Terminator::Goto(cond_block);
@@ -4740,7 +4744,7 @@ impl<'a> AstToMir<'a> {
                         if let Some(b) = mir.blocks.get_mut(b2) {
                             b.push_instruction(Instruction::Assign(
                                 dest_place.clone(),
-                                Rvalue::Use(TypeId(0), right_op.clone()),
+                                Rvalue::Use(self.type_context.intern_type(ShahinType::Number), right_op.clone()),
                             ));
                         }
                         return (right_op, b2);
@@ -4834,9 +4838,10 @@ impl<'a> AstToMir<'a> {
                                                     b.push_instruction(Instruction::Drop(dest_place.clone()));
                                                 }
                                                 let stmt_idx = b.instructions.len();
+                                                let dest_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.type_context.intern_type(ShahinType::Number) };
                                                 b.push_instruction(Instruction::Assign(
                                                     dest_place.clone(),
-                                                    Rvalue::Borrow(TypeId(0), borrow_kind, borrow_place.clone()),
+                                                    Rvalue::Borrow(dest_ty, borrow_kind, borrow_place.clone()),
                                                 ));
                                                 self.register_borrow(mir, borrow_kind, borrow_place, b2, stmt_idx);
                                             }
@@ -4868,16 +4873,18 @@ impl<'a> AstToMir<'a> {
 
                         let borrow_place = Place::local_only(src_id);
                         let stmt_idx = b.instructions.len();
+                        let dest_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.type_context.intern_type(ShahinType::Number) };
                         b.push_instruction(Instruction::Assign(
                             dest_place.clone(),
-                            Rvalue::Borrow(TypeId(0), borrow_kind, borrow_place.clone()),
+                            Rvalue::Borrow(dest_ty, borrow_kind, borrow_place.clone()),
                         ));
                         self.register_borrow(mir, borrow_kind, borrow_place, b2, stmt_idx);
                     } else {
                         // Normal assignment
+                        let dest_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.type_context.intern_type(ShahinType::Number) };
                         b.push_instruction(Instruction::Assign(
                             dest_place.clone(),
-                            Rvalue::Use(TypeId(0), right_op.clone()),
+                            Rvalue::Use(dest_ty, right_op.clone()),
                         ));
                     }
                 }
@@ -4914,13 +4921,13 @@ impl<'a> AstToMir<'a> {
 
         let place = Place::local_only(local_id);
         let instruction =
-            Instruction::Assign(place.clone(), Rvalue::BinaryOp(TypeId(0), op, left_op, right_op));
+            Instruction::Assign(place.clone(), Rvalue::BinaryOp(var_type, op, left_op, right_op));
 
         if let Some(b) = mir.blocks.get_mut(b2) {
             b.push_instruction(instruction);
         }
 
-        (Operand::Copy(TypeId(0), place), b2)
+        (Operand::Copy(var_type, place), b2)
     }
 
     fn lower_call_expression(
@@ -4950,7 +4957,7 @@ impl<'a> AstToMir<'a> {
 
         if let Some((fn_name, cap_names)) = closure_info {
             // This is a closure call - use the closure function name directly
-            let func_op = Operand::Constant(TypeId(0), Constant::String(fn_name.clone()));
+            let func_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::String(fn_name.clone()));
             let mut current_block = block;
             let mut args = Vec::new();
 
@@ -4963,7 +4970,8 @@ impl<'a> AstToMir<'a> {
                         let place = Place::local_only(local_id);
                         match cap_mode {
                             CaptureMode::Move => {
-                                args.push(Operand::Move(TypeId(0), place));
+                                let move_ty = if local_id < mir.locals.len() { mir.locals[local_id].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                                args.push(Operand::Move(move_ty, place));
                                 println!(
                                     "  [Closure Call] تمرير '{}' (local_id={}, mode=Move) بالنقل",
                                     cap_name, local_id
@@ -4994,7 +5002,7 @@ impl<'a> AstToMir<'a> {
                                 mir.blocks[borrow_block].instructions.push(
                                     Instruction::Assign(
                                         Place::local_only(ref_local),
-                                        Rvalue::Borrow(TypeId(0), borrow_kind, place.clone()),
+                                        Rvalue::Borrow(ref_type, borrow_kind, place.clone()),
                                     )
                                 );
 
@@ -5009,7 +5017,7 @@ impl<'a> AstToMir<'a> {
                                 mir.blocks[borrow_block].terminator = Terminator::Goto(after_borrow);
                                 current_block = after_borrow;
 
-                                args.push(Operand::Copy(TypeId(0), Place::local_only(ref_local)));
+                                args.push(Operand::Copy(ref_type, Place::local_only(ref_local)));
                                 println!(
                                     "  [Closure Call] تمرير '{}' (local_id={}, mode={:?}) كـ reference (ref_local={})",
                                     cap_name, local_id, cap_mode, ref_local
@@ -5057,7 +5065,7 @@ impl<'a> AstToMir<'a> {
                     return_type: Some(var_type),
                 };
             }
-            return (Operand::Copy(TypeId(0), dest), map_block);
+            return (Operand::Copy(var_type, dest), map_block);
         }
 
         // Check if function is a local variable (but not a closure)
@@ -5105,7 +5113,7 @@ impl<'a> AstToMir<'a> {
                     return_type: Some(var_type),
                 };
             }
-            return (Operand::Copy(TypeId(0), dest), map_block);
+            return (Operand::Copy(var_type, dest), map_block);
         }
 
         let mut func_name = if let Some(ident) = call
@@ -5147,7 +5155,7 @@ impl<'a> AstToMir<'a> {
                     return_type: Some(var_type),
                 };
             }
-            return (Operand::Copy(TypeId(0), dest), map_block);
+            return (Operand::Copy(var_type, dest), map_block);
         };
 
         // Check if this is a generic function call and if so, use the specialized name
@@ -5591,7 +5599,7 @@ impl<'a> AstToMir<'a> {
             }
         };
 
-        let func_op = Operand::Constant(TypeId(0), Constant::String(func_name.clone()));
+        let func_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::String(func_name.clone()));
 
         let mut current_block = block;
         let mut args = Vec::new();
@@ -5612,7 +5620,8 @@ impl<'a> AstToMir<'a> {
                     if needs_borrow {
                         // Undo the Move -> use Copy instead so the NLL checker doesn't flag reuse
                         self.moved_locals.remove(&place.local());
-                        arg_op = Operand::Copy(TypeId(0), place.clone());
+                        let copy_ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.type_context.intern_type(ShahinType::Number) };
+                        arg_op = Operand::Copy(copy_ty, place.clone());
                     }
                 }
             }
@@ -5636,7 +5645,7 @@ impl<'a> AstToMir<'a> {
                     return_type: Some(var_type),
                 };
             }
-            (Operand::Constant(TypeId(0), Constant::Int(0)), map_block)
+            (Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0)), map_block)
         } else {
             let local_id = self.next_local_id;
             self.next_local_id += 1;
@@ -5655,7 +5664,7 @@ impl<'a> AstToMir<'a> {
                 };
             }
 
-            (Operand::Copy(TypeId(0), dest), map_block)
+            (Operand::Copy(var_type, dest), map_block)
         }
     }
 
@@ -5734,7 +5743,7 @@ impl<'a> AstToMir<'a> {
 
                 // Lower arguments
                 let mut current_block = block;
-                let mut data_op = Operand::Constant(TypeId(0), Constant::Int(0));
+        let mut data_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(0));
 
                 if !call.arguments.is_empty() {
                     // For enum constructors, the first argument is the data
@@ -5748,12 +5757,12 @@ impl<'a> AstToMir<'a> {
                 if let Some(b) = mir.blocks.get_mut(current_block) {
                     b.push_instruction(Instruction::Assign(
                         place.clone(),
-                        Rvalue::StructConstruct { result_ty: TypeId(0),
+                        Rvalue::StructConstruct { result_ty: enum_type_id,
                             struct_type: format!("enum_{}", enum_name),
                             fields: vec![
                                 (
                                     "tag".to_string(),
-                                    Operand::Constant(TypeId(0), Constant::Int(variant_discriminant)),
+                                    Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::Int(variant_discriminant)),
                                 ),
                                 ("data".to_string(), data_op),
                             ],
@@ -5761,7 +5770,7 @@ impl<'a> AstToMir<'a> {
                     ));
                 }
 
-                return (Operand::Copy(TypeId(0), place), current_block);
+                return (Operand::Copy(enum_type_id, place), current_block);
             }
         }
 
@@ -5777,7 +5786,7 @@ impl<'a> AstToMir<'a> {
                 // Primitive type, keep as move
             } else {
                 self.moved_locals.remove(&local_id);
-                receiver_op = Operand::Copy(TypeId(0), p.clone());
+                receiver_op = Operand::Copy(mir.locals[local_id].ty, p.clone());
             }
         }
 
@@ -5795,10 +5804,10 @@ impl<'a> AstToMir<'a> {
                     if let Some(b) = mir.blocks.get_mut(current_block) {
                         b.push_instruction(Instruction::Assign(
                             deref_place.clone(),
-                            Rvalue::Dereference(TypeId(0), p.clone()),
+                            Rvalue::Dereference(type_id, p.clone()),
                         ));
                     }
-                    receiver_op = Operand::Move(TypeId(0), deref_place);
+                    receiver_op = Operand::Move(type_id, deref_place);
                 } else {
                     break;
                 }
@@ -5861,7 +5870,7 @@ impl<'a> AstToMir<'a> {
                     let stmt_idx = b.instructions.len();
                     b.push_instruction(Instruction::Assign(
                         borrow_place.clone(),
-                        Rvalue::Borrow(TypeId(0), borrow_kind, p.clone()),
+                        Rvalue::Borrow(ref_ty, borrow_kind, p.clone()),
                     ));
                     self.register_borrow(
                         mir,
@@ -5871,7 +5880,7 @@ impl<'a> AstToMir<'a> {
                         stmt_idx,
                     );
                 }
-                receiver_op = Operand::Move(TypeId(0), borrow_place);
+                receiver_op = Operand::Move(ref_ty, borrow_place);
             } else if let Operand::Constant(_, _) = &receiver_op {
                 // Move constant to local then borrow
                 let temp_local = self.next_local_id;
@@ -5883,12 +5892,12 @@ impl<'a> AstToMir<'a> {
                 if let Some(b) = mir.blocks.get_mut(current_block) {
                     b.push_instruction(Instruction::Assign(
                         temp_place.clone(),
-                        Rvalue::Use(TypeId(0), receiver_op.clone()),
+                        Rvalue::Use(type_id, receiver_op.clone()),
                     ));
                     let stmt_idx = b.instructions.len();
                     b.push_instruction(Instruction::Assign(
                         borrow_place.clone(),
-                        Rvalue::Borrow(TypeId(0), borrow_kind, temp_place.clone()),
+                        Rvalue::Borrow(ref_ty, borrow_kind, temp_place.clone()),
                     ));
                     self.register_borrow(
                         mir,
@@ -5898,7 +5907,7 @@ impl<'a> AstToMir<'a> {
                         stmt_idx,
                     );
                 }
-                receiver_op = Operand::Move(TypeId(0), borrow_place);
+                receiver_op = Operand::Move(ref_ty, borrow_place);
             }
         }
 
@@ -6009,7 +6018,7 @@ impl<'a> AstToMir<'a> {
         let func_name = NameSanitizer::sanitize(&raw_func_name);
 
         // Create a constant for the function name
-        let func_op = Operand::Constant(TypeId(0), Constant::String(func_name.clone()));
+        let func_op = Operand::Constant(self.type_context.intern_type(ShahinType::Number), Constant::String(func_name.clone()));
 
         // Convert receiver to pointer if needed
         // The method expects a pointer (&T) but we might be passing the value directly
@@ -6047,7 +6056,7 @@ impl<'a> AstToMir<'a> {
 
                 if let Operand::Move(_, p) | Operand::Copy(_, p) = &receiver_op {
                     let bk = if receiver_is_mut { BorrowKind::Mutable } else { BorrowKind::Shared };
-                    let borrow_rvalue = Rvalue::Borrow(TypeId(0), bk, p.clone());
+                    let borrow_rvalue = Rvalue::Borrow(addr_type_id, bk, p.clone());
                     if let Some(b) = mir.blocks.get_mut(current_block) {
                         let stmt_idx = b.instructions.len();
                         b.push_instruction(Instruction::Assign(addr_place.clone(), borrow_rvalue));
@@ -6061,7 +6070,7 @@ impl<'a> AstToMir<'a> {
                     }
                 }
 
-                Operand::Move(TypeId(0), addr_place)
+                Operand::Move(addr_type_id, addr_place)
             }
         } else {
             receiver_op
@@ -6120,7 +6129,7 @@ impl<'a> AstToMir<'a> {
             };
         }
 
-        (Operand::Copy(TypeId(0), dest), map_block)
+        (Operand::Copy(var_type, dest), map_block)
     }
 
     /// Get the struct name of an expression (if it is a struct or reference to one)

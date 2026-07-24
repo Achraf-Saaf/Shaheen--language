@@ -269,6 +269,7 @@ pub fn constant_propagation(blocks: &mut Vec<BasicBlock>) -> usize {
 }
 
 /// Fold constant with known constant map
+/// NOTE: TypeId(0) is kept as a placeholder — types propagate from original operands.
 fn fold_constant_with_map(rvalue: &Rvalue, const_map: &std::collections::HashMap<LocalId, Constant>) -> Option<Rvalue> {
     match rvalue {
         Rvalue::BinaryOp(_, op, lhs, rhs) => {
@@ -331,6 +332,8 @@ fn fold_constant(rvalue: &Rvalue) -> Option<Rvalue> {
 }
 
 /// Fold binary operation
+/// NOTE: TypeId(0) is kept as a placeholder — these functions operate on Constant values
+/// without type context; types propagate correctly from the original operands.
 fn fold_binary_op(op: &BinaryOp, lhs: &Constant, rhs: &Constant) -> Option<Rvalue> {
     match (op, lhs, rhs) {
         (BinaryOp::Add, Constant::Int(a), Constant::Int(b)) => {
@@ -377,6 +380,7 @@ fn fold_binary_op(op: &BinaryOp, lhs: &Constant, rhs: &Constant) -> Option<Rvalu
 }
 
 /// Fold unary operation
+/// NOTE: TypeId(0) is kept as a placeholder — types propagate from original operands.
 fn fold_unary_op(op: &UnaryOp, operand: &Constant) -> Option<Rvalue> {
     match (op, operand) {
         (UnaryOp::Not, Constant::Bool(b)) => {
@@ -563,6 +567,8 @@ pub fn global_value_numbering(functions: &mut Vec<crate::mir::MirFunction>) -> u
     total_changes
 }
 
+/// GVN: replace redundant rvalue with copy of existing local
+/// NOTE: TypeId(0) is kept as a placeholder — types propagate from original operands.
 fn gvn_on_function(func: &mut crate::mir::MirFunction) -> usize {
     let mut changes = 0;
     let mut value_table: std::collections::HashMap<u64, LocalId> = std::collections::HashMap::new();

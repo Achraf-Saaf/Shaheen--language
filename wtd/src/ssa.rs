@@ -207,7 +207,7 @@ fn insert_phi_nodes(mir: &mut MirFunction, df: &[HashSet<BlockId>]) -> Vec<(Bloc
                     // Use a copy as placeholder for phi node
                     block.instructions.insert(0, Instruction::Assign(
                         Place::local_only(phi_local),
-                        Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(local_id))),
+                        Rvalue::Use(local_ty, Operand::Copy(local_ty, Place::local_only(local_id))),
                     ));
                     
                     phi_nodes.push((frontier, phi_local));
@@ -463,14 +463,14 @@ fn resolve_phi_nodes(mir: &mut MirFunction) -> (usize, usize) {
         // Collect phi placeholder nodes at the beginning of the block (first copy instruction)
         if let Some(block) = mir.blocks.get(block_id) {
             if let Some(instr) = block.instructions.first() {
-                if let Instruction::Assign(place, Rvalue::Use(_, Operand::Copy(_, src))) = instr {
-                    phi_instructions.push((place.clone(), src.clone()));
+                if let Instruction::Assign(place, Rvalue::Use(ty, Operand::Copy(_, src))) = instr {
+                    phi_instructions.push((place.clone(), src.clone(), *ty));
                 }
             }
         }
 
         // For each phi placeholder, insert copies on predecessor edges
-        for (phi_place, src_place) in &phi_instructions {
+        for (phi_place, src_place, ty) in &phi_instructions {
             let preds = get_predecessors(mir, block_id);
             
             for pred_block in preds {
@@ -480,7 +480,7 @@ fn resolve_phi_nodes(mir: &mut MirFunction) -> (usize, usize) {
                     let insert_pos = pred_block_mut.instructions.len();
                     pred_block_mut.instructions.insert(insert_pos, Instruction::Assign(
                         phi_place.clone(),
-                        Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), src_place.clone())),
+                        Rvalue::Use(*ty, Operand::Copy(*ty, src_place.clone())),
                     ));
                     copies_inserted += 1;
                 }

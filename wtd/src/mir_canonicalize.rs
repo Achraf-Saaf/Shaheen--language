@@ -174,9 +174,9 @@ fn normalize_terminators(mir: &mut MirFunction) -> usize {
             Terminator::Goto(_) => {}
             Terminator::SwitchInt { discr, targets, .. } => {
                 // Normalize discr: if it's a Copy of a constant, replace with Constant
-                if let Operand::Copy(_, place) = discr {
+                if let Operand::Copy(ty, place) = discr {
                     if let Some(c) = const_map.get(&place.local()) {
-                        *discr = Operand::Constant(TypeId(0), c.clone());
+                        *discr = Operand::Constant(*ty, c.clone());
                         changes += 1;
                     }
                 }
@@ -186,9 +186,9 @@ fn normalize_terminators(mir: &mut MirFunction) -> usize {
             Terminator::Call { args, .. } => {
                 // Normalize args: replace Copy(const) with Constant
                 for arg in args.iter_mut() {
-                    if let Operand::Copy(_, place) = arg {
+                    if let Operand::Copy(ty, place) = arg {
                         if let Some(c) = const_map.get(&place.local()) {
-                            *arg = Operand::Constant(TypeId(0), c.clone());
+                            *arg = Operand::Constant(*ty, c.clone());
                             changes += 1;
                         }
                     }
@@ -249,10 +249,10 @@ fn normalize_constants(mir: &mut MirFunction) -> usize {
     for block in &mut mir.blocks {
         for instr in &mut block.instructions {
             if let Instruction::Assign(_, ref mut rvalue) = instr {
-                if let Rvalue::BinaryOp(_, op, ref lhs, ref rhs) = rvalue {
+                if let Rvalue::BinaryOp(ty, op, ref lhs, ref rhs) = rvalue {
                     if let (Some(lv), Some(rv)) = (eval_const_operand(lhs), eval_const_operand(rhs)) {
                         if let Some(result) = eval_binary_op(*op, lv, rv) {
-                            *rvalue = Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), result));
+                            *rvalue = Rvalue::Use(*ty, Operand::Constant(*ty, result));
                             changes += 1;
                         }
                     }
