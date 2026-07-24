@@ -853,6 +853,63 @@ fn typed_mir_type_extraction_helpers_exist() {
     println!("INV-TM2: type extraction helpers exist ✓");
 }
 
+/// Phase E0.5: INV-TM4 — SemanticArena primitive helpers must exist
+/// and ast_to_mir.rs must not intern new primitive types after E1 completes.
+#[test]
+fn phase_e_no_new_primitive_interns() {
+    let helpers = read_source("src/semantic_arena.rs");
+    let ast = read_source("src/ast_to_mir.rs");
+
+    // E0: SemanticArena must have primitive helpers
+    assert!(helpers.contains("fn number_type(&self) -> TypeId"),
+        "E0 VIOLATION: SemanticArena::number_type() not found");
+    assert!(helpers.contains("fn boolean_type(&self) -> TypeId"),
+        "E0 VIOLATION: SemanticArena::boolean_type() not found");
+    assert!(helpers.contains("fn float_type(&self) -> TypeId"),
+        "E0 VIOLATION: SemanticArena::float_type() not found");
+    assert!(helpers.contains("fn string_type(&self) -> TypeId"),
+        "E0 VIOLATION: SemanticArena::string_type() not found");
+    assert!(helpers.contains("fn void_type(&self) -> TypeId"),
+        "E0 VIOLATION: SemanticArena::void_type() not found");
+
+    // E1: Count primitive intern_type() calls in ast_to_mir.rs
+    let primitives = [
+        ("Number", ast.matches("intern_type(ShahinType::Number)").count()),
+        ("Boolean", ast.matches("intern_type(ShahinType::Boolean)").count()),
+        ("Str", ast.matches("intern_type(ShahinType::Str)").count()),
+        ("Float", ast.matches("intern_type(ShahinType::Float)").count()),
+        ("Unknown", ast.matches("intern_type(ShahinType::Unknown)").count()),
+    ];
+
+    let total: usize = primitives.iter().map(|(_, c)| c).sum();
+    let baseline = 82; // E0.5a measurement (2026-07-24)
+
+    println!("=== INV-TM4: Phase E Primitive Migration Status ===");
+    for (name, count) in &primitives {
+        if *count > 0 {
+            println!("  {}::intern_type(ShahinType::{}) = {} ← MIGRATE", "self.type_context", name, count);
+        } else {
+            println!("  {}::intern_type(ShahinType::{}) = 0 ✓", "self.type_context", name);
+        }
+    }
+    println!("  Total: {} / {}", total, baseline);
+    println!("================================================");
+
+    // Gate: after E1 completes, total must be 0
+    // For now, just track the baseline
+    assert!(
+        total <= baseline,
+        "REGRESSION: primitive intern_type() count {} exceeds baseline {}. New primitives were added without migrating to SemanticArena.",
+        total, baseline
+    );
+
+    if total == 0 {
+        println!("INV-TM4: All primitives migrated to SemanticArena ✓");
+    } else {
+        println!("INV-TM4: {} primitive calls remaining (baseline: {})", total, baseline);
+    }
+}
+
 // ========== Summary Test ==========
 
 #[test]
@@ -896,5 +953,6 @@ fn architecture_invariants_summary() {
     println!("    TYPED:  Arena-First Resolution .. STATIC ✓");
     println!("    TYPED:  resolve Helper .......... STATIC ✓");
     println!("    TYPED:  INV-TM2 Type Check ..... STATIC ✓");
+    println!("    PHASE:  INV-TM4 Primitives ..... STATIC ✓");
     println!("============================================");
 }

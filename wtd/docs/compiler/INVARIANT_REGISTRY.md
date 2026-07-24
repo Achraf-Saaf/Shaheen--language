@@ -984,6 +984,25 @@ Health = 77.5%
 
 ## Version History
 
+### Phase E: AstToMir TypeContext Elimination — Exit Criteria
+
+| Phase | Goal | Exit Criteria |
+|-------|------|---------------|
+| **E0** | Infrastructure | ✅ Done — SemanticArena primitive helpers built. INV-TM4 CI guard. |
+| **E1** | Primitive allocation | Primitive `intern_type()` calls in ast_to_mir.rs = 0. Primitive lookups = SemanticArena only. INV-TM4 test passes with count=0. |
+| **E2** | Composite allocation | Composite `intern_type()` calls → arena helpers. `function_return_types` / `struct_definitions` map to arena TypeIds. |
+| **E3** | lookup() migration | All `type_context.lookup()` → `semantic.arena().lookup_type()`. |
+| **E4** | Dynamic type calls | Handle `intern_type_from_ast()`, `lookup()`, dynamic kind-based. |
+| **E5** | Delete TypeContext | `type_context` field removed from AstToMir. `TypeContext` dead in ast_to_mir.rs. |
+
+**E0.5a Baseline (2026-07-24):**
+- Number: 69, Boolean: 6, Str: 3, Float: 2, Unknown: 2 → **82 total**
+- 81 via `self.type_context.intern_type(...)`, 1 via `self.type_context_mut().intern_type(...)`
+
+---
+
+- v2.4 (2026-07-24): Phase E0.5 — INV-TM4 CI guard added (source-code scanner: counts primitive intern_type calls, gates baseline regression). 33/33 Architecture CI.
+
 - v2.3 (2026-07-24): Typed MIR Phase D — TypeContext removed from MirToIr struct. Arena-only resolution. generate_ir_from_mir() bridge. 30 callers updated across 10 files. Zero type_context fallbacks in mir_to_ir.rs. 718/718 + 30/30 Architecture CI.
 - v2.2 (2026-07-23): Typed MIR Phase B — SemanticArena threaded into mir_to_ir.rs. resolve_shahin_type() helper (arena-first, type_context fallback). 40 callers updated. 3 Architecture CI tests for INV-TM1. type_context usages reduced 16→6.
 - v2.1 (2026-07-23): INV-08 migration complete — 0 violations. All `node_type_ids` direct access eliminated. Added `iter_node_type_ids()` API. OwnershipPass field renamed to `type_id_map`.
