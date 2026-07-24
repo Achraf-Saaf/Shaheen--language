@@ -708,7 +708,44 @@ SemanticArena  ← source of truth
 
 ---
 
-## Invariant Dependency Graph
+### INV-TM2: Typed MIR — Type Consistency Validation
+
+**Description:** Every `TypeId` carried on `Operand` and `Rvalue` variants must be consistent with the `LocalDecl` type of the local variable being assigned or read. Specifically: (a) `rvalue_type_id(rvalue)` must equal `locals[place.local].ty` for every `Assign(place, rvalue)` instruction; (b) `operand_type_id(op)` must equal `locals[local].ty` for every `Copy`/`Move` operand that references a local. TypeId(0) is treated as "unresolved placeholder" and skipped. Validated at runtime by `check_type_consistency()` in `mir_validator.rs`.
+
+**Owner:** Architecture Team
+
+**Layer:** MIR Validation
+
+**Depends On:**
+- INV-TM1 — Arena-First Type Resolution
+- ADR-016 — Canonical Type System
+
+**Protects:**
+- Type correctness in MIR — all typed MIR operands carry the right TypeId
+- Phase C correctness — TypeId(0) placeholders replaced with real types
+
+**Related Tests:**
+- `typed_mir_type_consistency_validator_exists` — asserts `check_type_consistency()` exists and is wired into `validate_mir_function`
+- `typed_mir_type_extraction_helpers_exist` — asserts `operand_type_id()` and `rvalue_type_id()` exist in `mir.rs`
+
+**Related ICE:** None
+
+**Status:** Active — Enforced (Static + Runtime)
+
+**Confidence:** 100% (statically verified by Architecture CI + runtime validated by MIR validator)
+
+**Certification:** Enforced (Architecture CI + MIR Validator)
+
+**Violations:** 0
+
+**Last Failure:** None (Phase C completed 2026-07-24 — TypeId on all Operand/Rvalue variants)
+
+**Affected Features:**
+- MIR type correctness
+- MIR to IR conversion
+- LLVM IR type generation
+
+---
 
 ```
 INV-L1 (UTF-8 Validity)

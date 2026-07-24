@@ -1517,3 +1517,24 @@ fn terminator_to_json(term: &Terminator) -> String {
         }
     }
 }
+
+/// Extract the TypeId carried by an Operand.
+pub fn operand_type_id(op: &Operand) -> TypeId {
+    match op {
+        Operand::Copy(tid, _) | Operand::Move(tid, _) | Operand::Constant(tid, _) => *tid,
+    }
+}
+
+/// Extract the TypeId carried by an Rvalue.
+pub fn rvalue_type_id(rv: &Rvalue) -> TypeId {
+    match rv {
+        Rvalue::Use(tid, _)
+        | Rvalue::Borrow(tid, _, _)
+        | Rvalue::BinaryOp(tid, _, _, _)
+        | Rvalue::UnaryOp(tid, _, _)
+        | Rvalue::Cast(tid, _, _)
+        | Rvalue::Dereference(tid, _) => *tid,
+        Rvalue::FieldAccess { result_ty, .. }
+        | Rvalue::StructConstruct { result_ty, .. } => *result_ty,
+    }
+}

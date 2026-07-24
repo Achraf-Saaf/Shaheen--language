@@ -233,6 +233,10 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
     let ownership_errors = check_ownership_invariants(mir, &reachable);
     errors.extend(ownership_errors);
 
+    // 15. INV-TM2: فحص اتساق الأنواع — TypeId على كل Operand/Rvalue يجب أن يطابق نوع Local المخصص
+    let type_errors = check_type_consistency(mir);
+    errors.extend(type_errors);
+
     let valid = errors.is_empty();
 
     MirValidationResult {
@@ -704,6 +708,102 @@ impl MirValidationResult {
             println!("   ⚠ {}", w);
         }
     }
+}
+
+/// INV-TM2: فحص اتساق الأنواع في MIR
+/// TypeId على كل Operand و Rvalue يجب أن يطابق نوع Local المرجعي.
+/// - Assign(place, rvalue): rvalue_type_id(rvalue) == locals[place.local].ty
+/// - Operand::Copy/Move(TypeId, Place::Local{l}): TypeId == locals[l].ty
+/// - Operand::Constant(TypeId, _): لا يُتحقق منه (الثوابت لها أنواعها الخاصة)
+/// TypeId(0) treated as "unresolved placeholder" — skip check when either side is TypeId(0).
+fn check_type_consistency(mir: &MirFunction) -> Vec<MirValidationError> {
+    use crate::mir::{operand_type_id, rvalue_type_id};
+    let mut errors = Vec::new();
+
+    for (block_idx, block) in mir.blocks.iter().enumerate() {
+        for (instr_idx, instr) in block.instructions.iter().enumerate() {
+            if let Instruction::Assign(place, rvalue) = instr {
+                // INV-TM2a: Rvalue TypeId should match the assigned local's type
+                if let Place::Local { local, projection } = place {
+                    if projection.is_empty() && *local < mir.locals.len() {
+                        let local_ty = mir.locals[*local].ty;
+                        let rv_tid = rvalue_type_id(rvalue);
+                        if rv_tid.0 != 0 && local_ty.0 != 0 && rv_tid != local_ty {
+                            errors.push(MirValidationError {
+                                message: format!(
+                                    "INV-TM2a: Rvalue TypeId({}) does not match local {} TypeId({})",
+                                    rv_tid.0, local, local_ty.0
+                                ),
+                                block: Some(block_idx),
+                                instruction: Some(instr_idx),
+                            });
+                        }
+                    }
+                }
+
+                // INV-TM2b: Operand TypeId should match the local it reads from
+                let operands: Vec<&Operand> = match rvalue {
+                    Rvalue::Use(_, op) => vec![op],
+                    Rvalue::BinaryOp(_, _, l, r) => vec![l, r],
+                    Rvalue::UnaryOp(_, _, op) => vec![op],
+                    Rvalue::Cast(_, op, _) => vec![op],
+                    Rvalue::FieldAccess { object, .. } => vec![object],
+                    Rvalue::StructConstruct { fields, .. } => {
+                        fields.iter().map(|(_, op)| op).collect()
+                    }
+                    _ => vec![],
+                };
+
+                for op in operands {
+                    if let Operand::Copy(tid, Place::Local { local, projection })
+                    | Operand::Move(tid, Place::Local { local, projection }) = op
+                    {
+                        if projection.is_empty() && *local < mir.locals.len() {
+                            let local_ty = mir.locals[*local].ty;
+                            if tid.0 != 0 && local_ty.0 != 0 && *tid != local_ty {
+                                errors.push(MirValidationError {
+                                    message: format!(
+                                        "INV-TM2b: Operand TypeId({}) does not match local {} TypeId({})",
+                                        tid.0, local, local_ty.0
+                                    ),
+                                    block: Some(block_idx),
+                                    instruction: Some(instr_idx),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check terminator operands
+        let term_ops: Vec<&Operand> = match &block.terminator {
+            Terminator::Return { value: Some(op) } => vec![op],
+            Terminator::Call { args, .. } => args.iter().collect(),
+            _ => vec![],
+        };
+        for op in term_ops {
+            if let Operand::Copy(tid, Place::Local { local, projection })
+            | Operand::Move(tid, Place::Local { local, projection }) = op
+            {
+                if projection.is_empty() && *local < mir.locals.len() {
+                    let local_ty = mir.locals[*local].ty;
+                    if tid.0 != 0 && local_ty.0 != 0 && *tid != local_ty {
+                        errors.push(MirValidationError {
+                            message: format!(
+                                "INV-TM2b: Terminator operand TypeId({}) does not match local {} TypeId({})",
+                                tid.0, local, local_ty.0
+                            ),
+                            block: Some(block_idx),
+                            instruction: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    errors
 }
 
 #[cfg(test)]

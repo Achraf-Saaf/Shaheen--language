@@ -810,6 +810,49 @@ fn typed_mir_resolve_helper_exists() {
     println!("TYPED MIR: resolve_shahin_type() helper exists ✓");
 }
 
+/// Typed MIR: INV-TM2 — check_type_consistency must exist in mir_validator.rs
+/// and must be called from validate_mir_function.
+#[test]
+fn typed_mir_type_consistency_validator_exists() {
+    let content = read_source("src/mir_validator.rs");
+
+    assert!(
+        content.contains("fn check_type_consistency("),
+        "INV-TM2 VIOLATION: check_type_consistency() function not found in mir_validator.rs"
+    );
+
+    assert!(
+        content.contains("check_type_consistency(mir)"),
+        "INV-TM2 VIOLATION: check_type_consistency is not called from validate_mir_function"
+    );
+
+    // Must reference INV-TM2a and INV-TM2b
+    assert!(
+        content.contains("INV-TM2a") && content.contains("INV-TM2b"),
+        "INV-TM2 VIOLATION: validator must implement both INV-TM2a (rvalue) and INV-TM2b (operand) checks"
+    );
+
+    println!("INV-TM2: type consistency validator exists ✓");
+}
+
+/// Typed MIR: INV-TM2 — operand_type_id and rvalue_type_id helpers must exist in mir.rs
+#[test]
+fn typed_mir_type_extraction_helpers_exist() {
+    let content = read_source("src/mir.rs");
+
+    assert!(
+        content.contains("pub fn operand_type_id("),
+        "INV-TM2 VIOLATION: operand_type_id() helper not found in mir.rs"
+    );
+
+    assert!(
+        content.contains("pub fn rvalue_type_id("),
+        "INV-TM2 VIOLATION: rvalue_type_id() helper not found in mir.rs"
+    );
+
+    println!("INV-TM2: type extraction helpers exist ✓");
+}
+
 // ========== Summary Test ==========
 
 #[test]
@@ -852,5 +895,6 @@ fn architecture_invariants_summary() {
     println!("    TYPED:  Arena Threaded .......... STATIC ✓");
     println!("    TYPED:  Arena-First Resolution .. STATIC ✓");
     println!("    TYPED:  resolve Helper .......... STATIC ✓");
+    println!("    TYPED:  INV-TM2 Type Check ..... STATIC ✓");
     println!("============================================");
 }
