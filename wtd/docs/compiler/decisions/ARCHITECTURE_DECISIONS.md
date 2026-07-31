@@ -384,6 +384,14 @@ mir_to_ir → text IR → qamar → llc.exe → gcc.exe → .exe
 
 **المراجع**: `LANGUAGE_GRAMMAR.md`, `PRATT_PARSER.md`, `TOKEN_SPEC.md`
 
+### الملحق: تعديلات (Amendments)
+
+| التاريخ | التعديل | السند |
+|---------|---------|-------|
+| 2026-07-31 | **ADR-009 Amendment 01 (I9.3)** — توسعة `impl_trait` لدعم معاملات نوعية صريحة داخل `<>` وهدف impl عام. الـ Grammar هو المرجع دائمًا والـ parser يتبعه. التفاصيل: `docs/compiler/i9-3-generic-impl-rfc.md` + تحديث `LANGUAGE_GRAMMAR.md` §6/§10 في هذا التاريخ | RFC I9.3 (Approved) |
+
+> **قاعدة التعديل**: أي تعديل على Grammar 1.0 يُسجَّل هنا كـ Amendment مرقّم مع تاريخه ووثيقته السندة. Grammar 1.0 تبقى مجمّدة ما عدا التعديلات المسجلة رسميًا.
+
 ---
 
 ## ADR-010: Qamar — Custom LLVM 18 Binding

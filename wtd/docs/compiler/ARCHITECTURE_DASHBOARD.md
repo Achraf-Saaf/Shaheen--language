@@ -5,7 +5,7 @@
 
 ---
 
-## Current Status (2026-07-31 — v0.6.0 TAGGED: Architecture Epoch I6 → I9.1, I9.2 Phase A done)
+## Current Status (2026-07-31 — v0.6.0 TAGGED: Architecture Epoch I6 → I9.1, I9.2 Phase A done, I9.3 RFC Approved)
 
 ### Core Health
 
@@ -13,7 +13,7 @@
 |-----------|---------|--------|--------|
 | Unit Tests | 889/889 | 100% | ✅ |
 | Architecture CI | 33/33 | 100% | ✅ |
-| Active Invariants | 16 | — | ✅ |
+| Active Invariants | 17 | — | ✅ |
 | Constitutional ADRs | 4 (ADR-017, ADR-018, ADR-019, ADR-021) | — | ✅ |
 | Release Tag | v0.6.0 | — | ✅ |
 
@@ -180,7 +180,7 @@ I6 ✅  I6.5 ✅  I7 ✅  I8 ✅  →  I9 Specialization (in progress)
 | I6.5 | Hardening (ProgressGuard, Monomorphization Audit, Diagnostics) | ✅ Closed |
 | I7 | Const Generics — `Array<T, N>` | ✅ Closed |
 | I8 | Generic Functions & Full Monomorphization | ✅ Closed (876 tests) |
-| I9 | Specialization — Default Impl Override | 🚧 In Progress (I9.2 — Phase A done: candidate pipeline) |
+| I9 | Specialization — Default Impl Override | 🚧 In Progress (I9.3 — RFC Approved: generic impls D1–D8, ADR-009 Amendment 01) |
 | I10 | Dynamic Dispatch — trait objects, vtables | 📋 Planned (v0.8.0) |
 
 ---
@@ -208,6 +208,7 @@ Reason: [brief description]
 | Date | Unit Tests | Arch CI | Legacy Counter | Notes |
 |------|-----------|---------|---------------|-------|
 | 2026-07-31 | 889/889 | 33/33 | 0 | I9.2 Phase A — Candidate pipeline (CandidateProvider/Rank/select_winner/Ambiguous). ADR-022 scope. I9.3 = Generic Impl Support (needs grammar). |
+| 2026-07-31 | 889/889 | 33/33 | 0 | I9.3 RFC approved (D1–D8 + I-047 Pure Selection). ADR-009 Amendment 01 + Grammar 1.0 updated (impl_trait `<>`, bounds `+`, `[]`). Stage 3 (implementation) next. |
 | 2026-07-31 | 876/881 | 33/33 | 0 | I8 closed — Generic Functions & Full Monomorphization. CompilerStats + performance baseline. |
 | 2026-07-31 | 880/885 | 33/33 | 0 | I9.1 — Specialization dispatch verified (concrete impl wins over default per-method). Parser fix: impls on primitive types (`تطبيق … لـ عدد`). |
 | 2026-07-25 | 713/713 | 33/33 | 0 | Phase G — InternPool OWNED by SemanticArena. Zero dual-passing. Only convert.rs retains pool param. |

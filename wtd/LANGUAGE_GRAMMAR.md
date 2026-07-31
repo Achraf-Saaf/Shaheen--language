@@ -87,6 +87,8 @@ func_params     = func_param , { "," , func_param } ;
 func_param      = [ "&" | "&mut" ] , identifier , [ ":" , type_sig ] ;
 ```
 
+> **ملاحظة (ADR-009 Amendment 01 / D3 / F5):** فاصل القيود المتعددة هو `+` فقط. قراءة الـ parser السابقة لقائمة القيود بـ `,` (في `parse_type_params_list`) = **Bug** — الـ Grammar هي المرجع ويُصلَح الـ parser تبعًا لها في المرحلة 3.
+
 ### 3.1 Anonymous Function (Lambda)
 ```
 function_literal = "دالة" , "(" , [ func_params ] , ")" , [ return_type_annotation ]
@@ -112,7 +114,7 @@ Semantics: replaced inline at the tokenizer/preprocessor level before parsing.
 
 ```
 type_sig        = [ "&" | "&mut" ] , base_type ;
-base_type       = identifier , [ "<" , type_sig , { "," , type_sig } , ">" ]
+base_type       = identifier , [ "[" , type_sig , { "," , type_sig } , "]" ]
                 | "(" , type_sig , { "," , type_sig } , ")"
                 | "فارغ"
                 | builtin_type
@@ -120,6 +122,8 @@ base_type       = identifier , [ "<" , type_sig , { "," , type_sig } , ">" ]
 
 builtin_type    = "عدد" | "نص" | "منطقي" | "فراغ" | "عائم" ;
 ```
+
+> **ملاحظة (ADR-009 Amendment 01 / F4):** التطبيق النوعي للأنواع المركبة يُكتب بأقواس مربعة `[]` — `مصفوفة[عدد, 4]` — وهو ما يطبّقه الـ parser فعليًا (وكان التوثيق يعرض `<>` خطأً). `<>` مخصصة لمعاملات **الإعلانات** (الدوال/الهياكل/الصفات/التطبيقات)، بينما `[]` للـ instantiation في الـ type_sig.
 
 ## 7. Expressions (Pratt Parsing)
 
@@ -353,9 +357,20 @@ enum_field        = type_sig
 
 ```
 impl_block        = "implements" , type_sig , "{" , { function_decl } , "}" ;
-impl_trait        = "تطبيق" , identifier , identifier , "{" , { function_decl } , "}" ;
-                   (* تطبيق <trait_name> <struct_name> { ... } *)
+impl_trait        = "تطبيق" , [ "<" , type_params , ">" ] , identifier
+                  , ( "لـ" | "لِ" )
+                  , type_sig , "{" , { function_decl } , "}"
+                  ;
+                   (* تطبيق [<type_params>] <trait_name> لـ <impl_target> { ... }
+                      type_params = المعاملات النوعية الصريحة (D1/I9.3)
+                      impl_target = type_sig (نمط عام: معرّف ملموس، متغير نوعي، أو مركّب مثل مصفوفة[ت]) *)
 ```
+
+> **ADR-009 Amendment 01 (I9.3):**
+> - **D1**: معاملات impl صريحة إلزاميًا داخل `<>` بإعادة استخدام قاعدة `type_params` (§3) — لا استنتاج ضمني.
+> - **D3**: فاصل القيود المتعددة هو `+` فقط (`trait_bound_list = identifier , { "+" , identifier }`). قراءة الـ parser السابقة لـ `,` = **Bug**، والـ Grammar هي المرجع.
+> - **D4**: Associated Types (`صنف`) خارج نطاق I9.3 — لا Projection في الأهداف.
+> - `لـ` (أو `لِ`) فاصل إلزامي بين اسم السمة وهدف التطبيق — كما يطبّقه الـ parser فعليًا.
 
 ## 11. Trait Declaration
 

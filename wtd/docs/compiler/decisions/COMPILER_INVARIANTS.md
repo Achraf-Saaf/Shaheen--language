@@ -241,6 +241,35 @@ Arena هو المالك الوحيد لـ `NodeId`. لا يوجد كود خار�
 
 ---
 
+## القسم 7: Selection Invariants (اختيار الفائز)
+
+> تمت إضافة هذا القسم مع اعتماد **I9.3 (Generic Impl Support)** — RFC معتمد
+> (`docs/compiler/i9-3-generic-impl-rfc.md` D8) لتثبيت حتمية اختيار الفائز كثابت مستقل.
+
+### I-047 (SP-1): Selection is a pure function of the candidate set
+
+**الاختيار دالة صافية من مجموعة المرشحين:**
+
+```
+Winner = select(rank(collect(query)))
+```
+
+لا يجوز لأي مرحلة أن تعتمد على:
+- ترتيب الـ `Vec`
+- ترتيب الإدراج (insertion order)
+- ترتيب تكرار `HashMap` (iteration order)
+- عنوان الذاكرة
+- توقيت التسجيل (registration timing)
+
+- **النتيجة المضمونة**: لو أُعطي `select()` نفس مجموعة المرشحين بأي ترتيب — **النتيجة نفسها دائمًا**.
+- **النطاق**: `arena_to_mir.rs` (جميع الـ CandidateProviders، `rank_candidates`، `select_winner`، `patch_trait_bound_calls`)
+- **لماذا**: أي اعتماد على ترتيب تخزين يجعل النتيجة غير قابلة للتنبؤ وغير قابلة للاختبار
+- **عقوبة الكسر**: خرج MIR غير مطابق بين بناءين لنفس البرنامج — فشل اختبارات الـ Determinism
+- **المرجع**: `docs/compiler/i9-3-generic-impl-rfc.md` (D8)، `specialization-candidate-ranking.md` (الحتمية)
+- **اختبار التحقق**: اختبارات Determinism (بناء متكرر لنفس البرنامج → MIR مطابق حرفيًا) + مصفوفة Ranking Matrix Tests
+
+---
+
 ## الملحق: تاريخ الثوابت
 
 | الثابت | التاريخ | الحالة |
@@ -266,3 +295,4 @@ Arena هو المالك الوحيد لـ `NodeId`. لا يوجد كود خار�
 | I-044 (CG-2) | 2026-07 | ✅ نافذ (جديد — Const Generics I7) |
 | I-045 (CG-3) | 2026-07 | ✅ نافذ (جديد — Const Generics I7) |
 | I-046 (CG-4) | 2026-07 | ✅ نافذ (جديد — Const Generics I7) |
+| I-047 (SP-1) | 2026-07 | ✅ نافذ (جديد — I9.3 Generic Impl Support) |

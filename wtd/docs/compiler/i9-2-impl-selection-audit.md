@@ -15,7 +15,7 @@
 ## 1. المسار الحالي (Current Selection Flow)
 
 ```
-Generic trait-bound call: x.اسم()   (x: ت حيث ت: قابل_للوصف)
+Generic trait-bound call: x.اسم()   (x: ت: قابل_للوصف)
 │
 ├─ Lowering — arena_to_mir.rs:1365
 │     يسجل MethodOrigin::TraitBound { typevar_id, trait_name, method_name }
@@ -53,7 +53,7 @@ pub type TraitImplRegistry =
 
 - **مدخل واحد فقط لكل (trait, type):** أي impl ثانٍ على نفس النوع → خطأ `تطبيق مكرر` (semantic_arena.rs:2661-2665).
 - **التسجيل** — `visit_impl_declaration` (semantic_arena.rs:2640-2668): اسم النوع يُؤخذ كـ `Identifier` → نص. impl عام مثل `تطبيق X لـ ت` سيُسجل تحت النص الحرفي `"ت"` ولن يطابق أي نوع ملموس أبدًا — **لا توجد آلية مطابقة للـ generic impls أصلاً**.
-- **الـ parser** — `parse_impl_trait_statement` (parser.rs:2517-2541): هدف الـ impl = `Identifier | Type` فقط. **لا جملة bounds (`حيث`)، ولا قائمة معاملات عامة على الـ impl** → الـ generic blanket impls غير قابلة للتحليل حاليًا.
+- **الـ parser** — `parse_impl_trait_statement` (parser.rs:2517-2541): هدف الـ impl = `Identifier | Type` فقط. **لا قائمة معاملات عامة ولا bounds (`<>`/`:`) على الـ impl** → الـ generic blanket impls غير قابلة للتحليل حاليًا (يُعالج في I9.3 — RFC معتمد).
 
 ## 3. إجابات أسئلة الـ Audit
 
@@ -61,7 +61,7 @@ pub type TraitImplRegistry =
 |--------|---------|
 | هل يحتفظ النظام بكل المرشحين؟ | **لا.** `resolve_trait_bound_call` lookup بمفتاح دقيق ويعيد أول (والوحيد) تطابق فورًا — لا يجمع أي قائمة مرشحين. |
 | هل البنية الحالية قادرة على استيعاب عدة مرشحين؟ | **لا.** HashMap داخلي بمفتاح اسم النوع = مدخل واحد لكل (trait, type). التكرار يعتبر خطأ Coherence. |
-| هل توجد Generic/Blanket impls؟ | **لا فعليًا.** لا تحليل في الـ parser (لا `حيث`)، ولا تسجيل منفصل، ولا مطابقة. التسجيل الحالي يخزن الاسم الحرفي للمعامل العام فيصبح مدخلًا ميتًا. |
+| هل توجد Generic/Blanket impls؟ | **لا فعليًا.** لا تحليل في الـ parser (لا `<>` ولا bounds)، ولا تسجيل منفصل، ولا مطابقة. التسجيل الحالي يخزن الاسم الحرفي للمعامل العام فيصبح مدخلًا ميتًا. |
 | أين يجب إدخال الـ Ranking؟ | في نقطة القرار الحالية نفسها (arena_to_mir.rs:1138-1156) — لكن كمصدر المرشحين: الـ Registry نفسه يحتاج إعادة هيكلة قبل أن يصبح "جمع مرشحين" ممكنًا. |
 
 ## 4. الاستنتاج المعماري
@@ -109,13 +109,13 @@ struct Candidate {
 
 ### المرحلة B — Generic Impls (المتطلب الذي كشفه الـ Audit)
 
-1. **الـ parser**: دعم جملة bounds على الـ impl — `تطبيق X لـ ت حيث ت: قائمة { … }` (توسعة `parse_impl_trait_statement`).
+1. **الـ parser**: قائمة معاملات عامة صريحة على الـ impl — `تطبيق<ت: قائمة> X لـ ت { … }` (توسعة `parse_impl_trait_statement`؛ المعاملات داخل `<>` فقط — D1، القيود بـ `+` — D3).
 2. **التسجيل**: بنية موازية `generic_trait_impls: trait → Vec<GenericTraitImpl { param, bounds, methods }>` بجانب `TraitImplRegistry` الملموسة (لا كسر للبنية القائمة).
 3. **المطابقة**: توحيد النوع الملموس مع معامل الـ impl العام + استيفاء القيود عبر `check_trait_bounds` — هذا يملأ المرشحين Ranks 2/3/4.
 
-### المرحلة C — المقارنة وكسر التعادل
+### المرحلة C — المقارنة وعدم كسر التعادل
 
-- ترتيب المرشحين حسب `CandidateRank` ثم المعيار الثانوي (ترتيب الإعلان).
+- ترتيب المرشحين حسب `CandidateRank` فقط. ترتيب الإعلان (`declared_at`) يُستخدم **حصريًا للحتمية** (نفس النتيجة + نفس ترتيب المعالجة) — **وليس** لكسر التعادل (D7).
 - تعادل حقيقي في أعلى Rank → تشخيص `Ambiguous specialization` في `trait_diagnostics.rs`.
 - رسالة Coherence موحدة.
 

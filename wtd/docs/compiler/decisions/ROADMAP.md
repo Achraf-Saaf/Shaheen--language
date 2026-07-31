@@ -22,7 +22,7 @@
 | I6.5 | Hardening (ProgressGuard, Monomorphization Audit, Unified Trait Diagnostics) | ✅ مغلقة |
 | I7 | Const Generics — `Array<T, N>` والدعم الثابت | ✅ مغلقة |
 | I8 | Generic Functions & Full Monomorphization | ✅ مغلقة |
-| I9 | Specialization — Default Impl Override مع التخصص | 🚧 قيد التطوير (I9.2 — Phase A منفّذ) |
+| I9 | Specialization — Default Impl Override مع التخصص | 🚧 قيد التطوير (I9.3 — RFC معتمد، قبل التنفيذ) |
 | I10 | Dynamic Dispatch — trait objects و vtables | 📋 مخطط |
 | I11 | Modules / Packages | 📋 مخطط |
 | I12 | Self-host Polishing / Beta | 📋 مخطط |
@@ -45,8 +45,8 @@
 | الفرع | المحتوى | المرجع |
 |-------|---------|--------|
 | I9.1 | Default Impl Override — concrete wins per-method | ✅ منفّذ (880/880) |
-| I9.2 | Candidate Ranking — بنية المرشحين وكسر التعادل | 🚧 **Phase A منفّذ (889/889)** — `docs/compiler/specialization-candidate-ranking.md` + ADR-022 |
-| I9.3 | Generic Impl Support — impls عامة/بقيود (Rank 2/3/4) | 📋 مخطط — يتطلب تعديل نحو (ADR-009) |
+| I9.2 | Candidate Ranking — بنية المرشحين وعدم كسر التعادل | ✅ **Phase A منفّذ (889/889)** — `docs/compiler/specialization-candidate-ranking.md` + ADR-022 |
+| I9.3 | Generic Impl Support — impls عامة/بقيود (Rank 2/3/4) | 🚧 **RFC معتمد + ADR-009 Amendment 01** — المرحلة 2 (الوثائق) منجزة، التنفيذ (المرحلة 3) لم يبدأ |
 | I9.4 | Diagnostic Polish — Ambiguous/Coherence | 📋 مخطط |
 
 ---
