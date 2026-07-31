@@ -1134,25 +1134,45 @@ impl ArenaToMir {
                     }
                 };
 
-                // 2. Try to resolve to concrete mangled name via trait_impls first
-                let resolved_name = if let Some(name) = resolve_trait_bound_call(
-                    trait_impls, trait_name, &concrete_name, method_name,
-                ) {
-                    // Sanitize to match `lower_method` fn naming (Struct#method → w_…).
-                    crate::name_sanitizer::NameSanitizer::sanitize(&name)
-                } else if let Some(default_mir) = self.lookup_default_trait_mir(trait_name, method_name) {
-                    // 2b. No concrete impl — clone the default MIR and create a concrete function
-                    let mangled = format!("{}#{}", concrete_name, method_name);
-                    let mangled = crate::name_sanitizer::NameSanitizer::sanitize(&mangled);
-                    let mut concrete_fn = default_mir.clone();
-                    concrete_fn.name = Some(mangled.clone());
-                    functions.push(concrete_fn);
-                    mangled
-                } else {
-                    errors.push(crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
-                        format!("{}@{} على النوع {}", trait_name, method_name, concrete_name),
-                    ).message());
-                    continue;
+                // 2. I9.2 Phase A: collect → rank → select → dispatch
+                let registry_provider = RegistryCandidateProvider::new(trait_impls);
+                let default_provider = DefaultCandidateProvider::new(&self.default_trait_mirs);
+                let composite = CompositeProvider::new(vec![&registry_provider, &default_provider]);
+                let candidates = composite.collect_candidates(trait_name, &concrete_name, method_name);
+                let ranked = rank_candidates(candidates);
+                let resolved_name = match select_winner(ranked) {
+                    Ok(winner) => {
+                        // Materialize the default MIR as a concrete fn when it wins.
+                        if winner.source == CandidateSource::DefaultMethod {
+                            if let Some(default_mir) = self.lookup_default_trait_mir(trait_name, method_name) {
+                                let mut concrete_fn = default_mir.clone();
+                                concrete_fn.name = Some(winner.mir_name.clone());
+                                functions.push(concrete_fn);
+                            } else {
+                                errors.push(crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
+                                    format!("{}@{} على النوع {}", trait_name, method_name, concrete_name),
+                                ).message());
+                                continue;
+                            }
+                        }
+                        winner.mir_name
+                    }
+                    Err(SelectionError::NoCandidates) => {
+                        errors.push(crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
+                            format!("{}@{} على النوع {}", trait_name, method_name, concrete_name),
+                        ).message());
+                        continue;
+                    }
+                    Err(SelectionError::Ambiguous { best_rank, count, names }) => {
+                        errors.push(crate::trait_diagnostics::TraitDiagnostic::overlapping_impl(
+                            trait_name.to_string(),
+                            format!(
+                                "طريقة '{}' على النوع '{}' لها {} مرشحين على نفس المرتبة {:?}: {}",
+                                method_name, concrete_name, count, best_rank, names.join(", "),
+                            ),
+                        ).message());
+                        continue;
+                    }
                 };
 
                 // 3. Patch the Call terminator's func operand
@@ -2994,59 +3014,235 @@ impl ArenaToMir {
     }
 }
 
-/// Resolve a trait-bound method call to its concrete mangled name.
-///
-/// This is a **pure function** — it takes data in and returns a result, with
-/// no access to AST or SemanticArena. The monomorphizer calls this during
-/// Phase 5 to replace the intermediate `Trait@method` names with concrete
-/// `ConcreteType#method` names.
-///
-/// # Arguments
-/// * `trait_impls` — the triple-nested HashMap from `SemanticArena::trait_impls`
-/// * `trait_name` — normalized trait name (e.g., `"قابل_للطباعة"`)
-/// * `concrete_type_name` — the concrete struct name that replaces the TypeVar
-/// * `method_name` — the method being called
-///
-/// # Returns
-/// `Some("ConcreteType#method")` if the trait implementation exists,
-/// `None` if no matching impl is found.
-pub fn resolve_trait_bound_call(
-    trait_impls: &crate::trait_checker::TraitImplRegistry,
-    trait_name: &str,
-    concrete_type_name: &str,
-    method_name: &str,
-) -> Option<String> {
-    let norm_trait = crate::trait_checker::normalize_arabic_name(trait_name);
-    let norm_struct = crate::trait_checker::normalize_arabic_name(concrete_type_name);
-    let norm_method = crate::trait_checker::normalize_arabic_name(method_name);
+// ── I9.2 Phase A: Specialization candidate pipeline ──────────────────
+//
+// Selection is structured as collect → rank → select → dispatch so that
+// specialization stays a single stage instead of scattered `if`s.
+// Phase A is behavior-preserving: providers currently return 0..=1 candidate.
+// Generic/blanket impl providers arrive in I9.3 (needs ADR-009 grammar amendment).
+// Spec: docs/compiler/specialization-candidate-ranking.md
+// Audit: docs/compiler/i9-2-impl-selection-audit.md
 
-    // Try normalized keys first
-    if let Some(impls_for_trait) = trait_impls.get(&norm_trait) {
-        if let Some((_origin, methods)) = impls_for_trait.get(&norm_struct) {
-            if methods.contains_key(method_name) || methods.contains_key(&norm_method) {
-                return Some(format!("{}#{}", norm_struct, method_name));
-            }
-        }
-        // Fallback: un-normalized struct name
-        if norm_struct != concrete_type_name {
-            if let Some((_origin, methods)) = impls_for_trait.get(concrete_type_name) {
+/// Priority of a candidate impl when specializing a trait-bound call.
+/// Lower discriminant = higher priority (selected first).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CandidateRank {
+    /// Rank 1 — concrete impl with an exact type match.
+    ExactConcrete,
+    /// Rank 2 — concrete impl whose bounds are all satisfied (I9.3+).
+    ConcreteWithSatisfiedBounds,
+    /// Rank 3 — generic impl covering a subset of the concrete case (I9.3+).
+    MoreSpecializedGeneric,
+    /// Rank 4 — more general generic impl (I9.3+).
+    LessSpecializedGeneric,
+    /// Rank 5 — the trait's default method.
+    DefaultMethod,
+}
+
+/// Where a candidate came from — drives later materialization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateSource {
+    ConcreteImpl,
+    GenericImpl,
+    DefaultMethod,
+}
+
+/// A single candidate for a trait-bound method call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub rank: CandidateRank,
+    /// Sanitized MIR fn name (`Struct#method` → `w_…`).
+    pub mir_name: String,
+    pub source: CandidateSource,
+    /// Deterministic tie-break: declaration order in source (0 when unknown).
+    pub declared_at: usize,
+}
+
+/// Collects candidate impls for a (trait, concrete type, method) triple.
+pub trait CandidateProvider {
+    fn collect_candidates(
+        &self,
+        trait_name: &str,
+        concrete_type_name: &str,
+        method_name: &str,
+    ) -> Vec<Candidate>;
+}
+
+/// Provider over the concrete `TraitImplRegistry` — exact-match lookup.
+/// Mirrors the former `resolve_trait_bound_call`, but returns a Candidate.
+pub struct RegistryCandidateProvider<'a> {
+    registry: &'a crate::trait_checker::TraitImplRegistry,
+}
+
+impl<'a> RegistryCandidateProvider<'a> {
+    pub fn new(registry: &'a crate::trait_checker::TraitImplRegistry) -> Self {
+        RegistryCandidateProvider { registry }
+    }
+}
+
+impl<'a> CandidateProvider for RegistryCandidateProvider<'a> {
+    fn collect_candidates(
+        &self,
+        trait_name: &str,
+        concrete_type_name: &str,
+        method_name: &str,
+    ) -> Vec<Candidate> {
+        use crate::trait_checker::normalize_arabic_name as norm;
+        let norm_trait = norm(trait_name);
+        let norm_struct = norm(concrete_type_name);
+        let norm_method = norm(method_name);
+
+        // Try normalized keys first
+        if let Some(impls_for_trait) = self.registry.get(&norm_trait) {
+            if let Some((_origin, methods)) = impls_for_trait.get(&norm_struct) {
                 if methods.contains_key(method_name) || methods.contains_key(&norm_method) {
-                    return Some(format!("{}#{}", concrete_type_name, method_name));
+                    return vec![Candidate {
+                        rank: CandidateRank::ExactConcrete,
+                        mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
+                            &format!("{}#{}", norm_struct, method_name),
+                        ),
+                        source: CandidateSource::ConcreteImpl,
+                        declared_at: 0,
+                    }];
+                }
+            }
+            // Fallback: un-normalized struct name
+            if norm_struct != concrete_type_name {
+                if let Some((_origin, methods)) = impls_for_trait.get(concrete_type_name) {
+                    if methods.contains_key(method_name) || methods.contains_key(&norm_method) {
+                        return vec![Candidate {
+                            rank: CandidateRank::ExactConcrete,
+                            mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
+                                &format!("{}#{}", concrete_type_name, method_name),
+                            ),
+                            source: CandidateSource::ConcreteImpl,
+                            declared_at: 0,
+                        }];
+                    }
                 }
             }
         }
-    }
-    // Fallback: un-normalized trait name
-    if norm_trait != trait_name {
-        if let Some(impls_for_trait) = trait_impls.get(trait_name) {
-            if let Some((_origin, methods)) = impls_for_trait.get(concrete_type_name) {
-                if methods.contains_key(method_name) {
-                    return Some(format!("{}#{}", concrete_type_name, method_name));
+        // Fallback: un-normalized trait name
+        if norm_trait != trait_name {
+            if let Some(impls_for_trait) = self.registry.get(trait_name) {
+                if let Some((_origin, methods)) = impls_for_trait.get(concrete_type_name) {
+                    if methods.contains_key(method_name) {
+                        return vec![Candidate {
+                            rank: CandidateRank::ExactConcrete,
+                            mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
+                                &format!("{}#{}", concrete_type_name, method_name),
+                            ),
+                            source: CandidateSource::ConcreteImpl,
+                            declared_at: 0,
+                        }];
+                    }
                 }
             }
         }
+        Vec::new()
     }
-    None
+}
+
+/// Provider for the trait's default method MIR (keyed `Trait@method`).
+pub struct DefaultCandidateProvider<'a> {
+    default_mirs: &'a HashMap<String, MirFunction>,
+}
+
+impl<'a> DefaultCandidateProvider<'a> {
+    pub fn new(default_mirs: &'a HashMap<String, MirFunction>) -> Self {
+        DefaultCandidateProvider { default_mirs }
+    }
+}
+
+impl<'a> CandidateProvider for DefaultCandidateProvider<'a> {
+    fn collect_candidates(
+        &self,
+        trait_name: &str,
+        concrete_type_name: &str,
+        method_name: &str,
+    ) -> Vec<Candidate> {
+        use crate::trait_checker::normalize_arabic_name as norm;
+        let key = format!("{}@{}", norm(trait_name), norm(method_name));
+        let raw_key = format!("{}@{}", trait_name, method_name);
+        if self.default_mirs.contains_key(&key) || self.default_mirs.contains_key(&raw_key) {
+            return vec![Candidate {
+                rank: CandidateRank::DefaultMethod,
+                mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
+                    &format!("{}#{}", concrete_type_name, method_name),
+                ),
+                source: CandidateSource::DefaultMethod,
+                declared_at: 0,
+            }];
+        }
+        Vec::new()
+    }
+}
+
+/// Composes providers; results are concatenated in priority order.
+pub struct CompositeProvider<'a> {
+    providers: Vec<&'a dyn CandidateProvider>,
+}
+
+impl<'a> CompositeProvider<'a> {
+    pub fn new(providers: Vec<&'a dyn CandidateProvider>) -> Self {
+        CompositeProvider { providers }
+    }
+}
+
+impl<'a> CandidateProvider for CompositeProvider<'a> {
+    fn collect_candidates(
+        &self,
+        trait_name: &str,
+        concrete_type_name: &str,
+        method_name: &str,
+    ) -> Vec<Candidate> {
+        let mut out = Vec::new();
+        for p in &self.providers {
+            out.extend(p.collect_candidates(trait_name, concrete_type_name, method_name));
+        }
+        out
+    }
+}
+
+/// Sort candidates: best rank first, then deterministic `declared_at` order.
+pub fn rank_candidates(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
+    candidates.sort_by(|a, b| {
+        a.rank
+            .cmp(&b.rank)
+            .then(a.declared_at.cmp(&b.declared_at))
+            .then(a.mir_name.cmp(&b.mir_name))
+    });
+    candidates
+}
+
+/// Failure modes when selecting among ranked candidates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionError {
+    NoCandidates,
+    /// Two or more candidates tied at the best rank — coherence violation.
+    Ambiguous {
+        best_rank: CandidateRank,
+        count: usize,
+        names: Vec<String>,
+    },
+}
+
+/// Select the single winner from ranked (best-first) candidates.
+/// A tie at the best rank is Ambiguous — never "first one wins".
+pub fn select_winner(ranked: Vec<Candidate>) -> Result<Candidate, SelectionError> {
+    let Some(best) = ranked.first() else {
+        return Err(SelectionError::NoCandidates);
+    };
+    let ties: Vec<&Candidate> = ranked.iter().filter(|c| c.rank == best.rank).collect();
+    if ties.len() == 1 {
+        Ok(ties[0].clone())
+    } else {
+        Err(SelectionError::Ambiguous {
+            best_rank: best.rank,
+            count: ties.len(),
+            names: ties.iter().map(|c| c.mir_name.clone()).collect(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -3413,7 +3609,7 @@ use crate::source_manager::FileId;
         }
     }
 
-    // ── I4.4.3a: resolve_trait_bound_call unit tests ──────────────────
+    // ── I4.4.3a → I9.2 Phase A: RegistryCandidateProvider unit tests ──
 
     fn make_trait_impls(
         entries: Vec<(&str, &str, Vec<(&str, Vec<ShahinType>, ShahinType)>)>,
@@ -3431,19 +3627,31 @@ use crate::source_manager::FileId;
         map
     }
 
+    fn collect_registry(
+        trait_impls: &crate::trait_checker::TraitImplRegistry,
+        trait_name: &str,
+        concrete_type_name: &str,
+        method_name: &str,
+    ) -> Vec<Candidate> {
+        let provider = RegistryCandidateProvider::new(trait_impls);
+        provider.collect_candidates(trait_name, concrete_type_name, method_name)
+    }
+
     #[test]
-    fn test_resolve_trait_bound_call_exact_match() {
+    fn test_registry_provider_exact_match() {
         let trait_impls = make_trait_impls(vec![
             ("قابل_للطباعة", "نقطة", vec![
                 ("اطبع", vec![ShahinType::Struct("نقطة".into(), vec![])], ShahinType::Void),
             ]),
         ]);
-        let result = resolve_trait_bound_call(&trait_impls, "قابل_للطباعة", "نقطة", "اطبع");
-        assert_eq!(result, Some("نقطة#اطبع".to_string()));
+        let cands = collect_registry(&trait_impls, "قابل_للطباعة", "نقطة", "اطبع");
+        assert_eq!(cands.len(), 1);
+        assert_eq!(cands[0].rank, CandidateRank::ExactConcrete);
+        assert_eq!(cands[0].mir_name, sani("نقطة#اطبع"));
     }
 
     #[test]
-    fn test_resolve_trait_bound_call_normalization() {
+    fn test_registry_provider_normalization() {
         // Register with ه (ta marbuta), lookup with ة (ta marbuta)
         let trait_impls = make_trait_impls(vec![
             ("قابل_للطباعة", "نقطة", vec![
@@ -3451,42 +3659,43 @@ use crate::source_manager::FileId;
             ]),
         ]);
         // Lookup with normalized names (both ه and ة normalized to same form)
-        let result = resolve_trait_bound_call(&trait_impls, "قابل_للطباعه", "نقطه", "اطبع");
-        assert_eq!(result, Some("نقطة#اطبع".to_string()),
+        let cands = collect_registry(&trait_impls, "قابل_للطباعه", "نقطه", "اطبع");
+        assert_eq!(cands.len(), 1,
             "Normalization should find the impl regardless of ه/ة variant");
+        assert_eq!(cands[0].mir_name, sani("نقطة#اطبع"));
     }
 
     #[test]
-    fn test_resolve_trait_bound_call_no_impl() {
+    fn test_registry_provider_no_impl() {
         let trait_impls = make_trait_impls(vec![
             ("قابل_للطباعة", "نقطة", vec![
                 ("اطبع", vec![], ShahinType::Void),
             ]),
         ]);
-        let result = resolve_trait_bound_call(&trait_impls, "قابل_للطباعة", "مربع", "اطبع");
-        assert_eq!(result, None, "Should return None when struct doesn't implement the trait");
+        let cands = collect_registry(&trait_impls, "قابل_للطباعة", "مربع", "اطبع");
+        assert!(cands.is_empty(), "Should return no candidates when struct doesn't implement the trait");
     }
 
     #[test]
-    fn test_resolve_trait_bound_call_no_method() {
+    fn test_registry_provider_no_method() {
         let trait_impls = make_trait_impls(vec![
             ("قابل_للطباعة", "نقطة", vec![
                 ("اطبع", vec![], ShahinType::Void),
             ]),
         ]);
-        let result = resolve_trait_bound_call(&trait_impls, "قابل_للطباعة", "نقطة", "محو");
-        assert_eq!(result, None, "Should return None when method doesn't exist in impl");
+        let cands = collect_registry(&trait_impls, "قابل_للطباعة", "نقطة", "محو");
+        assert!(cands.is_empty(), "Should return no candidates when method doesn't exist in impl");
     }
 
     #[test]
-    fn test_resolve_trait_bound_call_empty_registry() {
+    fn test_registry_provider_empty_registry() {
         let trait_impls = HashMap::new();
-        let result = resolve_trait_bound_call(&trait_impls, "قابل_للطباعة", "نقطة", "اطبع");
-        assert_eq!(result, None, "Should return None for empty registry");
+        let cands = collect_registry(&trait_impls, "قابل_للطباعة", "نقطة", "اطبع");
+        assert!(cands.is_empty(), "Should return no candidates for empty registry");
     }
 
     #[test]
-    fn test_resolve_trait_bound_call_multiple_structs() {
+    fn test_registry_provider_multiple_structs() {
         // Multiple structs implement the same trait
         let trait_impls = make_trait_impls(vec![
             ("قابل_للطباعة", "نقطة", vec![
@@ -3496,10 +3705,12 @@ use crate::source_manager::FileId;
                 ("اطبع", vec![], ShahinType::Void),
             ]),
         ]);
-        let r1 = resolve_trait_bound_call(&trait_impls, "قابل_للطباعة", "نقطة", "اطبع");
-        assert_eq!(r1, Some("نقطة#اطبع".to_string()));
-        let r2 = resolve_trait_bound_call(&trait_impls, "قابل_للطباعة", "مربع", "اطبع");
-        assert_eq!(r2, Some("مربع#اطبع".to_string()));
+        let c1 = collect_registry(&trait_impls, "قابل_للطباعة", "نقطة", "اطبع");
+        assert_eq!(c1.len(), 1);
+        assert_eq!(c1[0].mir_name, sani("نقطة#اطبع"));
+        let c2 = collect_registry(&trait_impls, "قابل_للطباعة", "مربع", "اطبع");
+        assert_eq!(c2.len(), 1);
+        assert_eq!(c2[0].mir_name, sani("مربع#اطبع"));
     }
 
     #[test]
@@ -3581,14 +3792,15 @@ use crate::source_manager::FileId;
         });
         assert!(has_resolution, "Semantic should resolve trait-bound method x.اسم()");
 
-        // 4. resolve_trait_bound_call returns concrete name
-        let resolved = crate::arena_to_mir::resolve_trait_bound_call(
-            &semantic.get_trait_impls(), "قابل_للطباعة", "نقطه", "اسم"
+        // 4. RegistryCandidateProvider returns the concrete name (sanitized)
+        let provider = crate::arena_to_mir::RegistryCandidateProvider::new(&semantic.get_trait_impls());
+        let cands = provider.collect_candidates("قابل_للطباعة", "نقطه", "اسم");
+        assert!(!cands.is_empty(), "RegistryCandidateProvider should find a candidate");
+        assert_eq!(
+            cands[0].mir_name,
+            sani("نقطه#اسم"),
+            "Should reference concrete struct and method (sanitized)"
         );
-        assert!(resolved.is_some(), "resolve_trait_bound_call should succeed");
-        let mangled = resolved.unwrap();
-        assert!(mangled.contains("نقطه"), "Should reference concrete struct, got: {}", mangled);
-        assert!(mangled.contains("اسم"), "Should reference method name, got: {}", mangled);
     }
 
     #[test]
@@ -4402,5 +4614,128 @@ use crate::source_manager::FileId;
         let call_نص = sani("نص#اسم");
         assert!(first.iter().any(|c| c == &call_عدد), "{} missing: {:?}", call_عدد, first);
         assert!(first.iter().any(|c| c == &call_نص), "{} missing: {:?}", call_نص, first);
+    }
+
+    // ── I9.2 Phase A: candidate pipeline tests ──────────────────────
+
+    fn candidate(rank: CandidateRank, mir_name: &str) -> Candidate {
+        Candidate {
+            rank,
+            mir_name: mir_name.to_string(),
+            source: CandidateSource::ConcreteImpl,
+            declared_at: 0,
+        }
+    }
+
+    #[test]
+    fn test_i9_2_rank_order_prioritizes_exact_concrete() {
+        let ranked = rank_candidates(vec![
+            candidate(CandidateRank::DefaultMethod, &sani("عدد#اسم")),
+            candidate(CandidateRank::ExactConcrete, &sani("عدد#اسم")),
+        ]);
+        assert_eq!(ranked[0].rank, CandidateRank::ExactConcrete);
+        assert_eq!(ranked[1].rank, CandidateRank::DefaultMethod);
+    }
+
+    #[test]
+    fn test_i9_2_rank_order_full_chain() {
+        let desired = [
+            CandidateRank::ExactConcrete,
+            CandidateRank::ConcreteWithSatisfiedBounds,
+            CandidateRank::MoreSpecializedGeneric,
+            CandidateRank::LessSpecializedGeneric,
+            CandidateRank::DefaultMethod,
+        ];
+        let mut candidates: Vec<Candidate> =
+            desired.iter().map(|r| candidate(*r, "عدد#اسم")).collect();
+        candidates.reverse();
+        let ranked = rank_candidates(candidates);
+        let got: Vec<CandidateRank> = ranked.iter().map(|c| c.rank).collect();
+        assert_eq!(got, desired.to_vec());
+    }
+
+    #[test]
+    fn test_i9_2_rank_order_is_deterministic() {
+        // Same ranks → sorted by declared_at, then mir_name (never HashMap order).
+        let candidates = vec![
+            candidate(CandidateRank::DefaultMethod, "b"),
+            candidate(CandidateRank::DefaultMethod, "a"),
+        ];
+        let first = rank_candidates(candidates.clone());
+        let second = rank_candidates(candidates);
+        assert_eq!(first, second);
+        assert_eq!(first[0].mir_name, "a");
+        assert_eq!(first[1].mir_name, "b");
+    }
+
+    #[test]
+    fn test_i9_2_select_winner_unique() {
+        let winner = select_winner(vec![candidate(CandidateRank::ExactConcrete, "a")]);
+        assert!(matches!(winner, Ok(c) if c.mir_name == "a"));
+    }
+
+    #[test]
+    fn test_i9_2_select_winner_ambiguous_tie() {
+        let err = select_winner(vec![
+            candidate(CandidateRank::ExactConcrete, "a"),
+            candidate(CandidateRank::ExactConcrete, "b"),
+        ]);
+        assert!(
+            matches!(err, Err(SelectionError::Ambiguous { count: 2, ref names, .. }) if names.len() == 2),
+            "Expected Ambiguous, got {:?}",
+            err
+        );
+    }
+
+    #[test]
+    fn test_i9_2_select_winner_lower_rank_loses_tie_ignored() {
+        // Two DefaultMethod candidates but one ExactConcrete → concrete wins, no ambiguity.
+        let ranked = rank_candidates(vec![
+            candidate(CandidateRank::DefaultMethod, "a"),
+            candidate(CandidateRank::DefaultMethod, "b"),
+            candidate(CandidateRank::ExactConcrete, "c"),
+        ]);
+        let winner = select_winner(ranked);
+        assert!(matches!(winner, Ok(c) if c.mir_name == "c"));
+    }
+
+    #[test]
+    fn test_i9_2_select_winner_no_candidates() {
+        assert_eq!(select_winner(vec![]), Err(SelectionError::NoCandidates));
+    }
+
+    #[test]
+    fn test_i9_2_default_provider_finds_default() {
+        let mut default_mirs = HashMap::new();
+        default_mirs.insert("قابل_للوصف@اسم".to_string(), MirFunction::default());
+        let provider = DefaultCandidateProvider::new(&default_mirs);
+        let cands = provider.collect_candidates("قابل_للوصف", "عدد", "اسم");
+        assert_eq!(cands.len(), 1);
+        assert_eq!(cands[0].rank, CandidateRank::DefaultMethod);
+        assert_eq!(cands[0].source, CandidateSource::DefaultMethod);
+        assert_eq!(cands[0].mir_name, sani("عدد#اسم"));
+    }
+
+    #[test]
+    fn test_i9_2_composite_provider_concrete_beats_default() {
+        use crate::trait_checker::ImplOrigin;
+        let mut registry: crate::trait_checker::TraitImplRegistry = HashMap::new();
+        let mut methods = HashMap::new();
+        methods.insert("اسم".to_string(), (Vec::<ShahinType>::new(), ShahinType::Str));
+        registry
+            .entry("قابل_للوصف".to_string())
+            .or_default()
+            .insert("عدد".to_string(), (ImplOrigin::Local, methods));
+        let mut default_mirs = HashMap::new();
+        default_mirs.insert("قابل_للوصف@اسم".to_string(), MirFunction::default());
+
+        let registry_provider = RegistryCandidateProvider::new(&registry);
+        let default_provider = DefaultCandidateProvider::new(&default_mirs);
+        let composite = CompositeProvider::new(vec![&registry_provider, &default_provider]);
+        let ranked = rank_candidates(composite.collect_candidates("قابل_للوصف", "عدد", "اسم"));
+        assert_eq!(ranked.len(), 2);
+        let winner = select_winner(ranked).expect("composite must select a winner");
+        assert_eq!(winner.rank, CandidateRank::ExactConcrete);
+        assert_eq!(winner.mir_name, sani("عدد#اسم"));
     }
 }
