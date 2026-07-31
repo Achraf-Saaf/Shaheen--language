@@ -6,7 +6,6 @@
 //! 3. Insert phi nodes
 //! 4. Rename variables
 
-use crate::mir::TypeId;
 use crate::mir::{MirFunction, BlockId, LocalId, Place, Rvalue, Instruction, Operand};
 use std::collections::{HashMap, HashSet, VecDeque};
 

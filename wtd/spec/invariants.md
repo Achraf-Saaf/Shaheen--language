@@ -59,3 +59,10 @@
 | `2 + 3` → `5` | Constant folding يحافظ على المعنى | — |
 | Loop-invariant code خارج الحلقة | LICM ينقل ولا يغير القيمة | — |
 | GVN: نفس القيمة → نفس الرقم | Value numbering متسق | Constant folding (يغير القيم) |
+
+## Semantic Analysis Invariants
+
+| الثابت | الشرح | يُكسر بواسطة |
+|--------|-------|-------------|
+| INV-12: `Pending buffers` تُفرَغ قبل `analysis` | الـ pending buffers موجودة فقط قبل registration. بعد flush إلى SemanticArena يجب أن تكون `pending_structs.is_empty()`. لا يُسمح بالكتابة في الـ pending buffers أثناء التحليل. | أي كود يكتب في `pending_structs` بعد `analyze_with_arena` |
+| INV-13: Registration Queues are Ephemeral | أي `Pending*` (مثل `pending_structs`, `pending_functions`) هي قناة نقل مؤقتة (Registration Queue)، وليست مخزناً (Storage) ولا مصدر حقيقة (SSOT). لا يجوز: (1) القراءة منها أثناء التحليل إذا Arena موجودة، (2) استخدامها كمصدر للاستعلامات الدائمة، (3) البقاء بعد flush. وجود عناصر بعد انتهاء مرحلة التسجيل يُعتبر Bug. | أي كود يعامل `pending_*` كمخزن دائم بدل Registration Queue |

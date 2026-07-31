@@ -248,6 +248,7 @@ pub fn run_pipeline_stages(r: &mut FeatureResult, source: &str) {
     }
     r.set("Semantic", StageStatus::Pass);
 
+    let mut test_arena = shahin::semantic_arena::SemanticArena::new();
     let mir_result = catch_unwind(std::panic::AssertUnwindSafe(|| {
         let all_programs: Vec<&Program> = vec![&normalized];
         generate_mir_from_program(
@@ -256,9 +257,10 @@ pub fn run_pipeline_stages(r: &mut FeatureResult, source: &str) {
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
+            &mut test_arena,
         )
     }));
-    let (mir_functions, type_context, mir_errors) = match mir_result {
+    let (mir_functions, mir_errors) = match mir_result {
         Ok(result) => result,
         Err(panic) => {
             let msg = match panic.downcast_ref::<&str>() {
@@ -279,15 +281,11 @@ pub fn run_pipeline_stages(r: &mut FeatureResult, source: &str) {
     }
     r.set("MIR", StageStatus::Pass);
 
-    let mut test_arena = shahin::semantic_arena::SemanticArena::new();
-    let mut test_pool = shahin::intern::InternPool::new();
     let ir_result = catch_unwind(std::panic::AssertUnwindSafe(|| {
         generate_ir_from_mir(
             &mir_functions,
             "test_module",
-            type_context,
             &mut test_arena,
-            &mut test_pool,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )

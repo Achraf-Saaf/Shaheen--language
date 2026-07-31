@@ -72,7 +72,7 @@ pub trait ArenaVisitor {
             Node::InfixExpression { left, operator, right, .. } => {
                 self.visit_infix_expression(arena, id, *left, *operator, *right)
             }
-            Node::CallExpression { function, arguments, .. } => self.visit_call_expression(arena, id, *function, arguments),
+            Node::CallExpression { function, arguments, generic_args, .. } => self.visit_call_expression(arena, id, *function, arguments, generic_args),
             Node::IndexExpression { left, index, .. } => self.visit_index_expression(arena, id, *left, *index),
             Node::ArrayLiteral { elements, .. } => self.visit_array_literal(arena, id, elements),
             Node::MapLiteral { pairs, .. } => self.visit_map_literal(arena, id, pairs),
@@ -104,11 +104,11 @@ pub trait ArenaVisitor {
             Node::EnumDeclaration { name, variants, is_public, generics, .. } => {
                 self.visit_enum_declaration(arena, id, *name, variants, *is_public, generics)
             }
-            Node::TraitDeclaration { name, methods, bounds, is_public, .. } => {
-                self.visit_trait_declaration(arena, id, *name, methods, bounds, *is_public)
+            Node::TraitDeclaration { name, methods, associated_types, bounds, is_public, .. } => {
+                self.visit_trait_declaration(arena, id, *name, methods, associated_types, bounds, *is_public)
             }
-            Node::ImplDeclaration { type_name, trait_name, methods, is_public, .. } => {
-                self.visit_impl_declaration(arena, id, *type_name, *trait_name, methods, *is_public)
+            Node::ImplDeclaration { type_name, trait_name, methods, associated_types, is_public, .. } => {
+                self.visit_impl_declaration(arena, id, *type_name, *trait_name, methods, associated_types, *is_public)
             }
             Node::TypeAliasDeclaration { name, underlying, is_public, .. } => {
                 self.visit_type_alias_declaration(arena, id, *name, *underlying, *is_public)
@@ -130,10 +130,14 @@ pub trait ArenaVisitor {
             Node::TraitMethod { name, params, return_type, default_body, .. } => {
                 self.visit_trait_method(arena, id, *name, params, *return_type, *default_body)
             }
+            Node::TraitAssociatedType { name, bounds, underlying_type, .. } => {
+                self.visit_trait_associated_type(arena, id, *name, bounds, *underlying_type)
+            }
             Node::MatchArm { pattern, guard, body, .. } => self.visit_match_arm(arena, id, *pattern, *guard, *body),
             Node::TypeAnnotation { name, params, .. } => self.visit_type_annotation(arena, id, *name, params),
             Node::WhereClause { bounds, .. } => self.visit_where_clause(arena, id, bounds),
             Node::WhereBound { type_param, trait_name, .. } => self.visit_where_bound(arena, id, *type_param, *trait_name),
+            Node::GenericParam { name, bounds, const_type, .. } => self.visit_generic_param(arena, id, *name, bounds, *const_type),
         }
     }
 
@@ -209,9 +213,10 @@ pub trait ArenaVisitor {
         self.visit_node(arena, right);
         self.visit_default(arena, id)
     }
-    fn visit_call_expression(&mut self, arena: &Arena<Node>, id: NodeId, function: NodeId, arguments: &[NodeId]) -> (Self::Output, WalkControl) {
+    fn visit_call_expression(&mut self, arena: &Arena<Node>, id: NodeId, function: NodeId, arguments: &[NodeId], generic_args: &[NodeId]) -> (Self::Output, WalkControl) {
         self.visit_node(arena, function);
         for &a in arguments { self.visit_node(arena, a); }
+        for &ga in generic_args { self.visit_node(arena, ga); }
         self.visit_default(arena, id)
     }
     fn visit_index_expression(&mut self, arena: &Arena<Node>, id: NodeId, left: NodeId, index: NodeId) -> (Self::Output, WalkControl) {
@@ -315,13 +320,16 @@ pub trait ArenaVisitor {
         for &v in variants { self.visit_node(arena, v); }
         self.visit_default(arena, id)
     }
-    fn visit_trait_declaration(&mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, methods: &[NodeId], _bounds: &[NodeId], _is_public: bool) -> (Self::Output, WalkControl) {
+    fn visit_trait_declaration(&mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, methods: &[NodeId], associated_types: &[NodeId], bounds: &[NodeId], _is_public: bool) -> (Self::Output, WalkControl) {
         for &m in methods { self.visit_node(arena, m); }
+        for &at in associated_types { self.visit_node(arena, at); }
+        for &b in bounds { self.visit_node(arena, b); }
         self.visit_default(arena, id)
     }
-    fn visit_impl_declaration(&mut self, arena: &Arena<Node>, id: NodeId, type_name: NodeId, _trait_name: Option<NodeId>, methods: &[NodeId], _is_public: bool) -> (Self::Output, WalkControl) {
+    fn visit_impl_declaration(&mut self, arena: &Arena<Node>, id: NodeId, type_name: NodeId, _trait_name: Option<NodeId>, methods: &[NodeId], associated_types: &[NodeId], _is_public: bool) -> (Self::Output, WalkControl) {
         self.visit_node(arena, type_name);
         for &m in methods { self.visit_node(arena, m); }
+        for &at in associated_types { self.visit_node(arena, at); }
         self.visit_default(arena, id)
     }
     fn visit_type_alias_declaration(&mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, underlying: NodeId, _is_public: bool) -> (Self::Output, WalkControl) {
@@ -368,6 +376,11 @@ pub trait ArenaVisitor {
         if let Some(b) = default_body { self.visit_node(arena, b); }
         self.visit_default(arena, id)
     }
+    fn visit_trait_associated_type(&mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, bounds: &[NodeId], underlying_type: Option<NodeId>) -> (Self::Output, WalkControl) {
+        for &b in bounds { self.visit_node(arena, b); }
+        if let Some(ut) = underlying_type { self.visit_node(arena, ut); }
+        self.visit_default(arena, id)
+    }
     fn visit_match_arm(&mut self, arena: &Arena<Node>, id: NodeId, pattern: NodeId, _guard: Option<NodeId>, body: NodeId) -> (Self::Output, WalkControl) {
         self.visit_node(arena, pattern);
         self.visit_node(arena, body);
@@ -380,6 +393,11 @@ pub trait ArenaVisitor {
     }
     fn visit_where_bound(&mut self, arena: &Arena<Node>, id: NodeId, type_param: NodeId, _trait_name: SymbolId) -> (Self::Output, WalkControl) {
         self.visit_node(arena, type_param);
+        self.visit_default(arena, id)
+    }
+    fn visit_generic_param(&mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, bounds: &[NodeId], const_type: Option<NodeId>) -> (Self::Output, WalkControl) {
+        for &b in bounds { self.visit_node(arena, b); }
+        if let Some(ct) = const_type { self.visit_node(arena, ct); }
         self.visit_default(arena, id)
     }
 

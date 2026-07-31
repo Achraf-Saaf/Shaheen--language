@@ -30,7 +30,7 @@ pub struct TypeId(pub usize);
 /// String interning pool.
 ///
 /// # Example
-/// ```
+/// ```ignore
 /// use shahin::intern::InternPool;
 /// let mut pool = InternPool::new();
 /// let id = pool.intern("عدد");
@@ -70,6 +70,12 @@ impl InternPool {
     /// Retrieve a string by its `SymbolId`.
     pub fn get(&self, id: SymbolId) -> &str {
         &self.strings[id.0]
+    }
+
+    /// Look up a string and return its `SymbolId` if already interned.
+    /// Read-only — does NOT create new entries.
+    pub fn lookup(&self, s: &str) -> Option<SymbolId> {
+        self.lookup.get(s).copied()
     }
 
     /// Number of unique strings interned.

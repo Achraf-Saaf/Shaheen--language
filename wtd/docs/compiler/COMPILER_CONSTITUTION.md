@@ -194,31 +194,6 @@ This constitution may only be amended by:
 - Consensus from core team
 - Documentation of rationale
 
-## ARTICLE 12: Public API Error Standards
-
-### Section 12.1: Unified Error Types
-Every public API in the compiler must return a unified error type (CompilerError or equivalent). Public APIs shall not:
-- Leak `panic!` to users
-- Leak `unwrap()` to users
-- Return unstructured `String` error messages
-- Return `bool` error indicators
-- Return `Option` for error conditions
-- Use `expect()` in user-reachable code
-
-### Section 12.2: Error Context
-All errors returned from public APIs must include:
-- Error code (SHA-XXXNNN format)
-- Human-readable message in Arabic
-- Source location (span) when applicable
-- Suggested fixes when possible
-- Related errors for context
-
-### Section 12.3: Error Recovery
-Public APIs must indicate whether errors are recoverable:
-- Recoverable errors: Allow continuation with partial results
-- Non-recoverable errors: Require user intervention
-- Fatal errors: Terminate compilation with ICE report
-
 ## ARTICLE 11: Long-Term Vision
 
 ### Section 11.1: Professional Compiler Platform

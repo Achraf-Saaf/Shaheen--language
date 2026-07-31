@@ -9,7 +9,6 @@
 use crate::mir::{TypeId, *};
 use crate::polonius::{FactDatabase, PoloniusEngine};
 use crate::semantic::ShahinType;
-use crate::type_context::TypeContext;
 use std::collections::{HashMap, HashSet};
 /// Enhanced NLL Analyzer with last-use tracking
 pub struct NllAnalyzer {
@@ -1220,9 +1219,10 @@ pub fn validate_ownership(mir: &MirFunction) -> Vec<String> {
 /// - i64, i32, f32, f64 (primitives)
 /// - bool, char, byte (small primitives)
 /// - References (just pointers, no ownership)
-fn needs_drop(ty: &TypeId, type_context: &crate::type_context::TypeContext) -> bool {
-    // Look up the actual type from the context
-    if let Some(shahin_ty) = type_context.lookup(*ty) {
+/// E3.3: Uses SemanticArena instead of TypeContext.
+fn needs_drop(ty: &TypeId, semantic: &crate::semantic_arena::SemanticArena) -> bool {
+    // Look up the actual type from SemanticArena
+    if let Some(shahin_ty) = semantic.type_id_to_shahin_type_opt(*ty) {
         match shahin_ty {
             // Primitives - NO drop needed
             ShahinType::Number | ShahinType::Int32 | ShahinType::Int64 => false,
@@ -1240,8 +1240,7 @@ fn needs_drop(ty: &TypeId, type_context: &crate::type_context::TypeContext) -> b
             ShahinType::Pointer(_) => true,
 
             // Arrays - YES, heap allocated
-            ShahinType::Array(_) => true,
-
+            ShahinType::Array(..) => true,
             // Optional - YES, may contain heap data
             ShahinType::Optional(_) => true,
 
@@ -1272,7 +1271,7 @@ fn needs_drop(ty: &TypeId, type_context: &crate::type_context::TypeContext) -> b
                 }
                 // Check each field
                 for (_, field_ty) in fields {
-                    if needs_drop_field(field_ty, type_context) {
+                    if needs_drop_field(&field_ty, semantic) {
                         return true;
                     }
                 }
@@ -1287,7 +1286,7 @@ fn needs_drop(ty: &TypeId, type_context: &crate::type_context::TypeContext) -> b
                 // Check each variant
                 for variant in variants {
                     for (_, field_ty) in &variant.fields {
-                        if needs_drop_field(field_ty, type_context) {
+                        if needs_drop_field(field_ty, semantic) {
                             return true;
                         }
                     }
@@ -1304,11 +1303,12 @@ fn needs_drop(ty: &TypeId, type_context: &crate::type_context::TypeContext) -> b
 }
 
 /// Check if a field type needs dropping
-fn needs_drop_field(ty: &ShahinType, type_context: &crate::type_context::TypeContext) -> bool {
+/// E3.3: Uses SemanticArena instead of TypeContext.
+fn needs_drop_field(ty: &ShahinType, semantic: &crate::semantic_arena::SemanticArena) -> bool {
     match ty {
         ShahinType::Str => true,
         ShahinType::Pointer(_) => true,
-        ShahinType::Array(_) => true,
+        ShahinType::Array(..) => true,
         ShahinType::Optional(_) => true,
         ShahinType::Future(_) => true,
         ShahinType::Region(_) => true,
@@ -1317,7 +1317,7 @@ fn needs_drop_field(ty: &ShahinType, type_context: &crate::type_context::TypeCon
                 return true;
             }
             for (_, field_ty) in fields {
-                if needs_drop_field(field_ty, type_context) {
+                if needs_drop_field(field_ty, semantic) {
                     return true;
                 }
             }
@@ -1329,7 +1329,7 @@ fn needs_drop_field(ty: &ShahinType, type_context: &crate::type_context::TypeCon
             }
             for variant in variants {
                 for (_, field_ty) in &variant.fields {
-                    if needs_drop_field(field_ty, type_context) {
+                    if needs_drop_field(field_ty, semantic) {
                         return true;
                     }
                 }
@@ -1342,13 +1342,14 @@ fn needs_drop_field(ty: &ShahinType, type_context: &crate::type_context::TypeCon
 
 /// Insert automatic Drop instructions at the last use of each variable
 /// This implements automatic memory management without GC
-pub fn insert_automatic_drops(mir: &mut MirFunction, type_context: &TypeContext) {
+/// E3.3: Uses SemanticArena instead of TypeContext.
+pub fn insert_automatic_drops(mir: &mut MirFunction, semantic: &crate::semantic_arena::SemanticArena) {
     let mut analyzer = NllAnalyzer::new();
     let cfg = mir.build_cfg();
     analyzer.analyze(mir, &cfg);
 
     for (local_id, local_decl) in mir.locals.iter().enumerate() {
-        if !needs_drop(&local_decl.ty, type_context) {
+        if !needs_drop(&local_decl.ty, semantic) {
             continue;
         }
 

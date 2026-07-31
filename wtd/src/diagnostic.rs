@@ -435,6 +435,7 @@ pub mod error_codes {
     pub const SEM_INVALID_FUNCTION_CALL: ErrorCode = ErrorCode::semantic(10);
     pub const SEM_INVALID_SWITCH: ErrorCode = ErrorCode::semantic(11);
     pub const SEM_DUPLICATE_CASE: ErrorCode = ErrorCode::semantic(12);
+    pub const SEM_DUPLICATE_IMPL: ErrorCode = ErrorCode::semantic(13);
 
     // Ownership errors (E3000-E3999)
     pub const OWN_CANNOT_MOVE: ErrorCode = ErrorCode::ownership(1);

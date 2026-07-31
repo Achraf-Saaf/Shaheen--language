@@ -1,0 +1,12 @@
+// I3.2 Acceptance Test 7: Generic enum with bound
+// Enum with a generic parameter bounded by قابل_للطباعة
+// Expects exit code 0
+
+نوع نتيجة<ت: قابل_للطباعة> {
+    نجاح(ت),
+    فشل(نص)
+}
+
+دالة الرئيسي() {
+    ارجع 0
+}

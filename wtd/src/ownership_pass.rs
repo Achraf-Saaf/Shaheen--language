@@ -408,7 +408,7 @@ impl ArenaVisitor for OwnershipPass {
 
     fn visit_call_expression(
         &mut self, arena: &Arena<Node>, _id: NodeId, function: NodeId,
-        arguments: &[NodeId],
+        arguments: &[NodeId], generic_args: &[NodeId],
     ) -> ((), WalkControl) {
         self.visit_node(arena, function);
         for &a in arguments {
@@ -416,6 +416,9 @@ impl ArenaVisitor for OwnershipPass {
                 self.resolve_and_move(*name, 0xFFFF, a);
             }
             self.visit_node(arena, a);
+        }
+        for &ga in generic_args {
+            self.visit_node(arena, ga);
         }
         ((), WalkControl::Continue)
     }

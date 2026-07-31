@@ -134,6 +134,7 @@ mod tests {
             typed_locals_count: 0,
             fallback_locals_count: 0,
             borrow_source: vec![],
+            method_origins: HashMap::new(),
         };
 
         let result = analyze_alias(&mut mir);
@@ -178,6 +179,7 @@ mod tests {
             typed_locals_count: 0,
             fallback_locals_count: 0,
             borrow_source: vec![],
+            method_origins: HashMap::new(),
         };
 
         let result = analyze_alias(&mut mir);

@@ -27,25 +27,23 @@ fn get_ir(source: &str) -> Result<String, String> {
     }
 
     let all_programs: Vec<&Program> = vec![&normalized];
-    let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+    let mut test_arena = shahin::semantic_arena::SemanticArena::new();
+    let (mir_functions, mir_errors) = generate_mir_from_program(
         &all_programs,
         &analyzer.get_structs_snapshot(),
         &analyzer.get_enums_snapshot(),
         &analyzer.get_required_instantiations_snapshot(),
         &analyzer.get_instantiated_struct_types_snapshot(),
+        &mut test_arena,
     );
     if !mir_errors.is_empty() {
         return Err(format!("MIR errors: {:?}", mir_errors));
     }
 
-    let mut test_arena = shahin::semantic_arena::SemanticArena::new();
-    let mut test_pool = shahin::intern::InternPool::new();
     let ir = generate_ir_from_mir(
         &mir_functions,
         "test_module",
-        type_context,
         &mut test_arena,
-        &mut test_pool,
         &analyzer.get_instantiated_struct_types_snapshot(),
         &analyzer.get_function_return_types_snapshot(),
     );

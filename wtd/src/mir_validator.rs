@@ -520,7 +520,9 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
 
             // Compute def_out by processing instructions
             let mut state = def_in[block_id].clone();
+            println!("DEBUG: b{} def_in: {:?}", block_id, state);
             for (j, instr) in block.instructions.iter().enumerate() {
+                println!("DEBUG: b{}:{} instr: {:?}", block_id, j, instr);
                 // Check reads — each read local must be defined
                 for &l in &instruction_uses(instr) {
                     if l >= mir.locals.len() { continue; }
@@ -538,12 +540,15 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
                     Instruction::Assign(Place::Local { local, .. }, _) => { state.insert(*local); }
                     _ => {}
                 }
+                println!("DEBUG: state after instr: {:?}", state);
             }
+
 
             // Check terminator reads
             for &l in &terminator_reads(&block.terminator) {
                 if l >= mir.locals.len() { continue; }
                 if !state.contains(&l) && l >= mir.param_count {
+                    println!("DEBUG: Local {} read before being assigned in b{} terminator: {:?}", l, block_id, block.terminator);
                     let err_idx = block.instructions.len();
                     errors.push(MirValidationError {
                         message: format!("Local {} read before being assigned in b{} terminator", l, block_id),
@@ -717,15 +722,15 @@ impl MirValidationResult {
 /// - Operand::Constant(TypeId, _): لا يُتحقق منه (الثوابت لها أنواعها الخاصة)
 /// TypeId(0) treated as "unresolved placeholder" — skip check when either side is TypeId(0).
 fn check_type_consistency(mir: &MirFunction) -> Vec<MirValidationError> {
-    use crate::mir::{operand_type_id, rvalue_type_id};
+    use crate::mir::rvalue_type_id;
     let mut errors = Vec::new();
 
     for (block_idx, block) in mir.blocks.iter().enumerate() {
         for (instr_idx, instr) in block.instructions.iter().enumerate() {
             if let Instruction::Assign(place, rvalue) = instr {
                 // INV-TM2a: Rvalue TypeId should match the assigned local's type
-                if let Place::Local { local, projection } = place {
-                    if projection.is_empty() && *local < mir.locals.len() {
+                let Place::Local { local, projection } = place;
+                if projection.is_empty() && *local < mir.locals.len() {
                         let local_ty = mir.locals[*local].ty;
                         let rv_tid = rvalue_type_id(rvalue);
                         if rv_tid.0 != 0 && local_ty.0 != 0 && rv_tid != local_ty {
@@ -739,7 +744,6 @@ fn check_type_consistency(mir: &MirFunction) -> Vec<MirValidationError> {
                             });
                         }
                     }
-                }
 
                 // INV-TM2b: Operand TypeId should match the local it reads from
                 let operands: Vec<&Operand> = match rvalue {

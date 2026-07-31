@@ -392,7 +392,5 @@ The compiler operates under a strict reliability budget:
 | ICE | 0 | 46 | 🔴 |
 | Reachable ICE | 0 | 11 | 🔴 |
 | P0 ICE | 0 | 8 | 🔴 |
-
 ## Version History
-
 - v1.0 (2026-07-19): Initial compiler lifecycle document

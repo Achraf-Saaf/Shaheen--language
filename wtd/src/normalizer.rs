@@ -346,11 +346,13 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
             });
         }
         let normalized_nested = trait_stmt.nested_traits.clone();
+        let normalized_associated = trait_stmt.associated_types.clone();
         Box::new(TraitStatement {
     span: SourceSpan::default(),
             token: trait_stmt.token.clone(),
             name: trait_stmt.name.clone(),
             methods: normalized_methods,
+            associated_types: normalized_associated,
             is_public: trait_stmt.is_public,
             bounds: trait_stmt.bounds.clone(),
             where_clause: trait_stmt.where_clause.clone(),
@@ -439,6 +441,7 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
     span: SourceSpan::default(),
             function: normalize_expression(call.function.as_ref()),
             arguments: normalized_args,
+            generic_args: call.generic_args.clone(),
             token: call.token.clone(),
         })
     } else if let Some(arr_lit) = expr.as_any().downcast_ref::<ArrayLiteral>() {

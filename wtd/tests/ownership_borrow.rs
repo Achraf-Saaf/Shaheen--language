@@ -16,12 +16,12 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
     let (arena, root) = shahin::convert::convert_program(&normalized, &mut pool, &mut spans);
 
     let mut sema = shahin::semantic_arena::SemanticArena::new();
-    sema.analyze(&arena, root, &pool);
+    sema.set_pool(pool);
+    sema.analyze(&arena, root);
+    pool = sema.take_pool();
 
     let mut pass = OwnershipPass::new();
-    for (type_id, props) in sema.type_prop_map.iter() {
-        pass.ctx.type_props_mut().set(type_id, props.clone());
-    }
+    pass.set_type_props(sema.type_prop_map.clone());
     let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();

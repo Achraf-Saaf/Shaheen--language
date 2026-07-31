@@ -42,6 +42,15 @@ pub enum LoopKind {
     For(NodeId, NodeId),
 }
 
+/// Variance of a generic type parameter.
+/// Currently ignored. Reserved for future variance analysis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Variance {
+    Invariant,
+    Covariant,
+    Contravariant,
+}
+
 /// A node in the arena-allocated AST tree.
 ///
 /// Every variant includes `span: SpanId` (mandatory, no `Option`).
@@ -154,6 +163,7 @@ pub enum Node {
     CallExpression {
         function: NodeId,
         arguments: Vec<NodeId>,
+        generic_args: Vec<NodeId>,
         span: SpanId,
     },
     IndexExpression {
@@ -287,6 +297,7 @@ pub enum Node {
     TraitDeclaration {
         name: SymbolId,
         methods: Vec<NodeId>,
+        associated_types: Vec<NodeId>,
         bounds: Vec<NodeId>,
         is_public: bool,
         span: SpanId,
@@ -295,6 +306,7 @@ pub enum Node {
         type_name: NodeId,
         trait_name: Option<NodeId>,
         methods: Vec<NodeId>,
+        associated_types: Vec<NodeId>,
         is_public: bool,
         span: SpanId,
     },
@@ -330,6 +342,13 @@ pub enum Node {
         default_body: Option<NodeId>,
         span: SpanId,
     },
+    /// Associated type declaration: `type Item;` (in trait) or `type Item = u32;` (in impl)
+    TraitAssociatedType {
+        name: SymbolId,
+        bounds: Vec<NodeId>,
+        underlying_type: Option<NodeId>,
+        span: SpanId,
+    },
     MatchArm {
         pattern: NodeId,
         guard: Option<NodeId>,
@@ -348,6 +367,19 @@ pub enum Node {
     WhereBound {
         type_param: NodeId,
         trait_name: SymbolId,
+        span: SpanId,
+    },
+    /// Generic type or const parameter declaration.
+    ///
+    /// - Type param (e.g., `<ت: قابل_للطباعة>`): `const_type` is `None`, `bounds` has trait bounds.
+    /// - Const param (e.g., `<ثابت N: عدد>`): `const_type` is `Some(TypeAnnotation for عدد)`, `bounds` is empty.
+    /// Canonical representation: arena carries metadata, semantic phases consume it.
+    GenericParam {
+        name: SymbolId,
+        bounds: Vec<NodeId>,          // Trait bounds (type params only)
+        const_type: Option<NodeId>,   // None → type param, Some(ty) → const param with this type
+        where_clause: Option<NodeId>, // Reserved for future lowering once where-clause support is added.
+        variance: Variance,           // Currently ignored. Reserved for future variance analysis.
         span: SpanId,
     },
     StructFieldValue {
@@ -372,8 +404,10 @@ pub fn get_node_name(node: &Node) -> Option<SymbolId> {
         | Node::StructField { name, .. }
         | Node::EnumVariant { name, .. }
         | Node::TraitMethod { name, .. }
+        | Node::TraitAssociatedType { name, .. }
         | Node::PatternIdentifier { name, .. }
-        | Node::StructFieldValue { name, .. } => Some(*name),
+        | Node::StructFieldValue { name, .. }
+        | Node::GenericParam { name, .. } => Some(*name),
         _ => None,
     }
 }
@@ -422,8 +456,8 @@ impl fmt::Display for Node {
             Node::FunctionDeclaration { name, .. } => write!(f, "Fn({})", name.0),
             Node::StructDeclaration { name, .. } => write!(f, "Struct({})", name.0),
             Node::EnumDeclaration { name, .. } => write!(f, "Enum({})", name.0),
-            Node::TraitDeclaration { name, .. } => write!(f, "Trait({})", name.0),
-            Node::ImplDeclaration { .. } => write!(f, "Impl"),
+            Node::TraitDeclaration { name, associated_types, .. } => write!(f, "Trait({}, assoc={})", name.0, associated_types.len()),
+            Node::ImplDeclaration { associated_types, .. } => write!(f, "Impl(assoc={})", associated_types.len()),
             Node::TypeAliasDeclaration { name, .. } => write!(f, "TypeAlias({})", name.0),
             Node::PatternIdentifier { name, .. } => write!(f, "PatIdent({})", name.0),
             Node::PatternLiteral { .. } => write!(f, "PatLit"),
@@ -436,10 +470,18 @@ impl fmt::Display for Node {
             Node::StructField { name, .. } => write!(f, "Field({})", name.0),
             Node::EnumVariant { name, .. } => write!(f, "Variant({})", name.0),
             Node::TraitMethod { name, .. } => write!(f, "TraitMeth({})", name.0),
+            Node::TraitAssociatedType { name, .. } => write!(f, "AssocType({})", name.0),
             Node::MatchArm { .. } => write!(f, "MatchArm"),
             Node::TypeAnnotation { name, .. } => write!(f, "Type({})", name.0),
             Node::WhereClause { .. } => write!(f, "Where"),
             Node::WhereBound { .. } => write!(f, "WhereBound"),
+            Node::GenericParam { name, bounds, const_type, .. } => {
+                if const_type.is_some() {
+                    write!(f, "ConstParam({} const)", name.0)
+                } else {
+                    write!(f, "GenericParam({} bounds={})", name.0, bounds.len())
+                }
+            }
             Node::StructFieldValue { name, .. } => write!(f, "FieldVal({})", name.0),
             Node::ReferenceExpression { mutable, .. } => {
                 if *mutable { write!(f, "RefMut") } else { write!(f, "Ref") }
@@ -500,10 +542,12 @@ pub fn get_node_span(node: &Node) -> SpanId {
         | Node::StructField { span, .. }
         | Node::EnumVariant { span, .. }
         | Node::TraitMethod { span, .. }
+        | Node::TraitAssociatedType { span, .. }
         | Node::MatchArm { span, .. }
         | Node::TypeAnnotation { span, .. }
         | Node::WhereClause { span, .. }
         | Node::WhereBound { span, .. }
+        | Node::GenericParam { span, .. }
         | Node::StructFieldValue { span, .. }
         | Node::FieldAccess { span, .. }
         | Node::MethodCall { span, .. }

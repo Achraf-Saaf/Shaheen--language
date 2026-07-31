@@ -1,4 +1,4 @@
-use crate::ast::{Identifier, Program, Statement, VarStatement, Expression, IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral, ArrayLiteral, IndexExpression, SliceExpression, ForStatement, CForStatement, PrintStatement, InputStatement, FunctionStatement, FunctionParameter, PrefixExpression, InfixExpression, ExpressionStatement, BlockStatement, IfExpression, FunctionLiteral, CallExpression, ReturnStatement, UnsafeBlockStatement, WhileExpression, RepeatExpression, ExternStatement, StructStatement, StructField, StructLiteral, StructFieldValue, FieldAccess, EnumStatement, EnumVariant, MatchExpression, MatchArm, ImplStatement, MethodCall, TryCatchExpression, ThrowExpression, TypeAliasStatement, TraitStatement, TraitMethod, AwaitExpression, BlockExpression, ImportStatement, CastExpression, Pattern, BreakStatement, ContinueStatement, SwitchStatement, SwitchArm, NullExpression, ReferenceExpression, ClosureLiteral};
+use crate::ast::{Identifier, Program, Statement, VarStatement, Expression, IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral, ArrayLiteral, IndexExpression, SliceExpression, ForStatement, CForStatement, PrintStatement, InputStatement, FunctionStatement, FunctionParameter, PrefixExpression, InfixExpression, ExpressionStatement, BlockStatement, IfExpression, FunctionLiteral, CallExpression, ReturnStatement, UnsafeBlockStatement, WhileExpression, RepeatExpression, ExternStatement, StructStatement, StructField, StructLiteral, StructFieldValue, FieldAccess, EnumStatement, EnumVariant, MatchExpression, MatchArm, ImplStatement, ImplTraitStatement, MethodCall, TryCatchExpression, ThrowExpression, TypeAliasStatement, TraitStatement, TraitMethod, TraitAssociatedType, TraitBound, AwaitExpression, BlockExpression, ImportStatement, CastExpression, Pattern, BreakStatement, ContinueStatement, SwitchStatement, SwitchArm, NullExpression, ReferenceExpression, ClosureLiteral, Receiver, StructMethod, TypeParameter, TypeParameterKind};
 use crate::lexer::Lexer;
 use crate::token::Token;
 use crate::source_manager::{SourceSpan, FileId};
@@ -33,6 +33,96 @@ pub struct Parser<'a> {
     _session: &'a mut CompilerSession,
     _file_id: FileId,
     token_pos: usize, // temporary: token position counter for debugging
+}
+
+/// # Parser Loop Invariant
+///
+/// Any `while` or `loop` that calls an `Option`-returning parse function must guarantee
+/// ONE of:
+///   - Token stream progress: `self.next_token()` is called before the next iteration,
+///   - Loop exit: `break` or `return` ends the iteration.
+///
+/// Violating this creates an infinite loop that grows `self.errors` until OOM.
+/// If you add a new `if let Some(...)` inside a `while`, always add the `else` branch.
+///
+/// ── ProgressGuard ─────────────────────────────────────────────────
+///
+/// Guards parser loops against infinite iteration.  Every critical `while` / `loop`
+/// should call `guard.tick(self)` once per iteration (typically at the bottom).
+///
+/// Two layers of protection:
+///   1. **Progress check** — if `parser.token_pos` has not changed since the last
+///      tick, the loop is not consuming tokens.  In debug builds this fires a
+///      `debug_assert!`; in release builds it calls `next_token()` to recover.
+///   2. **Iteration limit** — a hard cap (`MAX_PARSER_ITERATIONS = 10_000`)
+///      prevents runaway allocation even if the progress check is defeated.
+pub struct ProgressGuard {
+    context: &'static str,
+    last_pos: usize,
+    iteration: usize,
+}
+
+/// Hard limit on parser loop iterations (secondary defence).
+const MAX_PARSER_ITERATIONS: usize = 10_000;
+
+impl ProgressGuard {
+    pub fn new(context: &'static str, initial_pos: usize) -> Self {
+        Self {
+            context,
+            last_pos: initial_pos,
+            iteration: 0,
+        }
+    }
+
+    /// Call once per loop iteration. Returns `true` to continue, `false` to break.
+    ///
+    /// The **first** call always records the starting position and returns `true`.
+    /// Subsequent calls check that `parser.token_pos` has changed since the last tick.
+    ///
+    /// Behaviour when stuck:
+    ///   - **Debug**: `debug_assert!` + `false` (stop).
+    ///   - **Release**: calls `parser.next_token()` once to attempt recovery + `false`.
+    pub fn tick(&mut self, parser: &mut Parser) -> bool {
+        let current = parser.token_pos;
+
+        // First call: record position, skip progress check (no baseline yet)
+        if self.iteration == 0 {
+            self.last_pos = current;
+            self.iteration = 1;
+            return true;
+        }
+
+        self.iteration += 1;
+
+        // Layer 1 — progress check
+        if current == self.last_pos {
+            debug_assert!(
+                false,
+                "Parser stuck in '{}' at position {}. cur_token={:?}",
+                self.context, current, parser.cur_token
+            );
+            // Recovery in release builds
+            parser.next_token();
+            parser.errors.push(format!(
+                "خطأ داخلي: المحلل توقف عن التقدم في '{}'",
+                self.context
+            ));
+            return false;
+        }
+
+        self.last_pos = current;
+
+        // Layer 2 — iteration limit (applied after first tick)
+        if self.iteration > MAX_PARSER_ITERATIONS + 1 {
+            parser.errors.push(format!(
+                "خطأ داخلي: تجاوز عدد التكرارات المسموح به في '{}'",
+                self.context
+            ));
+            return false;
+        }
+
+        true
+    }
 }
 
 impl<'a> Parser<'a> {
@@ -224,19 +314,109 @@ impl<'a> Parser<'a> {
         self.token_pos += 1;
     }
 
+    // Helper to peek nth token ahead without consuming
+    fn peek_nth_is(&self, expected: Token, n: usize) -> bool {
+        if n == 0 {
+            return self.cur_token == expected;
+        }
+        if n == 1 {
+            return self.peek_token == expected;
+        }
+        // For n > 1, we'd need to clone the lexer and peek ahead
+        // For now, just return false for simplicity
+        false
+    }
+
+    fn peek_nth_is_identifier(&self, n: usize) -> bool {
+        if n == 0 {
+            return matches!(self.cur_token, Token::Identifier(_));
+        }
+        if n == 1 {
+            return matches!(self.peek_token, Token::Identifier(_));
+        }
+        false
+    }
+
+    fn parse_type_params_list(&mut self) -> Vec<TypeParameter> {
+        if self.peek_token_is(Token::Lt) {
+            self.next_token(); // consume <
+            let mut params = Vec::new();
+            loop {
+                let is_const = self.peek_token_is(Token::Const);
+                if is_const {
+                    self.next_token(); // consume ثابت
+                }
+                self.next_token();
+                if let Token::Identifier(_) = &self.cur_token {
+                    let param_name = Identifier {
+                        span: SourceSpan::default(),
+                        token: self.cur_token.clone(),
+                        value: Parser::identifier_value_from_token(&self.cur_token),
+                    };
+                    let mut kind = TypeParameterKind::Type;
+                    let mut bounds = Vec::new();
+                    if self.peek_token_is(Token::Slice) {
+                        self.next_token();
+                        if is_const {
+                            // Const param: ثابت N: عدد → the type annotation is the identifier/type after :
+                            self.next_token();
+                            let ty = Some(Identifier {
+                                span: SourceSpan::default(),
+                                token: self.cur_token.clone(),
+                                value: Parser::identifier_value_from_token(&self.cur_token),
+                            });
+                            kind = TypeParameterKind::Const { ty };
+                        } else {
+                            // Type param with trait bounds: T: قابل_للطباعة
+                            loop {
+                                self.next_token();
+                                if let Token::Identifier(_) = &self.cur_token {
+                                    bounds.push(Identifier {
+                                        span: SourceSpan::default(),
+                                        token: self.cur_token.clone(),
+                                        value: Parser::identifier_value_from_token(&self.cur_token),
+                                    });
+                                    if self.peek_token_is(Token::Comma) {
+                                        self.next_token();
+                                    } else {
+                                        break;
+                                    }
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                    } else if is_const {
+                        // Const param without type annotation: ثابت N
+                        kind = TypeParameterKind::Const { ty: None };
+                    }
+                    params.push(TypeParameter { name: param_name, bounds, kind });
+                }
+                if self.peek_token_is(Token::Gt) {
+                    self.next_token(); // consume >
+                    break;
+                } else if self.peek_token_is(Token::Comma) {
+                    self.next_token(); // consume comma before continue (so loop's next_token gets the param name)
+                    continue;
+                } else {
+                    break;
+                }
+            }
+            params
+        } else {
+            vec![]
+        }
+    }
+
     pub fn parse_program(&mut self) -> Program {
         let mut program = Program {
             span: SourceSpan::default(),
             statements: Vec::new(),
         };
 
-        let mut iterations = 0;
-        const MAX_ITERATIONS: usize = 10000;
-
+        let mut guard = ProgressGuard::new("parse_program", self.token_pos);
         while self.cur_token != Token::EOF {
-            iterations += 1;
-            if iterations > MAX_ITERATIONS {
-                eprintln!("_parser error: maximum iterations reached in parse_program");
+            if !guard.tick(self) {
                 break;
             }
 
@@ -317,6 +497,7 @@ impl<'a> Parser<'a> {
             Token::Struct => self.parse_struct_statement(),
             Token::Enum => self.parse_enum_statement(),
             Token::Impl => self.parse_impl_statement(),
+            Token::ImplTrait => self.parse_impl_trait_statement(),
             Token::Throw => self.parse_throw_statement(),
             Token::Break => self.parse_break_statement(),
             Token::Continue => self.parse_continue_statement(),
@@ -416,7 +597,12 @@ impl<'a> Parser<'a> {
         
         self.next_token(); // تجاوز الـ Assign
 
-        let value = self.parse_expression(Precedence::Lowest);
+        // Check if this is a closure literal: |params| { body }
+        let value = if self.current_token_is(Token::Pipe) && self.peek_nth_is_identifier(1) {
+            self.parse_closure_literal()
+        } else {
+            self.parse_expression(Precedence::Lowest)
+        };
 
         if value.is_none() {
             return None;
@@ -655,6 +841,8 @@ impl<'a> Parser<'a> {
             value: Parser::identifier_value_from_token(&self.cur_token),
         };
 
+        let type_params = self.parse_type_params_list();
+
         if !self.expect_peek(Token::LParen) {
             return None;
         }
@@ -713,7 +901,7 @@ impl<'a> Parser<'a> {
             parameters,
             return_type,
             body,
-            type_params: vec![],
+            type_params,
             where_clause: None,
             is_inline: false,
             is_public,
@@ -812,11 +1000,8 @@ impl<'a> Parser<'a> {
             };
             parameters.push(param);
             self.next_token();
-            if self.peek_token_is(Token::Comma) {
-                self.next_token();
-                self.next_token();
-            } else {
-                break;
+            if self.current_token_is(Token::Comma) {
+                self.next_token(); // consume comma and move to next parameter
             }
         }
 
@@ -906,7 +1091,20 @@ impl<'a> Parser<'a> {
             }) as Box<dyn Expression>),
             Token::Ampersand => self.parse_reference_expression(),
             Token::MutRef => self.parse_mut_reference_expression(),
-            Token::Pipe => self.parse_closure_literal(),
+            Token::Pipe => {
+                // Check if this is closure syntax: |params| { body }
+                // At prefix level, | always starts a closure (empty || or |param|)
+                if self.peek_nth_is_identifier(1) || self.peek_token_is(Token::Pipe) {
+                    self.parse_closure_literal()
+                } else {
+                    // Otherwise, treat as identifier (for bitwise OR operator)
+                    Some(Box::new(Identifier {
+                        span: SourceSpan::default(),
+                        token: self.cur_token.clone(),
+                        value: "|".to_string(),
+                    }) as Box<dyn Expression>)
+                }
+            },
             Token::Move => self.parse_closure_literal(),
             Token::Arrow => Some(Box::new(Identifier {
     span: SourceSpan::default(),
@@ -939,7 +1137,7 @@ impl<'a> Parser<'a> {
         while self.peek_token != Token::EOF && (precedence < self.peek_precedence() || can_be_struct_literal) {
             let next_is_infix = matches!(
                 self.peek_token,
-                Token::Plus | Token::Minus | Token::Slash | Token::Asterisk | Token::Modulo | Token::Ampersand | Token::Pipe | Token::Caret | Token::Shl | Token::Shr | Token::Eq | Token::NotEq | Token::Lt | Token::Gt | Token::LtEq | Token::GtEq | Token::Assign | Token::And | Token::Or | Token::LBracket | Token::Dot | Token::DoubleColon | Token::As | Token::AsUnsafe
+                Token::Plus | Token::Minus | Token::Slash | Token::Asterisk | Token::Modulo | Token::Ampersand | Token::Caret | Token::Shl | Token::Shr | Token::Eq | Token::NotEq | Token::Lt | Token::Gt | Token::LtEq | Token::GtEq | Token::Assign | Token::And | Token::Or | Token::LBracket | Token::Dot | Token::DoubleColon | Token::As | Token::AsUnsafe
             );
             
             let next_is_call = self.peek_token_is(Token::LParen);
@@ -1037,7 +1235,14 @@ impl<'a> Parser<'a> {
                 } else if self.current_token_is(Token::Dot) {
                     left_exp = self.parse_field_access(left);
                 } else if self.current_token_is(Token::DoubleColon) {
-                    left_exp = self.parse_field_access(left);
+                    // Turbofish: foo::<type>(args)
+                    if self.peek_token_is(Token::Lt) {
+                        // parse_turbofish_call expects cur_token = <, which is the peek_token
+                        // Don't call next_token again — parse_turbofish_call starts with self.next_token()
+                        left_exp = self.parse_turbofish_call(left);
+                    } else {
+                        left_exp = self.parse_field_access(left);
+                    }
                 } else {
                     left_exp = self.parse_infix_expression(left);
                 }
@@ -1279,6 +1484,7 @@ impl<'a> Parser<'a> {
 
         self.next_token();
 
+        let mut guard = ProgressGuard::new("parse_block_statement", self.token_pos);
         while !self.current_token_is(Token::RBrace) && !self.current_token_is(Token::EOF) {
             if let Some(stmt) = self.parse_statement() {
                 block.statements.push(stmt);
@@ -1289,6 +1495,10 @@ impl<'a> Parser<'a> {
             } else if !self.current_token_is(Token::RBrace) && !self.current_token_is(Token::EOF) {
                 // parse_statement returned None (e.g., unexpected token), advance to avoid loop
                 self.next_token();
+            }
+
+            if !guard.tick(self) {
+                break;
             }
         }
 
@@ -1380,18 +1590,39 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_function_parameter(&mut self) -> FunctionParameter {
-        let name = Identifier {
-    span: SourceSpan::default(),
-            token: self.cur_token.clone(),
-            value: Parser::identifier_value_from_token(&self.cur_token),
+        let is_mut_ref = self.current_token_is(Token::MutRef);
+        let is_ref = is_mut_ref || self.current_token_is(Token::Ampersand);
+        let is_receiver_prefix = is_ref || self.current_token_is(Token::Ampersand);
+
+        let name = if is_receiver_prefix {
+            self.next_token();
+            // next token should be the parameter name (ذات, self, etc.)
+            if !matches!(self.cur_token, Token::Identifier(_)) {
+                self.errors.push(format!("خطأ: نتوقع اسم المعامل بعد '&', ولكن وجدنا: {:?}", self.cur_token));
+                return FunctionParameter { span: SourceSpan::default(), name: Identifier { span: SourceSpan::default(), token: Token::Identifier("".to_string()), value: "".to_string() }, param_type: None };
+            }
+            let param_name = Parser::identifier_value_from_token(&self.cur_token);
+            let mut name = Identifier {
+                span: SourceSpan::default(),
+                token: self.cur_token.clone(),
+                value: param_name.clone(),
+            };
+            // Mark receiver in token by wrapping the token info
+            name
+        } else {
+            Identifier {
+                span: SourceSpan::default(),
+                token: self.cur_token.clone(),
+                value: Parser::identifier_value_from_token(&self.cur_token),
+            }
         };
 
         let mut param_type = None;
         if self.peek_token_is(Token::Slice) { // ':'
             self.next_token();
-            let is_mut_ref = self.peek_token_is(Token::MutRef);
-            let is_ref = is_mut_ref || self.peek_token_is(Token::Ampersand);
-            if is_mut_ref {
+            let type_is_mut_ref = self.peek_token_is(Token::MutRef);
+            let type_is_ref = type_is_mut_ref || self.peek_token_is(Token::Ampersand);
+            if type_is_mut_ref {
                 self.next_token();
                 if !self.expect_peek_identifier() {
                     return FunctionParameter { span: SourceSpan::default(), name, param_type };
@@ -1399,23 +1630,22 @@ impl<'a> Parser<'a> {
                 let inner = self.parse_type_name();
                 let type_value = format!("&متحرك {}", inner);
                 param_type = Some(Identifier {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     token: self.cur_token.clone(),
                     value: type_value,
                 });
-            } else if is_ref {
-                self.next_token(); // consume &
-                // Check for &م (lexer splits into Ampersand + Identifier("م"))
+            } else if type_is_ref {
+                self.next_token();
                 let is_meem = matches!(&self.peek_token, Token::Identifier(s) if s == "م" || s == "متحرك");
                 if is_meem {
-                    self.next_token(); // consume م
+                    self.next_token();
                     if !self.expect_peek_identifier() {
                         return FunctionParameter { span: SourceSpan::default(), name, param_type };
                     }
                     let inner = self.parse_type_name();
                     let type_value = format!("&متحرك {}", inner);
                     param_type = Some(Identifier {
-    span: SourceSpan::default(),
+                        span: SourceSpan::default(),
                         token: self.cur_token.clone(),
                         value: type_value,
                     });
@@ -1426,7 +1656,7 @@ impl<'a> Parser<'a> {
                     let inner = self.parse_type_name();
                     let type_value = format!("&{}", inner);
                     param_type = Some(Identifier {
-    span: SourceSpan::default(),
+                        span: SourceSpan::default(),
                         token: self.cur_token.clone(),
                         value: type_value,
                     });
@@ -1434,7 +1664,7 @@ impl<'a> Parser<'a> {
             } else if self.expect_peek_identifier() {
                 let type_value = self.parse_type_name();
                 param_type = Some(Identifier {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     token: self.cur_token.clone(),
                     value: type_value,
                 });
@@ -1453,6 +1683,48 @@ impl<'a> Parser<'a> {
             token,
             function,
             arguments,
+            generic_args: vec![],
+        }))
+    }
+
+    /// Parse explicit generic type arguments after `::` turbofish: `foo::<عدد, نص>(x, y)`.
+    /// Called when `::` is cur_token and `<` is peek_token.
+    fn parse_turbofish_call(&mut self, function: Box<dyn Expression>) -> Option<Box<dyn Expression>> {
+        // Current state: cur_token = ::, peek_token = <
+        // Skip the :: and <
+        self.next_token(); // cur = <,  peek = first_type_arg
+        self.next_token(); // cur = first_type_arg, peek = next (or , or >)
+        let mut generic_args = Vec::new();
+        loop {
+            if let Token::Identifier(ref id) = self.cur_token {
+                generic_args.push(Parser::identifier_value_from_token(&self.cur_token));
+            } else if let Token::Number(ref n) = self.cur_token {
+                generic_args.push(n.to_string());
+            } else {
+                self.errors.push(format!("خطأ: نتوقع اسم نوع في معامل النوع العام، لكن وجدنا {:?}", self.cur_token));
+                return None;
+            }
+            if self.peek_token_is(Token::Comma) {
+                self.next_token(); // consume comma
+                self.next_token(); // advance past comma to next arg
+                continue;
+            }
+            if self.peek_token_is(Token::Gt) {
+                self.next_token(); // consume >
+                break;
+            }
+            self.errors.push(format!("خطأ: نتوقع '>' لإغلاق معاملات النوع العام، لكن وجدنا {:?}", self.peek_token));
+            return None;
+        }
+        // Now parse the call arguments ( )
+        let token = self.cur_token.clone();
+        let arguments = self.parse_call_arguments();
+        Some(Box::new(CallExpression {
+    span: SourceSpan::default(),
+            token,
+            function,
+            arguments,
+            generic_args,
         }))
     }
 
@@ -1552,7 +1824,7 @@ impl<'a> Parser<'a> {
     }
 
     fn expect_peek_identifier(&mut self) -> bool {
-        if matches!(self.peek_token, Token::Identifier(_) | Token::Type(_) | Token::Null | Token::True | Token::False | Token::As | Token::For | Token::From | Token::To) {
+        if !self.peek_token_is(Token::EOF) && !Self::identifier_value_from_token(&self.peek_token).is_empty() {
             self.next_token();
             true
         } else {
@@ -1561,6 +1833,15 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Returns the name-string for tokens that can serve as identifiers in certain contexts
+    /// (e.g., function names inside traits/impls, field names in structs).
+    ///
+    /// This is NOT "every real Identifier" — it is the set of tokens the language allows to
+    /// behave as names. Keywords like `اطبع` (Print), `صحيح` (True), `فارغ` (Null) etc. are
+    /// included because Shahin permits keyword-words as identifiers in specific positions.
+    ///
+    /// If you add a new keyword variant to `Token`, consider whether it should also be
+    /// accepted as an identifier-name here and in `expect_peek_identifier`.
     fn identifier_value_from_token(token: &Token) -> String {
         match token {
             Token::Identifier(val) => val.clone(),
@@ -1571,6 +1852,10 @@ impl<'a> Parser<'a> {
             Token::For => "لكل".to_string(),
             Token::From => "من".to_string(),
             Token::To => "الى".to_string(),
+            Token::Print => "اطبع".to_string(),
+            Token::Null => "فارغ".to_string(),
+            Token::Some => "بعض".to_string(),
+            Token::None => "لا_شئ".to_string(),
             _ => String::from(""),
         }
     }
@@ -1579,16 +1864,30 @@ impl<'a> Parser<'a> {
     fn parse_type_name(&mut self) -> String {
         let base = Parser::identifier_value_from_token(&self.cur_token);
         if self.peek_token_is(Token::LBracket) {
-            self.next_token();
-            if self.expect_peek_identifier() {
-                let inner = Parser::identifier_value_from_token(&self.cur_token);
-                let result = if self.peek_token_is(Token::RBracket) {
-                    self.next_token();
-                    format!("{}<{}>", base, inner)
+            self.next_token(); // advance past base to LBracket
+            self.next_token(); // advance past LBracket to first item
+            let mut parts = Vec::new();
+            // Collect all comma-separated items inside [...]
+            loop {
+                // Expect an identifier or number
+                if let Token::Identifier(ref id) = self.cur_token {
+                    parts.push(id.clone());
+                } else if let Token::Number(ref n) = self.cur_token {
+                    parts.push(n.to_string());
                 } else {
-                    base
-                };
-                return result;
+                    break;
+                }
+                // Check if there's a comma after the current item
+                if self.peek_token_is(Token::Comma) {
+                    self.next_token(); // advance past item to comma
+                    self.next_token(); // advance past comma to next item
+                    continue;
+                }
+                break;
+            }
+            if !parts.is_empty() && self.peek_token_is(Token::RBracket) {
+                self.next_token();
+                return format!("{}<{}>", base, parts.join(", "));
             }
         }
         base
@@ -1879,28 +2178,159 @@ impl<'a> Parser<'a> {
             value: Parser::identifier_value_from_token(&self.cur_token),
         };
 
+        let type_params = self.parse_type_params_list();
+
         if !self.expect_peek(Token::LBrace) {
             return None;
         }
 
-        let fields = self.parse_struct_fields();
+        self.next_token(); // skip opening brace
 
-        // We've already advanced past the RBrace in parse_struct_fields
-        // Just verify we're not at EOF
-        if self.current_token_is(Token::EOF) {
-            return None;
+        let mut fields = Vec::new();
+        let mut methods: Vec<Box<dyn Statement>> = Vec::new();
+
+        let mut guard = ProgressGuard::new("parse_struct_statement", self.token_pos);
+        while !self.current_token_is(Token::RBrace) && !self.current_token_is(Token::EOF) {
+            // Handle optional visibility modifier before field/method
+            let mut is_public = false;
+            if self.current_token_is(Token::Public) && !self.peek_token_is(Token::Slice) {
+                is_public = true;
+                self.next_token();
+            }
+
+            // Check if this is a method (دالة or غير متزامن دالة)
+            let is_method = self.current_token_is(Token::Function) ||
+                (self.current_token_is(Token::Async) && self.peek_token_is(Token::Function));
+
+            if is_method {
+                let mut is_async = false;
+                if self.current_token_is(Token::Async) {
+                    is_async = true;
+                    self.next_token(); // consume غير متزامن
+                }
+                // Parse function, then convert to StructMethod
+                if let Some(func_stmt) = self.parse_function_statement(is_public, is_async) {
+                    if let Some(func) = func_stmt.as_any().downcast_ref::<FunctionStatement>() {
+                        let receiver = Self::extract_receiver_from_params(&func.parameters);
+                        let clean_params: Vec<FunctionParameter> = func.parameters.iter()
+                            .filter(|p| !matches!(p.name.value.as_str(), "ذات" | "self" | "هذا"))
+                            .cloned()
+                            .collect();
+                        methods.push(Box::new(StructMethod {
+                            name: func.name.clone(),
+                            parameters: clean_params,
+                            return_type: func.return_type.clone(),
+                            body: func.body.clone(),
+                            receiver,
+                            is_public,
+                            is_async,
+                            span: func.span.clone(),
+                        }));
+                    } else {
+                        methods.push(Box::new(StructMethod {
+                            name: Identifier { span: SourceSpan::default(), token: Token::Function, value: "طريقة".to_string() },
+                            parameters: vec![],
+                            return_type: None,
+                            body: BlockStatement { token: Token::LBrace, statements: vec![], span: SourceSpan::default() },
+                            receiver: None,
+                            is_public,
+                            is_async,
+                            span: SourceSpan::default(),
+                        }));
+                    }
+                    // Advance past method body closing brace so loop can continue
+                    if self.current_token_is(Token::RBrace) {
+                        self.next_token();
+                    }
+                } else {
+                    self.next_token();
+                }
+            } else if Self::is_field_name_token(&self.cur_token) {
+                let field_name = Identifier {
+                    span: SourceSpan::default(),
+                    token: self.cur_token.clone(),
+                    value: Parser::identifier_value_from_token(&self.cur_token),
+                };
+
+                self.next_token();
+                if !self.current_token_is(Token::Slice) {
+                    break;
+                }
+
+                self.next_token();
+                let is_mut_ref = self.current_token_is(Token::MutRef);
+                let is_ref = is_mut_ref || self.current_token_is(Token::Ampersand);
+                if is_mut_ref {
+                    self.next_token();
+                } else if self.current_token_is(Token::Ampersand) {
+                    self.next_token();
+                }
+                let is_ampersand_meem = is_ref && !is_mut_ref && matches!(&self.cur_token, Token::Identifier(s) if s == "م" || s == "متحرك");
+                let type_value = if is_ampersand_meem {
+                    self.next_token();
+                    format!("&متحرك {}", self.parse_type_name())
+                } else if is_mut_ref {
+                    format!("&متحرك {}", self.parse_type_name())
+                } else if is_ref {
+                    format!("&{}", self.parse_type_name())
+                } else {
+                    self.parse_type_name()
+                };
+                let field_type = Identifier {
+                    span: SourceSpan::default(),
+                    token: self.cur_token.clone(),
+                    value: type_value,
+                };
+
+                fields.push(StructField {
+                    span: SourceSpan::default(),
+                    name: field_name,
+                    field_type,
+                });
+
+                self.next_token();
+                if self.current_token_is(Token::Comma) {
+                    self.next_token();
+                }
+            } else {
+                break;
+            }
+        }
+
+        if !self.current_token_is(Token::RBrace) {
+            self.errors.push(format!("خطأ: نتوقع '}}' لإغلاق الهيكل، لكن وجدنا: {:?}", self.cur_token));
         }
 
         Some(Box::new(StructStatement {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token,
             name,
             fields,
-            methods: vec![],
-            type_params: vec![],
+            methods,
+            type_params,
             is_public: false,
             where_clause: None,
         }))
+    }
+
+    fn extract_receiver_from_params(params: &[FunctionParameter]) -> Option<Receiver> {
+        if params.is_empty() {
+            return None;
+        }
+        let first = &params[0];
+        let name = first.name.value.as_str();
+        if name == "ذات" || name == "self" {
+            if let Some(param_type) = &first.param_type {
+                let pt = param_type.value.as_str();
+                if pt.starts_with("&متحرك") || pt.starts_with("&mut") {
+                    return Some(Receiver::SelfMutRef);
+                } else if pt.starts_with("&") {
+                    return Some(Receiver::SelfRef);
+                }
+            }
+            return Some(Receiver::SelfValue);
+        }
+        None
     }
 
     fn parse_struct_fields(&mut self) -> Vec<StructField> {
@@ -2008,6 +2438,7 @@ impl<'a> Parser<'a> {
         let mut methods = Vec::new();
         self.next_token(); // Move past the brace
 
+        let mut guard = ProgressGuard::new("parse_impl_statement", self.token_pos);
         while !self.current_token_is(Token::RBrace) && !self.current_token_is(Token::EOF) {
             // Look for function definition
             let mut is_public = false;
@@ -2025,14 +2456,52 @@ impl<'a> Parser<'a> {
             if self.current_token_is(Token::Function) {
                 if let Some(func_stmt) = self.parse_function_statement(is_public, is_async) {
                     methods.push(func_stmt);
+                } else {
+                    self.next_token();
                 }
+            } else if self.current_token_is(Token::TypeAlias) {
+                let token = self.cur_token.clone();
+                if !self.expect_peek_identifier() {
+                    self.errors.push(format!("كنا نتوقع اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
+                    break;
+                }
+                let at_name = Identifier {
+                    span: SourceSpan::default(),
+                    token: self.cur_token.clone(),
+                    value: Parser::identifier_value_from_token(&self.cur_token),
+                };
+                if !self.expect_peek(Token::Assign) {
+                    self.errors.push(format!("كنا نتوقع '=' بعد اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
+                    break;
+                }
+                if !self.expect_peek_identifier() {
+                    self.errors.push(format!("كنا نتوقع النوع المطابق، لكن وجدنا: {:?}", self.cur_token));
+                    break;
+                }
+                let at_type = Identifier {
+                    span: SourceSpan::default(),
+                    token: self.cur_token.clone(),
+                    value: Parser::identifier_value_from_token(&self.cur_token),
+                };
+                methods.push(Box::new(TraitAssociatedType {
+                    span: SourceSpan::default(),
+                    token,
+                    name: at_name,
+                    bounds: vec![],
+                    underlying_type: Some(at_type),
+                }));
+                self.next_token();
             } else {
                 // Skip unknown tokens
                 self.next_token();
             }
+
+            if !guard.tick(self) {
+                break;
+            }
         }
 
-        if !self.expect_peek(Token::RBrace) {
+        if !self.current_token_is(Token::RBrace) && !self.expect_peek(Token::RBrace) {
             self.errors.push(format!("كنا نتوقع '}}' بعد_methods، لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
@@ -2040,6 +2509,123 @@ impl<'a> Parser<'a> {
         Some(Box::new(ImplStatement {
     span: SourceSpan::default(),
             token,
+            struct_name,
+            methods,
+        }))
+    }
+
+    fn parse_impl_trait_statement(&mut self) -> Option<Box<dyn Statement>> {
+        let token = self.cur_token.clone(); // 'تطبيق'
+
+        if !self.expect_peek_identifier() {
+            self.errors.push(format!("كنا نتوقع اسم السمة، لكن وجدنا: {:?}", self.cur_token));
+            return None;
+        }
+
+        let trait_name = Identifier {
+    span: SourceSpan::default(),
+            token: self.cur_token.clone(),
+            value: Parser::identifier_value_from_token(&self.cur_token),
+        };
+
+        self.next_token();
+
+        if !self.current_token_is(Token::For) && !self.current_token_is(Token::Identifier("لـ".to_string())) {
+            self.errors.push(format!("كنا نتوقع 'لـ' أو 'لِ' بعد اسم السمة، لكن وجدنا: {:?}", self.cur_token));
+            return None;
+        }
+
+        self.next_token();
+
+        if !matches!(self.cur_token, Token::Identifier(_) | Token::Type(_)) {
+            self.errors.push(format!("كنا نتوقع اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
+            return None;
+        }
+
+        let struct_name = Identifier {
+    span: SourceSpan::default(),
+            token: self.cur_token.clone(),
+            value: Parser::identifier_value_from_token(&self.cur_token),
+        };
+
+        if !self.expect_peek(Token::LBrace) {
+            self.errors.push(format!("كنا نتوقع '{{' بعد اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
+            return None;
+        }
+
+        let mut methods = Vec::new();
+        self.next_token();
+
+        let mut guard = ProgressGuard::new("parse_impl_trait_statement", self.token_pos);
+        while !self.current_token_is(Token::RBrace) && !self.current_token_is(Token::EOF) {
+            let mut is_public = false;
+            let mut is_async = false;
+
+            if self.current_token_is(Token::Public) {
+                is_public = true;
+                self.next_token();
+            }
+            if self.current_token_is(Token::Async) {
+                is_async = true;
+                self.next_token();
+            }
+
+            if self.current_token_is(Token::Function) {
+                if let Some(func_stmt) = self.parse_function_statement(is_public, is_async) {
+                    methods.push(func_stmt);
+                } else {
+                    self.next_token();
+                }
+            } else if self.current_token_is(Token::TypeAlias) {
+                let token = self.cur_token.clone();
+                if !self.expect_peek_identifier() {
+                    self.errors.push(format!("كنا نتوقع اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
+                    break;
+                }
+                let at_name = Identifier {
+                    span: SourceSpan::default(),
+                    token: self.cur_token.clone(),
+                    value: Parser::identifier_value_from_token(&self.cur_token),
+                };
+                if !self.expect_peek(Token::Assign) {
+                    self.errors.push(format!("كنا نتوقع '=' بعد اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
+                    break;
+                }
+                if !self.expect_peek_identifier() {
+                    self.errors.push(format!("كنا نتوقع النوع المطابق، لكن وجدنا: {:?}", self.cur_token));
+                    break;
+                }
+                let at_type = Identifier {
+                    span: SourceSpan::default(),
+                    token: self.cur_token.clone(),
+                    value: Parser::identifier_value_from_token(&self.cur_token),
+                };
+                methods.push(Box::new(TraitAssociatedType {
+                    span: SourceSpan::default(),
+                    token,
+                    name: at_name,
+                    bounds: vec![],
+                    underlying_type: Some(at_type),
+                }));
+                self.next_token();
+            } else {
+                self.next_token();
+            }
+
+            if !guard.tick(self) {
+                break;
+            }
+        }
+
+        if !self.current_token_is(Token::RBrace) && !self.expect_peek(Token::RBrace) {
+            self.errors.push(format!("كنا نتوقع '}}' بعد_المحتوى، لكن وجدنا: {:?}", self.cur_token));
+            return None;
+        }
+
+        Some(Box::new(ImplTraitStatement {
+    span: SourceSpan::default(),
+            token,
+            trait_name,
             struct_name,
             methods,
         }))
@@ -2060,6 +2646,8 @@ impl<'a> Parser<'a> {
             value: Parser::identifier_value_from_token(&self.cur_token),
         };
 
+        let type_params = self.parse_type_params_list();
+
         if !self.expect_peek(Token::LBrace) {
             return None;
         }
@@ -2076,7 +2664,7 @@ impl<'a> Parser<'a> {
             token,
             name,
             variants,
-            type_params: vec![],
+            type_params,
             is_public: false,
         }))
     }
@@ -2110,7 +2698,7 @@ impl<'a> Parser<'a> {
                     // Parse named fields: name: Type, name: Type, ...
                     loop {
                         let field_name = Identifier {
-    span: SourceSpan::default(),
+      span: SourceSpan::default(),
                             token: self.cur_token.clone(),
                             value: Parser::identifier_value_from_token(&self.cur_token),
                         };
@@ -2119,12 +2707,12 @@ impl<'a> Parser<'a> {
                         }
                         self.next_token(); // skip past :
                         let field_type = Identifier {
-    span: SourceSpan::default(),
+      span: SourceSpan::default(),
                             token: self.cur_token.clone(),
                             value: Parser::identifier_value_from_token(&self.cur_token),
                         };
                         fields.push(StructField {
-    span: SourceSpan::default(),
+      span: SourceSpan::default(),
                             name: field_name,
                             field_type,
                         });
@@ -2139,15 +2727,44 @@ impl<'a> Parser<'a> {
                     if !self.current_token_is(Token::RParen) {
                         self.expect_peek(Token::RParen);
                     }
+                } else if self.current_token_is(Token::RParen) {
+                    // Empty tuple variant: ()
+                    // fields remains empty
                 } else {
-                    // Simple type like Option(T) or Variant(Type)
-                    let t = Identifier {
-    span: SourceSpan::default(),
-                        token: self.cur_token.clone(),
-                        value: Parser::identifier_value_from_token(&self.cur_token),
-                    };
-                    if self.expect_peek(Token::RParen) {
-                        associated_type = Some(t);
+                    // Parse unnamed fields or single type: (Type) or (Type1, Type2, ...)
+                    let mut field_index = 0;
+                    loop {
+                        let type_name = Parser::identifier_value_from_token(&self.cur_token);
+                        let field_name_str = format!("_field_{}", field_index);
+                        let field_name = Identifier {
+      span: SourceSpan::default(),
+                            token: self.cur_token.clone(),
+                            value: field_name_str,
+                        };
+                        let field_type = Identifier {
+      span: SourceSpan::default(),
+                            token: self.cur_token.clone(),
+                            value: type_name,
+                        };
+                        fields.push(StructField {
+      span: SourceSpan::default(),
+                            name: field_name,
+                            field_type,
+                        });
+                        field_index += 1;
+                        if self.peek_token_is(Token::Comma) {
+                            self.next_token(); // skip comma
+                            self.next_token(); // move to next type
+                        } else {
+                            break;
+                        }
+                    }
+                    if self.current_token_is(Token::RParen) {
+                        if fields.len() == 1 {
+                            associated_type = Some(fields[0].field_type.clone());
+                        }
+                    } else {
+                        self.expect_peek(Token::RParen);
                     }
                 }
             }
@@ -2261,6 +2878,7 @@ impl<'a> Parser<'a> {
                             value: "اطبع".to_string(),
                         }),
                         arguments: vec![arg],
+                        generic_args: vec![],
                     })
                 } else {
                     Box::new(Identifier { span: SourceSpan::default(), token: print_token, value: "اطبع".to_string() })
@@ -2445,11 +3063,33 @@ impl<'a> Parser<'a> {
             value: Parser::identifier_value_from_token(&self.cur_token),
         };
 
+        // Parse super trait bounds: صفة <name>: <Super1> + <Super2> { }
+        let mut bounds = Vec::new();
+        if self.peek_token_is(Token::Slice) {
+            self.next_token(); // consume ':'
+            loop {
+                if !self.expect_peek_identifier() {
+                    break;
+                }
+                let super_name = Parser::identifier_value_from_token(&self.cur_token);
+                bounds.push(TraitBound {
+                    trait_name: super_name,
+                    generic_args: vec![],
+                });
+                if self.peek_token_is(Token::Plus) {
+                    self.next_token(); // consume '+'
+                } else {
+                    break;
+                }
+            }
+        }
+
         if !self.expect_peek(Token::LBrace) {
             return None;
         }
 
         let mut methods = Vec::new();
+        let mut associated_types = Vec::new();
         self.next_token(); // Move past '{'
 
         while !self.current_token_is(Token::RBrace) && !self.current_token_is(Token::EOF) {
@@ -2458,6 +3098,60 @@ impl<'a> Parser<'a> {
             if self.current_token_is(Token::Async) {
                 is_async = true;
                 self.next_token();
+            }
+
+            if self.current_token_is(Token::TypeAlias) {
+                let token = self.cur_token.clone();
+                if !self.expect_peek_identifier() {
+                    self.errors.push(format!("كنا نتوقع اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
+                    break;
+                }
+                let at_name = Identifier {
+                    span: SourceSpan::default(),
+                    token: self.cur_token.clone(),
+                    value: Parser::identifier_value_from_token(&self.cur_token),
+                };
+                let mut bounds = Vec::new();
+                if self.peek_token_is(Token::Slice) {
+                    self.next_token();
+                    loop {
+                        if !self.expect_peek_identifier() { break; }
+                        let bound = Identifier {
+                            span: SourceSpan::default(),
+                            token: self.cur_token.clone(),
+                            value: Parser::identifier_value_from_token(&self.cur_token),
+                        };
+                        bounds.push(bound);
+                        if self.peek_token_is(Token::And) {
+                            break;
+                        }
+                    }
+                }
+                let mut underlying_type = None;
+                if self.peek_token_is(Token::Assign) {
+                    self.next_token();
+                    if self.expect_peek_identifier() {
+                        underlying_type = Some(Identifier {
+                            span: SourceSpan::default(),
+                            token: self.cur_token.clone(),
+                            value: Parser::identifier_value_from_token(&self.cur_token),
+                        });
+                    }
+                }
+                associated_types.push(TraitAssociatedType {
+                    span: SourceSpan::default(),
+                    token,
+                    name: at_name,
+                    bounds,
+                    underlying_type,
+                });
+                // Advance past identifier to next token (should be ; or , or })
+                self.next_token();
+                // Consume semicolon if present
+                if self.current_token_is(Token::Semicolon) {
+                    self.next_token();
+                }
+                continue;
             }
 
             if !self.current_token_is(Token::Function) {
@@ -2493,19 +3187,26 @@ impl<'a> Parser<'a> {
                 }
             }
 
+            let has_body = self.peek_token_is(Token::LBrace);
+
+            let (default_body, has_default_impl) = if has_body {
+                self.next_token();
+                let body = self.parse_block_statement();
+                (Some(Box::new(body) as Box<dyn Statement>), true)
+            } else {
+                (None, false)
+            };
+
             methods.push(TraitMethod {
     span: SourceSpan::default(),
                 name: method_name,
                 parameters,
                 return_type,
-                default_body: None,
-                has_default_impl: false,
+                default_body,
+                has_default_impl,
                 is_async,
             });
 
-            // If a body is provided, it's an error in a trait definition for now,
-            // or we could skip it. Let's just expect it ends here, maybe skip a semicolon if they exist.
-            // Move to the next method declaration
             self.next_token();
         }
 
@@ -2519,7 +3220,8 @@ impl<'a> Parser<'a> {
             token,
             name,
             methods,
-            bounds: vec![],
+            associated_types,
+            bounds,
             where_clause: None,
             nested_traits: vec![],
             is_public,
@@ -2640,6 +3342,128 @@ use crate::source_manager::FileId;
     }
 
     #[test]
+    fn test_trait_with_associated_type() {
+        let input = "صفة Iterator {
+            صنف Item;
+            دالة next() كـ Item
+        }";
+        let l = Lexer::new(input);
+        let mut _session = CompilerSession::default();
+        let mut p = Parser::new(l, &mut _session, FileId::new());
+        let program = p.parse_program();
+        check_parser_errors(&p);
+        assert_eq!(program.statements.len(), 1);
+        if let Some(stmt) = program.statements.first() {
+            if let Some(trait_stmt) = stmt.as_any().downcast_ref::<TraitStatement>() {
+                assert_eq!(trait_stmt.associated_types.len(), 1);
+                assert_eq!(trait_stmt.associated_types[0].name.value, "Item");
+                assert!(trait_stmt.associated_types[0].underlying_type.is_none());
+            } else {
+                panic!("Expected TraitStatement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_trait_with_default_method() {
+        let input = "صفة الحيوان {
+            دالة صوت() كـ نص { رجع \"صوت\" }
+        }";
+        let l = Lexer::new(input);
+        let mut _session = CompilerSession::default();
+        let mut p = Parser::new(l, &mut _session, FileId::new());
+        let program = p.parse_program();
+        check_parser_errors(&p);
+        assert_eq!(program.statements.len(), 1);
+        if let Some(stmt) = program.statements.first() {
+            if let Some(trait_stmt) = stmt.as_any().downcast_ref::<TraitStatement>() {
+                assert_eq!(trait_stmt.methods.len(), 1);
+                assert!(trait_stmt.methods[0].has_default_impl);
+                assert!(trait_stmt.methods[0].default_body.is_some());
+            } else {
+                panic!("Expected TraitStatement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_trait_with_super_trait() {
+        let input = "صفة أ: ب {
+            دالة صوت() كـ نص
+        }";
+        let l = Lexer::new(input);
+        let mut _session = CompilerSession::default();
+        let mut p = Parser::new(l, &mut _session, FileId::new());
+        let program = p.parse_program();
+        check_parser_errors(&p);
+        assert_eq!(program.statements.len(), 1);
+        if let Some(stmt) = program.statements.first() {
+            if let Some(trait_stmt) = stmt.as_any().downcast_ref::<TraitStatement>() {
+                assert_eq!(trait_stmt.bounds.len(), 1);
+                assert_eq!(trait_stmt.bounds[0].trait_name, "ب");
+            } else {
+                panic!("Expected TraitStatement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_trait_with_multiple_super_traits() {
+        let input = "صفة أ: ب + ج {
+            دالة صوت() كـ نص
+        }";
+        let l = Lexer::new(input);
+        let mut _session = CompilerSession::default();
+        let mut p = Parser::new(l, &mut _session, FileId::new());
+        let program = p.parse_program();
+        check_parser_errors(&p);
+        assert_eq!(program.statements.len(), 1);
+        if let Some(stmt) = program.statements.first() {
+            if let Some(trait_stmt) = stmt.as_any().downcast_ref::<TraitStatement>() {
+                assert_eq!(trait_stmt.bounds.len(), 2);
+                assert_eq!(trait_stmt.bounds[0].trait_name, "ب");
+                assert_eq!(trait_stmt.bounds[1].trait_name, "ج");
+            } else {
+                panic!("Expected TraitStatement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_trait_without_super_trait_still_works() {
+        let input = "صفة أ {
+            دالة صوت() كـ نص
+        }";
+        let l = Lexer::new(input);
+        let mut _session = CompilerSession::default();
+        let mut p = Parser::new(l, &mut _session, FileId::new());
+        let program = p.parse_program();
+        check_parser_errors(&p);
+        assert_eq!(program.statements.len(), 1);
+        if let Some(stmt) = program.statements.first() {
+            if let Some(trait_stmt) = stmt.as_any().downcast_ref::<TraitStatement>() {
+                assert_eq!(trait_stmt.bounds.len(), 0);
+            } else {
+                panic!("Expected TraitStatement");
+            }
+        }
+    }
+
+    #[test]
+    fn test_impl_trait_with_associated_type() {
+        let input = "تطبيق Iterator لـ MyStruct {
+            صنف Item = عدد;
+            دالة next() كـ عدد { رجع 0 }
+        }";
+        let l = Lexer::new(input);
+        let mut _session = CompilerSession::default();
+        let mut p = Parser::new(l, &mut _session, FileId::new());
+        let program = p.parse_program();
+        check_parser_errors(&p);
+        assert_eq!(program.statements.len(), 1);
+    }
+
+    #[test]
     fn test_self_host_trace() {
         let input = include_str!("../compiler/combined_self_host.sha");
         let l = Lexer::new(input);
@@ -2654,5 +3478,71 @@ use crate::source_manager::FileId;
             println!("  STMT[{}]: {}", i, stmt.string().chars().take(60).collect::<String>());
         }
         assert_eq!(p.errors.len(), 0, "Expected 0 parser errors, got {}", p.errors.len());
+    }
+
+    // ── I6.5a ProgressGuard regression tests ──────────────────────────
+    // These tests verify that the parser terminates (does not infinite-loop)
+    // on malformed input, regardless of error recovery quality.
+
+    fn assert_parsing_terminates(input: &str) {
+        let l = Lexer::new(input);
+        let mut session = CompilerSession::default();
+        let mut p = Parser::new(l, &mut session, FileId::new());
+        let _program = p.parse_program();
+        // The parser must finish in bounded time.
+        // We don't check error count or statement count — only that it returned.
+    }
+
+    #[test]
+    fn test_progress_guard_incomplete_function() {
+        // Missing function name: `دالة` with no identifier after it
+        assert_parsing_terminates("دالة");
+        assert_parsing_terminates("دالة (): عدد { رجع 0 }");
+        assert_parsing_terminates("دالة ()");
+    }
+
+    #[test]
+    fn test_progress_guard_incomplete_impl() {
+        // `تنفيذ` without struct name or body
+        assert_parsing_terminates("تنفيذ");
+        assert_parsing_terminates("تنفيذ نقطة {");
+        assert_parsing_terminates("تنفيذ نقطة");
+    }
+
+    #[test]
+    fn test_progress_guard_incomplete_impl_trait() {
+        // `تطبيق` without trait name, struct name, or body
+        assert_parsing_terminates("تطبيق");
+        assert_parsing_terminates("تطبيق قابل_للطباعة لـ");
+        assert_parsing_terminates("تطبيق قابل_للطباعة لـ نقطة {");
+    }
+
+    #[test]
+    fn test_progress_guard_unclosed_block() {
+        // `{` without matching `}`
+        assert_parsing_terminates("دالة اختبار() {");
+        assert_parsing_terminates("إذا (صحيح) {");
+        assert_parsing_terminates("هيكل نقطة {");
+    }
+
+    #[test]
+    fn test_progress_guard_unexpected_tokens_in_trait() {
+        // Trait with garbage tokens inside body
+        assert_parsing_terminates("صفة قابل_للطباعة { @@@@ !!!! }");
+        assert_parsing_terminates("صفة قابل_للطباعة { 12345 }");
+    }
+
+    #[test]
+    fn test_progress_guard_consecutive_errors_in_block() {
+        // Multiple malformed statements in a row inside a block
+        assert_parsing_terminates("{\n     دالة \n     @@@@ \n     تنفيذ \n }");
+        assert_parsing_terminates("{\n     دالة \n     {\n     }");
+    }
+
+    #[test]
+    fn test_progress_guard_nested_unclosed_blocks() {
+        // Unclosed nested blocks
+        assert_parsing_terminates("دالة اختبار() { إذا (صحيح) {");
+        assert_parsing_terminates("هيكل نقطة { دالة () {");
     }
 }

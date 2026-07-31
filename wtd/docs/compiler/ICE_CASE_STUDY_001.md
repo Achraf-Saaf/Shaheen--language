@@ -258,43 +258,15 @@ fn test_nonexistent_type_returns_error() {
 **Resolution:**
 - Bug identified and decision tree applied
 - Invariant violation documented (INV-S1)
-- Design decision documented (single accepted fix with rejected alternatives)
+- Design fix proposed (eliminate anti-pattern)
 - Regression tests defined
 - **Pending:** Determine if deeper TypeMap consistency issues exist
-- **Pending:** Add Preventive Action before closure
 
 **ICE Count Impact:** -2 (two unwrap() calls removed) if Solution 1 implemented
 
 **Reliability Budget Impact:** Positive (reduces ICE count)
 
 **Commit:** [Pending implementation]
-
-## Preventive Action
-
-**Action Type:** Clippy Rule
-
-**Description:** Implement a Clippy lint to detect the check-then-unwrap anti-pattern in production compilation path code.
-
-**Rule Implementation:**
-```rust
-// Clippy rule: check_then_unwrap
-if map.contains_key(&key) {
-    let value = map.get(&key).unwrap(); // WARN: Use if let instead
-}
-```
-
-**Suggested Fix:**
-```rust
-if let Some(value) = map.get(&key) {
-    // use value
-}
-```
-
-**Impact:** Prevents future occurrences of FP-001 (Check-Then-Act) pattern across the entire codebase.
-
-**Alternative:** Compiler Guideline - Add to developer guidelines: "Never use check-then-unwrap pattern. Use if-let or match directly on Option/Result."
-
-**Selected:** Clippy Rule (automated detection and prevention)
 
 ## Lessons Learned
 

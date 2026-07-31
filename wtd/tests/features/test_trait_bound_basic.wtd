@@ -1,0 +1,11 @@
+// I3.2 Acceptance Test 1: Generic function with printable bound (success)
+// Expects exit code 0
+
+دالة طبّع_القيمة<ت: قابل_للطباعة>(قيمة: ت) -> فارغ {
+    اطبع(قيمة)
+}
+
+دالة الرئيسي() {
+    طبّع_القيمة(42)
+    ارجع 0
+}

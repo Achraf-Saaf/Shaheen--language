@@ -74,7 +74,7 @@
 |--------|--------|
 | **الحالة** | 🔄 جزئي |
 | **الإصدار المتوقع** | 0.6 |
-| **التفاصيل** | `ShahinType` يحتوي على `TypeKind::Generic`. `resolve_type_from_identifier` يحل `Type<Param>` patterns. لكن الدعم محدود — لا يوجد monomorphization كامل. |
+| **التفاصيل** | `ShahinType` يحتوي على `TypeKind::Generic`. `legacy_type_adapter` يحل `Type<Param>` patterns للمسار القديم. لكن الدعم محدود — لا يوجد monomorphization كامل. |
 
 **القيود المعروفة:**
 - Generics تعمل للأنواع البسيطة فقط (مثل `مصفوفة<عدد>`)

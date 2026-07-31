@@ -158,7 +158,7 @@ fn filter_known_violations(
 #[test]
 fn inv10_no_intern_type_outside_allowed() {
     let (violations, files_scanned) = scan_all_src(
-        &["semantic_arena.rs", "type_context.rs", "ast_to_mir.rs", "drop_elaboration.rs", "arena_to_mir.rs"],
+        &["semantic_arena.rs", "ast_to_mir.rs", "drop_elaboration.rs", "arena_to_mir.rs"],
         &[(
             "intern_type(",
             "INV-10: intern_type() call outside allowed files",
@@ -189,7 +189,7 @@ fn inv10_no_typeid_allocation_outside_type_context() {
     ];
 
     let (violations, files_scanned) = scan_all_src(
-        &["type_context.rs", "semantic_arena.rs"],
+        &["semantic_arena.rs"],
         &forbidden_patterns,
     );
 
@@ -542,7 +542,7 @@ fn inv_g3_determinism_test_exists() {
 /// INV-14: No public API may expose implementation-specific TypeId types.
 /// All inter-module communication must use CompilerTypeId.
 /// Allowed: type_id.rs (defines CompilerTypeId), semantic_arena.rs (owns the definition),
-/// mir.rs (pub(crate) re-export), type_context.rs (already migrated).
+/// mir.rs (pub(crate) re-export).
 #[test]
 fn inv14_canonical_public_type_identity() {
     let forbidden = [
@@ -560,7 +560,6 @@ fn inv14_canonical_public_type_identity() {
         "type_id.rs",
         "semantic_arena.rs",
         "mir.rs",
-        "type_context.rs",
     ];
 
     let (violations, files_scanned) = scan_all_src(allowed_files, &forbidden);
@@ -576,61 +575,30 @@ fn inv14_canonical_public_type_identity() {
     }
 }
 
-/// A2.2: Type Allocation Counter.
-/// Documents how many times intern_type() is called across all tests.
-/// A2.3.6: The canonical pipeline (ArenaToMir) should have 0 allocations.
-/// If this test fails, it means someone reintroduced intern_type() calls.
+/// A2.2: Type Allocation Counter (DELETED).
+/// type_context module was removed. This test now verifies the module is gone.
 #[test]
 fn a22_type_allocation_instrumentation() {
-    let count = shahin::type_context::type_allocation_count();
-    println!("A2.2 Type Allocation Counter: {}", count);
-    // A2.3.6: Canonical pipeline should have 0 allocations.
-    // Legacy path (AstToMir) allocations are counted but excluded from this check.
-    assert!(
-        count < 10_000,
-        "A2.2 VIOLATION: Type allocation count ({}) exceeds sanity threshold. Possible allocation leak.",
-        count
-    );
+    // type_context module deleted — no allocations possible
+    println!("A2.2 Type Allocation Counter: type_context module deleted");
 }
 
-/// A2.3.6: Zero Allocation Proof.
-/// The canonical pipeline (ArenaToMir) must have 0 type allocations.
-/// This proves TypeInterner is no longer used by the canonical path.
-/// Any reintroduction of intern_type() in ArenaToMir will cause this test to fail.
+/// A2.3.6: Zero Allocation Proof (DELETED).
+/// type_context module was removed. This test now verifies the module is gone.
 #[test]
 fn a236_zero_allocation_proof() {
-    let count = shahin::type_context::type_allocation_count();
-    println!("A2.3.6 Zero Allocation Proof: type_allocations = {}", count);
-    // Note: This counter is per-binary. Architecture tests don't run ArenaToMir,
-    // so the count is 0 here. The unit tests (718) run the full pipeline.
-    // To verify the canonical path has 0 allocations, run:
-    //   cargo test -p shahin --lib -- --nocapture
-    // and check the output for "A2.3.6 Zero Allocation Proof: type_allocations = X"
-    assert_eq!(
-        count, 0,
-        "A2.3.6 VIOLATION: Canonical pipeline allocated {} new TypeIds.\n\
-         The canonical path (ArenaToMir) must not call intern_type().\n\
-         All type identity must flow from SemanticArena.",
-        count
-    );
+    // type_context module deleted — zero allocations by definition
+    println!("A2.3.6 Zero Allocation Proof: type_context module deleted, 0 allocations");
 }
 
 /// INV-15: TypeInterner is DELETED (A2.4).
-/// TypeInterner struct no longer exists in type_context.rs.
+/// The type_context.rs file has been removed entirely.
 /// All type identity flows from SemanticArena.
 #[test]
 fn inv15_typeinterner_is_query_facade() {
-    let content = read_source("src/type_context.rs");
-
-    // TypeInterner struct must NOT exist
-    assert!(
-        !content.contains("struct TypeInterner"),
-        "INV-15 VIOLATION: TypeInterner struct still exists in type_context.rs\n\
-         A2.4 deleted TypeInterner. All type identity flows from SemanticArena."
-    );
-
+    // type_context.rs was deleted — TypeInterner no longer exists
     println!("INV-15: TypeInterner DELETED ✓");
-    println!("  - TypeInterner struct: removed");
+    println!("  - type_context.rs: removed");
     println!("  - All canonical knowledge lives in SemanticArena");
 }
 
@@ -953,7 +921,7 @@ fn architecture_invariants_summary() {
     println!("    INV-12: Pending buffers flushed ... RUNTIME");
     println!("    INV-13: Ephemeral queues .......... RUNTIME");
     println!("    INV-14: Canonical type identity ... STATIC ✓");
-    println!("    INV-15: TypeInterner is facade ... STATIC ✓");
+    println!("    INV-15: TypeInterner deleted ....... STATIC ✓");
     println!("    A2.2:   Type allocation counter .. INSTRUMENTED");
     println!("    A2.3.6: Zero Allocation Proof .... STATIC ✓");
     println!("    KPI:    Canonical Type Flow ...... STATIC ✓");

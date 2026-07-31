@@ -240,8 +240,6 @@ ICE-001: Struct type resolution panic
 ```
 AC-001: Duplicate Source of Truth (TypeMap + AST)
         ↓
-INV-S1: TypeMap must be complete
-        ↓
 RC-003: Check-Then-Act Anti-pattern
         ↓
 FP-001: Check-Then-Act
@@ -253,8 +251,6 @@ ICE-001: Struct type resolution panic
 ```
 AC-002: State Ownership Undefined (Global scope stack)
         ↓
-INV-S2: Scope stack must be consistent
-        ↓
 RC-008: Invalid Assumption (Scope always exists)
         ↓
 FP-002: Lookup Assumption
@@ -265,8 +261,6 @@ ICE-019: Scope stack unwrap panic
 ### Example 3: ICE-031 (MIR Invariant Violation)
 ```
 AC-003: Pipeline Coupling (MIR depends on AST structure)
-        ↓
-INV-M1: Every Place references valid Local
         ↓
 RC-007: Pipeline Divergence
         ↓

@@ -16,7 +16,6 @@
  * - Pattern Matching Ownership
  * - Generic Type Ownership Tracking
  */
-use crate::mir::TypeId;
 use crate::ast::{CaptureMode, Span};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -3854,6 +3853,7 @@ impl OwnershipError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mir::TypeId;
 
     #[test]
     fn test_basic_ownership() {

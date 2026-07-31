@@ -299,6 +299,26 @@ pub enum Instruction {
 }
 
 // ============================================================================
+// Method Origin - tracks how a method call was resolved
+// ============================================================================
+
+/// How a method call was resolved in the semantic phase.
+/// Stored as metadata on MirFunction, not embedded in Terminator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MethodOrigin {
+    /// Direct struct method: StructName#method
+    Struct(String),
+    /// Trait-bound method: resolved through trait bounds on a TypeVar.
+    /// `typevar_id` identifies which TypeVar was the receiver — used during
+    /// monomorphization to look up the concrete type in `typevar_map`.
+    TraitBound {
+        typevar_id: usize,
+        trait_name: String,
+        method_name: String,
+    },
+}
+
+// ============================================================================
 // Terminator - Block endings
 // ============================================================================
 
@@ -501,6 +521,9 @@ pub struct MirFunction {
     pub fallback_locals_count: usize,
     /// لكل ref_local (الذي يحمل استعارة) يُخزن أي local مصدر تمت استعارته منه
     pub borrow_source: Vec<Option<LocalId>>,
+    /// Method resolution origins, keyed by the block ID containing the Call terminator.
+    /// Populated by arena_to_mir.rs when lowering MethodCall nodes with TypeVar receivers.
+    pub method_origins: HashMap<BlockId, MethodOrigin>,
 }
 
 /// تعريف نوع معتمد (Opaque Type) — يطابق Rust's OpaqueTypeDecl
@@ -583,6 +606,7 @@ impl MirFunction {
             typed_locals_count: 0,
             fallback_locals_count: 0,
             borrow_source: Vec::new(),
+            method_origins: HashMap::new(),
         }
     }
 

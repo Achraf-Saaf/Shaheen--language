@@ -141,13 +141,9 @@ Trace Program Journey (Lexer→Parser→Semantic→MIR→LLVM)
         ↓
 Apply Decision Tree
         ↓
-Root Cause Analysis (with RC-XXX code)
+Root Cause Analysis
         ↓
-Failure Pattern Classification (FP-XXX)
-        ↓
-Proof (Hypothesis → Evidence)
-        ↓
-Design Decision (Single accepted fix with rejected alternatives)
+Design Fix (not just code change)
         ↓
 Regression Test
         ↓
@@ -155,27 +151,8 @@ Implementation
         ↓
 Certification
         ↓
-Preventive Action (Clippy Rule, Guideline, API, Helper)
-        ↓
 Close ICE
 ```
-
-## ICE Closure Rules
-
-Every ICE closure must satisfy:
-- **ICE Count:** -1 (one ICE removed)
-- **Regression:** +1 (one regression test added)
-- **Invariant:** +0 or +1 (invariant maintained or strengthened)
-- **Specification:** Unchanged (no spec changes)
-- **Certification:** Not decreased (certification level maintained)
-- **Confidence:** Not decreased (Confidence Index maintained or increased)
-
-**Failure Conditions:**
-- ICE count increases → Closure rejected
-- Certification decreases → Closure rejected
-- Confidence decreases → Closure rejected
-- No regression test → Closure rejected
-- No preventive action → Closure rejected
 
 ## Sprint Planning
 

@@ -5,7 +5,6 @@
 //! يتحقق من أن جميع العمليات على MIR تستخدم أنواعاً صحيحة.
 //! يكتشف أخطاء الأنواع التي قد يفوتها التحليل الدلالي.
 
-use crate::mir::TypeId;
 use crate::mir::*;
 use std::collections::HashMap;
 

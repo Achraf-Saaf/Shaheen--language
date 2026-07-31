@@ -116,6 +116,11 @@ impl ErrorCode {
                 title: "حالة مكررة",
                 explanation: "لا يمكنك تكرار نفس الحالة في جملة الاختيار (Switch/Match)",
             },
+            SemanticErrorType::DuplicateImpl => ErrorCode {
+                code: "E020",
+                title: "تطبيق مكرر للصفة",
+                explanation: "لا يمكن تطبيق الصفة أكثر من مرة على نفس النوع",
+            },
             // Catch-all for Other variants
             SemanticErrorType::Other(_) => ErrorCode {
                 code: "E999",

@@ -26,7 +26,7 @@ semantic.rs (LEG-003) ───────────────────�
     │   ├── certification.rs (old_pipeline runner)                  │
     │   ├── regression_harness.rs (comparison tests)                │
     │   ├── golden tests (via old pipeline)                         │
-    │   └── [LEG-002: resolve_type_from_identifier]                 │
+    │   └── [LEG-002: legacy_type_adapter]                          │
     │                                                               │
     ├── [LEG-006: Variable struct] ──┐ (dead, no dependents)        │
     ├── [LEG-007: update_type] ──────┘                               │

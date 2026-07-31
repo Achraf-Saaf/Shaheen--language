@@ -19,19 +19,19 @@
 
 ## القسم 1: الديون الحرجة (P0)
 
-### TD-001: `resolve_type_from_identifier`
+### TD-001: `legacy_type_adapter`
 
 | الحقل | القيمة |
 |--------|--------|
-| **العنوان** | Duplicated type resolution in old pipeline |
+| **العنوان** | Legacy Type Adapter — AST→MIR pipeline only |
 | **المالك** | فريق المترجم |
 | **الأولوية** | P0 — حرج |
 | **تاريخ الإدخال** | 2026-06 |
 | **تاريخ الاكتشاف** | 2026-07-16 (أثناء Pointer Type Audit) |
-| **السبب** | `resolve_type_from_identifier` في `ast_to_mir.rs:1059` تعيد حل الأنواع من النص، مكررةً منطق SemanticAnalyzer. أدى إلى bug `&م` (mutable references لم تكن تُحل). |
-| **الأثر** | أخطاء في أنواع الـ reference، عدم تناسق مع النظام الدلالي |
-| **يعيق** | جميع الميزات التي تستخدم mutable references في المسار القديم |
-| **خطة الإزالة** | C4: تحويل جميع call sites إلى `SemanticArena::type_of()`. C5: حذف الدالة |
+| **السبب** | `legacy_type_adapter` في `ast_to_mir.rs` تحل الأنواع من النص للمسار القديم. ستُحذف مع إزالة `ast_to_mir`. |
+| **الأثر** | غير مؤثر على المسار الجديد (Arena). مؤقت حتى تقاعد ast_to_mir. |
+| **يعيق** | لا يعيق — adapter معزول في ast_to_mir فقط |
+| **خطة الإزالة** | تُحذف تلقائيًا مع إزالة `ast_to_mir` في Sprint Gamma (Tier C) |
 | **الحالة** | 🔄 في المعالجة (Phase 2: `#[deprecated]` + توثيق) |
 | **المرجع** | `src/ast_to_mir.rs:1059`, `ADR-002` |
 
@@ -204,6 +204,38 @@
 | **خطة الإزالة** | بعد v0.7 — إضافة معايير أداء |
 | **الحالة** | 🔄 مخطط |
 | **المرجع** | — |
+
+---
+
+### TD-032: Legacy Fallback Layer in SemanticAnalyzer Helpers
+
+| الحقل | القيمة |
+|--------|--------|
+| **العنوان** | `if arena.exists { arena.write() } else { self.field.write() }` branch in every helper |
+| **المالك** | فريق المترجم |
+| **الأولوية** | P1 — عالي |
+| **تاريخ الإدخال** | 2026-07-19 |
+| **السبب** | كل Helper في `SemanticAnalyzer` (مثل `add_struct`, `get_struct`) يحتوي `if self.arena_for_analysis.is_some() { arena.register } else { self.field.insert }`. هذا الـ branching ضروري أثناء الترحيل لكنه ليس الشكل النهائي. |
+| **الأثر** | 5 دوال (add/get/has/for_each) تحتوي على branching لكل نوع. سيزداد العدد مع إضافة الأنواع (enum, trait, alias). الكود النهائي يجب أن لا يحتوي على `if` — فقط `arena.register()`. |
+| **خطة الإزالة** | تُحذف تلقائيًا عند إزالة المسار القديم (C5). في النهاية تصبح `add_struct()` مجرد `arena.register_struct()`. |
+| **الحالة** | ❌ نشط — مؤقت حتى C5 |
+| **المرجع** | `src/semantic.rs` — `add_struct`, `get_struct`, `has_struct`, `for_each_struct` + جميع helpers المستقبلية |
+
+---
+
+### TD-033: Inline Candidate Helpers
+
+| الحقل | القيمة |
+|--------|--------|
+| **العنوان** | Trivial SemanticAnalyzer helpers that add no logic beyond Arena delegation |
+| **المالك** | فريق المترجم |
+| **الأولوية** | P2 — متوسط |
+| **تاريخ الإدخال** | 2026-07-19 |
+| **السبب** | بعد C5 (إزالة المسار القديم)، helpers مثل `add_struct()`, `get_struct()` ستصبح مجرد `arena.register_struct()` / `arena.lookup_struct()` بدون أي branching إضافي. هذه الـ helpers لن تكون ضرورية ويمكن استبدالها باستدعاء مباشر لـ Arena API. |
+| **الأثر** | طبقة إضافية من التوجيه (indirection) مع ازدياد عدد helpers مع كل نوع جديد (حاليًا ~15 helper). ستصبح عبئًا صيانويًا بعد إزالة المسار القديم. |
+| **خطة الإزالة** | بعد C5 — مراجعة كل helper وتحديد ما إذا كان يضيف أي logic إضافي. إذا كان مجرد `arena.lookup(...)`، يُحذف ويُستبدل باستدعاء مباشر للـ Arena API من المستهلك. |
+| **الحالة** | ❌ نشط — مؤقت حتى C5 |
+| **المرجع** | `src/semantic.rs` — جميع helpers ذات نمط TD-032 |
 
 ---
 

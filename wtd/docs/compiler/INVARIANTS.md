@@ -1,177 +1,146 @@
 # Compiler Invariants
 
-This document defines the fundamental invariants that must never be violated in the Shahin compiler. Any ICE (Internal Compiler Error) is typically a violation of one or more of these invariants.
+These rules define the contract between stages of the Shahin compiler. They must not be violated by any contribution.
 
-## Parser Invariants
+## Scope & Applicability
 
-### INV-P1: Every AST node owns a valid Span
-**Rule:** Every AST node must have a valid `SourceSpan` that accurately represents its location in the source code.
+- All invariants apply to **both** legacy and arena pipelines.
+- Violation of any invariant is a compiler bug.
+- Exception requires documented justification approved by the project lead.
 
-**Violation:** ICE0001 - UnexpectedToken, ICE0002 - InvalidUtf8Sequence
+---
 
-**Example:**
-```rust
-// ❌ Violation
-let node = AstNode::new_expr(expr); // Missing span
+## 1. Parser → AST
 
-// ✅ Correct
-let node = AstNode::new_expr_with_span(expr, span);
-```
+**I1.1** Every `تطبيق TraitName لـ StructName { ... }` produces a distinct AST node (or arena `Node::ImplDeclaration`). It must NOT be silently wrapped in an `ExpressionStatement` or other node that loses the `trait_name` field.
 
-### INV-P2: Parser never assumes token exists without EOF verification
-**Rule:** Before accessing any token, the parser must verify that EOF has not been reached.
+**I1.2** Trait method signatures (name, parameters, return type) must be preserved identically from source to AST.
 
-**Violation:** ICE0014 - ParserStateCorruption
+**I1.3** Generic type parameters on functions and structs must produce `GenericParam` nodes with their bounds preserved.
 
-**Example:**
-```rust
-// ❌ Violation
-let token = self.peek().unwrap(); // May panic at EOF
+---
 
-// ✅ Correct
-let token = self.peek().ok_or_else(|| {
-    self.error(ErrorCode::UnexpectedEOF, span)
-})?;
-```
+## 2. Semantic Analysis → Type Resolution
 
-### INV-P3: Token stream is always valid UTF-8
-**Rule:** The lexer guarantees valid UTF-8; the parser must never encounter invalid UTF-8 sequences.
+**I2.1** Every `MethodCall` node must exit semantic analysis with a valid `MethodResolution` stored in `node_method_resolutions`. If the call cannot be resolved, a diagnostic must be emitted.
 
-**Violation:** ICE0002 - InvalidUtf8Sequence
+**I2.2** `MethodResolution::TraitBoundMethod` must contain:
+- `typevar_id`: the TypeVar ID of the receiver
+- `trait_name`: the normalized name of the trait defining the method
+- `method_name`: the method name
+- `param_types` / `return_type`: from the trait declaration
 
-## Semantic Invariants
+**I2.3** `MethodResolution::StructMethod` must contain the concrete struct name and the matched method signature.
 
-### INV-S1: Every expression has exactly one type
-**Rule:** After type inference, every expression node must have exactly one resolved type.
+**I2.4** For any TypeVar with trait bounds, all bounds must be registered in `type_bounds[typevar_id]` before any method call resolution.
 
-**Violation:** ICE0200 - UnexpectedTypeId, ICE0201 - TypeInferenceFailure
+---
 
-**Example:**
-```rust
-// ❌ Violation
-let expr_type = self.node_types.get(&node_id); // May be None
+## 3. Semantic → Registry
 
-// ✅ Correct
-let expr_type = self.node_types.get(&node_id)
-    .ok_or_else(|| Ice::new(IceCode::UnexpectedTypeId, CompilerStage::SemanticAnalysis, 
-        format!("Expression {} has no type", node_id)))?;
-```
+**I3.1** After semantic analysis of a `تطبيق ... لـ ... { ... }` block:
+- The impl must be registered in `trait_impls` (accessible via `get_trait_impls()`)
+- Each method must be registered in `struct_methods` (via `register_struct_method_legacy()`)
+- The trait must be registered in `trait_registry` (via `register_trait_legacy()`)
 
-### INV-S2: All variable references are in scope
-**Rule:** Every variable reference must resolve to a valid declaration in the current scope chain.
+**I3.2** All Arabic identifiers (trait names, struct names) must be stored normalized. Normalization replaces ه → ة at word endings via `normalize_arabic_name()`.
 
-**Violation:** ICE0202 - NameResolutionFailure
+**I3.3** The `trait_registry` and `trait_impls` must be consistent: every method listed in a trait impl must have a corresponding method in the trait definition (default methods excepted).
 
-### INV-S3: Type system is consistent
-**Rule:** If two types are equal, they must have identical properties (fields, methods, constraints).
+---
 
-**Violation:** ICE0203 - TypeSystemInconsistency
+## 4. Semantic → MIR
 
-### INV-S4: Borrow checker invariants are maintained
-**Rule:** All borrow rules must be satisfied: no mutable aliasing, lifetimes are valid, drops are ordered.
+**I4.1** MIR lowering must NOT redo semantic analysis. It must consume the `MethodResolution` and `method_origins` produced by the semantic phase.
 
-**Violation:** ICE0300 - BorrowCheckerInvariant
+**I4.2** `ArenaToMir` must NOT read the AST directly to resolve trait methods. It must only use:
+- `node_method_resolutions` (for method call lowering)
+- `method_origins` (for monomorphization patching)
+- `trait_impls` (for concrete dispatch resolution)
 
-## MIR Invariants
+**I4.3** When lowering a trait-bound method call (`MethodOrigin::TraitBound`), the `func` operand of the Call terminator must use the intermediate mangling convention `TraitName@methodName`. This is a placeholder — not a final name.
 
-### INV-M1: Every Place references an existing Local
-**Rule:** Every MIR `Place` must reference a valid local variable that has been declared.
+**I4.4** A `MethodOrigin::TraitBound { typevar_id }` must be recorded for every lowered method call that resolved through a TypeVar trait bound.
 
-**Violation:** ICE0301 - InvalidLocalReference
+---
 
-### INV-M2: Basic blocks are well-formed
-**Rule:** Every basic block must end with a terminator instruction (return, branch, etc.).
+## 5. MIR → Monomorphization
 
-**Violation:** ICE0302 - MissingTerminator
+**I5.1** The monomorphizer must NOT read the arena AST. It operates only on MIR, `typevar_map`, and `trait_impls`.
 
-### INV-M3: SSA form is maintained
-**Rule:** Every variable is assigned exactly once before use (Single Static Assignment).
+**I5.2** After monomorphization of a generic function, every `TraitName@methodName` in Call terminators must be patched to `ConcreteStruct#methodName` OR a diagnostic must explain why patching failed.
 
-**Violation:** ICE0303 - SSAViolation
+**I5.3** `patch_trait_bound_calls()` must:
+- Walk `method_origins` for every monomorphized function
+- For each `MethodOrigin::TraitBound`, check if the TypeVar is in the `typevar_map`
+- Resolve via `resolve_trait_bound_call()` or `resolve_trait_impl()`
+- If resolution succeeds, patch the Call terminator's `func` operand
 
-### INV-M4: Control flow is valid
-**Rule:** All branches must target valid basic blocks that exist in the function.
+**I5.4** `InstantiationRequest` must carry a `typevar_map: HashMap<usize, ShahinType>` that maps TypeVar IDs to their concrete types. The map must NOT use positional parameter names.
 
-**Violation:** ICE0304 - InvalidControlFlow
+---
 
-## LLVM Invariants
+## 6. Monomorphization → LLVM (Future)
 
-### INV-L1: Every emitted function is type-correct
-**Rule:** LLVM IR generated must pass LLVM's type verification.
+**I6.1** The LLVM backend must NEVER encounter a `TraitName@methodName` mangled name. All such names must be resolved by the end of monomorphization.
 
-**Violation:** ICE0400 - LLVMTypeMismatch
+**I6.2** The LLVM backend must NEVER encounter a `TypeVar` in type information. All type variables must be resolved to concrete types by the end of Phase 5.
 
-### INV-L2: All external symbols are resolved
-**Rule:** Before code generation, all external function references must be resolved.
+---
 
-**Violation:** ICE0401 - UnresolvedExternalSymbol
+## 7. Cross-Cutting
 
-### INV-L3: Memory layout is correct
-**Rule:** Struct and enum layouts must match the semantic analysis.
+**I7.1** The shared module `trait_resolution.rs` must remain a pure data-transformation layer. It must not import or depend on `SemanticArena` or `SemanticAnalyzer`.
 
-**Violation:** ICE0402 - MemoryLayoutMismatch
+**I7.2** `trait_checker.rs` owns `normalize_arabic_name()`. No other module may define its own normalization.
 
-## Arena Invariants
+**I7.3** The arena pipeline (`SemanticArena`) is the source of truth. The legacy pipeline (`SemanticAnalyzer`) bridges to the arena when `arena_for_analysis` is set. When both are active, they must agree on all registered types, traits, and trait impls.
 
-### INV-A1: Arena indices are always valid
-**Rule:** Every arena index must reference an existing allocation.
+**I7.4** No diagnostic or error message may originate from MIR or the LLVM backend for trait resolution failures. All trait resolution diagnostics must be emitted by the semantic phase.
 
-**Violation:** ICE0500 - ArenaCorruption
+**I7.5** Every default trait method body must be lowered to MIR **exactly once** (at trait declaration time). During monomorphization, the default MIR must be cloned and substituted — never re-analyzed from AST. Violation: re-analyzing a default method body from AST during monomorphization.
 
-### INV-A2: Arena allocation never fails
-**Rule:** Arena allocation must either succeed or return a proper error, never panic.
+**I7.6** Every default trait method must have **exactly one** MIR representation for the entire lifetime of the compiler. Cloning is permitted. Re-lowering the same method body (via `ArenaToMir` or any other lowering pass) more than once is forbidden.
 
-**Violation:** ICE0501 - ArenaAllocationFailure
+---
 
-## Diagnostic Invariants
+## 8. Const Generics (CG)
 
-### INV-D1: Every error has a valid span
-**Rule:** All user-facing errors must include accurate source location information.
+> Added after I7. These invariants ensure that const generic parameters (`Array<T, N>`) survive all compiler stages without silent information loss.
 
-**Violation:** ICE0600 - DiagnosticSpanError
+**CG-1** No stage may drop `ConstExpr` to `None` unless the type is dynamic by origin. All conversion functions (`shahin_type_to_kind`, `shahin_type_to_type_id_readonly`, `intern_shahin_type`, `shahin_type_to_type_id`, `type_id_to_shahin_type`, `map_semantic_type`) must carry the `Option<ConstExpr>` through.
 
-### INV-D2: Error messages are actionable
-**Rule:** Every error message must suggest a concrete fix or explain the problem clearly.
+**CG-2** All array size specialization must pass through `substitute_const_expr()`. No hand-written parameter-name-to-value replacement outside that function.
 
-**Violation:** ICE0601 - UnhelpfulDiagnostic
+**CG-3** Mangling must use the specialized (substituted) `ConstExpr`, never the unspecialized parameter name. `mangle_const_expr()` must produce deterministic output based only on the `ConstExpr` variant, not `Debug`/`Display` formatting.
 
-## General Invariants
+**CG-4** `TypeId` must produce distinct ids for `Array<T, 4>`, `Array<T, 8>`, and `Array<T>` (no size). The `size` field of `ShahinType::Array` must participate in type interning and type-id computation.
 
-### INV-G1: Compiler never crashes on valid input
-**Rule:** Any syntactically and semantically valid program must compile without ICE.
+---
 
-**Violation:** Any P0 ICE
+## Invariant Verification
 
-### INV-G2: Compiler never crashes on invalid input
-**Rule:** Any invalid program must produce proper diagnostics, not crash.
+Each invariant is verified by at least one of:
+- **Compiler test** (unit test or integration test)
+- **Static assertion** (compile-time check)
+- **Validation pass** (MIR validator, type checker)
+- **Regression harness** (cross-pipeline comparison)
 
-**Violation:** Any reachable P0 ICE
-
-### INV-G3: Deterministic compilation
-**Rule:** Given the same input, the compiler must produce the same output every time.
-
-**Violation:** ICE0900 - NonDeterministicBehavior
-
-## Invariant Violation Process
-
-When an ICE is discovered:
-
-1. **Identify the invariant** - Which invariant was violated?
-2. **Root cause analysis** - Why was the invariant violated?
-3. **Fix the invariant** - Ensure the invariant can never be violated again
-4. **Add regression test** - Test that specifically targets this invariant
-5. **Document the fix** - Update this document if the invariant definition needs clarification
-
-## Invariant Hierarchy
-
-Invariants are prioritized by severity:
-
-1. **Critical (P0):** INV-G1, INV-G2 - Compiler crashes
-2. **High (P1):** INV-L1, INV-M1, INV-S1 - Wrong output
-3. **Medium (P2):** INV-D1, INV-D2 - Wrong diagnostics
-4. **Medium (P3):** INV-P1, INV-P2, INV-S2 - Impossible states
-5. **Low (P4):** INV-A1, INV-A2 - Internal assertions
-
-## Version History
-
-- v1.0 (2026-07-19): Initial invariants document created
+| Invariant | Verification |
+|-----------|-------------|
+| I1.1 | `test_trait_bound_monomorphization_concrete_dispatch` |
+| I2.1 | `lookup_method_resolution()` tests |
+| I2.2 | `MethodResolution` debug assertions |
+| I3.1 | `trait_impls` key assertions in tests |
+| I4.1 | Code review: no `arena.get()` in MIR lowering for trait resolution |
+| I4.3 | MIR test: `func` contains `@` for TraitBound |
+| I5.2 | MIR test: `func` does NOT contain `@` after monomorphization |
+| I5.4 | `RequiredInstantiation.typevar_map` type signature |
+| I7.1 | `trait_resolution.rs` imports: no `use crate::semantic_arena` |
+| I7.2 | Grep: no other `normalize_arabic_name` definitions |
+| I7.5 | Code review: monomorphization clones MIR, does not re-parse AST for default methods |
+| I7.6 | Test: default method MIR generated exactly once; `ArenaToMir` not invoked again on same body |
+| CG-1 (I-043) | `test_array_const_expr_preserved_through_shahin_type_to_kind` and similar for all 5 conversion functions |
+| CG-2 (I-044) | Call graph analysis: `substitute_const_expr()` is the only call site handling `ConstExpr::Name` in specialize path |
+| CG-3 (I-045) | `test_mangling_consistency_after_substitution` — same array mangled name before and after substitution |
+| CG-4 (I-046) | `test_array_sizes_differentiate_type_ids` + `test_array_dynamic_vs_fixed_different_type_ids` |

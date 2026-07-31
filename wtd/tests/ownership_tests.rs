@@ -37,8 +37,7 @@ fn test_ctx_declare_and_use_variable() {
     let node = arena.alloc(Node::NumberLiteral { value: 42, span });
     let name = pool.intern("س");
 
-    ctx.type_props_mut().set(0, TypeProperties::copy_type());
-    let var_id = ctx.declare_variable(name, node, 0, 0, span, false, "س");
+    let var_id = ctx.declare_variable(name, node, 0, 0, span, false, "س", TypeProperties::copy_type());
 
     assert!(ctx.valid);
     assert!(ctx.check_use_variable(var_id, node));
@@ -56,8 +55,7 @@ fn test_ctx_move_variable() {
     let node = arena.alloc(Node::NumberLiteral { value: 1, span });
     let name = pool.intern("س");
 
-    ctx.type_props_mut().set(1, TypeProperties::move_type());
-    let var_id = ctx.declare_variable(name, node, 1, 0, span, false, "س");
+    let var_id = ctx.declare_variable(name, node, 1, 0, span, false, "س", TypeProperties::move_type());
 
     // Move the variable
     assert!(ctx.move_variable(var_id, 100, node));
@@ -76,8 +74,7 @@ fn test_ctx_borrow_variable() {
     let node = arena.alloc(Node::NumberLiteral { value: 1, span });
     let name = pool.intern("س");
 
-    ctx.type_props_mut().set(0, TypeProperties::copy_type());
-    let var_id = ctx.declare_variable(name, node, 0, 0, span, true, "س");
+    let var_id = ctx.declare_variable(name, node, 0, 0, span, true, "س", TypeProperties::copy_type());
 
     // Shared borrow should succeed
     assert!(ctx.borrow_shared(var_id, node));
@@ -96,8 +93,7 @@ fn test_ctx_scope_management() {
     let name = pool.intern("س");
 
     ctx.enter_scope();
-    ctx.type_props_mut().set(0, TypeProperties::copy_type());
-    let _var_id = ctx.declare_variable(name, node, 0, 1, span, false, "س");
+    let _var_id = ctx.declare_variable(name, node, 0, 1, span, false, "س", TypeProperties::copy_type());
     ctx.exit_scope();
     assert!(ctx.valid);
 }
@@ -115,12 +111,12 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
     let (arena, root) = shahin::convert::convert_program(&normalized, &mut pool, &mut spans);
 
     let mut sema = shahin::semantic_arena::SemanticArena::new();
-    sema.analyze(&arena, root, &pool);
+    sema.set_pool(pool);
+    sema.analyze(&arena, root);
+    pool = sema.take_pool();
 
     let mut pass = OwnershipPass::new();
-    for (type_id, props) in sema.type_prop_map.iter() {
-        pass.ctx.type_props_mut().set(type_id, props.clone());
-    }
+    pass.set_type_props(sema.type_prop_map.clone());
     let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
@@ -168,13 +164,13 @@ fn test_ownership_pass_let_statement() {
     let (arena, root) = shahin::convert::convert_program(&program, &mut pool, &mut spans);
 
     let mut sema = shahin::semantic_arena::SemanticArena::new();
-    sema.analyze(&arena, root, &pool);
+    sema.set_pool(pool);
+    sema.analyze(&arena, root);
+    pool = sema.take_pool();
     assert!(sema.valid);
 
     let mut pass = OwnershipPass::new();
-    for (type_id, props) in sema.type_prop_map.iter() {
-        pass.ctx.type_props_mut().set(type_id, props.clone());
-    }
+    pass.set_type_props(sema.type_prop_map.clone());
     let sym_strs: HashMap<SymbolId, String> = HashMap::new();
     pass.run(&arena, root, sym_strs);
     assert!(pass.valid());
@@ -197,22 +193,4 @@ fn test_shadowed_outer_still_usable_after_inner_scope() {
     // Outer variable should still be usable after inner scope shadows it
     let pass = run_ownership_pass("دالة foo() { متغير س = 1; { متغير س = 2; } متغير ص = س + 3; }");
     assert!(pass.valid(), "Outer variable must remain usable after inner scope");
-}
-
-// ── TypePropertyMap tests ──────────────────────────────────────────
-
-#[test]
-fn test_type_properties_in_context() {
-    let mut ctx = OwnershipContext::new();
-
-    ctx.type_props_mut().set(0, TypeProperties::copy_type());
-    ctx.type_props_mut().set(1, TypeProperties::move_type());
-    ctx.type_props_mut().set(2, TypeProperties::zero_sized());
-
-    assert!(ctx.type_props().is_copy(0));
-    assert!(!ctx.type_props().is_copy(1));
-    assert!(ctx.type_props().is_copy(2));
-    assert!(ctx.type_props().needs_drop(1));
-    assert!(!ctx.type_props().needs_drop(0));
-    assert!(!ctx.type_props().needs_drop(2));
 }

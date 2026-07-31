@@ -1,12 +1,10 @@
 //! MIR to IR Conversion Module
 //! This module translates MIR (Mid-level Intermediate Representation) to LLVM IR.
 //! This is the final step before generating executable code.
-use crate::intern::InternPool;
 use crate::mir::*;
 use crate::name_sanitizer::NameSanitizer;
 use crate::semantic::ShahinType;
 use crate::semantic_arena::{ArenaTypeKind, SemanticArena};
-use crate::type_context::TypeContext;
 use std::collections::HashMap;
 
 /// Context for MIR-to-IR conversion
@@ -21,8 +19,6 @@ pub struct MirToIr<'a> {
     global_strings: Vec<(String, String)>, // (name, value)
     /// Semantic arena for canonical type resolution
     type_arena: &'a SemanticArena,
-    /// Intern pool for symbol resolution (needed by arena lookups)
-    intern_pool: &'a InternPool,
     /// Current function name
     _current_function: Option<String>,
     /// Current function's return type
@@ -68,7 +64,6 @@ impl<'a> MirToIr<'a> {
     pub fn new(
         module_name: &str,
         type_arena: &'a SemanticArena,
-        intern_pool: &'a InternPool,
     ) -> Self {
         Self {
             locals: HashMap::new(),
@@ -76,7 +71,6 @@ impl<'a> MirToIr<'a> {
             local_shahin_types: HashMap::new(),
             global_strings: Vec::new(),
             type_arena,
-            intern_pool,
             _current_function: None,
             current_return_type: "i32".to_string(),
             current_func_uses_sret: false,
@@ -110,6 +104,12 @@ impl<'a> MirToIr<'a> {
 
     /// Generate IR from MIR functions
     pub fn generate_ir(&mut self, functions: &[MirFunction]) -> String {
+        // M-3: Verify all MethodOrigin::TraitBound entries have been consumed
+        debug_assert!(
+            functions.iter().all(|f| f.method_origins.values().all(|o| matches!(o, MethodOrigin::Struct(_)))),
+            "[M-3] MethodOrigin::TraitBound found in final MIR — patch_trait_bound_calls must consume all trait-bound origins before IR generation"
+        );
+
         // Start module
         self.ir_lines
             .push(format!("; Module: {}", self.module_name));
@@ -122,6 +122,9 @@ impl<'a> MirToIr<'a> {
 
         // Add function declarations for standard library functions
         self.add_std_functions();
+
+        // Add implementations for Arabic stdlib functions
+        self.add_stdlib_implementations();
 
         // Generate each function (this populates global_strings)
         for func in functions {
@@ -166,6 +169,7 @@ impl<'a> MirToIr<'a> {
             .push("declare void @print_double(double)".to_string());
         self.ir_lines
             .push("declare void @print_str(i8*)".to_string());
+        // Note: Arabic print function اطبع_عدد is implemented in add_stdlib_implementations()
         // Input functions
         self.ir_lines.push("declare i64 @read_i64()".to_string());
         self.ir_lines
@@ -294,6 +298,18 @@ impl<'a> MirToIr<'a> {
         self.ir_lines
             .push("declare double @shahin_string_to_double(i8*)".to_string());
         
+        self.ir_lines.push(String::new());
+    }
+
+    /// Add implementations for Arabic stdlib functions
+    fn add_stdlib_implementations(&mut self) {
+        // اطبع_عدد - wrapper around print_i64
+        self.ir_lines.push("; Arabic stdlib function implementations".to_string());
+        self.ir_lines.push("define void @w_x627x637x628x639_x639x62fx62f(i64 %value) {".to_string());
+        self.ir_lines.push("entry:".to_string());
+        self.ir_lines.push("  call void @print_i64(i64 %value)".to_string());
+        self.ir_lines.push("  ret void".to_string());
+        self.ir_lines.push("}".to_string());
         self.ir_lines.push(String::new());
     }
 
@@ -573,7 +589,7 @@ impl<'a> MirToIr<'a> {
                 // Enum variant - treat as i64
                 "i64".to_string()
             }
-            ShahinType::Array(_inner) => {
+            ShahinType::Array(_inner, _) => {
                 // Arrays are represented as i8* to match C runtime void*
                 "i8*".to_string()
             }
@@ -623,10 +639,10 @@ impl<'a> MirToIr<'a> {
         }
 
         // Arena lookup: resolve struct fields by name
-        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type, self.intern_pool) {
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
             if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
                 for (i, (field_name, _field_type)) in fields.iter().enumerate() {
-                    if self.intern_pool.get(*field_name) == field {
+                    if self.type_arena.pool().get(*field_name) == field {
                         return i;
                     }
                 }
@@ -642,9 +658,9 @@ impl<'a> MirToIr<'a> {
 
         // Special case for enums
         if normalized_type == "enum" || normalized_type.starts_with("enum_") {
-            if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type, self.intern_pool) {
+            if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
                 if let Some(ArenaTypeKind::Enum(_, _)) = self.type_arena.lookup_type_by_id(type_id) {
-                    let shahin_ty = self.type_arena.type_id_to_shahin_type(type_id, self.intern_pool);
+                    let shahin_ty = self.type_arena.type_id_to_shahin_type(type_id);
                     return self.shahin_type_to_ir(&shahin_ty);
                 }
             }
@@ -666,7 +682,7 @@ impl<'a> MirToIr<'a> {
         }
 
         // Arena lookup: find struct fields by name
-        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type, self.intern_pool) {
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
             if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
                 let field_types: Vec<String> = fields
                     .iter()
@@ -709,10 +725,10 @@ impl<'a> MirToIr<'a> {
         }
 
         // Arena lookup: find struct field by name
-        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type, self.intern_pool) {
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
             if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
                 for (field_name, field_tid) in fields.iter() {
-                    if self.intern_pool.get(*field_name) == field {
+                    if self.type_arena.pool().get(*field_name) == field {
                         return self.mir_type_to_ir(*field_tid);
                     }
                 }
@@ -738,11 +754,11 @@ impl<'a> MirToIr<'a> {
         }
 
         // Arena lookup
-        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type, self.intern_pool) {
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
             if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
                 for (field_name, field_tid) in fields.iter() {
-                    if self.intern_pool.get(*field_name) == field {
-                        return Some(self.type_arena.type_id_to_shahin_type(*field_tid, self.intern_pool));
+                    if self.type_arena.pool().get(*field_name) == field {
+                        return Some(self.type_arena.type_id_to_shahin_type(*field_tid));
                     }
                 }
             }
@@ -972,7 +988,7 @@ impl<'a> MirToIr<'a> {
                     self.emit_field_drops(dest, base_type, field_ty, local_id, &child_indices);
                 }
             }
-            ShahinType::Str | ShahinType::Pointer(_) | ShahinType::Ref(_, _) | ShahinType::Region(_) | ShahinType::Array(_) | ShahinType::Future(_) => {
+            ShahinType::Str | ShahinType::Pointer(_) | ShahinType::Ref(_, _) | ShahinType::Region(_) | ShahinType::Array(..) | ShahinType::Future(_) => {
                 let field_ir_type = self.shahin_type_to_ir(shahin_type);
                 let indices_str: String = gep_indices.iter().map(|i| format!(", i32 {}", i)).collect();
                 let gep_reg = self.next_reg;
@@ -1119,7 +1135,7 @@ impl<'a> MirToIr<'a> {
         match ty {
             ShahinType::Str
             | ShahinType::Pointer(_)
-            | ShahinType::Array(_)
+            | ShahinType::Array(..)
             | ShahinType::Future(_)
             | ShahinType::Region(_) => true,
             ShahinType::Struct(_, fields) => fields.iter().any(|(_, field_ty)| self.type_needs_null(field_ty)),
@@ -1161,7 +1177,7 @@ impl<'a> MirToIr<'a> {
         match ty {
             ShahinType::Str
             | ShahinType::Pointer(_)
-            | ShahinType::Array(_)
+            | ShahinType::Array(..)
             | ShahinType::Future(_)
             | ShahinType::Region(_) => {
                 self.null_owned_field(local_id, base_type, &self.shahin_type_to_ir(ty), indices);
@@ -2570,7 +2586,7 @@ impl<'a> MirToIr<'a> {
 
     /// Resolve a TypeId to ShahinType — arena only (canonical source).
     fn resolve_shahin_type(&self, ty: TypeId) -> Option<ShahinType> {
-        self.type_arena.type_id_to_shahin_type_opt(ty, self.intern_pool)
+        self.type_arena.type_id_to_shahin_type_opt(ty)
     }
 
     /// Convert MIR type to IR type string
@@ -2613,7 +2629,7 @@ impl<'a> MirToIr<'a> {
             ShahinType::Boolean | ShahinType::Char | ShahinType::Byte => 1,
             ShahinType::Str => 8,
             ShahinType::Pointer(_) | ShahinType::Ref(_, _) => 8,
-            ShahinType::Array(_) => 8,
+            ShahinType::Array(..) => 8,
             ShahinType::Optional(_) => 8,
             ShahinType::Struct(name, _) => {
                 // For structs, check if we have size info
@@ -2683,17 +2699,11 @@ impl<'a> MirToIr<'a> {
 pub fn generate_ir_from_mir(
     functions: &[MirFunction],
     module_name: &str,
-    type_context: TypeContext,
     type_arena: &mut SemanticArena,
-    intern_pool: &mut InternPool,
     instantiated_struct_types: &HashMap<String, ShahinType>,
     function_return_types: &HashMap<String, ShahinType>,
 ) -> String {
-    // Bridge: import all type_context types into arena so arena is complete
-    for ty in type_context.types() {
-        type_arena.shahin_type_to_type_id(ty, intern_pool);
-    }
-    let mut converter = MirToIr::new(module_name, &*type_arena, &*intern_pool);
+    let mut converter = MirToIr::new(module_name, &*type_arena);
     converter.instantiated_struct_types = instantiated_struct_types.clone();
     converter.function_return_types = function_return_types.clone();
     converter.generate_ir(functions)
@@ -2703,29 +2713,25 @@ pub fn generate_ir_from_mir(
 mod tests {
     use super::*;
 
-    fn test_arena_and_pool() -> (SemanticArena, InternPool) {
-        (SemanticArena::new(), InternPool::new())
-    }
-
     #[test]
     fn test_mir_to_ir_creation() {
-        let (arena, pool) = test_arena_and_pool();
-        let converter = MirToIr::new("test", &arena, &pool);
+        let arena = SemanticArena::new();
+        let converter = MirToIr::new("test", &arena);
         assert_eq!(converter.module_name, "test");
     }
 
     #[test]
     fn test_generate_ir_empty() {
-        let (arena, pool) = test_arena_and_pool();
-        let mut converter = MirToIr::new("test", &arena, &pool);
+        let arena = SemanticArena::new();
+        let mut converter = MirToIr::new("test", &arena);
         let ir = converter.generate_ir(&[]);
         assert!(ir.contains("test"));
     }
 
     #[test]
     fn test_generate_ir_simple_function() {
-        let (arena, pool) = test_arena_and_pool();
-        let mut converter = MirToIr::new("test", &arena, &pool);
+        let arena = SemanticArena::new();
+        let mut converter = MirToIr::new("test", &arena);
         let mut func = MirFunction::new();
         func.add_local(TypeId(0), Mutability::Immutable, Some("x".to_string()));
 

@@ -15,7 +15,6 @@
 //! ثم نُشغل تحليل تدفق البيانات حتى نقطة ثبات (fixed-point)
 //! لتحديد جميع التعارضات بدقة.
 
-use crate::mir::TypeId;
 use crate::mir::{
     BorrowId, BorrowKind, Instruction, LocalId, Location, MirFunction, Operand, Place, Rvalue,
     Terminator,
@@ -2384,6 +2383,7 @@ pub type RegionVid = usize;
 #[cfg(test)]
 mod borrow_set_tests {
     use super::*;
+    use crate::mir::TypeId;
     use crate::mir::{
         BasicBlock, Constant, Instruction, Location, MirFunction, Operand, Place, Rvalue,
         Terminator,

@@ -21,8 +21,6 @@
 //! 4. Initialize all drop flags to `true` at function entry
 
 use crate::mir::*;
-use crate::semantic::ShahinType;
-use crate::type_context::TypeContext;
 use std::collections::{HashMap, HashSet};
 
 /// How a value should be dropped (from Rust's DropStyle)
@@ -91,8 +89,8 @@ pub struct DropElaboration<'tcx> {
     needs_flag: HashSet<LocalId>,
     /// Next available local ID for drop flags
     next_flag_id: LocalId,
-    /// Type context for struct field lookups
-    type_context: &'tcx TypeContext,
+    /// Semantic arena for struct field lookups (E3.3: replaced TypeContext)
+    semantic: &'tcx crate::semantic_arena::SemanticArena,
     /// Cached bool TypeId for drop flags
     bool_type: TypeId,
     /// Dataflow-based move tracking (built from MIR for supplementary analysis)
@@ -100,7 +98,8 @@ pub struct DropElaboration<'tcx> {
 }
 
 impl<'tcx> DropElaboration<'tcx> {
-    pub fn new(mir_local_count: usize, type_context: &'tcx TypeContext, bool_type: TypeId) -> Self {
+    /// E3.3: Uses SemanticArena instead of TypeContext.
+    pub fn new(mir_local_count: usize, semantic: &'tcx crate::semantic_arena::SemanticArena, bool_type: TypeId) -> Self {
         Self {
             init_states: HashMap::new(),
             field_init_states: HashMap::new(),
@@ -110,7 +109,7 @@ impl<'tcx> DropElaboration<'tcx> {
             moved_locals: HashSet::new(),
             needs_flag: HashSet::new(),
             next_flag_id: mir_local_count + 10000,
-            type_context,
+            semantic,
             bool_type,
             move_data: None,
         }
@@ -216,7 +215,7 @@ impl<'tcx> DropElaboration<'tcx> {
             | crate::semantic::ShahinType::Sync => false,
             crate::semantic::ShahinType::Str => true,
             crate::semantic::ShahinType::Pointer(_) => true,
-            crate::semantic::ShahinType::Array(_) => true,
+            crate::semantic::ShahinType::Array(..) => true,
             crate::semantic::ShahinType::Optional(inner) => self.type_needs_drop(inner),
             crate::semantic::ShahinType::Future(_) => true,
             crate::semantic::ShahinType::Region(_) => true,
@@ -438,10 +437,21 @@ impl<'tcx> DropElaboration<'tcx> {
     }
 
     /// Look up field index by struct type name and field name
+    /// E3.3: Uses SemanticArena instead of TypeContext.
     fn find_field_index(&self, struct_type_name: &str, field_name: &str) -> Option<FieldId> {
-        let type_id = self.type_context.lookup_by_name(struct_type_name)?;
-        let fields = self.type_context.get_struct_fields(type_id)?;
-        fields.iter().position(|(name, _)| name == field_name).map(|i| i as FieldId)
+        let type_id = self.semantic.lookup_type_id_by_name(struct_type_name)?;
+        if let Some(crate::semantic_arena::ArenaTypeKind::Struct(_, fields)) = self.semantic.lookup_type_by_id(type_id) {
+            let field_pairs: Vec<(String, crate::semantic::ShahinType)> = fields
+                .iter()
+                .map(|(fsym, ftid)| {
+                    (self.semantic.pool().get(*fsym).to_string(),
+                     self.semantic.type_id_to_shahin_type(*ftid))
+                })
+                .collect();
+            field_pairs.iter().position(|(name, _)| name == field_name).map(|i| i as FieldId)
+        } else {
+            None
+        }
     }
 
     /// Mark a field of a struct as moved out (partial move)
@@ -507,10 +517,18 @@ impl<'tcx> DropElaboration<'tcx> {
                                 continue;
                             }
                             let local_decl = &mir.locals[local];
-                            let struct_fields = self.type_context
-                                .get_struct_fields(local_decl.ty)
-                                .map(|f| f.to_vec())
-                                .unwrap_or_default();
+                            // E3.3: Uses SemanticArena instead of TypeContext.
+                            let struct_fields = if let Some(crate::semantic_arena::ArenaTypeKind::Struct(_, fields)) = self.semantic.lookup_type_by_id(local_decl.ty) {
+                                fields
+                                    .iter()
+                                    .map(|(fsym, ftid)| {
+                                        (self.semantic.pool().get(*fsym).to_string(),
+                                         self.semantic.type_id_to_shahin_type(*ftid))
+                                    })
+                                    .collect::<Vec<_>>()
+                            } else {
+                                Vec::new()
+                            };
 
                             if struct_fields.is_empty() {
                                 // Not a struct or no fields — fallback to whole drop
@@ -633,8 +651,9 @@ pub struct DropElaborationSnapshot {
 
 /// Run drop elaboration on a MIR function
 /// This is the entry point called from the MIR transformation pipeline
-pub fn elaborate_drops(mir: &mut MirFunction, type_context: &TypeContext, bool_type: TypeId) {
-    let mut elaboration = DropElaboration::new(mir.locals.len(), type_context, bool_type);
+/// E3.3: Uses SemanticArena instead of TypeContext.
+pub fn elaborate_drops(mir: &mut MirFunction, semantic: &crate::semantic_arena::SemanticArena, bool_type: TypeId) {
+    let mut elaboration = DropElaboration::new(mir.locals.len(), semantic, bool_type);
     elaboration.build_move_data(mir);
     elaboration.elaborate_function(mir);
 }
@@ -643,27 +662,28 @@ pub fn elaborate_drops(mir: &mut MirFunction, type_context: &TypeContext, bool_t
 mod tests {
     use super::*;
     use crate::semantic::ShahinType;
+    use crate::semantic_arena::SemanticArena;
 
     #[test]
     fn test_drop_style_static() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
         assert_eq!(de.drop_style(0), DropStyle::Static);
     }
 
     #[test]
     fn test_drop_style_dead() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_moved(0);
         assert_eq!(de.drop_style(0), DropStyle::Dead);
     }
 
     #[test]
     fn test_drop_style_conditional() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
         de.mark_moved(0);
         de.mark_initialized(0); // Re-init after move → MaybeInit
@@ -673,8 +693,8 @@ mod tests {
 
     #[test]
     fn test_merge_branches_both_init() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         let mut then_snap = DropElaborationSnapshot {
             init_states: HashMap::new(),
             moved_locals: HashSet::new(),
@@ -696,8 +716,8 @@ mod tests {
 
     #[test]
     fn test_merge_branches_one_init_one_uninit() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         let mut then_snap = DropElaborationSnapshot {
             init_states: HashMap::new(),
             moved_locals: HashSet::new(),
@@ -720,8 +740,8 @@ mod tests {
 
     #[test]
     fn test_snapshot_and_merge() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
         de.mark_initialized(1);
 
@@ -740,8 +760,8 @@ mod tests {
 
     #[test]
     fn test_drop_style_open() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
 
         // Mark field 0 of local 0 as moved (partial move)
@@ -753,8 +773,8 @@ mod tests {
 
     #[test]
     fn test_drop_style_open_not_partial() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
 
         // No fields moved → not Open
@@ -763,16 +783,15 @@ mod tests {
 
     #[test]
     fn test_find_field_index() {
-        // Register a simple struct type with two fields
-        let mut tc = TypeContext::new_with_interner();
+        // Register a simple struct type with two fields in SemanticArena
+        let mut sa = SemanticArena::new();
         let fields = vec![
             ("x".to_string(), ShahinType::Number),
             ("y".to_string(), ShahinType::Boolean),
         ];
-        let struct_type = ShahinType::Struct("Point".to_string(), fields);
-        let _struct_type_id = tc.intern_type(struct_type);
+        sa.register_struct_legacy("Point", fields);
 
-        let de = DropElaboration::new(10, &tc, TypeId(0));
+        let de = DropElaboration::new(10, &sa, TypeId(0));
 
         // Find field "x" → should be index 0
         let idx = de.find_field_index("Point", "x");
@@ -789,8 +808,8 @@ mod tests {
 
     #[test]
     fn test_open_expand_all_fields() {
-        // Register a struct with two fields that need drop
-        let mut tc = TypeContext::new_with_interner();
+        // Register a struct with two fields that need drop in SemanticArena
+        let mut sa = SemanticArena::new();
 
         // Create a type that needs drop (can use Pointer as proxy for "needs drop")
         let inner_type = ShahinType::Number; // doesn't need drop but we'll use Pointer wrapper
@@ -800,10 +819,12 @@ mod tests {
             ("a".to_string(), field_type.clone()),
             ("b".to_string(), field_type),
         ];
-        let struct_type = ShahinType::Struct("Pair".to_string(), fields);
-        let struct_type_id = tc.intern_type(struct_type);
+        sa.register_struct_legacy("Pair", fields);
 
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        // Look up the correct TypeId for the Pair struct
+        let struct_type_id = sa.lookup_type_id_by_name("Pair").expect("Pair should be registered");
+
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
 
         // Mark field 0 as moved out (partial move)
@@ -844,8 +865,8 @@ mod tests {
 
     #[test]
     fn test_partial_reinit_single_field() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
 
         // Move field 0 out → Open
@@ -861,8 +882,8 @@ mod tests {
 
     #[test]
     fn test_partial_reinit_multiple_fields() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
 
         // Move fields 0 and 1 out
@@ -883,8 +904,8 @@ mod tests {
 
     #[test]
     fn test_merge_branches_field_level_partial() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
 
         // Move field 0 out in both branches
@@ -909,8 +930,8 @@ mod tests {
 
     #[test]
     fn test_merge_branches_field_reinit_one_branch() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
 
         // Then branch: field 0 was moved but then reinit
@@ -936,8 +957,8 @@ mod tests {
 
     #[test]
     fn test_merge_branches_field_reinit_both_branches() {
-        let tc = TypeContext::new_with_interner();
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         de.mark_initialized(0);
 
         // Both branches reinit field 0 after moving it
@@ -963,18 +984,18 @@ mod tests {
 
     #[test]
     fn test_partial_reinit_from_collect_init_states() {
-        let mut tc = TypeContext::new_with_interner();
+        let mut sa = SemanticArena::new();
         let fields = vec![
             ("x".to_string(), ShahinType::Pointer(Box::new(ShahinType::Number))),
             ("y".to_string(), ShahinType::Pointer(Box::new(ShahinType::Number))),
         ];
-        let st = ShahinType::Struct("Pair".to_string(), fields);
-        let st_id = tc.intern_type(st);
+        sa.register_struct_legacy("Pair", fields);
+        let struct_type_id = sa.lookup_type_id_by_name("Pair").expect("Pair should be registered");
 
-        let mut de = DropElaboration::new(10, &tc, TypeId(0));
+        let mut de = DropElaboration::new(10, &sa, TypeId(0));
         let mut mir = MirFunction::new();
         mir.name = Some("test".to_string());
-        mir.add_local(st_id, Mutability::Mutable, Some("s".to_string()));
+        mir.add_local(struct_type_id, Mutability::Mutable, Some("s".to_string()));
 
         // Step 1: mark s as init (like after construction)
         de.mark_initialized(0);
@@ -984,8 +1005,8 @@ mod tests {
         let block = mir.add_block();
         mir.blocks[block].push_instruction(Instruction::Assign(
             Place::local_only(1),
-            Rvalue::FieldAccess { result_ty: TypeId(0),
-                object: Operand::Copy(TypeId(0), Place::local_only(0)),
+            Rvalue::FieldAccess { result_ty: struct_type_id,
+                object: Operand::Copy(struct_type_id, Place::local_only(0)),
                 field: "x".to_string(),
                 struct_type: "Pair".to_string(),
             },
@@ -997,7 +1018,7 @@ mod tests {
 
         // Step 3: simulate field reinit: s.x = val
         // After collect_init_states, field 0 should be Init again
-        let mut de2 = DropElaboration::new(10, &tc, TypeId(0));
+        let mut de2 = DropElaboration::new(10, &sa, TypeId(0));
         de2.mark_initialized(0);
         // Replay step 2 state
         de2.mark_field_moved(0, 0);
@@ -1006,12 +1027,12 @@ mod tests {
         // Add reinit instruction
         let mut mir2 = MirFunction::new();
         mir2.name = Some("test".to_string());
-        mir2.add_local(st_id, Mutability::Mutable, Some("s".to_string()));
-        mir2.add_local(st_id, Mutability::Mutable, Some("val".to_string())); // dummy src
+        mir2.add_local(struct_type_id, Mutability::Mutable, Some("s".to_string()));
+        mir2.add_local(struct_type_id, Mutability::Mutable, Some("val".to_string())); // dummy src
         let block2 = mir2.add_block();
         mir2.blocks[block2].push_instruction(Instruction::Assign(
             Place::Local { local: 0, projection: vec![Projection::Field(0)] },
-            Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(1))),
+            Rvalue::Use(struct_type_id, Operand::Copy(struct_type_id, Place::local_only(1))),
         ));
 
         de2.collect_init_states(&mir2);
@@ -1033,8 +1054,8 @@ mod tests {
 
     #[test]
     fn test_type_needs_drop() {
-        let tc = TypeContext::new_with_interner();
-        let de = DropElaboration::new(10, &tc, TypeId(0));
+        let sa = SemanticArena::new();
+        let de = DropElaboration::new(10, &sa, TypeId(0));
 
         assert!(!de.type_needs_drop(&ShahinType::Number));
         assert!(!de.type_needs_drop(&ShahinType::Boolean));

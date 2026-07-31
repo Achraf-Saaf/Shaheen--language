@@ -5,7 +5,6 @@
 //! بدلاً من تحليل على مستوى الكتلة، نحلل كل متغير على حدة
 //! بـ DFS عكسي من كل استخدام.
 
-use crate::mir::TypeId;
 use crate::mir::{
     Instruction, LocalId, MirFunction, Rvalue,
 };
@@ -314,6 +313,7 @@ fn is_primitive_type(type_str: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mir::TypeId;
 
     #[test]
     fn test_basic_liveness() {

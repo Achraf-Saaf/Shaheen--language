@@ -371,6 +371,7 @@ mod tests {
             typed_locals_count: 0,
             fallback_locals_count: 0,
             borrow_source: vec![],
+            method_origins: std::collections::HashMap::new(),
         }
     }
 

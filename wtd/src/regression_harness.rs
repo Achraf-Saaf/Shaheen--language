@@ -123,6 +123,7 @@ fn variant_name(node: &crate::ast_arena::Node) -> String {
         crate::ast_arena::Node::StructField { .. } => "StructField".to_string(),
         crate::ast_arena::Node::EnumVariant { .. } => "EnumVariant".to_string(),
         crate::ast_arena::Node::TraitMethod { .. } => "TraitMethod".to_string(),
+        crate::ast_arena::Node::TraitAssociatedType { .. } => "TraitAssociatedType".to_string(),
         crate::ast_arena::Node::MatchArm { .. } => "MatchArm".to_string(),
         crate::ast_arena::Node::TypeAnnotation { .. } => "TypeAnnotation".to_string(),
         crate::ast_arena::Node::WhereClause { .. } => "WhereClause".to_string(),
@@ -350,20 +351,21 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
         .map(|e| format!("{:?}", e))
         .collect();
 
-    let (mir_functions, _type_context, mut mir_errors) = if semantic_valid {
-        let semantic = crate::semantic_arena::SemanticArena::new();
+    let (mir_functions, mut mir_errors) = if semantic_valid {
+        let mut semantic = crate::semantic_arena::SemanticArena::new();
+        let _pool = crate::intern::InternPool::new();
         crate::ast_to_mir::generate_mir_from_program(
             &[&normalized],
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-            &semantic,
+            &mut semantic,
         )
     } else {
         let mut dc = crate::diagnostic_collector::DiagnosticCollector::new();
         dc.push_message("Semantic errors, skipping MIR".to_string());
-        (Vec::new(), crate::type_context::TypeContext::new_with_interner(), dc)
+        (Vec::new(), dc)
     };
 
     if mir_errors.is_empty() {
@@ -380,15 +382,11 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
     let mir_summaries: Vec<MirFunctionSummary> = mir_functions.iter().map(|f| summarize_mir(f)).collect();
 
     let llvm_ir = if mir_errors.is_empty() && !mir_functions.is_empty() {
-        let type_context = crate::type_context::TypeContext::new_with_interner();
         let mut arena = SemanticArena::new();
-        let mut intern_pool = InternPool::new();
         Some(generate_ir_from_mir(
             &mir_functions,
             "old_module",
-            type_context,
             &mut arena,
-            &mut intern_pool,
             &HashMap::new(),
             &HashMap::new(),
         ))
@@ -465,17 +463,19 @@ fn run_arena_pipeline(source: &str) -> PipelineSnapshot {
     }
 
     let mut sema = SemanticArena::new();
-    sema.analyze(&arena, root, &pool);
+    sema.set_pool(pool);
+    sema.analyze(&arena, root);
     let semantic_valid = sema.valid;
     let semantic_errors: Vec<String> = sema.diagnostics.iter().map(|d| d.message.clone()).collect();
 
     let (arena_mir_functions, mut mir_errors) = if semantic_valid {
-        let mut a2m = crate::arena_to_mir::ArenaToMir::new(&pool);
+        let mut a2m = crate::arena_to_mir::ArenaToMir::new(&sema);
         let (fns, errs) = a2m.generate_mir(&arena, &sema, root);
         (fns, errs)
     } else {
         (Vec::new(), vec!["Semantic errors, skipping MIR".to_string()])
     };
+    let _pool = sema.take_pool();
     let mir_functions = arena_mir_functions;
 
     if mir_errors.is_empty() {
@@ -492,15 +492,11 @@ fn run_arena_pipeline(source: &str) -> PipelineSnapshot {
     let mir_summaries: Vec<MirFunctionSummary> = mir_functions.iter().map(|f| summarize_mir(f)).collect();
 
     let llvm_ir = if mir_errors.is_empty() && !mir_functions.is_empty() {
-        let type_context = crate::type_context::TypeContext::new_with_interner();
         let mut arena = SemanticArena::new();
-        let mut intern_pool = InternPool::new();
         Some(generate_ir_from_mir(
             &mir_functions,
             "arena_module",
-            type_context,
             &mut arena,
-            &mut intern_pool,
             &HashMap::new(),
             &HashMap::new(),
         ))

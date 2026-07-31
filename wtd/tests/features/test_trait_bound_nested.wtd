@@ -1,0 +1,18 @@
+// I3.2 Acceptance Test 5: Nested generic call with bounds
+// Generic function calls another generic function, both with the same bound.
+// This verifies that instantiated type variables continue to satisfy bounds
+// through another generic function call — a common source of substitution bugs.
+// Expects exit code 42
+
+دالة اطبع_القيمة<ت: قابل_للطباعة>(قيمة: ت) -> فارغ {
+    اطبع(قيمة)
+}
+
+دالة غلف<ت: قابل_للطباعة>(قيمة: ت) -> فارغ {
+    اطبع_القيمة(قيمة)
+}
+
+دالة الرئيسي() {
+    غلف(42)
+    ارجع 42
+}

@@ -19,8 +19,6 @@ pub struct DebugFlags {
 pub struct PassContext<'a> {
     /// MIR functions being compiled
     pub mir_functions: &'a mut Vec<MirFunction>,
-    /// Type context for MIR types
-    pub type_context: Option<&'a mut crate::type_context::TypeContext>,
     /// Compiler metrics collector
     pub metrics: &'a mut CompilerMetrics,
     /// Accumulated diagnostic messages
@@ -36,14 +34,12 @@ pub struct PassContext<'a> {
 impl<'a> PassContext<'a> {
     pub fn new(
         mir_functions: &'a mut Vec<MirFunction>,
-        type_context: Option<&'a mut crate::type_context::TypeContext>,
         metrics: &'a mut CompilerMetrics,
         diagnostics: &'a mut Vec<String>,
         debug_flags: &'a DebugFlags,
     ) -> Self {
         Self {
             mir_functions,
-            type_context,
             metrics,
             diagnostics,
             debug_flags,

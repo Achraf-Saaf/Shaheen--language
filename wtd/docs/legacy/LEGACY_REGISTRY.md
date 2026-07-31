@@ -49,7 +49,7 @@
 
 ---
 
-## LEG-002: `resolve_type_from_identifier` — Deprecated Type Resolution
+## LEG-002: `legacy_type_adapter` — Legacy Type Adapter (AST→MIR only)
 
 - **File:** `src/ast_to_mir.rs:1071`
 - **Classification:** CMP — Compatibility

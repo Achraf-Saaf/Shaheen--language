@@ -8,7 +8,24 @@
 > - ✅ Golden LLVM tests محدثة
 > - ✅ جميع الديون التقنية P0 مغلقة أو في المعالجة
 >
-> آخر تحديث: 2026-07-17
+> آخر تحديث: 2026-07-31
+
+---
+
+## تسلسل المراحل (Milestone Series)
+
+> **الترقيم حسب ADR-020 (Roadmap Renumbering)** — راجع `ARCHITECTURE_DECISIONS.md`.
+
+| المرحلة | المحتوى | الحالة |
+|---------|---------|--------|
+| I6 | Traits | ✅ مغلقة |
+| I6.5 | Hardening (ProgressGuard, Monomorphization Audit, Unified Trait Diagnostics) | ✅ مغلقة |
+| I7 | Const Generics — `Array<T, N>` والدعم الثابت | ✅ مغلقة |
+| I8 | Generic Functions & Full Monomorphization | ✅ مغلقة |
+| I9 | Specialization — Default Impl Override مع التخصص | 🚧 قيد التطوير (I9.1) |
+| I10 | Dynamic Dispatch — trait objects و vtables | 📋 مخطط |
+| I11 | Modules / Packages | 📋 مخطط |
+| I12 | Self-host Polishing / Beta | 📋 مخطط |
 
 ---
 
@@ -60,7 +77,7 @@ gantt
 
 | المعرف | الدين | الخطة |
 |--------|------|-------|
-| TD-001 | `resolve_type_from_identifier` | **C5: إزالة كاملة** |
+| TD-001 | `legacy_type_adapter` | تُحذف مع ast_to_mir |
 | TD-002 | Old Pipeline | **C5: إزالة كاملة** |
 | TD-004 | ArenaToMir compatibility layers | إزالة مع المسار القديم |
 | TD-011 | Phase 3 Span Migration | **إكمال: كل عقدة تحمل Span** |

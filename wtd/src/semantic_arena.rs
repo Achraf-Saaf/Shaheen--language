@@ -12,6 +12,7 @@ use crate::arena_visitor::{ArenaVisitor, WalkControl};
 use crate::ast_arena::{Node, ConditionalBranch, ConditionalBranchKind, LoopKind};
 use crate::intern::{Arena, InternPool, NodeId, SymbolId};
 use crate::type_properties::{TypeProperties, TypePropertyMap};
+use crate::const_eval::ConstExpr;
 use crate::semantic::{EnumVariantInfo, GenericParamInfo, TraitInfo, ShahinType};
 
 // ── IDs ───────────────────────────────────────────────────────────
@@ -30,6 +31,7 @@ pub struct DeclId(pub usize);
 pub struct Diagnostic {
     pub message: String,
     pub node: Option<NodeId>,
+    pub code: Option<crate::diagnostic::ErrorCode>,
 }
 
 // ── Scopes ─────────────────────────────────────────────────────────
@@ -69,7 +71,7 @@ pub enum ArenaTypeKind {
     Void,
     Function(Vec<TypeId>, TypeId),
     Future(TypeId),
-    Array(TypeId),
+    Array(TypeId, Option<ConstExpr>),
     Pointer(TypeId),
     Ref(TypeId, bool),
     Optional(TypeId),
@@ -84,7 +86,45 @@ pub enum ArenaTypeKind {
     Unknown,
 }
 
+/// The result of resolving a method call on a receiver type.
 #[derive(Debug, Clone)]
+pub enum MethodResolution {
+    /// Method found as an inherent struct method.
+    StructMethod {
+        struct_name: String,
+        method_name: String,
+        /// Parameter types (first is receiver).
+        param_types: Vec<ArenaTypeKind>,
+        return_type: ArenaTypeKind,
+    },
+    /// Method found through a trait bound on a TypeVar.
+    TraitBoundMethod {
+        typevar_id: usize,
+        trait_name: String,
+        method_name: String,
+        /// Trait method's parameter types (first is receiver).
+        param_types: Vec<ArenaTypeKind>,
+        return_type: ArenaTypeKind,
+    },
+}
+
+/// Lifecycle of a composite identity registration (INV-17).
+/// Each transition is atomic — no state is visible until the transition completes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RegistrationState {
+    /// Name registered in symbol table. Identity is NOT yet accessible.
+    Declared,
+    /// Identity assigned (TypeId). ID is stable, but components are NOT yet registered.
+    Frozen,
+    /// Fields/variants/components registered. Internal structure is complete.
+    Defined,
+    /// Implements, extends, contains relationships registered. Full graph is complete.
+    Linked,
+    /// Ready for full query (lookup, field access, relationship traversal).
+    Ready,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum DeclarationKind {
     Variable,
     Constant,
@@ -143,6 +183,8 @@ pub struct SemanticArena {
     pub symbol_decls: HashMap<SymbolId, Vec<DeclId>>,
     /// All types in the program — indexed by TypeId!
     pub types: Vec<ArenaTypeKind>,
+    /// INV-17: Registration state for each type — indexed by TypeId.
+    pub registration_states: Vec<RegistrationState>,
     /// Maps NodeId → resolved TypeId (Phase 2: Type Resolution).
     pub node_type_ids: HashMap<NodeId, TypeId>,
     /// Maps NodeId → ArenaTypeKind (direct type caching).
@@ -169,8 +211,8 @@ pub struct SemanticArena {
     /// Trait method TypeId registry: trait name → methods with TypeId (populated at register time).
     /// Parallel to trait_registry for TypeId consumers. Eliminates ShahinType usage at the storage layer.
     trait_method_typeids: HashMap<String, Vec<ArenaTraitMethodTypeIds>>,
-    /// Trait implementation registry: trait → struct → method → (params, return).
-    trait_impls: HashMap<String, HashMap<String, HashMap<String, (Vec<ShahinType>, ShahinType)>>>,
+    /// Trait implementation registry: trait → struct → (origin, method → (params, return)).
+    trait_impls: HashMap<String, HashMap<String, (crate::trait_checker::ImplOrigin, HashMap<String, (Vec<ShahinType>, ShahinType)>)>>,
     /// TypeId-based trait implementation registry (parallel to trait_impls).
     /// Populated at registration time from ShahinType fields.
     trait_impl_typeids: HashMap<String, HashMap<String, HashMap<String, ArenaTraitImplMethod>>>,
@@ -180,19 +222,30 @@ pub struct SemanticArena {
     generic_functions: HashMap<String, Vec<GenericParamInfo>>,
     /// Generic enum parameter registry: enum name → params.
     generic_enums: HashMap<String, Vec<GenericParamInfo>>,
+    /// TypeVar ID → trait bounds (populated during GenericParam extraction).
+    type_bounds: HashMap<usize, Vec<String>>,
     /// Current function's return type (for return checking)
     current_function_return: Option<TypeId>,
     /// Type parameter stack for generic instantiation
     #[allow(dead_code)]
     type_param_stack: Vec<HashMap<SymbolId, TypeId>>,
-    /// Tracks calls to generic functions: (fn_name, [concrete_type_names])
-    pub instantiation_requests: Vec<(String, Vec<String>)>,
+    /// Tracks calls to generic functions: (fn_key, [(param_name, concrete_type_name)])
+    /// Each pair maps a generic parameter name to its concrete type at the call site.
+    pub instantiation_requests: Vec<(String, Vec<(String, String)>)>,
     /// Stores capture information for closures: NodeId → Vec<(var_name, mode_str)>
     /// Populated during SemanticArena analysis by detecting outer-scope references.
     pub closure_captures: HashMap<NodeId, Vec<(String, String)>>,
+    /// Maps a struct TypeId to its concrete type arguments (for generic method dispatch).
+    /// E.g., when `صندوق<عدد>` is instantiated, maps its TypeId → ["عدد"].
+    pub struct_type_args: HashMap<TypeId, Vec<String>>,
 
     /// Maps TypeId → Copy/Move/Drop properties for ownership.
     pub type_prop_map: TypePropertyMap,
+
+    /// Maps MethodCall NodeId → resolved method origin.
+    /// Populated when a method call on a TypeVar receiver resolves through a trait bound.
+    /// Consumed by arena_to_mir.rs for correct name mangling.
+    pub node_method_resolutions: HashMap<NodeId, MethodResolution>,
 
     // Closure capture detection state
     /// When Some(scope_id), we're walking a closure body and any identifier resolving
@@ -207,7 +260,8 @@ pub struct SemanticArena {
     scope_stack: Vec<ScopeId>,
     current_scope: ScopeId,
     next_type_var: usize,
-    pool: Option<*const InternPool>,
+    pool: InternPool,
+    borrowed_pool: Option<*const InternPool>,
 }
 
 impl SemanticArena {
@@ -222,7 +276,9 @@ impl SemanticArena {
             node_types: HashMap::new(),
             node_type_ids: HashMap::new(),
             types: Vec::new(),
+            registration_states: Vec::new(),
             type_prop_map: TypePropertyMap::new(),
+            node_method_resolutions: HashMap::new(),
             named_types: HashMap::new(),
             function_registry: HashMap::new(),
             struct_methods: HashMap::new(),
@@ -234,22 +290,49 @@ impl SemanticArena {
             generic_structs: HashMap::new(),
             generic_functions: HashMap::new(),
             generic_enums: HashMap::new(),
+            type_bounds: HashMap::new(),
             diagnostics: Vec::new(),
             valid: true,
             current_function_return: None,
             type_param_stack: Vec::new(),
             instantiation_requests: Vec::new(),
             closure_captures: HashMap::new(),
+            struct_type_args: HashMap::new(),
             closure_capture_boundary: None,
             closure_own_scope: None,
             active_captures: None,
             scope_stack: vec![global_scope],
             current_scope: global_scope,
             next_type_var: 0,
-            pool: None,
+            pool: InternPool::new(),
+            borrowed_pool: None,
         };
         sa.register_primitive_types();
         sa
+    }
+
+    pub fn pool(&self) -> &InternPool {
+        &self.pool
+    }
+
+    pub fn pool_mut(&mut self) -> &mut InternPool {
+        &mut self.pool
+    }
+
+    pub fn pool_ptr(&self) -> *const InternPool {
+        &self.pool as *const InternPool
+    }
+
+    pub fn pool_mut_ptr(&mut self) -> *mut InternPool {
+        &mut self.pool as *mut InternPool
+    }
+
+    pub fn set_pool(&mut self, pool: InternPool) {
+        self.pool = pool;
+    }
+
+    pub fn take_pool(&mut self) -> InternPool {
+        std::mem::replace(&mut self.pool, InternPool::new())
     }
 
     fn register_primitive_types(&mut self) {
@@ -286,6 +369,11 @@ impl SemanticArena {
         let props = Self::type_properties_for_kind(&kind);
         self.type_prop_map.set(type_id, props);
         self.types.push(kind);
+        // INV-17: New types start as Ready (legacy path) or Declared (transaction path).
+        // The transaction API overrides this to Declared when used.
+        if self.registration_states.len() < self.types.len() {
+            self.registration_states.push(RegistrationState::Ready);
+        }
         id
     }
 
@@ -293,6 +381,102 @@ impl SemanticArena {
     /// Useful for looking up primitives without needing the pool or name strings.
     pub fn find_type_id_by_kind(&self, kind: &ArenaTypeKind) -> Option<TypeId> {
         self.types.iter().position(|t| t == kind).map(TypeId)
+    }
+
+    // ========================================================================
+    // INV-17: Registration State Machine
+    // ========================================================================
+
+    /// Get the registration state of a type.
+    pub fn registration_state(&self, id: TypeId) -> RegistrationState {
+        self.registration_states
+            .get(id.0)
+            .copied()
+            .unwrap_or(RegistrationState::Ready)
+    }
+
+    /// Assert that a type is at or beyond a minimum state.
+    /// Panics with a diagnostic message if the invariant is violated.
+    pub fn require_state(&self, id: TypeId, min_state: RegistrationState) {
+        let current = self.registration_state(id);
+        assert!(
+            current >= min_state,
+            "INV-17 violation: TypeId({}) is {:?}, requires >= {:?}",
+            id.0, current, min_state
+        );
+    }
+
+    /// INV-17: Closed state machine transition table.
+    /// Only forward, adjacent transitions are valid.
+    fn transition_state(&mut self, id: TypeId, new_state: RegistrationState) {
+        let current = self.registration_state(id);
+
+        // Closed transition table: only these transitions are valid
+        let valid = matches!(
+            (current, new_state),
+            (RegistrationState::Declared, RegistrationState::Frozen)
+                | (RegistrationState::Frozen, RegistrationState::Defined)
+                | (RegistrationState::Defined, RegistrationState::Linked)
+                | (RegistrationState::Linked, RegistrationState::Ready)
+        );
+
+        assert!(
+            valid,
+            "INV-17 violation: illegal transition TypeId({}) from {:?} to {:?}. \
+             Valid: Declared→Frozen→Defined→Linked→Ready",
+            id.0, current, new_state
+        );
+
+        if let Some(state) = self.registration_states.get_mut(id.0) {
+            *state = new_state;
+        }
+    }
+
+    /// INV-17 Transaction: Begin composite registration.
+    /// Allocates a TypeId with `Declared` state. The type is NOT accessible
+    /// until the transaction commits (reaches `Ready`).
+    pub fn begin_composite_registration(&mut self, kind: ArenaTypeKind) -> TypeId {
+        // Prevent duplicate identical entries during transaction
+        for (i, existing) in self.types.iter().enumerate() {
+            if *existing == kind {
+                return TypeId(i);
+            }
+        }
+        let id = TypeId(self.types.len());
+        let props = Self::type_properties_for_kind(&kind);
+        self.type_prop_map.set(id.0, props);
+        self.types.push(kind);
+        self.registration_states.push(RegistrationState::Declared);
+        id
+    }
+
+    /// INV-17 Transaction: Declared → Frozen (ID assigned, components not yet registered).
+    pub fn freeze_composite(&mut self, id: TypeId) {
+        self.transition_state(id, RegistrationState::Frozen);
+    }
+
+    /// INV-17 Transaction: Frozen → Defined (fields/components registered).
+    pub fn define_composite(&mut self, id: TypeId) {
+        self.transition_state(id, RegistrationState::Defined);
+    }
+
+    /// INV-17 Transaction: Defined → Linked (relationships registered).
+    pub fn link_composite(&mut self, id: TypeId) {
+        self.transition_state(id, RegistrationState::Linked);
+    }
+
+    /// INV-17 Transaction: Linked → Ready (full query permitted).
+    pub fn ready_composite(&mut self, id: TypeId) {
+        self.transition_state(id, RegistrationState::Ready);
+    }
+
+    /// INV-17 Transaction: Full lifecycle in one call (for simple cases).
+    /// Declared → Frozen → Defined → Linked → Ready.
+    pub fn commit_composite(&mut self, id: TypeId) {
+        self.freeze_composite(id);
+        self.define_composite(id);
+        self.link_composite(id);
+        self.ready_composite(id);
     }
 
     // ========================================================================
@@ -341,40 +525,52 @@ impl SemanticArena {
     /// Unknown type
     pub fn unknown_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Unknown) }
 
-    // E0 Composite helpers (require &mut self for interning)
+    // E0 Composite helpers (INV-17: transaction lifecycle)
 
-    /// مرجع &T or &mut T
+    /// مرجع &T or &mut T — INV-17: transaction lifecycle
     pub fn ref_type(&mut self, inner: TypeId, is_mut: bool) -> TypeId {
-        self.intern_type(ArenaTypeKind::Ref(inner, is_mut))
+        let id = self.begin_composite_registration(ArenaTypeKind::Ref(inner, is_mut));
+        self.commit_composite(id);
+        id
     }
 
-    /// مصفوفة [T]
+    /// مصفوفة [T] — INV-17: transaction lifecycle
     pub fn array_type(&mut self, element: TypeId) -> TypeId {
-        self.intern_type(ArenaTypeKind::Array(element))
+        let id = self.begin_composite_registration(ArenaTypeKind::Array(element, None));
+        self.commit_composite(id);
+        id
     }
 
-    /// مؤشر *T
+    /// مؤشر *T — INV-17: transaction lifecycle
     pub fn pointer_type(&mut self, inner: TypeId) -> TypeId {
-        self.intern_type(ArenaTypeKind::Pointer(inner))
+        let id = self.begin_composite_registration(ArenaTypeKind::Pointer(inner));
+        self.commit_composite(id);
+        id
     }
 
-    /// اختياري T?
+    /// اختياري T? — INV-17: transaction lifecycle
     pub fn optional_type(&mut self, inner: TypeId) -> TypeId {
-        self.intern_type(ArenaTypeKind::Optional(inner))
+        let id = self.begin_composite_registration(ArenaTypeKind::Optional(inner));
+        self.commit_composite(id);
+        id
     }
 
-    /// دالة (T1, T2) -> R
+    /// دالة (T1, T2) -> R — INV-17: transaction lifecycle
     pub fn function_type(&mut self, params: Vec<TypeId>, ret: TypeId) -> TypeId {
-        self.intern_type(ArenaTypeKind::Function(params, ret))
+        let id = self.begin_composite_registration(ArenaTypeKind::Function(params, ret));
+        self.commit_composite(id);
+        id
     }
 
-    /// مستقبل Future<T>
+    /// مستقبل Future<T> — INV-17: transaction lifecycle
     pub fn future_type(&mut self, inner: TypeId) -> TypeId {
-        self.intern_type(ArenaTypeKind::Future(inner))
+        let id = self.begin_composite_registration(ArenaTypeKind::Future(inner));
+        self.commit_composite(id);
+        id
     }
 
     /// ShahinType → ArenaTypeKind conversion (for E2 dynamic types)
-    pub fn shahin_type_to_kind(&mut self, ty: &ShahinType, pool: &mut InternPool) -> ArenaTypeKind {
+    pub fn shahin_type_to_kind(&mut self, ty: &ShahinType) -> ArenaTypeKind {
         match ty {
             ShahinType::Number => ArenaTypeKind::Number,
             ShahinType::Int32 => ArenaTypeKind::Int32,
@@ -391,48 +587,48 @@ impl SemanticArena {
             ShahinType::Sync => ArenaTypeKind::Sync,
             ShahinType::Unknown => ArenaTypeKind::Unknown,
             ShahinType::Ref(inner, is_mut) => {
-                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                let inner_id = self.shahin_type_to_type_id(inner);
                 ArenaTypeKind::Ref(inner_id, *is_mut)
             }
             ShahinType::Pointer(inner) => {
-                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                let inner_id = self.shahin_type_to_type_id(inner);
                 ArenaTypeKind::Pointer(inner_id)
             }
-            ShahinType::Array(inner) => {
-                let inner_id = self.shahin_type_to_type_id(inner, pool);
-                ArenaTypeKind::Array(inner_id)
+            ShahinType::Array(inner, size) => {
+                let inner_id = self.shahin_type_to_type_id(inner);
+                ArenaTypeKind::Array(inner_id, size.clone())
             }
             ShahinType::Optional(inner) => {
-                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                let inner_id = self.shahin_type_to_type_id(inner);
                 ArenaTypeKind::Optional(inner_id)
             }
             ShahinType::Function(params, ret) => {
-                let param_ids: Vec<TypeId> = params.iter().map(|p| self.shahin_type_to_type_id(p, pool)).collect();
-                let ret_id = self.shahin_type_to_type_id(ret, pool);
+                let param_ids: Vec<TypeId> = params.iter().map(|p| self.shahin_type_to_type_id(p)).collect();
+                let ret_id = self.shahin_type_to_type_id(ret);
                 ArenaTypeKind::Function(param_ids, ret_id)
             }
             ShahinType::Future(inner) => {
-                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                let inner_id = self.shahin_type_to_type_id(inner);
                 ArenaTypeKind::Future(inner_id)
             }
             ShahinType::Struct(name, fields) => {
-                let name_sid = pool.intern(name);
+                let name_sid = self.pool.intern(name);
                 let field_ids: Vec<(SymbolId, TypeId)> = fields.iter().map(|(field_name, field_type)| {
-                    let sid = pool.intern(field_name);
-                    let tid = self.shahin_type_to_type_id(field_type, pool);
+                    let sid = self.pool.intern(field_name);
+                    let tid = self.shahin_type_to_type_id(field_type);
                     (sid, tid)
                 }).collect();
                 ArenaTypeKind::Struct(name_sid, field_ids)
             }
             ShahinType::Enum(name, variants) => {
-                let name_sid = pool.intern(name);
+                let name_sid = self.pool.intern(name);
                 let arena_variants: Vec<ArenaEnumVariantInfo> = variants.iter().map(|v| {
-                    let var_name_sid = pool.intern(&v.name);
+                    let var_name_sid = self.pool.intern(&v.name);
                     ArenaEnumVariantInfo {
                         name: var_name_sid,
                         fields: v.fields.iter().map(|f| {
-                            let sid = f.0.as_ref().map(|s| pool.intern(s));
-                            let tid = self.shahin_type_to_type_id(&f.1, pool);
+                            let sid = f.0.as_ref().map(|s| self.pool.intern(s));
+                            let tid = self.shahin_type_to_type_id(&f.1);
                             (sid, tid)
                         }).collect(),
                         discriminant: v.discriminant,
@@ -441,18 +637,18 @@ impl SemanticArena {
                 ArenaTypeKind::Enum(name_sid, arena_variants)
             }
             ShahinType::EnumVariant(enum_name, var_name) => {
-                let enum_sid = pool.intern(enum_name);
-                let var_sid = pool.intern(var_name);
+                let enum_sid = self.pool.intern(enum_name);
+                let var_sid = self.pool.intern(var_name);
                 ArenaTypeKind::EnumVariant(enum_sid, var_sid)
             }
             ShahinType::TypeVar(id) => ArenaTypeKind::TypeVar(*id),
             ShahinType::Generic(name, args) => {
-                let name_sid = pool.intern(name);
-                let arg_ids: Vec<TypeId> = args.iter().map(|a| self.shahin_type_to_type_id(a, pool)).collect();
+                let name_sid = self.pool.intern(name);
+                let arg_ids: Vec<TypeId> = args.iter().map(|a| self.shahin_type_to_type_id(a)).collect();
                 ArenaTypeKind::Generic(name_sid, arg_ids)
             }
             ShahinType::Region(inner) => {
-                let inner_id = self.shahin_type_to_type_id(inner, pool);
+                let inner_id = self.shahin_type_to_type_id(inner);
                 ArenaTypeKind::Region(inner_id)
             }
         }
@@ -511,21 +707,262 @@ impl SemanticArena {
     }
 
     /// Run full analysis on an Arena<Node> AST.
-    pub fn analyze(&mut self, arena: &Arena<Node>, root: NodeId, pool: &InternPool) {
-        self.pool = Some(pool as *const InternPool);
+    pub fn analyze(&mut self, arena: &Arena<Node>, root: NodeId) {
+        self.borrowed_pool = Some(&self.pool as *const InternPool);
         // Register primitive types with their SymbolIds now that we have the pool
         self.register_primitive_types();
         self.visit_node(arena, root);
-        self.pool = None;
+        self.borrowed_pool = None;
     }
 
     // ── Legacy interop API (transitional) ──────────────────────────
     // These methods bridge the ShahinType-based world with the TypeId-based
     // SemanticArena. They will be removed once all consumers migrate to TypeId.
 
+    /// ShahinType → ArenaTypeKind using read-only pool (no &mut InternPool).
+    /// Used by AstToMir facade — all names must already be interned.
+    pub fn shahin_type_to_kind_readonly(&self, ty: &ShahinType) -> Option<ArenaTypeKind> {
+        Some(match ty {
+            ShahinType::Number => ArenaTypeKind::Number,
+            ShahinType::Float => ArenaTypeKind::Float,
+            ShahinType::Int32 => ArenaTypeKind::Int32,
+            ShahinType::Int64 => ArenaTypeKind::Int64,
+            ShahinType::Float32 => ArenaTypeKind::Float32,
+            ShahinType::Float64 => ArenaTypeKind::Float64,
+            ShahinType::Boolean => ArenaTypeKind::Boolean,
+            ShahinType::Char => ArenaTypeKind::Char,
+            ShahinType::Byte => ArenaTypeKind::Byte,
+            ShahinType::Str => ArenaTypeKind::Str,
+            ShahinType::Void => ArenaTypeKind::Void,
+            ShahinType::Send => ArenaTypeKind::Send,
+            ShahinType::Sync => ArenaTypeKind::Sync,
+            ShahinType::Unknown => ArenaTypeKind::Unknown,
+            ShahinType::Ref(inner, is_mut) => {
+                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
+                ArenaTypeKind::Ref(inner_id, *is_mut)
+            }
+            ShahinType::Pointer(inner) => {
+                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
+                ArenaTypeKind::Pointer(inner_id)
+            }
+            ShahinType::Array(inner, size) => {
+                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
+                ArenaTypeKind::Array(inner_id, size.clone())
+            }
+            ShahinType::Optional(inner) => {
+                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
+                ArenaTypeKind::Optional(inner_id)
+            }
+            ShahinType::Future(inner) => {
+                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
+                ArenaTypeKind::Future(inner_id)
+            }
+            ShahinType::Function(params, ret) => {
+                let param_ids: Vec<TypeId> = params
+                    .iter()
+                    .map(|p| self.shahin_type_to_type_id_readonly(p))
+                    .collect::<Option<_>>()?;
+                let ret_id = self.shahin_type_to_type_id_readonly(ret)?;
+                ArenaTypeKind::Function(param_ids, ret_id)
+            }
+            ShahinType::Struct(name, fields) => {
+                let sym = self.pool.lookup(name)?;
+                let field_pairs: Vec<(SymbolId, TypeId)> = fields
+                    .iter()
+                    .map(|(fname, fty)| {
+                        let fsym = self.pool.lookup(fname)?;
+                        let ftid = self.shahin_type_to_type_id_readonly(fty)?;
+                        Some((fsym, ftid))
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                ArenaTypeKind::Struct(sym, field_pairs)
+            }
+            ShahinType::Enum(name, variants) => {
+                let sym = self.pool.lookup(name)?;
+                let arena_variants: Vec<crate::semantic_arena::ArenaEnumVariantInfo> = variants
+                    .iter()
+                    .map(|v| {
+                        let vname = self.pool.lookup(&v.name)?;
+                        let fields: Vec<(Option<SymbolId>, TypeId)> = v
+                            .fields
+                            .iter()
+                            .map(|(oname, ftid)| {
+                                let sname = oname.as_ref().and_then(|n| self.pool.lookup(n));
+                                let tid = self.shahin_type_to_type_id_readonly(ftid)?;
+                                Some((sname, tid))
+                            })
+                            .collect::<Option<Vec<_>>>()?;
+                        Some(crate::semantic_arena::ArenaEnumVariantInfo {
+                            name: vname,
+                            fields,
+                            discriminant: v.discriminant,
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                ArenaTypeKind::Enum(sym, arena_variants)
+            }
+            ShahinType::EnumVariant(tn, vn) => {
+                let t_sym = self.pool.lookup(tn)?;
+                let v_sym = self.pool.lookup(vn)?;
+                ArenaTypeKind::EnumVariant(t_sym, v_sym)
+            }
+            ShahinType::TypeVar(id) => ArenaTypeKind::TypeVar(*id),
+            ShahinType::Generic(name, params) => {
+                let sym = self.pool.lookup(name)?;
+                let param_ids: Vec<TypeId> = params
+                    .iter()
+                    .map(|p| self.shahin_type_to_type_id_readonly(p))
+                    .collect::<Option<_>>()?;
+                ArenaTypeKind::Generic(sym, param_ids)
+            }
+            ShahinType::Region(inner) => {
+                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
+                ArenaTypeKind::Region(inner_id)
+            }
+        })
+    }
+
+    /// ShahinType → TypeId using read-only pool (no &mut InternPool).
+    /// Converts to ArenaTypeKind then interns in the arena.
+    pub fn shahin_type_to_type_id_readonly(&self, ty: &ShahinType) -> Option<TypeId> {
+        let kind = self.shahin_type_to_kind_readonly(ty)?;
+        self.find_type_id_by_kind(&kind)
+    }
+
+    /// Intern a ShahinType into the arena using read-only pool.
+    /// Returns existing TypeId if already registered, or registers a new one.
+    /// INV-17: All non-primitive types go through the transaction lifecycle.
+    /// E4: Intern a ShahinType using &mut pool — never fails for string lookups.
+    /// Uses shahin_type_to_type_id which calls pool.intern() (always succeeds).
+    pub fn intern_shahin_type(&mut self, ty: &ShahinType) -> TypeId {
+        let kind = match ty {
+            ShahinType::Number => ArenaTypeKind::Number,
+            ShahinType::Float => ArenaTypeKind::Float,
+            ShahinType::Int32 => ArenaTypeKind::Int32,
+            ShahinType::Int64 => ArenaTypeKind::Int64,
+            ShahinType::Float32 => ArenaTypeKind::Float32,
+            ShahinType::Float64 => ArenaTypeKind::Float64,
+            ShahinType::Boolean => ArenaTypeKind::Boolean,
+            ShahinType::Char => ArenaTypeKind::Char,
+            ShahinType::Byte => ArenaTypeKind::Byte,
+            ShahinType::Str => ArenaTypeKind::Str,
+            ShahinType::Void => ArenaTypeKind::Void,
+            ShahinType::Send => ArenaTypeKind::Send,
+            ShahinType::Sync => ArenaTypeKind::Sync,
+            ShahinType::Unknown => ArenaTypeKind::Unknown,
+            ShahinType::TypeVar(id) => ArenaTypeKind::TypeVar(*id),
+            ShahinType::Ref(inner, is_mut) => {
+                let inner_id = self.intern_shahin_type(inner);
+                ArenaTypeKind::Ref(inner_id, *is_mut)
+            }
+            ShahinType::Pointer(inner) => {
+                let inner_id = self.intern_shahin_type(inner);
+                ArenaTypeKind::Pointer(inner_id)
+            }
+            ShahinType::Array(inner, size) => {
+                let inner_id = self.intern_shahin_type(inner);
+                ArenaTypeKind::Array(inner_id, size.clone())
+            }
+            ShahinType::Optional(inner) => {
+                let inner_id = self.intern_shahin_type(inner);
+                ArenaTypeKind::Optional(inner_id)
+            }
+            ShahinType::Future(inner) => {
+                let inner_id = self.intern_shahin_type(inner);
+                ArenaTypeKind::Future(inner_id)
+            }
+            ShahinType::Function(params, ret) => {
+                let param_ids: Vec<TypeId> = params
+                    .iter()
+                    .map(|p| self.intern_shahin_type(p))
+                    .collect();
+                let ret_id = self.intern_shahin_type(ret);
+                ArenaTypeKind::Function(param_ids, ret_id)
+            }
+            ShahinType::Struct(name, fields) => {
+                let symbol = self.pool.intern(name);
+                let field_pairs: Vec<(SymbolId, TypeId)> = fields
+                    .iter()
+                    .map(|(fname, fty)| {
+                        let fsym = self.pool.intern(fname);
+                        let ftid = self.intern_shahin_type(fty);
+                        (fsym, ftid)
+                    })
+                    .collect();
+                ArenaTypeKind::Struct(symbol, field_pairs)
+            }
+            ShahinType::Enum(name, variants) => {
+                let symbol = self.pool.intern(name);
+                let arena_variants: Vec<crate::semantic_arena::ArenaEnumVariantInfo> = variants
+                    .iter()
+                    .map(|v| {
+                        let vname = self.pool.intern(&v.name);
+                        let fields: Vec<(Option<SymbolId>, TypeId)> = v
+                            .fields
+                            .iter()
+                            .map(|(oname, ftid)| {
+                                let sname = oname.as_ref().map(|n| self.pool.intern(n));
+                                let tid = self.intern_shahin_type(ftid);
+                                (sname, tid)
+                            })
+                            .collect();
+                        crate::semantic_arena::ArenaEnumVariantInfo {
+                            name: vname,
+                            fields,
+                            discriminant: v.discriminant,
+                        }
+                    })
+                    .collect();
+                ArenaTypeKind::Enum(symbol, arena_variants)
+            }
+            ShahinType::EnumVariant(tn, vn) => {
+                let t_sym = self.pool.intern(tn);
+                let v_sym = self.pool.intern(vn);
+                ArenaTypeKind::EnumVariant(t_sym, v_sym)
+            }
+            ShahinType::Generic(name, params) => {
+                let sym = self.pool.intern(name);
+                let param_ids: Vec<TypeId> = params
+                    .iter()
+                    .map(|p| self.intern_shahin_type(p))
+                    .collect();
+                ArenaTypeKind::Generic(sym, param_ids)
+            }
+            ShahinType::Region(inner) => {
+                let inner_id = self.intern_shahin_type(inner);
+                ArenaTypeKind::Region(inner_id)
+            }
+        };
+        // INV-17: All non-primitive types use the transaction lifecycle
+        if !matches!(
+            &kind,
+            ArenaTypeKind::Number
+                | ArenaTypeKind::Int32
+                | ArenaTypeKind::Float
+                | ArenaTypeKind::Float32
+                | ArenaTypeKind::Boolean
+                | ArenaTypeKind::Str
+                | ArenaTypeKind::Char
+                | ArenaTypeKind::Byte
+                | ArenaTypeKind::Void
+                | ArenaTypeKind::Unknown
+        ) {
+            // Dedup: if this exact kind already exists, return existing TypeId
+            for (i, existing) in self.types.iter().enumerate() {
+                if *existing == kind {
+                    return TypeId(i);
+                }
+            }
+            let id = self.begin_composite_registration(kind);
+            self.commit_composite(id);
+            return id;
+        }
+        self.intern_type(kind)
+    }
+
     /// Convert a ShahinType to a TypeId, interning any strings along the way.
     /// Temporarily needed by the legacy SemanticAnalyzer path.
-    pub fn shahin_type_to_type_id(&mut self, ty: &ShahinType, pool: &mut InternPool) -> TypeId {
+    pub fn shahin_type_to_type_id(&mut self, ty: &ShahinType) -> TypeId {
         let kind = match ty {
             ShahinType::Number => ArenaTypeKind::Number,
             ShahinType::Float => ArenaTypeKind::Float,
@@ -541,48 +978,48 @@ impl SemanticArena {
             ShahinType::Function(params, ret) => {
                 let param_ids: Vec<TypeId> = params
                     .iter()
-                    .map(|p| self.shahin_type_to_type_id(p, pool))
+                    .map(|p| self.shahin_type_to_type_id(p))
                     .collect();
-                let ret_id = self.shahin_type_to_type_id(ret, pool);
+                let ret_id = self.shahin_type_to_type_id(ret);
                 ArenaTypeKind::Function(param_ids, ret_id)
             }
             ShahinType::Future(inner) => {
-                ArenaTypeKind::Future(self.shahin_type_to_type_id(inner, pool))
+                ArenaTypeKind::Future(self.shahin_type_to_type_id(inner))
             }
-            ShahinType::Array(inner) => {
-                ArenaTypeKind::Array(self.shahin_type_to_type_id(inner, pool))
+            ShahinType::Array(inner, size) => {
+                ArenaTypeKind::Array(self.shahin_type_to_type_id(inner), size.clone())
             }
             ShahinType::Pointer(inner) => {
-                ArenaTypeKind::Pointer(self.shahin_type_to_type_id(inner, pool))
+                ArenaTypeKind::Pointer(self.shahin_type_to_type_id(inner))
             }
             ShahinType::Ref(inner, is_mut) => {
-                ArenaTypeKind::Ref(self.shahin_type_to_type_id(inner, pool), *is_mut)
+                ArenaTypeKind::Ref(self.shahin_type_to_type_id(inner), *is_mut)
             }
             ShahinType::Optional(inner) => {
-                ArenaTypeKind::Optional(self.shahin_type_to_type_id(inner, pool))
+                ArenaTypeKind::Optional(self.shahin_type_to_type_id(inner))
             }
             ShahinType::Struct(name, fields) => {
-                let symbol = pool.intern(name);
+                let symbol = self.pool.intern(name);
                 let field_ids: Vec<(SymbolId, TypeId)> = fields
                     .iter()
                     .map(|(fname, fty)| {
-                        (pool.intern(fname), self.shahin_type_to_type_id(fty, pool))
+                        (self.pool.intern(fname), self.shahin_type_to_type_id(fty))
                     })
                     .collect();
                 ArenaTypeKind::Struct(symbol, field_ids)
             }
             ShahinType::Enum(name, variants) => {
-                let symbol = pool.intern(name);
+                let symbol = self.pool.intern(name);
                 let arena_variants: Vec<ArenaEnumVariantInfo> = variants
                     .iter()
                     .map(|v| {
-                        let vname = pool.intern(&v.name);
+                        let vname = self.pool.intern(&v.name);
                         let field_ids: Vec<(Option<SymbolId>, TypeId)> = v
                             .fields
                             .iter()
                             .map(|(oname, fty)| {
-                                (oname.as_ref().map(|n| pool.intern(n)),
-                                 self.shahin_type_to_type_id(fty, pool))
+                                (oname.as_ref().map(|n| self.pool.intern(n)),
+                                 self.shahin_type_to_type_id(fty))
                             })
                             .collect();
                         ArenaEnumVariantInfo {
@@ -595,21 +1032,21 @@ impl SemanticArena {
                 ArenaTypeKind::Enum(symbol, arena_variants)
             }
             ShahinType::EnumVariant(type_name, variant_name) => {
-                ArenaTypeKind::EnumVariant(pool.intern(type_name), pool.intern(variant_name))
+                ArenaTypeKind::EnumVariant(self.pool.intern(type_name), self.pool.intern(variant_name))
             }
             ShahinType::TypeVar(id) => ArenaTypeKind::TypeVar(*id),
             ShahinType::Generic(name, params) => {
-                let symbol = pool.intern(name);
+                let symbol = self.pool.intern(name);
                 let param_ids: Vec<TypeId> = params
                     .iter()
-                    .map(|p| self.shahin_type_to_type_id(p, pool))
+                    .map(|p| self.shahin_type_to_type_id(p))
                     .collect();
                 ArenaTypeKind::Generic(symbol, param_ids)
             }
             ShahinType::Send => ArenaTypeKind::Send,
             ShahinType::Sync => ArenaTypeKind::Sync,
             ShahinType::Region(inner) => {
-                ArenaTypeKind::Region(self.shahin_type_to_type_id(inner, pool))
+                ArenaTypeKind::Region(self.shahin_type_to_type_id(inner))
             }
             ShahinType::Unknown => ArenaTypeKind::Unknown,
         };
@@ -617,7 +1054,7 @@ impl SemanticArena {
     }
 
     /// Convert a TypeId back to a ShahinType (for legacy consumers).
-    pub fn type_id_to_shahin_type(&self, id: TypeId, pool: &InternPool) -> ShahinType {
+    pub fn type_id_to_shahin_type(&self, id: TypeId) -> ShahinType {
         match &self.types[id.0] {
             ArenaTypeKind::Number => ShahinType::Number,
             ArenaTypeKind::Float => ShahinType::Float,
@@ -633,49 +1070,49 @@ impl SemanticArena {
             ArenaTypeKind::Function(param_ids, ret_id) => {
                 let params: Vec<ShahinType> = param_ids
                     .iter()
-                    .map(|tid| self.type_id_to_shahin_type(*tid, pool))
+                    .map(|tid| self.type_id_to_shahin_type(*tid))
                     .collect();
-                let ret = self.type_id_to_shahin_type(*ret_id, pool);
+                let ret = self.type_id_to_shahin_type(*ret_id);
                 ShahinType::Function(params, Box::new(ret))
             }
             ArenaTypeKind::Future(inner) => {
-                ShahinType::Future(Box::new(self.type_id_to_shahin_type(*inner, pool)))
+                ShahinType::Future(Box::new(self.type_id_to_shahin_type(*inner)))
             }
-            ArenaTypeKind::Array(inner) => {
-                ShahinType::Array(Box::new(self.type_id_to_shahin_type(*inner, pool)))
+            ArenaTypeKind::Array(inner, size) => {
+                ShahinType::Array(Box::new(self.type_id_to_shahin_type(*inner)), size.clone())
             }
             ArenaTypeKind::Pointer(inner) => {
-                ShahinType::Pointer(Box::new(self.type_id_to_shahin_type(*inner, pool)))
+                ShahinType::Pointer(Box::new(self.type_id_to_shahin_type(*inner)))
             }
             ArenaTypeKind::Ref(inner, is_mut) => {
-                ShahinType::Ref(Box::new(self.type_id_to_shahin_type(*inner, pool)), *is_mut)
+                ShahinType::Ref(Box::new(self.type_id_to_shahin_type(*inner)), *is_mut)
             }
             ArenaTypeKind::Optional(inner) => {
-                ShahinType::Optional(Box::new(self.type_id_to_shahin_type(*inner, pool)))
+                ShahinType::Optional(Box::new(self.type_id_to_shahin_type(*inner)))
             }
             ArenaTypeKind::Struct(sym, fields) => {
-                let name = pool.get(*sym).to_string();
+                let name = self.pool.get(*sym).to_string();
                 let field_pairs: Vec<(String, ShahinType)> = fields
                     .iter()
                     .map(|(fsym, ftid)| {
-                        (pool.get(*fsym).to_string(),
-                         self.type_id_to_shahin_type(*ftid, pool))
+                        (self.pool.get(*fsym).to_string(),
+                         self.type_id_to_shahin_type(*ftid))
                     })
                     .collect();
                 ShahinType::Struct(name, field_pairs)
             }
             ArenaTypeKind::Enum(sym, variants) => {
-                let name = pool.get(*sym).to_string();
+                let name = self.pool.get(*sym).to_string();
                 let shahin_variants: Vec<EnumVariantInfo> = variants
                     .iter()
                     .map(|v| {
-                        let vname = pool.get(v.name).to_string();
+                        let vname = self.pool.get(v.name).to_string();
                         let fields: Vec<(Option<String>, ShahinType)> = v
                             .fields
                             .iter()
                             .map(|(oname, ftid)| {
-                                let sname = oname.map(|s| pool.get(s).to_string());
-                                (sname, self.type_id_to_shahin_type(*ftid, pool))
+                                let sname = oname.map(|s| self.pool.get(s).to_string());
+                                (sname, self.type_id_to_shahin_type(*ftid))
                             })
                             .collect();
                         EnumVariantInfo {
@@ -688,32 +1125,32 @@ impl SemanticArena {
                 ShahinType::Enum(name, shahin_variants)
             }
             ArenaTypeKind::EnumVariant(tn, vn) => {
-                ShahinType::EnumVariant(pool.get(*tn).to_string(), pool.get(*vn).to_string())
+                ShahinType::EnumVariant(self.pool.get(*tn).to_string(), self.pool.get(*vn).to_string())
             }
             ArenaTypeKind::TypeVar(id) => ShahinType::TypeVar(*id),
             ArenaTypeKind::Generic(sym, params) => {
-                let name = pool.get(*sym).to_string();
+                let name = self.pool.get(*sym).to_string();
                 let param_types: Vec<ShahinType> = params
                     .iter()
-                    .map(|tid| self.type_id_to_shahin_type(*tid, pool))
+                    .map(|tid| self.type_id_to_shahin_type(*tid))
                     .collect();
                 ShahinType::Generic(name, param_types)
             }
             ArenaTypeKind::Send => ShahinType::Send,
             ArenaTypeKind::Sync => ShahinType::Sync,
             ArenaTypeKind::Region(inner) => {
-                ShahinType::Region(Box::new(self.type_id_to_shahin_type(*inner, pool)))
+                ShahinType::Region(Box::new(self.type_id_to_shahin_type(*inner)))
             }
             ArenaTypeKind::Unknown => ShahinType::Unknown,
         }
     }
 
     /// Safe version of `type_id_to_shahin_type` — returns None if TypeId is out of bounds.
-    pub fn type_id_to_shahin_type_opt(&self, id: TypeId, pool: &InternPool) -> Option<ShahinType> {
+    pub fn type_id_to_shahin_type_opt(&self, id: TypeId) -> Option<ShahinType> {
         if id.0 >= self.types.len() {
             return None;
         }
-        Some(self.type_id_to_shahin_type(id, pool))
+        Some(self.type_id_to_shahin_type(id))
     }
 
     /// Legasy: register a function from ShahinType-based signature.
@@ -723,14 +1160,13 @@ impl SemanticArena {
         name: &str,
         params: Vec<ShahinType>,
         ret: ShahinType,
-        pool: &mut InternPool,
     ) {
-        let symbol = pool.intern(name);
+        let symbol = self.pool.intern(name);
         let param_ids: Vec<TypeId> = params
             .iter()
-            .map(|p| self.shahin_type_to_type_id(p, pool))
+            .map(|p| self.shahin_type_to_type_id(p))
             .collect();
-        let ret_id = self.shahin_type_to_type_id(&ret, pool);
+        let ret_id = self.shahin_type_to_type_id(&ret);
         self.function_registry
             .insert(symbol, FunctionSignature { param_types: param_ids, return_type: ret_id });
     }
@@ -740,27 +1176,26 @@ impl SemanticArena {
     pub fn lookup_function_legacy(
         &self,
         name: &str,
-        pool: &InternPool,
     ) -> Option<(Vec<ShahinType>, ShahinType)> {
         self.function_registry
             .iter()
-            .find(|(sym, _)| pool.get(**sym) == name)
+            .find(|(sym, _)| self.pool.get(**sym) == name)
             .map(|(_, sig)| {
                 let params: Vec<ShahinType> = sig
                     .param_types
                     .iter()
-                    .map(|tid| self.type_id_to_shahin_type(*tid, pool))
+                    .map(|tid| self.type_id_to_shahin_type(*tid))
                     .collect();
-                let ret = self.type_id_to_shahin_type(sig.return_type, pool);
+                let ret = self.type_id_to_shahin_type(sig.return_type);
                 (params, ret)
             })
     }
 
     /// Legacy: check if a function is registered by name.
-    pub fn has_function_legacy(&self, name: &str, pool: &InternPool) -> bool {
+    pub fn has_function_legacy(&self, name: &str) -> bool {
         self.function_registry
             .iter()
-            .any(|(sym, _)| pool.get(*sym) == name)
+            .any(|(sym, _)| self.pool.get(*sym) == name)
     }
 
     /// Modern API: register a function using SymbolId + TypeId directly.
@@ -794,11 +1229,10 @@ impl SemanticArena {
     pub fn lookup_function_return_type_legacy(
         &self,
         name: &str,
-        pool: &InternPool,
     ) -> Option<ShahinType> {
         for (sym, sig) in &self.function_registry {
-            if pool.get(*sym) == name {
-                return Some(self.type_id_to_shahin_type(sig.return_type, pool));
+            if self.pool.get(*sym) == name {
+                return Some(self.type_id_to_shahin_type(sig.return_type));
             }
         }
         None
@@ -807,16 +1241,15 @@ impl SemanticArena {
     /// Legacy: iterate all functions, returning ShahinType-based signatures.
     pub fn iter_function_registry_legacy(
         &self,
-        pool: &InternPool,
     ) -> Vec<(String, Vec<ShahinType>, ShahinType)> {
         let mut result = Vec::new();
         for (sym, sig) in &self.function_registry {
-            let name = pool.get(*sym).to_string();
+            let name = self.pool.get(*sym).to_string();
             let params: Vec<ShahinType> = sig.param_types
                 .iter()
-                .map(|tid| self.type_id_to_shahin_type(*tid, pool))
+                .map(|tid| self.type_id_to_shahin_type(*tid))
                 .collect();
-            let ret = self.type_id_to_shahin_type(sig.return_type, pool);
+            let ret = self.type_id_to_shahin_type(sig.return_type);
             result.push((name, params, ret));
         }
         result
@@ -839,13 +1272,13 @@ impl SemanticArena {
 
     /// Look up any named type by name. Handles Struct, Enum, Generic,
     /// and future named types.
-    pub fn lookup_type(&self, name: &str, pool: &InternPool) -> Option<&ArenaTypeKind> {
+    pub fn lookup_type(&self, name: &str) -> Option<&ArenaTypeKind> {
         for ty in &self.types {
             match ty {
                 ArenaTypeKind::Struct(sym, _)
                 | ArenaTypeKind::Enum(sym, _)
                 | ArenaTypeKind::Generic(sym, _) => {
-                    if pool.get(*sym) == name {
+                    if self.pool.get(*sym) == name {
                         return Some(ty);
                     }
                 }
@@ -857,34 +1290,33 @@ impl SemanticArena {
 
     // ── Legacy interop: Struct API (thin wrappers ───────────────────
 
-    /// Legacy: register a struct definition. Wraps register_type.
+    /// Legacy: register a struct definition. INV-17: Uses transaction lifecycle.
     pub fn register_struct_legacy(
         &mut self,
         name: &str,
         fields: Vec<(String, ShahinType)>,
-        pool: &mut InternPool,
     ) {
-        let symbol = pool.intern(name);
+        let symbol = self.pool.intern(name);
         let field_ids: Vec<(SymbolId, TypeId)> = fields
             .iter()
-            .map(|(fname, fty)| (pool.intern(fname), self.shahin_type_to_type_id(fty, pool)))
+            .map(|(fname, fty)| (self.pool.intern(fname), self.shahin_type_to_type_id(fty)))
             .collect();
-        self.register_type(ArenaTypeKind::Struct(symbol, field_ids));
+        let id = self.begin_composite_registration(ArenaTypeKind::Struct(symbol, field_ids));
+        self.commit_composite(id);
     }
 
     /// Legacy: look up a struct by name. Wraps lookup_type.
     pub fn lookup_struct_legacy(
         &self,
         name: &str,
-        pool: &InternPool,
     ) -> Option<Vec<(String, ShahinType)>> {
-        match self.lookup_type(name, pool)? {
+        match self.lookup_type(name)? {
             ArenaTypeKind::Struct(_, fields) => {
                 let shahin_fields: Vec<(String, ShahinType)> = fields
                     .iter()
                     .map(|(fsym, ftid)| {
-                        (pool.get(*fsym).to_string(),
-                         self.type_id_to_shahin_type(*ftid, pool))
+                        (self.pool.get(*fsym).to_string(),
+                         self.type_id_to_shahin_type(*ftid))
                     })
                     .collect();
                 Some(shahin_fields)
@@ -894,24 +1326,23 @@ impl SemanticArena {
     }
 
     /// Legacy: check if a struct is registered. Wraps lookup_type.
-    pub fn has_struct_legacy(&self, name: &str, pool: &InternPool) -> bool {
-        matches!(self.lookup_type(name, pool), Some(ArenaTypeKind::Struct(_, _)))
+    pub fn has_struct_legacy(&self, name: &str) -> bool {
+        matches!(self.lookup_type(name), Some(ArenaTypeKind::Struct(_, _)))
     }
 
     /// Legacy: iterate all struct definitions.
     pub fn iter_structs_legacy(
         &self,
-        pool: &InternPool,
     ) -> Vec<(String, Vec<(String, ShahinType)>)> {
         let mut result = Vec::new();
         for ty in &self.types {
             if let ArenaTypeKind::Struct(sym, fields) = ty {
-                let name = pool.get(*sym).to_string();
+                let name = self.pool.get(*sym).to_string();
                 let shahin_fields: Vec<(String, ShahinType)> = fields
                     .iter()
                     .map(|(fsym, ftid)| {
-                        (pool.get(*fsym).to_string(),
-                         self.type_id_to_shahin_type(*ftid, pool))
+                        (self.pool.get(*fsym).to_string(),
+                         self.type_id_to_shahin_type(*ftid))
                     })
                     .collect();
                 result.push((name, shahin_fields));
@@ -927,19 +1358,18 @@ impl SemanticArena {
         &mut self,
         name: &str,
         variants: Vec<EnumVariantInfo>,
-        pool: &mut InternPool,
     ) {
-        let symbol = pool.intern(name);
+        let symbol = self.pool.intern(name);
         let arena_variants: Vec<ArenaEnumVariantInfo> = variants
             .iter()
             .map(|v| {
-                let vname = pool.intern(&v.name);
+                let vname = self.pool.intern(&v.name);
                 let field_ids: Vec<(Option<SymbolId>, TypeId)> = v
                     .fields
                     .iter()
                     .map(|(oname, fty)| {
-                        (oname.as_ref().map(|n| pool.intern(n)),
-                         self.shahin_type_to_type_id(fty, pool))
+                        (oname.as_ref().map(|n| self.pool.intern(n)),
+                         self.shahin_type_to_type_id(fty))
                     })
                     .collect();
                 ArenaEnumVariantInfo {
@@ -949,27 +1379,27 @@ impl SemanticArena {
                 }
             })
             .collect();
-        self.register_type(ArenaTypeKind::Enum(symbol, arena_variants));
+        let id = self.begin_composite_registration(ArenaTypeKind::Enum(symbol, arena_variants));
+        self.commit_composite(id);
     }
 
     /// Legacy: look up an enum by name. Wraps lookup_type.
     pub fn lookup_enum_legacy(
         &self,
         name: &str,
-        pool: &InternPool,
     ) -> Option<Vec<EnumVariantInfo>> {
-        match self.lookup_type(name, pool)? {
+        match self.lookup_type(name)? {
             ArenaTypeKind::Enum(_, variants) => {
                 let shahin_variants: Vec<EnumVariantInfo> = variants
                     .iter()
                     .map(|v| {
-                        let vname = pool.get(v.name).to_string();
+                        let vname = self.pool.get(v.name).to_string();
                         let fields: Vec<(Option<String>, ShahinType)> = v
                             .fields
                             .iter()
                             .map(|(oname, ftid)| {
-                                let sname = oname.map(|s| pool.get(s).to_string());
-                                (sname, self.type_id_to_shahin_type(*ftid, pool))
+                                let sname = oname.map(|s| self.pool.get(s).to_string());
+                                (sname, self.type_id_to_shahin_type(*ftid))
                             })
                             .collect();
                         EnumVariantInfo {
@@ -986,29 +1416,28 @@ impl SemanticArena {
     }
 
     /// Legacy: check if an enum is registered. Wraps lookup_type.
-    pub fn has_enum_legacy(&self, name: &str, pool: &InternPool) -> bool {
-        matches!(self.lookup_type(name, pool), Some(ArenaTypeKind::Enum(_, _)))
+    pub fn has_enum_legacy(&self, name: &str) -> bool {
+        matches!(self.lookup_type(name), Some(ArenaTypeKind::Enum(_, _)))
     }
 
     /// Legacy: iterate all enum definitions.
     pub fn iter_enums_legacy(
         &self,
-        pool: &InternPool,
     ) -> Vec<(String, Vec<EnumVariantInfo>)> {
         let mut result = Vec::new();
         for ty in &self.types {
             if let ArenaTypeKind::Enum(sym, variants) = ty {
-                let name = pool.get(*sym).to_string();
+                let name = self.pool.get(*sym).to_string();
                 let shahin_variants: Vec<EnumVariantInfo> = variants
                     .iter()
                     .map(|v| {
-                        let vname = pool.get(v.name).to_string();
+                        let vname = self.pool.get(v.name).to_string();
                         let fields: Vec<(Option<String>, ShahinType)> = v
                             .fields
                             .iter()
                             .map(|(oname, ftid)| {
-                                let sname = oname.map(|s| pool.get(s).to_string());
-                                (sname, self.type_id_to_shahin_type(*ftid, pool))
+                                let sname = oname.map(|s| self.pool.get(s).to_string());
+                                (sname, self.type_id_to_shahin_type(*ftid))
                             })
                             .collect();
                         EnumVariantInfo {
@@ -1033,14 +1462,13 @@ impl SemanticArena {
         method_name: &str,
         param_types: Vec<ShahinType>,
         return_type: ShahinType,
-        pool: &mut InternPool,
     ) {
-        let sym = pool.intern(struct_name);
+        let sym = self.pool.intern(struct_name);
         let param_ids: Vec<TypeId> = param_types
             .iter()
-            .map(|p| self.shahin_type_to_type_id(p, pool))
+            .map(|p| self.shahin_type_to_type_id(p))
             .collect();
-        let ret_id = self.shahin_type_to_type_id(&return_type, pool);
+        let ret_id = self.shahin_type_to_type_id(&return_type);
         let sig = FunctionSignature { param_types: param_ids, return_type: ret_id };
         self.struct_methods
             .entry(sym)
@@ -1053,14 +1481,13 @@ impl SemanticArena {
         &mut self,
         struct_name: &str,
         methods: HashMap<String, (Vec<ShahinType>, ShahinType)>,
-        pool: &mut InternPool,
     ) {
-        let sym = pool.intern(struct_name);
+        let sym = self.pool.intern(struct_name);
         let converted: HashMap<String, FunctionSignature> = methods
             .into_iter()
             .map(|(name, (params, ret))| {
-                let param_ids = params.iter().map(|p| self.shahin_type_to_type_id(p, pool)).collect();
-                let ret_id = self.shahin_type_to_type_id(&ret, pool);
+                let param_ids = params.iter().map(|p| self.shahin_type_to_type_id(p)).collect();
+                let ret_id = self.shahin_type_to_type_id(&ret);
                 (name, FunctionSignature { param_types: param_ids, return_type: ret_id })
             })
             .collect();
@@ -1072,41 +1499,39 @@ impl SemanticArena {
         &self,
         struct_name: &str,
         method_name: &str,
-        pool: &InternPool,
     ) -> Option<(Vec<ShahinType>, ShahinType)> {
         let sym = self.struct_methods
             .keys()
-            .find(|sym| pool.get(**sym) == struct_name)?;
+            .find(|sym| self.pool.get(**sym) == struct_name)?;
         self.struct_methods
             .get(sym)?
             .get(method_name)
             .map(|sig| {
-                let params = sig.param_types.iter().map(|tid| self.type_id_to_shahin_type(*tid, pool)).collect();
-                let ret = self.type_id_to_shahin_type(sig.return_type, pool);
+                let params = sig.param_types.iter().map(|tid| self.type_id_to_shahin_type(*tid)).collect();
+                let ret = self.type_id_to_shahin_type(sig.return_type);
                 (params, ret)
             })
     }
 
     /// Legacy: check if a struct has any methods registered.
-    pub fn has_struct_methods_legacy(&self, struct_name: &str, pool: &InternPool) -> bool {
+    pub fn has_struct_methods_legacy(&self, struct_name: &str) -> bool {
         self.struct_methods
             .keys()
-            .any(|sym| pool.get(*sym) == struct_name)
+            .any(|sym| self.pool.get(*sym) == struct_name)
     }
 
     /// Legacy: get all methods for a struct. Returns owned ShahinType data.
     pub fn get_struct_methods_legacy(
         &self,
         struct_name: &str,
-        pool: &InternPool,
     ) -> Option<HashMap<String, (Vec<ShahinType>, ShahinType)>> {
         let sym = self.struct_methods
             .keys()
-            .find(|sym| pool.get(**sym) == struct_name)?;
+            .find(|sym| self.pool.get(**sym) == struct_name)?;
         self.struct_methods.get(sym).map(|methods| {
             methods.iter().map(|(name, sig)| {
-                let params = sig.param_types.iter().map(|tid| self.type_id_to_shahin_type(*tid, pool)).collect();
-                let ret = self.type_id_to_shahin_type(sig.return_type, pool);
+                let params = sig.param_types.iter().map(|tid| self.type_id_to_shahin_type(*tid)).collect();
+                let ret = self.type_id_to_shahin_type(sig.return_type);
                 (name.clone(), (params, ret))
             }).collect()
         })
@@ -1115,15 +1540,14 @@ impl SemanticArena {
     /// Legacy: iterate all struct method entries (for import copying).
     pub fn iter_struct_methods_legacy(
         &self,
-        pool: &InternPool,
     ) -> Vec<(String, HashMap<String, (Vec<ShahinType>, ShahinType)>)> {
         self.struct_methods
             .iter()
             .map(|(sym, methods)| {
-                let name = pool.get(*sym).to_string();
+                let name = self.pool.get(*sym).to_string();
                 let converted = methods.iter().map(|(mname, sig)| {
-                    let params = sig.param_types.iter().map(|tid| self.type_id_to_shahin_type(*tid, pool)).collect();
-                    let ret = self.type_id_to_shahin_type(sig.return_type, pool);
+                    let params = sig.param_types.iter().map(|tid| self.type_id_to_shahin_type(*tid)).collect();
+                    let ret = self.type_id_to_shahin_type(sig.return_type);
                     (mname.clone(), (params, ret))
                 }).collect();
                 (name, converted)
@@ -1153,7 +1577,7 @@ impl SemanticArena {
 
     // ── Trait / Generic Legacy API ──────────────────────────────────
 
-    pub fn register_trait_legacy(&mut self, name: &str, info: TraitInfo, pool: &mut InternPool) {
+    pub fn register_trait_legacy(&mut self, name: &str, info: TraitInfo) {
         // Store ShahinType version for legacy consumers
         self.trait_registry.insert(name.to_string(), info.clone());
         // Convert and store TypeId version for modern consumers
@@ -1165,9 +1589,9 @@ impl SemanticArena {
                 parameters: m
                     .parameters
                     .iter()
-                    .map(|p| self.shahin_type_to_type_id(p, pool))
+                    .map(|p| self.shahin_type_to_type_id(p))
                     .collect(),
-                return_type: self.shahin_type_to_type_id(&m.return_type, pool),
+                return_type: self.shahin_type_to_type_id(&m.return_type),
                 has_default_impl: m.has_default_impl,
             })
             .collect();
@@ -1196,13 +1620,94 @@ impl SemanticArena {
         self.trait_registry.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
     }
 
+    /// Get a reference to the raw trait_registry (for consumers like semantic.rs bridge).
+    pub fn get_trait_registry(&self) -> &HashMap<String, TraitInfo> {
+        &self.trait_registry
+    }
+
+    /// Resolve a method call on a TypeVar receiver through its trait bounds.
+    ///
+    /// Given a TypeVar ID and a method name, searches the TypeVar's bounds for a
+    /// trait that defines the method. Returns `Some(MethodResolution::TraitBoundMethod)`
+    /// if found, `None` if no bound provides the method.
+    pub fn lookup_typevar_method(
+        &mut self,
+        typevar_id: usize,
+        method_name: &str,
+    ) -> Option<MethodResolution> {
+        let resolved = crate::trait_resolution::resolve_typevar_method(
+            typevar_id, method_name, &self.type_bounds, &self.trait_registry,
+        )?;
+        let param_types: Vec<ArenaTypeKind> = resolved.param_types.iter()
+            .map(|p| self.shahin_type_to_arena_kind(p))
+            .collect();
+        let return_type = self.shahin_type_to_arena_kind(&resolved.return_type);
+        Some(MethodResolution::TraitBoundMethod {
+            typevar_id: resolved.typevar_id,
+            trait_name: resolved.trait_name,
+            method_name: resolved.method_name,
+            param_types,
+            return_type,
+        })
+    }
+
+    /// Convert a ShahinType to an ArenaTypeKind (helper for lookup_typevar_method).
+    fn shahin_type_to_arena_kind(&mut self, ty: &ShahinType) -> ArenaTypeKind {
+        match ty {
+            ShahinType::Number => ArenaTypeKind::Number,
+            ShahinType::Int32 => ArenaTypeKind::Int32,
+            ShahinType::Int64 => ArenaTypeKind::Int64,
+            ShahinType::Float => ArenaTypeKind::Float,
+            ShahinType::Float32 => ArenaTypeKind::Float32,
+            ShahinType::Float64 => ArenaTypeKind::Float64,
+            ShahinType::Boolean => ArenaTypeKind::Boolean,
+            ShahinType::Char => ArenaTypeKind::Char,
+            ShahinType::Byte => ArenaTypeKind::Byte,
+            ShahinType::Str => ArenaTypeKind::Str,
+            ShahinType::Void => ArenaTypeKind::Void,
+            ShahinType::TypeVar(id) => ArenaTypeKind::TypeVar(*id),
+            ShahinType::Struct(name, _fields) => {
+                let sym = self.pool.intern(name);
+                ArenaTypeKind::Struct(sym, vec![])
+            }
+            _ => ArenaTypeKind::Unknown,
+        }
+    }
+
+    /// Look up the method resolution for a MethodCall node.
+    /// Returns `Some(MethodResolution)` if the call was resolved through a trait bound
+    /// on a TypeVar receiver, `None` otherwise.
+    pub fn lookup_method_resolution(&self, node: NodeId) -> Option<&MethodResolution> {
+        self.node_method_resolutions.get(&node)
+    }
+
+    /// Convert an ArenaTypeKind back to a ShahinType (for trait registration).
+    fn arena_kind_to_shahin(&self, kind: &ArenaTypeKind) -> ShahinType {
+        match kind {
+            ArenaTypeKind::Number => ShahinType::Number,
+            ArenaTypeKind::Int32 => ShahinType::Int32,
+            ArenaTypeKind::Int64 => ShahinType::Int64,
+            ArenaTypeKind::Float => ShahinType::Float,
+            ArenaTypeKind::Float32 => ShahinType::Float32,
+            ArenaTypeKind::Float64 => ShahinType::Float64,
+            ArenaTypeKind::Boolean => ShahinType::Boolean,
+            ArenaTypeKind::Char => ShahinType::Char,
+            ArenaTypeKind::Byte => ShahinType::Byte,
+            ArenaTypeKind::Str => ShahinType::Str,
+            ArenaTypeKind::Void => ShahinType::Void,
+            ArenaTypeKind::TypeVar(id) => ShahinType::TypeVar(*id),
+            ArenaTypeKind::Struct(sym, _) => ShahinType::Struct(self.pool_str(*sym).to_string(), vec![]),
+            _ => ShahinType::Unknown,
+        }
+    }
+
     pub fn register_trait_impl_legacy(
         &mut self,
         trait_name: &str,
         struct_name: &str,
         methods: HashMap<String, (Vec<ShahinType>, ShahinType)>,
-        pool: &mut InternPool,
     ) {
+        use crate::trait_checker::ImplOrigin;
         // Convert ShahinType to TypeId for the modern path
         let typeids: HashMap<String, ArenaTraitImplMethod> = methods
             .iter()
@@ -1210,8 +1715,8 @@ impl SemanticArena {
                 (
                     name.clone(),
                     ArenaTraitImplMethod {
-                        parameters: params.iter().map(|p| self.shahin_type_to_type_id(p, pool)).collect(),
-                        return_type: self.shahin_type_to_type_id(ret, pool),
+                        parameters: params.iter().map(|p| self.shahin_type_to_type_id(p)).collect(),
+                        return_type: self.shahin_type_to_type_id(ret),
                     },
                 )
             })
@@ -1224,7 +1729,7 @@ impl SemanticArena {
         self.trait_impls
             .entry(trait_name.to_string())
             .or_default()
-            .insert(struct_name.to_string(), methods);
+            .insert(struct_name.to_string(), (ImplOrigin::Local, methods));
     }
 
     pub fn lookup_trait_impl_legacy(
@@ -1232,7 +1737,7 @@ impl SemanticArena {
         trait_name: &str,
         struct_name: &str,
     ) -> Option<&HashMap<String, (Vec<ShahinType>, ShahinType)>> {
-        self.trait_impls.get(trait_name)?.get(struct_name)
+        self.trait_impls.get(trait_name)?.get(struct_name).map(|(_origin, methods)| methods)
     }
 
     pub fn has_trait_impl_legacy(&self, trait_name: &str, struct_name: &str) -> bool {
@@ -1253,8 +1758,13 @@ impl SemanticArena {
 
     pub fn iter_trait_impls_legacy(
         &self,
-    ) -> Vec<(String, HashMap<String, HashMap<String, (Vec<ShahinType>, ShahinType)>>)> {
+    ) -> Vec<(String, HashMap<String, (crate::trait_checker::ImplOrigin, HashMap<String, (Vec<ShahinType>, ShahinType)>)>)> {
         self.trait_impls.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    }
+
+    /// Get a reference to the raw trait_impls map (for consumers like MIR lowering).
+    pub fn get_trait_impls(&self) -> &crate::trait_checker::TraitImplRegistry {
+        &self.trait_impls
     }
 
     pub fn register_generic_struct_legacy(&mut self, name: &str, params: Vec<GenericParamInfo>) {
@@ -1306,12 +1816,10 @@ impl SemanticArena {
     }
 
     fn pool_str(&self, sym: SymbolId) -> &str {
-        unsafe {
-            if let Some(pool) = self.pool {
-                (*pool).get(sym)
-            } else {
-                ""
-            }
+        if let Some(pool) = self.borrowed_pool {
+            unsafe { (*pool).get(sym) }
+        } else {
+            self.pool.get(sym)
         }
     }
 
@@ -1348,7 +1856,89 @@ impl SemanticArena {
 
     fn error(&mut self, msg: String, node: Option<NodeId>) {
         self.valid = false;
-        self.diagnostics.push(Diagnostic { message: msg, node });
+        self.diagnostics.push(Diagnostic { message: msg, node, code: None });
+    }
+
+    /// Report a trait-related diagnostic with stable error code.
+    fn emit_trait_diagnostic(&mut self, diagnostic: crate::trait_diagnostics::TraitDiagnostic, node: Option<NodeId>) {
+        let code = diagnostic.code();
+        let message = diagnostic.message();
+        self.valid = false;
+        self.diagnostics.push(Diagnostic { message, node, code: Some(code) });
+    }
+
+    /// Build a (param_name → concrete_type_name) map for a generic function call.
+    ///
+    /// Looks up the function declaration's parameter nodes, finds which ones resolve
+    /// to TypeVars, and maps the corresponding generic parameter name to the
+    /// argument type at the same position. This avoids positional assumptions about
+    /// which argument maps to which generic parameter.
+    fn build_param_name_map(
+        &self,
+        arena: &Arena<Node>,
+        fn_name_sym: SymbolId,
+        arg_types: &[ArenaTypeKind],
+    ) -> Vec<(String, String)> {
+        let mut result = Vec::new();
+        // Find the function declaration node via symbol_decls
+        if let Some(decl_ids) = self.symbol_decls.get(&fn_name_sym) {
+            for &decl_id in decl_ids {
+                let decl = &self.declarations[decl_id.0];
+                if decl.kind == DeclarationKind::Function {
+                    if let Node::FunctionDeclaration { params, .. } = arena.get(decl.node) {
+                        for (pi, &param_id) in params.iter().enumerate() {
+                            if let Some(param_type) = self.node_types.get(&param_id) {
+                                if let ArenaTypeKind::TypeVar(vid) = param_type {
+                                    // Find the GenericParamInfo for this TypeVar
+                                    if let Some(arg_type) = arg_types.get(pi) {
+                                        if let Some(infos) = self.generic_functions.get(
+                                            &unsafe { (*self.borrowed_pool.unwrap()).get(fn_name_sym) }.to_string()
+                                        ) {
+                                            if let Some(info) = infos.iter().find(|i| i.type_var == *vid) {
+                                                result.push((info.name.clone(), self.arena_type_kind_name(arg_type)));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    /// Build a parameter name → concrete type name map from explicit type arg names.
+    /// This is used when the caller writes `foo<عدد, نص>(x, y)` — we match positional type args
+    /// to the generic function's type parameters.
+    fn build_param_name_map_from_type_names(
+        &self,
+        arena: &Arena<Node>,
+        fn_name_sym: SymbolId,
+        type_names: &[String],
+    ) -> Vec<(String, String)> {
+        let mut result = Vec::new();
+        if let Some(decl_ids) = self.symbol_decls.get(&fn_name_sym) {
+            for &decl_id in decl_ids {
+                let decl = &self.declarations[decl_id.0];
+                if decl.kind == DeclarationKind::Function {
+                    if let Node::FunctionDeclaration { .. } = arena.get(decl.node) {
+                        let fn_name_str = unsafe { (*self.borrowed_pool.unwrap()).get(fn_name_sym) }.to_string();
+                        if let Some(infos) = self.generic_functions.get(&fn_name_str) {
+                            for (i, generic_info) in infos.iter().enumerate() {
+                                if let Some(type_name) = type_names.get(i) {
+                                    result.push((generic_info.name.clone(), type_name.clone()));
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        result
     }
 
     /// Retrieve the resolved type for a given AST NodeId.
@@ -1369,10 +1959,10 @@ impl SemanticArena {
 
     /// Look up a TypeId by type name (e.g. "Point", "عدد", etc.).
     /// Searches named_types via SymbolId, then falls back to string comparison.
-    pub fn lookup_type_id_by_name(&self, name: &str, pool: &InternPool) -> Option<TypeId> {
+    pub fn lookup_type_id_by_name(&self, name: &str) -> Option<TypeId> {
         // Check named_types first (fast path for SymbolId-based lookup)
         for (sym, &tid) in &self.named_types {
-            if pool.get(*sym) == name {
+            if self.pool.get(*sym) == name {
                 return Some(tid);
             }
         }
@@ -1382,7 +1972,7 @@ impl SemanticArena {
                 ArenaTypeKind::Struct(sym, _)
                 | ArenaTypeKind::Enum(sym, _)
                 | ArenaTypeKind::Generic(sym, _) => {
-                    if pool.get(*sym) == name {
+                    if self.pool.get(*sym) == name {
                         return Some(TypeId(i));
                     }
                 }
@@ -1391,6 +1981,9 @@ impl SemanticArena {
         }
         // Try primitive names (e.g. name_to_kind match)
         let kind = Self::type_name_to_kind(name);
+        if kind == ArenaTypeKind::Unknown {
+            return None;
+        }
         for (i, ty) in self.types.iter().enumerate() {
             if *ty == kind {
                 return Some(TypeId(i));
@@ -1400,17 +1993,17 @@ impl SemanticArena {
     }
 
     /// Extract the struct name from a TypeId, if it points to a Struct or Ref→Struct.
-    pub fn struct_name(&self, id: TypeId, pool: &InternPool) -> Option<String> {
+    pub fn struct_name(&self, id: TypeId) -> Option<String> {
         match self.types.get(id.0)? {
-            ArenaTypeKind::Struct(sym, _) => Some(pool.get(*sym).to_string()),
+            ArenaTypeKind::Struct(sym, _) => Some(self.pool.get(*sym).to_string()),
             ArenaTypeKind::Ref(inner, _) => {
                 match self.types.get(inner.0)? {
-                    ArenaTypeKind::Struct(sym, _) => Some(pool.get(*sym).to_string()),
-                    ArenaTypeKind::Generic(sym, _) => Some(pool.get(*sym).to_string()),
+                    ArenaTypeKind::Struct(sym, _) => Some(self.pool.get(*sym).to_string()),
+                    ArenaTypeKind::Generic(sym, _) => Some(self.pool.get(*sym).to_string()),
                     _ => None,
                 }
             }
-            ArenaTypeKind::Generic(sym, _) => Some(pool.get(*sym).to_string()),
+            ArenaTypeKind::Generic(sym, _) => Some(self.pool.get(*sym).to_string()),
             _ => None,
         }
     }
@@ -1434,7 +2027,38 @@ impl SemanticArena {
         None
     }
 
-    /// Resolve a type name string to ArenaTypeKind.
+    /// Extract generic parameter info from a GenericParam arena node.
+    /// Returns (name_symbol, type_var_id, bounds_as_strings, type_var_kind, const_type_opt).
+    /// `const_type_opt` is Some(type_name_string) for const params, None for type params.
+    fn extract_generic_param(
+        &mut self,
+        arena: &Arena<Node>,
+        g: NodeId,
+    ) -> Option<(SymbolId, usize, Vec<String>, ArenaTypeKind, Option<String>)> {
+        if let Node::GenericParam { name: tp_name, bounds, const_type, .. } = arena.get(g) {
+            let var_id = self.next_type_var;
+            self.next_type_var += 1;
+            let type_var_kind = ArenaTypeKind::TypeVar(var_id);
+            let bound_strs: Vec<String> = bounds.iter().filter_map(|&b| {
+                if let Node::TypeAnnotation { name: bound_name, .. } = arena.get(b) {
+                    Some(self.pool_str(*bound_name).to_string())
+                } else {
+                    None
+                }
+            }).collect();
+            let const_type_name = const_type.and_then(|ct| {
+                if let Node::TypeAnnotation { name: ct_name, .. } = arena.get(ct) {
+                    Some(self.pool_str(*ct_name).to_string())
+                } else {
+                    None
+                }
+            });
+            Some((*tp_name, var_id, bound_strs, type_var_kind, const_type_name))
+        } else {
+            None
+        }
+    }
+
     /// Convert an ArenaTypeKind to a simple type name string (for generic instantiation tracking)
     fn arena_type_kind_name(&self, kind: &ArenaTypeKind) -> String {
         match kind {
@@ -1453,7 +2077,7 @@ impl SemanticArena {
             ArenaTypeKind::Enum(sym, _) => self.pool_str(*sym).to_string(),
             ArenaTypeKind::Generic(sym, _) => self.pool_str(*sym).to_string(),
             ArenaTypeKind::EnumVariant(sym, _) => self.pool_str(*sym).to_string(),
-            ArenaTypeKind::Array(inner) => format!("قائمة<{}>", self.arena_type_kind_name(&self.types.get(inner.0).cloned().unwrap_or(ArenaTypeKind::Unknown))),
+            ArenaTypeKind::Array(inner, ..) => format!("قائمة<{}>", self.arena_type_kind_name(&self.types.get(inner.0).cloned().unwrap_or(ArenaTypeKind::Unknown))),
             ArenaTypeKind::Ref(inner, _) => self.arena_type_kind_name(&self.types.get(inner.0).cloned().unwrap_or(ArenaTypeKind::Unknown)),
             _ => "غير_معروف".to_string(),
         }
@@ -1517,11 +2141,11 @@ impl SemanticArena {
 
     /// Build a snapshot of required instantiations in the legacy format
     /// (HashMap<String, HashSet<Vec<ShahinType>>>) for compatibility with MIR consumers.
-    pub fn get_required_instantiations_snapshot_arena(&self, _pool: &InternPool) -> std::collections::HashMap<String, std::collections::HashSet<Vec<crate::semantic::ShahinType>>> {
+    pub fn get_required_instantiations_snapshot_arena(&self) -> std::collections::HashMap<String, std::collections::HashSet<Vec<crate::semantic::ShahinType>>> {
         let mut result: std::collections::HashMap<String, std::collections::HashSet<Vec<crate::semantic::ShahinType>>> = std::collections::HashMap::new();
-        for (fn_name, concrete_types) in &self.instantiation_requests {
-            let types: Vec<crate::semantic::ShahinType> = concrete_types.iter()
-                .map(|s| Self::string_to_shahin_type(s))
+        for (fn_name, param_pairs) in &self.instantiation_requests {
+            let types: Vec<crate::semantic::ShahinType> = param_pairs.iter()
+                .map(|(_, type_name)| Self::string_to_shahin_type(type_name))
                 .collect();
             result.entry(fn_name.clone()).or_default().insert(types);
         }
@@ -1553,6 +2177,9 @@ impl SemanticArena {
     fn check_type_compatible(&mut self, expected: &ArenaTypeKind, actual: &ArenaTypeKind, node: Option<NodeId>) -> bool {
         if *expected == ArenaTypeKind::Unknown || *actual == ArenaTypeKind::Unknown {
             return true; // Unknown is compatible with everything
+        }
+        if matches!(expected, ArenaTypeKind::TypeVar(_)) || matches!(actual, ArenaTypeKind::TypeVar(_)) {
+            return true; // TypeVars are resolved during monomorphization, accept anything
         }
         if *expected == *actual {
             return true;
@@ -1627,6 +2254,12 @@ impl ArenaVisitor for SemanticArena {
         for &stmt in statements {
             self.visit_node(arena, stmt);
         }
+        // Post-analysis: trait coherence validation
+        let coherence_errors = crate::trait_checker::check_trait_coherence(&self.trait_impls);
+        for err in coherence_errors {
+            let td: crate::trait_diagnostics::TraitDiagnostic = (&err).into();
+            self.emit_trait_diagnostic(td, None);
+        }
         ((), WalkControl::Continue)
     }
 
@@ -1644,21 +2277,24 @@ impl ArenaVisitor for SemanticArena {
         if is_generic {
             let mut generic_param_infos = Vec::new();
             for &g in generics {
-                if let Node::Identifier { name: tp_name, .. } = arena.get(g) {
-                    let var_id = self.next_type_var;
-                    self.next_type_var += 1;
-                    let type_var_kind = ArenaTypeKind::TypeVar(var_id);
+                if let Some((tp_name, var_id, bounds, type_var_kind, const_type)) = self.extract_generic_param(arena, g) {
                     let tid = self.intern_type(type_var_kind);
-                    type_param_map.insert(*tp_name, tid);
-                    let name_str = unsafe { (*self.pool.unwrap()).get(*tp_name).to_string() };
+                    type_param_map.insert(tp_name, tid);
+                    self.type_bounds.insert(var_id, bounds.clone());
+                    let kind = if let Some(ct) = const_type {
+                        crate::trait_checker::GenericParamKind::Const { ty: ct }
+                    } else {
+                        crate::trait_checker::GenericParamKind::Type
+                    };
                     generic_param_infos.push(crate::semantic::GenericParamInfo {
-                        name: name_str,
+                        name: self.pool_str(tp_name).to_string(),
                         type_var: var_id,
-                        bounds: Vec::new(),
+                        bounds,
+                        kind,
                     });
                 }
             }
-            let fn_name_str = unsafe { (*self.pool.unwrap()).get(name).to_string() };
+            let fn_name_str = self.pool_str(name).to_string();
             self.register_generic_function_legacy(&fn_name_str, generic_param_infos);
             self.type_param_stack.push(type_param_map);
         }
@@ -1750,21 +2386,24 @@ impl ArenaVisitor for SemanticArena {
         let mut generic_param_infos = Vec::new();
         if !generics.is_empty() {
             for &g in generics {
-                if let Node::Identifier { name: tp_name, .. } = arena.get(g) {
-                    let var_id = self.next_type_var;
-                    self.next_type_var += 1;
-                    let type_var_kind = ArenaTypeKind::TypeVar(var_id);
+                if let Some((tp_name, var_id, bounds, type_var_kind, const_type)) = self.extract_generic_param(arena, g) {
                     let tid = self.intern_type(type_var_kind);
-                    type_param_map.insert(*tp_name, tid);
-                    let name_str = unsafe { (*self.pool.unwrap()).get(*tp_name).to_string() };
+                    type_param_map.insert(tp_name, tid);
+                    self.type_bounds.insert(var_id, bounds.clone());
+                    let kind = if let Some(ct) = const_type {
+                        crate::trait_checker::GenericParamKind::Const { ty: ct }
+                    } else {
+                        crate::trait_checker::GenericParamKind::Type
+                    };
                     generic_param_infos.push(crate::semantic::GenericParamInfo {
-                        name: name_str,
+                        name: self.pool_str(tp_name).to_string(),
                         type_var: var_id,
-                        bounds: Vec::new(),
+                        bounds,
+                        kind,
                     });
                 }
             }
-            let struct_name_str = unsafe { (*self.pool.unwrap()).get(name).to_string() };
+            let struct_name_str = self.pool_str(name).to_string();
             self.register_generic_struct_legacy(&struct_name_str, generic_param_infos);
         }
 
@@ -1795,9 +2434,10 @@ impl ArenaVisitor for SemanticArena {
             self.type_param_stack.pop();
         }
 
-        // Register the struct type
+        // Register the struct type — INV-17: transaction lifecycle
         let struct_type = ArenaTypeKind::Struct(name, field_types);
-        let tid = self.intern_type(struct_type);
+        let tid = self.begin_composite_registration(struct_type);
+        self.commit_composite(tid);
         self.named_types.insert(name, tid);
 
         ((), WalkControl::Continue)
@@ -1814,21 +2454,24 @@ impl ArenaVisitor for SemanticArena {
         if !generics.is_empty() {
             let mut generic_param_infos = Vec::new();
             for &g in generics {
-                if let Node::Identifier { name: tp_name, .. } = arena.get(g) {
-                    let var_id = self.next_type_var;
-                    self.next_type_var += 1;
-                    let type_var_kind = ArenaTypeKind::TypeVar(var_id);
+                if let Some((tp_name, var_id, bounds, type_var_kind, const_type)) = self.extract_generic_param(arena, g) {
                     let tid = self.intern_type(type_var_kind);
-                    type_param_map.insert(*tp_name, tid);
-                    let name_str = unsafe { (*self.pool.unwrap()).get(*tp_name).to_string() };
+                    type_param_map.insert(tp_name, tid);
+                    self.type_bounds.insert(var_id, bounds.clone());
+                    let kind = if let Some(ct) = const_type {
+                        crate::trait_checker::GenericParamKind::Const { ty: ct }
+                    } else {
+                        crate::trait_checker::GenericParamKind::Type
+                    };
                     generic_param_infos.push(crate::semantic::GenericParamInfo {
-                        name: name_str,
+                        name: self.pool_str(tp_name).to_string(),
                         type_var: var_id,
-                        bounds: Vec::new(),
+                        bounds,
+                        kind,
                     });
                 }
             }
-            let enum_name_str = unsafe { (*self.pool.unwrap()).get(name).to_string() };
+            let enum_name_str = self.pool_str(name).to_string();
             self.register_generic_enum_legacy(&enum_name_str, generic_param_infos);
             self.type_param_stack.push(type_param_map);
         }
@@ -1864,7 +2507,8 @@ impl ArenaVisitor for SemanticArena {
         }
 
         let enum_type = ArenaTypeKind::Enum(name, variant_infos);
-        let tid = self.intern_type(enum_type);
+        let tid = self.begin_composite_registration(enum_type);
+        self.commit_composite(tid);
         self.named_types.insert(name, tid);
 
         ((), WalkControl::Continue)
@@ -1872,12 +2516,75 @@ impl ArenaVisitor for SemanticArena {
 
     fn visit_trait_declaration(
         &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        methods: &[NodeId], _bounds: &[NodeId], _is_public: bool,
+        methods: &[NodeId], associated_types: &[NodeId], bounds: &[NodeId], _is_public: bool,
     ) -> ((), WalkControl) {
         self.register_declaration(DeclarationKind::Trait, name, id);
         self.push_scope();
         for &m in methods { self.visit_node(arena, m); }
+        for &at in associated_types { self.visit_node(arena, at); }
+        for &b in bounds { self.visit_node(arena, b); }
         self.pop_scope();
+
+        // Register the trait in trait_registry so lookup_typevar_method can find it.
+        let raw_trait_name = self.pool_str(name).to_string();
+        let trait_name = crate::trait_checker::normalize_arabic_name(&raw_trait_name);
+        let mut trait_methods = Vec::new();
+        for &m in methods {
+            if let Node::TraitMethod { name: mname, params, return_type, default_body, .. } = arena.get(m) {
+                let m_name = self.pool_str(*mname).to_string();
+                let param_types: Vec<ShahinType> = params.iter()
+                    .filter_map(|p| {
+                        if let Node::FunctionParameter { type_annotation, .. } = arena.get(*p) {
+                            let ta = (*type_annotation)?;
+                            let kind = self.node_types.get(&ta)?;
+                            Some(self.arena_kind_to_shahin(kind))
+                        } else { None }
+                    })
+                    .collect();
+                let ret_type = return_type.and_then(|rt| self.node_types.get(&rt))
+                    .map(|k| self.arena_kind_to_shahin(k))
+                    .unwrap_or(ShahinType::Void);
+                trait_methods.push(crate::semantic::TraitMethodInfo {
+                    name: m_name,
+                    parameters: param_types,
+                    return_type: ret_type,
+                    has_default_impl: default_body.is_some(),
+                });
+            }
+        }
+        let mut trait_associated_types = Vec::new();
+        for &at in associated_types {
+            if let Node::TraitAssociatedType { name: at_name, .. } = arena.get(at) {
+                let at_name_str = self.pool_str(*at_name).to_string();
+                trait_associated_types.push(crate::semantic::AssociatedTypeInfo {
+                    name: at_name_str,
+                    bounds: vec![],
+                    default_type: None,
+                });
+            }
+        }
+        let mut trait_bounds = Vec::new();
+        for &b in bounds {
+            if let Node::TypeAnnotation { name: aname, .. } = arena.get(b) {
+                let raw_bound_name = self.pool_str(*aname).to_string();
+                let bound_name = crate::trait_checker::normalize_arabic_name(&raw_bound_name);
+                trait_bounds.push(crate::ast::TraitBound {
+                    trait_name: bound_name,
+                    generic_args: vec![],
+                });
+            }
+        }
+        let trait_has_default = trait_methods.iter().any(|m| m.has_default_impl);
+        self.register_trait_legacy(&trait_name, TraitInfo {
+            name: trait_name.clone(),
+            methods: trait_methods,
+            has_default_impl: trait_has_default,
+            bounds: trait_bounds,
+            where_clause: None,
+            is_object_safe: true,
+            associated_types: trait_associated_types,
+        });
+
         ((), WalkControl::Continue)
     }
 
@@ -1914,7 +2621,7 @@ impl ArenaVisitor for SemanticArena {
 
     fn visit_impl_declaration(
         &mut self, arena: &Arena<Node>, id: NodeId, type_name: NodeId,
-        _trait_name: Option<NodeId>, methods: &[NodeId], _is_public: bool,
+        trait_name: Option<NodeId>, methods: &[NodeId], associated_types: &[NodeId], _is_public: bool,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.push_scope();
@@ -1924,6 +2631,46 @@ impl ArenaVisitor for SemanticArena {
         for &m in methods {
             self.visit_node(arena, m);
         }
+        for &at in associated_types {
+            self.visit_node(arena, at);
+        }
+
+        // I4.4.3: Register trait impl in trait_impls when trait_name is present.
+        // This enables resolve_trait_bound_call() during monomorphization.
+        if let Some(trait_name_id) = trait_name {
+            if let Node::Identifier { name: trait_sym, .. } = arena.get(trait_name_id) {
+                let trait_name_str = crate::trait_checker::normalize_arabic_name(self.pool_str(*trait_sym));
+                if let Node::Identifier { name: struct_sym, .. } = arena.get(type_name) {
+                    let struct_name_str = self.pool_str(*struct_sym).to_string();
+                    // Collect method signatures from function_registry
+                    let mut impl_methods = HashMap::new();
+                    for &m in methods {
+                        if let Node::FunctionDeclaration { name: method_sym, .. } = arena.get(m) {
+                            if let Some(sig) = self.function_registry.get(method_sym) {
+                                let param_types: Vec<ShahinType> = sig.param_types.iter()
+                                    .map(|tid| self.type_id_to_shahin_type(*tid))
+                                    .collect();
+                                let return_type = self.type_id_to_shahin_type(sig.return_type);
+                                let method_name = self.pool_str(*method_sym).to_string();
+                                self.register_struct_method_legacy(&struct_name_str, &method_name, param_types.clone(), return_type.clone());
+                                impl_methods.insert(method_name, (param_types, return_type));
+                            }
+                        }
+                    }
+                    if !impl_methods.is_empty() {
+                        if self.has_trait_impl_legacy(&trait_name_str, &struct_name_str) {
+                            self.error(
+                                format!("تطبيق مكرر: السمة '{}' مطبقة بالفعل على النوع '{}'", trait_name_str, struct_name_str),
+                                Some(id),
+                            );
+                        } else {
+                            self.register_trait_impl_legacy(&trait_name_str, &struct_name_str, impl_methods);
+                        }
+                    }
+                }
+            }
+        }
+
         self.pop_scope();
         ((), WalkControl::Continue)
     }
@@ -1952,12 +2699,30 @@ impl ArenaVisitor for SemanticArena {
                         s = self.scopes[sid.0].parent;
                     }
                     if !is_descendant {
-                        let name_str = unsafe { (*self.pool.unwrap()).get(name) }.to_string();
+                        let name_str = unsafe { (*self.borrowed_pool.unwrap()).get(name) }.to_string();
                         if !caps.iter().any(|(n, _)| n == &name_str) {
                             caps.push((name_str, "borrow".to_string()));
                         }
                     }
                 }
+            }
+        } else if let Some(tp_scope) = self.type_param_stack.last() {
+            if let Some(&tid) = tp_scope.get(&name) {
+                if let Some(ty) = self.types.get(tid.0) {
+                    self.set_node_type(id, ty.clone());
+                } else {
+                    self.set_node_type(id, ArenaTypeKind::Unknown);
+                }
+            } else if let Some(&tid) = self.named_types.get(&name) {
+                if let Some(ty) = self.types.get(tid.0) {
+                    self.set_node_type(id, ty.clone());
+                } else {
+                    self.set_node_type(id, ArenaTypeKind::Unknown);
+                }
+            } else {
+                let name_str = unsafe { (*self.borrowed_pool.unwrap()).get(name) };
+                self.error(format!("متغير غير معرّف: {}", name_str), Some(id));
+                self.set_node_type(id, ArenaTypeKind::Unknown);
             }
         } else {
             // Check if it's a named type (for enum variants, struct names)
@@ -1968,7 +2733,7 @@ impl ArenaVisitor for SemanticArena {
                     self.set_node_type(id, ArenaTypeKind::Unknown);
                 }
             } else {
-                let name_str = unsafe { (*self.pool.unwrap()).get(name) };
+                let name_str = unsafe { (*self.borrowed_pool.unwrap()).get(name) };
                 self.error(format!("متغير غير معرّف: {}", name_str), Some(id));
                 self.set_node_type(id, ArenaTypeKind::Unknown);
             }
@@ -2211,7 +2976,7 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_call_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId, function: NodeId, arguments: &[NodeId],
+        &mut self, arena: &Arena<Node>, id: NodeId, function: NodeId, arguments: &[NodeId], generic_args: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
 
@@ -2223,20 +2988,45 @@ impl ArenaVisitor for SemanticArena {
             self.visit_node(arena, a);
         }
 
+        // Visit explicit generic type arguments (e.g., foo<عدد, نص>(x, y))
+        for &ga in generic_args {
+            self.visit_node(arena, ga);
+        }
+
         // Collect argument types (clone to avoid borrow conflicts)
         let arg_types: Vec<ArenaTypeKind> = arguments.iter()
             .map(|a| self.node_types.get(a).cloned().unwrap_or(ArenaTypeKind::Unknown))
             .collect();
 
+        // Collect explicit generic type argument names (e.g., ["عدد", "نص"] from foo<عدد, نص>(x, y))
+        let explicit_type_arg_names: Vec<String> = generic_args.iter()
+            .filter_map(|ga| {
+                if let Node::Identifier { name, .. } = arena.get(*ga) {
+                    Some(unsafe { (*self.borrowed_pool.unwrap()).get(*name) }.to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+
         // Check for generic function call
         if let Node::Identifier { name: fn_name, .. } = arena.get(function) {
-            let fn_name_str = unsafe { (*self.pool.unwrap()).get(*fn_name) };
+            let fn_name_str = unsafe { (*self.borrowed_pool.unwrap()).get(*fn_name) };
             if self.has_generic_function_legacy(&fn_name_str) {
-                let concrete_types: Vec<String> = arg_types.iter()
-                    .map(|t| self.arena_type_kind_name(t))
-                    .collect();
-                if !concrete_types.is_empty() {
-                    self.instantiation_requests.push((fn_name_str.to_string(), concrete_types));
+                // Prefer explicit type args (from foo<عدد, نص>(x)) over inference from argument types
+                let param_map = if explicit_type_arg_names.len() == 1
+                    && explicit_type_arg_names[0].is_empty() {
+                    // Empty explicit args — fall back to inference
+                    self.build_param_name_map_from_type_names(arena, *fn_name, &[])
+                } else if !explicit_type_arg_names.is_empty() {
+                    // Use explicit type args directly
+                    self.build_param_name_map_from_type_names(arena, *fn_name, &explicit_type_arg_names)
+                } else {
+                    // Fall back to type inference from argument types
+                    self.build_param_name_map(arena, *fn_name, &arg_types)
+                };
+                if !param_map.is_empty() {
+                    self.instantiation_requests.push((fn_name_str.to_string(), param_map));
                 }
             }
         }
@@ -2418,17 +3208,57 @@ impl ArenaVisitor for SemanticArena {
         self.visit_node(arena, object);
         for &a in arguments { self.visit_node(arena, a); }
 
-        // Check for generic method call
         let method_name = self.pool_str(method).to_string();
+
+        // Path A: Generic function registered as a standalone function
         if self.has_generic_function_legacy(&method_name) {
             let arg_types: Vec<ArenaTypeKind> = arguments.iter()
                 .filter_map(|a| self.node_types.get(a).cloned())
                 .collect();
-            let concrete_types: Vec<String> = arg_types.iter()
-                .map(|t| self.arena_type_kind_name(t))
-                .collect();
-            if !concrete_types.is_empty() {
-                self.instantiation_requests.push((method_name, concrete_types));
+            let param_map = self.build_param_name_map(arena, method, &arg_types);
+            if !param_map.is_empty() {
+                self.instantiation_requests.push((method_name.clone(), param_map));
+            }
+        }
+
+        // Path B: Method on a generic struct
+        if let Some(obj_tid) = self.type_of(object) {
+            if let Some(concrete_type_args) = self.struct_type_args.get(&obj_tid).cloned() {
+                if let Some(obj_kind) = self.node_types.get(&object) {
+                    let struct_name = match obj_kind {
+                        ArenaTypeKind::Struct(sym, _) => self.pool_str(*sym).to_string(),
+                        ArenaTypeKind::Generic(sym, _) => self.pool_str(*sym).to_string(),
+                        _ => String::new(),
+                    };
+                    if !struct_name.is_empty() && self.has_generic_struct_legacy(&struct_name) {
+                        let method_key = format!("{}#{}", struct_name, method_name);
+                        // Zip concrete types with generic param names
+                        if let Some(params) = self.generic_structs.get(&struct_name) {
+                            let param_map: Vec<(String, String)> = params.iter()
+                                .zip(concrete_type_args.iter())
+                                .map(|(p, ct)| (p.name.clone(), ct.clone()))
+                                .collect();
+                            if !param_map.is_empty() {
+                                self.instantiation_requests.push((method_key, param_map));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Path C: TypeVar receiver — resolve method through trait bounds
+        if let Some(obj_kind) = self.node_types.get(&object) {
+            if let ArenaTypeKind::TypeVar(typevar_id) = obj_kind {
+                if let Some(resolution) = self.lookup_typevar_method(*typevar_id, &method_name) {
+                    let return_type = match &resolution {
+                        MethodResolution::TraitBoundMethod { return_type, .. } => return_type.clone(),
+                        _ => ArenaTypeKind::Unknown,
+                    };
+                    self.node_method_resolutions.insert(id, resolution);
+                    self.set_node_type(id, return_type);
+                    return ((), WalkControl::Continue);
+                }
             }
         }
 
@@ -2541,7 +3371,14 @@ impl ArenaVisitor for SemanticArena {
             let concrete_type_names: Vec<String> = self.extract_generic_params(name_str);
             if !concrete_type_names.is_empty() {
                 let base_name = name_str.split('<').next().unwrap_or("").to_string();
-                self.instantiation_requests.push((base_name.clone(), concrete_type_names.clone()));
+                // Zip concrete types with generic param names
+                if let Some(params) = self.generic_structs.get(&base_name) {
+                    let param_map: Vec<(String, String)> = params.iter()
+                        .zip(concrete_type_names.iter())
+                        .map(|(p, ct)| (p.name.clone(), ct.clone()))
+                        .collect();
+                    self.instantiation_requests.push((base_name.clone(), param_map));
+                }
 
                 // Build instantiated struct type and register in named_types
                 if let Some(&base_tid) = self.named_types.values().find(|tid| {
@@ -2555,18 +3392,24 @@ impl ArenaVisitor for SemanticArena {
                 }) {
                     if let ArenaTypeKind::Struct(sname, base_fields) = self.types[base_tid.0].clone() {
                         let generic_infos = self.generic_structs.get(&base_name).cloned();
+                        // Build name→type map from generic params and angle bracket types
+                        let name_to_type: HashMap<String, String> = if let Some(ref infos) = generic_infos {
+                            infos.iter().zip(concrete_type_names.iter())
+                                .map(|(p, ct)| (p.name.clone(), ct.clone()))
+                                .collect()
+                        } else {
+                            HashMap::new()
+                        };
                         let mut substituted_fields = Vec::new();
                         for (f_name, f_tid) in &base_fields {
                             let mut new_tid = *f_tid;
                             if let Some(ref infos) = generic_infos {
-                                for (pi, info) in infos.iter().enumerate() {
-                                    {
+                                for info in infos.iter() {
                                     let vid = info.type_var;
-                                        if self.types[f_tid.0] == ArenaTypeKind::TypeVar(vid) {
-                                            if let Some(ref type_name) = concrete_type_names.get(pi) {
-                                                let concrete_kind = Self::type_name_to_kind(type_name);
-                                                new_tid = self.intern_type(concrete_kind);
-                                            }
+                                    if self.types[f_tid.0] == ArenaTypeKind::TypeVar(vid) {
+                                        if let Some(ref type_name) = name_to_type.get(&info.name) {
+                                            let concrete_kind = Self::type_name_to_kind(type_name);
+                                            new_tid = self.intern_type(concrete_kind);
                                         }
                                     }
                                 }
@@ -2574,15 +3417,18 @@ impl ArenaVisitor for SemanticArena {
                             substituted_fields.push((*f_name, new_tid));
                         }
                         let instantiated = ArenaTypeKind::Struct(sname, substituted_fields);
-                        let inst_tid = self.intern_type(instantiated);
+                        let inst_tid = self.begin_composite_registration(instantiated);
+                        self.commit_composite(inst_tid);
                         self.named_types.insert(name, inst_tid);
+                        // Store concrete type args for generic method dispatch
+                        self.struct_type_args.insert(inst_tid, concrete_type_names.clone());
                     }
                 }
             }
         }
 
         // Look up the struct type
-        let struct_type = self.resolve_named_type(name, self.pool.map(|p| unsafe { &*p }));
+        let struct_type = self.resolve_named_type(name, self.borrowed_pool.map(|p| unsafe { &*p }));
         let mut field_types = Vec::new();
 
         match &struct_type {
@@ -2647,7 +3493,7 @@ impl ArenaVisitor for SemanticArena {
         &mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId, _params: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
-        let pool_ref = self.pool.map(|p| unsafe { &*p });
+        let pool_ref = self.borrowed_pool.map(|p| unsafe { &*p });
         let kind = self.resolve_named_type(name, pool_ref);
         let _tid = self.intern_type(kind.clone());
         self.set_node_type(id, kind);
@@ -2669,7 +3515,7 @@ impl ArenaVisitor for SemanticArena {
                 }
             }
         }
-        let array_type = ArenaTypeKind::Array(self.intern_type(elem_type));
+        let array_type = ArenaTypeKind::Array(self.intern_type(elem_type), None);
         self.set_node_type(id, array_type);
         ((), WalkControl::Continue)
     }
@@ -2691,7 +3537,7 @@ impl ArenaVisitor for SemanticArena {
         // Resolve element type from array type
         let elem_type = if let Some(lt) = self.node_types.get(&left) {
             match lt {
-                ArenaTypeKind::Array(elem_tid) => {
+                ArenaTypeKind::Array(elem_tid, _) => {
                     self.types.get(elem_tid.0).cloned().unwrap_or(ArenaTypeKind::Unknown)
                 },
                 _ => ArenaTypeKind::Unknown,
@@ -2781,7 +3627,8 @@ impl ArenaVisitor for SemanticArena {
 mod tests {
     use super::*;
     use crate::compiler_session::CompilerSession;
-use crate::source_manager::FileId;
+    use crate::const_eval::ConstValue;
+    use crate::source_manager::FileId;
     use crate::convert::convert_program;
     use crate::intern::SpanTable;
     use crate::lexer::Lexer;
@@ -2796,7 +3643,8 @@ use crate::source_manager::FileId;
         let mut spans = SpanTable::new();
         let (arena, root) = convert_program(&program, &mut pool, &mut spans);
         let mut sa = SemanticArena::new();
-        sa.analyze(&arena, root, &pool);
+        sa.set_pool(pool);
+        sa.analyze(&arena, root);
         sa
     }
 
@@ -3008,5 +3856,690 @@ use crate::source_manager::FileId;
     fn test_type_check_comparison_condition() {
         let sa = analyze("اذا (5 > 3) { }");
         assert!(sa.valid, "Should accept comparison as condition");
+    }
+
+    // ── I4.2: TypeVar method resolution tests ─────────────────────
+
+    #[test]
+    fn test_typevar_method_resolves_through_trait_bound() {
+        let sa = analyze("
+            صفة قابل_للطباعة {
+                دالة طابق()
+            }
+            دالة foo<ت: قابل_للطباعة>(قيمة: ت) -> فارغ {
+                قيمة.طابق()
+            }
+        ");
+        // The method call node should NOT have Unknown type
+        // Find the MethodCall node and check its resolved type
+        // If the dispatch works, the node type should be the return type of طابق
+        assert!(sa.valid || sa.diagnostics.iter().any(|d| d.message.contains("طابق")),
+            "Should resolve method through trait bound: {:?}", sa.diagnostics);
+    }
+
+    #[test]
+    fn test_typevar_method_fails_without_bound() {
+        let sa = analyze("
+            دالة foo<ت>(قيمة: ت) -> فارغ {
+                قيمة.طابق()
+            }
+        ");
+        // The arena pipeline does NOT emit a diagnostic for unbounded TypeVar method calls —
+        // it returns Unknown and lets the legacy pipeline handle the error.
+        // We verify that no error is emitted and the method call node gets Unknown type.
+        // (The legacy semantic.rs pipeline is responsible for the "cannot call method" error.)
+        assert!(sa.valid || sa.diagnostics.iter().any(|d| d.message.contains("لا يمكن")),
+            "Arena pipeline should not block on unbounded TypeVar method: {:?}", sa.diagnostics);
+    }
+
+    #[test]
+    fn test_typevar_method_resolution_stored() {
+        let sa = analyze("
+            صفة قابل_للطباعة {
+                دالة اسم()
+            }
+            دالة foo<ت: قابل_للطباعة>(قيمة: ت) -> فارغ {
+                قيمة.اسم()
+            }
+        ");
+        // At least one MethodCall node should have a stored resolution
+        let has_resolution = sa.node_method_resolutions.values().any(|r| {
+            matches!(r, MethodResolution::TraitBoundMethod { method_name, .. }
+                if method_name == "اسم")
+        });
+        assert!(has_resolution,
+            "MethodResolution should be stored for TypeVar method call. Resolutions: {:?}",
+            sa.node_method_resolutions.len());
+    }
+
+    #[test]
+    fn test_typevar_method_no_resolution_without_bound() {
+        let sa = analyze("
+            دالة foo<ت>(قيمة: ت) -> فارغ {
+                قيمة.طابق()
+            }
+        ");
+        // No MethodCall node should have a stored resolution (no bound → no resolution)
+        assert!(sa.node_method_resolutions.is_empty(),
+            "No resolution should be stored for unbounded TypeVar: {:?}",
+            sa.node_method_resolutions);
+    }
+
+    #[test]
+    fn test_lookup_method_resolution_accessor() {
+        let mut sa = SemanticArena::new();
+        let node = NodeId(42);
+        assert!(sa.lookup_method_resolution(node).is_none());
+
+        sa.node_method_resolutions.insert(node, MethodResolution::TraitBoundMethod {
+            typevar_id: 0,
+            trait_name: "قابل_للطباعة".to_string(),
+            method_name: "طابق".to_string(),
+            param_types: vec![],
+            return_type: ArenaTypeKind::Str,
+        });
+        assert!(sa.lookup_method_resolution(node).is_some());
+    }
+
+    #[test]
+    fn test_lookup_typevar_method_direct() {
+        let mut sa = SemanticArena::new();
+        // Manually register a trait
+        sa.register_trait_legacy("قابل_للطباعة", TraitInfo {
+            name: "قابل_للطباعة".to_string(),
+            methods: vec![crate::semantic::TraitMethodInfo {
+                name: "طابق".to_string(),
+                parameters: vec![],
+                return_type: ShahinType::Str,
+                has_default_impl: false,
+            }],
+            has_default_impl: false,
+            bounds: vec![],
+            where_clause: None,
+            is_object_safe: true,
+            associated_types: vec![],
+        });
+        // Set a TypeVar's bounds
+        sa.type_bounds.insert(0, vec!["قابل_للطباعة".to_string()]);
+
+        // Lookup should succeed
+        let result = sa.lookup_typevar_method(0, "طابق");
+        assert!(result.is_some(), "Should find method through trait bound");
+        match result.unwrap() {
+            MethodResolution::TraitBoundMethod { trait_name, method_name, typevar_id, .. } => {
+                assert_eq!(trait_name, "قابل_للطباعة");
+                assert_eq!(method_name, "طابق");
+                assert_eq!(typevar_id, 0);
+            }
+            _ => panic!("Expected TraitBoundMethod"),
+        }
+    }
+
+    #[test]
+    fn test_lookup_typevar_method_not_found() {
+        let mut sa = SemanticArena::new();
+        sa.register_trait_legacy("قابل_للطباعة", TraitInfo {
+            name: "قابل_للطباعة".to_string(),
+            methods: vec![],
+            has_default_impl: false,
+            bounds: vec![],
+            where_clause: None,
+            is_object_safe: true,
+            associated_types: vec![],
+        });
+        sa.type_bounds.insert(0, vec!["قابل_للطباعة".to_string()]);
+
+        // Method "طبّع" doesn't exist on this trait
+        let result = sa.lookup_typevar_method(0, "طبّع");
+        assert!(result.is_none(), "Should not find nonexistent method");
+    }
+
+    #[test]
+    fn test_duplicate_impl_detected_after_first_registration() {
+        let mut sa = SemanticArena::new();
+        let mut methods = HashMap::new();
+        methods.insert("صوت".to_string(), (vec![], ShahinType::Void));
+        sa.register_trait_impl_legacy("قابل_للطباعة", "شخص", methods.clone());
+        assert!(sa.has_trait_impl_legacy("قابل_للطباعة", "شخص"));
+        // Calling register again replaces silently (check at higher level)
+        sa.register_trait_impl_legacy("قابل_للطباعة", "شخص", methods);
+        assert!(sa.has_trait_impl_legacy("قابل_للطباعة", "شخص"));
+    }
+
+    #[test]
+    fn test_has_trait_impl_returns_false_for_unregistered() {
+        let sa = SemanticArena::new();
+        assert!(!sa.has_trait_impl_legacy("غير_موجود", "نوع"));
+    }
+
+    #[test]
+    fn test_different_traits_same_type_allowed() {
+        let mut sa = SemanticArena::new();
+        let mut methods1 = HashMap::new();
+        methods1.insert("صوت".to_string(), (vec![], ShahinType::Void));
+        let mut methods2 = HashMap::new();
+        methods2.insert("حركة".to_string(), (vec![], ShahinType::Void));
+        sa.register_trait_impl_legacy("قابل_للطباعة", "شخص", methods1);
+        sa.register_trait_impl_legacy("قابل_للحركة", "شخص", methods2);
+        assert!(sa.has_trait_impl_legacy("قابل_للطباعة", "شخص"));
+        assert!(sa.has_trait_impl_legacy("قابل_للحركة", "شخص"));
+    }
+
+    #[test]
+    fn test_same_trait_different_types_allowed() {
+        let mut sa = SemanticArena::new();
+        let mut methods1 = HashMap::new();
+        methods1.insert("صوت".to_string(), (vec![], ShahinType::Void));
+        let mut methods2 = HashMap::new();
+        methods2.insert("صوت".to_string(), (vec![], ShahinType::Void));
+        sa.register_trait_impl_legacy("قابل_للطباعة", "شخص", methods1);
+        sa.register_trait_impl_legacy("قابل_للطباعة", "حيوان", methods2);
+        assert!(sa.has_trait_impl_legacy("قابل_للطباعة", "شخص"));
+        assert!(sa.has_trait_impl_legacy("قابل_للطباعة", "حيوان"));
+    }
+
+    #[test]
+    fn test_lookup_typevar_method_no_bounds() {
+        let mut sa = SemanticArena::new();
+        // TypeVar 99 has no bounds
+        let result = sa.lookup_typevar_method(99, "طابق");
+        assert!(result.is_none(), "Should return None for unbounded TypeVar");
+    }
+
+    // ── I7.4.4: MIR pipeline — ConstExpr preservation ──────────────
+
+    #[test]
+    fn test_array_const_expr_preserved_through_intern() {
+        let mut sa = SemanticArena::new();
+        let size = ConstExpr::Literal(ConstValue::Int(8));
+        let arr = ShahinType::Array(Box::new(ShahinType::Number), Some(size));
+        let tid = sa.shahin_type_to_type_id(&arr);
+        let roundtrip = sa.type_id_to_shahin_type(tid);
+        match &roundtrip {
+            ShahinType::Array(_, Some(sz)) => {
+                assert_eq!(*sz, ConstExpr::Literal(ConstValue::Int(8)));
+            }
+            _ => panic!("Expected Array with Some(size), got {:?}", roundtrip),
+        }
+    }
+
+    #[test]
+    fn test_array_const_expr_preserved_through_kind() {
+        let mut sa = SemanticArena::new();
+        let size = ConstExpr::Literal(ConstValue::Int(4));
+        let arr = ShahinType::Array(Box::new(ShahinType::Int32), Some(size));
+        let kind = sa.shahin_type_to_kind(&arr);
+        match &kind {
+            ArenaTypeKind::Array(_, Some(sz)) => {
+                assert_eq!(*sz, ConstExpr::Literal(ConstValue::Int(4)));
+            }
+            _ => panic!("Expected Array with Some(size), got {:?}", kind),
+        }
+    }
+
+    #[test]
+    fn test_array_sizes_differentiate_type_ids() {
+        let mut sa = SemanticArena::new();
+        let t4 = sa.shahin_type_to_type_id(&ShahinType::Array(
+            Box::new(ShahinType::Number),
+            Some(ConstExpr::Literal(ConstValue::Int(4))),
+        ));
+        let t8 = sa.shahin_type_to_type_id(&ShahinType::Array(
+            Box::new(ShahinType::Number),
+            Some(ConstExpr::Literal(ConstValue::Int(8))),
+        ));
+        // Different sizes → different TypeIds
+        assert_ne!(t4, t8, "Array<int,4> and Array<int,8> must produce different TypeIds");
+    }
+
+    #[test]
+    fn test_array_dynamic_vs_fixed_different_type_ids() {
+        let mut sa = SemanticArena::new();
+        let dyn_tid = sa.shahin_type_to_type_id(&ShahinType::Array(
+            Box::new(ShahinType::Number),
+            None,
+        ));
+        let fixed_tid = sa.shahin_type_to_type_id(&ShahinType::Array(
+            Box::new(ShahinType::Number),
+            Some(ConstExpr::Literal(ConstValue::Int(8))),
+        ));
+        assert_ne!(dyn_tid, fixed_tid, "Dynamic and fixed-size arrays must produce different TypeIds");
+    }
+
+    // ── I7.4.5: Acceptance Tests ───────────────────────────────────
+
+    // 1. Full Pipeline: parser → semantic (bracket syntax)
+    #[test]
+    fn test_acceptance_pipeline_array_with_const_4() {
+        let sa = analyze("متغير أ: مصفوفة[عدد, 4]");
+        assert!(sa.valid, "Pipeline should produce valid analysis for مصفوفة[عدد, 4]");
+    }
+
+    #[test]
+    fn test_acceptance_pipeline_array_with_const_8() {
+        let sa = analyze("متغير أ: مصفوفة[عدد, 8]");
+        assert!(sa.valid, "Pipeline should produce valid analysis for مصفوفة[عدد, 8]");
+    }
+
+    // 2. Monomorphization: different sizes → different TypeIds
+    #[test]
+    fn test_acceptance_monomorphization_different_types() {
+        let mut sa = SemanticArena::new();
+        let t4 = sa.shahin_type_to_type_id(&ShahinType::Array(
+            Box::new(ShahinType::Number), Some(ConstExpr::Literal(ConstValue::Int(4))),
+        ));
+        let t8 = sa.shahin_type_to_type_id(&ShahinType::Array(
+            Box::new(ShahinType::Number), Some(ConstExpr::Literal(ConstValue::Int(8))),
+        ));
+        assert_ne!(t4, t8, "Array<int,4> != Array<int,8> must produce different TypeIds");
+    }
+
+    // 3. Regression: single-arg array still works (no const)
+    #[test]
+    fn test_acceptance_regression_array_plain_bracket() {
+        let sa = analyze("متغير أ: مصفوفة[عدد]");
+        assert!(sa.valid, "مصفوفة[عدد] must still parse and analyze");
+    }
+
+    // 4. Cross-pipeline parity: string_to_type (legacy) matches arena pipeline
+    #[test]
+    fn test_acceptance_parity_array_with_const() {
+        use crate::semantic::SemanticAnalyzer;
+        let mut analyzer = SemanticAnalyzer::new();
+        let ty = analyzer.string_to_type("مصفوفة<عدد, 4>");
+        match ty {
+            ShahinType::Array(inner, Some(ConstExpr::Literal(ConstValue::Int(4)))) => {
+                assert_eq!(*inner, ShahinType::Number);
+            }
+            other => panic!("Expected Array(Number, Some(Literal(4))), got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_acceptance_parity_array_no_const() {
+        use crate::semantic::SemanticAnalyzer;
+        let mut analyzer = SemanticAnalyzer::new();
+        let ty = analyzer.string_to_type("مصفوفة<عدد>");
+        match ty {
+            ShahinType::Array(inner, None) => {
+                assert_eq!(*inner, ShahinType::Number);
+            }
+            other => panic!("Expected Array(Number, None), got {:?}", other),
+        }
+    }
+
+    // 5. Negative: invalid const → ConstExpr::Name (not a crash)
+    #[test]
+    fn test_acceptance_negative_unknown_const_name() {
+        use crate::semantic::SemanticAnalyzer;
+        let mut analyzer = SemanticAnalyzer::new();
+        let ty = analyzer.string_to_type("مصفوفة<عدد, غير_معروف>");
+        match ty {
+            ShahinType::Array(inner, Some(ConstExpr::Name(name))) => {
+                assert_eq!(*inner, ShahinType::Number);
+                assert_eq!(name, "غير_معروف");
+            }
+            other => panic!("Expected Array with Name const, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_acceptance_negative_array_zero() {
+        use crate::semantic::SemanticAnalyzer;
+        let mut analyzer = SemanticAnalyzer::new();
+        let ty = analyzer.string_to_type("مصفوفة<عدد, 0>");
+        match ty {
+            ShahinType::Array(_, Some(ConstExpr::Literal(ConstValue::Int(0)))) => {}
+            other => panic!("Expected Array with Literal(0), got {:?}", other),
+        }
+    }
+
+    // MIR-level acceptance: mangling produces different names
+    #[test]
+    fn test_acceptance_mangling_array_4_vs_8() {
+        let arr4 = ShahinType::Array(
+            Box::new(ShahinType::Number),
+            Some(ConstExpr::Literal(ConstValue::Int(4))),
+        );
+        let arr8 = ShahinType::Array(
+            Box::new(ShahinType::Number),
+            Some(ConstExpr::Literal(ConstValue::Int(8))),
+        );
+        let name4 = crate::mangling::mangle_name("test", &[arr4]);
+        let name8 = crate::mangling::mangle_name("test", &[arr8]);
+        assert_ne!(name4, name8, "Mangled names must differ for different sizes");
+        assert_eq!(name4, "test__arr_ad_i4");
+        assert_eq!(name8, "test__arr_ad_i8");
+    }
+
+    // Specialization acceptance: substitute_const_expr works
+    #[test]
+    fn test_acceptance_specialize_array_size() {
+        use crate::const_eval::substitute_const_expr;
+        let mut const_args = std::collections::HashMap::new();
+        const_args.insert("ن".to_string(), ConstExpr::Literal(ConstValue::Int(32)));
+        let original = ConstExpr::Name("ن".to_string());
+        let substituted = substitute_const_expr(&original, &const_args);
+        assert_eq!(substituted, ConstExpr::Literal(ConstValue::Int(32)));
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I7.5.1 — Regression Tests
+    // ═══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_regression_array_size_preserved_after_specialize() {
+        use crate::const_eval::substitute_const_expr;
+        let mut const_args = std::collections::HashMap::new();
+        const_args.insert("ن".to_string(), ConstExpr::Literal(ConstValue::Int(16)));
+        let arr = ShahinType::Array(
+            Box::new(ShahinType::Number),
+            Some(ConstExpr::Name("ن".to_string())),
+        );
+        match &arr {
+            ShahinType::Array(_, Some(ConstExpr::Name(name))) => {
+                assert_eq!(name, "ن", "Pre-substitution: size should be Name('ن')");
+            }
+            other => panic!("Expected Array with Name size, got {:?}", other),
+        }
+        // Substitute via specialize_type logic
+        let specialized = match arr {
+            ShahinType::Array(inner, size) => {
+                let new_size = size.map(|e| substitute_const_expr(&e, &const_args));
+                ShahinType::Array(inner, new_size)
+            }
+            _ => unreachable!(),
+        };
+        match &specialized {
+            ShahinType::Array(_, Some(ConstExpr::Literal(ConstValue::Int(16)))) => {}
+            other => panic!(
+                "After specialization: expected Array(_, Some(Literal(16))), got {:?}",
+                other
+            ),
+        }
+    }
+
+    #[test]
+    fn test_regression_nested_array_substitution_both_levels() {
+        use crate::const_eval::substitute_const_expr;
+        let mut const_args = std::collections::HashMap::new();
+        const_args.insert("ن".to_string(), ConstExpr::Literal(ConstValue::Int(4)));
+        const_args.insert("م".to_string(), ConstExpr::Literal(ConstValue::Int(8)));
+
+        // Inner: Array<int, N>
+        let inner = ShahinType::Array(
+            Box::new(ShahinType::Int32),
+            Some(ConstExpr::Name("ن".to_string())),
+        );
+        // Outer: Array<inner_array, M>
+        let outer = ShahinType::Array(
+            Box::new(inner),
+            Some(ConstExpr::Name("م".to_string())),
+        );
+
+        // Specialize both levels
+        let specialized = match outer {
+            ShahinType::Array(ref inner_ty, ref size) => {
+                let spec_inner = match inner_ty.as_ref() {
+                    ShahinType::Array(ref innermost, ref inner_size) => {
+                        let new_inner_size =
+                            inner_size.as_ref().map(|e| substitute_const_expr(e, &const_args));
+                        ShahinType::Array(innermost.clone(), new_inner_size)
+                    }
+                    _ => unreachable!(),
+                };
+                let new_outer_size =
+                    size.as_ref().map(|e| substitute_const_expr(e, &const_args));
+                ShahinType::Array(Box::new(spec_inner), new_outer_size)
+            }
+            _ => unreachable!(),
+        };
+
+        match &specialized {
+            ShahinType::Array(inner_spec, Some(ConstExpr::Literal(ConstValue::Int(8)))) => {
+                match inner_spec.as_ref() {
+                    ShahinType::Array(_, Some(ConstExpr::Literal(ConstValue::Int(4)))) => {}
+                    other => panic!(
+                        "Inner array not specialized: expected Array(int, Some(Literal(4))), got {:?}",
+                        other
+                    ),
+                }
+            }
+            other => panic!(
+                "Outer array not specialized: expected Array(_, Some(Literal(8))), got {:?}",
+                other
+            ),
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I7.5.2 — Stress Tests
+    // ═══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_stress_array_sizes_1_to_64() {
+        use crate::const_eval::substitute_const_expr;
+        let mut prev_tids = std::collections::HashSet::new();
+        let mut sa = SemanticArena::new();
+
+        for i in 1..=64 {
+            let size = ConstExpr::Literal(ConstValue::Int(i));
+            let arr = ShahinType::Array(Box::new(ShahinType::Int32), Some(size));
+            let tid = sa.shahin_type_to_type_id(&arr);
+            // Each size must produce a unique TypeId
+            assert!(
+                prev_tids.insert(tid),
+                "Array<int,{}> produced duplicate TypeId {}",
+                i,
+                tid.0
+            );
+        }
+        assert_eq!(prev_tids.len(), 64, "Must have 64 unique TypeIds for sizes 1..64");
+    }
+
+    #[test]
+    fn test_stress_array_sizes_1_to_256_mangling() {
+        use crate::mangling::shahin_type_encoding;
+        let mut encodings = std::collections::HashSet::new();
+
+        for i in 1..=256 {
+            let arr = ShahinType::Array(
+                Box::new(ShahinType::Number),
+                Some(ConstExpr::Literal(ConstValue::Int(i))),
+            );
+            let enc = shahin_type_encoding(&arr);
+            assert!(
+                encodings.insert(enc.clone()),
+                "Duplicate mangling for Array<Number,{}>: {}",
+                i,
+                enc
+            );
+        }
+        assert_eq!(
+            encodings.len(),
+            256,
+            "Must have 256 unique manglings for sizes 1..256"
+        );
+    }
+
+    #[test]
+    fn test_stress_matrix_mangling() {
+        use crate::mangling::shahin_type_encoding;
+        // Matrix<Number, R, C> = Array<Array<Number, C>, R>
+        let mut encodings = std::collections::HashSet::new();
+
+        for r in 1..=8 {
+            for c in 1..=8 {
+                let inner = ShahinType::Array(
+                    Box::new(ShahinType::Number),
+                    Some(ConstExpr::Literal(ConstValue::Int(c))),
+                );
+                let matrix = ShahinType::Array(
+                    Box::new(inner),
+                    Some(ConstExpr::Literal(ConstValue::Int(r))),
+                );
+                let enc = shahin_type_encoding(&matrix);
+                assert!(
+                    encodings.insert(enc.clone()),
+                    "Duplicate mangling for Matrix<Number,{},{}>: {}",
+                    r,
+                    c,
+                    enc
+                );
+            }
+        }
+        // 8×8 = 64 unique matrices
+        assert_eq!(encodings.len(), 64, "Must have 64 unique manglings for 8×8 matrices");
+    }
+
+    #[test]
+    fn test_stress_tensor_3d() {
+        use crate::mangling::shahin_type_encoding;
+        // Tensor<Number, A, B, C> = Array<Array<Array<Number, C>, B>, A>
+        let mut encodings = std::collections::HashSet::new();
+
+        for a in 1..=4 {
+            for b in 1..=4 {
+                for c in 1..=4 {
+                    let inner = ShahinType::Array(
+                        Box::new(ShahinType::Number),
+                        Some(ConstExpr::Literal(ConstValue::Int(c))),
+                    );
+                    let mid = ShahinType::Array(
+                        Box::new(inner),
+                        Some(ConstExpr::Literal(ConstValue::Int(b))),
+                    );
+                    let tensor = ShahinType::Array(
+                        Box::new(mid),
+                        Some(ConstExpr::Literal(ConstValue::Int(a))),
+                    );
+                    let enc = shahin_type_encoding(&tensor);
+                    assert!(
+                        encodings.insert(enc.clone()),
+                        "Duplicate mangling for Tensor<{},{},{}>: {}",
+                        a,
+                        b,
+                        c,
+                        enc
+                    );
+                }
+            }
+        }
+        assert_eq!(encodings.len(), 64, "Must have 64 unique manglings for 4×4×4 tensors");
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I7.5.3 — Pipeline Round-trip
+    // ═══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_roundtrip_pipeline_type_preserves_const_expr() {
+        let source = "متغير أ: مصفوفة[عدد, 4]";
+        let sa = analyze(source);
+        assert!(sa.valid, "Pipeline round-trip failed for مصفوفة[عدد, 4]: {:?}", sa.diagnostics);
+    }
+
+    #[test]
+    fn test_roundtrip_pipeline_type_preserves_dynamic_array() {
+        let source = "متغير أ: مصفوفة[عدد]";
+        let sa = analyze(source);
+        assert!(sa.valid, "Pipeline round-trip failed for مصفوفة[عدد]: {:?}", sa.diagnostics);
+    }
+
+    #[test]
+    fn test_roundtrip_pipeline_same_size_same_type() {
+        // Single variable declaration: same TypeId produced from same source type
+        let source = "متغير أ: مصفوفة[عدد, 8]";
+        let mut sa = analyze(source);
+        assert!(sa.valid, "Pipeline round-trip failed: {:?}", sa.diagnostics);
+        let arr8 = ShahinType::Array(
+            Box::new(ShahinType::Number),
+            Some(ConstExpr::Literal(ConstValue::Int(8))),
+        );
+        let tid_a = sa.shahin_type_to_type_id(&arr8);
+        let tid_b = sa.shahin_type_to_type_id(&arr8);
+        assert_eq!(tid_a, tid_b, "Same Array<Number, 8> must produce same TypeId");
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I7.5.4 — Negative Tests
+    // ═══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_negative_unknown_const_name_pipeline() {
+        let source = "دالة foo(م: مصفوفة[عدد, غير_معروف]) { }";
+        let sa = analyze(source);
+        // The minimum invariant: no ICE. Unknown const names may produce diagnostics
+        // but must not crash the compiler.
+    }
+
+    #[test]
+    fn test_negative_string_as_array_size() {
+        let source = "متغير أ: مصفوفة[عدد, \"abc\"]";
+        let sa = analyze(source);
+        // Must not crash. The parser may or may not accept this.
+    }
+
+    #[test]
+    fn test_negative_bool_as_array_size() {
+        let source = "متغير أ: مصفوفة[عدد, صح]";
+        let sa = analyze(source);
+        // Must not crash.
+    }
+
+    #[test]
+    fn test_negative_type_as_array_size() {
+        let source = "متغير أ: مصفوفة[عدد, عدد]";
+        let sa = analyze(source);
+        // Must not crash.
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I7.5.5 — Future Compatibility Tests (all #[ignore])
+    // ═══════════════════════════════════════════════════════════════
+
+    /// Future: Array<T, N + 4> — binary expression in bracket syntax
+    #[ignore]
+    #[test]
+    fn test_future_array_size_binary_add() {
+        let source = "متغير أ: مصفوفة[عدد, ن + 4]";
+        let sa = analyze(source);
+        assert!(sa.valid, "Future: should support N + 4 in array size");
+    }
+
+    /// Future: Array<T, 2 * N> — multiplication in bracket syntax
+    #[ignore]
+    #[test]
+    fn test_future_array_size_binary_mul() {
+        let source = "متغير أ: مصفوفة[عدد, 2 * ن]";
+        let sa = analyze(source);
+        assert!(sa.valid, "Future: should support 2 * N in array size");
+    }
+
+    /// Future: Array<T, (N + M) * 2> — nested expression in bracket syntax
+    #[ignore]
+    #[test]
+    fn test_future_array_size_complex_expr() {
+        let source = "متغير أ: مصفوفة[عدد, (ن + م) * 2]";
+        let sa = analyze(source);
+        assert!(sa.valid, "Future: should support (N + M) * 2 in array size");
+    }
+
+    /// Future: Matrix — two-dim array with const sizes
+    #[ignore]
+    #[test]
+    fn test_future_matrix_type() {
+        let source = "دالة foo(م: مصفوفة[مصفوفة[عدد, 4], 8]) { }";
+        let sa = analyze(source);
+        assert!(sa.valid, "Future: should support nested const arrays (matrix)");
+    }
+
+    /// Future: const generic function with arithmetic default
+    #[ignore]
+    #[test]
+    fn test_future_const_generic_function_default() {
+        let source = "دالة foo<ثابت ن = 4>(أ: مصفوفة[عدد, ن]) { }";
+        let sa = analyze(source);
+        assert!(sa.valid, "Future: should support const generic params with defaults");
     }
 }

@@ -580,10 +580,21 @@ impl Statement for InputStatement {
 }
 
 // ==================== Type Parameter (Generics) ====================
+
+/// Kind of a generic parameter in the legacy AST.
+#[derive(Debug, Clone)]
+pub enum TypeParameterKind {
+    /// A type parameter (e.g., `T` in `<T: قابل_للطباعة>`)
+    Type,
+    /// A const parameter (e.g., `ثابت N` or `ثابت N: عدد`)
+    Const { ty: Option<Identifier> },
+}
+
 #[derive(Debug, Clone)]
 pub struct TypeParameter {
     pub name: Identifier,
     pub bounds: Vec<Identifier>,
+    pub kind: TypeParameterKind,
 }
 
 #[derive(Clone)]
@@ -748,6 +759,7 @@ pub struct CallExpression {
     pub token: Token,
     pub function: Box<dyn Expression>,
     pub arguments: Vec<Box<dyn Expression>>,
+    pub generic_args: Vec<String>,
     pub span: SourceSpan,
 }
 
@@ -760,6 +772,11 @@ impl Node for CallExpression {
         let mut out = String::new();
         let args: Vec<String> = self.arguments.iter().map(|a| a.string()).collect();
         out.push_str(&self.function.string());
+        if !self.generic_args.is_empty() {
+            out.push_str("<");
+            out.push_str(&self.generic_args.join(", "));
+            out.push_str(">");
+        }
         out.push_str("(");
         out.push_str(&args.join(", "));
         out.push_str(")");
@@ -1521,6 +1538,47 @@ impl Statement for TypeAliasStatement {
     }
 }
 
+/// نوع مرتبط داخل صفة (Associated Type)
+/// مثل: صنف Item;  أو  صنف Item: قابل_للطباعة;
+#[derive(Clone)]
+pub struct TraitAssociatedType {
+    pub token: Token,
+    pub name: Identifier,
+    pub bounds: Vec<Identifier>,
+    pub underlying_type: Option<Identifier>,
+    pub span: SourceSpan,
+}
+
+impl Node for TraitAssociatedType {
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
+    fn string(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&self.name.string());
+        if !self.bounds.is_empty() {
+            out.push_str(": ");
+            let b: Vec<String> = self.bounds.iter().map(|b| b.string()).collect();
+            out.push_str(&b.join(" + "));
+        }
+        if let Some(ut) = &self.underlying_type {
+            out.push_str(" = ");
+            out.push_str(&ut.string());
+        }
+        out
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Statement for TraitAssociatedType {
+    fn statement_node(&self) {}
+    fn clone_box(&self) -> Box<dyn Statement> {
+        Box::new(self.clone())
+    }
+}
+
 /// ????? ??? / ????? (Trait)
 /// ????: ??? ????? { ???? ????() }
 #[derive(Clone)]
@@ -1528,6 +1586,7 @@ pub struct TraitStatement {
     pub token: Token,
     pub name: Identifier,
     pub methods: Vec<TraitMethod>,
+    pub associated_types: Vec<TraitAssociatedType>,
     pub bounds: Vec<TraitBound>,
     pub where_clause: Option<WhereClause>,
     pub nested_traits: Vec<Identifier>,
@@ -1558,7 +1617,13 @@ impl Node for TraitStatement {
         }
         out.push_str("??? ");
         out.push_str(&self.name.string());
-        out.push_str(" { ");
+        if !self.bounds.is_empty() {
+            out.push_str(": ");
+            let bound_strs: Vec<String> = self.bounds.iter().map(|b| b.trait_name.clone()).collect();
+            out.push_str(&bound_strs.join(" + "));
+            out.push_str(" ");
+        }
+        out.push_str("{ ");
         for method in &self.methods {
             if method.is_async {
                 out.push_str("?????? ");
@@ -1579,6 +1644,10 @@ impl Node for TraitStatement {
                 out.push_str(" ?? ");
                 out.push_str(&ret.string());
             }
+            out.push_str(" ");
+        }
+        for at in &self.associated_types {
+            out.push_str(&at.string());
             out.push_str(" ");
         }
         out.push_str("}");

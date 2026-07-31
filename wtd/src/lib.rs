@@ -13,7 +13,9 @@ pub mod intern; // InternPool + Arena + ID types (AST-1 Phase 1)
 pub mod ast_arena; // Arena-based AST (AST-1 Phase 1 — alongside old ast.rs)
 pub mod arena_visitor; // Visitor pattern for Arena<Node>
 pub mod semantic_arena; // Semantic analysis on Arena<Node> (AST-1 Phase 2/3)
+pub mod trait_checker; // Shared trait-checking logic (I3.2)
 pub mod convert; // Converter: old AST ? new Arena<Node> (Phase 1 migration)
+pub mod const_eval; // I7.2 -- Const Expression System (compile-time constants)
 pub mod lexer_audit; // Stage 1: Lexer Audit - Comprehensive coverage testing
 pub mod differential_lexer; // Task L1.5: Differential Lexer Audit
 pub mod span_validation; // Task L1.6: Span Validation Audit
@@ -53,7 +55,7 @@ pub mod region_inference; // SCC-based region constraint solving
 pub mod semantic;
 pub mod serializer;
 pub mod token;
-pub mod type_context; // Type interning for MIR
+
 pub mod visitor; // ???? ??????? ????????
 pub mod normalizer; // AST Normalizer — ????? ??????? ??????
 pub mod source_manager; // Source Manager — FileId, BytePos, Span, SourceFile
@@ -68,7 +70,11 @@ pub mod escape_analysis; // Escape Analysis for heap/stack allocation decisions
 pub mod ssa; // SSA Construction and Destruction
 pub mod interprocedural; // Interprocedural Analysis
 pub mod integration_tests; // Integration tests for MIR components
-pub mod arena_to_mir; // Arena AST ? MIR lowering (AST-1 Phase 5)
+pub mod arena_to_mir;
+pub mod trait_resolution;
+pub mod associated_types;
+pub mod mangling; // Single Source of Truth for name mangling (I6.5b)
+pub mod trait_diagnostics; // Unified Trait Diagnostics (I6.5c)
 pub mod regression_harness; // Dual pipeline comparison
 pub mod certification; // Cross-Pipeline Certification (E1)
 pub mod ir_diff; // IR Diff Tool (stage comparison)
@@ -435,27 +441,20 @@ use crate::source_manager::FileId;
 
         // MIR generation
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "خطأ MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "يجب وجود دالة MIR واحدة");
 
         // LLVM IR generation
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -483,14 +482,13 @@ use crate::source_manager::FileId;
 
         // MIR generation
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
@@ -502,13 +500,7 @@ use crate::source_manager::FileId;
 
         // LLVM IR generation
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -535,14 +527,13 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "متحرك ??????: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "متحرك MIR: {:?}", mir_errors);
 
@@ -553,13 +544,7 @@ use crate::source_manager::FileId;
         );
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -585,24 +570,17 @@ use crate::source_manager::FileId;
 
         // Move closure may produce ownership errors (moving from a later-used variable)
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, _mir_errors) = generate_mir_from_program(
+        let (mir_functions, _mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -626,25 +604,18 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? ??????: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -668,25 +639,18 @@ use crate::source_manager::FileId;
         analyzer.analyze(&program);
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, _mir_errors) = generate_mir_from_program(
+        let (mir_functions, _mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(!mir_functions.is_empty(), "عمل وظيفة دالة MIR");
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -714,14 +678,13 @@ use crate::source_manager::FileId;
 
         // متداخل ?? ??? ???? ????? ??????
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         if !mir_errors.is_empty() {
             // Nested closures ?? ???? ????? MIR ???? ??? ????? ??? captures ??? ??????
@@ -735,13 +698,7 @@ use crate::source_manager::FileId;
         }
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -808,25 +765,18 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? ??????: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -853,26 +803,19 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "هيكلة ??????: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "هيكلة MIR: {:?}", mir_errors);
         assert!(mir_functions.len() >= 2, "نقل ?? هيكلة نقل ????? ?????? (?????? + closure)");
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -898,14 +841,13 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? ??????: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(
@@ -925,13 +867,7 @@ use crate::source_manager::FileId;
         );
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -958,14 +894,13 @@ use crate::source_manager::FileId;
         analyzer.analyze(&program);
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, _mir_errors) = generate_mir_from_program(
+        let (mir_functions, _mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(
             mir_functions.len() >= 2,
@@ -974,13 +909,7 @@ use crate::source_manager::FileId;
         );
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -1005,14 +934,13 @@ use crate::source_manager::FileId;
         analyzer.analyze(&program);
         // ?? غلاق ????? ????? ??? ??????? ??????? ??? closures غلاق ??????
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, _mir_errors) = generate_mir_from_program(
+        let (mir_functions, _mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(
             mir_functions.len() >= 2,
@@ -1021,13 +949,7 @@ use crate::source_manager::FileId;
         );
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -1200,26 +1122,19 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? اختبار: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "كرر ????? كامل MIR");
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -1247,26 +1162,19 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? اختبار: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "كرر ????? كامل MIR");
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_module",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_module", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -1300,14 +1208,13 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? ??????: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (_mir_functions, _, mir_errors) = generate_mir_from_program(
+        let (_mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
     }
@@ -1356,14 +1263,13 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "خطأ اختبار 1: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, _type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "خطأ MIR 1: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "يجب وجود دوال MIR شاملة");
@@ -1385,14 +1291,13 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "خطأ اختبار 2: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, _type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "خطأ MIR 2: {:?}", mir_errors);
         assert!(
@@ -1417,14 +1322,13 @@ use crate::source_manager::FileId;
         analyzer.analyze(&program);
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, _type_context, _mir_errors) = generate_mir_from_program(
+        let (mir_functions, _mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(
             mir_functions.len() >= 2,
@@ -1449,14 +1353,13 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "خطأ اختبار 4: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (_mir_functions, _type_context, mir_errors) = generate_mir_from_program(
+        let (_mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "خطأ MIR 4: {:?}", mir_errors);
     }
@@ -1652,26 +1555,19 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "خطأ في التحليل الدلالي: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(mir_functions.len() >= 2, "عدد ?? ????? عدد ????? ?????? (?????? + ???): {}", mir_functions.len());
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_calculator",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_calculator", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -1857,26 +1753,19 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "معالج اختبار: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "معالج MIR: {:?}", mir_errors);
         assert!(mir_functions.len() >= 2, "??? ?? معالج ??? ????? ??????: {}", mir_functions.len());
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_text_processor",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_text_processor", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -2056,26 +1945,19 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? مصفوفة: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? كامل MIR");
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_array_multi",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_array_multi", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -2109,26 +1991,19 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? ??????: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? ???? MIR");
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_array",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_array", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -2158,26 +2033,19 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? مطابقه: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_match_pipe",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_match_pipe", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -2207,26 +2075,19 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? مطابقه: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_match_fat_arrow",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_match_fat_arrow", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -2255,26 +2116,19 @@ use crate::source_manager::FileId;
         assert!(analyzer.errors().is_empty(), "????? مطابقه: {:?}", analyzer.errors());
 
         let all_programs: Vec<&Program> = vec![&program];
-        let (mir_functions, type_context, mir_errors) = generate_mir_from_program(
+        let (mir_functions, mir_errors) = generate_mir_from_program(
             &all_programs,
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
             &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+&mut crate::semantic_arena::SemanticArena::new(),
         );
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
 
         let mut _arena = crate::semantic_arena::SemanticArena::new();
-        let mut _pool = crate::intern::InternPool::new();
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_match_default",
-            type_context,
-            &mut _arena,
-            &mut _pool,
+        let ir = generate_ir_from_mir(&mir_functions, "test_match_default", &mut _arena,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -2558,15 +2412,18 @@ fn test_compiler_lexer_sha_mir() {
     assert!(semantic_errors.is_empty(), "semantic errors: {:?}", semantic_errors);
 
     let all_programs: Vec<&Program> = vec![&program];
-    let (mir_functions, _, mir_errors) = crate::ast_to_mir::generate_mir_from_program(
+    let mut mir_sema = crate::semantic_arena::SemanticArena::new();
+    let mut pool = crate::intern::InternPool::new();
+    mir_sema.set_pool(pool);
+    let (mir_functions, mir_errors) = crate::ast_to_mir::generate_mir_from_program(
         &all_programs,
         &analyzer.get_structs_snapshot(),
         &analyzer.get_enums_snapshot(),
         &analyzer.get_required_instantiations_snapshot(),
         &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+        &mut mir_sema,
     );
+    pool = mir_sema.take_pool();
     assert!(mir_errors.is_empty(), "MIR errors: {:?}", mir_errors);
     assert!(!mir_functions.is_empty(), "should generate MIR functions");
 }
@@ -2594,14 +2451,14 @@ fn test_compiler_self_host_pipeline() {
     let semantic_errors = analyzer.errors();
     assert!(semantic_errors.is_empty(), "semantic errors: {:?}", semantic_errors);
     let all_programs: Vec<&Program> = vec![&program];
-    let (mir_functions, _, mir_errors) = crate::ast_to_mir::generate_mir_from_program(
+    let mut mir_sema = crate::semantic_arena::SemanticArena::new();
+    let (mir_functions, mir_errors) = crate::ast_to_mir::generate_mir_from_program(
         &all_programs,
         &analyzer.get_structs_snapshot(),
         &analyzer.get_enums_snapshot(),
         &analyzer.get_required_instantiations_snapshot(),
         &analyzer.get_instantiated_struct_types_snapshot(),
-
-            &crate::semantic_arena::SemanticArena::new(),
+        &mut mir_sema,
     );
     assert!(mir_errors.is_empty(), "MIR errors: {:?}", mir_errors);
     assert!(!mir_functions.is_empty(), "should generate MIR functions");

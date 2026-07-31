@@ -310,6 +310,7 @@ impl<'a> Lexer<'a> {
         keywords.insert("غير_امن", Token::Unsafe);
         keywords.insert("مباشر", Token::Unsafe);
         keywords.insert("متغير", Token::Var);
+        keywords.insert("دع", Token::Var);
         keywords.insert("اطبع", Token::Print);
         keywords.insert("اذا", Token::If);
         keywords.insert("إذا", Token::If);

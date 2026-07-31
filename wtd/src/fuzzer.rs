@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::panic;
 use std::fs;
 use crate::semantic_arena::SemanticArena;
-use crate::intern::InternPool;
 
 /// Pseudo-random number generator using Xorshift64
 pub struct SimpleRng {
@@ -256,16 +255,16 @@ pub fn test_compile(source: &str) -> Result<(), String> {
         }
 
         // AST to MIR
-        let (mir_functions, type_context, mir_errors) = {
+        let (mir_functions, mir_errors) = {
             let programs = [&normalized];
-            let semantic = crate::semantic_arena::SemanticArena::new();
+            let mut semantic = crate::semantic_arena::SemanticArena::new();
             crate::ast_to_mir::generate_mir_from_program(
                 &programs[..],
                 &analyzer.get_structs_snapshot(),
                 &analyzer.get_enums_snapshot(),
                 &analyzer.get_required_instantiations_snapshot(),
                 &analyzer.get_instantiated_struct_types_snapshot(),
-                &semantic,
+                &mut semantic,
             )
         };
 
@@ -289,13 +288,10 @@ pub fn test_compile(source: &str) -> Result<(), String> {
 
         // MIR to IR
         let mut fuzz_arena = SemanticArena::new();
-        let mut fuzz_pool = InternPool::new();
         let _mir_ir = crate::mir_to_ir::generate_ir_from_mir(
             &mir_functions,
             "fuzz_module",
-            type_context,
             &mut fuzz_arena,
-            &mut fuzz_pool,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
@@ -306,10 +302,12 @@ pub fn test_compile(source: &str) -> Result<(), String> {
         let (arena, root) = crate::convert::convert_program(&normalized, &mut pool, &mut spans);
 
         let mut sema = crate::semantic_arena::SemanticArena::new();
-        sema.analyze(&arena, root, &pool);
+        sema.set_pool(pool);
+        sema.analyze(&arena, root);
+        let _pool = sema.take_pool();
 
         if sema.valid {
-            let mut a2m = crate::arena_to_mir::ArenaToMir::new(&pool);
+            let mut a2m = crate::arena_to_mir::ArenaToMir::new(&sema);
             let (arena_mir_functions, arena_mir_errors) = a2m.generate_mir(&arena, &sema, root);
 
             if arena_mir_errors.is_empty() {
@@ -320,9 +318,7 @@ pub fn test_compile(source: &str) -> Result<(), String> {
                 let _arena_ir = crate::mir_to_ir::generate_ir_from_mir(
                     &arena_mir_functions,
                     "arena_fuzz_module",
-                    a2m.type_context,
                     &mut sema,
-                    &mut pool,
                     &HashMap::new(),
                     &HashMap::new(),
                 );

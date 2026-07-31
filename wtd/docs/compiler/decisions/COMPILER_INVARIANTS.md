@@ -77,7 +77,7 @@ Arena هو المالك الوحيد لـ `NodeId`. لا يوجد كود خار�
 - **النطاق**: `ast_to_mir.rs` و `arena_to_mir.rs`
 - **لماذا**: تخمين النوع = حذف معلومات = أخطاء وقت التشغيل
 - **عقوبة الكسر**: رفض PR، مطلوب اختبار golden
-- **المرجع**: `src/ast_to_mir.rs:1059` (دالة `resolve_type_from_identifier` — `#[deprecated]`)
+- **المرجع**: `src/ast_to_mir.rs` (دالة `legacy_type_adapter` — للمسار القديم فقط)
 
 ### I-012: LLVM lowering never reparses source text
 
@@ -196,6 +196,51 @@ Arena هو المالك الوحيد لـ `NodeId`. لا يوجد كود خار�
 
 ---
 
+## القسم 6: Const Generics (CG) Invariants
+
+> تم إضافة هذا القسم بعد إكمال **I7 (Const Generics — `Array<T, N>`)**،
+> لضمان عدم فقدان معلومات `ConstExpr` عبر مراحل المترجم.
+
+### I-043 (CG-1): No stage may drop ConstExpr to None
+
+لا يجوز لأي مرحلة إسقاط `ConstExpr` إلى `None` إلا إذا كان النوع ديناميكيًا أصلًا.
+
+- **النطاق**: جميع مراحل التحويل (`semantic_arena.rs`, `arena_to_mir.rs`, `semantic.rs`, `ast_to_mir.rs`, `trait_checker.rs`, `mangling.rs`)
+- **لماذا**: silent corruption — النوع `Array<T, 8>` يصبح `Array<T>` بدون تحذير
+- **عقوبة الكسر**: فشل اختبارات الـ MIR pipeline (`test_array_const_expr_preserved_through_*`)
+- **المرجع**: `I7.4.4`, `src/semantic_arena.rs:1081`, `src/arena_to_mir.rs:169`
+
+### I-044 (CG-2): All specialization must pass through `substitute_const_expr()`
+
+جميع عمليات specialization للمعاملات الثابتة يجب أن تمر عبر `substitute_const_expr()`.
+
+- **النطاق**: `specialize_type` في `ast_to_mir.rs`
+- **لماذا**: توجد دالة واحدة فقط لاستبدال `ConstExpr::Name` بقيمتها، وأي مسار آخر سيؤدي إلى عدم تناسق
+- **عقوبة الكسر**: اسم mangling غير متسق بعد الـ substitution
+- **المرجع**: `I7.2.4`, `src/const_eval.rs:154`, `src/ast_to_mir.rs:1479`
+
+### I-045 (CG-3): Mangling must use specialized ConstExpr, not parameter names
+
+الـ mangling يجب أن يعتمد على `ConstExpr` المتخصص (بعد الاستبدال)، وليس على أسماء المعاملات.
+
+- **النطاق**: `mangling.rs` — `mangle_const_expr()` و `shahin_type_encoding()`
+- **لماذا**: `Array<int, N>` بعد `N→8` يجب أن ينتج نفس الاسم الذي ينتجه `Array<int, 8>` مباشرة
+- **عقوبة الكسر**: تخصصان متطابقان قد ينتجان اسمين مختلفين (أو العكس)
+- **المرجع**: `I7.4.3`, `src/mangling.rs:67`
+- **اختبار التحقق**: `test_mangling_consistency_after_substitution`
+
+### I-046 (CG-4): TypeId must distinguish arrays by size
+
+`TypeId` يجب أن يميز بين `Array<T, 4>` و `Array<T, 8>` و `Array<T>` (بدون حجم).
+
+- **النطاق**: `SemanticArena::shahin_type_to_type_id` و `SemanticArena::intern_type`
+- **لماذا**: إذا أنتج `Array<int, 4>` و `Array<int, 8>` نفس `TypeId`، فسيتم معاملتهما كأنهما نفس النوع في MIR
+- **عقوبة الكسر**: monomorphization غير صحيحة (اختيار التخصص الخطأ)
+- **المرجع**: `I7.4.4`, `src/semantic_arena.rs:989`
+- **اختبار التحقق**: `test_array_sizes_differentiate_type_ids`, `test_array_dynamic_vs_fixed_different_type_ids`
+
+---
+
 ## الملحق: تاريخ الثوابت
 
 | الثابت | التاريخ | الحالة |
@@ -217,3 +262,7 @@ Arena هو المالك الوحيد لـ `NodeId`. لا يوجد كود خار�
 | I-040 | 2026-06 | ✅ نافذ |
 | I-041 | 2026-07 | ✅ نافذ (جديد مع Shahin Policy v1.1) |
 | I-042 | 2026-07 | ✅ نافذ (جديد مع Shahin Policy v1.1) |
+| I-043 (CG-1) | 2026-07 | ✅ نافذ (جديد — Const Generics I7) |
+| I-044 (CG-2) | 2026-07 | ✅ نافذ (جديد — Const Generics I7) |
+| I-045 (CG-3) | 2026-07 | ✅ نافذ (جديد — Const Generics I7) |
+| I-046 (CG-4) | 2026-07 | ✅ نافذ (جديد — Const Generics I7) |
