@@ -1,0 +1,36 @@
+# Build artifacts
+output.exe
+output.exe.ll
+*.obj
+*.o
+*.rcgu.o
+*.kilo
+lib.txt
+
+# Scratch / debug dumps (repo root and project root)
+arena_output.txt
+build_errors.txt
+build_errors2.txt
+build_errors3.txt
+build_out.txt
+debug_*.txt
+debug_test.rs
+find_closure.py
+fix_lib.py
+fix_tests.py
+old_ast_to_mir.rs
+old_mir_to_ir.rs
+old_type_context.rs
+old_type_props.rs
+temp.rs
+temp_size.*
+test_compile.*
+test_deref.kilo
+test_issue.rs
+test_type_inference.sha
+
+# Older root-level duplicate of docs/compiler/decisions/TECHNICAL_DEBT.md
+TECHNICAL_DEBT.md
+
+# Legacy docs tree at repo root; project docs live in wtd/docs/
+/docs/
