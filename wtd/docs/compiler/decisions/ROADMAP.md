@@ -22,10 +22,32 @@
 | I6.5 | Hardening (ProgressGuard, Monomorphization Audit, Unified Trait Diagnostics) | ✅ مغلقة |
 | I7 | Const Generics — `Array<T, N>` والدعم الثابت | ✅ مغلقة |
 | I8 | Generic Functions & Full Monomorphization | ✅ مغلقة |
-| I9 | Specialization — Default Impl Override مع التخصص | 🚧 قيد التطوير (I9.1) |
+| I9 | Specialization — Default Impl Override مع التخصص | 🚧 قيد التطوير (I9.2 — Candidate Ranking) |
 | I10 | Dynamic Dispatch — trait objects و vtables | 📋 مخطط |
 | I11 | Modules / Packages | 📋 مخطط |
 | I12 | Self-host Polishing / Beta | 📋 مخطط |
+
+---
+
+## سياسة الإصدارات (Versioning Policy — ADR-021)
+
+> أرقام الإصدارات تعبّر عن مراحل معمارية (راجع `ARCHITECTURE_DECISIONS.md` — ADR-021).
+
+| الإصدار | المحتوى |
+|---------|---------|
+| v0.6.x | إصلاحات أخطاء فقط فوق حقبة v0.6.0 |
+| v0.7.0 | اكتمال Specialization (I9) |
+| v0.8.0 | Dynamic Dispatch / Object Safety (I10) |
+| v1.0.0 | أول إصدار مستقر للاستخدام |
+
+## تفصيل I9 (Specialization)
+
+| الفرع | المحتوى | المرجع |
+|-------|---------|--------|
+| I9.1 | Default Impl Override — concrete wins per-method | ✅ منفّذ (880/880) |
+| I9.2 | Candidate Ranking — ترتيب المرشحين وكسر التعادل | 📝 `docs/compiler/specialization-candidate-ranking.md` |
+| I9.3 | Partial Specialization — impls بقيود جزئية | 📋 مخطط |
+| I9.4 | Diagnostic Polish — Ambiguous/Coherence | 📋 مخطط |
 
 ---
 

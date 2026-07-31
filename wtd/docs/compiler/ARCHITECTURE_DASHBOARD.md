@@ -5,16 +5,17 @@
 
 ---
 
-## Current Status (2026-07-25 — PHASE G COMPLETE: InternPool owned by SemanticArena)
+## Current Status (2026-07-31 — v0.6.0 TAGGED: Architecture Epoch I6 → I9.1, I9.2 in progress)
 
 ### Core Health
 
 | Indicator | Current | Target | Status |
 |-----------|---------|--------|--------|
-| Unit Tests | 713/713 | 100% | ✅ |
+| Unit Tests | 880/880 | 100% | ✅ |
 | Architecture CI | 33/33 | 100% | ✅ |
 | Active Invariants | 16 | — | ✅ |
-| Constitutional ADRs | 3 (ADR-017, ADR-018, ADR-019) | — | ✅ |
+| Constitutional ADRs | 4 (ADR-017, ADR-018, ADR-019, ADR-021) | — | ✅ |
+| Release Tag | v0.6.0 | — | ✅ |
 
 ### Type Identity Migration (INV-16)
 
@@ -179,8 +180,8 @@ I6 ✅  I6.5 ✅  I7 ✅  I8 ✅  →  I9 Specialization (in progress)
 | I6.5 | Hardening (ProgressGuard, Monomorphization Audit, Diagnostics) | ✅ Closed |
 | I7 | Const Generics — `Array<T, N>` | ✅ Closed |
 | I8 | Generic Functions & Full Monomorphization | ✅ Closed (876 tests) |
-| I9 | Specialization — Default Impl Override | 🚧 In Progress (I9.1 dispatch) |
-| I10 | Dynamic Dispatch — trait objects, vtables | 📋 Planned |
+| I9 | Specialization — Default Impl Override | 🚧 In Progress (I9.2 — Candidate Ranking) |
+| I10 | Dynamic Dispatch — trait objects, vtables | 📋 Planned (v0.8.0) |
 
 ---
 
