@@ -8,7 +8,7 @@
 | **المرحلة** | I9.2 |
 | **التاريخ** | 2026-07-31 |
 | **المرجع** | v0.6.0 (Architecture Epoch) |
-| **الحالة** | Design Spec — معتمدة للتنفيذ |
+| **الحالة** | Design Spec معتمدة — Phase A (بنية المرشحين) منفّذة ومختبَرة |
 
 ---
 
@@ -52,20 +52,26 @@ I9.2 يعمّم إلى **ترتيب مرشحين كامل** (Candidate Ranking) 
 
 | المستوى | الحالة |
 |---------|--------|
-| Rank 1 (exact concrete) vs Rank 5 (default) | ✅ منفّذ في I9.1 (`patch_trait_bound_calls` / `resolve_trait_bound_call`) |
-| Rank 6 (no candidate → error) | ✅ منفّذ (I8.3 — trait bound error) |
-| Rank 2 (concrete with satisfied bounds) | ⬜ هدف I9.2 |
-| Rank 3/4 (generic impls — أضيق/أعم) | ⬜ هدف I9.2 |
-| Tie-breaking + Ambiguous diagnostic | ⬜ هدف I9.2 |
+| Rank 1 (exact concrete) vs Rank 5 (default) | ✅ منفّذ (Phase A — `RegistryCandidateProvider` / `DefaultCandidateProvider`) |
+| Rank 6 (no candidate → error) | ✅ منفّذ (Phase A — `SelectionError::NoCandidates` → `unresolved_trait_call`) |
+| Ambiguous (تساوي في نفس الـ Rank) | ✅ منفّذ (Phase A — `select_winner` → `overlapping_impl` diagnostic) |
+| Determinism (معيار ثانوي + مفتاح حاسم) | ✅ منفّذ (Phase A — `rank_candidates`: Rank ثم declared_at ثم mir_name) |
+| Rank 2 (concrete with satisfied bounds) | ⬜ **I9.3** — يحتاج قيد `حيث` في النحو |
+| Rank 3/4 (generic impls — أضيق/أعم) | ⬜ **I9.3** — يحتاج تسجيل generic impls في الـ registry |
 
 ## التخطيط التنفيذي (Mapping to Code)
 
 | المكوّن | الدور في I9.2 |
 |---------|--------------|
-| `src/arena_to_mir.rs` — `resolve_trait_bound_call` / `patch_trait_bound_calls` | نقطة تطبيق الترتيب واختيار الفائز |
-| `src/trait_checker.rs` — `TraitImplRegistry` | مصدر المرشحين (impls) |
-| `src/trait_resolution.rs` | تحليل قوائم الـ impls وتصنيفها إلى Ranks |
-| `src/trait_diagnostics.rs` | رسالة Ambiguous specialization الموحدة |
+| `src/arena_to_mir.rs` — `CandidateProvider` / `Candidate` / `CandidateRank` | بنية جمع المرشحين وتصنيفهم (Phase A) |
+| `src/arena_to_mir.rs` — `RegistryCandidateProvider` | مصدر Rank 1 من `TraitImplRegistry` (بديل `resolve_trait_bound_call`) |
+| `src/arena_to_mir.rs` — `DefaultCandidateProvider` | مصدر Rank 5 (الطرق الافتراضية، مفتاح `Trait@method`) |
+| `src/arena_to_mir.rs` — `CompositeProvider` | دمج المصادر بترتيب أولوية ثابت (منفّذ، الإضافة المعلّقة لاحقًا) |
+| `src/arena_to_mir.rs` — `rank_candidates` / `select_winner` / `SelectionError` | الترتيب، كسر التعادل، خطأ Ambiguous |
+| `src/arena_to_mir.rs` — `patch_trait_bound_calls` | نقطة التطبيق: جمع → ترتيب → اختيار → إرسال (dispatch) |
+| `src/trait_checker.rs` — `TraitImplRegistry` | مصدر المرشحين (impls) — **مجمّد (Frozen)** كـ trait → type → methods |
+| `src/trait_resolution.rs` | تحليل قوائم الـ impls وتصنيفها إلى Ranks — يُستكمل في I9.3 |
+| `src/trait_diagnostics.rs` | رسالة Ambiguous specialization الموحدة (يُعاد استخدام `overlapping_impl`) |
 | `src/name_sanitizer.rs` | مفاتيح الـ registry الخام `Struct#method` → أسماء MIR القياسية |
 
 ## معايير القبول (Acceptance Criteria)
@@ -75,9 +81,14 @@ I9.2 يعمّم إلى **ترتيب مرشحين كامل** (Candidate Ranking) 
 3. اختبار Determinism: تكرار البناء لنفس البرنامج → MIR مطابق حرفيًا.
 4. جميع اختبارات v0.6.0 (880 ناجحة / 0 فاشلة) تبقى خضراء — لا Regression.
 
+> **Phase A (منفّذ)**: البنود 2–4 خضراء + Ranks 1/5/6 (889 اختبارًا ناجحًا / 0 فاشلة).
+> **Phase B (I9.3)**: البند 1 للـ Ranks 2/3/4 — يتطلب تعديل النحو بقيد `حيث` (أمر معماري ADR-009).
+
 ## المراجع
 
 - ADR-020 — Roadmap Renumbering (Generics قبل Specialization)
 - `docs/compiler/trait-resolution.md` — آلية حل استدعاءات الصفات
 - `docs/compiler/performance-baseline.md` — خط الأساس (880/880)
 - ADR-021 — سياسة الإصدارات (v0.7.0 = اكتمال Specialization)
+- `docs/compiler/i9-2-impl-selection-audit.md` — تدقيق آلية اختيار الـ impl الحالية (قبل Phase A)
+- `docs/compiler/decisions/ARCHITECTURE_DECISIONS.md` — ADR-022 (نطاق I9.2: بنية المرشحين بلا تغيير نحو)

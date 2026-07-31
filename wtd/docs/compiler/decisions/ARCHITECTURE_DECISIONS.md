@@ -1652,3 +1652,61 @@ Generics/Monomorphization → Coherence → Specialization
 - `docs/compiler/ARCHITECTURE_DASHBOARD.md` — لوحة تتبع المراحل
 - `docs/compiler/specialization-candidate-ranking.md` — تصميم I9.2 (يحدد اكتمال v0.7.0)
 - `v0.6.0` — Tag لحقبة I6 → I9.1
+
+## ADR-022: نطاق I9.2 — بنية المرشحين بلا تغيير نحو (Scope of I9.2)
+
+| الحقل | القيمة |
+|--------|--------|
+| **التاريخ** | 2026-07-31 |
+| **الحالة** | ✅ مقبول (Accepted) |
+| **المالك** | فريق المترجم |
+| **النوع** | قياسي (Standard) |
+
+> **ADR-022 يحدد نطاق I9.2 إلى بنية المرشحين (Candidate Pipeline) فقط، ويفصل القدرات التخصصية الجديدة (generic/blanket impls) في I9.3** بوصفها ميزة مستقلة تتطلب تعديل النحو.
+
+### السياق (Context)
+
+يحدد `specialization-candidate-ranking.md` ترتيب المرشحين من Rank 1 إلى 6. تدقيق `i9-2-impl-selection-audit.md` أظهر أن:
+- `TraitImplRegistry` الحالي يخزن **impl واحد فقط لكل زوج (trait, type)** — لا يوجد تسجيل لأكثر من impl ولا impls عامة.
+- النحو الحالي (`parse_impl_trait_statement`) يقبل فقط `Identifier | Type` كهدف — **لا يوجد** شرط `حيث` (bounds) على الـ impl.
+- خطأ واحد `resolve_trait_bound_call` — بحث بالمفتاح الدقيق وإرجاع أول تطابق.
+
+إضافة قدرات جديدة (generic impls, bounds) الآن تعني تعديل Grammar 1.0 — وهو مجمّد بموجب ADR-009 ويتطلب اعتمادًا معماريًا واختبارات نحو واسعة.
+
+### القرار (Decision)
+
+**I9.2 = Architecture Refactor فقط (Phase A):**
+
+1. **`TraitImplRegistry` مجمّد (Frozen)** — يبقى `trait → type → methods`؛ أي تغيير في بنيته لاحقًا يكون خارج نطاق I9.2.
+2. تُبنى طبقة **`CandidateProvider`** فوق الـ registry دون تغييره: `RegistryCandidateProvider` (Rank 1)، `DefaultCandidateProvider` (Rank 5)، `CompositeProvider` (دمج المصادر).
+3. **Phase A سلوكي-محافظ (behavior-preserving)**: المصادر الحالية تُعيد 0..=1 مرشح — لا توجد حالات Ambiguous جديدة في البرامج الحالية.
+4. المرشحات العامة (Ranks 2/3/4) تصبح **I9.3 Generic Impl Support** — ميزة مستقلة:
+   - تتطلب تعديل Grammar 1.0 بشرط `حيث` على الـ impl (أمر معماري بموجب ADR-009).
+   - تتطلب توسيع الـ registry لتسجيل أكثر من impl لكل (trait, type).
+   - تستفيد من بنية المرشحين التي بُنيت في Phase A دون إعادة تصميم.
+5. `select_winner` يرفض التعادل في نفس الـ Rank بـ **Ambiguous** — لم يعد يُسمح بـ "أول مرشح يصل".
+6. تحديد الحتمية: الترتيب = Rank ثم `declared_at` (ترتيب الإعلان) ثم `mir_name` (معيار حاسم نهائي).
+
+### البدائل المرفوضة (Rejected Alternatives)
+
+| البديل | سبب الرفض |
+|--------|-----------|
+| تضمين generic impls في I9.2 | يفتح النحو المجمد (ADR-009) ويضاعف حجم التغيير؛ يصعب مراجعة بنية المرشحين بمعزل |
+| إعادة هيكلة `TraitImplRegistry` الآن | كسر العزل (isolation)؛ يخلط refactor مع ميزة جديدة في نفس المراجعة |
+| ترقية `resolve_trait_bound_call` مباشرة (بدون طبقة مزودين) | لا يوجد نمط تمديد: كل مصدر جديد يتطلب تعديل الدالة نفسها |
+| Ambiguous يختار "أول مرشح" | يكسر معيار القبول 2 (Ambiguous → Coherence) ويخفي أخطاء المستخدم |
+
+### النتائج (Consequences)
+
+- **إيجابي:** نقطة تمديد واحدة (`CandidateProvider`) لاستقبال I9.3 بمجرد إضافة مزوّد جديد.
+- **إيجابي:** `TraitImplRegistry` مجمّد → نطاق المراجعة صغير (ملف واحد `arena_to_mir.rs` أساسًا).
+- **إيجابي:** أول خطأ Ambiguous قابل للرصد مع تشخيص موحد فور وصول مزوّد ثانٍ في المستقبل.
+- **سلبي:** Ranks 2/3/4 لن تكتمل إلا في I9.3 — v0.7.0 (اكتمال Specialization) يتقدم بعد I9.3.
+- **سلبي:** `declared_at` الحالي ثابت (`0`) لكل المرشحين من الـ registry — المعيار الثانوي الفعلي الآن هو `mir_name` حتى يصل تسجيل ترتيب الإعلان في I9.3.
+
+### المراجع
+
+- ADR-009 — Grammar 1.0 (النحو المجمد)
+- `docs/compiler/specialization-candidate-ranking.md` — تصميم I9.2 (الجدول الكامل للـ Ranks)
+- `docs/compiler/i9-2-impl-selection-audit.md` — التدقيق الذي حفّز هذا القرار
+- `docs/compiler/decisions/ROADMAP.md` — I9.3 Generic Impl Support
