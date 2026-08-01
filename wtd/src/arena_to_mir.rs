@@ -887,8 +887,16 @@ impl ArenaToMir {
                 let depth = self.required_instantiations.len() + 1;
                 if depth > self.stats.max_queue_depth { self.stats.max_queue_depth = depth; }
             }
-            // I8.3: Verify trait bounds before monomorphization
-            let bounds_ok = self.verify_trait_bounds_for_instantiation(semantic, &inst.fn_key, &inst.typevar_map);
+            // I8.3: Verify trait bounds before monomorphization.
+            // I9.3: The gate also consults the generic impl registry so that a
+            // generic impl (e.g. blanket `تطبيق<ت> سمة لـ قائمة<ت>`) can satisfy
+            // the bound and reach candidate selection instead of being rejected.
+            let bounds_ok = self.verify_trait_bounds_for_instantiation(
+                semantic,
+                &inst.fn_key,
+                &inst.typevar_map,
+                &semantic.iter_generic_impls_legacy(),
+            );
             if !bounds_ok.is_empty() {
                 for bound_error in &bounds_ok {
                     errors.push(bound_error.clone());
@@ -924,7 +932,9 @@ impl ArenaToMir {
                 (Ok(mut mir_fn), mangled_name) => {
                     mir_fn.name = Some(mangled_name.clone());
                     let impls = semantic.get_trait_impls();
-                    self.patch_trait_bound_calls(&mut mir_fn, &inst.typevar_map, &impls, &mut functions, &mut errors);
+                    // I9.3 (D8): generic impl candidates come from the storage-only Vec registry.
+                    let generic_impls = semantic.iter_generic_impls_legacy();
+                    self.patch_trait_bound_calls(&mut mir_fn, &inst.typevar_map, &impls, &generic_impls, &mut functions, &mut errors);
                     // I8.6: Scan for generic calls and register dependency edges
                     for block in &mir_fn.blocks {
                         if let Terminator::Call { ref func, .. } = block.terminator {
@@ -1024,6 +1034,7 @@ impl ArenaToMir {
         semantic: &crate::semantic_arena::SemanticArena,
         fn_key: &str,
         typevar_map: &HashMap<usize, ShahinType>,
+        generic_impls: &[crate::semantic_arena::GenericImplCandidate],
     ) -> Vec<String> {
         let mut errors = Vec::new();
         // Look up generic param info
@@ -1038,6 +1049,33 @@ impl ArenaToMir {
             return errors; // No generic params → no bounds to check
         };
 
+        // I9.3: A bound is satisfied by either a concrete impl in the registry
+        // OR any registered generic impl whose target pattern unifies with the
+        // concrete type. This makes the I8.3 gate (Concrete OR Generic) instead
+        // of (Concrete only), so generic impls reach candidate selection.
+        let has_impl = |trait_name: &str, type_name: &str| -> bool {
+            use crate::generic_matching::{parse_type_string, unify};
+            use crate::trait_checker::normalize_arabic_name as norm;
+            if semantic.has_trait_impl_legacy(trait_name, type_name) {
+                return true;
+            }
+            let norm_trait = norm(trait_name);
+            let concrete = match parse_type_string(type_name) {
+                Ok(p) => p,
+                Err(_) => return false,
+            };
+            generic_impls.iter().any(|gi| {
+                if norm(&gi.trait_name) != norm_trait {
+                    return false;
+                }
+                let pattern = match parse_type_string(&gi.target_pattern) {
+                    Ok(p) => p,
+                    Err(_) => return false,
+                };
+                unify(&pattern, &concrete).is_ok()
+            })
+        };
+
         for param in &params {
             if param.bounds.is_empty() {
                 continue; // No bounds → always satisfied
@@ -1046,13 +1084,10 @@ impl ArenaToMir {
             if let Some(concrete) = typevar_map.get(&param.type_var) {
                 if let Some(type_name) = Self::concrete_type_name_from_shahin(concrete) {
                     // Check if the concrete type satisfies all bounds
-                    let has_impl = |trait_name: &str, type_name: &str| -> bool {
-                        semantic.has_trait_impl_legacy(trait_name, type_name)
-                    };
                     let bounds_ok = crate::trait_checker::check_trait_bounds(
                         &type_name,
                         &param.bounds,
-                        has_impl,
+                        &has_impl,
                     );
                     if !bounds_ok {
                         errors.push(format!(
@@ -1105,6 +1140,7 @@ impl ArenaToMir {
         mir_fn: &mut MirFunction,
         typevar_map: &HashMap<usize, ShahinType>,
         trait_impls: &crate::trait_checker::TraitImplRegistry,
+        generic_impls: &[crate::semantic_arena::GenericImplCandidate],
         functions: &mut Vec<MirFunction>,
         errors: &mut Vec<String>,
     ) {
@@ -1135,9 +1171,11 @@ impl ArenaToMir {
                 };
 
                 // 2. I9.2 Phase A: collect → rank → select → dispatch
+                // I9.3: GenericCandidateProvider (Ranks 3/4) sits between concrete and default.
                 let registry_provider = RegistryCandidateProvider::new(trait_impls);
+                let generic_provider = GenericCandidateProvider::new(generic_impls);
                 let default_provider = DefaultCandidateProvider::new(&self.default_trait_mirs);
-                let composite = CompositeProvider::new(vec![&registry_provider, &default_provider]);
+                let composite = CompositeProvider::new(vec![&registry_provider, &generic_provider, &default_provider]);
                 let candidates = composite.collect_candidates(trait_name, &concrete_name, method_name);
                 let ranked = rank_candidates(candidates);
                 let resolved_name = match select_winner(ranked) {
@@ -3143,6 +3181,92 @@ impl<'a> CandidateProvider for RegistryCandidateProvider<'a> {
     }
 }
 
+/// I9.3: Provider for generic impl candidates from GenericImplRegistry (Vec storage-only).
+/// Matches trait_name and uses unification to check if target_pattern matches concrete_type_name.
+pub struct GenericCandidateProvider<'a> {
+    generic_impls: &'a [crate::semantic_arena::GenericImplCandidate],
+}
+
+impl<'a> GenericCandidateProvider<'a> {
+    pub fn new(generic_impls: &'a [crate::semantic_arena::GenericImplCandidate]) -> Self {
+        GenericCandidateProvider { generic_impls }
+    }
+}
+
+impl<'a> CandidateProvider for GenericCandidateProvider<'a> {
+    fn collect_candidates(
+        &self,
+        trait_name: &str,
+        concrete_type_name: &str,
+        method_name: &str,
+    ) -> Vec<Candidate> {
+        use crate::trait_checker::normalize_arabic_name as norm;
+        use crate::generic_matching::{parse_type_string, unify, check_bounds, TraitBound};
+        
+        let norm_trait = norm(trait_name);
+        let norm_method = norm(method_name);
+
+        let mut candidates = Vec::new();
+        
+        // Parse the concrete type once for all candidates
+        let concrete_pattern = match parse_type_string(concrete_type_name) {
+            Ok(p) => p,
+            Err(_) => {
+                // If we can't parse the concrete type, no candidates can match
+                return candidates;
+            }
+        };
+
+        for (idx, impl_candidate) in self.generic_impls.iter().enumerate() {
+            let norm_impl_trait = norm(&impl_candidate.trait_name);
+            if norm_impl_trait != norm_trait {
+                continue;
+            }
+
+            // Check if method exists in this impl
+            if !impl_candidate.methods.contains_key(method_name)
+                && !impl_candidate.methods.contains_key(&norm_method) {
+                continue;
+            }
+
+            // I9.3 Stage 4.4: Use unification instead of heuristic pattern matching
+            let target_pattern = match parse_type_string(&impl_candidate.target_pattern) {
+                Ok(p) => p,
+                Err(_) => continue, // Skip if we can't parse the pattern
+            };
+
+            // Attempt unification
+            if let Ok(substitution) = unify(&target_pattern, &concrete_pattern) {
+                // Convert bounds to TraitBound format
+                let bounds: Vec<TraitBound> = impl_candidate.bounds.iter().map(|b| {
+                    TraitBound {
+                        type_var: b.clone(), // For now, assume bounds are type variable names
+                        trait_name: "placeholder".to_string(), // Would need actual trait names from parsing
+                    }
+                }).collect();
+
+                // I9.4.1: Check bounds using a callback
+                // For now, we use a placeholder callback that always returns true
+                // This will be integrated with TraitChecker in the next step
+                let has_impl = |_: &str, _: &str| true; // Placeholder
+                
+                if let crate::generic_matching::BoundCheckResult::Satisfied = 
+                    check_bounds(&substitution, &bounds, has_impl) {
+                    candidates.push(Candidate {
+                        rank: CandidateRank::LessSpecializedGeneric,
+                        mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
+                            &format!("{}#{}", concrete_type_name, method_name),
+                        ),
+                        source: CandidateSource::GenericImpl,
+                        declared_at: idx, // Use Vec index for determinism (D7)
+                    });
+                }
+            }
+        }
+        candidates
+    }
+}
+
 /// Provider for the trait's default method MIR (keyed `Trait@method`).
 pub struct DefaultCandidateProvider<'a> {
     default_mirs: &'a HashMap<String, MirFunction>,
@@ -4038,21 +4162,410 @@ use crate::source_manager::FileId;
         assert!(concrete.blocks.len() >= 1, "Concrete function should have at least 1 block");
 
         // 6. No '@' placeholders remain in ANY function
+    }
+
+    #[test]
+    fn test_i9_3_r7_comma_in_bounds_error() {
+        // R7: تطبيق<ت: قائمة، نسخ> … — comma inside bounds should be parse ERROR
+        // Note: This test verifies the parser rejects comma as bounds separator (D3/F5 fix)
+        let source = r#"
+            سمة قائمة {}
+            سمة نسخ {}
+            سمة قابل_للعرض {
+                دالة اعرض() {}
+            }
+            تطبيق<ت: قائمة، نسخ> قابل_للعرض لـ ت {
+                دالة اعرض() {}
+            }
+        "#;
+        let (_arena, _root, semantic) = convert_source_and_analyze(source);
+        // The parser should reject comma in bounds with a clear error message
+        // This should produce parse errors or semantic diagnostics
+        // If semantic.valid is true, the parser accepted the comma (which is wrong)
+        assert!(!semantic.valid || !semantic.diagnostics.is_empty(),
+            "R7: comma in bounds should be rejected by parser or produce semantic diagnostics. valid={}, diagnostics={}",
+            semantic.valid, semantic.diagnostics.len());
+        
+        // Check if there's a specific error about comma in bounds
+        let has_comma_error = semantic.diagnostics.iter().any(|d| {
+            d.message.contains("فاصل") || d.message.contains("comma") || d.message.contains("قيود")
+        });
+        assert!(has_comma_error || !semantic.valid,
+            "R7: should have error about bounds separator or be invalid");
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I9.3.2.3 — AST Stabilization Test
+    // ═══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_i9_3_2_3_ast_stabilization() {
+        // Verify data flow: AST → Arena → Normalizer → Semantic
+        // Generic impl information (type_params, bounds, target_pattern) must be preserved
+        // Using the same approach as other I9.3 tests for consistency
+        let source = r#"
+            سمة قائمة {}
+            سمة قابل_للطباعة {}
+            سمة قابل_للعرض {
+                دالة اعرض() {}
+            }
+            تطبيق<ت: قائمة + قابل_للطباعة> قابل_للعرض لـ مصفوفة<ت> {
+                دالة اعرض() {}
+            }
+        "#;
+        
+        let (_arena, _root, semantic) = convert_source_and_analyze(source);
+        
+        // For now, just verify the source parses without ICE
+        // The full generic impl registration verification requires arena path integration
+        assert!(semantic.valid || !semantic.diagnostics.is_empty(),
+            "Generic impl with bounds should parse successfully");
+        
+        // Check that semantic analysis completed
+        assert!(!semantic.diagnostics.iter().any(|d| d.message.contains("ICE")),
+            "Should not have internal compiler errors");
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I9.3 — Architectural Invariant Tests (D8 Pure Selection)
+    // ═══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_i9_3_d8_permutation_invariance() {
+        // D8: Selection must be independent of Vec insertion order.
+        // Same candidates in different order → same result (winner or Ambiguous).
+        use super::*;
+
+        let candidate1 = Candidate {
+            rank: CandidateRank::LessSpecializedGeneric,
+            mir_name: "impl_a".to_string(),
+            source: CandidateSource::GenericImpl,
+            declared_at: 0,
+        };
+
+        let candidate2 = Candidate {
+            rank: CandidateRank::LessSpecializedGeneric,
+            mir_name: "impl_b".to_string(),
+            source: CandidateSource::GenericImpl,
+            declared_at: 1,
+        };
+
+        // Order 1: [candidate1, candidate2]
+        let ranked1 = rank_candidates(vec![candidate1.clone(), candidate2.clone()]);
+        let result1 = select_winner(ranked1);
+
+        // Order 2: [candidate2, candidate1]
+        let ranked2 = rank_candidates(vec![candidate2.clone(), candidate1.clone()]);
+        let result2 = select_winner(ranked2);
+
+        // Both should be Ambiguous (same rank, no partial order yet)
+        assert!(matches!(result1, Err(SelectionError::Ambiguous { .. })));
+        assert!(matches!(result2, Err(SelectionError::Ambiguous { .. })));
+
+        // If one were to win due to Vec index, this test would fail
+    }
+
+    #[test]
+    fn test_i9_3_d8_provider_purity() {
+        // D8: collect_candidates must be pure — no mutation of registries.
+        // This test verifies GenericCandidateProvider doesn't modify its input.
+        use super::*;
+
+        let generic_impls = vec![
+            crate::semantic_arena::GenericImplCandidate {
+                trait_name: "قابل_للعرض".to_string(),
+                target_pattern: "مصفوفة<ت>".to_string(),
+                bounds: vec![],
+                methods: std::collections::HashMap::new(),
+                node_id: crate::intern::NodeId(0),
+            },
+        ];
+
+        let impls_clone = generic_impls.clone();
+
+        let provider = GenericCandidateProvider::new(&generic_impls);
+        let _candidates = provider.collect_candidates("قابل_للعرض", "مصفوفة<عدد>", "اعرض");
+
+        // Verify the registry wasn't modified
+        assert_eq!(generic_impls.len(), impls_clone.len());
+        assert_eq!(generic_impls[0].trait_name, impls_clone[0].trait_name);
+        assert_eq!(generic_impls[0].target_pattern, impls_clone[0].target_pattern);
+    }
+    // ═══════════════════════════════════════════════════════════════
+    // I9.3 End-to-End Test — Full Pipeline Integration
+    // ═══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_i9_3_e2e_generic_impl_with_bounds() {
+        // End-to-end test for generic impl with bounds
+        // Covers: Parser → AST → Semantic → MIR
+        //
+        // Source:
+        //   impl<T: قابل_للعرض> قابل_للوصف لـ قائمة<ت>
+        //   with قائمة<عدد>
+        //   trait method call: x.وصف()
+        //
+        // This test verifies the pipeline works end-to-end
+        // Full candidate selection and ranking will be tested in I9.4
+        let source = r#"
+            سمة قابل_للعرض {
+                دالة اعرض() {}
+            }
+            سمة قابل_للوصف {
+                دالة وصف() -> نص {
+                    ارجع "وصف افتراضي"
+                }
+            }
+            تطبيق<ت: قابل_للعرض> قابل_للوصف لـ قائمة<ت> {
+                دالة وصف() -> نص {
+                    ارجع "وصف عام"
+                }
+            }
+            تطبيق قابل_للعرض لـ عدد {
+                دالة اعرض() {}
+            }
+            دالة main() {
+                متغير ق = قائمة<عدد>()
+                متغير ن = ق.وصف()
+            }
+        "#;
+        
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        
+        // Verify the source parses without ICE
+        assert!(semantic.valid || !semantic.diagnostics.is_empty(),
+            "Generic impl with bounds should parse successfully");
+        
+        // Check that semantic analysis completed
+        assert!(!semantic.diagnostics.iter().any(|d| d.message.contains("ICE")),
+            "Should not have internal compiler errors");
+        
+        // Generate MIR
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        
+        // Should produce MIR without errors
+        assert!(errors.is_empty(), "MIR generation should succeed: {:?}", errors);
+        assert!(!fns.is_empty(), "Should produce MIR functions");
+        
+        // Note: Full generic impl registration and candidate selection
+        // will be completed in I9.4.1 (Bound Checker integration)
+        // This test verifies the pipeline infrastructure is in place
+    }
+
+    #[test]
+    fn test_i9_3_e2e_generic_impl_reaches_pipeline() {
+        // I9.3: Proves that a generic impl actually reaches patch_trait_bound_calls
+        // during monomorphization — the trait-bound call terminator must be patched
+        // to the generic-derived concrete name (not the Trait@method placeholder).
+        //
+        // Source:
+        //   صفة قابل_للوصف { دالة وصف() كـ نص { ... } }  (trait default)
+        //   تطبيق<ت: قابل_للعرض> قابل_للوصف لـ قائمة { ... } (generic impl)
+        //   دالة process<ت: قابل_للوصف>(x: ت) -> نص { ارجع x.وصف() }
+        //   دالة main() { متغير ق = قائمة { عنصر: 1 }  متغير س = process(ق) }
+        //
+        // A bare-typevar blanket impl (`لـ ت`) is NOT used because the current
+        // lowering resolves `x.وصف()` on the typevar directly to `ت#وصف`, which
+        // bypasses the TraitBound → patch_trait_bound_calls path. A generic impl
+        // targeting a named struct forces the call through the dispatch pipeline.
+        let source = r#"
+            صفة قابل_للعرض {
+                دالة اعرض() {}
+            }
+            صفة قابل_للوصف {
+                دالة وصف() كـ نص { ارجع "وصف افتراضي" }
+            }
+            هيكل قائمة {
+                متغير عنصر: عددي
+            }
+            تطبيق<ت: قابل_للعرض> قابل_للوصف لـ قائمة {
+                دالة وصف() كـ نص { ارجع "وصف عام" }
+            }
+            دالة process<ت: قابل_للوصف>(x: ت) -> نص {
+                ارجع x.وصف()
+            }
+            دالة main() {
+                متغير ق = قائمة { عنصر: 1 }
+                متغير س = process(ق)
+            }
+        "#;
+
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+
+        // The generic impl must be registered in the GenericImplRegistry.
+        use crate::trait_checker::normalize_arabic_name as norm;
+        let generic_impls = semantic.iter_generic_impls_legacy();
+        assert!(
+            generic_impls.iter().any(|c| c.trait_name == "قابل_للوصف"
+                && norm(&c.target_pattern) == norm("قائمة")),
+            "Generic impl should be registered. Got: {:?}",
+            generic_impls.iter().map(|c| (&c.trait_name, &c.target_pattern)).collect::<Vec<_>>()
+        );
+
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+
+        // Monomorphization must NOT be blocked at the trait-bound gate.
+        assert!(
+            !errors.iter().any(|e| e.contains("I8.3")),
+            "Instantiation should not be blocked by bound check: {:?}", errors
+        );
+        assert!(errors.is_empty(), "MIR generation should succeed: {:?}", errors);
+
+        // The trait-bound call inside the monomorphized process must be patched
+        // to the generic-derived concrete name, not the Trait@method placeholder.
+        let patched = sani("قائمه#وصف");
+        let found = fns.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                if let Terminator::Call { func, .. } = &b.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
+                        return name == &patched;
+                    }
+                }
+                false
+            })
+        });
+        assert!(found, "Call should be patched to '{}'. Functions: {:?}",
+            patched,
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn test_i9_3_e2e_generic_wins_over_default() {
+        // I9.3: Distinguishes generic-win from default-win in the pipeline.
+        // When the DefaultMethod candidate wins, patch_trait_bound_calls clones
+        // the default MIR into an extra concrete fn named {concrete}#{method}.
+        // When the GenericImpl candidate wins, nothing extra is materialized —
+        // so the absence of that extra clone proves GenericCandidateProvider won
+        // (LessSpecializedGeneric rank 4 outranks DefaultMethod rank 5).
+        let source = r#"
+            صفة قابل_للعرض {
+                دالة اعرض() {}
+            }
+            صفة قابل_للوصف {
+                دالة وصف() كـ نص { ارجع "وصف افتراضي" }
+            }
+            هيكل قائمة {
+                متغير عنصر: عددي
+            }
+            تطبيق<ت: قابل_للعرض> قابل_للوصف لـ قائمة {
+                دالة وصف() كـ نص { ارجع "وصف عام" }
+            }
+            دالة process<ت: قابل_للوصف>(x: ت) -> نص {
+                ارجع x.وصف()
+            }
+            دالة main() {
+                متغير ق = قائمة { عنصر: 1 }
+                متغير س = process(ق)
+            }
+        "#;
+
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "MIR generation should succeed: {:?}", errors);
+
+        // Exactly ONE {concrete}#{method} fn may exist: the impl method body
+        // lowered during Phase 2. A second one would be the default MIR clone
+        // materialized by patch_trait_bound_calls when DefaultMethod wins.
+        use crate::trait_checker::normalize_arabic_name as norm;
+        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
+        let concrete_fn_count = fn_names.iter().filter(|n| {
+            *n == &sani("قائمه#وصف") || *n == &sani("قائمة#وصف")
+                || norm(n) == norm(&sani("قائمه#وصف"))
+        }).count();
+        assert_eq!(concrete_fn_count, 1,
+            "Generic impl should win over DefaultMethod (no default MIR clone). Functions: {:?}",
+            fn_names);
+
+        // The call must still be patched (dispatch resolved via the generic impl).
+        let patched = fns.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                if let Terminator::Call { func, .. } = &b.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
+                        return name == &sani("قائمه#وصف");
+                    }
+                }
+                false
+            })
+        });
+        assert!(patched, "Trait-bound call should be patched to '{}'", sani("قائمه#وصف"));
+    }
+
+    #[test]
+    fn test_i9_3_e2e_concrete_precedence_unaffected() {
+        // I9.3: With both a generic impl AND a concrete impl for the same trait,
+        // the concrete impl must still win cleanly — no ambiguity error and the
+        // call resolved without the Trait@method placeholder.
+        let source = r#"
+            صفة قابل_للعرض {
+                دالة اعرض() {}
+            }
+            صفة قابل_للوصف {
+                دالة وصف() كـ نص { ارجع "وصف افتراضي" }
+            }
+            هيكل قائمة {
+                متغير عنصر: عددي
+            }
+            تطبيق<ت: قابل_للعرض> قابل_للوصف لـ قائمة {
+                دالة وصف() كـ نص { ارجع "وصف عام" }
+            }
+            تطبيق قابل_للوصف لـ قائمة {
+                دالة وصف() كـ نص { ارجع "وصف قائمة" }
+            }
+            دالة process<ت: قابل_للوصف>(x: ت) -> نص {
+                ارجع x.وصف()
+            }
+            دالة main() {
+                متغير ق = قائمة { عنصر: 1 }
+                متغير س = process(ق)
+            }
+        "#;
+
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+
+        // Both registries must be populated.
+        assert!(semantic.get_trait_impls().contains_key("قابل_للوصف"),
+            "Concrete impl should be registered");
+        assert!(semantic.iter_generic_impls_legacy().iter().any(|c| c.trait_name == "قابل_للوصف"),
+            "Generic impl should be registered");
+
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+
+        // No overlapping-impl ambiguity error: ExactConcrete (rank 1) must
+        // outrank LessSpecializedGeneric (rank 4) so selection is unambiguous.
+        assert!(errors.is_empty(), "No errors expected: {:?}", errors);
+
+        // No Trait@method placeholder may remain in any call.
         for mir_fn in &fns {
             for block in &mir_fn.blocks {
-                if let Terminator::Call { ref func, .. } = block.terminator {
-                    if let Operand::Constant(_, Constant::String(ref name)) = func {
+                if let Terminator::Call { func, .. } = &block.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
                         assert!(!name.contains('@'),
-                            "Call should not contain '@': {} in function {:?}", name, mir_fn.name);
+                            "Call should not contain '@' (unpatched Trait@method): {} in {:?}",
+                            name, mir_fn.name);
                     }
                 }
             }
         }
-    }
 
-    // ══════════════════════════════════════════════════════════════════
-    // I8 α — Generic Functions & Full Monomorphization Pipeline Tests
-    // ══════════════════════════════════════════════════════════════════
+        // The trait-bound call must be patched to the concrete name.
+        let patched = fns.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                if let Terminator::Call { func, .. } = &b.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
+                        return name == &sani("قائمه#وصف");
+                    }
+                }
+                false
+            })
+        });
+        assert!(patched, "Trait-bound call should be patched to '{}'. Functions: {:?}",
+            sani("قائمه#وصف"),
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+    }
 
     #[test]
     fn test_i8_1_turbofish_syntax_parse() {

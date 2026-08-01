@@ -367,7 +367,8 @@ impl<'a> Parser<'a> {
                             });
                             kind = TypeParameterKind::Const { ty };
                         } else {
-                            // Type param with trait bounds: T: قابل_للطباعة
+                            // Type param with trait bounds: T: قابل_للطباعة + نسخ
+                            // (ADR-009 Amendment 01 / D3 / F5: فاصل القيود + فقط — الـ Grammar هو المرجع)
                             loop {
                                 self.next_token();
                                 if let Token::Identifier(_) = &self.cur_token {
@@ -376,8 +377,14 @@ impl<'a> Parser<'a> {
                                         token: self.cur_token.clone(),
                                         value: Parser::identifier_value_from_token(&self.cur_token),
                                     });
-                                    if self.peek_token_is(Token::Comma) {
+                                    if self.peek_token_is(Token::Plus) {
                                         self.next_token();
+                                    } else if self.peek_token_is(Token::Comma) {
+                                        // I9.3.2.2 (F5): reject comma in bounds — Grammar requires + only
+                                        self.errors.push(
+                                            format!("خطأ نحوي: فاصل القيود يجب أن يكون '+' وليس ','. استخدم 'ت: قائمة + نسخ' بدلاً من 'ت: قائمة، نسخ'")
+                                        );
+                                        return vec![]; // Return empty to indicate error
                                     } else {
                                         break;
                                     }
@@ -391,6 +398,15 @@ impl<'a> Parser<'a> {
                         kind = TypeParameterKind::Const { ty: None };
                     }
                     params.push(TypeParameter { name: param_name, bounds, kind });
+                    if self.peek_token_is(Token::Gt) {
+                        self.next_token(); // consume >
+                        break;
+                    } else if self.peek_token_is(Token::Comma) {
+                        self.next_token(); // consume comma before continue (so loop's next_token gets the param name)
+                        continue;
+                    } else {
+                        break;
+                    }
                 }
                 if self.peek_token_is(Token::Gt) {
                     self.next_token(); // consume >
@@ -2517,6 +2533,17 @@ impl<'a> Parser<'a> {
     fn parse_impl_trait_statement(&mut self) -> Option<Box<dyn Statement>> {
         let token = self.cur_token.clone(); // 'تطبيق'
 
+        // I9.3 (D1): optional explicit generic params: تطبيق<ت> ... / تطبيق<ت: قائمة + نسخ> ...
+        // (peek-based: returns empty vec without consuming when the next token is not `<`)
+        let type_params = self.parse_type_params_list();
+        
+        // I9.3.2.2 (F5): Check if parse_type_params_list encountered errors (e.g., comma in bounds)
+        // If there were errors, fail the impl statement parsing
+        let had_parse_errors = self.errors.iter().any(|e| e.contains("فاصل") || e.contains("قيود"));
+        if had_parse_errors {
+            return None;
+        }
+
         if !self.expect_peek_identifier() {
             self.errors.push(format!("كنا نتوقع اسم السمة، لكن وجدنا: {:?}", self.cur_token));
             return None;
@@ -2547,6 +2574,10 @@ impl<'a> Parser<'a> {
             token: self.cur_token.clone(),
             value: Parser::identifier_value_from_token(&self.cur_token),
         };
+
+        // I9.3: full impl target pattern (e.g. `ت`, `مصفوفة[ت]`, `عدد`).
+        // parse_type_name reads from the current identifier and handles optional `[...]`.
+        let target_pattern = self.parse_type_name();
 
         if !self.expect_peek(Token::LBrace) {
             self.errors.push(format!("كنا نتوقع '{{' بعد اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
@@ -2627,6 +2658,8 @@ impl<'a> Parser<'a> {
             token,
             trait_name,
             struct_name,
+            type_params,
+            target_pattern,
             methods,
         }))
     }

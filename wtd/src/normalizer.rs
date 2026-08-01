@@ -329,6 +329,8 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
     span: SourceSpan::default(),
             trait_name: impl_trait_stmt.trait_name.clone(),
             struct_name: impl_trait_stmt.struct_name.clone(),
+            type_params: impl_trait_stmt.type_params.clone(),
+            target_pattern: impl_trait_stmt.target_pattern.clone(),
             methods: normalized_methods,
             token: impl_trait_stmt.token.clone(),
         })

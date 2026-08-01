@@ -16,6 +16,7 @@ pub mod semantic_arena; // Semantic analysis on Arena<Node> (AST-1 Phase 2/3)
 pub mod trait_checker; // Shared trait-checking logic (I3.2)
 pub mod convert; // Converter: old AST ? new Arena<Node> (Phase 1 migration)
 pub mod const_eval; // I7.2 -- Const Expression System (compile-time constants)
+pub mod generic_matching; // I9.3 Stage 4 — Generic pattern matching and unification
 pub mod lexer_audit; // Stage 1: Lexer Audit - Comprehensive coverage testing
 pub mod differential_lexer; // Task L1.5: Differential Lexer Audit
 pub mod span_validation; // Task L1.6: Span Validation Audit

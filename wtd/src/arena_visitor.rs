@@ -107,8 +107,8 @@ pub trait ArenaVisitor {
             Node::TraitDeclaration { name, methods, associated_types, bounds, is_public, .. } => {
                 self.visit_trait_declaration(arena, id, *name, methods, associated_types, bounds, *is_public)
             }
-            Node::ImplDeclaration { type_name, trait_name, methods, associated_types, is_public, .. } => {
-                self.visit_impl_declaration(arena, id, *type_name, *trait_name, methods, associated_types, *is_public)
+            Node::ImplDeclaration { type_name, trait_name, generics, target_pattern, methods, associated_types, is_public, .. } => {
+                self.visit_impl_declaration(arena, id, *type_name, *trait_name, generics, *target_pattern, methods, associated_types, *is_public)
             }
             Node::TypeAliasDeclaration { name, underlying, is_public, .. } => {
                 self.visit_type_alias_declaration(arena, id, *name, *underlying, *is_public)
@@ -326,7 +326,7 @@ pub trait ArenaVisitor {
         for &b in bounds { self.visit_node(arena, b); }
         self.visit_default(arena, id)
     }
-    fn visit_impl_declaration(&mut self, arena: &Arena<Node>, id: NodeId, type_name: NodeId, _trait_name: Option<NodeId>, methods: &[NodeId], associated_types: &[NodeId], _is_public: bool) -> (Self::Output, WalkControl) {
+    fn visit_impl_declaration(&mut self, arena: &Arena<Node>, id: NodeId, type_name: NodeId, _trait_name: Option<NodeId>, _generics: &[NodeId], _target_pattern: Option<SymbolId>, methods: &[NodeId], associated_types: &[NodeId], _is_public: bool) -> (Self::Output, WalkControl) {
         self.visit_node(arena, type_name);
         for &m in methods { self.visit_node(arena, m); }
         for &at in associated_types { self.visit_node(arena, at); }

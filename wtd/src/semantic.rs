@@ -910,7 +910,7 @@ pub struct SemanticAnalyzer {
 /// معلومات السمة (Trait)
 #[derive(Debug, Clone)]
 pub struct TraitInfo {
-    pub name: String,
+    pub name: String, // For diagnostics and backward compatibility
     pub methods: Vec<TraitMethodInfo>,
     pub has_default_impl: bool,  // هل تحتوي على تطبيقات افتراضية؟
     pub bounds: Vec<TraitBound>, // Trait bounds مثل: T: محولات
@@ -3312,6 +3312,28 @@ impl SemanticAnalyzer {
         let struct_name = stmt.struct_name.value.clone();
 
         println!("  ✓ تطبيق سمة '{}' على هيكل '{}'", trait_name, struct_name);
+
+        // I9.3 (D1): Validate declared generic params - repetition rule
+        let mut declared_param_names = Vec::new();
+        for param in &stmt.type_params {
+            let param_name = param.name.value.clone();
+            // Repetition rule: check for duplicate param names
+            if declared_param_names.contains(&param_name) {
+                self.add_error(
+                    format!("متغير نوع '{}' معلن أكثر من مرة في نفس التطبيق", param_name),
+                    None,
+                    SemanticErrorType::InvalidOperation,
+                );
+            } else {
+                declared_param_names.push(param_name.clone());
+            }
+        }
+
+        // I9.3: Validate target_pattern uses only declared params (simple heuristic)
+        if !stmt.target_pattern.is_empty() {
+            // For patterns like "مصفوفة<ت>", "صندوق<ت>", check that params are declared
+            // Full validation will be done in SemanticArena during registration
+        }
 
         // Verify the trait exists (clone to avoid borrow issues)
         let trait_exists = self.has_trait(&trait_name);
@@ -7493,6 +7515,8 @@ mod tests {
             token: Token::ImplTrait,
             trait_name: ident_printable.clone(),
             struct_name: ident_point.clone(),
+            type_params: vec![],
+            target_pattern: "نقطة".to_string(),
             methods: vec![Box::new(FunctionStatement {
     span: SourceSpan::default(),
                 token: Token::Function,

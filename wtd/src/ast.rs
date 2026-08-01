@@ -1845,6 +1845,11 @@ pub struct ImplTraitStatement {
     pub token: Token,
     pub trait_name: Identifier,
     pub struct_name: Identifier,
+    /// I9.3 (D1): explicit generic params declared inside `<>` — empty for concrete impls.
+    pub type_params: Vec<TypeParameter>,
+    /// I9.3: full impl target pattern (e.g. `ت`, `مصفوفة<ت>`, `عدد`). For simple
+    /// identifier targets this equals `struct_name.value` (behavior-preserving).
+    pub target_pattern: String,
     pub methods: Vec<Box<dyn Statement>>,
     pub span: SourceSpan,
 }

@@ -305,6 +305,10 @@ pub enum Node {
     ImplDeclaration {
         type_name: NodeId,
         trait_name: Option<NodeId>,
+        /// I9.3 (D1): declared generic params (empty for concrete impls).
+        generics: Vec<NodeId>,
+        /// I9.3: full impl target pattern interned (e.g. `ت`, `مصفوفة<ت>`, `عدد`).
+        target_pattern: Option<SymbolId>,
         methods: Vec<NodeId>,
         associated_types: Vec<NodeId>,
         is_public: bool,

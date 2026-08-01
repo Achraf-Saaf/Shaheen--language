@@ -21,7 +21,7 @@ pub fn convert_program(
                 for m in &s.methods {
                     methods.push(convert_stmt(m.as_ref(), &mut arena, pool, spans));
                 }
-                stmt_ids.push(arena.alloc(Node::ImplDeclaration { type_name, trait_name: None, methods, associated_types: Vec::new(), is_public: true, span: dummy_span(spans) }));
+                stmt_ids.push(arena.alloc(Node::ImplDeclaration { type_name, trait_name: None, generics: Vec::new(), target_pattern: None, methods, associated_types: Vec::new(), is_public: true, span: dummy_span(spans) }));
             }
         }
     }
@@ -164,10 +164,20 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
                 methods.push(conv);
             }
         }
-        arena.alloc(Node::ImplDeclaration { type_name, trait_name: None, methods, associated_types, is_public: true, span })
+        arena.alloc(Node::ImplDeclaration { type_name, trait_name: None, generics: Vec::new(), target_pattern: None, methods, associated_types, is_public: true, span })
     } else if let Some(s) = any.downcast_ref::<ImplTraitStatement>() {
         let type_name = arena.alloc(Node::Identifier { name: pool.intern(&s.struct_name.value), span });
         let trait_name = Some(arena.alloc(Node::Identifier { name: pool.intern(&s.trait_name.value), span }));
+        let generics = s.type_params.iter().map(|tp| {
+            let name = pool.intern(&tp.name.value);
+            let bounds = tp.bounds.iter().map(|b| arena.alloc(Node::Identifier { name: pool.intern(&b.value), span })).collect();
+            let const_type = match &tp.kind {
+                TypeParameterKind::Type => None,
+                TypeParameterKind::Const { ty } => ty.as_ref().map(|t| arena.alloc(Node::Identifier { name: pool.intern(&t.value), span })),
+            };
+            arena.alloc(Node::GenericParam { name, bounds, const_type, where_clause: None, variance: Variance::Invariant, span })
+        }).collect();
+        let target_pattern = Some(pool.intern(&s.target_pattern));
         let mut methods = Vec::new();
         let mut associated_types = Vec::new();
         for m in &s.methods {
@@ -179,7 +189,7 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
                 methods.push(conv);
             }
         }
-        arena.alloc(Node::ImplDeclaration { type_name, trait_name, methods, associated_types, is_public: true, span })
+        arena.alloc(Node::ImplDeclaration { type_name, trait_name, generics, target_pattern, methods, associated_types, is_public: true, span })
     } else if let Some(s) = any.downcast_ref::<TypeAliasStatement>() {
         let name = pool.intern(&s.name.value);
         let underlying = arena.alloc(Node::TypeAnnotation { name: pool.intern(&s.underlying_type.value), params: Vec::new(), span });
