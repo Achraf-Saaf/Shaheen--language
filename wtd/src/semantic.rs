@@ -1571,13 +1571,24 @@ impl SemanticAnalyzer {
     }
 
     /// Check if a type satisfies a trait bound (محسّن)
+    /// I11.0.5 Phase 4.4A.2: Use canonical_type_bounds when available
     pub fn type_implements_trait(&self, ty: &ShahinType, trait_name: &str) -> bool {
         let ty = match ty {
             ShahinType::TypeVar(id) => {
                 if let Some(resolved) = self.type_subst.get(id) {
                     resolved.clone()
                 } else {
-                    // Check if type parameter itself has trait bounds
+                    // I11.0.5 Phase 4.4A.2: Check canonical bounds first (INV-MD36)
+                    if let Some(arena) = self.arena_for_analysis {
+                        let canonical_bounds = unsafe { (*arena).get_canonical_type_bounds() };
+                        if let Some(bounds) = canonical_bounds.get(id) {
+                            let trait_id = unsafe { (*arena).symbols.lookup_trait(trait_name) };
+                            if let Some(trait_id) = trait_id {
+                                return bounds.contains(&trait_id);
+                            }
+                        }
+                    }
+                    // Fallback to legacy bounds for tests without arena
                     if let Some(bounds) = self.type_bounds.get(id) {
                         return bounds.contains(&trait_name.to_string())
                             || bounds.iter().any(|b| {

@@ -1738,11 +1738,17 @@ impl SemanticArena {
         &self.trait_registry
     }
 
+    /// I11.0.5 Phase 4.4A.2: Get canonical type bounds for semantic.rs
+    pub fn get_canonical_type_bounds(&self) -> &HashMap<usize, Vec<crate::symbol_identity::TraitId>> {
+        &self.canonical_type_bounds
+    }
+
     /// Resolve a method call on a TypeVar receiver through its trait bounds.
     ///
     /// Given a TypeVar ID and a method name, searches the TypeVar's bounds for a
     /// trait that defines the method. Returns `Some(MethodResolution::TraitBoundMethod)`
     /// if found, `None` if no bound provides the method.
+    /// I11.0.5 Phase 4.4A.1: Use canonical path when available, fallback to legacy for tests
     /// I11.0.5 Phase 4.4A.1: Use canonical trait resolution with test fallback.
     pub fn lookup_typevar_method(
         &mut self,
