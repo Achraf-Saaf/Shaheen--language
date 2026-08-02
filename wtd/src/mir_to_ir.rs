@@ -195,7 +195,7 @@ impl<'a> MirToIr<'a> {
             .push("declare i64 @shahin_file_exists(i8*)".to_string());
         // Character functions
         self.ir_lines
-            .push("declare i32 @shahin_char_at(i64, i64)".to_string());
+            .push("declare i64 @shahin_char_at(i8*, i64)".to_string());
         // Array functions
         self.ir_lines
             .push("declare i8* @shahin_array_new(i64)".to_string());
@@ -205,6 +205,8 @@ impl<'a> MirToIr<'a> {
             .push("declare void @shahin_array_set(i8*, i64, i8*)".to_string());
         self.ir_lines
             .push("declare i64 @shahin_array_length(i8*)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_array_push(i8*, i8*)".to_string());
         // 2D Array functions
         self.ir_lines
             .push("declare i8* @shahin_array2d_new(i64, i64)".to_string());
@@ -286,7 +288,7 @@ impl<'a> MirToIr<'a> {
             .push("declare i64 @shahin_random_int(i64, i64)".to_string());
         // Character/string runtime
         self.ir_lines
-            .push("declare i8* @shahin_char_to_string(i32)".to_string());
+            .push("declare i8* @shahin_char_to_string(i64)".to_string());
         self.ir_lines
             .push("declare i1 @shahin_str_compare(i8*, i8*)".to_string());
         self.ir_lines
@@ -529,7 +531,7 @@ impl<'a> MirToIr<'a> {
         match ty {
             ShahinType::Void => "void".to_string(),
             ShahinType::Boolean => "i1".to_string(),
-            ShahinType::Char => "i32".to_string(), // Unicode scalar value
+            ShahinType::Char => "i64".to_string(), // Unicode scalar value (consistent with runtime.c)
             ShahinType::Byte => "i8".to_string(),  // 8-bit unsigned integer
             ShahinType::Number | ShahinType::Int64 => "i64".to_string(),
             ShahinType::Int32 => "i32".to_string(),
@@ -604,6 +606,10 @@ impl<'a> MirToIr<'a> {
             ShahinType::Optional(inner) => {
                 let inner_ir = self.shahin_type_to_ir(inner);
                 format!("{{ {}, i1 }}", inner_ir)
+            }
+            ShahinType::TraitObject(_) => {
+                // Trait object is 2 pointers: data_ptr + vtable_ptr
+                "{ i8*, i8* }".to_string()
             }
             ShahinType::Unknown => "i32".to_string(),
         }
@@ -1838,7 +1844,7 @@ impl<'a> MirToIr<'a> {
                                     Constant::Int(_) => "i64".to_string(),
                                     Constant::Float(_) => "double".to_string(),
                                     Constant::Bool(_) => "i1".to_string(),
-                                    Constant::Char(_) => "i8".to_string(),
+                                    Constant::Char(_) => "i64".to_string(),
                                     Constant::String(_) => "i8*".to_string(),
                                 };
                             }
@@ -1896,6 +1902,102 @@ impl<'a> MirToIr<'a> {
                     ));
                 }
                 // No need to load - the struct is now in the destination
+            }
+            Rvalue::VirtualCall { result_ty, receiver, vtable, method_index, method_name: _, args } => {
+                // I10.4: VirtualCall - dynamic dispatch via trait object
+                // INV-VC1: Never re-enters specialization pipeline
+                
+                let result_type_str = self.mir_type_to_ir(*result_ty);
+                
+                // Load vtable pointer from trait object (receiver + 8)
+                let receiver_str = self.place_to_string(receiver);
+                let vtable_ptr_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = getelementptr {{ i8*, i8* }}, {{ i8*, i8* }}* {}, i32 0, i32 1",
+                    vtable_ptr_reg, receiver_str
+                ));
+                let vtable_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = load i8*, i8** %{}",
+                    vtable_reg, vtable_ptr_reg
+                ));
+                
+                // Load function pointer from VTable at offset (0x18 + method_index * 8)
+                // VTable layout: drop_fn(0), size(8), align(16), methods start at 24
+                let method_offset = 24 + (method_index * 8);
+                let fn_ptr_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = getelementptr i8*, i8* %{}, i32 {}",
+                    fn_ptr_reg, vtable_reg, method_offset
+                ));
+                let fn_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = load i8*, i8** %{}",
+                    fn_reg, fn_ptr_reg
+                ));
+                
+                // Cast function pointer to correct signature
+                let arg_types: Vec<String> = args.iter().map(|a| self.operand_to_type(a)).collect();
+                let sig = format!("{} (i8*, {})", result_type_str, arg_types.join(", "));
+                let fn_cast_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = bitcast i8* %{} to {}*",
+                    fn_cast_reg, fn_reg, sig
+                ));
+                
+                // Load arguments
+                let mut arg_strs = Vec::new();
+                // First arg is the receiver (data_ptr)
+                let data_ptr_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = getelementptr {{ i8*, i8* }}, {{ i8*, i8* }}* {}, i32 0, i32 0",
+                    data_ptr_reg, receiver_str
+                ));
+                let data_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = load i8*, i8** %{}",
+                    data_reg, data_ptr_reg
+                ));
+                arg_strs.push(format!("i8* %{}", data_reg));
+                
+                // Remaining args
+                for arg in args {
+                    let arg_str = self.operand_to_string(arg);
+                    let arg_type = self.operand_to_type(arg);
+                    // Load if it's a local
+                    if arg_str.starts_with('%') && !arg_str.contains('.') && arg_str[1..].chars().all(|c| c.is_ascii_digit()) {
+                        let load_reg = self.next_reg;
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  %{} = load {}, {}* {}",
+                            load_reg, arg_type, arg_type, arg_str
+                        ));
+                        arg_strs.push(format!("{} %{}", arg_type, load_reg));
+                    } else {
+                        arg_strs.push(format!("{} {}", arg_type, arg_str));
+                    }
+                }
+                
+                // Perform indirect call
+                let call_result_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = call {} %{}({})",
+                    call_result_reg, result_type_str, fn_cast_reg, arg_strs.join(", ")
+                ));
+                
+                // Store result
+                self.ir_lines.push(format!(
+                    "  store {} {}, {}* {}",
+                    result_type_str, format!("%{}", call_result_reg), result_type_str, dest
+                ));
             }
         }
     }
@@ -1975,7 +2077,7 @@ impl<'a> MirToIr<'a> {
                         // This is "مصفوفة_ثنائية_أعمدة" sanitized
                         "shahin_array2d_cols"
                     } else if fn_name
-                        .contains("645x635x641x648x641x647_x62bx646x634x645x62fx62ax633x62fx647")
+                        .contains("645x635x641x648x641x647_x62bx646x634x635x62fx62ax633x62fx647")
                     {
                         // This is "مصفوفة_ثنائية_صفوف" sanitized
                         "shahin_array2d_rows"
@@ -1984,6 +2086,21 @@ impl<'a> MirToIr<'a> {
                     {
                         // This is "مصفوفة_ثنائية_حرر" sanitized
                         "shahin_array2d_free"
+                    } else if fn_name.contains("645x635x641x648x641x647_x627x62dx635x644") {
+                        // This is "مصفوفة_احصل" sanitized
+                        "shahin_array_get"
+                    } else if fn_name.contains("645x635x641x648x641x647_x637x648x644") {
+                        // This is "مصفوفة_طول" sanitized
+                        "shahin_array_length"
+                    } else if fn_name.contains("645x635x641x648x641x647_x62cx62fx64ax62fx647") {
+                        // This is "مصفوفة_جديدة" sanitized
+                        "shahin_array_new"
+                    } else if fn_name.contains("645x635x641x648x641x647_x639x649x646") {
+                        // This is "مصفوفة_عين" sanitized
+                        "shahin_array_set"
+                    } else if fn_name.contains("645x635x641x648x641x647_x627x636x641") {
+                        // This is "مصفوفة_اضف" sanitized
+                        "shahin_array_push"
                     } else {
                         fn_name.as_str()
                     };
@@ -2165,11 +2282,16 @@ impl<'a> MirToIr<'a> {
                     // Get the return type from the destination's allocation type
                     let ret_type = if let Some((place, _block)) = destination {
                         let Place::Local { local, projection: _ } = place;
-                        // Get the type from local_types
-                        self.local_types
-                            .get(local)
-                            .cloned()
-                            .unwrap_or("i64".to_string())
+                        // Special case for shahin_char_at - always returns i64
+                        if func_str.contains("shahin_char_at") {
+                            "i64".to_string()
+                        } else {
+                            // Get the type from local_types
+                            self.local_types
+                                .get(local)
+                                .cloned()
+                                .unwrap_or("i64".to_string())
+                        }
                     } else {
                         "i64".to_string()
                     };
@@ -2189,9 +2311,15 @@ impl<'a> MirToIr<'a> {
                         ));
 
                         // Store the result to the destination alloca
+                        // Special case for shahin_char_at - ensure destination is i64*
+                        let dest_type = if func_str.contains("shahin_char_at") {
+                            "i64"
+                        } else {
+                            &ret_type
+                        };
                         self.ir_lines.push(format!(
                             "  store {} {}, {}* {}",
-                            ret_type, temp_reg, ret_type, dest_str
+                            dest_type, temp_reg, dest_type, dest_str
                         ));
 
                         for place in &moved_args {
@@ -2295,27 +2423,38 @@ impl<'a> MirToIr<'a> {
                                 if projection.is_empty() {
                                     let load_reg = self.next_reg;
                                     self.next_reg += 1;
-                                    self.ir_lines.push(format!(
-                                        "  %{} = load {}, {}* %{}",
-                                        load_reg, ret_type, ret_type, local
-                                    ));
+                                    // Special case: if ret_type is i8* but func_return_type is i64, load as i64
+                                    // This handles the shahin_char_at type mismatch
+                                    let (actual_load_type, actual_load_reg) = if ret_type == "i8*" && func_return_type == "i64" {
+                                        self.ir_lines.push(format!(
+                                            "  %{} = load i64, i64* %{}",
+                                            load_reg, local
+                                        ));
+                                        ("i64", format!("%{}", load_reg))
+                                    } else {
+                                        self.ir_lines.push(format!(
+                                            "  %{} = load {}, {}* %{}",
+                                            load_reg, ret_type, ret_type, local
+                                        ));
+                                        (ret_type.as_str(), format!("%{}", load_reg))
+                                    };
                                     // Extend/truncate if return type differs from source type
-                                    let final_reg = if ret_type != func_return_type {
+                                    let final_reg = if actual_load_type != func_return_type {
                                         let cast_reg = self.next_reg;
                                         self.next_reg += 1;
-                                        if ret_type == "i32" && func_return_type == "i64" {
+                                        if actual_load_type == "i32" && func_return_type == "i64" {
                                             self.ir_lines.push(format!(
                                                 "  %{} = zext i32 %{} to i64",
-                                                cast_reg, load_reg
+                                                cast_reg, actual_load_reg
                                             ));
                                             format!("%{}", cast_reg)
-                                        } else if ret_type == "i64" && func_return_type == "i32" {
+                                        } else if actual_load_type == "i64" && func_return_type == "i32" {
                                             self.ir_lines.push(format!(
                                                 "  %{} = trunc i64 %{} to i32",
-                                                cast_reg, load_reg
+                                                cast_reg, actual_load_reg
                                             ));
                                             format!("%{}", cast_reg)
-                                        } else if ret_type.starts_with('{') && func_return_type != "void" {
+                                        } else if actual_load_type.starts_with('{') && func_return_type != "void" {
                                             // Struct return but function expects scalar - extract field 0
                                             self.ir_lines.push(format!(
                                                 "  %{} = getelementptr {}, {}* %{}, i32 0, i32 0",
@@ -2560,7 +2699,7 @@ impl<'a> MirToIr<'a> {
                 Constant::Int(_) => "i64".to_string(), // Keep consistent with ast_to_mir treating numbers as i64
                 Constant::Float(_) => "double".to_string(),
                 Constant::Bool(_) => "i1".to_string(),
-                Constant::Char(_) => "i8".to_string(),
+                Constant::Char(_) => "i64".to_string(),
                 Constant::String(_) => "i8*".to_string(),
             },
         }
@@ -2598,7 +2737,7 @@ impl<'a> MirToIr<'a> {
         match ty.0 {
             0 => "i32".to_string(),   // void
             1 => "float".to_string(), // float
-            2 => "i8".to_string(),    // char
+            2 => "i64".to_string(),   // char (consistent with runtime.c)
             3 => "i64".to_string(),   // number
             _ => "i32".to_string(),
         }

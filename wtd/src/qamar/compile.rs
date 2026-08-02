@@ -122,8 +122,8 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
 
     // Clean up temp files (commented out for debugging)
     // let _ = std::fs::remove_file(&ir_path);
-    let _ = std::fs::remove_file(&obj_path);
-    let _ = std::fs::remove_file(&runtime_obj_path);
+    // let _ = std::fs::remove_file(&obj_path);
+    // let _ = std::fs::remove_file(&runtime_obj_path);
 
     Ok(())
 }
