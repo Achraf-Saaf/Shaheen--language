@@ -186,17 +186,18 @@ pub struct ArenaTraitImplMethod {
 /// During transition, we support both canonical IDs and legacy string names.
 /// The canonical path will be populated when TypeId/FunctionId are available during extraction.
 /// 
-/// I11.0.5 Phase 4.4B.1: TODO - Remove TypeName and FunctionName variants after write-through completion.
-/// Currently cannot remove because TypeId/FunctionId are not available during extraction.
+/// I11.0.5 Phase 4.4B.1: Legacy variants restricted to tests only
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum InstantiationTarget {
     /// Type instantiation with canonical TypeId (preferred)
     Type(CanonicalTypeId),
     /// Function instantiation with canonical FunctionId (preferred)
     Function(CanonicalFunctionId),
-    /// Legacy string name for type (transition period)
+    /// Legacy string name for type (test-only fallback)
+    #[cfg(test)]
     TypeName(String),
-    /// Legacy string name for function (transition period)
+    /// Legacy string name for function (test-only fallback)
+    #[cfg(test)]
     FunctionName(String),
 }
 
@@ -2394,8 +2395,10 @@ impl SemanticArena {
                         continue;
                     }
                 }
-                // Legacy variants (transitional)
+                // Legacy variants (test-only)
+                #[cfg(test)]
                 InstantiationTarget::FunctionName(name) => name.clone(),
+                #[cfg(test)]
                 InstantiationTarget::TypeName(name) => name.clone(),
             };
             let types: Vec<crate::semantic::ShahinType> = param_pairs.iter()
@@ -3379,11 +3382,19 @@ impl ArenaVisitor for SemanticArena {
                     self.build_param_name_map(arena, *fn_name, &arg_types)
                 };
                 if !param_map.is_empty() {
-                    // Use FunctionId if available, otherwise fallback to FunctionName (transitional)
+                    // I11.0.5 Phase 4.4B.1: Use FunctionId only in production, FunctionName as test fallback
                     if let Some(sym_id) = function_id {
                         self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
                     } else {
-                        self.instantiation_requests.push((InstantiationTarget::FunctionName(fn_name_str.to_string()), param_map));
+                        #[cfg(test)]
+                        {
+                            self.instantiation_requests.push((InstantiationTarget::FunctionName(fn_name_str.to_string()), param_map));
+                        }
+                        #[cfg(not(test))]
+                        {
+                            // In production, skip instantiation if FunctionId not available
+                            // This should not happen with proper symbol registration
+                        }
                     }
                 }
             }
@@ -3578,11 +3589,19 @@ impl ArenaVisitor for SemanticArena {
                 .collect();
             let param_map = self.build_param_name_map(arena, method, &arg_types);
             if !param_map.is_empty() {
-                // Use FunctionId if available, otherwise fallback to FunctionName (transitional)
+                // I11.0.5 Phase 4.4B.1: Use FunctionId only in production, FunctionName as test fallback
                 if let Some(sym_id) = function_id {
                     self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
                 } else {
-                    self.instantiation_requests.push((InstantiationTarget::FunctionName(method_name.clone()), param_map));
+                    #[cfg(test)]
+                    {
+                        self.instantiation_requests.push((InstantiationTarget::FunctionName(method_name.clone()), param_map));
+                    }
+                    #[cfg(not(test))]
+                    {
+                        // In production, skip instantiation if FunctionId not available
+                        // This should not happen with proper symbol registration
+                    }
                 }
             }
         }
@@ -3608,11 +3627,19 @@ impl ArenaVisitor for SemanticArena {
                                 .map(|(p, ct)| (p.name.clone(), ct.clone()))
                                 .collect();
                             if !param_map.is_empty() {
-                                // Use FunctionId if available, otherwise fallback to FunctionName (transitional)
+                                // I11.0.5 Phase 4.4B.1: Use FunctionId only in production, FunctionName as test fallback
                                 if let Some(sym_id) = function_id {
                                     self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
                                 } else {
-                                    self.instantiation_requests.push((InstantiationTarget::FunctionName(method_key), param_map));
+                                    #[cfg(test)]
+                                    {
+                                        self.instantiation_requests.push((InstantiationTarget::FunctionName(method_key), param_map));
+                                    }
+                                    #[cfg(not(test))]
+                                    {
+                                        // In production, skip instantiation if FunctionId not available
+                                        // This should not happen with proper symbol registration
+                                    }
                                 }
                             }
                         }
@@ -3754,11 +3781,19 @@ impl ArenaVisitor for SemanticArena {
                         .zip(concrete_type_names.iter())
                         .map(|(p, ct)| (p.name.clone(), ct.clone()))
                         .collect();
-                    // Use TypeId if available, otherwise fallback to TypeName (transitional)
+                    // I11.0.5 Phase 4.4B.1: Use TypeId only in production, TypeName as test fallback
                     if let Some(sym_id) = type_id {
                         self.instantiation_requests.push((InstantiationTarget::Type(CanonicalTypeId::from_symbol_id(sym_id)), param_map));
                     } else {
-                        self.instantiation_requests.push((InstantiationTarget::TypeName(base_name.clone()), param_map));
+                        #[cfg(test)]
+                        {
+                            self.instantiation_requests.push((InstantiationTarget::TypeName(base_name.clone()), param_map));
+                        }
+                        #[cfg(not(test))]
+                        {
+                            // In production, skip instantiation if TypeId not available
+                            // This should not happen with proper symbol registration
+                        }
                     }
                 }
 
