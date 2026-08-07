@@ -5347,4 +5347,37 @@ mod tests {
         // The key assertion: trait bounds checking can proceed using TraitId from canonical_type_bounds
         // without relying on HashMap<String, TraitInfo>
     }
+
+    /// RC4 diagnostic aid: map every "type mismatch" diagnostic to its source
+    /// line in compiler/combined_self_host.sha (raw, production input).
+    #[test]
+    fn rc4_locate_type_mismatches() {
+        let raw = std::fs::read_to_string("compiler/combined_self_host.sha").unwrap();
+        let source = &raw;
+        let lexer = Lexer::new(source);
+        let mut session = CompilerSession::default();
+        let mut parser = Parser::new(lexer, &mut session, FileId::new());
+        let program = parser.parse_program();
+        let parser_ok = parser.errors().is_empty();
+        let normalized = if parser_ok { crate::normalizer::normalize_program(&program) } else { program };
+        let mut pool = InternPool::new();
+        let mut spans = SpanTable::new();
+        let (arena, root) = convert_program(&normalized, &mut pool, &mut spans);
+        let mut sa = SemanticArena::new();
+        sa.set_pool(pool);
+        sa.analyze(&arena, root);
+        let lines: Vec<&str> = source.lines().collect();
+        let mut out = String::new();
+        let mut printed = 0;
+        for d in &sa.diagnostics {
+            if !d.message.starts_with("عدم تطابق النوع") {
+                continue;
+            }
+            printed += 1;
+            out.push_str(&format!("[{}] {}\n", printed, d.message));
+        }
+        out.push_str(&format!("RC4_LOCATE total mismatch diagnostics: {}\n", printed));
+        std::fs::write("C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\rc4_functions.txt", &out).ok();
+        assert_eq!(printed, 0, "expected 0 mismatch diagnostics after self-host type fixes, got {}", printed);
+    }
 }

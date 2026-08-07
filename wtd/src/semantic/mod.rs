@@ -4539,7 +4539,9 @@ impl SemanticAnalyzer {
         }
 
         // Analyze function body
+        let overrides_snapshot = self.var_type_overrides.clone();
         self.analyze_block_statement(&stmt.body);
+        self.var_type_overrides = overrides_snapshot;
 
         self.pop_scope();
         self.current_function_return = old_return;
@@ -4930,6 +4932,13 @@ impl SemanticAnalyzer {
             return self.analyze_conditional_expression(cond);
         }
 
+        if let Some(block_expr) = any.downcast_ref::<BlockExpression>() {
+            self.push_scope();
+            self.analyze_block_statement(&block_expr.block);
+            self.pop_scope();
+            return ShahinType::Unknown;
+        }
+
         if let Some(loop_expr) = any.downcast_ref::<crate::ast::LoopExpression>() {
             return self.analyze_loop_expression(loop_expr);
         }
@@ -4992,6 +5001,7 @@ impl SemanticAnalyzer {
             }
 
             // Now analyze the consequence
+            let branch_snap = self.ownership.take_snapshot();
             self.push_scope();
             self.analyze_expression(branch.consequence.as_ref());
             let dangling = self.ownership.check_dangling_on_scope_exit();
@@ -5003,10 +5013,15 @@ impl SemanticAnalyzer {
                 );
             }
             self.pop_scope();
+            // Branches of a conditional are mutually exclusive paths: only one
+            // executes. Restore ownership state so moves inside this branch do
+            // not leak into the next branch (parallels analyze_if_expression).
+            self.ownership.restore_snapshot(&branch_snap);
         }
 
         // Process default if available
         if let Some(default) = &expr.default {
+            let default_snap = self.ownership.take_snapshot();
             self.push_scope();
             self.analyze_expression(default.as_ref());
             let dangling = self.ownership.check_dangling_on_scope_exit();
@@ -5018,6 +5033,7 @@ impl SemanticAnalyzer {
                 );
             }
             self.pop_scope();
+            self.ownership.restore_snapshot(&default_snap);
         }
 
         ShahinType::Unknown // For now, we'll handle type unification later
