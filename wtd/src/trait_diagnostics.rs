@@ -30,6 +30,8 @@ pub enum TraitDiagnosticId {
     MethodResolutionFailed = 8,
     UnresolvedTraitCall = 9,
     CoherenceViolation = 10,
+    /// I9.4 (D2): ambiguous method call — a tie at the best candidate rank.
+    AmbiguousMethodCall = 11,
 }
 
 /// Structured diagnostic for a trait-related error.
@@ -44,6 +46,10 @@ pub struct TraitDiagnostic {
     pub type_name: Option<String>,
     pub method_name: Option<String>,
     pub note: Option<String>,
+    /// I9.4: best candidate rank at which the tie occurred (AmbiguousMethodCall).
+    pub best_rank: Option<u8>,
+    /// I9.4: candidate names in deterministic order (AmbiguousMethodCall).
+    pub candidates: Vec<String>,
 }
 
 impl TraitDiagnostic {
@@ -61,6 +67,7 @@ impl TraitDiagnostic {
             TraitDiagnosticId::MethodResolutionFailed => codes::TRAIT_METHOD_RESOLUTION_FAILED,
             TraitDiagnosticId::UnresolvedTraitCall => codes::TRAIT_UNRESOLVED_CALL,
             TraitDiagnosticId::CoherenceViolation => codes::TRAIT_COHERENCE_VIOLATION,
+            TraitDiagnosticId::AmbiguousMethodCall => codes::TRAIT_AMBIGUOUS_CALL,
         }
     }
 
@@ -97,11 +104,15 @@ impl TraitDiagnostic {
                 )
             }
             TraitDiagnosticId::DuplicateImpl => {
-                format!(
+                let base = format!(
                     "تطبيق مكرر للصفة '{}' للنوع '{}'",
                     self.trait_name.as_deref().unwrap_or("?"),
                     self.type_name.as_deref().unwrap_or("?"),
-                )
+                );
+                match &self.note {
+                    Some(note) => format!("{}: {}", base, note),
+                    None => base,
+                }
             }
             TraitDiagnosticId::OverlappingImpl => {
                 let note = self.note.as_deref().unwrap_or("?");
@@ -142,53 +153,91 @@ impl TraitDiagnostic {
                     self.note.as_deref().unwrap_or("انتهاك غير معروف"),
                 )
             }
+            TraitDiagnosticId::AmbiguousMethodCall => {
+                let count = self.candidates.len();
+                let rank = self.best_rank.map_or_else(|| "?".to_string(), |r| r.to_string());
+                let names = if self.candidates.is_empty() {
+                    "".to_string()
+                } else {
+                    format!(": [{}]", self.candidates.join("، "))
+                };
+                format!(
+                    "استدعاء غامض للطريقة '{}' على النوع '{}': السمة '{}' لها {} مرشحين على أفضل مرتبة {}{}. أضف قيدًا أو تطبيقًا ملموسًا للحسم",
+                    self.method_name.as_deref().unwrap_or("?"),
+                    self.type_name.as_deref().unwrap_or("?"),
+                    self.trait_name.as_deref().unwrap_or("?"),
+                    count,
+                    rank,
+                    names,
+                )
+            }
         }
     }
 
     // ── Pure constructors ──
 
     pub fn trait_not_implemented(ty: String, trait_name: String) -> Self {
-        Self { id: TraitDiagnosticId::TraitNotImplemented, type_name: Some(ty), trait_name: Some(trait_name), method_name: None, note: None }
+        Self { id: TraitDiagnosticId::TraitNotImplemented, type_name: Some(ty), trait_name: Some(trait_name), method_name: None, note: None, best_rank: None, candidates: vec![] }
     }
 
     pub fn missing_trait_bound(ty: String, trait_name: String) -> Self {
-        Self { id: TraitDiagnosticId::MissingTraitBound, type_name: Some(ty), trait_name: Some(trait_name), method_name: None, note: None }
+        Self { id: TraitDiagnosticId::MissingTraitBound, type_name: Some(ty), trait_name: Some(trait_name), method_name: None, note: None, best_rank: None, candidates: vec![] }
     }
 
     pub fn missing_trait_method(trait_name: String, method_name: String) -> Self {
-        Self { id: TraitDiagnosticId::MissingTraitMethod, trait_name: Some(trait_name), method_name: Some(method_name), type_name: None, note: None }
+        Self { id: TraitDiagnosticId::MissingTraitMethod, trait_name: Some(trait_name), method_name: Some(method_name), type_name: None, note: None, best_rank: None, candidates: vec![] }
     }
 
     pub fn super_trait_not_implemented(ty: String, trait_name: String) -> Self {
-        Self { id: TraitDiagnosticId::SuperTraitNotImplemented, type_name: Some(ty), trait_name: Some(trait_name), method_name: None, note: None }
+        Self { id: TraitDiagnosticId::SuperTraitNotImplemented, type_name: Some(ty), trait_name: Some(trait_name), method_name: None, note: None, best_rank: None, candidates: vec![] }
     }
 
     pub fn duplicate_impl(trait_name: String, type_name: String) -> Self {
-        Self { id: TraitDiagnosticId::DuplicateImpl, trait_name: Some(trait_name), type_name: Some(type_name), method_name: None, note: None }
+        Self { id: TraitDiagnosticId::DuplicateImpl, trait_name: Some(trait_name), type_name: Some(type_name), method_name: None, note: None, best_rank: None, candidates: vec![] }
     }
 
     pub fn overlapping_impl(trait_name: String, types_description: String) -> Self {
-        Self { id: TraitDiagnosticId::OverlappingImpl, trait_name: Some(trait_name), note: Some(types_description), type_name: None, method_name: None }
+        Self { id: TraitDiagnosticId::OverlappingImpl, trait_name: Some(trait_name), note: Some(types_description), type_name: None, method_name: None, best_rank: None, candidates: vec![] }
     }
 
     pub fn associated_type_missing(trait_name: String) -> Self {
-        Self { id: TraitDiagnosticId::AssociatedTypeMissing, trait_name: Some(trait_name), type_name: None, method_name: None, note: None }
+        Self { id: TraitDiagnosticId::AssociatedTypeMissing, trait_name: Some(trait_name), type_name: None, method_name: None, note: None, best_rank: None, candidates: vec![] }
     }
 
     pub fn associated_type_mismatch(trait_name: String) -> Self {
-        Self { id: TraitDiagnosticId::AssociatedTypeMismatch, trait_name: Some(trait_name), type_name: None, method_name: None, note: None }
+        Self { id: TraitDiagnosticId::AssociatedTypeMismatch, trait_name: Some(trait_name), type_name: None, method_name: None, note: None, best_rank: None, candidates: vec![] }
     }
 
     pub fn method_resolution_failed(ty: String, method_name: String) -> Self {
-        Self { id: TraitDiagnosticId::MethodResolutionFailed, type_name: Some(ty), method_name: Some(method_name), trait_name: None, note: None }
+        Self { id: TraitDiagnosticId::MethodResolutionFailed, type_name: Some(ty), method_name: Some(method_name), trait_name: None, note: None, best_rank: None, candidates: vec![] }
     }
 
     pub fn unresolved_trait_call(method_name: String) -> Self {
-        Self { id: TraitDiagnosticId::UnresolvedTraitCall, method_name: Some(method_name), trait_name: None, type_name: None, note: None }
+        Self { id: TraitDiagnosticId::UnresolvedTraitCall, method_name: Some(method_name), trait_name: None, type_name: None, note: None, best_rank: None, candidates: vec![] }
     }
 
     pub fn coherence_violation(note: String) -> Self {
-        Self { id: TraitDiagnosticId::CoherenceViolation, note: Some(note), trait_name: None, type_name: None, method_name: None }
+        Self { id: TraitDiagnosticId::CoherenceViolation, note: Some(note), trait_name: None, type_name: None, method_name: None, best_rank: None, candidates: vec![] }
+    }
+
+    /// I9.4 (D2): an ambiguous method call — candidates tied at the best rank.
+    /// `candidates` is the deterministically-ordered tie list (D3).
+    pub fn ambiguous_method_call(
+        trait_name: String,
+        type_name: String,
+        method_name: String,
+        best_rank: u8,
+        candidates: Vec<String>,
+    ) -> Self {
+        Self {
+            id: TraitDiagnosticId::AmbiguousMethodCall,
+            trait_name: Some(trait_name),
+            type_name: Some(type_name),
+            method_name: Some(method_name),
+            note: None,
+            best_rank: Some(best_rank),
+            candidates,
+        }
     }
 }
 
@@ -238,6 +287,7 @@ mod codes {
     pub const TRAIT_METHOD_RESOLUTION_FAILED: ErrorCode = ErrorCode::type_error(9);
     pub const TRAIT_UNRESOLVED_CALL: ErrorCode = ErrorCode::type_error(10);
     pub const TRAIT_COHERENCE_VIOLATION: ErrorCode = ErrorCode::type_error(11);
+    pub const TRAIT_AMBIGUOUS_CALL: ErrorCode = ErrorCode::type_error(12);
 }
 
 // ── Tests ──
@@ -315,6 +365,55 @@ mod tests {
         assert_eq!(TraitDiagnosticId::MethodResolutionFailed as u8, 8);
         assert_eq!(TraitDiagnosticId::UnresolvedTraitCall as u8, 9);
         assert_eq!(TraitDiagnosticId::CoherenceViolation as u8, 10);
+        // I9.4 (D2): appended — never renumber 0..10.
+        assert_eq!(TraitDiagnosticId::AmbiguousMethodCall as u8, 11);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I9.4 — Diagnostic Polish (Ambiguous / Coherence)
+    // Negative tests written BEFORE the implementation (TDD — red now).
+    // ═══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_i9_4_ambiguous_method_call_constructor() {
+        // T1 (RFC §6): AmbiguousMethodCall = 11 → E20012. Message lists the
+        // candidates in the given deterministic order and names the best rank.
+        let d = TraitDiagnostic::ambiguous_method_call(
+            "قابل_للوصف".into(),
+            "مصفوفة<عدد>".into(),
+            "وصف".into(),
+            3,
+            vec!["وصف__impl_a".into(), "وصف__impl_b".into()],
+        );
+        assert_eq!(d.id, TraitDiagnosticId::AmbiguousMethodCall);
+        assert_eq!(d.code().to_string(), "E20012", "AmbiguousMethodCall must render E20012");
+
+        let msg = d.message();
+        assert!(msg.contains("غامض"), "Arabic word for ambiguous: msg: {msg}");
+        assert!(msg.contains("قابل_للوصف"), "msg: {msg}");
+        assert!(msg.contains("مصفوفة<عدد>"), "msg: {msg}");
+        assert!(msg.contains("وصف"), "msg: {msg}");
+
+        // D3: candidates appear in the given (deterministic) order.
+        let pos_a = msg.find("وصف__impl_a").expect("candidate a listed");
+        let pos_b = msg.find("وصف__impl_b").expect("candidate b listed");
+        assert!(pos_a < pos_b, "candidates must be listed in deterministic order: {msg}");
+    }
+
+    #[test]
+    fn test_i9_4_ambiguous_best_rank_reflected_in_message() {
+        // T1 extension: the best rank and candidate count are visible.
+        let d = TraitDiagnostic::ambiguous_method_call(
+            "قابل_للوصف".into(),
+            "قائمة<عدد>".into(),
+            "وصف".into(),
+            4,
+            vec!["أ".into(), "ب".into(), "ج".into()],
+        );
+        let msg = d.message();
+        assert!(msg.contains("3"), "candidate count visible: msg: {msg}");
+        assert!(msg.contains('4') || msg.contains("4"), "best rank visible: msg: {msg}");
+        assert!(msg.contains("أ") && msg.contains("ب") && msg.contains("ج"), "all names: {msg}");
     }
 
     #[test]

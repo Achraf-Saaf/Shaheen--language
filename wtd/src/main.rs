@@ -637,7 +637,10 @@ fn main() {
         } else {
             println!("❌ أخطاء التحليل الدلالي (Arena):");
             for d in &sema.diagnostics {
-                println!("  - {}", d.message);
+                match d.code {
+                    Some(c) => println!("  - [{}] {}", c, d.message),
+                    None => println!("  - {}", d.message),
+                }
             }
             if !use_force {
                 println!("⚠️  استخدم --force لتجاهل أخطاء Arena والاستمرار");

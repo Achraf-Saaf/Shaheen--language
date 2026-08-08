@@ -1170,18 +1170,22 @@ impl ArenaToMir {
                 let concrete_shahin = match typevar_map.get(&typevar_id) {
                     Some(ty) => ty,
                     None => {
-                        errors.push(crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
-                            format!("{}@{} (TypeVar {} غير معوض)", trait_name, method_name, typevar_id),
-                        ).message());
+                        errors.push(coded_trait_message(
+                            &crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
+                                format!("{}@{} (TypeVar {} غير معوض)", trait_name, method_name, typevar_id),
+                            ),
+                        ));
                         continue;
                     }
                 };
                 let concrete_name = match Self::concrete_type_name_from_shahin(concrete_shahin) {
                     Some(name) => name,
                     None => {
-                        errors.push(crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
-                            format!("{}@{} (نوع غير قابل للحل: {:?})", trait_name, method_name, concrete_shahin),
-                        ).message());
+                        errors.push(coded_trait_message(
+                            &crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
+                                format!("{}@{} (نوع غير قابل للحل: {:?})", trait_name, method_name, concrete_shahin),
+                            ),
+                        ));
                         continue;
                     }
                 };
@@ -1207,28 +1211,41 @@ impl ArenaToMir {
                                 concrete_fn.name = Some(winner.mir_name.clone());
                                 functions.push(concrete_fn);
                             } else {
-                                errors.push(crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
-                                    format!("{}@{} على النوع {}", trait_name, method_name, concrete_name),
-                                ).message());
+                                errors.push(coded_trait_message(
+                                    &crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
+                                        format!("{}@{} على النوع {}", trait_name, method_name, concrete_name),
+                                    ),
+                                ));
                                 continue;
                             }
                         }
                         winner.mir_name
                     }
                     Err(SelectionError::NoCandidates) => {
-                        errors.push(crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
-                            format!("{}@{} على النوع {}", trait_name, method_name, concrete_name),
-                        ).message());
+                        errors.push(coded_trait_message(
+                            &crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
+                                format!("{}@{} على النوع {}", trait_name, method_name, concrete_name),
+                            ),
+                        ));
                         continue;
                     }
                     Err(SelectionError::Ambiguous { best_rank, count, names }) => {
-                        errors.push(crate::trait_diagnostics::TraitDiagnostic::overlapping_impl(
-                            trait_name.to_string(),
-                            format!(
-                                "طريقة '{}' على النوع '{}' لها {} مرشحين على نفس المرتبة {:?}: {}",
-                                method_name, concrete_name, count, best_rank, names.join(", "),
-                            ),
-                        ).message());
+                        // I9.4 (D1/D2/D6): an ambiguous call at the best rank is
+                        // its OWN formal error (AmbiguousMethodCall, E20012), not
+                        // a coherence "overlap". `names` is already in the
+                        // deterministic order produced by `rank_candidates` (D3).
+                        let td = ambiguous_call_diagnostic(
+                            trait_name,
+                            method_name,
+                            &concrete_name,
+                            SelectionError::Ambiguous {
+                                best_rank,
+                                count,
+                                names,
+                            },
+                        )
+                        .expect("Ambiguous SelectionError always maps to a diagnostic");
+                        errors.push(coded_trait_message(&td));
                         continue;
                     }
                 };
@@ -3540,6 +3557,47 @@ pub fn select_winner(ranked: Vec<Candidate>) -> Result<Candidate, SelectionError
     }
 }
 
+/// I9.4 (D4): render a trait diagnostic with its stable error-code prefix
+/// (e.g. `[E20012] <Arabic message>`). Used by the MIR phase so codes reach
+/// the CLI.
+pub fn coded_trait_message(td: &crate::trait_diagnostics::TraitDiagnostic) -> String {
+    format!("[{}] {}", td.code(), td.message())
+}
+
+/// I9.4 (D6): human rank number for a `CandidateRank` (1 = most specific).
+pub fn rank_number(rank: CandidateRank) -> u8 {
+    match rank {
+        CandidateRank::ExactConcrete => 1,
+        CandidateRank::ConcreteWithSatisfiedBounds => 2,
+        CandidateRank::MoreSpecializedGeneric => 3,
+        CandidateRank::LessSpecializedGeneric => 4,
+        CandidateRank::DefaultMethod => 5,
+    }
+}
+
+/// I9.4 (D1/D2/D6): build the AmbiguousMethodCall diagnostic from a real
+/// `SelectionError::Ambiguous`. Pure mapping — no resolution logic here.
+/// `names` arrives deterministically ordered by `rank_candidates` (D3).
+pub fn ambiguous_call_diagnostic(
+    trait_name: &str,
+    method_name: &str,
+    concrete_name: &str,
+    err: SelectionError,
+) -> Option<crate::trait_diagnostics::TraitDiagnostic> {
+    match err {
+        SelectionError::Ambiguous { best_rank, count: _, names } => {
+            Some(crate::trait_diagnostics::TraitDiagnostic::ambiguous_method_call(
+                trait_name.to_string(),
+                concrete_name.to_string(),
+                method_name.to_string(),
+                rank_number(best_rank),
+                names,
+            ))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4690,6 +4748,101 @@ use crate::source_manager::FileId;
         let winner = select_winner(rank_candidates(cands)).expect("unique winner");
         assert_eq!(winner.declared_at, 2, "Narrowest generic impl must win");
         assert_eq!(winner.rank, CandidateRank::MoreSpecializedGeneric);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I9.4 — Diagnostic Polish (Ambiguous / Coherence)
+    // Negative tests written BEFORE the implementation (TDD — red now).
+    // ═══════════════════════════════════════════════════════════════
+
+    /// T3 (RFC §6): an ambiguous generic dispatch (D6-incomparable patterns
+    /// مصفوفة<ت> vs ت:قائمة on مصفوفة<عدد>) must map to the FORMAL error
+    /// [E20012] with a deterministic candidate list — never a silent
+    /// first-wins choice. Tested at the real dispatch layer (provider → rank
+    /// → select → diagnostic mapping).
+    ///
+    /// NOTE: a full source-level E2E for THIS input is blocked by pre-existing
+    /// out-of-scope gaps (G-TYPE-001, `نوع<ت>()` lowering as comparison
+    /// operators, and the semantic analyzer not resolving the bare `ت` bound
+    /// in a bounded blanket). `test_i9_3_e2e_generic_impl_reaches_pipeline`
+    /// proves the dispatch layer IS reached from real MIR lowering, and the
+    /// `ambiguous_call_diagnostic` mapping below is the exact function used by
+    /// the Ambiguous arm of `patch_trait_bound_calls`.
+    #[test]
+    fn test_i9_4_ambiguous_call_is_coded() {
+        let generic_impls = vec![
+            make_generic_impl("قابل_للوصف", "مصفوفة<ت>", vec!["ت: قابل_للعرض"]),
+            make_generic_impl("قابل_للوصف", "ت", vec!["ت: قائمة"]),
+        ];
+        let provider = GenericCandidateProvider::new(&generic_impls, |_, _| true);
+        let cands = provider.collect_candidates("قابل_للوصف", "مصفوفة<عدد>", "وصف");
+        assert_eq!(cands.len(), 2, "both D6-incomparable patterns must match");
+
+        let err = select_winner(rank_candidates(cands))
+            .expect_err("a tie at the best rank must be Ambiguous, not first-wins");
+        let td = ambiguous_call_diagnostic("قابل_للوصف", "وصف", "مصفوفة<عدد>", err)
+            .expect("Ambiguous SelectionError maps to a diagnostic");
+
+        let msg = coded_trait_message(&td);
+        assert!(msg.contains("[E20012]"), "coded message must carry the code: {msg}");
+        assert!(msg.contains("غامض"), "Arabic D6 wording: {msg}");
+        assert!(
+            msg.contains("وصف") && msg.contains("قابل_للوصف"),
+            "message names the method and trait: {msg}"
+        );
+        assert_eq!(td.candidates.len(), 2, "both tie candidates are listed");
+        assert_eq!(td.best_rank, Some(3), "the tie is at Rank 3 (MoreSpecializedGeneric)");
+    }
+
+    /// T4 (RFC §6): a second, structurally distinct ambiguity — two generic
+    /// impls on a two-parameter generic struct زوج<ت, ص> with a bound — must
+    /// also map to [E20012] through the dispatch layer.
+    #[test]
+    fn test_i9_4_ambiguous_two_param_struct_is_coded() {
+        let generic_impls = vec![
+            make_generic_impl("قابل_للوصف", "زوج<ت, ص>", vec!["ص: قائمة"]),
+            make_generic_impl("قابل_للوصف", "ت", vec!["ت: قائمة"]),
+        ];
+        let provider = GenericCandidateProvider::new(&generic_impls, |_, _| true);
+        let cands = provider.collect_candidates("قابل_للوصف", "زوج<عدد, عدد>", "وصف");
+        assert_eq!(cands.len(), 2, "both two-param patterns must match");
+
+        let err = select_winner(rank_candidates(cands))
+            .expect_err("two-param tie must be Ambiguous");
+        let td = ambiguous_call_diagnostic("قابل_للوصف", "وصف", "زوج<عدد, عدد>", err)
+            .expect("Ambiguous SelectionError maps to a diagnostic");
+        let msg = coded_trait_message(&td);
+        assert!(msg.contains("[E20012]"), "coded message: {msg}");
+        assert_eq!(td.candidates.len(), 2, "both tie candidates are listed");
+    }
+
+    /// T7 (RFC §6, B4): determinism — the SAME ambiguous dispatch computed
+    /// twice yields byte-identical coded diagnostics (no HashMap-order
+    /// flakiness).
+    #[test]
+    fn test_i9_4_ambiguous_error_is_deterministic() {
+        let generic_impls = vec![
+            make_generic_impl("قابل_للوصف", "مصفوفة<ت>", vec!["ت: قابل_للعرض"]),
+            make_generic_impl("قابل_للوصف", "ت", vec!["ت: قائمة"]),
+        ];
+        let build = || {
+            let provider = GenericCandidateProvider::new(&generic_impls, |_, _| true);
+            let cands = provider.collect_candidates("قابل_للوصف", "مصفوفة<عدد>", "وصف");
+            let err = select_winner(rank_candidates(cands))
+                .expect_err("tie must be Ambiguous");
+            coded_trait_message(
+                &ambiguous_call_diagnostic("قابل_للوصف", "وصف", "مصفوفة<عدد>", err)
+                    .expect("Ambiguous maps to a diagnostic"),
+            )
+        };
+
+        let run1 = build();
+        let run2 = build();
+        assert_eq!(
+            run1, run2,
+            "two computations of the same ambiguity must be identical"
+        );
+        assert!(run1.contains("[E20012]"), "coded message: {run1}");
     }
 
     #[test]

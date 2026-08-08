@@ -64,7 +64,7 @@
 | I9.1 | Default Impl Override — concrete wins per-method | ✅ منفّذ (880/880) |
 | I9.2 | Candidate Ranking — بنية المرشحين وعدم كسر التعادل | ✅ **Phase A منفّذ (889/889)** — `docs/compiler/specialization-candidate-ranking.md` + ADR-022 |
 | I9.3 | Generic Impl Support — impls عامة/بقيود (Rank 2/3/4) | ✅ **مكتمل (f189e11)** — دمج في master + وسم `v0.11-i9.3-generic-impl`؛ `cargo test --lib` 1170/1170 + Parity Gap 0 + `certify --fast` PASS |
-| I9.4 | Diagnostic Polish — Ambiguous/Coherence | 🚧 **التالي (C1b)** — يعتمد مباشرة على Ranks 3-4 من I9.3 |
+| I9.4 | Diagnostic Polish — Ambiguous/Coherence | 🚧 **منفّذ (C1b)** — كود + اختبارات + بوابات خضراء، بانتظار commit/وسم | `docs/compiler/i9-4-diagnostic-polish-rfc.md` — `AmbiguousMethodCall`=11 / E20012، D5 (تكرار E20005)، D4 (عرض الأكواد في CLI) |
 
 ---
 
@@ -257,7 +257,7 @@ gantt
 | # | الدورة | الحالة | ملاحظات |
 |---|--------|--------|---------|
 | C1 | **Generics (إكمال I9.3)** | ✅ **مكتمل** — دمج في master (f189e11) + وسم `v0.11-i9.3-generic-impl` + شهادة fast PASS | Generic Impl Support (Rank 2/3/4) — parser + semantic_arena (قاعدة التكرار) + arena_to_mir (D6 partial order / Ranks 3-4 / has_impl حقيقي). I7/I8 (Const Generics + Generic Functions) مغلقة سابقًا |
-| C1b | **I9.4 — Diagnostic Polish (Ambiguous/Coherence)** | 🚧 **التالي (اعتماد مباشر على I9.3)** | يعتمد على آلية التصنيف الجديدة من I9.3 (Ranks 3-4 + `SelectionError::Ambiguous`) — صياغة تشخيصات الغموض والتماسك |
+| C1b | **I9.4 — Diagnostic Polish (Ambiguous/Coherence)** | ✅ **منفّذ — كود + اختبارات + بوابات خضراء (1177/1177، Parity Gap 0، certify Level 3)** — بانتظار commit/وسم | `docs/compiler/i9-4-diagnostic-polish-rfc.md` (RFC معتمد): `AmbiguousMethodCall`=11 → E20012 (رسالة D6 عربية تُسرد المرشحين والرتبة)، `TraitDiagnostic.best_rank/candidates` في كل المُنشئات، `ambiguous_call_diagnostic`/`rank_number`/`coded_trait_message`، D5 (E20005 في مساري التكرار العام/الملموس)، D4 (CLI يعرض `[E…]`). T3/T4/T7 على طبقة الإرسال الحقيقية بسبب فجوات E2E موجودة مسبقًا (G-TYPE-001 و`ت` في blanket مقيد) — موثقة في RFC §6 |
 | C2 | Const Evaluation (متقدم) | 📋 مخطط | توسيع تقييم الثوابت بعد I7 |
 | C3 | Optimizer (Passes متقدمة) | 📋 مخطط | Const folding / DCE / Inlining / LICM |
 | C4 | Modules / Packages | 📋 مخطط | I11 — الاستيراد/التصدير الكامل |

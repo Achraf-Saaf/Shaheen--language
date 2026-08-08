@@ -2975,19 +2975,25 @@ impl ArenaVisitor for SemanticArena {
                                 && canon(&gi.target_pattern) == norm_pattern
                         });
                         if is_duplicate {
-                            self.error(
-                                format!("تطبيق مكرر: التطبيق العام على النمط '{}' للسمة '{}' مسجل بالفعل", pattern_str, trait_name_str),
-                                Some(id),
+                            let mut td = crate::trait_diagnostics::TraitDiagnostic::duplicate_impl(
+                                trait_name_str.clone(),
+                                pattern_str.clone(),
                             );
+                            td.note = Some(format!(
+                                "التطبيق العام على النمط '{}' للسمة '{}' مسجل بالفعل",
+                                pattern_str, trait_name_str,
+                            ));
+                            self.emit_trait_diagnostic(td, Some(id));
                         } else {
                             self.register_generic_impl_legacy(&trait_name_str, &pattern_str, bounds, impl_methods, id);
                         }
                     } else if !impl_methods.is_empty() {
                         if self.has_trait_impl_legacy(&trait_name_str, &struct_name_str) {
-                            self.error(
-                                format!("تطبيق مكرر: السمة '{}' مطبقة بالفعل على النوع '{}'", trait_name_str, struct_name_str),
-                                Some(id),
+                            let td = crate::trait_diagnostics::TraitDiagnostic::duplicate_impl(
+                                trait_name_str.clone(),
+                                struct_name_str.clone(),
                             );
+                            self.emit_trait_diagnostic(td, Some(id));
                         } else {
                             self.register_trait_impl_legacy(&trait_name_str, &struct_name_str, impl_methods);
                         }
@@ -4530,6 +4536,63 @@ mod tests {
         // TypeVar 99 has no bounds
         let result = sa.lookup_typevar_method(99, "طابق");
         assert!(result.is_none(), "Should return None for unbounded TypeVar");
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I9.4 — Diagnostic Polish (Ambiguous / Coherence)
+    // Negative tests written BEFORE the implementation (TDD — red now).
+    // ═══════════════════════════════════════════════════════════════
+
+    /// T5 (RFC §6): duplicate concrete impl must be a CODED diagnostic
+    /// (E20005) — not a bare message with code:None.
+    #[test]
+    fn test_i9_4_duplicate_concrete_impl_is_coded() {
+        let source = "
+صفة قابل_للوصف {
+    دالة وصف() كـ نص { ارجع \"افتراضي\" }
+}
+هيكل نقطة { }
+تطبيق قابل_للوصف لـ نقطة {
+    دالة وصف() كـ نص { ارجع \"أ\" }
+}
+تطبيق قابل_للوصف لـ نقطة {
+    دالة وصف() كـ نص { ارجع \"ب\" }
+}
+";
+        let sa = analyze(source);
+        assert!(!sa.valid, "Duplicate concrete impl must invalidate the program");
+        let coded = sa.diagnostics.iter().filter(|d| d.code.is_some());
+        assert!(
+            coded.clone().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(5))),
+            "Duplicate impl must emit E20005 (type_error(5)). Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// T6 (RFC §6, D5): duplicate generic impl (same canonical pattern,
+    /// different free-var spelling: ت vs ن) must be a CODED diagnostic
+    /// (E20005) — not a bare message with code:None.
+    #[test]
+    fn test_i9_4_duplicate_generic_impl_is_coded() {
+        let source = "
+صفة قابل_للوصف {
+    دالة وصف() كـ نص { ارجع \"افتراضي\" }
+}
+تطبيق<ت> قابل_للوصف لـ ت {
+    دالة وصف() كـ نص { ارجع \"أ\" }
+}
+تطبيق<ن> قابل_للوصف لـ ن {
+    دالة وصف() كـ نص { ارجع \"ب\" }
+}
+";
+        let sa = analyze(source);
+        assert!(!sa.valid, "Duplicate generic impl must invalidate the program");
+        let coded = sa.diagnostics.iter().filter(|d| d.code.is_some());
+        assert!(
+            coded.clone().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(5))),
+            "Duplicate generic impl must emit E20005 (type_error(5)). Diagnostics: {:#?}",
+            sa.diagnostics
+        );
     }
 
     // ── I7.4.4: MIR pipeline — ConstExpr preservation ──────────────
