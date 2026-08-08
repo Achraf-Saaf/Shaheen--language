@@ -7,7 +7,7 @@
 //!   Phase 4: Ownership
 //!   Phase 5: Const Evaluation
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use crate::arena_visitor::{ArenaVisitor, WalkControl};
 use crate::ast_arena::{Node, ConditionalBranch, ConditionalBranchKind, LoopKind};
 use crate::intern::{Arena, InternPool, NodeId, SymbolId};
@@ -252,6 +252,11 @@ pub struct SemanticArena {
     pub named_types: HashMap<SymbolId, TypeId>,
     /// Function signature registry: maps function name SymbolId → signature
     pub function_registry: HashMap<SymbolId, FunctionSignature>,
+    /// Compiler-internal builtin names (from `crate::builtin_registry`). Arity
+    /// is NOT enforced for these: the legacy pipeline never arity-checks
+    /// builtin calls, and the ownership-slot list is not the true arity
+    /// (e.g. مصفوفه_جديده owns zero slots but takes one argument).
+    pub builtin_symbols: HashSet<SymbolId>,
     /// Struct methods registry: maps struct SymbolId → method_name → FunctionSignature.
     /// Uses TypeId internally (canonical). Legacy APIs convert ShahinType at the boundary.
     pub struct_methods: HashMap<SymbolId, HashMap<String, FunctionSignature>>,
@@ -290,6 +295,8 @@ pub struct SemanticArena {
     type_bounds: HashMap<usize, Vec<String>>,
     /// Current function's return type (for return checking)
     current_function_return: Option<TypeId>,
+    /// Current function's name symbol (for error context)
+    current_function_name: Option<SymbolId>,
     /// Type parameter stack for generic instantiation
     #[allow(dead_code)]
     type_param_stack: Vec<HashMap<SymbolId, TypeId>>,
@@ -340,7 +347,6 @@ pub struct SemanticArena {
     current_scope: ScopeId,
     next_type_var: usize,
     pool: InternPool,
-    borrowed_pool: Option<*const InternPool>,
 }
 
 impl SemanticArena {
@@ -360,6 +366,7 @@ impl SemanticArena {
             node_method_resolutions: HashMap::new(),
             named_types: HashMap::new(),
             function_registry: HashMap::new(),
+            builtin_symbols: HashSet::new(),
             struct_methods: HashMap::new(),
             custom_destructors: HashMap::new(),
             trait_registry: HashMap::new(),
@@ -376,6 +383,7 @@ impl SemanticArena {
             diagnostics: Vec::new(),
             valid: true,
             current_function_return: None,
+            current_function_name: None,
             type_param_stack: Vec::new(),
             instantiation_requests: Vec::new(),
             closure_captures: HashMap::new(),
@@ -392,7 +400,6 @@ impl SemanticArena {
             current_scope: global_scope,
             next_type_var: 0,
             pool: InternPool::new(),
-            borrowed_pool: None,
         };
         sa.register_primitive_types();
         sa
@@ -423,19 +430,19 @@ impl SemanticArena {
     }
 
     fn register_primitive_types(&mut self) {
-        // Register all named primitive types so they can be looked up by name
-        // We need to defer SymbolId resolution until analyze() when we have the pool.
-        // For now, type_name_to_kind() handles string matching as fallback.
         let primitives: &[ArenaTypeKind] = &[
             ArenaTypeKind::Number,
             ArenaTypeKind::Int32,
+            ArenaTypeKind::Int64,
             ArenaTypeKind::Float,
             ArenaTypeKind::Float32,
+            ArenaTypeKind::Float64,
             ArenaTypeKind::Boolean,
             ArenaTypeKind::Str,
             ArenaTypeKind::Char,
             ArenaTypeKind::Byte,
             ArenaTypeKind::Void,
+            ArenaTypeKind::Unknown,
         ];
         for kind in primitives {
             self.intern_type(kind.clone());
@@ -468,6 +475,117 @@ impl SemanticArena {
     /// Useful for looking up primitives without needing the pool or name strings.
     pub fn find_type_id_by_kind(&self, kind: &ArenaTypeKind) -> Option<TypeId> {
         self.types.iter().position(|t| t == kind).map(TypeId)
+    }
+
+    // ========================================================================
+    // RC1: Builtin Registry integration (shared `crate::builtin_registry` SSOT)
+    // ========================================================================
+
+    /// Register every compiler-internal builtin into the function registry so
+    /// bare identifiers and calls resolve without "متغير غير معرّف" errors.
+    /// Param types are `Unknown` (argument-type checking stays lenient, counts
+    /// are exact); return types are mapped from the registry's canonical tables.
+    fn register_builtins(&mut self) {
+        let unknown_tid = self.intern_type(ArenaTypeKind::Unknown);
+        for def in crate::builtin_registry::all_builtins() {
+            let name_sid = self.pool.intern(def.name);
+            let return_tid = self.builtin_return_type_id(def.return_type);
+            let param_types = vec![unknown_tid; def.param_count];
+            self.function_registry
+                .entry(name_sid)
+                .or_insert(FunctionSignature { param_types, return_type: return_tid });
+            self.builtin_symbols.insert(name_sid);
+        }
+    }
+
+    /// Map a builtin return-type name (from `builtin_registry::all_builtins`)
+    /// to a TypeId. Unknown names map to Unknown; `array<number>` interns an
+    /// `Array(Number, None)` element type.
+    fn builtin_return_type_id(&mut self, return_type: &str) -> TypeId {
+        let kind = match return_type {
+            "void" => ArenaTypeKind::Void,
+            "string" => ArenaTypeKind::Str,
+            "number" => ArenaTypeKind::Number,
+            "float" => ArenaTypeKind::Float,
+            "char" => ArenaTypeKind::Char,
+            "boolean" => ArenaTypeKind::Boolean,
+            "array<number>" => ArenaTypeKind::Array(self.number_type(), None),
+            _ => ArenaTypeKind::Unknown,
+        };
+        self.intern_type(kind)
+    }
+
+    /// Return type of a builtin identifier (from the function registry), if the
+    /// name is a registered builtin.
+    fn builtin_registry_return_type(&self, name: &SymbolId) -> Option<ArenaTypeKind> {
+        self.function_registry
+            .get(name)
+            .and_then(|sig| self.types.get(sig.return_type.0).cloned())
+    }
+
+    // ========================================================================
+    // RC3: Two-pass registration (symbols first, bodies second)
+    // ========================================================================
+
+    /// RC3 Pass 1: pre-register every top-level non-generic function signature
+    /// (parameter types + return type) into the function registry BEFORE the
+    /// analysis walk, so bodies can resolve forward calls (calls before
+    /// definition) — recursion, mutual recursion, and call-anywhere ordering.
+    ///
+    /// Read-only pass: no scopes/declarations are touched (Pass 2 owns those)
+    /// and no type variables are allocated (generic functions are skipped to
+    /// avoid `next_type_var` skew; they resolve via the generic table).
+    fn pre_register_functions(&mut self, arena: &Arena<Node>, root: NodeId) {
+        if let Node::Program { statements, .. } = arena.get(root) {
+            for &stmt in statements {
+                if let Node::FunctionDeclaration { name, params, return_type, generics, .. } = arena.get(stmt) {
+                    if generics.is_empty() {
+                        self.pre_register_function_signature(arena, *name, params, *return_type);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Resolve a function's parameter/return TypeIds from its annotations
+    /// (read-only, no declaration side effects) and insert the signature into
+    /// the function registry. Types that cannot resolve yet map to `Unknown`;
+    /// Pass 2 re-registers with fully-resolved types when it reaches the
+    /// function's own declaration.
+    fn pre_register_function_signature(
+        &mut self, arena: &Arena<Node>, name: SymbolId,
+        params: &[NodeId], return_type: Option<NodeId>,
+    ) {
+        let mut param_type_ids = Vec::new();
+        for &p in params {
+            let kind = match arena.get(p) {
+                Node::FunctionParameter { type_annotation: Some(t), .. } => {
+                    if let Node::TypeAnnotation { name: tn, .. } = arena.get(*t) {
+                        let k = self.resolve_named_type(*tn, Some(&self.pool));
+                        k
+                    } else {
+                        ArenaTypeKind::Unknown
+                    }
+                }
+                _ => ArenaTypeKind::Unknown,
+            };
+            param_type_ids.push(self.intern_type(kind));
+        }
+
+        let ret_tid = match return_type {
+            Some(rt) => {
+                if let Node::TypeAnnotation { name: tn, .. } = arena.get(rt) {
+                    let k = self.resolve_named_type(*tn, Some(&self.pool));
+                    self.intern_type(k)
+                } else {
+                    self.intern_type(ArenaTypeKind::Void)
+                }
+            }
+            None => self.intern_type(ArenaTypeKind::Void),
+        };
+
+        let sig = FunctionSignature { param_types: param_type_ids, return_type: ret_tid };
+        self.function_registry.insert(name, sig);
     }
 
     // ========================================================================
@@ -750,13 +868,21 @@ impl SemanticArena {
         match kind {
             ArenaTypeKind::Number | ArenaTypeKind::Int32 | ArenaTypeKind::Int64
             | ArenaTypeKind::Float | ArenaTypeKind::Float32 | ArenaTypeKind::Float64
-            | ArenaTypeKind::Boolean | ArenaTypeKind::Char | ArenaTypeKind::Byte
-            | ArenaTypeKind::Str => TypeProperties {
+            | ArenaTypeKind::Boolean | ArenaTypeKind::Char | ArenaTypeKind::Byte => TypeProperties {
                 is_copy: true,
                 is_move: true,
                 is_drop: false,
                 is_zero_sized: false,
                 is_trivial: true,
+            },
+            // Spec 04_ownership.md §3.3: String (Str) is a move-only type —
+            // heap data with drop, moved (not copied) by assignment.
+            ArenaTypeKind::Str => TypeProperties {
+                is_copy: false,
+                is_move: true,
+                is_drop: true,
+                is_zero_sized: false,
+                is_trivial: false,
             },
             ArenaTypeKind::Void => TypeProperties {
                 is_copy: true,
@@ -799,129 +925,16 @@ impl SemanticArena {
 
     /// Run full analysis on an Arena<Node> AST.
     pub fn analyze(&mut self, arena: &Arena<Node>, root: NodeId) {
-        self.borrowed_pool = Some(&self.pool as *const InternPool);
         // Register primitive types with their SymbolIds now that we have the pool
         self.register_primitive_types();
+        // RC1: pre-register compiler-internal builtins from the shared
+        // `crate::builtin_registry` SSOT (same names/counts/return types the
+        // legacy pipeline resolves via `semantic::builtins`).
+        self.register_builtins();
+        // RC3 Pass 1: pre-register all top-level function signatures so the
+        // analysis walk (Pass 2) can resolve forward calls.
+        self.pre_register_functions(arena, root);
         self.visit_node(arena, root);
-        self.borrowed_pool = None;
-    }
-
-    // ── Legacy interop API (transitional) ──────────────────────────
-    // These methods bridge the ShahinType-based world with the TypeId-based
-    // SemanticArena. They will be removed once all consumers migrate to TypeId.
-
-    /// ShahinType → ArenaTypeKind using read-only pool (no &mut InternPool).
-    /// Used by AstToMir facade — all names must already be interned.
-    pub fn shahin_type_to_kind_readonly(&self, ty: &ShahinType) -> Option<ArenaTypeKind> {
-        Some(match ty {
-            ShahinType::Number => ArenaTypeKind::Number,
-            ShahinType::Float => ArenaTypeKind::Float,
-            ShahinType::Int32 => ArenaTypeKind::Int32,
-            ShahinType::Int64 => ArenaTypeKind::Int64,
-            ShahinType::Float32 => ArenaTypeKind::Float32,
-            ShahinType::Float64 => ArenaTypeKind::Float64,
-            ShahinType::Boolean => ArenaTypeKind::Boolean,
-            ShahinType::Char => ArenaTypeKind::Char,
-            ShahinType::Byte => ArenaTypeKind::Byte,
-            ShahinType::Str => ArenaTypeKind::Str,
-            ShahinType::Void => ArenaTypeKind::Void,
-            ShahinType::Send => ArenaTypeKind::Send,
-            ShahinType::Sync => ArenaTypeKind::Sync,
-            ShahinType::Unknown => ArenaTypeKind::Unknown,
-            ShahinType::Ref(inner, is_mut) => {
-                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
-                ArenaTypeKind::Ref(inner_id, *is_mut)
-            }
-            ShahinType::Pointer(inner) => {
-                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
-                ArenaTypeKind::Pointer(inner_id)
-            }
-            ShahinType::Array(inner, size) => {
-                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
-                ArenaTypeKind::Array(inner_id, size.clone())
-            }
-            ShahinType::Optional(inner) => {
-                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
-                ArenaTypeKind::Optional(inner_id)
-            }
-            ShahinType::Future(inner) => {
-                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
-                ArenaTypeKind::Future(inner_id)
-            }
-            ShahinType::Function(params, ret) => {
-                let param_ids: Vec<TypeId> = params
-                    .iter()
-                    .map(|p| self.shahin_type_to_type_id_readonly(p))
-                    .collect::<Option<_>>()?;
-                let ret_id = self.shahin_type_to_type_id_readonly(ret)?;
-                ArenaTypeKind::Function(param_ids, ret_id)
-            }
-            ShahinType::Struct(name, fields) => {
-                let sym = self.pool.lookup(name)?;
-                let field_pairs: Vec<(SymbolId, TypeId)> = fields
-                    .iter()
-                    .map(|(fname, fty)| {
-                        let fsym = self.pool.lookup(fname)?;
-                        let ftid = self.shahin_type_to_type_id_readonly(fty)?;
-                        Some((fsym, ftid))
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                ArenaTypeKind::Struct(sym, field_pairs)
-            }
-            ShahinType::Enum(name, variants) => {
-                let sym = self.pool.lookup(name)?;
-                let arena_variants: Vec<crate::semantic_arena::ArenaEnumVariantInfo> = variants
-                    .iter()
-                    .map(|v| {
-                        let vname = self.pool.lookup(&v.name)?;
-                        let fields: Vec<(Option<SymbolId>, TypeId)> = v
-                            .fields
-                            .iter()
-                            .map(|(oname, ftid)| {
-                                let sname = oname.as_ref().and_then(|n| self.pool.lookup(n));
-                                let tid = self.shahin_type_to_type_id_readonly(ftid)?;
-                                Some((sname, tid))
-                            })
-                            .collect::<Option<Vec<_>>>()?;
-                        Some(crate::semantic_arena::ArenaEnumVariantInfo {
-                            name: vname,
-                            fields,
-                            discriminant: v.discriminant,
-                        })
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                ArenaTypeKind::Enum(sym, arena_variants)
-            }
-            ShahinType::EnumVariant(tn, vn) => {
-                let t_sym = self.pool.lookup(tn)?;
-                let v_sym = self.pool.lookup(vn)?;
-                ArenaTypeKind::EnumVariant(t_sym, v_sym)
-            }
-            ShahinType::TypeVar(id) => ArenaTypeKind::TypeVar(*id),
-            ShahinType::Generic(name, params) => {
-                let sym = self.pool.lookup(name)?;
-                let param_ids: Vec<TypeId> = params
-                    .iter()
-                    .map(|p| self.shahin_type_to_type_id_readonly(p))
-                    .collect::<Option<_>>()?;
-                ArenaTypeKind::Generic(sym, param_ids)
-            }
-            ShahinType::Region(inner) => {
-                let inner_id = self.shahin_type_to_type_id_readonly(inner)?;
-                ArenaTypeKind::Region(inner_id)
-            }
-            ShahinType::TraitObject(name) => {
-                let sym = self.pool.lookup(name)?;
-                ArenaTypeKind::TraitObject(sym)
-            }
-        })
-    }
-
-    /// ShahinType → TypeId using read-only pool (no &mut InternPool).
-    /// Converts to ArenaTypeKind then interns in the arena.
-    pub fn shahin_type_to_type_id_readonly(&self, ty: &ShahinType) -> Option<TypeId> {
-        let kind = self.shahin_type_to_kind_readonly(ty)?;
-        self.find_type_id_by_kind(&kind)
     }
 
     /// Intern a ShahinType into the arena using read-only pool.
@@ -1630,23 +1643,6 @@ impl SemanticArena {
             .any(|sym| self.pool.get(*sym) == struct_name)
     }
 
-    /// Legacy: get all methods for a struct. Returns owned ShahinType data.
-    pub fn get_struct_methods_legacy(
-        &self,
-        struct_name: &str,
-    ) -> Option<HashMap<String, (Vec<ShahinType>, ShahinType)>> {
-        let sym = self.struct_methods
-            .keys()
-            .find(|sym| self.pool.get(**sym) == struct_name)?;
-        self.struct_methods.get(sym).map(|methods| {
-            methods.iter().map(|(name, sig)| {
-                let params = sig.param_types.iter().map(|tid| self.type_id_to_shahin_type(*tid)).collect();
-                let ret = self.type_id_to_shahin_type(sig.return_type);
-                (name.clone(), (params, ret))
-            }).collect()
-        })
-    }
-
     /// Legacy: iterate all struct method entries (for import copying).
     pub fn iter_struct_methods_legacy(
         &self,
@@ -1730,10 +1726,6 @@ impl SemanticArena {
         self.trait_registry.contains_key(name)
     }
 
-    pub fn iter_traits_legacy(&self) -> Vec<(String, TraitInfo)> {
-        self.trait_registry.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
-    }
-
     /// Get a reference to the raw trait_registry (for consumers like semantic.rs bridge).
     pub fn get_trait_registry(&self) -> &HashMap<String, TraitInfo> {
         &self.trait_registry
@@ -1786,40 +1778,6 @@ impl SemanticArena {
             param_types,
             return_type,
         })
-    }
-
-    /// I11.0.5 CRITICAL: Canonical identity-based TypeVar method resolution.
-    /// Uses TraitId from canonical_type_bounds instead of String bounds (INV-MD36).
-    /// Falls back to legacy if canonical registry is empty.
-    #[allow(dead_code)]
-    pub fn lookup_typevar_method_canonical(
-        &mut self,
-        typevar_id: usize,
-        method_name: &str,
-    ) -> Option<MethodResolution> {
-        // Try canonical path first
-        if !self.symbol_trait_info_registry.is_empty() {
-            if let Some(resolved) = crate::trait_resolution::resolve_typevar_method_canonical(
-                typevar_id,
-                method_name,
-                &self.canonical_type_bounds,
-                &self.symbol_trait_info_registry,
-            ) {
-                let param_types: Vec<ArenaTypeKind> = resolved.param_types.iter()
-                    .map(|p| self.shahin_type_to_arena_kind(p))
-                    .collect();
-                let return_type = self.shahin_type_to_arena_kind(&resolved.return_type);
-                return Some(MethodResolution::TraitBoundMethod {
-                    typevar_id: resolved.typevar_id,
-                    trait_name: resolved.trait_name,
-                    method_name: resolved.method_name,
-                    param_types,
-                    return_type,
-                });
-            }
-        }
-        // Fallback to legacy path
-        self.lookup_typevar_method(typevar_id, method_name)
     }
 
     /// Convert a ShahinType to an ArenaTypeKind (helper for lookup_typevar_method).
@@ -1932,6 +1890,35 @@ impl SemanticArena {
             .is_some()
     }
 
+    /// Conservative check: might a registered generic impl candidate satisfy
+    /// `concrete_type: trait_bound`? Returns true if the pattern (textually)
+    /// unifies with the concrete type. This is a permissive check — it will
+    /// never reject a valid impl, but may occasionally accept an impl that the
+    /// later MIR monomorphization phase correctly handles.
+    fn generic_impl_could_satisfy(&self, trait_bound: &str, concrete_type: &str) -> bool {
+        use crate::trait_checker::normalize_arabic_name as norm;
+        let tb = norm(trait_bound);
+        let ct = concrete_type.trim();
+        for gi in &self.generic_impls {
+            if norm(&gi.trait_name) != tb {
+                continue;
+            }
+            let pattern = gi.target_pattern.trim();
+            // Exact matches
+            if pattern == ct { return true; }
+            // Generic pattern like "قائمة<ت>" may match any struct starting with قائمة
+            if let Some(lt) = pattern.find('<') {
+                let base = &pattern[..lt];
+                if ct.starts_with(base) { return true; }
+            }
+            // Simple wildcard patterns (rare) — if pattern ends with '*' prefix match
+            if let Some(stripped) = pattern.strip_suffix('*') {
+                if ct.starts_with(stripped) { return true; }
+            }
+        }
+        false
+    }
+
     /// Lookup trait impl methods as TypeId values (modern path).
     pub fn lookup_trait_impl_typeids(
         &self,
@@ -1976,10 +1963,6 @@ impl SemanticArena {
         self.generic_structs.contains_key(name)
     }
 
-    pub fn iter_generic_structs_legacy(&self) -> Vec<(String, Vec<GenericParamInfo>)> {
-        self.generic_structs.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
-    }
-
     pub fn register_generic_function_legacy(&mut self, name: &str, params: Vec<GenericParamInfo>) {
         self.generic_functions.insert(name.to_string(), params);
     }
@@ -1990,10 +1973,6 @@ impl SemanticArena {
 
     pub fn has_generic_function_legacy(&self, name: &str) -> bool {
         self.generic_functions.contains_key(name)
-    }
-
-    pub fn iter_generic_functions_legacy(&self) -> Vec<(String, Vec<GenericParamInfo>)> {
-        self.generic_functions.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
     }
 
     pub fn register_generic_enum_legacy(&mut self, name: &str, params: Vec<GenericParamInfo>) {
@@ -2045,16 +2024,8 @@ impl SemanticArena {
         self.generic_enums.contains_key(name)
     }
 
-    pub fn iter_generic_enums_legacy(&self) -> Vec<(String, Vec<GenericParamInfo>)> {
-        self.generic_enums.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
-    }
-
     fn pool_str(&self, sym: SymbolId) -> &str {
-        if let Some(pool) = self.borrowed_pool {
-            unsafe { (*pool).get(sym) }
-        } else {
-            self.pool.get(sym)
-        }
+        self.pool.get(sym)
     }
 
     fn push_scope(&mut self) -> ScopeId {
@@ -2126,7 +2097,7 @@ impl SemanticArena {
                                     // Find the GenericParamInfo for this TypeVar
                                     if let Some(arg_type) = arg_types.get(pi) {
                                         if let Some(infos) = self.generic_functions.get(
-                                            &unsafe { (*self.borrowed_pool.unwrap()).get(fn_name_sym) }.to_string()
+                                            &self.pool.get(fn_name_sym).to_string()
                                         ) {
                                             if let Some(info) = infos.iter().find(|i| i.type_var == *vid) {
                                                 result.push((info.name.clone(), self.arena_type_kind_name(arg_type)));
@@ -2159,7 +2130,7 @@ impl SemanticArena {
                 let decl = &self.declarations[decl_id.0];
                 if decl.kind == DeclarationKind::Function {
                     if let Node::FunctionDeclaration { .. } = arena.get(decl.node) {
-                        let fn_name_str = unsafe { (*self.borrowed_pool.unwrap()).get(fn_name_sym) }.to_string();
+                        let fn_name_str = self.pool.get(fn_name_sym).to_string();
                         if let Some(infos) = self.generic_functions.get(&fn_name_str) {
                             for (i, generic_info) in infos.iter().enumerate() {
                                 if let Some(type_name) = type_names.get(i) {
@@ -2367,48 +2338,6 @@ impl SemanticArena {
         }
     }
 
-    /// Look up a type by its registered name and return TypeId
-    #[allow(dead_code)]
-    fn lookup_type_id(&self, name: SymbolId) -> Option<TypeId> {
-        self.named_types.get(&name).copied()
-    }
-
-    /// Build a snapshot of required instantiations in the legacy format
-    /// (HashMap<String, HashSet<Vec<ShahinType>>>) for compatibility with MIR consumers.
-    pub fn get_required_instantiations_snapshot_arena(&self) -> std::collections::HashMap<String, std::collections::HashSet<Vec<crate::semantic::ShahinType>>> {
-        let mut result: std::collections::HashMap<String, std::collections::HashSet<Vec<crate::semantic::ShahinType>>> = std::collections::HashMap::new();
-        for (target, param_pairs) in &self.instantiation_requests {
-            // I11.0.5 Phase 4.4B.1: Handle canonical variants (Type/Function) and legacy variants (transitional)
-            let fn_name = match target {
-                // Canonical variants - extract name from canonical symbol table for now (transitional)
-                InstantiationTarget::Type(type_id) => {
-                    if let Some(name) = self.symbols.get_type_name(*type_id) {
-                        name
-                    } else {
-                        continue;
-                    }
-                }
-                InstantiationTarget::Function(function_id) => {
-                    if let Some(name) = self.symbols.get_function_name(*function_id) {
-                        name
-                    } else {
-                        continue;
-                    }
-                }
-                // Legacy variants (test-only)
-                #[cfg(test)]
-                InstantiationTarget::FunctionName(name) => name.clone(),
-                #[cfg(test)]
-                InstantiationTarget::TypeName(name) => name.clone(),
-            };
-            let types: Vec<crate::semantic::ShahinType> = param_pairs.iter()
-                .map(|(_, type_name)| Self::string_to_shahin_type(type_name))
-                .collect();
-            result.entry(fn_name).or_default().insert(types);
-        }
-        result
-    }
-
     /// Convert a type name string to a ShahinType (helper for snapshot APIs)
     fn string_to_shahin_type(s: &str) -> crate::semantic::ShahinType {
         match s {
@@ -2446,8 +2375,12 @@ impl SemanticArena {
             return true;
         }
         self.error(format!(
-            "عدم تطابق النوع: توقع {:?} ولكن وجد {:?}",
-            expected, actual
+            "عدم تطابق النوع: توقع {:?} ولكن وجد {:?}{}",
+            expected,
+            actual,
+            self.current_function_name
+                .map(|n| format!(" (في الدالة '{}')", self.pool_str(n)))
+                .unwrap_or_default()
         ), node);
         false
     }
@@ -2480,14 +2413,30 @@ impl ArenaTypeKind {
 
     fn result_type_for_operator(&self, other: &ArenaTypeKind, operator: &str) -> ArenaTypeKind {
         match operator {
-            "+" | "-" | "*" | "/" | "%" => {
+            "+" => {
+                if *self == ArenaTypeKind::Str && *other == ArenaTypeKind::Str {
+                    ArenaTypeKind::Str
+                } else if self.is_numeric() && other.is_numeric() {
+                    // Promote to the wider type
+                    if *self == ArenaTypeKind::Float || *other == ArenaTypeKind::Float
+                        || *self == ArenaTypeKind::Float64 || *other == ArenaTypeKind::Float64 {
+                        ArenaTypeKind::Float
+                    } else {
+                        ArenaTypeKind::Number
+                    }
+                } else {
+                    ArenaTypeKind::Unknown
+                }
+            }
+            "-" | "*" | "/" | "%" => {
                 if self.is_numeric() && other.is_numeric() {
                     // Promote to the wider type
                     if *self == ArenaTypeKind::Float || *other == ArenaTypeKind::Float
                         || *self == ArenaTypeKind::Float64 || *other == ArenaTypeKind::Float64 {
-                        return ArenaTypeKind::Float;
+                        ArenaTypeKind::Float
+                    } else {
+                        ArenaTypeKind::Number
                     }
-                    ArenaTypeKind::Number
                 } else {
                     ArenaTypeKind::Unknown
                 }
@@ -2589,7 +2538,9 @@ impl ArenaVisitor for SemanticArena {
 
         // Save and set current function return type
         let old_ret = self.current_function_return;
+        let old_name = self.current_function_name;
         self.current_function_return = Some(ret_tid);
+        self.current_function_name = Some(name);
 
         self.push_scope();
         for &p in params {
@@ -2603,6 +2554,7 @@ impl ArenaVisitor for SemanticArena {
         }
 
         self.current_function_return = old_ret;
+        self.current_function_name = old_name;
         ((), WalkControl::Continue)
     }
 
@@ -3009,7 +2961,27 @@ impl ArenaVisitor for SemanticArena {
                             .filter(|(_, bs)| !bs.is_empty())
                             .map(|(name, bs)| format!("{}: {}", name, bs.join(" + ")))
                             .collect();
-                        self.register_generic_impl_legacy(&trait_name_str, &pattern_str, bounds, impl_methods, id);
+                        // I9.3 (قاعدة التكرار): نفس (trait, نفس النمط) مرتين ممنوع.
+                        // Concrete + generic لنفس الـ trait مسموح (يُحسم بالـ Ranks).
+                        // أسماء المتغيرات الحرة تُقنّن بحيث «لـ ت» == «لـ ن».
+                        let canon = |pat: &str| {
+                            crate::trait_checker::normalize_arabic_name(
+                                &canonicalize_pattern_frees(pat, |ident| self.lookup_type_id_by_name(ident).is_some()),
+                            )
+                        };
+                        let norm_pattern = canon(&pattern_str);
+                        let is_duplicate = self.generic_impls.iter().any(|gi| {
+                            crate::trait_checker::normalize_arabic_name(&gi.trait_name) == trait_name_str
+                                && canon(&gi.target_pattern) == norm_pattern
+                        });
+                        if is_duplicate {
+                            self.error(
+                                format!("تطبيق مكرر: التطبيق العام على النمط '{}' للسمة '{}' مسجل بالفعل", pattern_str, trait_name_str),
+                                Some(id),
+                            );
+                        } else {
+                            self.register_generic_impl_legacy(&trait_name_str, &pattern_str, bounds, impl_methods, id);
+                        }
                     } else if !impl_methods.is_empty() {
                         if self.has_trait_impl_legacy(&trait_name_str, &struct_name_str) {
                             self.error(
@@ -3052,7 +3024,7 @@ impl ArenaVisitor for SemanticArena {
                         s = self.scopes[sid.0].parent;
                     }
                     if !is_descendant {
-                        let name_str = unsafe { (*self.borrowed_pool.unwrap()).get(name) }.to_string();
+                        let name_str = self.pool.get(name).to_string();
                         if !caps.iter().any(|(n, _)| n == &name_str) {
                             caps.push((name_str, "borrow".to_string()));
                         }
@@ -3072,8 +3044,11 @@ impl ArenaVisitor for SemanticArena {
                 } else {
                     self.set_node_type(id, ArenaTypeKind::Unknown);
                 }
+            } else if let Some(builtin_ty) = self.builtin_registry_return_type(&name) {
+                // RC1: compiler-internal builtin (e.g. ربط_نصوص, مصفوفه_جديده)
+                self.set_node_type(id, builtin_ty);
             } else {
-                let name_str = unsafe { (*self.borrowed_pool.unwrap()).get(name) };
+                let name_str = self.pool.get(name);
                 self.error(format!("متغير غير معرّف: {}", name_str), Some(id));
                 self.set_node_type(id, ArenaTypeKind::Unknown);
             }
@@ -3085,8 +3060,11 @@ impl ArenaVisitor for SemanticArena {
                 } else {
                     self.set_node_type(id, ArenaTypeKind::Unknown);
                 }
+            } else if let Some(builtin_ty) = self.builtin_registry_return_type(&name) {
+                // RC1: compiler-internal builtin (e.g. ربط_نصوص, مصفوفه_جديده)
+                self.set_node_type(id, builtin_ty);
             } else {
-                let name_str = unsafe { (*self.borrowed_pool.unwrap()).get(name) };
+                let name_str = self.pool.get(name);
                 self.error(format!("متغير غير معرّف: {}", name_str), Some(id));
                 self.set_node_type(id, ArenaTypeKind::Unknown);
             }
@@ -3355,7 +3333,7 @@ impl ArenaVisitor for SemanticArena {
         let explicit_type_arg_names: Vec<String> = generic_args.iter()
             .filter_map(|ga| {
                 if let Node::Identifier { name, .. } = arena.get(*ga) {
-                    Some(unsafe { (*self.borrowed_pool.unwrap()).get(*name) }.to_string())
+                    Some(self.pool.get(*name).to_string())
                 } else {
                     None
                 }
@@ -3364,7 +3342,9 @@ impl ArenaVisitor for SemanticArena {
 
         // Check for generic function call
         if let Node::Identifier { name: fn_name, .. } = arena.get(function) {
-            let fn_name_str = unsafe { (*self.borrowed_pool.unwrap()).get(*fn_name) };
+            // Clone fn_name immediately — we need owned copies to avoid holding an immutable borrow of
+            // self.pool across a possible self.error() call (which requires &mut self).
+            let fn_name_str: String = self.pool.get(*fn_name).to_string();
             if self.has_generic_function_legacy(&fn_name_str) {
                 // I11.0.5 Phase 4.4B.1: Use FunctionId instead of FunctionName
                 let function_id = self.symbols.lookup(&fn_name_str, crate::symbol_identity::SymbolKind::Function, None);
@@ -3382,6 +3362,29 @@ impl ArenaVisitor for SemanticArena {
                     self.build_param_name_map(arena, *fn_name, &arg_types)
                 };
                 if !param_map.is_empty() {
+                    // GAP-01 FIX: Early trait bound enforcement in Semantic phase.
+                    // I8.3: Before registering instantiation, verify that all declared trait bounds
+                    // are satisfied by the concrete type arguments. This catches the error in the
+                    // semantic phase (proper place) rather than relying on MIR monomorphization
+                    // which only works when instantiation_requests reach Phase 5 end-to-end.
+                    if let Some(gp) = self.lookup_generic_function_legacy(&fn_name_str).map(|v| v.to_vec()) {
+                        for (param_name, concrete_name) in &param_map {
+                            if let Some(info) = gp.iter().find(|g| &g.name == param_name) {
+                                for bound in &info.bounds {
+                                    let has_impl = self.has_trait_impl_legacy(bound, concrete_name)
+                                        || self.generic_impl_could_satisfy(bound, concrete_name);
+                                    if !has_impl {
+                                        let msg = format!(
+                                            "النوع '{}' لا يحقق القيد المطلوب '{}' للمعامل العام '{}' في الدالة '{}'",
+                                            concrete_name, bound, param_name, fn_name_str
+                                        );
+                                        self.error(msg, Some(id));
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // I11.0.5 Phase 4.4B.1: Use FunctionId only in production, FunctionName as test fallback
                     if let Some(sym_id) = function_id {
                         self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
@@ -3415,10 +3418,10 @@ impl ArenaVisitor for SemanticArena {
                         // Phase 3: Check argument count and types
                         let expected_count = sig.param_types.len();
                         let actual_count = arguments.len();
-                        if expected_count != actual_count {
+                        if expected_count != actual_count && !self.builtin_symbols.contains(name) {
                             self.error(format!(
-                                "عدد المعاملات غير صحيح: توقع {} لكن وجد {}",
-                                expected_count, actual_count
+                                "عدد المعاملات غير صحيح: الدالة '{}' توقع {} لكن وجد {}",
+                                self.pool.get(*name), expected_count, actual_count
                             ), Some(id));
                         } else {
                             // Check each argument type against parameter type
@@ -3468,7 +3471,19 @@ impl ArenaVisitor for SemanticArena {
                     self.check_type_compatible(&lt, &rt, Some(id));
                 }
             },
-            "+" | "-" | "*" | "/" | "%" => {
+            "+" => {
+                let lt_is_str = lt == ArenaTypeKind::Str;
+                let rt_is_str = rt == ArenaTypeKind::Str;
+                if !(lt_is_str && rt_is_str) {
+                    if !lt_is_num && lt != ArenaTypeKind::Unknown {
+                        self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, lt), Some(left));
+                    }
+                    if !rt_is_num && rt != ArenaTypeKind::Unknown {
+                        self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, rt), Some(right));
+                    }
+                }
+            },
+            "-" | "*" | "/" | "%" => {
                 if !lt_is_num && lt != ArenaTypeKind::Unknown {
                     self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, lt), Some(left));
                 }
@@ -3845,7 +3860,7 @@ impl ArenaVisitor for SemanticArena {
         }
 
         // Look up the struct type
-        let struct_type = self.resolve_named_type(name, self.borrowed_pool.map(|p| unsafe { &*p }));
+        let struct_type = self.resolve_named_type(name, Some(&self.pool));
         let mut field_types = Vec::new();
 
         match &struct_type {
@@ -3911,8 +3926,7 @@ impl ArenaVisitor for SemanticArena {
         &mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId, _params: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
-        let pool_ref = self.borrowed_pool.map(|p| unsafe { &*p });
-        let kind = self.resolve_named_type(name, pool_ref);
+        let kind = self.resolve_named_type(name, Some(&self.pool));
         let _tid = self.intern_type(kind.clone());
         self.set_node_type(id, kind);
         ((), WalkControl::Continue)
@@ -4058,6 +4072,37 @@ fn extract_identifiers_from_pattern(pattern: &str) -> Vec<String> {
     }
     if !current.is_empty() {
         out.push(current);
+    }
+    out
+}
+
+/// I9.3 (قاعدة التكرار): يحوّل النمط إلى صيغة قياسية تُستبدل فيها كل
+/// معرفات المتغيرات الحرة (غير الأنواع المعروفة) بالرمز القياسي `ت`,
+/// بحيث يُعد «لـ ن» مطابقًا لـ «لـ ت» (بلانكت مكافئ) عند فحص التكرار.
+fn canonicalize_pattern_frees(pattern: &str, is_known_type: impl Fn(&str) -> bool) -> String {
+    let mut out = String::new();
+    let mut current = String::new();
+    for ch in pattern.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            current.push(ch);
+        } else {
+            if !current.is_empty() {
+                if is_known_type(&current) {
+                    out.push_str(&current);
+                } else {
+                    out.push('ت');
+                }
+                current.clear();
+            }
+            out.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        if is_known_type(&current) {
+            out.push_str(&current);
+        } else {
+            out.push('ت');
+        }
     }
     out
 }
@@ -5024,6 +5069,45 @@ mod tests {
         // For now, just ensure no ICE
     }
 
+    #[test]
+    fn test_i9_3_duplicate_generic_impl_rejected() {
+        // قاعدة التكرار (RFC §5): نفس (trait, نفس النمط) مرتين ممنوع.
+        // نفس النمط `ت` لنفس السمة في تطبيقين عامين → خطأ "تطبيق مكرر".
+        let source = r#"
+            سمة قابل_للعرض {
+                دالة اعرض() {}
+            }
+            تطبيق<ت> قابل_للعرض لـ ت {
+                دالة اعرض() {}
+            }
+            تطبيق<ن> قابل_للعرض لـ ن {
+                دالة اعرض() {}
+            }
+        "#;
+        let sa = analyze(source);
+        let has_dup = sa.diagnostics.iter().any(|d| d.message.contains("تطبيق مكرر"));
+        assert!(has_dup, "Duplicate generic impl must be rejected. Diagnostics: {:?}", sa.diagnostics);
+    }
+
+    #[test]
+    fn test_i9_3_concrete_plus_generic_allowed() {
+        // RFC §5: impl ملموس + impl عام لنفس الـ trait مسموح (يُحسم بالـ Ranks).
+        let source = r#"
+            سمة قابل_للعرض {
+                دالة اعرض() {}
+            }
+            تطبيق قابل_للعرض لـ عدد {
+                دالة اعرض() {}
+            }
+            تطبيق<ت> قابل_للعرض لـ ت {
+                دالة اعرض() {}
+            }
+        "#;
+        let sa = analyze(source);
+        let has_dup = sa.diagnostics.iter().any(|d| d.message.contains("تطبيق مكرر"));
+        assert!(!has_dup, "Concrete + generic for the same trait must be allowed. Diagnostics: {:?}", sa.diagnostics);
+    }
+
     // ═══════════════════════════════════════════════════════════════
     // I7.5.5 — Future Compatibility Tests (all #[ignore])
     // ═══════════════════════════════════════════════════════════════
@@ -5346,6 +5430,140 @@ mod tests {
         // This proves that canonical resolution infrastructure (canonical_type_bounds) is independent of legacy storage
         // The key assertion: trait bounds checking can proceed using TraitId from canonical_type_bounds
         // without relying on HashMap<String, TraitInfo>
+    }
+
+    // ── NEW: TypeId Interning Tests ──────────────────────────────────
+
+    /// Test that primitive types are correctly interned and deduplicated.
+    /// This is critical for Arena performance — intern_type() should return the same TypeId for the same ArenaTypeKind.
+    #[test]
+    fn test_typeid_interning_dedupes_primitive_types() {
+        let mut sa = SemanticArena::new();
+        let pool = InternPool::new();
+        sa.set_pool(pool);
+
+        // Register primitives first
+        sa.register_primitive_types();
+
+        // Get TypeId for Number twice
+        let tid_a = sa.intern_type(ArenaTypeKind::Number);
+        let tid_b = sa.intern_type(ArenaTypeKind::Number);
+        assert_eq!(tid_a, tid_b, "Same primitive type must get same TypeId");
+
+        // Get TypeId for Boolean twice
+        let bool_a = sa.intern_type(ArenaTypeKind::Boolean);
+        let bool_b = sa.intern_type(ArenaTypeKind::Boolean);
+        assert_eq!(bool_a, bool_b, "Same Boolean type must get same TypeId");
+        assert_ne!(tid_a, bool_a, "Number TypeId must differ from Boolean TypeId");
+    }
+
+    /// Test the INV-17 Registration State Machine for composite types.
+    /// Verifies Declared → Frozen → Defined → Linked → Ready lifecycle.
+    #[test]
+    fn test_inv17_registration_state_machine_ref_type() {
+        let mut sa = SemanticArena::new();
+        let mut pool = InternPool::new();
+        let inner_tid = sa.intern_type(ArenaTypeKind::Number);
+        sa.set_pool(pool);
+
+        // Begin composite registration (starts in Declared state)
+        let ref_tid = sa.begin_composite_registration(ArenaTypeKind::Ref(inner_tid, false));
+        assert_eq!(sa.registration_state(ref_tid), RegistrationState::Declared);
+
+        // Run through full commit cycle
+        sa.freeze_composite(ref_tid);
+        assert_eq!(sa.registration_state(ref_tid), RegistrationState::Frozen);
+
+        sa.define_composite(ref_tid);
+        assert_eq!(sa.registration_state(ref_tid), RegistrationState::Defined);
+
+        sa.link_composite(ref_tid);
+        assert_eq!(sa.registration_state(ref_tid), RegistrationState::Linked);
+
+        sa.ready_composite(ref_tid);
+        assert_eq!(sa.registration_state(ref_tid), RegistrationState::Ready);
+    }
+
+    // ── NEW: Type Checking (Phase 3) Tests ──────────────────────────
+
+    /// Test that type compatibility check rejects non-boolean conditions.
+    /// Equivalent to: if (5) { ... } → should error.
+    #[test]
+    fn test_type_check_non_boolean_condition_errors() {
+        let sa = analyze("دالة اختبار() { إذا (5) { متغير س = 1 } }");
+        // Semantic error should be recorded: "الشرط يجب أن يكون منطقياً"
+        let has_cond_error = sa.diagnostics.iter().any(|d| {
+            d.message.contains("الشرط") && d.message.contains("منطقياً")
+        });
+        assert!(has_cond_error || !sa.valid,
+            "Non-boolean condition (5) should be rejected. Diagnostics: {:?}",
+            sa.diagnostics);
+    }
+
+    /// Test uniform element type rule for arrays.
+    /// Array [1, "two"] should record "عناصر المصفوفة يجب أن تكون من نفس النوع"
+    #[test]
+    fn test_type_check_array_element_type_mismatch() {
+        let sa = analyze(r#"متغير م = [1, "اثنان"]"#);
+        let has_array_err = sa.diagnostics.iter().any(|d| {
+            d.message.contains("عناصر المصفوفة") || d.message.contains("نفس النوع")
+        });
+        assert!(has_array_err || !sa.valid,
+            "Mixed int + string array must fail type check. Diagnostics: {:?}",
+            sa.diagnostics);
+    }
+
+    // ── NEW: Convenience TypeId Helpers Tests ───────────────────────
+
+    /// Test all convenience helpers (number_type, int32_type, boolean_type, etc.)
+    /// return valid TypeIds (non-panicking post-initialization).
+    #[test]
+    fn test_convenience_type_helpers_all_registered() {
+        let mut sa = SemanticArena::new();
+        let pool = InternPool::new();
+        sa.set_pool(pool);
+        sa.register_primitive_types();
+
+        // Must not panic for any of these:
+        let _ = sa.number_type();
+        let _ = sa.int32_type();
+        let _ = sa.int64_type();
+        let _ = sa.float_type();
+        let _ = sa.float32_type();
+        let _ = sa.float64_type();
+        let _ = sa.boolean_type();
+        let _ = sa.char_type();
+        let _ = sa.byte_type();
+        let _ = sa.string_type();
+        let _ = sa.void_type();
+        let _ = sa.unknown_type();
+    }
+
+    /// Test composite type helpers (ref_type, array_type, pointer_type, etc.)
+    /// create valid entries and correct ArenaTypeKind.
+    #[test]
+    fn test_composite_type_helpers_create_valid_ids() {
+        let mut sa = SemanticArena::new();
+        let pool = InternPool::new();
+        sa.set_pool(pool);
+        sa.register_primitive_types();
+        let num = sa.number_type();
+
+        let ref_t = sa.ref_type(num, false);
+        let ref_mut_t = sa.ref_type(num, true);
+        let arr_t = sa.array_type(num);
+        let ptr_t = sa.pointer_type(num);
+        let opt_t = sa.optional_type(num);
+
+        // Every composite must be assigned a different valid TypeId
+        assert_ne!(ref_t.0, arr_t.0);
+        assert_ne!(ptr_t.0, opt_t.0);
+        assert_ne!(ref_t.0, ref_mut_t.0);
+
+        // State must be Ready after commit_composite inside helpers
+        assert_eq!(sa.registration_state(ref_t), RegistrationState::Ready);
+        assert_eq!(sa.registration_state(arr_t), RegistrationState::Ready);
+        assert_eq!(sa.registration_state(ptr_t), RegistrationState::Ready);
     }
 
     /// RC4 diagnostic aid: map every "type mismatch" diagnostic to its source

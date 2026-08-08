@@ -7,8 +7,11 @@
 > - ✅ جميع اختبارات C1-C5 ناجحة
 > - ✅ Golden LLVM tests محدثة
 > - ✅ جميع الديون التقنية P0 مغلقة أو في المعالجة
+> - ✅ Parity Gate: `parity-report` = Legacy 0 / Arena 0 / Gap 0
+> - ✅ Certification: `certify --release` = Level 6+ (كل PR: `certify --fast`)
+> - ✅ دورة حياة الميزة: راجع `docs/FEATURE_LIFECYCLE.md`
 >
-> آخر تحديث: 2026-07-31
+> آخر تحديث: 2026-08-07
 
 ---
 
@@ -22,10 +25,24 @@
 | I6.5 | Hardening (ProgressGuard, Monomorphization Audit, Unified Trait Diagnostics) | ✅ مغلقة |
 | I7 | Const Generics — `Array<T, N>` والدعم الثابت | ✅ مغلقة |
 | I8 | Generic Functions & Full Monomorphization | ✅ مغلقة |
-| I9 | Specialization — Default Impl Override مع التخصص | 🚧 قيد التطوير (I9.3 — RFC معتمد، قبل التنفيذ) |
-| I10 | Dynamic Dispatch — trait objects و vtables | 📋 مخطط |
+| I9 | Specialization — Default Impl Override مع التخصص | ✅ مغلقة (I9.1, I9.2 منفّذة) |
+| I10 | Dynamic Dispatch — trait objects و vtables | ✅ مغلقة (I10.2, I10.3, I10.4 منفّذة) |
 | I11 | Modules / Packages | 📋 مخطط |
 | I12 | Self-host Polishing / Beta | 📋 مخطط |
+
+---
+
+## الوضع الحالي (2026-08-07) — Stable Compiler
+
+> تحقّقت مرحلة **المترجم المستقر**: لم يعد السؤال "هل يعمل المترجم؟" بل
+> "كيف نضيف ميزات دون كسر الاستقرار؟". كل ميزة جديدة تمر بدورة حياة كاملة
+> (`docs/FEATURE_LIFECYCLE.md`) تحمي الأصول التالية:
+
+- ✅ **Parity = 0/0**: Legacy و Arena متكافئان على `combined_self_host.sha` (449 خطأ → 0)
+- ✅ **Self-host** يترجم ويبني نفسه
+- ✅ **Certification Level 6** (100/100) — وسم `v0.8.0-arena-parity` على HEAD
+- ✅ **1154+ اختبار** في المكتبة، Golden، Fuzz، Stress، Ownership Guard، Bootstrap
+- ✅ **CI Gate**: `.github/workflows/ci.yml` يفرض parity + certify على كل PR
 
 ---
 
@@ -46,12 +63,15 @@
 |-------|---------|--------|
 | I9.1 | Default Impl Override — concrete wins per-method | ✅ منفّذ (880/880) |
 | I9.2 | Candidate Ranking — بنية المرشحين وعدم كسر التعادل | ✅ **Phase A منفّذ (889/889)** — `docs/compiler/specialization-candidate-ranking.md` + ADR-022 |
-| I9.3 | Generic Impl Support — impls عامة/بقيود (Rank 2/3/4) | 🚧 **RFC معتمد + ADR-009 Amendment 01** — المرحلة 2 (الوثائق) منجزة، التنفيذ (المرحلة 3) لم يبدأ |
+| I9.3 | Generic Impl Support — impls عامة/بقيود (Rank 2/3/4) | 🚧 **التنفيذ مكتمل (المرحلة 3)** — `cargo test --lib` 1170/1170 + Parity Gap 0؛ القاعدة المتبقية: دمج شجرة العمل + شهادة الدورة |
 | I9.4 | Diagnostic Polish — Ambiguous/Coherence | 📋 مخطط |
 
 ---
 
 ## الإصدارات القادمة
+
+> ⚠️ المخطط الزمني أدناه مرجع تاريخي (2026-07-31). التسلسل الحالي المعتمد موجود في
+> جدول **دورات الميزات القادمة** أعلاه.
 
 ```mermaid
 gantt
@@ -225,6 +245,28 @@ gantt
 2. **الأولويات قابلة للتعديل**: إذا ظهرت حاجة ملحة (مثل bug أمني)، الأولوية تتغير.
 3. **الجودة قبل السرعة**: لا إصدار بدون اختبارات كاملة.
 4. **المسار القديم**: مع v0.5، المسار القديم يصبح opt-in. مع v0.6، يختفي تمامًا.
+
+---
+
+## دورات الميزات القادمة (Feature Cycles)
+
+> تسلسل معتمد: ميزة واحدة في كل دورة، من أول سطر SPEC إلى شهادة إصدار،
+> مع بقاء جميع البوابات حارسًا (Parity / Certification / Fuzz / Stress / Ownership / Self-host).
+> الرابط: `docs/FEATURE_LIFECYCLE.md`.
+
+| # | الدورة | الحالة | ملاحظات |
+|---|--------|--------|---------|
+| C1 | **Generics (إكمال I9.3)** | 🚧 **في التنفيذ — التنفيذ مكتمل، بانتظار مراجعة الدمج + شهادة `certify --fast`** | Generic Impl Support (Rank 2/3/4) — parser + semantic_arena (قاعدة التكرار) + arena_to_mir (D6 partial order / Ranks 3-4 / has_impl حقيقي). I7/I8 (Const Generics + Generic Functions) مغلقة سابقًا |
+| C2 | Const Evaluation (متقدم) | 📋 مخطط | توسيع تقييم الثوابت بعد I7 |
+| C3 | Optimizer (Passes متقدمة) | 📋 مخطط | Const folding / DCE / Inlining / LICM |
+| C4 | Modules / Packages | 📋 مخطط | I11 — الاستيراد/التصدير الكامل |
+| C5 | Package Manager | 📋 مخطط | npm/cargo-like |
+| C6 | LSP (كامل) | 📋 مخطط | Autocomplete / go-to-def / diagnostics |
+| C7 | Async/Await | 📋 مخطط | البرمجة غير المتزامنة |
+
+**لماذا Generics أولًا؟** لأنها تختبر كامل البنية: نظام Traits، الملكية، استنتاج
+الأنواع، Monomorphization، MIR، LLVM، وملف الـ self-host نفسه. نجاحها فوق هذا
+الأساس هو أقوى دليل على صحة المعمارية.
 
 ---
 

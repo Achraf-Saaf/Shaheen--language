@@ -476,6 +476,187 @@ fn is_type_variable(s: &str) -> bool {
     matches!(s, "ت" | "ن" | "م" | "ك" | "ث" | "ح" | "ص" | "ق" | "ف" | "ع")
 }
 
+/// I9.3 (F9): Parse a generic impl's bound strings into (type_var, trait) pairs.
+///
+/// The registry stores bounds as `"ت: قائمة + نسخ"` — one entry per type variable,
+/// with multiple traits joined by `+` (grammar R4). Each trait expands to its own
+/// `TraitBound` so `check_bounds` can verify them independently after substitution.
+///
+/// Legacy test-only entries without a `:` (bare trait names) are skipped — they carry
+/// no type variable to substitute, so they cannot be verified per-position.
+pub fn parse_impl_bounds(bounds: &[String]) -> Vec<TraitBound> {
+    let mut out = Vec::new();
+    for b in bounds {
+        let (var, traits) = match b.split_once(':') {
+            Some((v, t)) => (v.trim().to_string(), t),
+            None => continue,
+        };
+        if var.is_empty() {
+            continue;
+        }
+        for t in traits.split('+') {
+            let trait_name = t.trim();
+            if !trait_name.is_empty() {
+                out.push(TraitBound {
+                    type_var: var.clone(),
+                    trait_name: trait_name.to_string(),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// I9.3 (D6): Structural relation between two type patterns, used to decide
+/// match-set inclusion for the specialization partial order.
+///
+/// `match_set(A) ⊆ match_set(B)` can be decided structurally:
+/// - A free variable matches every type ⇒ any structured pattern is narrower.
+/// - Equal structure: a position with an extra bound (kept in the impl bounds,
+///   not the pattern) narrows the match set.
+/// - Different type constructors ⇒ disjoint match sets ⇒ incomparable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StructureRelation {
+    /// `match_set(A) == match_set(B)` as far as structure can tell.
+    Equal,
+    /// `match_set(A) ⊂ match_set(B)` (A structurally narrower).
+    Narrower,
+    /// `match_set(B) ⊂ match_set(A)` (B structurally narrower).
+    Wider,
+    /// Neither match set contains the other — incomparable.
+    Incomparable,
+}
+
+fn structure_relation_size(a: &Option<PatternSize>, b: &Option<PatternSize>) -> Option<StructureRelation> {
+    match (a, b) {
+        (None, None) => Some(StructureRelation::Equal),
+        (Some(_), None) => Some(StructureRelation::Narrower),
+        (None, Some(_)) => Some(StructureRelation::Wider),
+        (Some(PatternSize::Variable(va)), Some(PatternSize::Variable(vb))) => {
+            if va == vb {
+                Some(StructureRelation::Equal)
+            } else {
+                // Two different size variables both match any size — equal coverage.
+                Some(StructureRelation::Equal)
+            }
+        }
+        (Some(PatternSize::Literal(la)), Some(PatternSize::Literal(lb))) => {
+            if la == lb {
+                Some(StructureRelation::Equal)
+            } else {
+                Some(StructureRelation::Incomparable)
+            }
+        }
+        (Some(PatternSize::Literal(_)), Some(PatternSize::Variable(_))) => {
+            // A literal size matches one specific array — narrower than any-size.
+            Some(StructureRelation::Narrower)
+        }
+        (Some(PatternSize::Variable(_)), Some(PatternSize::Literal(_))) => {
+            Some(StructureRelation::Wider)
+        }
+    }
+}
+
+/// Structural comparison of two patterns (covariant in positions).
+pub fn structure_relation(a: &PatternType, b: &PatternType) -> StructureRelation {
+    match (a, b) {
+        (PatternType::TypeVariable(_), PatternType::TypeVariable(_)) => StructureRelation::Equal,
+        (PatternType::TypeVariable(_), _) => StructureRelation::Wider,
+        (_, PatternType::TypeVariable(_)) => StructureRelation::Narrower,
+        (PatternType::Concrete(x), PatternType::Concrete(y)) => {
+            if x == y {
+                StructureRelation::Equal
+            } else {
+                StructureRelation::Incomparable
+            }
+        }
+        (PatternType::Concrete(_), _) | (_, PatternType::Concrete(_)) => StructureRelation::Incomparable,
+        (
+            PatternType::Generic { base: ba, args: aa },
+            PatternType::Generic { base: bb, args: ab },
+        ) => {
+            if ba != bb || aa.len() != ab.len() {
+                return StructureRelation::Incomparable;
+            }
+            let mut narrower = false;
+            let mut wider = false;
+            for (x, y) in aa.iter().zip(ab.iter()) {
+                match structure_relation(x, y) {
+                    StructureRelation::Equal => {}
+                    StructureRelation::Narrower => narrower = true,
+                    StructureRelation::Wider => wider = true,
+                    StructureRelation::Incomparable => return StructureRelation::Incomparable,
+                }
+            }
+            combine_relation(narrower, wider)
+        }
+        (
+            PatternType::Array { element: ae, size: as_ },
+            PatternType::Array { element: be, size: bs_ },
+        ) => {
+            let mut narrower = false;
+            let mut wider = false;
+            match structure_relation(ae, be) {
+                StructureRelation::Equal => {}
+                StructureRelation::Narrower => narrower = true,
+                StructureRelation::Wider => wider = true,
+                StructureRelation::Incomparable => return StructureRelation::Incomparable,
+            }
+            match structure_relation_size(as_, bs_) {
+                Some(StructureRelation::Equal) => {}
+                Some(StructureRelation::Narrower) => narrower = true,
+                Some(StructureRelation::Wider) => wider = true,
+                Some(StructureRelation::Incomparable) | None => {
+                    return StructureRelation::Incomparable;
+                }
+            }
+            combine_relation(narrower, wider)
+        }
+        (PatternType::Generic { .. }, PatternType::Array { .. })
+        | (PatternType::Array { .. }, PatternType::Generic { .. }) => StructureRelation::Incomparable,
+    }
+}
+
+fn combine_relation(narrower: bool, wider: bool) -> StructureRelation {
+    match (narrower, wider) {
+        (true, false) => StructureRelation::Narrower,
+        (false, true) => StructureRelation::Wider,
+        (false, false) => StructureRelation::Equal,
+        (true, true) => StructureRelation::Incomparable,
+    }
+}
+
+/// I9.3 (D6): Is `match_set(A)` a strict subset of `match_set(B)`?
+///
+/// The single accepted rule from the RFC:
+/// `Match(A) ⊂ Match(B) ⇒ A أكثر تخصصًا من B`.
+///
+/// Structure decides inclusion; when two candidates share the same structure,
+/// the one with strictly more bound constraints is narrower.
+///
+/// A structurally-broader side that carries bounds (e.g. `ت: قائمة`) has its own
+/// restricted match set, so a narrower structure (e.g. `مصفوفة[ت]`) is NOT
+/// provably contained in it — the RFC's incomparability example is exactly
+/// `مصفوفة[ت]` vs `ت: قائمة` on a type that is an array AND implements `قائمة`.
+/// Conservative: only a bound-free broader side admits structural inclusion.
+pub fn match_set_strict_subset(
+    a_pattern: &PatternType,
+    a_bounds: &[TraitBound],
+    b_pattern: &PatternType,
+    b_bounds: &[TraitBound],
+) -> bool {
+    match structure_relation(a_pattern, b_pattern) {
+        StructureRelation::Narrower => b_bounds.is_empty(),
+        StructureRelation::Wider => false,
+        StructureRelation::Incomparable => false,
+        StructureRelation::Equal => {
+            let a_extra = a_bounds.iter().any(|ab| !b_bounds.contains(ab));
+            let b_extra = b_bounds.iter().any(|bb| !a_bounds.contains(bb));
+            a_extra && !b_extra
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -918,5 +1099,125 @@ mod tests {
         
         // Verify the substitution maps T to Number
         assert_eq!(substitution.get("ت"), Some(&PatternType::Concrete("عدد".to_string())));
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // I9.3 (D6) — Partial Order Helpers Tests
+    // ═══════════════════════════════════════════════════════════════
+
+    fn pat(s: &str) -> PatternType {
+        parse_type_string(s).unwrap()
+    }
+
+    fn bounds(pairs: &[(&str, &str)]) -> Vec<TraitBound> {
+        pairs.iter()
+            .map(|(v, t)| TraitBound { type_var: v.to_string(), trait_name: t.to_string() })
+            .collect()
+    }
+
+    #[test]
+    fn test_d6_structure_narrower_than_free_var() {
+        // مصفوفة<ت> ⊂ ت
+        assert_eq!(
+            structure_relation(&pat("مصفوفة<ت>"), &pat("ت")),
+            StructureRelation::Narrower
+        );
+        assert!(match_set_strict_subset(&pat("مصفوفة<ت>"), &[], &pat("ت"), &[]));
+        assert!(!match_set_strict_subset(&pat("ت"), &[], &pat("مصفوفة<ت>"), &[]));
+    }
+
+    #[test]
+    fn test_d6_bounded_var_narrower_than_free_var() {
+        // ت: قائمة ⊂ ت (same pattern, A has a bound B lacks)
+        assert!(match_set_strict_subset(
+            &pat("ت"),
+            &bounds(&[("ت", "قائمة")]),
+            &pat("ت"),
+            &[],
+        ));
+    }
+
+    #[test]
+    fn test_d6_bounded_structure_narrower() {
+        // مصفوفة[ت: قائمة] ⊂ مصفوفة[ت]
+        assert!(match_set_strict_subset(
+            &pat("مصفوفة<ت>"),
+            &bounds(&[("ت", "قائمة")]),
+            &pat("مصفوفة<ت>"),
+            &[],
+        ));
+    }
+
+    #[test]
+    fn test_d6_inclusion_chain() {
+        // مصفوفة[ت: قائمة] ⊂ مصفوفة[ت] ⊂ ت — the narrowest wins each comparison
+        assert!(match_set_strict_subset(&pat("مصفوفة<ت>"), &bounds(&[("ت", "قائمة")]), &pat("مصفوفة<ت>"), &[]));
+        assert!(match_set_strict_subset(&pat("مصفوفة<ت>"), &[], &pat("ت"), &[]));
+        assert!(match_set_strict_subset(&pat("مصفوفة<ت>"), &bounds(&[("ت", "قائمة")]), &pat("ت"), &[]));
+    }
+
+    #[test]
+    fn test_d6_incomparable_bounds() {
+        // ت: قائمة vs ت: نسخ — neither contains the other → not a strict subset
+        assert!(!match_set_strict_subset(
+            &pat("ت"),
+            &bounds(&[("ت", "قائمة")]),
+            &pat("ت"),
+            &bounds(&[("ت", "نسخ")]),
+        ));
+        assert!(!match_set_strict_subset(
+            &pat("ت"),
+            &bounds(&[("ت", "نسخ")]),
+            &pat("ت"),
+            &bounds(&[("ت", "قائمة")]),
+        ));
+    }
+
+    #[test]
+    fn test_d6_different_constructors_incomparable() {
+        // قائمة<ت> vs مصفوفة<ت> — disjoint match sets
+        assert!(!match_set_strict_subset(&pat("قائمة<ت>"), &[], &pat("مصفوفة<ت>"), &[]));
+        assert!(!match_set_strict_subset(&pat("مصفوفة<ت>"), &[], &pat("قائمة<ت>"), &[]));
+    }
+
+    #[test]
+    fn test_d6_identical_patterns_not_strict() {
+        // Same pattern, same bounds → equal, not a strict subset
+        assert!(!match_set_strict_subset(&pat("ت"), &[], &pat("ت"), &[]));
+    }
+
+    #[test]
+    fn test_d6_structure_vs_bounded_var_incomparable() {
+        // RFC's incomparability example: مصفوفة[ت] vs ت: قائمة
+        // The bounded free variable's match set is not provably a superset of
+        // the array structure's → neither strict subset holds.
+        assert!(!match_set_strict_subset(
+            &pat("مصفوفة<ت>"),
+            &[],
+            &pat("ت"),
+            &bounds(&[("ت", "قائمة")]),
+        ));
+        assert!(!match_set_strict_subset(
+            &pat("ت"),
+            &bounds(&[("ت", "قائمة")]),
+            &pat("مصفوفة<ت>"),
+            &[],
+        ));
+    }
+
+    #[test]
+    fn test_parse_impl_bounds_multi_trait() {
+        // "ت: قائمة + نسخ" expands to two TraitBounds
+        let parsed = parse_impl_bounds(&["ت: قائمة + نسخ".to_string()]);
+        assert_eq!(parsed.len(), 2);
+        assert!(parsed.contains(&TraitBound { type_var: "ت".to_string(), trait_name: "قائمة".to_string() }));
+        assert!(parsed.contains(&TraitBound { type_var: "ت".to_string(), trait_name: "نسخ".to_string() }));
+    }
+
+    #[test]
+    fn test_parse_impl_bounds_skips_bare_trait() {
+        // Legacy test-only format (no ':') carries no type var → skipped
+        let parsed = parse_impl_bounds(&["قابل_للطباعة".to_string()]);
+        assert!(parsed.is_empty());
     }
 }
