@@ -63,8 +63,8 @@
 |-------|---------|--------|
 | I9.1 | Default Impl Override — concrete wins per-method | ✅ منفّذ (880/880) |
 | I9.2 | Candidate Ranking — بنية المرشحين وعدم كسر التعادل | ✅ **Phase A منفّذ (889/889)** — `docs/compiler/specialization-candidate-ranking.md` + ADR-022 |
-| I9.3 | Generic Impl Support — impls عامة/بقيود (Rank 2/3/4) | 🚧 **التنفيذ مكتمل (المرحلة 3)** — `cargo test --lib` 1170/1170 + Parity Gap 0؛ القاعدة المتبقية: دمج شجرة العمل + شهادة الدورة |
-| I9.4 | Diagnostic Polish — Ambiguous/Coherence | 📋 مخطط |
+| I9.3 | Generic Impl Support — impls عامة/بقيود (Rank 2/3/4) | ✅ **مكتمل (f189e11)** — دمج في master + وسم `v0.11-i9.3-generic-impl`؛ `cargo test --lib` 1170/1170 + Parity Gap 0 + `certify --fast` PASS |
+| I9.4 | Diagnostic Polish — Ambiguous/Coherence | 🚧 **التالي (C1b)** — يعتمد مباشرة على Ranks 3-4 من I9.3 |
 
 ---
 
@@ -256,7 +256,8 @@ gantt
 
 | # | الدورة | الحالة | ملاحظات |
 |---|--------|--------|---------|
-| C1 | **Generics (إكمال I9.3)** | 🚧 **في التنفيذ — التنفيذ مكتمل، بانتظار مراجعة الدمج + شهادة `certify --fast`** | Generic Impl Support (Rank 2/3/4) — parser + semantic_arena (قاعدة التكرار) + arena_to_mir (D6 partial order / Ranks 3-4 / has_impl حقيقي). I7/I8 (Const Generics + Generic Functions) مغلقة سابقًا |
+| C1 | **Generics (إكمال I9.3)** | ✅ **مكتمل** — دمج في master (f189e11) + وسم `v0.11-i9.3-generic-impl` + شهادة fast PASS | Generic Impl Support (Rank 2/3/4) — parser + semantic_arena (قاعدة التكرار) + arena_to_mir (D6 partial order / Ranks 3-4 / has_impl حقيقي). I7/I8 (Const Generics + Generic Functions) مغلقة سابقًا |
+| C1b | **I9.4 — Diagnostic Polish (Ambiguous/Coherence)** | 🚧 **التالي (اعتماد مباشر على I9.3)** | يعتمد على آلية التصنيف الجديدة من I9.3 (Ranks 3-4 + `SelectionError::Ambiguous`) — صياغة تشخيصات الغموض والتماسك |
 | C2 | Const Evaluation (متقدم) | 📋 مخطط | توسيع تقييم الثوابت بعد I7 |
 | C3 | Optimizer (Passes متقدمة) | 📋 مخطط | Const folding / DCE / Inlining / LICM |
 | C4 | Modules / Packages | 📋 مخطط | I11 — الاستيراد/التصدير الكامل |
