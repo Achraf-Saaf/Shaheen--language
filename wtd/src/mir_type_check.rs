@@ -135,6 +135,13 @@ impl MirTypeChecker {
             Rvalue::Dereference(_, place) => {
                 self.check_place(place, mir);
             }
+            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+                self.check_place(receiver, mir);
+                self.check_place(vtable, mir);
+                for arg in args {
+                    self.check_operand(arg, mir);
+                }
+            }
         }
     }
 

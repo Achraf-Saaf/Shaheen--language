@@ -653,6 +653,14 @@ fn rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
             }
             v
         }
+        Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            let mut v = place_locals(receiver);
+            v.extend(place_locals(vtable));
+            for arg in args {
+                v.extend(operand_locals(arg));
+            }
+            v
+        }
     }
 }
 

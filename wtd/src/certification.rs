@@ -4,6 +4,17 @@
 //! across 4 stages: Parser → Semantic → MIR → LLVM → Runtime.
 //!
 //! ج: E1 — Cross-Pipeline Certification
+//!
+//! # Migration status (Compatibility Mode)
+//!
+//! The "Old" (legacy) pipeline is DEPRECATED and maintained only as the
+//! cross-pipeline certification reference during the migration to Arena.
+//! Per the plan, the legacy path is frozen (maintenance-only) and will be
+//! removed once Arena can compile `compiler/combined_self_host.sha`
+//! in-process (it currently reports 449 semantic errors on that source).
+//! After removal, differential certification at Level 7 relies on the
+//! deterministic-bootstrap gate (byte-identical self-host artifacts) rather
+//! than on two in-process pipelines. See `legacy_pipeline_reference.md`.
 
 use std::collections::HashMap;
 use crate::arena_to_mir::ArenaToMir;
@@ -422,7 +433,13 @@ fn sort_globals(ir: &str) -> String {
 
 // ── Pipeline Runners ─────────────────────────────────────
 
-/// Run old pipeline and return structured data for comparison
+/// Run old (legacy) pipeline and return structured data for comparison.
+///
+/// DEPRECATED (Compatibility Mode): the legacy pipeline is the current
+/// authoritative implementation (default binary path, `crate::check`, tests,
+/// self-host bootstrap). It is frozen and will be removed when Arena can
+/// compile the self-host source in-process. Do not add features here; see
+/// `legacy_pipeline_reference.md` for the migration plan.
 pub fn run_old_pipeline(source: &str) -> OldPipelineOutput {
     let lexer = Lexer::new(source);
     let mut session = crate::compiler_session::CompilerSession::default();

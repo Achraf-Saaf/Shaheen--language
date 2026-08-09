@@ -369,7 +369,6 @@ mod tests {
             promoted: vec![],
             coroutine_info: None,
             typed_locals_count: 0,
-            fallback_locals_count: 0,
             borrow_source: vec![],
             method_origins: std::collections::HashMap::new(),
         }

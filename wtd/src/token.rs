@@ -81,6 +81,9 @@ pub enum Token {
     Case,    // حالة
     Default, // افتراضي
 
+    // Trait Object
+    Dyn,     // dyn - for trait objects (dynamic dispatch)
+
     // Type tokens
     Type(String), // نوع مخصص (عدد، نص، منطقي، الخ)
 
@@ -195,6 +198,7 @@ impl Token {
             Token::Switch => "اختر".to_string(),
             Token::Case => "حالة".to_string(),
             Token::Default => "افتراضي".to_string(),
+            Token::Dyn => "dyn".to_string(),
             Token::Type(t) => t.clone(),
             Token::LBrace => "{".to_string(),
             Token::RBrace => "}".to_string(),

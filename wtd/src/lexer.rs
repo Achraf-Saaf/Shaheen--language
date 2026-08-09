@@ -315,6 +315,7 @@ impl<'a> Lexer<'a> {
         keywords.insert("اذا", Token::If);
         keywords.insert("إذا", Token::If);
         keywords.insert("غير_إذا", Token::ElseIf);
+        keywords.insert("غير_اذا", Token::ElseIf); // Normalized (hamza alef -> alef)
         keywords.insert("وإلا", Token::Else);
         keywords.insert("والا", Token::Else);
         keywords.insert("غير", Token::Else);
@@ -373,6 +374,7 @@ impl<'a> Lexer<'a> {
         keywords.insert("كـ", Token::As);
         keywords.insert("as", Token::As);
         keywords.insert("كـ_غير_آمن", Token::AsUnsafe);
+        keywords.insert("كـ_غير_امن", Token::AsUnsafe); // Normalized (hamza alef -> alef)
         keywords.insert("ثابت", Token::Const);
         keywords.insert("تزامني", Token::Async);
         keywords.insert("تزامن", Token::Async);
@@ -385,6 +387,8 @@ impl<'a> Lexer<'a> {
         keywords.insert("تطبيق", Token::ImplTrait);
         keywords.insert("عام", Token::Public);
         keywords.insert("استورد", Token::Import);
+        // Trait Object keyword
+        keywords.insert("dyn", Token::Dyn);
         // Closure keywords
         keywords.insert("غلاق", Token::Closure);
         keywords.insert("closure", Token::Closure);

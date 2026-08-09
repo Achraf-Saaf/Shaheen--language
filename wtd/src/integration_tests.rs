@@ -8,6 +8,8 @@
 //! - Property system
 //! - Effect system
 //! - Escape analysis
+//!
+//! I11.0.5: Crown Test for Identity Stability
 
 use crate::mir::{MirFunction, Mutability, TypeId, Terminator, Instruction, Rvalue, Operand, Constant, Place};
 #[cfg(test)]
@@ -405,4 +407,29 @@ fn create_function_with_expressions() -> MirFunction {
     }
     
     mir
+}
+
+/// I11.0.5 Crown Test: Identity Stability
+/// Verifies that SymbolIds remain stable across multiple compilations.
+/// This is a simplified version - full implementation requires file reordering.
+#[test]
+fn test_identity_stability_basic() {
+    use crate::symbol_identity::CanonicalSymbolTable;
+    
+    // Build 1: Register symbols
+    let mut table1 = CanonicalSymbolTable::new();
+    let id1 = table1.register("دالة".to_string(), crate::symbol_identity::SymbolKind::Function, None);
+    let id2 = table1.register("نوع".to_string(), crate::symbol_identity::SymbolKind::Type, None);
+    
+    // Build 2: Re-register in same order
+    let mut table2 = CanonicalSymbolTable::new();
+    let id1_again = table2.register("دالة".to_string(), crate::symbol_identity::SymbolKind::Function, None);
+    let id2_again = table2.register("نوع".to_string(), crate::symbol_identity::SymbolKind::Type, None);
+    
+    // Verify: Same names map to same IDs
+    assert_eq!(id1, id1_again, "Same function name should map to same SymbolId");
+    assert_eq!(id2, id2_again, "Same type name should map to same SymbolId");
+    
+    // Verify: Different names map to different IDs
+    assert_ne!(id1, id2, "Different names should map to different SymbolIds");
 }

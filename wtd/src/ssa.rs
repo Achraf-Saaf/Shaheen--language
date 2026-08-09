@@ -337,6 +337,13 @@ fn rename_uses_in_rvalue(rvalue: &mut Rvalue, stacks: &mut [Vec<LocalId>]) {
         Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => {
             rename_place(place, stacks);
         }
+        Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            rename_place(receiver, stacks);
+            rename_place(vtable, stacks);
+            for arg in args {
+                rename_operand(arg, stacks);
+            }
+        }
     }
 }
 
@@ -569,6 +576,13 @@ fn replace_locals_in_rvalue(rvalue: &mut Rvalue, version_map: &HashMap<LocalId, 
         }
         Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => {
             replace_locals_in_place(place, version_map);
+        }
+        Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            replace_locals_in_place(receiver, version_map);
+            replace_locals_in_place(vtable, version_map);
+            for arg in args {
+                replace_locals_in_operand(arg, version_map);
+            }
         }
     }
 }

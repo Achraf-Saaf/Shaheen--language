@@ -447,13 +447,24 @@ impl<'a> Parser<'a> {
             
             let stmt = self.parse_statement();
             if let Some(s) = stmt {
+                if std::env::var("SH_PARSER_DBG").is_ok() {
+                    let t = s.string();
+                    let short: String = t.chars().take(60).collect();
+                    eprintln!("[SH-PARSE] #{} pos={} {}", program.statements.len() + 1, self.token_pos, short);
+                }
                 program.statements.push(s);
                 // After successfully parsing a statement, advance to the next token
                 self.next_token();
             } else {
+                if std::env::var("SH_PARSER_DBG").is_ok() {
+                    eprintln!("[SH-PARSE] FAILED at pos {} token={:?}", self.token_pos, self.cur_token);
+                }
                 // If parsing failed, advance to prevent infinite loop
                 self.next_token();
             }
+        }
+        if std::env::var("SH_PARSER_DBG").is_ok() {
+            eprintln!("[SH-PARSE] END loop: pos={} cur_token={:?} errors={:?}", self.token_pos, self.cur_token, self.errors);
         }
 
         program
@@ -520,6 +531,14 @@ impl<'a> Parser<'a> {
             Token::Continue => self.parse_continue_statement(),
             Token::Switch => self.parse_switch_statement(),
             Token::Import => self.parse_import_statement(),
+            Token::LBrace => {
+                // Spec 02_syntax.md §2.9: `statement ::= block` — a `{ ... }`
+                // block is a valid statement (explicit scoping). Previously the
+                // `{` fell through to parse_expression_statement (which errors
+                // on LBrace and skips it), mangling the surrounding statements.
+                let block = self.parse_block_statement();
+                Some(Box::new(block))
+            }
             Token::Semicolon => None, // skip empty statement
             Token::RBrace => None, // already at end of block
             _ => {
@@ -712,16 +731,16 @@ impl<'a> Parser<'a> {
     fn parse_return_statement(&mut self) -> Option<Box<dyn Statement>> {
         let stmt_token = self.cur_token.clone();
         
-        self.next_token();
-        
-        // Only parse return value if the next token can start an expression
-        let return_value = if Self::is_expression_start(&self.cur_token) {
+        // Only advance past `رجع` if the next token can start a return expression.
+        // Otherwise keep cur_token at `رجع` so the caller's next_token() lands on
+        // the closing brace instead of skipping it (which swallowed following
+        // statements inside the same block).
+        let return_value = if Self::is_expression_start(&self.peek_token) {
+            self.next_token();
             self.parse_expression(Precedence::Lowest)
         } else {
             None
         };
-        
-        // Don't advance here - the caller will handle it
         
         Some(Box::new(ReturnStatement {
     span: SourceSpan::default(),
@@ -1202,7 +1221,7 @@ impl<'a> Parser<'a> {
                 value: "->".to_string(),
             }) as Box<dyn Expression>),
             Token::Semicolon => None, // skip - handled as statement separator
-            Token::As | Token::For | Token::From | Token::To => Some(Box::new(Identifier {
+            Token::As | Token::For | Token::From | Token::To | Token::Else | Token::ElseIf => Some(Box::new(Identifier {
     span: SourceSpan::default(),
                 token: self.cur_token.clone(),
                 value: Parser::identifier_value_from_token(&self.cur_token),
@@ -1511,6 +1530,9 @@ impl<'a> Parser<'a> {
 
     fn parse_while_expression(&mut self) -> Option<Box<dyn Expression>> {
         let token = self.cur_token.clone();
+        if std::env::var("SH_PARSER_DBG").is_ok() {
+            eprintln!("[WHILE] enter pos={} cur={:?}", self.token_pos, self.cur_token);
+        }
 
         self.next_token();
         
@@ -1529,6 +1551,9 @@ impl<'a> Parser<'a> {
         }
 
         let body = self.parse_block_statement();
+        if std::env::var("SH_PARSER_DBG").is_ok() {
+            eprintln!("[WHILE] exit pos={} cur={:?}", self.token_pos, self.cur_token);
+        }
 
         Some(Box::new(WhileExpression {
     span: SourceSpan::default(),
@@ -1568,6 +1593,9 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_block_statement(&mut self) -> BlockStatement {
+        if std::env::var("SH_PARSER_DBG").is_ok() {
+            eprintln!("[BLOCK] enter pos={} cur={:?}", self.token_pos, self.cur_token);
+        }
         let mut block = BlockStatement {
     span: SourceSpan::default(),
             token: self.cur_token.clone(),
@@ -1592,6 +1620,9 @@ impl<'a> Parser<'a> {
             if !guard.tick(self) {
                 break;
             }
+        }
+        if std::env::var("SH_PARSER_DBG").is_ok() {
+            eprintln!("[BLOCK] exit pos={} cur={:?} stmts={}", self.token_pos, self.cur_token, block.statements.len());
         }
 
         // Consuming the closing brace is now handled by the caller/loop
@@ -1963,6 +1994,41 @@ impl<'a> Parser<'a> {
             Token::Null => "فارغ".to_string(),
             Token::Some => "بعض".to_string(),
             Token::None => "لا_شئ".to_string(),
+            Token::Public => "عام".to_string(),
+            Token::Async => "تزامني".to_string(),
+            Token::ElseIf => "غير_اذا".to_string(),
+            Token::Else => "غير".to_string(),
+            Token::Extern => "خارجي".to_string(),
+            Token::Struct => "هيكل".to_string(),
+            Token::Enum => "نوع".to_string(),
+            Token::Function => "دالة".to_string(),
+            Token::Return => "ارجع".to_string(),
+            Token::If => "اذا".to_string(),
+            Token::While => "بينما".to_string(),
+            Token::Repeat => "كرر".to_string(),
+            Token::Import => "استورد".to_string(),
+            Token::Var => "متغير".to_string(),
+            Token::Const => "ثابت".to_string(),
+            Token::Match => "طابق".to_string(),
+            Token::Switch => "اختر".to_string(),
+            Token::Case => "حالة".to_string(),
+            Token::Default => "افتراضي".to_string(),
+            Token::Try => "جرب".to_string(),
+            Token::Catch => "التقط".to_string(),
+            Token::Throw => "رم".to_string(),
+            Token::Break => "اكسر".to_string(),
+            Token::Continue => "اكمل".to_string(),
+            Token::Impl => "تنفيذ".to_string(),
+            Token::ImplTrait => "تطبيق".to_string(),
+            Token::Trait => "صفة".to_string(),
+            Token::TypeAlias => "صنف".to_string(),
+            Token::Closure => "غلاق".to_string(),
+            Token::Move => "نقل".to_string(),
+            Token::Unsafe => "غير_امن".to_string(),
+            Token::Input => "ادخل".to_string(),
+            Token::And => "و".to_string(),
+            Token::Or => "او".to_string(),
+            Token::Not => "ليس".to_string(),
             _ => String::from(""),
         }
     }

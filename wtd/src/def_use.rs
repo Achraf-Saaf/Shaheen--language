@@ -284,6 +284,25 @@ impl DefUseClassifier {
                 );
                 self.uses.push((block_id, stmt_idx, place.local()));
             }
+            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+                self.add_context(
+                    receiver.clone(),
+                    PlaceContext::NonMutatingUse(NonMutatingUseContext::Inspect),
+                    block_id,
+                    stmt_idx,
+                );
+                self.uses.push((block_id, stmt_idx, receiver.local()));
+                self.add_context(
+                    vtable.clone(),
+                    PlaceContext::NonMutatingUse(NonMutatingUseContext::Inspect),
+                    block_id,
+                    stmt_idx,
+                );
+                self.uses.push((block_id, stmt_idx, vtable.local()));
+                for arg in args {
+                    self.classify_operand(arg, block_id, stmt_idx, false);
+                }
+            }
         }
     }
 

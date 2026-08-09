@@ -170,6 +170,12 @@ impl EscapeAnalysis {
             Rvalue::Dereference(_, place) => {
                 self.analyze_place(mir, block_id, stmt_id, place);
             }
+            Rvalue::VirtualCall { receiver, args, .. } => {
+                self.analyze_place(mir, block_id, stmt_id, receiver);
+                for arg in args {
+                    self.analyze_operand(mir, block_id, stmt_id, arg);
+                }
+            }
         }
     }
     

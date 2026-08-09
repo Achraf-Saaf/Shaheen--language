@@ -231,6 +231,7 @@ impl<'tcx> DropElaboration<'tcx> {
                 true // conservative
             }
             crate::semantic::ShahinType::EnumVariant(_, _) => true,
+            crate::semantic::ShahinType::TraitObject(_) => true, // Trait objects need drop (vtable + data)
         }
     }
 

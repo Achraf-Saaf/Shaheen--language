@@ -80,6 +80,8 @@ pub fn resolve_typevar_method(
     type_bounds: &HashMap<usize, Vec<String>>,
     trait_registry: &HashMap<String, TraitInfo>,
 ) -> Option<TypeVarMethodResolution> {
+    // I11.0.5 Phase 4.4A: This is a test-only legacy function.
+    // Production code should use resolve_typevar_method_canonical_with_lookup instead.
     let bounds = type_bounds.get(&typevar_id)?;
     for bound in bounds {
         let normalized = normalize_arabic_name(bound);
@@ -300,21 +302,6 @@ pub fn resolve_trait_impl<'a>(
     let struct_impls = trait_impls.get(&normalized_trait)?;
     let (_origin, methods) = struct_impls.get(struct_name)?;
     methods.get(method_name)
-}
-
-/// I11.0.5 Phase 4.4A.3: Canonical identity-based trait impl resolution.
-/// Uses TraitId, TypeId, and FunctionId instead of string names (INV-MD35).
-/// Currently a placeholder - will be fully functional after write-through completion.
-#[allow(dead_code)]
-pub fn resolve_trait_impl_canonical<'a>(
-    trait_impls: &'a crate::trait_checker::SymbolTraitImplRegistry,
-    trait_id: crate::symbol_identity::TraitId,
-    type_id: crate::symbol_identity::SymbolId,
-    method_id: crate::symbol_identity::FunctionId,
-) -> Option<&'a (Vec<ShahinType>, ShahinType)> {
-    let struct_impls = trait_impls.get(&trait_id)?;
-    let (_origin, methods) = struct_impls.get(&type_id)?;
-    methods.get(&method_id)
 }
 
 /// I11.0.5 CRITICAL: Canonical identity-based trait method resolution.

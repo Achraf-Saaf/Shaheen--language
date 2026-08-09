@@ -240,6 +240,13 @@ fn collect_used_locals_rvalue(rvalue: &Rvalue) -> Vec<LocalId> {
         Rvalue::Dereference(_, place) => {
             locals.push(place.local());
         }
+        Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            locals.push(receiver.local());
+            locals.push(vtable.local());
+            for arg in args {
+                collect_used_locals_operand(arg, &mut locals);
+            }
+        }
     }
     locals
 }

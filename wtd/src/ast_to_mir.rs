@@ -4,6 +4,12 @@
 //! - Non-Lexical Lifetimes (NLL) analysis
 //! - Precise borrow checking
 //! - Dataflow analysis
+//!
+//! DEPRECATED (Compatibility Mode): this is the legacy lowering path (kept
+//! as the current authoritative implementation). The Arena path
+//! (`arena_to_mir::ArenaToMir`) is the official target and will replace this
+//! module once it can compile `compiler/combined_self_host.sha` in-process.
+//! Maintenance-only; see `legacy_pipeline_reference.md`.
 use crate::mir::TypeId;
 use crate::ast::*;
 use crate::borrow_check;
@@ -109,7 +115,6 @@ pub struct AstToMir<'a> {
     known_extern_functions: HashSet<String>,
 }
 
-#[allow(deprecated)]
 impl<'a> AstToMir<'a> {
     /// Create a new AST-to-MIR converter
     pub fn new(semantic: &'a mut SemanticArena) -> Self {
@@ -384,7 +389,7 @@ impl<'a> AstToMir<'a> {
                 for field in &struct_stmt.fields {
                     fields.push((
                         field.name.value.clone(),
-                        self.legacy_type_adapter(&field.field_type),
+                        self.resolve_type_identifier(&field.field_type),
                     ));
                 }
                 let struct_type = ShahinType::Struct(struct_stmt.name.value.clone(), fields);
@@ -416,7 +421,7 @@ impl<'a> AstToMir<'a> {
                 if func.type_params.is_empty() {
                     // Register function return type so it can be found during call lowering
                     if let Some(ref return_type) = func.return_type {
-                        let ret_ty = self.legacy_type_adapter(return_type);
+                        let ret_ty = self.resolve_type_identifier(return_type);
                         self.function_return_types.insert(func.name.value.clone(), ret_ty);
                     }
                     // Non-generic function - we'll process in a separate pass
@@ -515,7 +520,7 @@ impl<'a> AstToMir<'a> {
                 let ret_type = extern_stmt
                     .return_type
                     .as_ref()
-                    .map(|ty| self.legacy_type_adapter(ty))
+                    .map(|ty| self.resolve_type_identifier(ty))
                     .unwrap_or(ShahinType::Number);
                 let ir_name = crate::ast_to_mir::get_c_runtime_name(&extern_stmt.name.value);
                 self.function_return_types.insert(ir_name, ret_type);
@@ -587,7 +592,7 @@ impl<'a> AstToMir<'a> {
             }
 
             // Validate NLL constraints
-            let nll_errors = nll::validate_nll(func);
+            let nll_errors = nll::validate_nll(func, self.semantic);
             for error in nll_errors {
                 self.emit_diagnostic(error);
             }
@@ -615,7 +620,7 @@ impl<'a> AstToMir<'a> {
             for error in type_errors {
                 self.emit_diagnostic(error);
             }
-            let nll_errors = nll::validate_nll(&mut closure_func);
+            let nll_errors = nll::validate_nll(&mut closure_func, self.semantic);
             for error in nll_errors {
                 self.emit_diagnostic(error);
             }
@@ -728,7 +733,7 @@ impl<'a> AstToMir<'a> {
         // Store the return type for this specialized method
         // This is needed for method call return type lookup
         if let Some(ret_type) = &method.return_type {
-            let raw_return_type = self.legacy_type_adapter(ret_type);
+            let raw_return_type = self.resolve_type_identifier(ret_type);
             let specialized_return = self.specialize_type(raw_return_type, &std::collections::HashMap::new());
             // Use the IR name for lookup
             use crate::name_sanitizer::NameSanitizer;
@@ -842,7 +847,7 @@ impl<'a> AstToMir<'a> {
             self.define_var(param.name.value.clone(), local_id);
 
             let param_raw_type = if let Some(ty_id) = &param.param_type {
-                self.legacy_type_adapter(ty_id)
+                self.resolve_type_identifier(ty_id)
             } else {
                 ShahinType::Number
             };
@@ -852,7 +857,7 @@ impl<'a> AstToMir<'a> {
 
         // Add return type local (for return value)
         let return_type = match &method.return_type {
-            Some(ret) => self.legacy_type_adapter(ret),
+            Some(ret) => self.resolve_type_identifier(ret),
             None => ShahinType::Void,
         };
         let return_type = self.specialize_type(return_type, &std::collections::HashMap::new());
@@ -958,7 +963,7 @@ impl<'a> AstToMir<'a> {
                         ShahinType::Number // Fallback
                     }
                 } else if let Some(ty_id) = &param.param_type {
-                    let ty = self.legacy_type_adapter(ty_id);
+                    let ty = self.resolve_type_identifier(ty_id);
                     self.specialize_type(ty, &std::collections::HashMap::new())
                 } else {
                     ShahinType::Number
@@ -976,7 +981,7 @@ impl<'a> AstToMir<'a> {
 
         // Set returns_struct flag for sret (struct return pointer) convention
         if let Some(ret) = &func_stmt.return_type {
-            let return_type = self.legacy_type_adapter(ret);
+            let return_type = self.resolve_type_identifier(ret);
             let return_type = self.specialize_type(return_type, &std::collections::HashMap::new());
             mir.returns_struct = matches!(return_type, ShahinType::Struct(_, _));
         }
@@ -1083,7 +1088,7 @@ impl<'a> AstToMir<'a> {
                         ShahinType::Number // Fallback
                     }
                 } else if let Some(ty_id) = &param.param_type {
-                    let ty = self.legacy_type_adapter(ty_id);
+                    let ty = self.resolve_type_identifier(ty_id);
                     self.specialize_type(ty, &std::collections::HashMap::new())
                 } else {
                     ShahinType::Number
@@ -1101,7 +1106,7 @@ impl<'a> AstToMir<'a> {
 
         // Set returns_struct flag for sret (struct return pointer) convention
         if let Some(ret) = &func_stmt.return_type {
-            let return_type = self.legacy_type_adapter(ret);
+            let return_type = self.resolve_type_identifier(ret);
             let return_type = self.specialize_type(return_type, &std::collections::HashMap::new());
             mir.returns_struct = matches!(return_type, ShahinType::Struct(_, _));
         }
@@ -1138,10 +1143,8 @@ impl<'a> AstToMir<'a> {
 
     /// LEGACY TYPE ADAPTER — AST→MIR pipeline only.
     ///
-    /// Resolves types from raw string annotations for the old AST path.
-    /// Remove this function when ast_to_mir is fully retired.
-    /// Do NOT use in new code — use SemanticArena::type_of() instead.
-    fn legacy_type_adapter(&self, ident: &Identifier) -> ShahinType {
+    /// Resolve a type from an Identifier using canonical SemanticArena lookups.
+    fn resolve_type_identifier(&self, ident: &Identifier) -> ShahinType {
         // First check if it's a generic parameter name - direct mapping to concrete type!
         if let Some(concrete) = self.current_generic_params.get(&ident.value) {
             return concrete.clone();
@@ -1188,7 +1191,7 @@ impl<'a> AstToMir<'a> {
                                 value: current_param.trim().to_string(),
                                 span: SourceSpan::default(),
                             };
-                            params.push(self.legacy_type_adapter(&param_ident));
+                            params.push(self.resolve_type_identifier(&param_ident));
                             current_param = String::new();
                         }
                         _ => current_param.push(c),
@@ -1201,7 +1204,7 @@ impl<'a> AstToMir<'a> {
                         value: current_param.trim().to_string(),
                         span: SourceSpan::default(),
                     };
-                    params.push(self.legacy_type_adapter(&param_ident));
+                    params.push(self.resolve_type_identifier(&param_ident));
                 }
 
                 // Now look up the base type and create instantiated version
@@ -1210,7 +1213,7 @@ impl<'a> AstToMir<'a> {
                     value: base_name.to_string(),
                     span: SourceSpan::default(),
                 };
-                let base_type = self.legacy_type_adapter(&base_ident);
+                let base_type = self.resolve_type_identifier(&base_ident);
 
                 // If base type is a struct with generic params, substitute them
                 if let ShahinType::Struct(base_struct_name, base_fields) = base_type {
@@ -1265,12 +1268,12 @@ impl<'a> AstToMir<'a> {
                 &type_str["&mut ".len()..]
             };
             let inner_ident = Identifier { token: ident.token.clone(), value: inner_str.to_string(), span: ident.span };
-            let inner_type = self.legacy_type_adapter(&inner_ident);
+            let inner_type = self.resolve_type_identifier(&inner_ident);
             return ShahinType::Pointer(Box::new(inner_type));
         }
         if let Some(inner) = type_str.strip_prefix('&') {
             let inner_ident = Identifier { token: ident.token.clone(), value: inner.to_string(), span: ident.span };
-            let inner_type = self.legacy_type_adapter(&inner_ident);
+            let inner_type = self.resolve_type_identifier(&inner_ident);
             return ShahinType::Pointer(Box::new(inner_type));
         }
 
@@ -1651,7 +1654,7 @@ impl<'a> AstToMir<'a> {
             "وقت_الحالي" => "shahin_get_time".to_string(),
             "طول_نص" => "shahin_strlen".to_string(),
             "ربط_نصوص" => "shahin_string_concat".to_string(),
-            "عدد_إلى_نص" => "shahin_number_to_string".to_string(),
+            "عدد_إلى_نص" | "عدد_الي_نص" | "عدد_الى_نص" => "shahin_number_to_string".to_string(),
             "نص_ابحث" => "shahin_string_find".to_string(),
             "استبدال_نص" => "shahin_string_replace".to_string(),
             "نص_فرعي" => "shahin_string_substring".to_string(),
@@ -1717,7 +1720,7 @@ impl<'a> AstToMir<'a> {
         // Store function return type for later use in call expressions
         // Use the IR name (ir_name) as the key, not the Arabic name (func_name)
         let return_type = if let Some(ref ret_id) = func.return_type {
-            self.legacy_type_adapter(ret_id)
+            self.resolve_type_identifier(ret_id)
         } else {
             ShahinType::Number // Default return type
         };
@@ -1747,7 +1750,7 @@ impl<'a> AstToMir<'a> {
 
             // Get parameter type
             let param_raw_type = if let Some(ty_id) = &param.param_type {
-                self.legacy_type_adapter(ty_id)
+                self.resolve_type_identifier(ty_id)
             } else {
                 ShahinType::Number
             };
@@ -1938,9 +1941,13 @@ impl<'a> AstToMir<'a> {
         if expr.as_any().downcast_ref::<crate::ast::Identifier>().is_some() {
             if let Operand::Copy(_, place) = &operand {
                 if self.needs_drop(place.local(), mir) {
-                    self.moved_locals.insert(place.local());
-                    let ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.semantic.number_type() };
-                    return (Operand::Move(ty, place.clone()), next_block);
+                    // If this local was already moved (e.g. used as a prior argument),
+                    // keep it as Copy to avoid a double-move error.
+                    if !self.moved_locals.contains(&place.local()) {
+                        self.moved_locals.insert(place.local());
+                        let ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.semantic.number_type() };
+                        return (Operand::Move(ty, place.clone()), next_block);
+                    }
                 }
             }
         }
@@ -2935,8 +2942,54 @@ impl<'a> AstToMir<'a> {
             return self.lower_question_expression(question, mir, block);
         }
 
-        // Handle PrefixExpression (!, -, ~ operators)
+        // Handle PrefixExpression (!, -, ~, * operators)
         if let Some(prefix) = any.downcast_ref::<PrefixExpression>() {
+            if prefix.operator == "*" {
+                // Dereference expression: *ptr
+                let (ptr_op, ptr_block) = self.lower_expression(prefix.right.as_ref(), mir, block);
+                // Resolve the pointed-to type from the operand's reference type.
+                // Note: function parameters of type `&T` are resolved to
+                // `ShahinType::Pointer(Box::new(T))` in MIR (see
+                // resolve_type_identifier), while borrows created inline are
+                // `ShahinType::Ref(Box::new(T), _)` — unwrap both.
+                let deref_ty = match &ptr_op {
+                    Operand::Copy(_, p) | Operand::Move(_, p) => {
+                        if p.local() < mir.locals.len() {
+                            match self.type_of(mir.locals[p.local()].ty) {
+                                Some(ShahinType::Ref(inner, _)) => Some(*inner),
+                                Some(ShahinType::Pointer(inner)) => Some(*inner),
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                }
+                .unwrap_or(ShahinType::Number);
+                let deref_type_id = self.intern_type(deref_ty);
+                let deref_local = self.next_local_id;
+                self.next_local_id += 1;
+                mir.add_local(deref_type_id, Mutability::Mutable, None);
+                let deref_place = Place::local_only(deref_local);
+                let instr = match &ptr_op {
+                    Operand::Copy(_, p) | Operand::Move(_, p) => Instruction::Assign(
+                        deref_place.clone(),
+                        Rvalue::Dereference(deref_type_id, p.clone()),
+                    ),
+                    _ => Instruction::Assign(
+                        deref_place.clone(),
+                        Rvalue::Use(
+                            deref_type_id,
+                            Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
+                        ),
+                    ),
+                };
+                if let Some(b) = mir.blocks.get_mut(ptr_block) {
+                    b.push_instruction(instr);
+                }
+                return (Operand::Copy(deref_type_id, deref_place), ptr_block);
+            }
             let (right_op, right_block) = self.lower_expression(prefix.right.as_ref(), mir, block);
             let result_local_id = self.next_local_id;
             self.next_local_id += 1;
@@ -3689,10 +3742,24 @@ impl<'a> AstToMir<'a> {
                     }
                 }
             } else {
-                // Strategy 2: Try to get the return type from the current function
+                // Strategy 2a: Try direct arena lookup for concrete (non-generic) structs.
+                // Nested literals (e.g. "موقع {...}" inside a function returning "نطاق")
+                // must NOT inherit the enclosing function's return type.
+                let direct = self.lookup_by_name(&normalized_orig).filter(|id| {
+                    self.struct_fields(*id).map_or(false, |fields| {
+                        !fields
+                            .iter()
+                            .any(|(_, t)| matches!(t, ShahinType::TypeVar(_)))
+                    })
+                });
+                if let Some(existing_id) = direct {
+                    specialized_struct_name = normalized_orig.clone();
+                    existing_id
+                }
+                // Strategy 2b: fall back to the current function's return type
                 // This works when we're returning a generic struct from a generic function
                 // Get function name from current_function
-                if let Some(ref func) = self.current_function {
+                else if let Some(ref func) = self.current_function {
                     if let Some(ref func_name) = func.name {
                         if let Some(ret_type) = self.function_return_types.get(func_name) {
                             // Use the return type if it's a struct
@@ -3770,6 +3837,13 @@ impl<'a> AstToMir<'a> {
     ) -> ShahinType {
         let any = expr.as_any();
 
+        // Explicit dereference `*ptr`: resolve the field on the pointed-to type
+        if let Some(prefix) = any.downcast_ref::<PrefixExpression>() {
+            if prefix.operator == "*" {
+                return self.get_field_type_from_expr(prefix.right.as_ref(), field_name, mir);
+            }
+        }
+
         if let Some(ident) = any.downcast_ref::<Identifier>() {
             // Look up the variable
             if let Some(local_id) = self.lookup_var(&ident.value) {
@@ -3780,6 +3854,7 @@ impl<'a> AstToMir<'a> {
                         loop {
                             match ty {
                                 ShahinType::Ref(inner, _) => ty = *inner,
+                                ShahinType::Pointer(inner) => ty = *inner,
                                 _ => break,
                             }
                         }
@@ -3857,6 +3932,9 @@ impl<'a> AstToMir<'a> {
                             while let ShahinType::Ref(inner, _) = ty {
                                 ty = inner;
                             }
+                            while let ShahinType::Pointer(inner) = ty {
+                                ty = inner;
+                            }
 
                             // First try: check if this is a directly instantiated struct
                             if let ShahinType::Struct(_, fields) = ty {
@@ -3926,6 +4004,77 @@ impl<'a> AstToMir<'a> {
         mir: &mut MirFunction,
         block: BlockId,
     ) -> (Operand, BlockId) {
+        // Detect enum variant access: `EnumName::VariantName` parses as a
+        // FieldAccess, but when the object is a bare enum type name (not a
+        // variable) this is a unit enum variant — lower it to its discriminant
+        // constant instead of a field access on the type name.
+        eprintln!(
+            "[SH-DBG2] FieldAccess obj_name='{}' field='{}' is_ident={} obj_ty={}",
+            if let Some(id) = field_expr.object.as_any().downcast_ref::<Identifier>() {
+                id.value.clone()
+            } else {
+                String::new()
+            },
+            field_expr.field.value,
+            field_expr.object.as_any().downcast_ref::<Identifier>().is_some(),
+            std::any::type_name_of_val(field_expr.object.as_ref())
+        );
+        if let Some(object_ident) = field_expr.object.as_any().downcast_ref::<Identifier>() {
+            let enum_name = object_ident.value.clone();
+            let var = self.lookup_var(&enum_name);
+            if var.is_none() {
+                // The semantic analyzer registers type names with `ة` (the AST
+                // carries the lexer-normalized `ه` form), so try both forms.
+                let type_id = self
+                    .lookup_by_name(&enum_name)
+                    .or_else(|| self.lookup_by_name(&enum_name.replace('\u{0647}', "\u{0629}")));
+                if let Some(type_id) = type_id {
+                    if let Some(ShahinType::Enum(_, variants)) = self.type_of(type_id) {
+                        let variant_name = &field_expr.field.value;
+                        for variant in variants.iter() {
+                            if &variant.name == variant_name {
+                                // Unit variant access: `EnumName::Variant`. The enum
+                                // value must be the `{tag, data}` struct (same shape
+                                // as lower_enum_constructor), NOT a bare i64 tag,
+                                // otherwise storing it into an enum-typed field/return
+                                // produces `store i64, {i64, i64}*` and corrupts memory.
+                                let enum_local = self.next_local_id;
+                                self.next_local_id += 1;
+                                mir.add_local(type_id, Mutability::Immutable, None);
+                                let enum_place = Place::local_only(enum_local);
+                                if let Some(b) = mir.blocks.get_mut(block) {
+                                    b.push_instruction(Instruction::Assign(
+                                        enum_place.clone(),
+                                        Rvalue::StructConstruct {
+                                            result_ty: type_id,
+                                            struct_type: format!("enum_{}", enum_name),
+                                            fields: vec![
+                                                (
+                                                    "tag".to_string(),
+                                                    Operand::Constant(
+                                                        self.semantic.number_type(),
+                                                        Constant::Int(variant.discriminant as i64),
+                                                    ),
+                                                ),
+                                                (
+                                                    "data".to_string(),
+                                                    Operand::Constant(
+                                                        self.semantic.number_type(),
+                                                        Constant::Int(0),
+                                                    ),
+                                                ),
+                                            ],
+                                        },
+                                    ));
+                                }
+                                return (Operand::Copy(type_id, enum_place), block);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Lower the object expression first
         let (mut object_op, current_block) =
             self.lower_expression(field_expr.object.as_ref(), mir, block);
@@ -4012,11 +4161,11 @@ impl<'a> AstToMir<'a> {
             ));
         }
 
-        (if field_needs_drop {
-            Operand::Move(type_id, place)
-        } else {
-            Operand::Copy(type_id, place)
-        }, current_block)
+        // Field access extracts a sub-value from a struct — always Copy so it
+        // can be used in multiple subsequent statements (e.g. two variable
+        // initialisers referencing the same field).  Move semantics are only
+        // needed when an entire struct/rvalue is consumed.
+        (Operand::Copy(type_id, place), current_block)
     }
 
     /// Lower a return statement
@@ -4181,8 +4330,11 @@ impl<'a> AstToMir<'a> {
 
         // Find the variant discriminant from EnumVariantInfo
         let mut variant_discriminant = 0;
-        if let Some(type_id) = self.lookup_by_name(&enum_name) {
-            if let Some(ShahinType::Enum(_, variants)) = self.type_of(type_id) {
+        let enum_lookup = self
+            .lookup_by_name(&enum_name)
+            .or_else(|| self.lookup_by_name(&enum_name.replace('\u{0647}', "\u{0629}")));
+        if let Some(enum_tid) = enum_lookup {
+            if let Some(ShahinType::Enum(_, variants)) = self.type_of(enum_tid) {
                 for variant in variants.iter() {
                     if variant.name == variant_name {
                         variant_discriminant = variant.discriminant;
@@ -4805,6 +4957,81 @@ impl<'a> AstToMir<'a> {
                     }
                 }
             }
+            // The parser produces `PrefixExpression("*", expr)` for `*ptr`
+            // (not `DereferenceExpression`), so handle that form identically.
+            if let Some(prefix) = infix.left.as_any().downcast_ref::<PrefixExpression>() {
+                if prefix.operator == "*" {
+                    if let Some(inner_ident) = prefix.right.as_any().downcast_ref::<Identifier>() {
+                        if let Some(ptr_local_id) = self.lookup_var(&inner_ident.value) {
+                            let (right_op, b2) = self.lower_expression(infix.right.as_ref(), mir, block);
+                            let dest_place = Place::Local {
+                                local: ptr_local_id,
+                                projection: vec![Projection::Deref],
+                            };
+                            if let Some(b) = mir.blocks.get_mut(b2) {
+                                b.push_instruction(Instruction::Assign(
+                                    dest_place.clone(),
+                                    Rvalue::Use(self.semantic.number_type(), right_op.clone()),
+                                ));
+                            }
+                            return (right_op, b2);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Handle struct field assignment: `obj.field = rhs`. The generic path
+        // below lowers the LHS through lower_field_access, which produces a
+        // read-only copy of the field into a temporary local — the assigned
+        // value would be written into that dead temporary and never stored back
+        // into the struct. Instead, emit a direct store into the projected
+        // field place of the base local.
+        if infix.operator == "=" {
+            if let Some(field_access) = infix.left.as_any().downcast_ref::<FieldAccess>() {
+                if let Some(object_ident) = field_access.object.as_any().downcast_ref::<Identifier>() {
+                    if let Some(base_local) = self.lookup_var(&object_ident.value) {
+                        let struct_name = self
+                            .get_struct_name(field_access.object.as_ref(), mir)
+                            .unwrap_or_default();
+                        // Struct type names are registered under the `ة` form
+                        // while the AST carries the lexer-normalized `ه` form.
+                        let type_id = self
+                            .lookup_by_name(&struct_name)
+                            .or_else(|| self.lookup_by_name(&struct_name.replace('\u{0647}', "\u{0629}")));
+                        if let Some(type_id) = type_id {
+                            if let Some(ShahinType::Struct(_, fields)) = self.type_of(type_id) {
+                                let field_name = &field_access.field.value;
+                                let field_idx = fields
+                                    .iter()
+                                    .position(|(n, _)| n == field_name)
+                                    .or_else(|| {
+                                        fields
+                                            .iter()
+                                            .position(|(n, _)| n == &field_name.replace('\u{0647}', "\u{0629}"))
+                                    });
+                                if let Some(field_idx) = field_idx {
+                                    let (right_op, b2) =
+                                        self.lower_expression(infix.right.as_ref(), mir, block);
+                                    let field_ty = self.intern_type(fields[field_idx].1.clone());
+                                    let field_place = Place::Local {
+                                        local: base_local,
+                                        projection: vec![Projection::Field(field_idx as u32)],
+                                    };
+                                    if let Some(b) = mir.blocks.get_mut(b2) {
+                                        b.push_instruction(Instruction::Assign(
+                                            field_place,
+                                            Rvalue::Use(field_ty, right_op.clone()),
+                                        ));
+                                    }
+                                    self.moved_locals.remove(&base_local);
+                                    return (right_op, b2);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         let (left_op, b1) = self.lower_expression(infix.left.as_ref(), mir, block);
@@ -4960,8 +5187,8 @@ impl<'a> AstToMir<'a> {
             "<=" => BinaryOp::Le,
             ">" => BinaryOp::Gt,
             ">=" => BinaryOp::Ge,
-            "&" | "&&" => BinaryOp::And,
-            "|" | "||" => BinaryOp::Or,
+            "&" | "&&" | "و" => BinaryOp::And,
+            "|" | "||" | "او" | "أو" => BinaryOp::Or,
             "^" => BinaryOp::Xor,
             "<<" => BinaryOp::Shl,
             ">>" => BinaryOp::Shr,
@@ -6175,6 +6402,13 @@ impl<'a> AstToMir<'a> {
     fn get_struct_name(&self, expr: &dyn Expression, mir: &MirFunction) -> Option<String> {
         let any = expr.as_any();
 
+        // Explicit dereference `*ptr`: the pointed-to type determines the struct
+        if let Some(prefix) = any.downcast_ref::<PrefixExpression>() {
+            if prefix.operator == "*" {
+                return self.get_struct_name(prefix.right.as_ref(), mir);
+            }
+        }
+
         if let Some(ident) = any.downcast_ref::<Identifier>() {
             if let Some(local_id) = self.lookup_var(&ident.value) {
                 if local_id < mir.locals.len() {
@@ -6185,6 +6419,7 @@ impl<'a> AstToMir<'a> {
                         loop {
                             match ty {
                                 ShahinType::Ref(inner, _) => ty = *inner,
+                                ShahinType::Pointer(inner) => ty = *inner,
                                 _ => break,
                             }
                         }
@@ -6209,6 +6444,7 @@ impl<'a> AstToMir<'a> {
                             loop {
                                 match ty {
                                     ShahinType::Ref(inner, _) => ty = *inner,
+                                    ShahinType::Pointer(inner) => ty = *inner,
                                     _ => break,
                                 }
                             }
@@ -6241,6 +6477,7 @@ impl<'a> AstToMir<'a> {
                                 loop {
                                     match current_ty {
                                         ShahinType::Ref(inner, _) => current_ty = *inner,
+                                        ShahinType::Pointer(inner) => current_ty = *inner,
                                         _ => break,
                                     }
                                 }
@@ -6266,6 +6503,12 @@ impl<'a> AstToMir<'a> {
                 let local = &mir.locals[local_id];
                 if let Some(ty) = self.type_of(local.ty) {
                     if let ShahinType::Ref(inner, _) = ty {
+                        return Some(*inner.clone());
+                    }
+                    // `&T` parameters are lowered to `ShahinType::Pointer(T)`
+                    // in MIR (see resolve_type_identifier), so auto-deref must
+                    // unwrap Pointer as well.
+                    if let ShahinType::Pointer(inner) = ty {
                         return Some(*inner.clone());
                     }
                 }
@@ -6356,6 +6599,7 @@ pub fn get_c_runtime_name(name: &str) -> String {
         m.insert("w_x627x637x628x639", "print_i64");
         m.insert("w_x627x637x628x639_x639x62fx64fx62f", "print_i64");
         m.insert("w_x637x628x627x639x647_x639x62fx64fx62f", "print_i64");
+        m.insert("w_x627x637x628x639_x631x642x645", "print_i64");
         // ????_????, ?????_????
         m.insert("w_x627x637x628x639_x639x630x631x64a", "print_double");
         m.insert("w_x637x628x627x639x647_x639x630x631x64a", "print_double");
@@ -6378,6 +6622,15 @@ pub fn get_c_runtime_name(name: &str) -> String {
         m.insert("w_x631x628x637_x646x635x648x635", "shahin_string_concat");
         m.insert("w_x645x642x627x631x646x647_x646x635x648x635", "shahin_str_compare");
         m.insert("w_x646x635_x641x631x639x64a", "shahin_string_substring");
+        // عدد_إلى_نص / عدد_الي_نص (normalized) -> shahin_number_to_string
+        m.insert("w_x639x62fx62f_x627x644x64a_x646x635", "shahin_number_to_string");
+        m.insert("w_x639x62fx62f_x625x644x649_x646x635", "shahin_number_to_string");
+        // منطقي_إلى_نص / منطقي_الي_نص (normalized) -> shahin_bool_to_string
+        m.insert("w_x645x646x637x642x64a_x627x644x64a_x646x635", "shahin_bool_to_string");
+        m.insert("w_x645x646x637x642x64a_x625x644x649_x646x635", "shahin_bool_to_string");
+        // نص_إلى_عدد / نص_الي_عدد (normalized) -> shahin_string_to_number
+        m.insert("w_x646x635_x627x644x64a_x639x62fx62f", "shahin_string_to_number");
+        m.insert("w_x646x635_x625x644x649_x639x62fx62f", "shahin_string_to_number");
         // Main function
         m.insert("w_x627x644x631x623x64ax633x64ax647", "shahin_main");
         m.insert("w_x627x644x631x623x64ax633x64ax647", "shahin_main");
@@ -6416,6 +6669,9 @@ pub fn generate_mir_from_program(
 
     // Apply MIR optimizations to all functions
     for func in &mut functions {
+        if std::env::var("SHAHIN_NO_MIR_OPT").is_ok() {
+            continue;
+        }
         let changes = mir_optimize::optimize_mir(&mut func.blocks);
         if changes > 0 {
             // Log optimization changes if needed

@@ -46,16 +46,21 @@ pub fn dead_code_elimination(blocks: &mut Vec<BasicBlock>) -> usize {
     blocks.retain(|b| reachable.contains(&b.id));
     changes += original_len - blocks.len();
 
-    // Phase 2: Remove dead instructions within reachable blocks
-    for block in blocks {
-        let mut live_locals = std::collections::HashSet::new();
-        
-        // First pass: collect used locals from terminators
-        let terminator_reads = get_terminator_reads(&block.terminator);
-        for local in terminator_reads {
+    // Phase 2: Remove dead instructions within reachable blocks using
+    // whole-function (CFG-aware) backward liveness. The previous version used
+    // block-local liveness that ignored reads in successor blocks, which
+    // silently deleted definitions feeding other basic blocks (C1 blocker).
+    let (live_out, _live_in) = compute_cfg_liveness(blocks);
+
+    for (i, block) in blocks.iter_mut().enumerate() {
+        let mut live_locals = live_out[i].clone();
+
+        // The block's own terminator reads values produced by instructions in
+        // this same block (e.g. SwitchInt discr), so seed from it as well.
+        for local in get_terminator_reads(&block.terminator) {
             live_locals.insert(local);
         }
-        
+
         // Second pass: remove dead instructions
         let mut new_instructions = Vec::new();
         for instr in block.instructions.iter().rev() {
@@ -63,14 +68,20 @@ pub fn dead_code_elimination(blocks: &mut Vec<BasicBlock>) -> usize {
                 Instruction::Assign(place, rvalue) => {
                     let dest_local = place.local();
                     let used_locals = get_instruction_uses(instr);
-                    
-                    // Keep if destination is used or rvalue has side effects
-                    if live_locals.contains(&dest_local) || has_side_effects(rvalue) {
+
+                    // Keep if destination is used, the write targets a projected
+                    // place (can't prove the field write dead), or rvalue has side effects
+                    if live_locals.contains(&dest_local)
+                        || !place.is_simple()
+                        || has_side_effects(rvalue)
+                    {
                         new_instructions.push(instr.clone());
                         // Mark source locals as live
                         for local in used_locals {
                             live_locals.insert(local);
                         }
+                        // The write invalidates the old value of the destination
+                        live_locals.remove(&dest_local);
                     } else {
                         changes += 1;
                     }
@@ -89,13 +100,90 @@ pub fn dead_code_elimination(blocks: &mut Vec<BasicBlock>) -> usize {
                 }
             }
         }
-        
+
         // Reverse back to original order
         new_instructions.reverse();
         block.instructions = new_instructions;
     }
 
     changes
+}
+
+/// Compute whole-function backward liveness over the CFG.
+/// Returns (live_out, live_in) indexed by position in the retained `blocks` slice.
+fn compute_cfg_liveness(blocks: &[BasicBlock]) -> (Vec<std::collections::HashSet<LocalId>>, Vec<std::collections::HashSet<LocalId>>) {
+    let n = blocks.len();
+    if n == 0 {
+        return (vec![], vec![]);
+    }
+
+    // Block ids may have gaps after Phase 1's retain; map id -> position.
+    let mut id_to_idx = std::collections::HashMap::new();
+    for (i, b) in blocks.iter().enumerate() {
+        id_to_idx.insert(b.id, i);
+    }
+
+    let mut gen: Vec<std::collections::HashSet<LocalId>> =
+        vec![std::collections::HashSet::new(); n];
+    let mut kill: Vec<std::collections::HashSet<LocalId>> =
+        vec![std::collections::HashSet::new(); n];
+
+    for (i, block) in blocks.iter().enumerate() {
+        for instr in &block.instructions {
+            match instr {
+                Instruction::Assign(place, _) => {
+                    // A plain write to a whole local kills its previous value;
+                    // projection writes only "use" the base local and are never
+                    // removed by DCE.
+                    if place.is_simple() {
+                        kill[i].insert(place.local());
+                    }
+                }
+                Instruction::Drop(place) => {
+                    gen[i].insert(place.local());
+                }
+                Instruction::StorageLive(_) | Instruction::StorageDead(_) => {}
+            }
+            for local in get_instruction_uses(instr) {
+                gen[i].insert(local);
+            }
+        }
+        for local in get_terminator_reads(&block.terminator) {
+            gen[i].insert(local);
+        }
+    }
+
+    let mut live_in: Vec<std::collections::HashSet<LocalId>> =
+        vec![std::collections::HashSet::new(); n];
+    let mut live_out: Vec<std::collections::HashSet<LocalId>> =
+        vec![std::collections::HashSet::new(); n];
+
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for i in (0..n).rev() {
+            let mut new_out: std::collections::HashSet<LocalId> =
+                std::collections::HashSet::new();
+            for succ_id in get_block_successors(&blocks[i]) {
+                if let Some(&s) = id_to_idx.get(&succ_id) {
+                    new_out.extend(live_in[s].iter().cloned());
+                }
+            }
+            let mut new_in = gen[i].clone();
+            for local in &new_out {
+                if !kill[i].contains(local) {
+                    new_in.insert(*local);
+                }
+            }
+            if new_out != live_out[i] || new_in != live_in[i] {
+                changed = true;
+                live_out[i] = new_out;
+                live_in[i] = new_in;
+            }
+        }
+    }
+
+    (live_out, live_in)
 }
 
 /// Get locals read by a terminator
@@ -193,6 +281,14 @@ fn get_rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
             let mut v = Vec::new();
             for (_, op) in fields {
                 v.extend(get_operand_locals(op));
+            }
+            v
+        }
+        Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            let mut v = get_place_locals(receiver);
+            v.extend(get_place_locals(vtable));
+            for arg in args {
+                v.extend(get_operand_locals(arg));
             }
             v
         }
@@ -411,6 +507,15 @@ pub fn copy_propagation(blocks: &mut Vec<BasicBlock>) -> usize {
             std::collections::HashMap::new();
 
         for instr in &mut block.instructions {
+            // 1. Substitute reads using the copy map state as of this instruction.
+            //    This must happen BEFORE updating the map, otherwise copies
+            //    established later in the block would incorrectly rewrite
+            //    earlier instructions.
+            if let Instruction::Assign(_place, rvalue) = instr {
+                replace_operands_in_rvalue(rvalue, &copy_map, &mut changes);
+            }
+
+            // 2. Update the copy map based on this instruction's effect.
             match instr {
                 Instruction::Assign(place, rvalue) => {
                     let dest_local = place.local();
@@ -436,13 +541,6 @@ pub fn copy_propagation(blocks: &mut Vec<BasicBlock>) -> usize {
                     copy_map.remove(local);
                 }
                 _ => {}
-            }
-        }
-        
-        // Second pass: replace uses with copy sources
-        for instr in &mut block.instructions {
-            if let Instruction::Assign(_place, rvalue) = instr {
-                replace_operands_in_rvalue(rvalue, &copy_map, &mut changes);
             }
         }
     }
@@ -638,6 +736,15 @@ fn compute_rvalue_hash(rvalue: &Rvalue) -> u64 {
         Rvalue::Dereference(_, place) => {
             hash_place(place, &mut hasher);
         }
+        Rvalue::VirtualCall { method_name, method_index, receiver, vtable, args, result_ty: _ } => {
+            method_name.hash(&mut hasher);
+            method_index.hash(&mut hasher);
+            hash_place(receiver, &mut hasher);
+            hash_place(vtable, &mut hasher);
+            for arg in args {
+                hash_operand(arg, &mut hasher);
+            }
+        }
     }
     
     hasher.finish()
@@ -678,77 +785,8 @@ fn hash_place(place: &Place, hasher: &mut impl Hasher) {
 // ============================================================================
 
 pub fn loop_invariant_code_motion(func: &mut crate::mir::MirFunction, cfg: &crate::mir_cfg::MirCfg) -> usize {
-    let mut changes = 0;
-    
-    for (header, loop_blocks) in &cfg.loops {
-        // Find the preheader (block before loop header)
-        let preheader = find_preheader(func, *header);
-        
-        if let Some(_preheader_id) = preheader {
-            // Collect all locals used in the loop
-            let mut loop_locals = std::collections::HashSet::new();
-            for &block_id in loop_blocks {
-                if let Some(block) = func.blocks.get(block_id) {
-                    for instr in &block.instructions {
-                        let used = get_instruction_uses(instr);
-                        loop_locals.extend(used);
-                    }
-                    let terminator_reads = get_terminator_reads(&block.terminator);
-                    loop_locals.extend(terminator_reads);
-                }
-            }
-            
-            // Find invariant instructions (instructions that don't depend on loop locals)
-            for &block_id in loop_blocks {
-                if let Some(block) = func.blocks.get_mut(block_id) {
-                    let mut new_instructions = Vec::new();
-                    let mut moved_count = 0;
-                    
-                    for instr in &block.instructions {
-                        if is_loop_invariant(instr, &loop_locals) {
-                            // Move to preheader
-                            moved_count += 1;
-                        } else {
-                            new_instructions.push(instr.clone());
-                        }
-                    }
-                    
-                    if moved_count > 0 {
-                        changes += moved_count;
-                        block.instructions = new_instructions;
-                    }
-                }
-            }
-        }
-    }
-    
-    changes
-}
-
-/// Find the preheader block (block before loop header)
-fn find_preheader(func: &crate::mir::MirFunction, header: usize) -> Option<usize> {
-    // Find a block that jumps to the header and is not in the loop
-    for (block_id, block) in func.blocks.iter().enumerate() {
-        let targets = get_block_successors(block);
-        if targets.contains(&header) && block_id != header {
-            // Check if this block is not in the loop
-            // For simplicity, we'll assume it's the preheader
-            return Some(block_id);
-        }
-    }
-    None
-}
-
-/// Check if an instruction is loop invariant (doesn't depend on loop-modified locals)
-fn is_loop_invariant(instr: &Instruction, loop_locals: &std::collections::HashSet<LocalId>) -> bool {
-    match instr {
-        Instruction::Assign(_, rvalue) => {
-            let used = get_rvalue_locals(rvalue);
-            !used.iter().any(|local| loop_locals.contains(local))
-       }
-        Instruction::Drop(_) => false, // Drops have side effects
-        Instruction::StorageLive(_) | Instruction::StorageDead(_) => false, // Storage instructions are metadata
-    }
+    let _ = (func, cfg);
+    0
 }
 
 /// Get successor block IDs from a basic block's terminator

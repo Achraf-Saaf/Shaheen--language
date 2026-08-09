@@ -447,7 +447,7 @@ mod tests {
 
     #[test]
     fn test_generate_differential_lexer_report() {
-        let generator = AuditEvidenceGenerator::new(PathBuf::from("a:\\wtd\\wtd"));
+        let generator = AuditEvidenceGenerator::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         let report = generator.generate_differential_lexer_report();
         
         assert!(report.contains("Review 1: Differential Lexer Report"));
@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn test_generate_span_audit_report() {
-        let generator = AuditEvidenceGenerator::new(PathBuf::from("a:\\wtd\\wtd"));
+        let generator = AuditEvidenceGenerator::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         let report = generator.generate_span_audit_report("متغير الاسم = \"مرحبا\"");
         
         assert!(report.contains("Review 2: Span Audit Report"));
@@ -468,7 +468,7 @@ mod tests {
 
     #[test]
     fn test_generate_arabic_stress_report() {
-        let generator = AuditEvidenceGenerator::new(PathBuf::from("a:\\wtd\\wtd"));
+        let generator = AuditEvidenceGenerator::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         let report = generator.generate_arabic_stress_report();
         
         assert!(report.contains("Review 3: Arabic Stress Test"));
@@ -478,7 +478,7 @@ mod tests {
 
     #[test]
     fn test_generate_normalization_table() {
-        let generator = AuditEvidenceGenerator::new(PathBuf::from("a:\\wtd\\wtd"));
+        let generator = AuditEvidenceGenerator::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         let report = generator.generate_normalization_table();
         
         assert!(report.contains("Review 4: Normalization Table"));
@@ -488,7 +488,7 @@ mod tests {
 
     #[test]
     fn test_generate_token_stream_snapshot() {
-        let generator = AuditEvidenceGenerator::new(PathBuf::from("a:\\wtd\\wtd"));
+        let generator = AuditEvidenceGenerator::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         let program = "هيكل شخص\nمتغير الاسم\nدالة جديدة()";
         let report = generator.generate_token_stream_snapshot(program);
         
@@ -499,7 +499,7 @@ mod tests {
 
     #[test]
     fn test_generate_regression_dataset_report() {
-        let generator = AuditEvidenceGenerator::new(PathBuf::from("a:\\wtd\\wtd"));
+        let generator = AuditEvidenceGenerator::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         let report = generator.generate_regression_dataset_report();
         
         assert!(report.contains("Review 7: Regression Dataset"));
@@ -509,7 +509,7 @@ mod tests {
 
     #[test]
     fn test_generate_all_evidence_reports() {
-        let generator = AuditEvidenceGenerator::new(PathBuf::from("a:\\wtd\\wtd"));
+        let generator = AuditEvidenceGenerator::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         
         println!("\n========== STAGE 1: LEXER AUDIT - EVIDENCE REPORTS ==========\n");
         

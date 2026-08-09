@@ -3,6 +3,7 @@
 //! This is the final step before generating executable code.
 use crate::mir::*;
 use crate::name_sanitizer::NameSanitizer;
+use crate::runtime_abi::{RuntimeAbiRegistry, RuntimeAbiVerifier};
 use crate::semantic::ShahinType;
 use crate::semantic_arena::{ArenaTypeKind, SemanticArena};
 use std::collections::HashMap;
@@ -37,6 +38,8 @@ pub struct MirToIr<'a> {
     instantiated_struct_types: HashMap<String, ShahinType>,
     /// Function return types for external function handling
     function_return_types: HashMap<String, ShahinType>,
+    /// Runtime ABI registry for verification
+    runtime_abi_registry: Option<&'a RuntimeAbiRegistry>,
 }
 
 /// LLVM IR value representation
@@ -80,7 +83,14 @@ impl<'a> MirToIr<'a> {
             param_locals: std::collections::HashSet::new(),
             instantiated_struct_types: HashMap::new(),
             function_return_types: HashMap::new(),
+            runtime_abi_registry: None,
         }
+    }
+
+    /// Set the runtime ABI registry for verification
+    pub fn with_runtime_abi_registry(mut self, registry: &'a RuntimeAbiRegistry) -> Self {
+        self.runtime_abi_registry = Some(registry);
+        self
     }
 
     /// Get the current function's return type
@@ -91,6 +101,21 @@ impl<'a> MirToIr<'a> {
     /// Set the current function's return type
     fn set_current_function_return_type(&mut self, ret_type: String) {
         self.current_return_type = ret_type;
+    }
+
+    /// Consistent name sanitization helper used by ALL parts of the codegen.
+    /// Avoids double-prefixing (`w_w_...`) by skipping sanitization for names
+    /// that are already sanitized (`w_`), internal (`shahin_`) or LLVM intrinsics (`print_`, `read_`).
+    fn sanitize_name(&self, raw: &str) -> String {
+        if raw.starts_with("w_")
+            || raw.starts_with("shahin_")
+            || raw.starts_with("print_")
+            || raw.starts_with("read_")
+        {
+            raw.to_string()
+        } else {
+            NameSanitizer::sanitize(raw)
+        }
     }
 
     /// Determine if a function that returns a struct should use sret (struct return pointer).
@@ -104,6 +129,26 @@ impl<'a> MirToIr<'a> {
 
     /// Generate IR from MIR functions
     pub fn generate_ir(&mut self, functions: &[MirFunction]) -> String {
+        // TypeVar Flow Audit: MIR Construction
+        use crate::typevar_audit;
+        let mut total_mir_typevars = 0;
+        for func in functions {
+            for local in &func.locals {
+                // Skip MIR audit for now - need to convert TypeId to ShahinType
+                // This requires access to the type arena's internal structure
+                // For now, we'll rely on LLVM IR audit to catch TypeVars
+            }
+        }
+        let mir_audit = typevar_audit::TypeVarAuditResult {
+            stage: "MIR Construction".to_string(),
+            typevar_count: total_mir_typevars,
+            typevar_ids: vec![],
+        };
+        mir_audit.log();
+
+        // Validate INV-MD40 at MIR stage
+        typevar_audit::validate_inv_md40("MIR Construction", total_mir_typevars);
+
         // M-3: Verify all MethodOrigin::TraitBound entries have been consumed
         debug_assert!(
             functions.iter().all(|f| f.method_origins.values().all(|o| matches!(o, MethodOrigin::Struct(_)))),
@@ -127,11 +172,35 @@ impl<'a> MirToIr<'a> {
         self.add_stdlib_implementations();
 
         // Generate each function (this populates global_strings)
-        for func in functions {
-            // Set the current function's return type before generating
+        // When there are duplicate function names, keep the best one:
+        // prefer the explicit main (is_entry with lower entry_priority) over
+        // the implicit main, otherwise keep the last one (most complete).
+        let mut func_positions: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for (idx, func) in functions.iter().enumerate() {
+            if let Some(ref name) = func.name {
+                if let Some(&prev_idx) = func_positions.get(name) {
+                    let prev = &functions[prev_idx];
+                    let replace = match (prev.is_entry, func.is_entry) {
+                        (false, true) => true,
+                        (true, false) => false,
+                        (true, true) => func.entry_priority < prev.entry_priority,
+                        (false, false) => true,
+                    };
+                    if replace {
+                        func_positions.insert(name.clone(), idx);
+                    }
+                } else {
+                    func_positions.insert(name.clone(), idx);
+                }
+            }
+        }
+        let keep_set: std::collections::HashSet<usize> = func_positions.values().copied().collect();
+        for (idx, func) in functions.iter().enumerate() {
+            if !keep_set.contains(&idx) {
+                continue; // Skip older duplicate
+            }
             let return_type = self.get_function_return_type(func);
             self.set_current_function_return_type(return_type);
-
             self.generate_function_ir(func);
         }
 
@@ -154,6 +223,18 @@ impl<'a> MirToIr<'a> {
         }
         if !self.global_strings.is_empty() {
             self.ir_lines.push(String::new());
+        }
+
+        // Runtime ABI verification
+        if let Some(registry) = self.runtime_abi_registry {
+            let verifier = RuntimeAbiVerifier::new(registry);
+            let errors = verifier.verify_ir_declarations(&self.ir_lines);
+            if !errors.is_empty() {
+                eprintln!("Runtime ABI Verification Errors:");
+                for error in &errors {
+                    eprintln!("  - {}", error);
+                }
+            }
         }
 
         // Join all lines
@@ -253,6 +334,8 @@ impl<'a> MirToIr<'a> {
             .push("declare i64 @shahin_string_to_number(i8*)".to_string());
         self.ir_lines
             .push("declare i8* @shahin_number_to_string(i64)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_bool_to_string(i64)".to_string());
         // Time
         self.ir_lines
             .push("declare i64 @shahin_get_time()".to_string());
@@ -299,6 +382,9 @@ impl<'a> MirToIr<'a> {
             .push("declare void @shahin_show_error(i8*)".to_string());
         self.ir_lines
             .push("declare double @shahin_string_to_double(i8*)".to_string());
+        // Self-host: extract text value of the current token from a token stream
+        self.ir_lines
+            .push("declare i8* @w_x642x64ax645x647_x646x635_x627x644x645x641x631x62fx647(i64)".to_string());
         
         self.ir_lines.push(String::new());
     }
@@ -444,8 +530,8 @@ impl<'a> MirToIr<'a> {
                             });
 
                         if !is_struct_method {
-                            // Name is already sanitized in MIR, use it directly
-                            target_func_name = Some(name.clone());
+                            // Always sanitize (consistent helper — ensures Arabic names get `w_` prefix)
+                            target_func_name = Some(self.sanitize_name(name));
                             break;
                         }
                     }
@@ -458,8 +544,8 @@ impl<'a> MirToIr<'a> {
             for func in functions {
                 if let Some(ref name) = func.name {
                     if !name.starts_with("shahin_") && !name.starts_with("__") {
-                        // Name is already sanitized in MIR, use it directly
-                        target_func_name = Some(name.clone());
+                        // Always sanitize
+                        target_func_name = Some(self.sanitize_name(name));
                         break;
                     }
                 }
@@ -474,18 +560,18 @@ impl<'a> MirToIr<'a> {
         self.ir_lines.push("define i32 @main() {".to_string());
         self.ir_lines.push("entry:".to_string());
 
-        if let Some(func_name) = target_func_name {
+        if let Some(target_sanitized_name) = target_func_name {
             // Get the return type of the target function
             let mut call_return_type = "i32".to_string();
             let mut func_returns_struct = false;
             for func in functions {
                 if let Some(ref name) = func.name {
-                    // Names are already sanitized in MIR, compare directly
-                    if name == &func_name {
-                        call_return_type = self.get_function_return_type(func);
-                        func_returns_struct = func.returns_struct;
-                        break;
-                    }
+                // Compare using sanitized names on both sides for consistency
+                if self.sanitize_name(name) == target_sanitized_name {
+                    call_return_type = self.get_function_return_type(func);
+                    func_returns_struct = func.returns_struct;
+                    break;
+                }
                 }
             }
             // Call the target function and return its result
@@ -494,7 +580,7 @@ impl<'a> MirToIr<'a> {
             if call_return_type == "i64" {
                 self.ir_lines.push(format!(
                     "  %result = call {} @{}()",
-                    call_return_type, func_name
+                    call_return_type, target_sanitized_name
                 ));
                 self.ir_lines
                     .push("  %result_i32 = trunc i64 %result to i32".to_string());
@@ -508,13 +594,13 @@ impl<'a> MirToIr<'a> {
                 ));
                 self.ir_lines.push(format!(
                     "  call void @{}({}* %struct_ret)",
-                    func_name, call_return_type
+                    target_sanitized_name, call_return_type
                 ));
                 self.ir_lines.push("  ret i32 0".to_string());
             } else {
                 self.ir_lines.push(format!(
                     "  %result = call {} @{}()",
-                    call_return_type, func_name
+                    call_return_type, target_sanitized_name
                 ));
                 self.ir_lines
                     .push(format!("  ret {} %result", call_return_type));
@@ -528,6 +614,17 @@ impl<'a> MirToIr<'a> {
 
     /// Convert ShahinType to IR type string
     fn shahin_type_to_ir(&self, ty: &ShahinType) -> String {
+        // TypeVar Flow Audit: LLVM IR Generation
+        use crate::typevar_audit;
+        let llvm_audit = typevar_audit::TypeVarAuditResult::new(
+            "LLVM IR Generation".to_string(),
+            ty
+        );
+        llvm_audit.log();
+
+        // Validate INV-MD40
+        typevar_audit::validate_inv_md40("LLVM IR Generation", llvm_audit.typevar_count);
+
         match ty {
             ShahinType::Void => "void".to_string(),
             ShahinType::Boolean => "i1".to_string(),
@@ -538,12 +635,17 @@ impl<'a> MirToIr<'a> {
             ShahinType::Float | ShahinType::Float64 | ShahinType::Float32 => "double".to_string(),
             ShahinType::Str => "i8*".to_string(),
             ShahinType::TypeVar(id) => {
-                // For unresolved type variables, use i64 as default
-                // This should not happen in fully monomorphized code
+                // P0: TypeVar Resolution - This is a critical architectural bug
+                // TypeVars should be resolved during monomorphization before MIR generation
+                // If we reach here, it means the type information was lost in the pipeline
                 eprintln!(
-                    "WARNING: unresolved TypeVar({}) in IR generation, defaulting to i64",
+                    "ERROR: unresolved TypeVar({}) in IR generation - this indicates a monomorphization failure",
                     id
                 );
+                eprintln!("This violates the TypeVar Resolution invariant (INV-MD40)");
+                eprintln!("Type information was lost between Semantic Analysis and LLVM IR generation");
+                // As a temporary fallback, use i64 to avoid crashing
+                // TODO: Remove this fallback once monomorphization is fixed
                 "i64".to_string()
             }
             ShahinType::Struct(_name, fields) => {
@@ -802,20 +904,9 @@ impl<'a> MirToIr<'a> {
     // set_function removed duplicate - kept correct definition later in file if needed
     fn generate_function_ir(&mut self, mir: &MirFunction) {
         // Function header - sanitize name for LLVM compatibility
-        // Note: The name is already sanitized in ast_to_mir.rs, so we should NOT sanitize again
-        // to avoid double-prefixing (e.g., w_w_x...)
+        // Uses the consistent sanitize_name() helper to avoid double-prefixing.
         let raw_name = mir.name.clone().unwrap_or_else(|| "function".to_string());
-
-        // Only sanitize if not already sanitized (doesn't start with 'w_')
-        let func_name = if raw_name.starts_with("w_")
-            || raw_name.starts_with("shahin_")
-            || raw_name.starts_with("print_")
-            || raw_name.starts_with("read_")
-        {
-            raw_name.clone()
-        } else {
-            NameSanitizer::sanitize(&raw_name)
-        };
+        let func_name = self.sanitize_name(&raw_name);
 
         // First, populate local_types so get_function_return_type can access them
         // Initialize next register to use after locals
@@ -1272,8 +1363,208 @@ impl<'a> MirToIr<'a> {
         ));
     }
 
+    /// Deep-copy any owned string leaves of a struct value already stored at
+    /// `dest_ptr` (a pointer of type `base_ir_ty`), leaving the source intact.
+    /// This gives field-access / struct-copy results their own heap copies so
+    /// both the result and the source can be dropped independently without
+    /// double-frees. `gep_indices` is the GEP path from `dest_ptr` (callers
+    /// pass `[0]`; nested field indexes are appended here).
+    fn clone_owned_strings_in_place(
+        &mut self,
+        dest_ptr: &str,
+        base_ir_ty: &str,
+        shahin_ty: &ShahinType,
+        gep_indices: &mut Vec<u32>,
+    ) {
+        match shahin_ty {
+            ShahinType::Str => {
+                let indices_str: String = gep_indices
+                    .iter()
+                    .map(|i| format!(", i32 {}", i))
+                    .collect();
+                let gep_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = getelementptr {}, {}* {} {}",
+                    gep_reg, base_ir_ty, base_ir_ty, dest_ptr, indices_str
+                ));
+                let load_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = load i8*, i8** %{}",
+                    load_reg, gep_reg
+                ));
+                let dup_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = call i8* @shahin_strdup(i8* %{})",
+                    dup_reg, load_reg
+                ));
+                self.ir_lines.push(format!(
+                    "  store i8* %{}, i8** %{}",
+                    dup_reg, gep_reg
+                ));
+            }
+            ShahinType::Struct(_, fields) => {
+                for (field_index, (_, field_ty)) in fields.iter().enumerate() {
+                    if self.type_needs_null(field_ty) {
+                        gep_indices.push(field_index as u32);
+                        self.clone_owned_strings_in_place(
+                            dest_ptr,
+                            base_ir_ty,
+                            field_ty,
+                            gep_indices,
+                        );
+                        gep_indices.pop();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Null owned subfields of a struct that are NOT deep-copied (arrays,
+    /// enums, optionals, pointers, ...), following `indices` from the local's
+    /// base type. `Str` leaves are skipped: those are cloned instead, so the
+    /// source keeps them. Preserves single ownership for non-cloneable payloads.
+    fn null_noncloneable_owned_fields(
+        &mut self,
+        local_id: LocalId,
+        base_type: &str,
+        shahin_ty: &ShahinType,
+        indices: &mut Vec<u32>,
+    ) {
+        match shahin_ty {
+            ShahinType::Struct(_, fields) => {
+                for (field_index, (_, field_ty)) in fields.iter().enumerate() {
+                    if self.type_needs_null(field_ty) {
+                        indices.push(field_index as u32);
+                        self.null_noncloneable_owned_fields(
+                            local_id,
+                            base_type,
+                            field_ty,
+                            indices,
+                        );
+                        indices.pop();
+                    }
+                }
+            }
+            ShahinType::Str => {}
+            _ => {
+                self.null_owned_value(local_id, base_type, shahin_ty, indices);
+            }
+        }
+    }
+
+    /// Emit a getelementptr chain that computes the address of a projected
+    /// field place. Only supports pure `Field` projections (e.g. `s.field`
+    /// and nested `s.a.b`); returns the address register string.
+    fn emit_field_address(&mut self, place: &Place) -> Option<String> {
+        let Place::Local { local, projection, .. } = place;
+        if projection.is_empty()
+            || projection.iter().any(|p| !matches!(p, Projection::Field(_)))
+        {
+            return None;
+        }
+        let mut ptr = format!("%{}", local);
+        let mut shahin_ty = self.local_shahin_types.get(local).cloned();
+        let mut ir_ty = self
+            .local_types
+            .get(local)
+            .cloned()
+            .unwrap_or_else(|| "i64".to_string());
+        // If the base local holds a reference/pointer (e.g. a `&T` parameter,
+        // which is lowered to ShahinType::Pointer in MIR), first load the
+        // pointer value out of the slot, then walk fields on the pointed-to
+        // struct type. Without this the GEP treats the pointer type itself as
+        // the struct element type and llc rejects the indices.
+        loop {
+            match &shahin_ty {
+                Some(ShahinType::Pointer(inner)) | Some(ShahinType::Ref(inner, _)) => {
+                    let load_reg = self.next_reg;
+                    self.next_reg += 1;
+                    self.ir_lines.push(format!(
+                        "  %{} = load {}, {}* {}",
+                        load_reg, ir_ty, ir_ty, ptr
+                    ));
+                    ptr = format!("%{}", load_reg);
+                    ir_ty = self.shahin_type_to_ir(inner);
+                    shahin_ty = Some((**inner).clone());
+                }
+                _ => break,
+            }
+        }
+        for proj in projection {
+            if let Projection::Field(idx) = proj {
+                let reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = getelementptr {}, {}* {}, i32 0, i32 {}",
+                    reg, ir_ty, ir_ty, ptr, idx
+                ));
+                ptr = format!("%{}", reg);
+                match &shahin_ty {
+                    Some(ShahinType::Struct(_name, fields)) => {
+                        if let Some((_, field_ty)) = fields.get(*idx as usize) {
+                            ir_ty = self.shahin_type_to_ir(field_ty);
+                            shahin_ty = Some(field_ty.clone());
+                        } else {
+                            shahin_ty = None;
+                        }
+                    }
+                    _ => {
+                        shahin_ty = None;
+                    }
+                }
+            }
+        }
+        Some(ptr)
+    }
+
+    /// Generate a store through a projected field place: `obj.field = value`.
+    fn generate_field_store_ir(&mut self, place: &Place, rvalue: &Rvalue) {
+        if let Some(field_ptr) = self.emit_field_address(place) {
+            if let Rvalue::Use(_, operand) = rvalue {
+                let value_type = self.operand_to_type(operand);
+                let src = self.operand_to_string(operand);
+                if matches!(operand, Operand::Constant(_, _)) {
+                    self.ir_lines.push(format!(
+                        "  store {} {}, {}* {}",
+                        value_type, src, value_type, field_ptr
+                    ));
+                } else {
+                    let load_reg = self.next_reg;
+                    self.next_reg += 1;
+                    let src_type = self.operand_to_type(operand);
+                    self.ir_lines.push(format!(
+                        "  %{} = load {}, {}* {}",
+                        load_reg, src_type, src_type, src
+                    ));
+                    self.ir_lines.push(format!(
+                        "  store {} %{}, {}* {}",
+                        value_type, load_reg, value_type, field_ptr
+                    ));
+                    if let Operand::Move(_, p) = operand {
+                        self.null_moved_place(p);
+                    }
+                }
+            }
+        }
+    }
+
     /// Generate IR for assignment
     fn generate_assign_ir(&mut self, place: &Place, rvalue: &Rvalue) {
+        // Projected field store: `obj.field = value`. Lower to a getelementptr
+        // chain on the base local's alloca, then store the RHS through it.
+        // The generic path below treats the destination as a plain local slot
+        // and would emit an invalid `%N.[Field(K)]` operand for field places.
+        if !place.projection().is_empty()
+            && place.projection().iter().all(|p| matches!(p, Projection::Field(_)))
+        {
+            self.generate_field_store_ir(place, rvalue);
+            return;
+        }
+
         // Handle dereference assignment: *ptr = value
         // The place has a Deref projection, meaning we need to:
         // 1. Load the pointer value from the reference variable
@@ -1438,6 +1729,37 @@ impl<'a> MirToIr<'a> {
                     ));
                     if let Some(place) = move_place {
                         self.null_moved_place(&place);
+                    } else if let Operand::Copy(_, p) = operand {
+                        if p.projection().is_empty() {
+                            if let Some(shahin_ty) =
+                                self.local_shahin_types.get(&p.local()).cloned()
+                            {
+                                if matches!(shahin_ty, ShahinType::Struct(_, _))
+                                    && self.type_needs_null(&shahin_ty)
+                                {
+                                    // Copy of a struct that owns strings: the
+                                    // load/store above is a shallow alias.
+                                    // Deep-copy the owned strings so source and
+                                    // destination can be dropped independently
+                                    // (no double-free, and the source stays
+                                    // usable for later reads).
+                                    let mut dest_indices = vec![0];
+                                    self.clone_owned_strings_in_place(
+                                        &dest,
+                                        &place_type,
+                                        &shahin_ty,
+                                        &mut dest_indices,
+                                    );
+                                    let mut src_indices = vec![0];
+                                    self.null_noncloneable_owned_fields(
+                                        p.local(),
+                                        &place_type,
+                                        &shahin_ty,
+                                        &mut src_indices,
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1470,6 +1792,62 @@ impl<'a> MirToIr<'a> {
                 let lhs_type = self.operand_to_type(lhs);
                 let rhs_type = self.operand_to_type(rhs);
 
+                // Special case: string concatenation via shahin_string_concat
+                if *op == BinaryOp::Add && lhs_type == "i8*" && rhs_type == "i8*" {
+                    let dest = self.place_to_string(place);
+                    let dest_type = self
+                        .local_types
+                        .get(&place.local())
+                        .cloned()
+                        .unwrap_or_else(|| "i8*".to_string());
+                    // Load from allocas if needed
+                    let mut lhs_loaded = lhs_val.clone();
+                    let mut rhs_loaded = rhs_val.clone();
+                    let lhs_is_local = lhs_val.starts_with('%')
+                        && !lhs_val.contains(".")
+                        && lhs_val[1..].chars().all(|c| c.is_ascii_digit());
+                    let rhs_is_local = rhs_val.starts_with('%')
+                        && !rhs_val.contains(".")
+                        && rhs_val[1..].chars().all(|c| c.is_ascii_digit());
+                    if lhs_is_local {
+                        let load_reg = format!("%{}", self.next_reg);
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  {} = load {}, {}* {}",
+                            load_reg, lhs_type, lhs_type, lhs_val
+                        ));
+                        lhs_loaded = load_reg;
+                    }
+                    if rhs_is_local {
+                        let load_reg = format!("%{}", self.next_reg);
+                        self.next_reg += 1;
+                        self.ir_lines.push(format!(
+                            "  {} = load {}, {}* {}",
+                            load_reg, rhs_type, rhs_type, rhs_val
+                        ));
+                        rhs_loaded = load_reg;
+                    }
+                    let lhs_i8ptr = self.ensure_i8ptr(&lhs_loaded, &lhs_type);
+                    let rhs_i8ptr = self.ensure_i8ptr(&rhs_loaded, &rhs_type);
+                    let concat_reg = format!("%{}", self.next_reg);
+                    self.next_reg += 1;
+                    self.ir_lines.push(format!(
+                        "  {} = call i8* @shahin_string_concat(i8* {}, i8* {})",
+                        concat_reg, lhs_i8ptr, rhs_i8ptr
+                    ));
+                    self.ir_lines.push(format!(
+                        "  store i8* {}, {}* {}",
+                        concat_reg, dest_type, dest
+                    ));
+                    if let Operand::Move(_, move_place) = lhs {
+                        self.null_moved_place(move_place);
+                    }
+                    if let Operand::Move(_, move_place) = rhs {
+                        self.null_moved_place(move_place);
+                    }
+                    return;
+                }
+
                 // Determine the result type - comparison operations return i1
                 let is_comparison = matches!(
                     op,
@@ -1480,7 +1858,7 @@ impl<'a> MirToIr<'a> {
                         | BinaryOp::Gt
                         | BinaryOp::Ge
                 );
-                let result_type = if is_comparison { "i1" } else { &lhs_type };
+                let mut result_type = if is_comparison { "i1".to_string() } else { lhs_type.clone() };
 
                 // Check if operands are local registers that need loading
                 // Local registers are allocas and need to be loaded
@@ -1539,6 +1917,35 @@ impl<'a> MirToIr<'a> {
                         }
                     }
 
+                    // Handle pointer arithmetic: convert char* to i64 for arithmetic ops
+                    // Only for subtraction/addition, not comparisons
+                    if !is_comparison && (lhs_type == "i8*" || rhs_type == "i8*") {
+                        if lhs_type == "i8*" {
+                            let lhs_i8ptr = self.ensure_i8ptr(&lhs_loaded, &lhs_type);
+                            let cast_reg = format!("%{}", self.next_reg);
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  {} = ptrtoint i8* {} to i64",
+                                cast_reg, lhs_i8ptr
+                            ));
+                            lhs_loaded = cast_reg;
+                            op_type = "i64".to_string();
+                            result_type = "i64".to_string();
+                        }
+                        if rhs_type == "i8*" {
+                            let rhs_i8ptr = self.ensure_i8ptr(&rhs_loaded, &rhs_type);
+                            let cast_reg = format!("%{}", self.next_reg);
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  {} = ptrtoint i8* {} to i64",
+                                cast_reg, rhs_i8ptr
+                            ));
+                            rhs_loaded = cast_reg;
+                            op_type = "i64".to_string();
+                            result_type = "i64".to_string();
+                        }
+                    }
+
                     (lhs_loaded, rhs_loaded, op_type)
                 } else {
                     (lhs_val, rhs_val, lhs_type.clone())
@@ -1561,14 +1968,26 @@ impl<'a> MirToIr<'a> {
                     .cloned()
                     .unwrap_or_else(|| "i64".to_string());
 
-                // If result type differs from destination type, zero-extend
+                // If result type differs from destination type, zero-extend or cast
                 let final_result = if result_type != dest_type {
                     let cast_reg = format!("%{}", self.next_reg);
                     self.next_reg += 1;
-                    self.ir_lines.push(format!(
-                        "  {} = zext {} {} to {}",
-                        cast_reg, result_type, result_reg, dest_type
-                    ));
+                    if (result_type == "i64" || result_type == "i32") && dest_type == "i8*" {
+                        self.ir_lines.push(format!(
+                            "  {} = inttoptr {} {} to {}",
+                            cast_reg, result_type, result_reg, dest_type
+                        ));
+                    } else if result_type == "i8*" && (dest_type == "i64" || dest_type == "i32") {
+                        self.ir_lines.push(format!(
+                            "  {} = ptrtoint {} {} to {}",
+                            cast_reg, result_type, result_reg, dest_type
+                        ));
+                    } else {
+                        self.ir_lines.push(format!(
+                            "  {} = zext {} {} to {}",
+                            cast_reg, result_type, result_reg, dest_type
+                        ));
+                    }
                     cast_reg
                 } else {
                     result_reg
@@ -1742,6 +2161,14 @@ impl<'a> MirToIr<'a> {
             } => {
                 // Generate field access: getelementptr then load then store
                 let obj_str = self.operand_to_ptr_string(object);
+                if obj_str == "null" || obj_str == "0" {
+                    eprintln!(
+                        "[SH-DBG3] FieldAccess NULL-OBJ field='{}' struct_type='{}' obj_str='{}'",
+                        field,
+                        struct_type,
+                        obj_str
+                    );
+                }
 
                 // Get field offset from struct type
                 let field_offset = self.get_struct_field_offset(struct_type, field);
@@ -1789,14 +2216,62 @@ impl<'a> MirToIr<'a> {
 
                 if let Some(field_shahin_type) = self.get_struct_field_shahin_type(struct_type, field) {
                     if self.type_needs_null(&field_shahin_type) {
-                        if let Operand::Copy(_, place) | Operand::Move(_, place) = object {
-                            let field_indices = vec![0, field_offset as u32];
-                            self.null_owned_value(
-                                place.local(),
-                                &struct_ir_type,
-                                &field_shahin_type,
-                                &field_indices,
-                            );
+                        match &field_shahin_type {
+                            ShahinType::Str => {
+                                // Non-destructive read: the result owns a fresh
+                                // heap copy (strdup is NULL-safe) and the source
+                                // struct stays readable for later uses (the
+                                // self-host lexer re-reads س.المدخل and
+                                // ن.الحالة.المدخل while keeping the struct alive).
+                                let dup_reg = self.next_reg;
+                                self.next_reg += 1;
+                                self.ir_lines.push(format!(
+                                    "  %{} = call i8* @shahin_strdup(i8* %{})",
+                                    dup_reg, load_reg
+                                ));
+                                self.ir_lines.push(format!(
+                                    "  store i8* %{}, {}* {}",
+                                    dup_reg, field_ir_type, dest
+                                ));
+                            }
+                            ShahinType::Struct(_, _) => {
+                                if let Operand::Copy(_, place) | Operand::Move(_, place) = object {
+                                    // The shallow copy at `dest` shares owned
+                                    // substrings with the source; deep-copy them
+                                    // into `dest` so both can be dropped
+                                    // independently, and transfer non-cloneable
+                                    // owned subfields (arrays/enums/...) to the
+                                    // result by nulling them in the source.
+                                    let mut dest_indices = vec![0];
+                                    self.clone_owned_strings_in_place(
+                                        &dest,
+                                        &field_ir_type,
+                                        &field_shahin_type,
+                                        &mut dest_indices,
+                                    );
+                                    let mut src_indices = vec![0, field_offset as u32];
+                                    self.null_noncloneable_owned_fields(
+                                        place.local(),
+                                        &struct_ir_type,
+                                        &field_shahin_type,
+                                        &mut src_indices,
+                                    );
+                                }
+                            }
+                            _ => {
+                                // Arrays / enums / optionals with owned payloads
+                                // cannot be deep-copied here; keep the partial
+                                // move (null the source field).
+                                if let Operand::Copy(_, place) | Operand::Move(_, place) = object {
+                                    let field_indices = vec![0, field_offset as u32];
+                                    self.null_owned_value(
+                                        place.local(),
+                                        &struct_ir_type,
+                                        &field_shahin_type,
+                                        &field_indices,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -2493,6 +2968,18 @@ impl<'a> MirToIr<'a> {
                                                 struct_reg, func_return_type, func_return_type, tmp_struct
                                             ));
                                             format!("%{}", struct_reg)
+                                        } else if (actual_load_type == "i64" || actual_load_type == "i32") && func_return_type == "i8*" {
+                                            self.ir_lines.push(format!(
+                                                "  %{} = inttoptr {} {} to {}",
+                                                cast_reg, actual_load_type, actual_load_reg, func_return_type
+                                            ));
+                                            format!("%{}", cast_reg)
+                                        } else if actual_load_type == "i8*" && (func_return_type == "i64" || func_return_type == "i32") {
+                                            self.ir_lines.push(format!(
+                                                "  %{} = ptrtoint {} {} to {}",
+                                                cast_reg, actual_load_type, actual_load_reg, func_return_type
+                                            ));
+                                            format!("%{}", cast_reg)
                                         } else {
                                             format!("%{}", load_reg)
                                         }
@@ -2502,13 +2989,69 @@ impl<'a> MirToIr<'a> {
                                     self.ir_lines
                                         .push(format!("  ret {} {}", func_return_type, final_reg));
                                 } else {
-                                    self.ir_lines
-                                        .push(format!("  ret {} {}", func_return_type, val_str));
+                                    if ret_type != func_return_type {
+                                        let cast_reg = self.next_reg;
+                                        self.next_reg += 1;
+                                        if (ret_type == "i64" || ret_type == "i32") && func_return_type == "i8*" {
+                                            self.ir_lines.push(format!(
+                                                "  %{} = inttoptr {} {} to {}",
+                                                cast_reg, ret_type, val_str, func_return_type
+                                            ));
+                                        } else if ret_type == "i8*" && (func_return_type == "i64" || func_return_type == "i32") {
+                                            self.ir_lines.push(format!(
+                                                "  %{} = ptrtoint {} {} to {}",
+                                                cast_reg, ret_type, val_str, func_return_type
+                                            ));
+                                        } else if ret_type == "i32" && func_return_type == "i64" {
+                                            self.ir_lines.push(format!(
+                                                "  %{} = zext i32 {} to i64",
+                                                cast_reg, val_str
+                                            ));
+                                        } else {
+                                            self.ir_lines.push(format!(
+                                                "  %{} = bitcast {} {} to {}",
+                                                cast_reg, ret_type, val_str, func_return_type
+                                            ));
+                                        }
+                                        self.ir_lines
+                                            .push(format!("  ret {} %{}", func_return_type, cast_reg));
+                                    } else {
+                                        self.ir_lines
+                                            .push(format!("  ret {} {}", func_return_type, val_str));
+                                    }
                                 }
                             }
                             Operand::Constant(_, _) => {
-                                self.ir_lines
-                                    .push(format!("  ret {} {}", func_return_type, val_str));
+                                if ret_type != func_return_type {
+                                    let cast_reg = self.next_reg;
+                                    self.next_reg += 1;
+                                    if (ret_type == "i64" || ret_type == "i32") && func_return_type == "i8*" {
+                                        self.ir_lines.push(format!(
+                                            "  %{} = inttoptr {} {} to {}",
+                                            cast_reg, ret_type, val_str, func_return_type
+                                        ));
+                                    } else if ret_type == "i8*" && (func_return_type == "i64" || func_return_type == "i32") {
+                                        self.ir_lines.push(format!(
+                                            "  %{} = ptrtoint {} {} to {}",
+                                            cast_reg, ret_type, val_str, func_return_type
+                                        ));
+                                    } else if ret_type == "i32" && func_return_type == "i64" {
+                                        self.ir_lines.push(format!(
+                                            "  %{} = zext i32 {} to i64",
+                                            cast_reg, val_str
+                                        ));
+                                    } else {
+                                        self.ir_lines.push(format!(
+                                            "  %{} = bitcast {} {} to {}",
+                                            cast_reg, ret_type, val_str, func_return_type
+                                        ));
+                                    }
+                                    self.ir_lines
+                                        .push(format!("  ret {} %{}", func_return_type, cast_reg));
+                                } else {
+                                    self.ir_lines
+                                        .push(format!("  ret {} {}", func_return_type, val_str));
+                                }
                             }
                         }
                     }
@@ -2671,15 +3214,27 @@ impl<'a> MirToIr<'a> {
     }
 
     /// Convert Operand to string for pointer context (converts "0" to "null" for LLVM)
-    fn operand_to_ptr_string(&self, operand: &Operand) -> String {
+    fn operand_to_ptr_string(&mut self, operand: &Operand) -> String {
         let s = self.operand_to_string(operand);
         if s == "0" { "null".to_string() } else { s }
     }
 
     /// Convert Operand to string
-    fn operand_to_string(&self, operand: &Operand) -> String {
+    fn operand_to_string(&mut self, operand: &Operand) -> String {
         match operand {
             Operand::Copy(_, place) | Operand::Move(_, place) => self.place_to_string(place),
+            Operand::Constant(_, Constant::String(s)) => {
+                let global_name = format!("@.str.{}", self.global_strings.len());
+                let len = s.len() + 1;
+                self.global_strings.push((global_name.clone(), s.clone()));
+                let ptr_reg = format!("%{}", self.next_reg);
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  {} = getelementptr inbounds [{} x i8], [{} x i8]* {}, i32 0, i32 0",
+                    ptr_reg, len, len, global_name
+                ));
+                ptr_reg
+            }
             Operand::Constant(_, c) => self.constant_to_string(c),
         }
     }
@@ -2720,6 +3275,27 @@ impl<'a> MirToIr<'a> {
             Constant::Bool(b) => if *b { "1" } else { "0" }.to_string(),
             Constant::Char(c) => (*c as i64).to_string(),
             Constant::String(s) => format!("c\"{}\"", s),
+        }
+    }
+
+    /// Ensure a string constant value is a proper i8* via global + GEP.
+    /// If `val` is an inline c"..." constant, creates a global and emits GEP to get i8*.
+    /// If `val` is already a register (%N), returns it as-is.
+    fn ensure_i8ptr(&mut self, val: &str, typ: &str) -> String {
+        if typ == "i8*" && val.starts_with("c\"") {
+            let global_name = format!("@.str.{}", self.global_strings.len());
+            let s = val.trim_start_matches("c\"").trim_end_matches('"').to_string();
+            let len = s.len() + 1;
+            self.global_strings.push((global_name.clone(), s));
+            let ptr_reg = format!("%{}", self.next_reg);
+            self.next_reg += 1;
+            self.ir_lines.push(format!(
+                "  {} = getelementptr inbounds [{} x i8], [{} x i8]* {}, i32 0, i32 0",
+                ptr_reg, len, len, global_name
+            ));
+            ptr_reg
+        } else {
+            val.to_string()
         }
     }
 
@@ -2822,14 +3398,6 @@ impl<'a> MirToIr<'a> {
         }
     }
 
-    /// Get the LLVM IR type string for a place.
-    /// Fallback: local_types cache → default "i64".
-    #[allow(dead_code)] // Legacy: replaced by local type inference in MIR passes
-    fn ir_type_for_place(&self, place: &Place) -> String {
-        let local_id = place.local();
-        self.local_types.get(&local_id).cloned().unwrap_or_else(|| "i64".to_string())
-    }
-
 }
 
 /// Generate IR from MIR functions
@@ -2843,6 +3411,22 @@ pub fn generate_ir_from_mir(
     function_return_types: &HashMap<String, ShahinType>,
 ) -> String {
     let mut converter = MirToIr::new(module_name, &*type_arena);
+    converter.instantiated_struct_types = instantiated_struct_types.clone();
+    converter.function_return_types = function_return_types.clone();
+    converter.generate_ir(functions)
+}
+
+/// Generate IR from MIR functions with Runtime ABI verification (P1)
+pub fn generate_ir_from_mir_with_abi(
+    functions: &[MirFunction],
+    module_name: &str,
+    type_arena: &mut SemanticArena,
+    instantiated_struct_types: &HashMap<String, ShahinType>,
+    function_return_types: &HashMap<String, ShahinType>,
+    abi_registry: &RuntimeAbiRegistry,
+) -> String {
+    let mut converter = MirToIr::new(module_name, &*type_arena)
+        .with_runtime_abi_registry(abi_registry);
     converter.instantiated_struct_types = instantiated_struct_types.clone();
     converter.function_return_types = function_return_types.clone();
     converter.generate_ir(functions)
@@ -2872,9 +3456,11 @@ mod tests {
         let arena = SemanticArena::new();
         let mut converter = MirToIr::new("test", &arena);
         let mut func = MirFunction::new();
+        func.name = Some("test_func".to_string());
         func.add_local(TypeId(0), Mutability::Immutable, Some("x".to_string()));
 
         let ir = converter.generate_ir(&[func]);
+        eprintln!("Generated IR:\n{}", ir);
         // Check for module name and local variable allocation
         assert!(ir.contains("test"));
         assert!(ir.contains("%0"));

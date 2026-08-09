@@ -483,6 +483,14 @@ impl UnifiedBorrowChecker {
                     self.check_operand_liveness(operand, constraints, stmt_idx, mir);
                 }
             }
+            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+                // VirtualCall - dynamic dispatch, check receiver, vtable, and args
+                self.check_operand_liveness(&Operand::Copy(TypeId(0), receiver.clone()), constraints, stmt_idx, mir);
+                self.check_operand_liveness(&Operand::Copy(TypeId(0), vtable.clone()), constraints, stmt_idx, mir);
+                for arg in args {
+                    self.check_operand_liveness(arg, constraints, stmt_idx, mir);
+                }
+            }
         }
     }
 
@@ -1290,6 +1298,15 @@ impl UnifiedBorrowChecker {
             Rvalue::Dereference(_, place) => {
                 check_local(place.local());
             }
+            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+                check_local(receiver.local());
+                check_local(vtable.local());
+                for arg in args {
+                    if let Operand::Move(_, place) | Operand::Copy(_, place) = arg {
+                        check_local(place.local());
+                    }
+                }
+            }
         }
     }
 
@@ -1925,6 +1942,27 @@ impl UnifiedBorrowChecker {
                         message: "إلغاء إشارة لمغير غير مُهيأ".to_string(),
                         suggestions: vec!["قم بتهيئة المؤشر قبل إلغاء الإشارة".to_string()],
                     });
+                }
+            }
+            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+                if initialized.contains(&receiver.local()) {
+                    self.errors.push(BorrowCheckError {
+                        kind: BorrowCheckErrorKind::UseOfUninitialized,
+                        location,
+                        message: "VirtualCall على receiver غير مُهيأ".to_string(),
+                        suggestions: vec!["قم بتهيئة trait object قبل استخدامه".to_string()],
+                    });
+                }
+                if initialized.contains(&vtable.local()) {
+                    self.errors.push(BorrowCheckError {
+                        kind: BorrowCheckErrorKind::UseOfUninitialized,
+                        location,
+                        message: "VirtualCall على vtable غير مُهيأ".to_string(),
+                        suggestions: vec!["قم بتهيئة vtable قبل استخدامه".to_string()],
+                    });
+                }
+                for arg in args {
+                    self.check_operand_init(arg, initialized, location, mir);
                 }
             }
         }

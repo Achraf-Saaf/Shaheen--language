@@ -1,6 +1,38 @@
 //! Qamar Compilation - Compile to executable
 
+use std::env;
+use std::path::PathBuf;
 use std::process::Command;
+
+/// Resolve the LLVM toolchain root.
+/// Uses `SHAHIN_LLVM_PREFIX` when set (portable build contract); otherwise the
+/// LLVM tools (`llc.exe`, `clang.exe`) are expected to be resolvable via PATH.
+fn llvm_bin_path() -> PathBuf {
+    if let Ok(prefix) = env::var("SHAHIN_LLVM_PREFIX") {
+        if !prefix.trim().is_empty() {
+            let p = PathBuf::from(&prefix).join("bin");
+            if p.join("llc.exe").exists() {
+                return p;
+            }
+        }
+    }
+    // Fallback: tools on PATH.
+    PathBuf::from("")
+}
+
+/// Resolve the w64devkit (MinGW) root.
+/// Uses `SHAHIN_W64DEVKIT` when set; otherwise expects `gcc.exe` on PATH.
+fn w64devkit_root() -> Option<PathBuf> {
+    if let Ok(root) = env::var("SHAHIN_W64DEVKIT") {
+        if !root.trim().is_empty() {
+            let p = PathBuf::from(&root);
+            if p.join("bin").join("gcc.exe").exists() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
 
 /// Compile an LLVM module to an executable file
 ///
@@ -13,30 +45,38 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
     let ir_path = full_ir_path.to_string_lossy().to_string();
     std::fs::write(&ir_path, ir_code).map_err(|e| format!("Failed to write IR file: {}", e))?;
 
-    // Use clang from LLVM path for compiling IR
-    let llvm_path = "a:\\wtd\\wtd\\clang+llvm-18.1.0-x86_64-pc-windows-msvc\\clang+llvm-18.1.0-x86_64-pc-windows-msvc\\bin";
-    let _clang_path = format!("{}/clang.exe", llvm_path);
+    // LLVM toolchain (SHAHIN_LLVM_PREFIX, else PATH).
+    let llvm_bin = llvm_bin_path();
+    let llc_path = if llvm_bin.as_os_str().is_empty() {
+        PathBuf::from("llc.exe")
+    } else {
+        llvm_bin.join("llc.exe")
+    };
 
-    // Use w64devkit paths for linking
-    let w64devkit_path = "a:\\wtd\\wtd\\w64devkit";
-    let mingw_gcc = format!("{}/bin/gcc.exe", w64devkit_path);
-    let w64devkit_lib = format!("{}/lib", w64devkit_path);
+    // MinGW toolchain (SHAHIN_W64DEVKIT, else PATH).
+    let mingw_gcc = match w64devkit_root() {
+        Some(root) => root.join("bin").join("gcc.exe"),
+        None => PathBuf::from("gcc.exe"),
+    };
+    let w64devkit_lib = w64devkit_root().map(|r| r.join("lib"));
 
     // Compile runtime.c to object file using w64devkit's GCC
-    let runtime_c_path = "a:\\wtd\\wtd\\src\\qamar\\runtime.c";
+    let runtime_c_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/qamar/runtime.c");
     let runtime_obj_path = format!("{}_runtime.obj", output_path);
 
     let mut runtime_compile_cmd = Command::new(&mingw_gcc);
     runtime_compile_cmd
         .arg("-c")
-        .arg(runtime_c_path)
+        .arg(&runtime_c_path)
         .arg("-o")
         .arg(&runtime_obj_path)
         .arg("-fno-stack-protector")
         .arg("-O2")
-        .arg("-w")
-        .arg("-B")
-        .arg(format!("{}/bin", w64devkit_path));
+        .arg("-w");
+    if let Some(root) = w64devkit_root() {
+        runtime_compile_cmd.arg("-B").arg(root.join("bin"));
+    }
 
     let output = runtime_compile_cmd
         .output()
@@ -50,8 +90,6 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
     // Compile LLVM IR to object file using llc
     let obj_path = format!("{}.obj", output_path);
 
-    // Use llc.exe to compile LLVM IR to object file
-    let llc_path = llvm_path.to_string() + "/llc.exe";
     let mut llc_cmd = Command::new(&llc_path);
     llc_cmd
         .arg(&ir_path)
@@ -81,9 +119,10 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
     let runtime_path_str = full_runtime_path.to_string_lossy().to_string();
 
     let mut link_cmd = Command::new(&mingw_gcc);
+    if let Some(root) = w64devkit_root() {
+        link_cmd.arg("-B").arg(root.join("bin"));
+    }
     link_cmd
-        .arg("-B")
-        .arg(format!("{}/bin", w64devkit_path))
         .arg("-o")
         .arg(&out_path_str)
         .arg(&obj_path)
@@ -91,15 +130,17 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
         .arg("-static")
         .arg("-Wl,--whole-archive")
         .arg("-Wl,--no-whole-archive")
-        .arg("-Wl,--defsym,__chkstk=___chkstk")
+        .arg("-Wl,--defsym,__chkstk=___chkstk_ms")
         .arg("-u")
         .arg("print_i64")
         .arg("-u")
         .arg("print_str")
         .arg("-u")
-        .arg("print_double")
-        .arg("-L")
-        .arg(&w64devkit_lib)
+        .arg("print_double");
+    if let Some(lib) = &w64devkit_lib {
+        link_cmd.arg("-L").arg(lib);
+    }
+    link_cmd
         .arg("-lgcc")
         .arg("-lmsvcrt")
         .arg("-lkernel32")

@@ -424,11 +424,19 @@ fn rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
             }
             v
         }
+        Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            let mut v = place_locals(receiver);
+            v.extend(place_locals(vtable));
+            for arg in args {
+                v.extend(operand_locals(arg));
+            }
+            v
+        }
     }
 }
 
 /// Like `terminator_locals` but only returns locals that are *read*, not written
-fn terminator_reads(term: &Terminator) -> Vec<LocalId> {
+pub(crate) fn terminator_reads(term: &Terminator) -> Vec<LocalId> {
     match term {
         Terminator::Goto(_) => vec![],
         Terminator::SwitchInt { discr, .. } => operand_locals(discr),
@@ -493,6 +501,8 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
         }
     }
 
+    // Converge the dataflow fixpoint BEFORE checking reads, so loop-back edges
+    // and later-ordered predecessors have propagated their definitions.
     let mut changed = true;
     while changed {
         changed = false;
@@ -520,41 +530,11 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
 
             // Compute def_out by processing instructions
             let mut state = def_in[block_id].clone();
-            println!("DEBUG: b{} def_in: {:?}", block_id, state);
-            for (j, instr) in block.instructions.iter().enumerate() {
-                println!("DEBUG: b{}:{} instr: {:?}", block_id, j, instr);
-                // Check reads — each read local must be defined
-                for &l in &instruction_uses(instr) {
-                    if l >= mir.locals.len() { continue; }
-                    if !state.contains(&l) && l >= mir.param_count {
-                        errors.push(MirValidationError {
-                            message: format!("Local {} read before being assigned at b{}:{}", l, block_id, j),
-                            block: Some(block_id),
-                            instruction: Some(j),
-                        });
-                    }
-                }
-
+            for instr in &block.instructions {
                 // Definitions
                 match instr {
                     Instruction::Assign(Place::Local { local, .. }, _) => { state.insert(*local); }
                     _ => {}
-                }
-                println!("DEBUG: state after instr: {:?}", state);
-            }
-
-
-            // Check terminator reads
-            for &l in &terminator_reads(&block.terminator) {
-                if l >= mir.locals.len() { continue; }
-                if !state.contains(&l) && l >= mir.param_count {
-                    println!("DEBUG: Local {} read before being assigned in b{} terminator: {:?}", l, block_id, block.terminator);
-                    let err_idx = block.instructions.len();
-                    errors.push(MirValidationError {
-                        message: format!("Local {} read before being assigned in b{} terminator", l, block_id),
-                        block: Some(block_id),
-                        instruction: Some(err_idx),
-                    });
                 }
             }
 
@@ -569,6 +549,45 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
             if def_out[block_id] != state {
                 def_out[block_id] = state;
                 changed = true;
+            }
+        }
+    }
+
+    // Now that the fixpoint has converged, verify every read is defined.
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        if !reachable.contains(&block_id) { continue; }
+
+        let mut state = def_in[block_id].clone();
+        for (j, instr) in block.instructions.iter().enumerate() {
+            // Check reads — each read local must be defined
+            for &l in &instruction_uses(instr) {
+                if l >= mir.locals.len() { continue; }
+                if !state.contains(&l) && l >= mir.param_count {
+                    errors.push(MirValidationError {
+                        message: format!("Local {} read before being assigned at b{}:{}", l, block_id, j),
+                        block: Some(block_id),
+                        instruction: Some(j),
+                    });
+                }
+            }
+
+            // Definitions
+            match instr {
+                Instruction::Assign(Place::Local { local, .. }, _) => { state.insert(*local); }
+                _ => {}
+            }
+        }
+
+        // Check terminator reads
+        for &l in &terminator_reads(&block.terminator) {
+            if l >= mir.locals.len() { continue; }
+            if !state.contains(&l) && l >= mir.param_count {
+                let err_idx = block.instructions.len();
+                errors.push(MirValidationError {
+                    message: format!("Local {} read before being assigned in b{} terminator", l, block_id),
+                    block: Some(block_id),
+                    instruction: Some(err_idx),
+                });
             }
         }
     }
@@ -629,7 +648,13 @@ fn check_ownership_invariants(mir: &MirFunction, reachable: &HashSet<BlockId>) -
         if !reachable.contains(&block_id) {
             continue;
         }
-        
+
+        // Move state is per-block: blocks execute along CFG paths, not in
+        // enumeration order. Carrying moved state across blocks in enum order
+        // produces false positives for branch-exclusive moves (e.g. `اسم`
+        // moved in an `if` arm that always returns, then read in the merge).
+        moved_locals.clear();
+
         for (instr_id, instr) in block.instructions.iter().enumerate() {
             match instr {
                 Instruction::Assign(place, rvalue) => {

@@ -539,4 +539,31 @@ mod tests {
         assert!(output.contains("<!DOCTYPE html>"));
         assert!(output.contains("E20001"));
     }
+
+    /// C2 (D6): a const-evaluation diagnostic (E20013..E20017) must render
+    /// its `[E200xx]` code in every CLI output format — never as a bare string.
+    #[test]
+    fn test_renderer_const_eval_codes_render_in_cli() {
+        use crate::diagnostic::Diagnostic;
+        for code in [13u16, 14, 15, 16, 17] {
+            let expected = format!("E20{:03}", code);
+            let mut human_collector = DiagnosticCollector::new();
+            human_collector.emit(Diagnostic::new(
+                crate::diagnostic::ErrorCode::type_error(code),
+                "اختبار رسالة ثابتة",
+            ));
+            let human = DiagnosticRenderer::new(human_collector).render_human_readable_to_string();
+            assert!(human.contains(&expected), "human render must show [{expected}]");
+
+            let mut json_collector = DiagnosticCollector::new();
+            json_collector.emit(Diagnostic::new(
+                crate::diagnostic::ErrorCode::type_error(code),
+                "x",
+            ));
+            let json = DiagnosticRenderer::new(json_collector)
+                .with_format(RenderFormat::Json)
+                .render_json_to_string(false);
+            assert!(json.contains(&expected), "JSON render must carry the code");
+        }
+    }
 }

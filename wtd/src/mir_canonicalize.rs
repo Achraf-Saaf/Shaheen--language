@@ -156,22 +156,35 @@ fn merge_linear_blocks(mir: &mut MirFunction) -> usize {
 ///   - Goto always targets the earliest valid block
 ///   - Call has consistent field ordering
 fn normalize_terminators(mir: &mut MirFunction) -> usize {
-    // Pre-compute constant assignments: local → Constant
-    let mut const_map: HashMap<LocalId, Constant> = HashMap::new();
-    for block in &mir.blocks {
-        for instr in &block.instructions {
-            if let Instruction::Assign(place, Rvalue::Use(_, Operand::Constant(_, c))) = instr {
-                if place.is_simple() {
-                    const_map.insert(place.local(), c.clone());
-                }
-            }
-        }
-    }
-
     let mut changes = 0usize;
     for block in &mut mir.blocks {
+        // Block-local constant map: only constants provably assigned earlier in
+        // THIS same block may be substituted into this block's terminator.
+        // A whole-function map is unsound: a variable assigned in one branch and
+        // reassigned later is substituted with the last (possibly unreachable)
+        // value, corrupting SwitchInt discrs and Call args (C1 semantic bug).
+        let mut const_map: HashMap<LocalId, Constant> = HashMap::new();
+        for instr in &block.instructions {
+            match instr {
+                Instruction::Assign(place, Rvalue::Use(_, Operand::Constant(_, c))) => {
+                    if place.is_simple() {
+                        const_map.insert(place.local(), c.clone());
+                    } else {
+                        // A projected write invalidates the whole local's value
+                        const_map.remove(&place.local());
+                    }
+                }
+                Instruction::Assign(place, _) => {
+                    const_map.remove(&place.local());
+                }
+                Instruction::Drop(place) => {
+                    const_map.remove(&place.local());
+                }
+                _ => {}
+            }
+        }
+
         match &mut block.terminator {
-            Terminator::Goto(_) => {}
             Terminator::SwitchInt { discr, targets, .. } => {
                 // Normalize discr: if it's a Copy of a constant, replace with Constant
                 if let Operand::Copy(ty, place) = discr {
@@ -249,13 +262,18 @@ fn normalize_constants(mir: &mut MirFunction) -> usize {
     for block in &mut mir.blocks {
         for instr in &mut block.instructions {
             if let Instruction::Assign(_, ref mut rvalue) = instr {
-                if let Rvalue::BinaryOp(ty, op, ref lhs, ref rhs) = rvalue {
-                    if let (Some(lv), Some(rv)) = (eval_const_operand(lhs), eval_const_operand(rhs)) {
-                        if let Some(result) = eval_binary_op(*op, lv, rv) {
-                            *rvalue = Rvalue::Use(*ty, Operand::Constant(*ty, result));
-                            changes += 1;
+                match rvalue {
+                    Rvalue::BinaryOp(ty, op, ref lhs, ref rhs) => {
+                        if let (Some(lv), Some(rv)) = (eval_const_operand(lhs), eval_const_operand(rhs)) {
+                            if let Some(result) = eval_binary_op(*op, lv, rv) {
+                                *rvalue = Rvalue::Use(*ty, Operand::Constant(*ty, result));
+                                changes += 1;
+                            }
                         }
                     }
+                    // VirtualCall cannot be constant-folded (dynamic dispatch)
+                    Rvalue::VirtualCall { .. } => {}
+                    _ => {}
                 }
             }
         }
@@ -573,7 +591,6 @@ mod tests {
             promoted: vec![],
             coroutine_info: None,
             typed_locals_count: 0,
-            fallback_locals_count: 0,
             borrow_source: vec![],
             method_origins: std::collections::HashMap::new(),
         };

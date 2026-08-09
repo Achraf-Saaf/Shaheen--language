@@ -123,6 +123,7 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         let name = pool.intern(&s.name.value);
         let mut fields = Vec::new();
         for f in &s.fields {
+            eprintln!("DEBUG_SHL convert structdef field='{}'", f.name.value);
             let fname = pool.intern(&f.name.value);
             let type_annotation = arena.alloc(Node::TypeAnnotation { name: pool.intern(&f.field_type.value), params: Vec::new(), span });
             fields.push(arena.alloc(Node::StructField { name: fname, type_annotation, is_public: false, span }));

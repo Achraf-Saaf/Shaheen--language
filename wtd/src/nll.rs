@@ -181,6 +181,13 @@ impl NllAnalyzer {
                     gen.insert(id);
                 }
             }
+            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+                self.collect_place_uses(receiver, gen, kill);
+                self.collect_place_uses(vtable, gen, kill);
+                for arg in args {
+                    self.collect_operand_uses(arg, gen, kill);
+                }
+            }
         }
     }
 
@@ -195,6 +202,18 @@ impl NllAnalyzer {
             if !kill.contains(&id) {
                 gen.insert(id);
             }
+        }
+    }
+
+    fn collect_place_uses(
+        &self,
+        place: &Place,
+        gen: &mut HashSet<LocalId>,
+        kill: &HashSet<LocalId>,
+    ) {
+        let id = place.local();
+        if !kill.contains(&id) {
+            gen.insert(id);
         }
     }
 
@@ -371,6 +390,13 @@ impl NllAnalyzer {
             Rvalue::Dereference(_, place) => {
                 locals.push(place.local());
             }
+            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+                locals.push(receiver.local());
+                locals.push(vtable.local());
+                for arg in args {
+                    Self::collect_used_locals_from_operand(arg, locals);
+                }
+            }
         }
     }
 
@@ -413,6 +439,17 @@ impl NllAnalyzer {
                 let id = place.local();
                 self.update_last_use(id, loc);
                 live.insert(id);
+            }
+            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+                let id = receiver.local();
+                self.update_last_use(id, loc);
+                live.insert(id);
+                let vtable_id = vtable.local();
+                self.update_last_use(vtable_id, loc);
+                live.insert(vtable_id);
+                for arg in args {
+                    self.track_operand_last_uses(arg, loc, live);
+                }
             }
         }
     }
@@ -700,6 +737,19 @@ fn check_operand_for_moves(
                 errors,
             );
         }
+        Rvalue::VirtualCall { receiver, args, .. } => {
+            // VirtualCall may move the receiver - check if it was already moved
+            check_operand_for_moves(
+                &Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), receiver.clone())),
+                moved_locals,
+                location,
+                errors,
+            );
+            // Check args for moves
+            for arg in args {
+                check_operand_for_moves(&Rvalue::Use(operand_type_id(arg), arg.clone()), moved_locals, location, errors);
+            }
+        }
     }
 }
 
@@ -746,6 +796,18 @@ fn record_moves_in_rvalue(
             }
         }
         Rvalue::Borrow(_, _, _) | Rvalue::Dereference(_, _) => {}
+        Rvalue::VirtualCall { receiver, args, .. } => {
+            // VirtualCall may move the receiver
+            if let Operand::Move(_, p) = &Operand::Move(TypeId(0), receiver.clone()) {
+                moved_locals.insert(p.local(), location);
+            }
+            // Check args for moves
+            for arg in args {
+                if let Operand::Move(_, p) = arg {
+                    moved_locals.insert(p.local(), location);
+                }
+            }
+        }
     }
 }
 
@@ -1130,14 +1192,6 @@ fn validate_nll_for_ownership(mir: &MirFunction) -> Vec<String> {
                     dropped_locals.insert(place.local());
                 }
                 Instruction::Assign(place, rvalue) => {
-                    // Check if assignment target is dropped
-                    if dropped_locals.contains(&place.local()) {
-                        errors.push(format!(
-                            "خطأ ملكية: استخدام المتغير '{}' بعد حذفه at {:?}",
-                            place.local(),
-                            location
-                        ));
-                    }
                     // Check if any used locals are dropped
                     let used_locals = collect_rvalue_locals(rvalue);
                     for used_local in used_locals {
@@ -1148,6 +1202,10 @@ fn validate_nll_for_ownership(mir: &MirFunction) -> Vec<String> {
                             ));
                         }
                     }
+                    // Assigning to a dropped local re-initializes it (e.g. the
+                    // drop-elaborated `x = new` where the old value was dropped
+                    // first). This is legal, so un-mark the local as dropped.
+                    dropped_locals.remove(&place.local());
                 }
                 _ => {}
             }
@@ -1181,6 +1239,12 @@ fn collect_rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
         }
         Rvalue::Dereference(_, place) => {
             locals.push(place.local());
+        }
+        Rvalue::VirtualCall { receiver, args, .. } => {
+            locals.push(receiver.local());
+            for arg in args {
+                collect_operand_locals(arg, &mut locals);
+            }
         }
     }
     locals
@@ -1295,6 +1359,7 @@ fn needs_drop(ty: &TypeId, semantic: &crate::semantic_arena::SemanticArena) -> b
             }
 
             ShahinType::EnumVariant(_, _) => false,
+            ShahinType::TraitObject(_) => true, // Trait objects need drop (vtable + data)
         }
     } else {
         // Unknown type - conservative: don't drop
@@ -1390,15 +1455,22 @@ pub fn insert_automatic_drops(mir: &mut MirFunction, semantic: &crate::semantic_
 }
 
 /// Validate NLL constraints - returns errors for violations
-pub fn validate_nll(mir: &MirFunction) -> Vec<String> {
+pub fn validate_nll(
+    mir: &MirFunction,
+    semantic: &crate::semantic_arena::SemanticArena,
+) -> Vec<String> {
     let mut errors = Vec::new();
     let db = FactDatabase::build_from_mir(mir);
-    errors.extend(validate_nll_with_db(mir, &db));
+    errors.extend(validate_nll_with_db(mir, &db, semantic));
     errors
 }
 
 /// Validate NLL using a pre-built FactDatabase (avoids redundant builds)
-pub fn validate_nll_with_db(mir: &MirFunction, db: &FactDatabase) -> Vec<String> {
+pub fn validate_nll_with_db(
+    mir: &MirFunction,
+    db: &FactDatabase,
+    semantic: &crate::semantic_arena::SemanticArena,
+) -> Vec<String> {
     let mut errors = Vec::new();
 
     // 1. Polonius-style dataflow analysis (production-grade)
@@ -1451,14 +1523,17 @@ pub fn validate_nll_with_db(mir: &MirFunction, db: &FactDatabase) -> Vec<String>
     errors.extend(validate_borrows(mir));
     errors.extend(validate_nll_for_ownership(mir));
     errors.extend(validate_moves(mir));
-    errors.extend(validate_dangling_references(mir));
+    errors.extend(validate_dangling_references(mir, semantic));
 
     errors
 }
 
 /// التحقق من المؤشرات المعلقة (Dangling References)
 /// إذا مات المتغير المُستعار منه قبل آخر استخدام للمؤشر → خطأ
-pub fn validate_dangling_references(mir: &MirFunction) -> Vec<String> {
+pub fn validate_dangling_references(
+    mir: &MirFunction,
+    semantic: &crate::semantic_arena::SemanticArena,
+) -> Vec<String> {
     let mut errors = Vec::new();
 
     // Step 1: Find all StorageLive and StorageDead locations for each local
@@ -1645,6 +1720,25 @@ pub fn validate_dangling_references(mir: &MirFunction) -> Vec<String> {
                     if let Some((borrowed_local, borrow_loc)) =
                         find_original_borrow(return_local, &borrow_info, &copy_chain)
                     {
+                        // A borrow rooted at a reference-typed function parameter is
+                        // derived from the caller's data, so it cannot dangle on return.
+                        // A borrow rooted at an indirection-typed function parameter
+                        // (reference or pointer) is derived from the caller's data,
+                        // so it cannot dangle on return.
+                        let is_ref_param = borrowed_local < mir.param_count
+                            && mir
+                                .locals
+                                .get(borrowed_local)
+                                .and_then(|l| semantic.type_id_to_shahin_type_opt(l.ty))
+                                .map(|t| {
+                                    matches!(t, ShahinType::Ref(..))
+                                        || matches!(t, ShahinType::Pointer(..))
+                                })
+                                .unwrap_or(false);
+                        if is_ref_param {
+                            continue;
+                        }
+
                         // Now check: does the borrowed_local die at or after the return?
                         if let Some(die_loc) = storage_dead.get(&borrowed_local) {
                             // Find the statement index of the return (last instruction)

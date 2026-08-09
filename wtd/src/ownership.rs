@@ -1478,9 +1478,6 @@ impl OwnershipSystem {
         to: LocalId,
         location: Span,
     ) -> Result<(), OwnershipError> {
-        let from_name = self.id_to_name.get(&from).map(|s| s.as_str()).unwrap_or("?");
-        eprintln!("    [TRACE move_variable] from={} name='{}'", from, from_name);
-
         // Check if source is moved
         if self.moved_variables.contains(&from) {
             return Err(OwnershipError::UseAfterMove {
@@ -2107,6 +2104,12 @@ impl OwnershipSystem {
     /// Mark a variable as moved
     pub fn mark_moved(&mut self, local_id: LocalId) {
         self.moved_variables.insert(local_id);
+    }
+
+    /// Mark a variable as re-initialized after a move.
+    /// Assignment to a moved variable re-initializes it (valid by design).
+    pub fn mark_reinitialized(&mut self, local_id: LocalId) {
+        self.moved_variables.remove(&local_id);
     }
 
     /// التحقق من أن متغير مُعار

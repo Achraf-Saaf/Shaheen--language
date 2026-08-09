@@ -1415,6 +1415,12 @@ fn collect_rvalue_locals_mir(rvalue: &crate::mir::Rvalue) -> Vec<LocalId> {
         crate::mir::Rvalue::Dereference(_, place) => {
             locals.push(place.local());
         }
+        crate::mir::Rvalue::VirtualCall { receiver, args, .. } => {
+            locals.push(receiver.local());
+            for arg in args {
+                collect_operand_locals_mir(arg, &mut locals);
+            }
+        }
     }
     locals
 }

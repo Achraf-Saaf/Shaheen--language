@@ -437,6 +437,12 @@ pub mod error_codes {
     pub const SEM_DUPLICATE_CASE: ErrorCode = ErrorCode::semantic(12);
     pub const SEM_DUPLICATE_IMPL: ErrorCode = ErrorCode::semantic(13);
 
+    // Object safety errors (E2000-E2999)
+    pub const OBJECT_SAFETY_GENERIC_METHOD: ErrorCode = ErrorCode::semantic(20);
+    pub const OBJECT_SAFETY_SELF_BY_VALUE: ErrorCode = ErrorCode::semantic(21);
+    pub const OBJECT_SAFETY_SELF_RETURN: ErrorCode = ErrorCode::semantic(22);
+    pub const OBJECT_SAFETY_ASSOCIATED_TYPE: ErrorCode = ErrorCode::semantic(23);
+
     // Ownership errors (E3000-E3999)
     pub const OWN_CANNOT_MOVE: ErrorCode = ErrorCode::ownership(1);
     pub const OWN_CANNOT_BORROW: ErrorCode = ErrorCode::ownership(2);

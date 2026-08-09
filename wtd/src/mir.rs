@@ -216,6 +216,23 @@ pub enum Rvalue {
     /// Dereference a reference: *ptr
     /// Loads the value from the given place
     Dereference(TypeId, Place),
+    /// Dynamic dispatch via trait object (I10.4)
+    /// Loads function pointer from VTable and performs indirect call
+    /// INV-VC1: Never re-enters specialization pipeline
+    VirtualCall {
+        /// The type of the result
+        result_ty: TypeId,
+        /// The trait object (contains data_ptr + vtable_ptr)
+        receiver: Place,
+        /// The VTable to use (loaded from trait_object + 8)
+        vtable: Place,
+        /// Method index in the VTable (determined at compile time)
+        method_index: usize,
+        /// Method name (for debugging)
+        method_name: String,
+        /// Arguments to pass to the method
+        args: Vec<Operand>,
+    },
 }
 
 /// Binary operators
@@ -517,8 +534,6 @@ pub struct MirFunction {
     pub coroutine_info: Option<CoroutineInfo>,
     /// C1: Number of locals created with explicit type information
     pub typed_locals_count: usize,
-    /// C1: Number of locals created with fallback (default type)
-    pub fallback_locals_count: usize,
     /// لكل ref_local (الذي يحمل استعارة) يُخزن أي local مصدر تمت استعارته منه
     pub borrow_source: Vec<Option<LocalId>>,
     /// Method resolution origins, keyed by the block ID containing the Call terminator.
@@ -604,7 +619,6 @@ impl MirFunction {
             promoted: Vec::new(),
             coroutine_info: None,
             typed_locals_count: 0,
-            fallback_locals_count: 0,
             borrow_source: Vec::new(),
             method_origins: HashMap::new(),
         }
@@ -1082,6 +1096,13 @@ impl LivenessAnalysis {
                 // Dereference reads from the place
                 state.insert(place.local());
             }
+            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+                state.insert(receiver.local());
+                state.insert(vtable.local());
+                for arg in args {
+                    self.transfer_operand(state, arg);
+                }
+            }
         }
     }
 
@@ -1472,6 +1493,9 @@ fn rvalue_to_json(rv: &Rvalue) -> String {
             format!("struct_construct(\"{}\", {{{}}}", struct_type, f.join(", "))
         }
         Rvalue::Dereference(_, place) => format!("deref({})", place_to_json(place)),
+        Rvalue::VirtualCall { method_name, method_index, .. } => {
+            format!("virtual_call(\"{}\", index={})", method_name, method_index)
+        }
     }
 }
 
@@ -1559,6 +1583,7 @@ pub fn rvalue_type_id(rv: &Rvalue) -> TypeId {
         | Rvalue::Cast(tid, _, _)
         | Rvalue::Dereference(tid, _) => *tid,
         Rvalue::FieldAccess { result_ty, .. }
-        | Rvalue::StructConstruct { result_ty, .. } => *result_ty,
+        | Rvalue::StructConstruct { result_ty, .. }
+        | Rvalue::VirtualCall { result_ty, .. } => *result_ty,
     }
 }

@@ -89,17 +89,77 @@ int check_bounds_safe(int64_t index, int64_t len) {
 
 // --- String Bounds Checking ---
 
-// Get string length at runtime
-int64_t shahin_strlen(void* str) {
-    if (str == NULL) return 0;
-    return (int64_t)strlen((const char*)str);
+// UTF-8 helpers: strings are stored as UTF-8 bytes, but Shahin string
+// operations treat strings as sequences of Unicode codepoints.
+
+// Count the number of Unicode codepoints in a null-terminated UTF-8 string
+static int64_t utf8_codepoint_count(const char* s) {
+    int64_t count = 0;
+    const unsigned char* p = (const unsigned char*)s;
+    while (*p) {
+        if ((*p & 0xC0) != 0x80) count++;
+        p++;
+    }
+    return count;
 }
 
-// String substring - returns a new string from start to end
+// Decode the Unicode codepoint at byte offset *index (advancing it past the
+// encoded sequence) and return the codepoint.
+static int64_t utf8_decode_at(const unsigned char* s, int64_t* index) {
+    unsigned char c = s[*index];
+    if (c < 0x80) {
+        *index += 1;
+        return (int64_t)c;
+    } else if ((c & 0xE0) == 0xC0) {
+        int64_t cp = ((int64_t)(c & 0x1F) << 6) | (s[*index + 1] & 0x3F);
+        *index += 2;
+        return cp;
+    } else if ((c & 0xF0) == 0xE0) {
+        int64_t cp = ((int64_t)(c & 0x0F) << 12) | ((int64_t)(s[*index + 1] & 0x3F) << 6) | (s[*index + 2] & 0x3F);
+        *index += 3;
+        return cp;
+    } else if ((c & 0xF8) == 0xF0) {
+        int64_t cp = ((int64_t)(c & 0x07) << 18) | ((int64_t)(s[*index + 1] & 0x3F) << 12) | ((int64_t)(s[*index + 2] & 0x3F) << 6) | (s[*index + 3] & 0x3F);
+        *index += 4;
+        return cp;
+    }
+    *index += 1;
+    return (int64_t)c;
+}
+
+// Encode a Unicode codepoint as UTF-8, returning the number of bytes written
+static int utf8_encode(int64_t cp, unsigned char* out) {
+    if (cp < 0x80) {
+        out[0] = (unsigned char)cp;
+        return 1;
+    } else if (cp < 0x800) {
+        out[0] = (unsigned char)(0xC0 | (cp >> 6));
+        out[1] = (unsigned char)(0x80 | (cp & 0x3F));
+        return 2;
+    } else if (cp < 0x10000) {
+        out[0] = (unsigned char)(0xE0 | (cp >> 12));
+        out[1] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (unsigned char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    out[0] = (unsigned char)(0xF0 | (cp >> 18));
+    out[1] = (unsigned char)(0x80 | ((cp >> 12) & 0x3F));
+    out[2] = (unsigned char)(0x80 | ((cp >> 6) & 0x3F));
+    out[3] = (unsigned char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+// Get the number of Unicode codepoints in a string
+int64_t shahin_strlen(void* str) {
+    if (str == NULL) return 0;
+    return utf8_codepoint_count((const char*)str);
+}
+
+// String substring - returns a new string covering codepoints [start, end)
 char* shahin_string_substring(void* str, int64_t start, int64_t end) {
     if (str == NULL) return NULL;
-    const char* s = (const char*)str;
-    int64_t len = strlen(s);
+    const unsigned char* s = (const unsigned char*)str;
+    int64_t len = utf8_codepoint_count((const char*)s);
     
     // Bounds checking
     if (start < 0) start = 0;
@@ -110,9 +170,20 @@ char* shahin_string_substring(void* str, int64_t start, int64_t end) {
         return empty;
     }
     
-    int64_t new_len = end - start;
+    // Locate the byte offsets of codepoints start and end
+    int64_t bpos = 0;
+    for (int64_t i = 0; i < start; i++) {
+        utf8_decode_at(s, &bpos);
+    }
+    int64_t byte_start = bpos;
+    for (int64_t i = start; i < end; i++) {
+        utf8_decode_at(s, &bpos);
+    }
+    int64_t byte_end = bpos;
+    
+    int64_t new_len = byte_end - byte_start;
     char* result = (char*)malloc(new_len + 1);
-    strncpy(result, s + start, new_len);
+    memcpy(result, s + byte_start, new_len);
     result[new_len] = '\0';
     return result;
 }
@@ -673,6 +744,35 @@ char* shahin_strdup(const char* s) {
     return copy;
 }
 
+// قيمة_نص_المفردة - return the text value of the current token in a token stream.
+// The token stream struct layout is: { types: ptr, values: ptr, line_spans: ptr, col_spans: ptr, position: int64 }
+char* w_x642x64ax645x647_x646x635_x627x644x645x641x631x62fx647(int64_t token_stream_ref) {
+    if (token_stream_ref == 0) {
+        return shahin_strdup("");
+    }
+    typedef struct {
+        void* types;
+        void* values;
+        void* line_spans;
+        void* col_spans;
+        int64_t position;
+    } token_stream_t;
+    token_stream_t* ts = (token_stream_t*)(intptr_t)token_stream_ref;
+    if (ts->position < 0) {
+        return shahin_strdup("");
+    }
+    void* value = shahin_array_get(ts->values, ts->position);
+    return shahin_number_to_string((int64_t)(intptr_t)value);
+}
+
+// منطقي_إلى_نص - convert a boolean to an Arabic string
+char* shahin_bool_to_string(int64_t value) {
+    if (value != 0) {
+        return shahin_strdup("صحيح");
+    }
+    return shahin_strdup("كاذب");
+}
+
 // Get memory statistics
 int64_t shahin_get_allocated_memory() {
     return total_allocated - total_freed;
@@ -1046,22 +1146,28 @@ char* shahin_str_copy(void* str) {
 
 int64_t shahin_char_at(void* str, int64_t index) {
     if (str == NULL) return 0;
-    const char* s = (const char*)str;
-    int64_t len = (int64_t)strlen(s);
+    const unsigned char* s = (const unsigned char*)str;
+    int64_t len = utf8_codepoint_count((const char*)s);
     if (index < 0 || index >= len) {
         panic_string_bounds_check(index, len);
         return 0;
     }
-    return (int64_t)(unsigned char)s[index];
+    int64_t bpos = 0;
+    for (int64_t i = 0; i < index; i++) {
+        utf8_decode_at(s, &bpos);
+    }
+    return utf8_decode_at(s, &bpos);
 }
 
 // --- Character Code to String ---
 
 char* shahin_char_to_string(int64_t ch) {
-    char* result = (char*)malloc(2);
+    unsigned char buf[8];
+    int n = utf8_encode(ch, buf);
+    char* result = (char*)malloc(n + 1);
     if (result) {
-        result[0] = (char)ch;
-        result[1] = '\0';
+        memcpy(result, buf, n);
+        result[n] = '\0';
     }
     return result;
 }

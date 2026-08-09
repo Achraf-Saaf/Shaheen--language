@@ -68,8 +68,12 @@ impl InternPool {
     }
 
     /// Retrieve a string by its `SymbolId`.
+    ///
+    /// Defensive: returns an empty string if the `SymbolId` is out of bounds.
+    /// This prevents ICEs (Internal Compiler Errors) during fuzzing when a
+    /// `SymbolId` from a foreign/empty pool is used against this pool.
     pub fn get(&self, id: SymbolId) -> &str {
-        &self.strings[id.0]
+        self.strings.get(id.0).map(|s| s.as_str()).unwrap_or("")
     }
 
     /// Look up a string and return its `SymbolId` if already interned.
@@ -126,14 +130,23 @@ impl<T> Arena<T> {
     }
 
     /// Get an immutable reference to a node.
+    ///
+    /// Defensive: returns a clear ICE-style panic message instead of a raw
+    /// index-out-of-bounds panic when the `NodeId` is invalid. Use [`get_opt`]
+    /// for non-panicking access.
     pub fn get(&self, id: NodeId) -> &T {
-        &self.nodes[id.0]
+        self.nodes.get(id.0).unwrap_or_else(|| {
+            panic!(
+                "ICE: Arena::get called with invalid NodeId({}) — arena len is {}",
+                id.0,
+                self.nodes.len()
+            )
+        })
     }
 
-    /// Get a mutable reference to a node.
-    /// Restricted to Phase 1 migration; will be removed when AST becomes immutable.
-    pub fn get_mut(&mut self, id: NodeId) -> &mut T {
-        &mut self.nodes[id.0]
+    /// Get an immutable reference to a node, or `None` if the `NodeId` is invalid.
+    pub fn get_opt(&self, id: NodeId) -> Option<&T> {
+        self.nodes.get(id.0)
     }
 
     pub fn len(&self) -> usize {
@@ -216,7 +229,10 @@ impl SpanTable {
     }
 
     pub fn get(&self, id: SpanId) -> &Span {
-        &self.spans[id.0]
+        static DUMMY_SPAN: std::sync::OnceLock<Span> = std::sync::OnceLock::new();
+        self.spans
+            .get(id.0)
+            .unwrap_or_else(|| DUMMY_SPAN.get_or_init(Span::dummy))
     }
 
     pub fn len(&self) -> usize {

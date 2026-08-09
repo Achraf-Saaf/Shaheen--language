@@ -3,6 +3,53 @@ use std::panic;
 use std::fs;
 use crate::semantic_arena::SemanticArena;
 
+/// Classification of a fuzzing result by compiler stage
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FuzzStage {
+    Lexer,
+    Parser,
+    Semantic,
+    MIR,
+    LLVM,
+    Runtime,
+    Arena,
+    General,
+}
+
+/// Outcome of a single fuzz iteration with crash classification
+#[derive(Debug, Clone)]
+pub struct FuzzOutcome {
+    pub crashed: bool,
+    pub hang: bool,
+    pub stage: FuzzStage,
+    pub message: String,
+}
+
+impl FuzzOutcome {
+    pub fn ok() -> Self {
+        FuzzOutcome { crashed: false, hang: false, stage: FuzzStage::General, message: String::new() }
+    }
+    pub fn crash(stage: FuzzStage, message: impl Into<String>) -> Self {
+        FuzzOutcome { crashed: true, hang: false, stage, message: message.into() }
+    }
+    pub fn hang() -> Self {
+        FuzzOutcome { crashed: false, hang: true, stage: FuzzStage::Runtime, message: "timeout".into() }
+    }
+    pub fn stage_name(&self) -> &'static str {
+        match self.stage {
+            FuzzStage::Lexer => "Lexer",
+            FuzzStage::Parser => "Parser",
+            FuzzStage::Semantic => "Semantic",
+            FuzzStage::MIR => "MIR",
+            FuzzStage::LLVM => "LLVM",
+            FuzzStage::Runtime => "Runtime",
+            FuzzStage::Arena => "Arena",
+            FuzzStage::General => "General",
+        }
+    }
+}
+
+
 /// Pseudo-random number generator using Xorshift64
 pub struct SimpleRng {
     state: u64,
@@ -44,16 +91,16 @@ fn gen_stmt(rng: &mut SimpleRng, depth: usize) -> String {
     if depth > 4 {
         return format!("أعد {};\n", gen_expr(rng, depth));
     }
-    match rng.gen_range(0, 7) {
+    match rng.gen_range(0, 9) {
         0 => {
             // Variable declaration
-            let var = rng.choose(&["س", "ص", "ع", "م", "ن", "ف", "ك"]);
+            let var = rng.choose(&["س", "ص", "ع", "م", "ن", "ف", "ك", "ل"]);
             let expr = gen_expr(rng, depth + 1);
             format!("متغير {} = {};\n", var, expr)
         }
         1 => {
             // Assignment
-            let var = rng.choose(&["س", "ص", "ع", "م", "ن", "ف", "ك"]);
+            let var = rng.choose(&["س", "ص", "ع", "م", "ن", "ف", "ك", "ل"]);
             let expr = gen_expr(rng, depth + 1);
             format!("{} = {};\n", var, expr)
         }
@@ -61,8 +108,12 @@ fn gen_stmt(rng: &mut SimpleRng, depth: usize) -> String {
             // If statement
             let cond = gen_expr(rng, depth + 1);
             let body1 = gen_stmt(rng, depth + 1);
-            let body2 = gen_stmt(rng, depth + 1);
-            format!("إذا ({}) {{\n{}}} وإلا {{\n{}}}\n", cond, body1, body2)
+            if rng.gen_range(0, 2) == 0 {
+                format!("إذا ({}) {{\n{}}}\n", cond, body1)
+            } else {
+                let body2 = gen_stmt(rng, depth + 1);
+                format!("إذا ({}) {{\n{}}} وإلا {{\n{}}}\n", cond, body1, body2)
+            }
         }
         3 => {
             // For loop
@@ -82,6 +133,24 @@ fn gen_stmt(rng: &mut SimpleRng, depth: usize) -> String {
             // Print statement
             let expr = gen_expr(rng, depth + 1);
             format!("اطبع({});\n", expr)
+        }
+        6 => {
+            // Nested block
+            let body = gen_stmt(rng, depth + 1);
+            format!("{{\n{}}}\n", body)
+        }
+        7 => {
+            // Match statement on enum value
+            let var = rng.choose(&["ل", "د", "ح", "و"]);
+            let arm1 = gen_stmt(rng, depth + 1);
+            let arm2 = gen_stmt(rng, depth + 1);
+            format!("طابق ({}) {{ أحمر => {{ {} }} أخضر => {{ {} }} _ => {{}} }}\n", var, arm1, arm2)
+        }
+        8 => {
+            // Closure variable
+            let var = rng.choose(&["د", "ق", "و", "ب"]);
+            let body = gen_expr(rng, depth + 1);
+            format!("متغير {} = |س| {{ {} }};\n", var, body)
         }
         _ => {
             // Return statement
@@ -105,7 +174,7 @@ fn gen_expr(rng: &mut SimpleRng, depth: usize) -> String {
             _ => rng.gen_range(0, 100).to_string(),
         }
     } else {
-        match rng.gen_range(0, 10) {
+        match rng.gen_range(0, 12) {
             0 => {
                 // Binary operator
                 let op = rng.choose(&["+", "-", "*", "/", ">", "<", "==", "!=", "&&", "||"]);
@@ -163,8 +232,22 @@ fn gen_expr(rng: &mut SimpleRng, depth: usize) -> String {
                 format!("[{}]", elems.join(", "))
             }
             9 => {
-                // Leaf fallback
-                rng.gen_range(0, 100).to_string()
+                // Enum variant
+                let var = rng.choose(&["لون", "اتجاه", "حالة"]);
+                let variant = rng.choose(&["أحمر", "أخضر", "يمين", "يسار", "ناجح", "فشل"]);
+                format!("{}::{}", var, variant)
+            }
+            10 => {
+                // String concat
+                let s1 = gen_expr(rng, depth + 1);
+                let s2 = gen_expr(rng, depth + 1);
+                format!("({} + {})", s1, s2)
+            }
+            11 => {
+                // Closure invocation
+                let var = rng.choose(&["د", "ق", "و", "ب"]);
+                let arg = gen_expr(rng, depth + 1);
+                format!("{}({})", var, arg)
             }
             _ => rng.gen_range(0, 100).to_string(),
         }
@@ -184,9 +267,23 @@ pub fn generate_random_program(rng: &mut SimpleRng) -> String {
     if rng.gen_range(0, 3) == 0 {
         code.push_str("هيكل شخص { اسم: نص, عمر: عدد }\n");
     }
+    // Nested struct
+    if rng.gen_range(0, 4) == 0 {
+        code.push_str("هيكل عقد { قيمة: عدد, التالي: صندوق }\n");
+        code.push_str("هيكل صندوق { محتوى: عدد }\n");
+    }
     code.push_str("\n");
 
-    // 2. Declare helper functions
+    // 2. Declare enums (randomly choose)
+    if rng.gen_range(0, 3) == 0 {
+        code.push_str("نوع لون { أحمر, أخضر, أزرق }\n");
+    }
+    if rng.gen_range(0, 3) == 0 {
+        code.push_str("نوع اتجاه { يمين, يسار }\n");
+    }
+    code.push_str("\n");
+
+    // 3. Declare helper functions
     let func_names = vec!["مجموع", "حساب", "الناتج", "طول", "عد"];
     for name in func_names {
         if rng.gen_range(0, 2) == 0 {
@@ -200,7 +297,14 @@ pub fn generate_random_program(rng: &mut SimpleRng) -> String {
         ));
     }
 
-    // 3. Declare main function
+    // Recursive function (compute factorial)
+    if rng.gen_range(0, 3) == 0 {
+        code.push_str("دالة مضروب(ن: عدد) -> عدد {\n");
+        code.push_str("  إذا (ن <= 1) { أعد 1; } وإلا { أعد ن * مضروب(ن - 1); }\n");
+        code.push_str("}\n\n");
+    }
+
+    // 4. Declare main function
     let mut main_body = String::new();
     if rng.gen_range(0, 2) == 0 {
         main_body.push_str("متغير س = 0;\n");
@@ -208,10 +312,14 @@ pub fn generate_random_program(rng: &mut SimpleRng) -> String {
     if rng.gen_range(0, 2) == 0 {
         main_body.push_str("متغير ص = 0;\n");
     }
+    if rng.gen_range(0, 2) == 0 {
+        main_body.push_str("متغير ل = لون::أحمر;\n");
+    }
     main_body.push_str(&format!("{}", gen_stmt(rng, 1)));
+    main_body.push_str(&format!("اطبع(مضروب(3));\n"));
     code.push_str(&format!("دالة ابدأ() {{\n{}}}\n\nابدأ()", main_body));
 
-    // 4. Optionally, mutate some characters randomly to test syntax errors / resilience
+    // 5. Optionally, mutate some characters randomly to test syntax errors / resilience
     if rng.gen_range(0, 15) == 0 {
         let mut chars: Vec<char> = code.chars().collect();
         if !chars.is_empty() {
@@ -223,6 +331,64 @@ pub fn generate_random_program(rng: &mut SimpleRng) -> String {
     }
 
     code
+}
+
+/// Run full compilation pipeline with hang detection (timeout) and crash classification.
+/// Runs the compile in a separate thread with a watchdog timeout (default 10s).
+pub fn test_compile_with_timeout(source: &str, timeout_ms: u64) -> FuzzOutcome {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let src = source.to_string();
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+let result = test_compile(&src);
+        let stage = classify_crash_message(&result);
+        let msg = result.err().unwrap_or_default();
+        let _ = tx.send(FuzzOutcome::crash(stage, msg));
+    });
+
+    match rx.recv_timeout(Duration::from_millis(timeout_ms)) {
+        Ok(_) => {
+            let _ = handle.join();
+            FuzzOutcome::ok()
+        }
+        Err(_) => {
+            // Hang detected - kill the thread
+            // Note: we cannot forcibly kill a thread in Rust, but we can abandon it.
+            // The thread will be dropped when the process exits. For in-process fuzzing
+            // this bounds the hang to the timeout period.
+            let _ = handle.thread().id();
+            FuzzOutcome::hang()
+        }
+    }
+}
+
+/// Classify a crash message into a compiler stage based on panic message content.
+fn classify_crash_message(result: &Result<(), String>) -> FuzzStage {
+    match result {
+        Ok(_) => FuzzStage::General,
+        Err(msg) => {
+            let m = msg.to_lowercase();
+            if m.contains("lexer") || m.contains("مفرد") || m.contains("token") {
+                FuzzStage::Lexer
+            } else if m.contains("parser") || m.contains("نحوي") || m.contains("parse") {
+                FuzzStage::Parser
+            } else if m.contains("semantic") || m.contains("دلالي") || m.contains("type check") {
+                FuzzStage::Semantic
+            } else if m.contains("mir") || m.contains("arena_to_mir") || m.contains("ast_to_mir") {
+                FuzzStage::MIR
+            } else if m.contains("llvm") || m.contains("ir_gen") || m.contains("mir_to_ir") {
+                FuzzStage::LLVM
+            } else if m.contains("arena") || m.contains("convert") || m.contains("semantic_arena") {
+                FuzzStage::Arena
+            } else if m.contains("runtime") || m.contains("segfault") || m.contains("abort") {
+                FuzzStage::Runtime
+            } else {
+                FuzzStage::General
+            }
+        }
+    }
 }
 
 /// Run full compilation pipeline on a source code string and capture any crashes
@@ -296,7 +462,7 @@ pub fn test_compile(source: &str) -> Result<(), String> {
             &analyzer.get_function_return_types_snapshot(),
         );
 
-        // Now run the Arena pipeline
+// Now run the Arena pipeline
         let mut pool = crate::intern::InternPool::new();
         let mut spans = crate::intern::SpanTable::new();
         let (arena, root) = crate::convert::convert_program(&normalized, &mut pool, &mut spans);
@@ -304,7 +470,6 @@ pub fn test_compile(source: &str) -> Result<(), String> {
         let mut sema = crate::semantic_arena::SemanticArena::new();
         sema.set_pool(pool);
         sema.analyze(&arena, root);
-        let _pool = sema.take_pool();
 
         if sema.valid {
             let mut a2m = crate::arena_to_mir::ArenaToMir::new(&sema);
@@ -351,33 +516,36 @@ pub fn run_fuzz_with_options(iterations: usize, save_crashes: bool, crash_dir: &
 
     let mut rng = SimpleRng::new(1337);
     let mut crash_count = 0;
+    let mut hang_count = 0;
+    let mut stage_counts = std::collections::HashMap::new();
 
     println!("Starting fuzzing session for {} iterations...", iterations);
 
     for i in 1..=iterations {
         let program = generate_random_program(&mut rng);
-        match test_compile(&program) {
-            Ok(_) => {
-                if i % (iterations / 10).max(1) == 0 {
-                    print!(".");
-                    std::io::Write::flush(&mut std::io::stdout()).unwrap();
-                }
+        let outcome = test_compile_with_timeout(&program, 10_000);
+        if !outcome.crashed && !outcome.hang {
+            if i % (iterations / 10).max(1) == 0 {
+                print!(".");
+                std::io::Write::flush(&mut std::io::stdout()).unwrap();
             }
-            Err(panic_msg) => {
-                crash_count += 1;
-                println!("\n❌ Crash detected at iteration {}!", i);
-                println!("--- PANIC ---");
-                println!("{}", panic_msg);
-                println!("--- SOURCE CODE ---");
-                println!("{}", program);
-                println!("-------------------");
+        } else {
+            let kind = if outcome.hang { "HANG" } else { "CRASH" };
+            crash_count += 1;
+            if outcome.hang { hang_count += 1; }
+            *stage_counts.entry(outcome.stage_name().to_string()).or_insert(0) += 1;
+            println!("\n❌ {} detected at iteration {}! (stage: {})", kind, i, outcome.stage_name());
+            println!("--- PANIC ---");
+            println!("{}", outcome.message);
+            println!("--- SOURCE CODE ---");
+            println!("{}", program);
+            println!("-------------------");
 
-                // Save crash to file
-                if save_crashes {
-                    let crash_path = format!("{}/crash_{}.sha", crash_dir, i);
-                    let _ = fs::write(&crash_path, &program);
-                    println!("Saved crash to: {}", crash_path);
-                }
+            // Save crash to file
+            if save_crashes {
+                let crash_path = format!("{}/crash_{}.sha", crash_dir, i);
+                let _ = fs::write(&crash_path, &program);
+                println!("Saved crash to: {}", crash_path);
             }
         }
     }
@@ -386,7 +554,13 @@ pub fn run_fuzz_with_options(iterations: usize, save_crashes: bool, crash_dir: &
     if crash_count == 0 {
         println!("✅ Fuzzing finished: 0 crashes found out of {} programs generated.", iterations);
     } else {
-        println!("❌ Fuzzing finished: {}/{} programs crashed.", crash_count, iterations);
+        println!("❌ Fuzzing finished: {}/{} programs crashed ({} hangs).", crash_count, iterations, hang_count);
+        println!("   Stage breakdown:");
+        let mut stages: Vec<_> = stage_counts.iter().collect();
+        stages.sort_by(|a, b| b.1.cmp(a.1));
+        for (stage, count) in stages {
+            println!("     - {}: {}", stage, count);
+        }
     }
 }
 

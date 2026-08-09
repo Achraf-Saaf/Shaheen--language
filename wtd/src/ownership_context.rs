@@ -158,6 +158,45 @@ impl OwnershipContext {
         }
     }
 
+    /// Check if a variable can be mutated (assigned to).
+    pub fn can_mutate_variable(&mut self, var_id: VariableId, node: NodeId) {
+        if let Some(info) = self.variables.get(var_id) {
+            if let Err(e) = self.system.can_mutate_variable(info.local_id, dummy_span()) {
+                self.error(format!("لا يمكن تعديل المتغير: {:?}", e), Some(node));
+            }
+        }
+    }
+
+    /// Whether a variable has been moved.
+    pub fn is_moved(&self, var_id: VariableId) -> bool {
+        self.variables
+            .get(var_id)
+            .map(|i| self.system.is_moved(i.local_id))
+            .unwrap_or(false)
+    }
+
+    /// Whether a variable has been dropped (its scope exited).
+    pub fn is_dropped(&self, var_id: VariableId) -> bool {
+        self.variables
+            .get(var_id)
+            .map(|i| self.system.is_dropped(i.local_id))
+            .unwrap_or(false)
+    }
+
+    /// Re-initialize a moved variable (assignment to a moved var is allowed).
+    pub fn reinitialize(&mut self, var_id: VariableId) {
+        if let Some(info) = self.variables.get(var_id) {
+            self.system.mark_reinitialized(info.local_id);
+        }
+    }
+
+    /// End all active borrows of a variable (NLL: borrow ends at last use).
+    pub fn end_borrows_at_last_use(&mut self, var_id: VariableId) {
+        if let Some(info) = self.variables.get(var_id) {
+            self.system.end_borrows_at_last_use(info.local_id, dummy_span());
+        }
+    }
+
     // ── Diagnostics ────────────────────────────────────────────────
 
     pub fn error(&mut self, msg: String, node: Option<NodeId>) {
