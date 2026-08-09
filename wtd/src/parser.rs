@@ -1,4 +1,4 @@
-use crate::ast::{Identifier, Program, Statement, VarStatement, Expression, IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral, ArrayLiteral, IndexExpression, SliceExpression, ForStatement, CForStatement, PrintStatement, InputStatement, FunctionStatement, FunctionParameter, PrefixExpression, InfixExpression, ExpressionStatement, BlockStatement, IfExpression, FunctionLiteral, CallExpression, ReturnStatement, UnsafeBlockStatement, WhileExpression, RepeatExpression, ExternStatement, StructStatement, StructField, StructLiteral, StructFieldValue, FieldAccess, EnumStatement, EnumVariant, MatchExpression, MatchArm, ImplStatement, ImplTraitStatement, MethodCall, TryCatchExpression, ThrowExpression, TypeAliasStatement, TraitStatement, TraitMethod, TraitAssociatedType, TraitBound, AwaitExpression, BlockExpression, ImportStatement, CastExpression, Pattern, BreakStatement, ContinueStatement, SwitchStatement, SwitchArm, NullExpression, ReferenceExpression, ClosureLiteral, Receiver, StructMethod, TypeParameter, TypeParameterKind};
+use crate::ast::{Identifier, Program, Statement, VarStatement, ConstStatement, Expression, IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral, ArrayLiteral, IndexExpression, SliceExpression, ForStatement, CForStatement, PrintStatement, InputStatement, FunctionStatement, FunctionParameter, PrefixExpression, InfixExpression, ExpressionStatement, BlockStatement, IfExpression, FunctionLiteral, CallExpression, ReturnStatement, UnsafeBlockStatement, WhileExpression, RepeatExpression, ExternStatement, StructStatement, StructField, StructLiteral, StructFieldValue, FieldAccess, EnumStatement, EnumVariant, MatchExpression, MatchArm, ImplStatement, ImplTraitStatement, MethodCall, TryCatchExpression, ThrowExpression, TypeAliasStatement, TraitStatement, TraitMethod, TraitAssociatedType, TraitBound, AwaitExpression, BlockExpression, ImportStatement, CastExpression, Pattern, BreakStatement, ContinueStatement, SwitchStatement, SwitchArm, NullExpression, ReferenceExpression, ClosureLiteral, Receiver, StructMethod, TypeParameter, TypeParameterKind};
 use crate::lexer::Lexer;
 use crate::token::Token;
 use crate::source_manager::{SourceSpan, FileId};
@@ -462,6 +462,7 @@ impl<'a> Parser<'a> {
     fn parse_statement(&mut self) -> Option<Box<dyn Statement>> {
         match self.cur_token {
             Token::Var => self.parse_var_statement(),
+            Token::Const => self.parse_const_statement(),
             Token::Return => self.parse_return_statement(),
             Token::Unsafe => self.parse_unsafe_block_statement(),
             Token::Print => self.parse_print_statement(),
@@ -622,22 +623,31 @@ impl<'a> Parser<'a> {
             }
         }
 
-        if !self.expect_peek(Token::Assign) {
-            return None;
-        }
-        
-        self.next_token(); // تجاوز الـ Assign
+        // C2 (D3): an ANNOTATED declaration may omit its initializer
+        // (`متغير أ: مصفوفة[عدد, 2+3]`) — the type annotation still flows to
+        // semantic analysis, which evaluates any const size via the single
+        // engine. Without an annotation, `= value` stays mandatory.
+        let value = if self.peek_token_is(Token::Assign) {
+            self.next_token(); // advance to the Assign token
+            self.next_token(); // تجاوز الـ Assign
 
-        // Check if this is a closure literal: |params| { body }
-        let value = if self.current_token_is(Token::Pipe) && self.peek_nth_is_identifier(1) {
-            self.parse_closure_literal()
+            // Check if this is a closure literal: |params| { body }
+            let v = if self.current_token_is(Token::Pipe) && self.peek_nth_is_identifier(1) {
+                self.parse_closure_literal()
+            } else {
+                self.parse_expression(Precedence::Lowest)
+            };
+
+            if v.is_none() {
+                return None;
+            }
+            v
+        } else if var_type.is_some() {
+            None
         } else {
-            self.parse_expression(Precedence::Lowest)
-        };
-
-        if value.is_none() {
+            self.peek_error(Token::Assign);
             return None;
-        }
+        };
 
         // Don't advance here - the caller will handle it
 
@@ -646,6 +656,55 @@ impl<'a> Parser<'a> {
             token: var_token,
             name,
             var_type,
+            value,
+        }))
+    }
+
+    fn parse_const_statement(&mut self) -> Option<Box<dyn Statement>> {
+        let const_token = self.cur_token.clone();
+
+        if !self.expect_peek_identifier() {
+            return None;
+        }
+
+        let name = Identifier {
+    span: SourceSpan::default(),
+            token: self.cur_token.clone(),
+            value: Parser::identifier_value_from_token(&self.cur_token),
+        };
+
+        let mut const_type = None;
+        if self.peek_token_is(Token::Slice) { // ':'
+            self.next_token();
+            if !Self::identifier_value_from_token(&self.peek_token).is_empty() {
+                self.next_token();
+                const_type = Some(Identifier {
+    span: SourceSpan::default(),
+                    token: self.cur_token.clone(),
+                    value: self.parse_type_name(),
+                });
+            }
+        }
+
+        if !self.expect_peek(Token::Assign) {
+            return None;
+        }
+
+        self.next_token(); // تجاوز الـ Assign
+
+        let value = self.parse_expression(Precedence::Lowest);
+
+        if value.is_none() {
+            return None;
+        }
+
+        // Don't advance here - the caller will handle it
+
+        Some(Box::new(ConstStatement {
+    span: SourceSpan::default(),
+            token: const_token,
+            name,
+            const_type,
             value,
         }))
     }
@@ -1909,39 +1968,53 @@ impl<'a> Parser<'a> {
     }
 
     /// Parse a complete type name, including compound types like `مصفوفة[عدد]` and trait objects like `dyn Trait`
+    ///
+    /// C2 (D3): items inside `[...]` are captured as their FULL token text (not just
+    /// identifiers/numbers), so a const size expression like `مصفوفة[عدد, 2+3]` survives
+    /// as `مصفوفة<عدد, 2+3>`. Bracket depth is tracked so nested generics split on the
+    /// correct comma; the entire bracket group is consumed (never left partially).
     fn parse_type_name(&mut self) -> String {
         // Check for trait object syntax: dyn Trait
         // Note: dyn may have been consumed by the caller, so we check current token
         let base = Parser::identifier_value_from_token(&self.cur_token);
-        
+
         // If the current token is the trait name after dyn, just return it with dyn prefix
         // The caller should have handled the dyn token
         if self.peek_token_is(Token::LBracket) {
             self.next_token(); // advance past base to LBracket
             self.next_token(); // advance past LBracket to first item
             let mut parts = Vec::new();
-            // Collect all comma-separated items inside [...]
+            let mut current = String::new();
+            let mut depth = 0u32;
+            // Collect every comma-separated item inside [...] as its raw token text.
             loop {
-                // Expect an identifier or number
-                if let Token::Identifier(ref id) = self.cur_token {
-                    parts.push(id.clone());
-                } else if let Token::Number(ref n) = self.cur_token {
-                    parts.push(n.to_string());
-                } else {
-                    break;
+                match self.cur_token {
+                    Token::RBracket if depth == 0 => break,
+                    Token::LBracket => { depth += 1; current.push('['); }
+                    Token::RBracket => { depth -= 1; current.push(']'); }
+                    Token::Comma if depth == 0 => {
+                        parts.push(current.trim().to_string());
+                        current = String::new();
+                    }
+                    Token::EOF => return base,
+                    ref tok => current.push_str(&tok.clone().into_string()),
                 }
-                // Check if there's a comma after the current item
-                if self.peek_token_is(Token::Comma) {
-                    self.next_token(); // advance past item to comma
-                    self.next_token(); // advance past comma to next item
-                    continue;
-                }
-                break;
-            }
-            if !parts.is_empty() && self.peek_token_is(Token::RBracket) {
                 self.next_token();
-                return format!("{}<{}>", base, parts.join(", "));
             }
+            // At the closing RBracket (depth 0): stop with cur ON the `]`.
+            // Contract: parse_type_name leaves cur on the LAST token of the type
+            // (matching the bare-identifier path), so callers that advance once
+            // (parse_program, struct-field loops) land on the following token
+            // instead of skipping it. Advancing past the `]` here silently
+            // swallowed the next statement's keyword after a value-less
+            // annotated var (`متغير أ: مصفوفة[عدد, حجم]`).
+            if !current.trim().is_empty() {
+                parts.push(current.trim().to_string());
+            }
+            if parts.is_empty() {
+                return base;
+            }
+            return format!("{}<{}>", base, parts.join(", "));
         }
         base
     }

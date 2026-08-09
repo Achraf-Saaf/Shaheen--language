@@ -189,6 +189,14 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
             var_type: var_stmt.var_type.clone(),
             token: var_stmt.token.clone(),
         })
+    } else if let Some(const_stmt) = stmt.as_any().downcast_ref::<ConstStatement>() {
+        Box::new(ConstStatement {
+            span: SourceSpan::default(),
+            name: const_stmt.name.clone(),
+            value: const_stmt.value.as_ref().map(|e| normalize_expression(e.as_ref())),
+            const_type: const_stmt.const_type.clone(),
+            token: const_stmt.token.clone(),
+        })
     } else if let Some(func_stmt) = stmt.as_any().downcast_ref::<FunctionStatement>() {
         let mut normalized_body = Vec::new();
         for s in &func_stmt.body.statements {

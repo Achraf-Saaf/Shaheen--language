@@ -62,6 +62,9 @@ impl ConstEnvironment {
 pub enum ConstError {
     UnknownConstant(String),
     InvalidOperation,
+    /// C2 (D6): division or remainder by zero — distinct from `InvalidOperation`
+    /// so the E20015 / E20017 diagnostic contract can be precise.
+    DivisionByZero,
     Overflow,
     NotConstExpression,
     TypeMismatch,
@@ -103,14 +106,14 @@ fn eval_binary(op: ConstBinaryOp, left: &ConstValue, right: &ConstValue) -> Resu
             ConstBinaryOp::Mul => Ok(Int(a.checked_mul(*b).ok_or(ConstError::Overflow)?)),
             ConstBinaryOp::Div => {
                 if *b == 0 {
-                    Err(ConstError::InvalidOperation)
+                    Err(ConstError::DivisionByZero)
                 } else {
                     Ok(Int(a / b))
                 }
             }
             ConstBinaryOp::Rem => {
                 if *b == 0 {
-                    Err(ConstError::InvalidOperation)
+                    Err(ConstError::DivisionByZero)
                 } else {
                     Ok(Int(a % b))
                 }
@@ -324,7 +327,7 @@ mod tests {
         };
         assert_eq!(
             evaluate(&expr, &empty_env()),
-            Err(ConstError::InvalidOperation)
+            Err(ConstError::DivisionByZero)
         );
     }
 
@@ -337,7 +340,7 @@ mod tests {
         };
         assert_eq!(
             evaluate(&expr, &empty_env()),
-            Err(ConstError::InvalidOperation)
+            Err(ConstError::DivisionByZero)
         );
     }
 

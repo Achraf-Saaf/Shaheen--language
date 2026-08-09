@@ -145,6 +145,53 @@ impl Statement for VarStatement {
     }
 }
 
+// ?????? ?????? (????: ????? ??? = ???)
+#[derive(Clone)]
+pub struct ConstStatement {
+    pub token: Token,
+    pub name: Identifier,
+    pub const_type: Option<Identifier>,
+    pub value: Option<Box<dyn Expression>>,
+    pub span: SourceSpan,
+}
+
+impl Node for ConstStatement {
+    fn token_literal(&self) -> String {
+        "?????".to_string()
+    }
+
+    fn string(&self) -> String {
+        let mut out = String::new();
+        out.push_str("?????");
+        out.push_str(" ");
+        out.push_str(&self.name.string());
+
+        if let Some(ty) = &self.const_type {
+            out.push_str(": ");
+            out.push_str(&ty.string());
+        }
+
+        out.push_str(" = ");
+
+        if let Some(val) = &self.value {
+            out.push_str(&val.string());
+        }
+
+        out
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+impl Statement for ConstStatement {
+    fn statement_node(&self) {}
+    fn clone_box(&self) -> Box<dyn Statement> {
+        Box::new(self.clone())
+    }
+}
+
 // ???????? (????? ????????? ???????)
 #[derive(Debug, Clone)]
 pub struct Identifier {

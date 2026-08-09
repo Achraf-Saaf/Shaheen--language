@@ -40,8 +40,23 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
 
     if let Some(s) = any.downcast_ref::<VarStatement>() {
         let name = pool.intern(&s.name.value);
-        let value = convert_expr(s.value.as_ref().expect("VarStatement without value — parser should prevent this").as_ref(), arena, pool, spans);
+        let value = match &s.value {
+            Some(v) => convert_expr(v.as_ref(), arena, pool, spans),
+            // C2 (D3): annotated var without an initializer
+            // (`متغير أ: مصفوفة[عدد, 2+3]`) — the type annotation string is
+            // carried into the arena as a TypeAnnotation value node, resolved
+            // by visit_type_annotation (which evaluates const array sizes via
+            // the single engine).
+            None => {
+                let ann = s.var_type.as_ref().expect("value-less var must carry a type annotation");
+                arena.alloc(Node::TypeAnnotation { name: pool.intern(&ann.value), params: Vec::new(), span })
+            }
+        };
         arena.alloc(Node::LetStatement { name, value, mutable: true, span })
+    } else if let Some(s) = any.downcast_ref::<ConstStatement>() {
+        let name = pool.intern(&s.name.value);
+        let value = convert_expr(s.value.as_ref().expect("ConstStatement without value — parser should prevent this").as_ref(), arena, pool, spans);
+        arena.alloc(Node::ConstStatement { name, value, span })
     } else if let Some(s) = any.downcast_ref::<ExpressionStatement>() {
         let expression = convert_expr(s.expression.as_ref().expect("ICE-020: ExpressionStatement without expression — parser invariant violated").as_ref(), arena, pool, spans);
         arena.alloc(Node::ExpressionStatement { expression, span })
@@ -136,7 +151,8 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
                 let type_annotation = arena.alloc(Node::TypeAnnotation { name: pool.intern(&f.field_type.value), params: Vec::new(), span });
                 fields.push(arena.alloc(Node::StructField { name: ename, type_annotation, is_public: false, span }));
             }
-            variants.push(arena.alloc(Node::EnumVariant { name: vname, fields, span }));
+            let discriminant = v.discriminant.as_ref().map(|d| convert_expr(d.as_ref(), arena, pool, spans));
+            variants.push(arena.alloc(Node::EnumVariant { name: vname, fields, discriminant, span }));
         }
         let generics: Vec<NodeId> = s.type_params.iter().map(|tp| {
             let bounds: Vec<NodeId> = tp.bounds.iter().map(|b| {

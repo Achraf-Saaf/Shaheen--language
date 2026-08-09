@@ -337,6 +337,10 @@ pub enum Node {
     EnumVariant {
         name: SymbolId,
         fields: Vec<NodeId>,
+        /// C2 (D5): the optional explicit discriminant expression (`أحمر = 2 + 3`),
+        /// carried into the arena so the const-eval engine (not an index fallback)
+        /// decides the variant's tag value.
+        discriminant: Option<NodeId>,
         span: SpanId,
     },
     TraitMethod {

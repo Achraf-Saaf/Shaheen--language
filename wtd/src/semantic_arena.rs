@@ -12,9 +12,9 @@ use crate::arena_visitor::{ArenaVisitor, WalkControl};
 use crate::ast_arena::{Node, ConditionalBranch, ConditionalBranchKind, LoopKind};
 use crate::intern::{Arena, InternPool, NodeId, SymbolId};
 use crate::type_properties::{TypeProperties, TypePropertyMap};
-use crate::const_eval::ConstExpr;
+use crate::const_eval::{ConstBinaryOp, ConstEnvironment, ConstError, ConstExpr, ConstValue};
 use crate::semantic::{EnumVariantInfo, GenericParamInfo, TraitInfo, ShahinType};
-use crate::symbol_identity::{TypeId as CanonicalTypeId, FunctionId as CanonicalFunctionId};
+use crate::symbol_identity::{ConstantId, TypeId as CanonicalTypeId, FunctionId as CanonicalFunctionId};
 
 // ── IDs ───────────────────────────────────────────────────────────
 
@@ -331,6 +331,8 @@ pub struct SemanticArena {
     /// Canonical symbol table (Phase 4.3, ADR-024).
     /// Provides identity-based registration for all semantic entities.
     pub symbols: crate::symbol_identity::CanonicalSymbolTable,
+    /// C2 (D2): evaluated constant values — ConstantId → ConstValue.
+    pub constant_values: HashMap<ConstantId, ConstValue>,
     /// Generic struct parameters keyed by canonical TypeId (Phase 4.3).
     /// Maps TypeId → Vec<GenericParamInfo>.
     pub canonical_generic_structs: HashMap<TypeId, Vec<GenericParamInfo>>,
@@ -392,6 +394,7 @@ impl SemanticArena {
             closure_own_scope: None,
             active_captures: None,
             symbols: crate::symbol_identity::CanonicalSymbolTable::new(),
+            constant_values: HashMap::new(),
             canonical_generic_structs: HashMap::new(),
             canonical_generic_enums: HashMap::new(),
             canonical_generic_functions: HashMap::new(),
@@ -2064,6 +2067,297 @@ impl SemanticArena {
         self.diagnostics.push(Diagnostic { message: msg, node, code: None });
     }
 
+    /// C2 (D2): the single const evaluator — this maps an arena value node to
+    /// the one engine (`const_eval::evaluate`) and never re-implements any
+    /// arithmetic. `None` means the node is not a const expression (E20013).
+    fn const_expr_from_node(&self, arena: &Arena<Node>, id: NodeId) -> Option<ConstExpr> {
+        match arena.get(id) {
+            Node::NumberLiteral { value, .. } => Some(ConstExpr::Literal(ConstValue::Int(*value as u64))),
+            Node::BoolLiteral { value, .. } => Some(ConstExpr::Literal(ConstValue::Bool(*value))),
+            Node::CharLiteral { value, .. } => Some(ConstExpr::Literal(ConstValue::Char(*value))),
+            Node::StringLiteral { value, .. } => Some(ConstExpr::Literal(ConstValue::Str(self.pool_str(*value).to_string()))),
+            Node::Identifier { name, .. } => Some(ConstExpr::Name(self.pool_str(*name).to_string())),
+            Node::InfixExpression { left, operator, right, .. } => {
+                let op = self.binary_op_from_symbol(*operator)?;
+                let l = self.const_expr_from_node(arena, *left)?;
+                let r = self.const_expr_from_node(arena, *right)?;
+                Some(ConstExpr::Binary { op, left: Box::new(l), right: Box::new(r) })
+            }
+            _ => None,
+        }
+    }
+
+    fn binary_op_from_symbol(&self, sym: SymbolId) -> Option<ConstBinaryOp> {
+        use ConstBinaryOp::*;
+        match self.pool_str(sym) {
+            "+" => Some(Add),
+            "-" => Some(Sub),
+            "*" => Some(Mul),
+            "/" => Some(Div),
+            "%" => Some(Rem),
+            "و" => Some(And),
+            "أو" => Some(Or),
+            "==" => Some(Eq),
+            "!=" => Some(Ne),
+            "<" => Some(Lt),
+            "<=" => Some(Le),
+            ">" => Some(Gt),
+            ">=" => Some(Ge),
+            _ => None,
+        }
+    }
+
+    /// C2 (D2): build the evaluation environment from previously evaluated
+    /// constants (declaration order). Used as the *input* to the single engine.
+    fn const_environment(&self) -> ConstEnvironment {
+        let mut env = ConstEnvironment::new();
+        for (cid, value) in &self.constant_values {
+            if let Some(entry) = self.symbols.get(cid.0) {
+                env.insert(entry.name.clone(), value.clone());
+            }
+        }
+        env
+    }
+
+    /// C2 (D6): emit a structured, coded diagnostic for a const-evaluation
+    /// error. Code + message come from the fixed E20013..E20017 contract
+    /// (`crate::const_diag`), so the engine's raw `ConstError` is never
+    /// surfaced as an unstructured message. Consumed by D1–D5 wiring.
+    fn emit_const_error(&mut self, err: crate::const_eval::ConstError, node: Option<NodeId>) {
+        self.valid = false;
+        let code = crate::const_diag::const_error_to_code(&err);
+        let message = crate::const_diag::const_error_message(&err);
+        self.diagnostics.push(Diagnostic { message, node, code: Some(code) });
+    }
+
+    /// C2 (D3): resolve a type annotation to an ArenaTypeKind. `مصفوفة<..>`
+    /// annotations evaluate their const size through the ONE engine
+    /// (`const_eval::evaluate`) with the const environment of previously
+    /// declared `ثابت`s; evaluation failures become coded diagnostics via
+    /// `emit_const_error`. Every other name keeps the existing
+    /// `resolve_named_type` path (named types, type params, primitives).
+    fn resolve_annotation_kind(&mut self, name: SymbolId, node: Option<NodeId>) -> ArenaTypeKind {
+        let name_str = self.pool_str(name).to_string();
+        if let Some((base, parts)) = Self::split_generic_annotation(&name_str) {
+            if Self::is_array_base(&base) && !parts.is_empty() {
+                return self.resolve_array_annotation(&name_str, node);
+            }
+        }
+        self.resolve_named_type(name, Some(&self.pool))
+    }
+
+    /// C2 (D3): resolve an `مصفوفة<Elem, Size>` annotation string into
+    /// `Array(elem_tid, evaluated_size)`. The element may itself be a nested
+    /// `مصفوفة<..>` (matrix); the size is evaluated by the single engine.
+    fn resolve_array_annotation(&mut self, name: &str, node: Option<NodeId>) -> ArenaTypeKind {
+        let (base, parts) = Self::split_generic_annotation(name)
+            .expect("resolve_array_annotation requires a generic annotation string");
+        debug_assert!(Self::is_array_base(&base) && !parts.is_empty());
+        let elem = self.resolve_element_kind(&parts[0], node);
+        let elem_tid = self.intern_type(elem);
+        let size = if parts.len() >= 2 {
+            self.evaluated_size_from_text(&parts[1], node)
+        } else {
+            None
+        };
+        ArenaTypeKind::Array(elem_tid, size)
+    }
+
+    /// C2 (D3): resolve the element part of an array annotation (a primitive
+    /// name or a nested `مصفوفة<..>`).
+    fn resolve_element_kind(&mut self, elem: &str, node: Option<NodeId>) -> ArenaTypeKind {
+        if let Some((base, parts)) = Self::split_generic_annotation(elem) {
+            if Self::is_array_base(&base) && !parts.is_empty() {
+                return self.resolve_array_annotation(elem, node);
+            }
+        }
+        Self::type_name_to_kind(elem.trim())
+    }
+
+    /// C2 (D4): resolve a const size expression text (e.g. `5`, `2+3`, `حجم`,
+    /// `حجم + 1`) to its evaluated value through the single engine, storing the
+    /// result as the size's `ConstExpr`. Every name in the text is resolved via
+    /// the canonical ConstantId → `constant_values` registry (ADR-024) — the
+    /// D4 path CONSUMES the value D2 already evaluated; it never re-evaluates a
+    /// constant's initializer. Failures emit coded diagnostics (E20013–E20017);
+    /// a name is never silently dropped and never falls back to 0.
+    fn evaluated_size_from_text(&mut self, text: &str, node: Option<NodeId>) -> Option<ConstExpr> {
+        match self.const_expr_from_size_text(text) {
+            Some(expr) => match self.resolve_const_names(&expr) {
+                Ok(resolved) => {
+                    match crate::const_eval::evaluate(&resolved, &self.const_environment()) {
+                        Ok(value) => Some(ConstExpr::Literal(value)),
+                        Err(err) => {
+                            self.emit_const_error(err, node);
+                            None
+                        }
+                    }
+                }
+                Err(err) => {
+                    self.emit_const_error(err, node);
+                    None
+                }
+            },
+            None => {
+                self.emit_const_error(ConstError::NotConstExpression, node);
+                None
+            }
+        }
+    }
+
+    /// C2 (D4): resolve every `Name` in a const size expression through the
+    /// canonical constant table:
+    ///
+    /// ```text
+    ///   حجم ── lookup_constant ──▶ ConstantId ── constant_values ──▶ ConstValue
+    /// ```
+    ///
+    /// The substituted value is the value D2 stored during `visit_const_statement`
+    /// (declaration order). A name that was never declared, or declared but not
+    /// yet evaluated (forward reference / invalid initializer), yields
+    /// `UnknownConstant` → E20016 — the declarative order is the rule.
+    fn resolve_const_names(&self, expr: &ConstExpr) -> Result<ConstExpr, ConstError> {
+        match expr {
+            ConstExpr::Literal(_) => Ok(expr.clone()),
+            ConstExpr::Name(name) => {
+                let cid = self
+                    .symbols
+                    .lookup_constant(name)
+                    .ok_or_else(|| ConstError::UnknownConstant(name.clone()))?;
+                let value = self
+                    .constant_values
+                    .get(&cid)
+                    .cloned()
+                    .ok_or_else(|| ConstError::UnknownConstant(name.clone()))?;
+                Ok(ConstExpr::Literal(value))
+            }
+            ConstExpr::Binary { op, left, right } => {
+                let l = self.resolve_const_names(left)?;
+                let r = self.resolve_const_names(right)?;
+                Ok(ConstExpr::Binary { op: *op, left: Box::new(l), right: Box::new(r) })
+            }
+        }
+    }
+
+    /// C2 (D3): parse a const size expression *text* into the single engine's
+    /// `ConstExpr` form. This only builds the tree — arithmetic is exclusively
+    /// `const_eval::evaluate`. Grammar (D3): NUMBER, IDENT, or `+ - * / %`
+    /// binary expressions, no parentheses.
+    fn const_expr_from_size_text(&self, text: &str) -> Option<ConstExpr> {
+        let s = text.trim();
+        if s.is_empty() {
+            return None;
+        }
+        if let Ok(n) = s.parse::<u64>() {
+            return Some(ConstExpr::Literal(ConstValue::Int(n)));
+        }
+        if s.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return Some(ConstExpr::Name(s.to_string()));
+        }
+        Self::parse_size_binary(s)
+    }
+
+    /// C2 (D3): recursive-descent size parser. Scans the RIGHTMOST operator at
+    /// each precedence level so the tree stays left-associative (`2+3*4` =
+    /// `2 + (3*4)`, `2-3-4` = `(2-3) - 4`).
+    fn parse_size_binary(s: &str) -> Option<ConstExpr> {
+        use ConstBinaryOp::*;
+        let s = s.trim();
+        if s.is_empty() {
+            return None;
+        }
+        if let Some(pos) = Self::find_top_level_op(s, b"+-") {
+            let l = Self::parse_size_binary(&s[..pos])?;
+            let r = Self::parse_size_binary(&s[pos + 1..])?;
+            let op = if s.as_bytes()[pos] == b'+' { Add } else { Sub };
+            return Some(ConstExpr::Binary { op, left: Box::new(l), right: Box::new(r) });
+        }
+        if let Some(pos) = Self::find_top_level_op(s, b"*/%") {
+            let l = Self::parse_size_binary(&s[..pos])?;
+            let r = Self::parse_size_binary(&s[pos + 1..])?;
+            let op = match s.as_bytes()[pos] {
+                b'*' => Mul,
+                b'/' => Div,
+                _ => Rem,
+            };
+            return Some(ConstExpr::Binary { op, left: Box::new(l), right: Box::new(r) });
+        }
+        if let Ok(n) = s.parse::<u64>() {
+            Some(ConstExpr::Literal(ConstValue::Int(n)))
+        } else if s.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            Some(ConstExpr::Name(s.to_string()))
+        } else {
+            None
+        }
+    }
+
+    /// C2 (D3): find the rightmost occurrence of any operator byte in `ops` at
+    /// bracket/paren depth 0 (brackets never appear in D3 size texts, but the
+    /// guard keeps the parser safe for future nested sizes).
+    fn find_top_level_op(s: &str, ops: &[u8]) -> Option<usize> {
+        let bytes = s.as_bytes();
+        let mut depth = 0i32;
+        for i in (0..bytes.len()).rev() {
+            let b = bytes[i];
+            match b {
+                b'[' | b'(' | b'<' => depth -= 1,
+                b']' | b')' | b'>' => depth += 1,
+                _ => {
+                    if depth == 0 && ops.contains(&b) {
+                        return Some(i);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// C2 (D3): split a generic type annotation string like `مصفوفة<عدد, 2+3>`
+    /// into its base name and top-level comma-separated params. Splitting is
+    /// depth-aware so nested generics split on the correct comma.
+    fn split_generic_annotation(name: &str) -> Option<(String, Vec<String>)> {
+        // The parser captures nested generic brackets raw, so an annotation may
+        // mix `[]` (nested, from token capture) with `<>` (joins). Canonicalize
+        // brackets before splitting.
+        let name = &name.replace('[', "<").replace(']', ">");
+        let start = name.find('<')?;
+        let end = name.rfind('>')?;
+        if end <= start {
+            return None;
+        }
+        let base = name[..start].trim().to_string();
+        let inner = &name[start + 1..end];
+        let mut parts = Vec::new();
+        let mut current = String::new();
+        let mut depth = 0i32;
+        for c in inner.chars() {
+            match c {
+                '<' => {
+                    depth += 1;
+                    current.push(c);
+                }
+                '>' => {
+                    depth -= 1;
+                    current.push(c);
+                }
+                ',' if depth == 0 => {
+                    parts.push(current.trim().to_string());
+                    current = String::new();
+                }
+                _ => current.push(c),
+            }
+        }
+        if !current.trim().is_empty() {
+            parts.push(current.trim().to_string());
+        }
+        Some((base, parts))
+    }
+
+    fn is_array_base(base: &str) -> bool {
+        let normalized = crate::trait_checker::normalize_arabic_name(base);
+        matches!(normalized.as_str(), "مصفوفة" | "array" | "Array")
+    }
+
     /// Report a trait-related diagnostic with stable error code.
     fn emit_trait_diagnostic(&mut self, diagnostic: crate::trait_diagnostics::TraitDiagnostic, node: Option<NodeId>) {
         let code = diagnostic.code();
@@ -2577,9 +2871,19 @@ impl ArenaVisitor for SemanticArena {
         value: NodeId,
     ) -> ((), WalkControl) {
         self.register_declaration(DeclarationKind::Constant, name, id);
-        self.visit_node(arena, value);
-        if let Some(vt) = self.node_types.get(&value) {
-            self.set_node_type(id, vt.clone());
+        let cid = self.symbols.register_constant(self.pool_str(name).to_string());
+        match self.const_expr_from_node(arena, value) {
+            Some(expr) => match crate::const_eval::evaluate(&expr, &self.const_environment()) {
+                Ok(v) => {
+                    self.constant_values.insert(cid, v);
+                    self.visit_node(arena, value);
+                    if let Some(vt) = self.node_types.get(&value) {
+                        self.set_node_type(id, vt.clone());
+                    }
+                }
+                Err(err) => self.emit_const_error(err, Some(value)),
+            },
+            None => self.emit_const_error(crate::const_eval::ConstError::NotConstExpression, Some(value)),
         }
         ((), WalkControl::Continue)
     }
@@ -2730,10 +3034,16 @@ impl ArenaVisitor for SemanticArena {
         }
 
         let mut variant_infos = Vec::new();
+        // C2 (D5): discriminant policy. Explicit `أحمر = expr` evaluates through
+        // the SAME const_eval engine as D2–D4 (never an enum-specific evaluator);
+        // implicit variants follow the previous value (prev + 1) like the
+        // reference engine. Any evaluation failure becomes a coded diagnostic
+        // (E20013..E20017) via emit_const_error — never a silent fallback to 0.
+        let mut next_discriminant: i64 = 0;
         self.push_scope();
         for &v in variants {
             self.visit_node(arena, v);
-            if let Node::EnumVariant { name: vname, fields, .. } = arena.get(v) {
+            if let Node::EnumVariant { name: vname, fields, discriminant, .. } = arena.get(v) {
                 let mut field_info = Vec::new();
                 for &f in fields {
                     if let Some(ft) = self.node_types.get(&f) {
@@ -2744,8 +3054,52 @@ impl ArenaVisitor for SemanticArena {
                         }
                     }
                 }
-                // Use a simple discriminant (0, 1, 2...)
-                let disc = variant_infos.len() as i64;
+                let disc = if let Some(disc_node) = *discriminant {
+                    match self.const_expr_from_node(arena, disc_node) {
+                        Some(expr) => {
+                            match crate::const_eval::evaluate(&expr, &self.const_environment()) {
+                                Ok(crate::const_eval::ConstValue::Int(n)) => {
+                                    let value = n as i64;
+                                    next_discriminant = value + 1;
+                                    value
+                                }
+                                Ok(_) => {
+                                    // A const value that is not an integer cannot be a
+                                    // discriminant (RFC: floats/non-int const → E20013).
+                                    self.emit_const_error(
+                                        crate::const_eval::ConstError::NotConstExpression,
+                                        Some(disc_node),
+                                    );
+                                    let value = next_discriminant;
+                                    next_discriminant += 1;
+                                    value
+                                }
+                                Err(err) => {
+                                    // Precise coded diagnostic (E20013..E20017) — never a
+                                    // silent fallback to discriminant 0.
+                                    self.emit_const_error(err, Some(disc_node));
+                                    let value = next_discriminant;
+                                    next_discriminant += 1;
+                                    value
+                                }
+                            }
+                        }
+                        None => {
+                            // const_expr_from_node failed → not a const expression.
+                            self.emit_const_error(
+                                crate::const_eval::ConstError::NotConstExpression,
+                                Some(disc_node),
+                            );
+                            let value = next_discriminant;
+                            next_discriminant += 1;
+                            value
+                        }
+                    }
+                } else {
+                    let value = next_discriminant;
+                    next_discriminant += 1;
+                    value
+                };
                 variant_infos.push(ArenaEnumVariantInfo {
                     name: *vname,
                     fields: field_info,
@@ -3932,7 +4286,7 @@ impl ArenaVisitor for SemanticArena {
         &mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId, _params: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
-        let kind = self.resolve_named_type(name, Some(&self.pool));
+        let kind = self.resolve_annotation_kind(name, Some(id));
         let _tid = self.intern_type(kind.clone());
         self.set_node_type(id, kind);
         ((), WalkControl::Continue)
@@ -4591,6 +4945,620 @@ mod tests {
         assert!(
             coded.clone().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(5))),
             "Duplicate generic impl must emit E20005 (type_error(5)). Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // C2 — Advanced Const Evaluation (TDD — red now, RFC §8).
+    // Pipeline-level tests: language behavior via `analyze(source)` →
+    // SemanticArena. They assert the RFC contract (E20013..E20017 /
+    // evaluated const sizes / evaluated enum discriminants), NOT direct
+    // calls into const_eval internals.
+    // ═══════════════════════════════════════════════════════════════
+
+    /// T2 (RFC §8): `مصفوفة[عدد, 2+3]` must parse, resolve, and evaluate to 5.
+    #[test]
+    fn test_c2_t2_array_size_const_expression() {
+        let sa = analyze("متغير أ: مصفوفة[عدد, 2+3]");
+        assert!(
+            sa.valid,
+            "مصفوفة[عدد, 2+3] must be a valid const-expression size. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let found = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Array(_, Some(size)) => {
+                crate::const_eval::evaluate(size, &crate::const_eval::ConstEnvironment::new())
+                    == Ok(crate::const_eval::ConstValue::Int(5))
+            }
+            _ => false,
+        });
+        assert!(
+            found,
+            "Expected an Array type whose size evaluates to 5. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// D3.1: a literal array size evaluates to itself.
+    #[test]
+    fn test_c2_d3_array_size_literal() {
+        let sa = analyze("متغير أ: مصفوفة[عدد, 5]");
+        assert!(
+            sa.valid,
+            "مصفوفة[عدد, 5] must be a valid literal size. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let found = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Array(_, Some(size)) => {
+                crate::const_eval::evaluate(size, &crate::const_eval::ConstEnvironment::new())
+                    == Ok(crate::const_eval::ConstValue::Int(5))
+            }
+            _ => false,
+        });
+        assert!(
+            found,
+            "Expected an Array type whose size evaluates to 5. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// D3.2: binary size expressions respect precedence (`2+3*2` → 8).
+    #[test]
+    fn test_c2_d3_array_size_binary_precedence() {
+        let sa = analyze("متغير أ: مصفوفة[عدد, 2+3*2]");
+        assert!(
+            sa.valid,
+            "مصفوفة[عدد, 2+3*2] must be a valid binary size. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let found = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Array(_, Some(size)) => {
+                crate::const_eval::evaluate(size, &crate::const_eval::ConstEnvironment::new())
+                    == Ok(crate::const_eval::ConstValue::Int(8))
+            }
+            _ => false,
+        });
+        assert!(
+            found,
+            "Expected an Array type whose size evaluates to 8. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// D3.3: division by zero inside an array size → E20015 (through the ONE
+    /// engine, not a silent fallback to an untyped size).
+    #[test]
+    fn test_c2_d3_array_size_division_by_zero() {
+        let sa = analyze("متغير أ: مصفوفة[عدد, 4/0]");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
+            "Expected E20015 (division by zero) in array size. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// D3.4: overflow inside an array size → E20014 (`i64::MAX * 3`).
+    #[test]
+    fn test_c2_d3_array_size_overflow() {
+        let sa = analyze("متغير أ: مصفوفة[عدد, 9223372036854775807 * 3]");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(14))),
+            "Expected E20014 (overflow) in array size. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// D3.5: a nested `مصفوفة<مصفوفة<..>, ..>` annotation resolves the
+    /// element recursively into a sized inner Array (matrix).
+    #[test]
+    fn test_c2_d3_matrix_type() {
+        let sa = analyze("متغير م: مصفوفة[مصفوفة[عدد, 4], 8]");
+        assert!(
+            sa.valid,
+            "مصفوفة[مصفوفة[عدد, 4], 8] must be a valid matrix annotation. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let env = crate::const_eval::ConstEnvironment::new();
+        let found_inner = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Array(_, Some(size)) => {
+                crate::const_eval::evaluate(size, &env) == Ok(crate::const_eval::ConstValue::Int(4))
+            }
+            _ => false,
+        });
+        let found_outer = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Array(_, Some(size)) => {
+                crate::const_eval::evaluate(size, &env) == Ok(crate::const_eval::ConstValue::Int(8))
+            }
+            _ => false,
+        });
+        assert!(
+            found_inner && found_outer,
+            "Expected sized inner (4) and outer (8) Arrays. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// D4.1: a `ثابت` used as an array size. The pipeline must be
+    /// `حجم → ConstantId → constant_values → 5` — the value D2 stored, NOT a
+    /// re-evaluation of the initializer. Declared BEFORE the usage.
+    #[test]
+    fn test_c2_d4_size_uses_constant() {
+        let sa = analyze("ثابت حجم = 5\nمتغير أ: مصفوفة[عدد, حجم]");
+        assert!(
+            sa.valid,
+            "مصفوفة[عدد, حجم] with حجم=5 must be valid. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let env = crate::const_eval::ConstEnvironment::new();
+        let found = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Array(_, Some(size)) => {
+                crate::const_eval::evaluate(size, &env) == Ok(crate::const_eval::ConstValue::Int(5))
+            }
+            _ => false,
+        });
+        assert!(
+            found,
+            "Expected an Array whose size evaluates to 5 via the constant. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// D4.2: the size consumes the EVALUATED value of `ثابت حجم = 2 + 3` (5) —
+    /// the constant's arithmetic ran once in D2; the size never re-runs it.
+    #[test]
+    fn test_c2_d4_size_uses_evaluated_constant() {
+        let sa = analyze("ثابت حجم = 2 + 3\nمتغير أ: مصفوفة[عدد, حجم]");
+        assert!(
+            sa.valid,
+            "مصفوفة[عدد, حجم] with حجم=2+3 must be valid. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let env = crate::const_eval::ConstEnvironment::new();
+        let found = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Array(_, Some(size)) => {
+                crate::const_eval::evaluate(size, &env) == Ok(crate::const_eval::ConstValue::Int(5))
+            }
+            _ => false,
+        });
+        assert!(
+            found,
+            "Expected an Array whose size evaluates to 5 from the evaluated constant. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// D4.3: an undeclared name in a size → E20016 (no silent fallback).
+    #[test]
+    fn test_c2_d4_size_unknown_constant() {
+        let sa = analyze("متغير أ: مصفوفة[عدد, غيرموجود]");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
+            "Unknown constant in size must emit E20016. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// D4.4: a constant declared AFTER its use in a size → E20016. The
+    /// declarative (source) order is the rule, matching D2's environment.
+    #[test]
+    fn test_c2_d4_size_forward_reference() {
+        let sa = analyze("متغير أ: مصفوفة[عدد, حجم]\nثابت حجم = 5");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
+            "Forward reference in size must emit E20016. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// D4.5: a constant whose initializer FAILS (4/0 → E20015) is registered
+    /// but never evaluated; referencing it in a size → E20016, and the size
+    /// NEVER falls back to 0. Both coded errors surface; no silent zero.
+    #[test]
+    fn test_c2_d4_size_invalid_constant_no_fallback() {
+        let sa = analyze("ثابت حجم = 4 / 0\nمتغير أ: مصفوفة[عدد, حجم]");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
+            "The invalid initializer must emit E20015. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
+            "The size referencing the un-evaluated constant must emit E20016. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let env = crate::const_eval::ConstEnvironment::new();
+        let has_zero = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Array(_, Some(size)) => {
+                crate::const_eval::evaluate(size, &env) == Ok(crate::const_eval::ConstValue::Int(0))
+            }
+            _ => false,
+        });
+        assert!(
+            !has_zero,
+            "A failed constant must never fall back to a 0-sized array. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// D4.6: a size name may resolve through a chain — `ب = أ + 3` uses the
+    /// D2 initializer path (constant-on-constant), and `مصفوفة[عدد, ب]` is a
+    /// D4 name-in-size. Definition and usage stay decoupled; nothing re-runs.
+    #[test]
+    fn test_c2_d4_size_constant_chain() {
+        let sa = analyze("ثابت أ = 2\nثابت ب = أ + 3\nمتغير ج: مصفوفة[عدد, ب]");
+        assert!(
+            sa.valid,
+            "chain ثابت أ=2, ب=أ+3 then مصفوفة[عدد, ب] must be valid. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let env = crate::const_eval::ConstEnvironment::new();
+        let found = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Array(_, Some(size)) => {
+                crate::const_eval::evaluate(size, &env) == Ok(crate::const_eval::ConstValue::Int(5))
+            }
+            _ => false,
+        });
+        assert!(
+            found,
+            "Expected an Array whose size evaluates to 5 through the constant chain. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// D4.7: the size-constant path must produce the SAME canonical TypeId as
+    /// the equivalent literal — `مصفوفة[عدد, حجم]` and `مصفوفة[عدد, 5]` intern
+    /// to ONE Array type. Proves ConstantId has practical identity value inside
+    /// the type system (definition and usage are fully decoupled).
+    #[test]
+    fn test_c2_d4_size_identity_unifies_with_literal() {
+        let sa = analyze("ثابت حجم = 5\nمتغير أ: مصفوفة[عدد, حجم]\nمتغير ب: مصفوفة[عدد, 5]");
+        assert!(
+            sa.valid,
+            "both annotations must be valid. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let env = crate::const_eval::ConstEnvironment::new();
+        let sized5: Vec<usize> = sa
+            .types
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| match t {
+                ArenaTypeKind::Array(_, Some(size)) => {
+                    crate::const_eval::evaluate(size, &env)
+                        == Ok(crate::const_eval::ConstValue::Int(5))
+                }
+                _ => false,
+            })
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(
+            sized5.len(),
+            1,
+            "Constant-sized and literal-sized arrays must share ONE interned TypeId. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// T3 (RFC §8): `ثابت س: عدد = 2 / 0` → E20015 (division by zero).
+    #[test]
+    fn test_c2_t3_const_division_by_zero() {
+        let sa = analyze("ثابت س: عدد = 2 / 0");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
+            "Expected E20015 (division by zero). Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// T4 (RFC §8): const overflow → E20014. Fixture uses `i64::MAX * 3`
+    /// (representable by the lexer, which parses literals as i64) and
+    /// overflows u64 in the engine's checked_mul — same root cause as
+    /// the RFC's `18446744073709551615 + 1`.
+    #[test]
+    fn test_c2_t4_const_overflow() {
+        let sa = analyze("ثابت س: عدد = 9223372036854775807 * 3");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(14))),
+            "Expected E20014 (overflow). Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// T5 (RFC §8): unknown name in a `ثابت` initializer → E20016. Kept on the
+    /// declaration path (not array sizes, which is D3/D4).
+    #[test]
+    fn test_c2_t5_unknown_name_in_size() {
+        let sa = analyze("ثابت س: عدد = م");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
+            "Expected E20016 (unknown constant name). Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// T6 (RFC §8): function call inside a `ثابت` initializer → E20013.
+    /// Kept on the declaration path (not array sizes, which is D3/D4).
+    #[test]
+    fn test_c2_t6_function_call_in_const_expression() {
+        let sa = analyze("دالة مساعدة() { رجع 1 }\nثابت س: عدد = مساعدة() + 1");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(13))),
+            "Expected E20013 (not a const expression). Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// T7 (RFC §8): enum discriminants evaluate const expressions
+    /// (`أحمر = 1+1` → 2, `أزرق = 2` → 2), not the fallback 0,1.
+    #[test]
+    fn test_c2_t7_enum_discriminant_const_expression() {
+        let sa = analyze("نوع لون { أحمر = 1+1, أزرق = 2 }");
+        assert!(
+            sa.valid,
+            "Valid const discriminants must not invalidate the program. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let ok = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Enum(_, variants) => {
+                let discs: Vec<i64> = variants.iter().map(|v| v.discriminant).collect();
+                discs == vec![2, 2]
+            }
+            _ => false,
+        });
+        assert!(
+            ok,
+            "أحمر = 1+1 must evaluate to 2 and أزرق = 2 must stay 2. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// T8 (RFC §8): enum discriminant containing a function call → E20013
+    /// (a coded error, NOT a silent fallback to discriminant 0).
+    /// NOTE: the call must be a real `اسم()` — `دالة` alone is the function
+    /// KEYWORD (Token::Function), so `أحمر = دالة()` is a malformed function
+    /// literal and never reaches const evaluation.
+    #[test]
+    fn test_c2_t8_enum_discriminant_function_call() {
+        let sa = analyze("دالة ن() { رجع 1 }\nنوع لون { أحمر = ن() }");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(13))),
+            "Function call in enum discriminant must emit E20013, not silently fall back to 0. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// D5: a discriminant may reference a previously declared `ثابت` — the
+    /// SAME const-environment/engine used by D2–D4 (never a new evaluator).
+    #[test]
+    fn test_c2_d5_discriminant_uses_constant() {
+        let sa = analyze("ثابت حجم = 5\nنوع لون { أحمر = حجم, أزرق }");
+        assert!(
+            sa.valid,
+            "const-referencing discriminants must not invalidate the program. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let ok = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Enum(_, variants) => {
+                variants.iter().map(|v| v.discriminant).collect::<Vec<i64>>() == vec![5, 6]
+            }
+            _ => false,
+        });
+        assert!(
+            ok,
+            "أحمر = حجم must be 5 and أزرق (implicit follow) must be 6. Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// D5: implicit variants follow the previous explicit value (prev + 1),
+    /// matching the reference engine — not the variant index.
+    #[test]
+    fn test_c2_d5_discriminant_implicit_follow() {
+        let sa = analyze("نوع لون { أحمر = 5, أخضر, أزرق = 10, أصفر }");
+        assert!(sa.valid, "mixed explicit/implicit must stay valid. Diagnostics: {:#?}", sa.diagnostics);
+        let ok = sa.types.iter().any(|t| match t {
+            ArenaTypeKind::Enum(_, variants) => {
+                variants.iter().map(|v| v.discriminant).collect::<Vec<i64>>() == vec![5, 6, 10, 11]
+            }
+            _ => false,
+        });
+        assert!(
+            ok,
+            "expected [5, 6, 10, 11] (explicit then prev+1). Types: {:#?}",
+            sa.types
+        );
+    }
+
+    /// D5: an overflowing discriminant is a CODED diagnostic (E20014), not a
+    /// silent fallback to 0.
+    #[test]
+    fn test_c2_d5_discriminant_overflow() {
+        let sa = analyze("نوع لون { أحمر = 9223372036854775807 * 3 }");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(14))),
+            "Overflowing discriminant must emit E20014. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// D5: a division-by-zero discriminant is a CODED diagnostic (E20015).
+    #[test]
+    fn test_c2_d5_discriminant_division_by_zero() {
+        let sa = analyze("نوع لون { أحمر = 4 / 0 }");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
+            "Division-by-zero discriminant must emit E20015. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// D5: referencing a const declared LATER in the program is E20016
+    /// (declarative order is strict, exactly as in D4).
+    #[test]
+    fn test_c2_d5_discriminant_forward_const() {
+        let sa = analyze("نوع لون { أحمر = حجم }\nثابت حجم = 5");
+        assert!(
+            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
+            "Forward const reference in a discriminant must emit E20016. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    /// D6 (RFC §7/§8): the emission path D1–D5 will use must produce a
+    /// STRUCTURED, coded diagnostic (E20013..E20017) carrying the error node —
+    /// not a bare message. Drives `emit_const_error` through a real analyzed
+    /// program's NodeId, and proves the full analyze() run has no ICE.
+    #[test]
+    fn test_c2_d6_coded_diagnostic_emission() {
+        let sa = analyze("متغير س = 42");
+        assert!(sa.valid, "fixture must analyze cleanly (no ICE)");
+        let node = sa
+            .declarations
+            .first()
+            .map(|d| d.node)
+            .expect("analyzed program has a declaration node");
+
+        let cases = [
+            (crate::const_eval::ConstError::NotConstExpression, 13u16),
+            (crate::const_eval::ConstError::Overflow, 14),
+            (crate::const_eval::ConstError::DivisionByZero, 15),
+            (crate::const_eval::ConstError::UnknownConstant("ي".to_string()), 16),
+            (crate::const_eval::ConstError::InvalidOperation, 17),
+            (crate::const_eval::ConstError::TypeMismatch, 17),
+        ];
+        for (err, expected) in cases {
+            let mut s = SemanticArena::new();
+            s.emit_const_error(err.clone(), Some(node));
+            assert!(!s.valid, "const error must invalidate the program");
+            assert_eq!(s.diagnostics.len(), 1, "exactly one structured diagnostic");
+            let diag = &s.diagnostics[0];
+            assert_eq!(
+                diag.code,
+                Some(crate::diagnostic::ErrorCode::type_error(expected)),
+                "code for {err:?}"
+            );
+            assert_eq!(diag.node, Some(node), "diagnostic carries the error location");
+            assert!(
+                !diag.message.trim().is_empty(),
+                "structured Arabic message for {err:?}"
+            );
+        }
+    }
+
+    /// C2 (D1): `ثابت` closes the pipeline gap — parser → AST ConstStatement →
+    /// semantic Constant declaration → canonical ConstantId (ADR-024).
+    /// Evaluation of the value is deferred to D2; nothing here touches const_eval.
+    #[test]
+    fn test_c2_d1_const_parse_ast_declaration() {
+        let sa = analyze("ثابت س: عدد = 42");
+        assert!(
+            sa.valid,
+            "ثابت with a literal value must analyze cleanly. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let decl = sa
+            .declarations
+            .iter()
+            .find(|d| d.kind == DeclarationKind::Constant && sa.pool_str(d.name) == "س")
+            .expect("a Constant declaration for 'س' must be registered");
+        let cid = sa
+            .symbols
+            .lookup_constant("س")
+            .expect("canonical ConstantId for 'س'");
+        assert_eq!(
+            sa.symbols.get(cid.0).map(|e| e.kind),
+            Some(crate::symbol_identity::SymbolKind::Constant),
+            "canonical entry must be SymbolKind::Constant"
+        );
+        assert_eq!(
+            sa.node_types.get(&decl.node),
+            Some(&ArenaTypeKind::Number),
+            "const declaration inherits its value type (42 → عدد)"
+        );
+    }
+
+    /// C2 (D1): a `ثابت` whose value would fail const evaluation later must
+    /// still be a Constant declaration (never a runtime/fallback path) and must
+    /// never ICE. Whether E20013–E20017 fire is owned by D2+ (T3–T6).
+    #[test]
+    fn test_c2_d1_const_bad_value_no_runtime_fallback() {
+        let sa = analyze("ثابت س: عدد = 2 / 0");
+        let decl = sa
+            .declarations
+            .iter()
+            .find(|d| sa.pool_str(d.name) == "س")
+            .expect("a failing const value must still be declared");
+        assert_eq!(
+            decl.kind, DeclarationKind::Constant,
+            "must be a Constant declaration, never a runtime fallback. Declarations: {:#?}",
+            sa.declarations
+        );
+        assert!(
+            sa.symbols.lookup_constant("س").is_some(),
+            "canonical identity must exist even when evaluation is deferred"
+        );
+    }
+
+    /// C2 (D2): `ثابت ن = 2 + 3` is evaluated by the single engine and the
+    /// value is stored as ConstantId → ConstValue in the arena registry.
+    #[test]
+    fn test_c2_d2_const_evaluated_and_stored() {
+        let sa = analyze("ثابت ن = 2 + 3");
+        assert!(
+            sa.valid,
+            "ثابت with a const-evaluable value must analyze cleanly. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        let cid = sa
+            .symbols
+            .lookup_constant("ن")
+            .expect("canonical ConstantId for 'ن'");
+        assert_eq!(
+            sa.constant_values.get(&cid),
+            Some(&ConstValue::Int(5)),
+            "stored value must be the evaluated 2 + 3 = 5"
+        );
+    }
+
+    /// C2 (D2): the arena delegates to the one engine — the stored value for
+    /// `ثابت ن = 2 + 3` must equal `const_eval::evaluate` on the same tree.
+    #[test]
+    fn test_c2_d2_const_single_engine() {
+        let sa = analyze("ثابت ن = 2 + 3");
+        let cid = sa
+            .symbols
+            .lookup_constant("ن")
+            .expect("canonical ConstantId for 'ن'");
+        let stored = sa.constant_values.get(&cid).cloned().expect("stored value");
+        let engine = crate::const_eval::evaluate(
+            &ConstExpr::Binary {
+                op: ConstBinaryOp::Add,
+                left: Box::new(ConstExpr::Literal(ConstValue::Int(2))),
+                right: Box::new(ConstExpr::Literal(ConstValue::Int(3))),
+            },
+            &ConstEnvironment::new(),
+        )
+        .expect("engine evaluates 2 + 3");
+        assert_eq!(stored, engine, "arena must reuse const_eval::evaluate");
+    }
+
+    /// C2 (D2): an unknown name in a `ثابت` initializer produces exactly one
+    /// diagnostic (E20016) — the generic undefined-variable report must not
+    /// double-fire on the const-eval path.
+    #[test]
+    fn test_c2_d2_const_unknown_single_diagnostic() {
+        let sa = analyze("ثابت س: عدد = م");
+        assert_eq!(
+            sa.diagnostics.len(),
+            1,
+            "exactly one diagnostic for an unknown const name. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
+        assert_eq!(
+            sa.diagnostics[0].code,
+            Some(crate::diagnostic::ErrorCode::type_error(16)),
+            "E20016 (unknown const name). Diagnostics: {:#?}",
             sa.diagnostics
         );
     }
