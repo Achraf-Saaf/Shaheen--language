@@ -1,14 +1,11 @@
         .intel_syntax noprefix
         .text
         .globl  mainCRTStartup
-        .globl  _tls_index
         .globl  _fltused
         .globl  "??_7type_info@@6B@"
 
         .data
         .align 4
-_tls_index:
-        .long   0
 
 _fltused:
         .long   0
