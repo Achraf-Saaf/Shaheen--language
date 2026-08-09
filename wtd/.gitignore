@@ -1,15 +1,13 @@
 # Rust build
 target/
-Cargo.lock
+# Cargo.lock - tracked for reproducible builds
 
 # Build artifacts
 *.exe
 *.obj
 *.o
 *.ll
-*.s
 *.ir
-*.lib
 *.exp
 
 # Output / logs
@@ -19,7 +17,6 @@ output_test/
 
 # Editor / OS
 .vscode/
-.cargo/
 .ruff_cache/
 *~
 
@@ -35,6 +32,9 @@ clang+llvm-18.1.0-x86_64-pc-windows-msvc/
 w64devkit/
 w64devkit-x64-2.5.0.7z/
 w64devkit-x64-2.5.0.7z.exe
+
+# dummy_libs - libs are generated from defs
+dummy_libs/*.lib
 
 # Temp files
 temp_*
@@ -65,6 +65,18 @@ run_err.txt
 restore_report.html
 restore_report.json
 
+# Certification reports (generated)
+certs/
+CERTIFICATE.md
+
+# Test generated artifacts
+tests/audit/
+tests/golden/e2e/
+tests/reproducers/
+
+# Test scripts
+tests/generate_golden.py
+tests/write_golden.py
 
 #Ignore vscode AI rules
 .github\instructions\codacy.instructions.md
