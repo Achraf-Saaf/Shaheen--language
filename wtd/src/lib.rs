@@ -13,14 +13,8 @@ pub mod intern; // InternPool + Arena + ID types (AST-1 Phase 1)
 pub mod symbol_identity; // I11.0.1 — Canonical Symbol Identity System
 pub mod name_resolution; // I11.0.2.1 — Name Resolution Compatibility Layer
 pub mod symbol_trait_registry; // I11.0.2.2 — Symbol-based Trait Implementation Registry
-// I11.0.5 Phase 4.4B.2: trait_registry_adapter deprecated - unused in production
-// pub mod trait_registry_adapter; // I11.0.2.2-B — Trait Registry Compatibility Adapter
 pub mod symbol_type_registry; // I11.0.2.3 — Symbol-based Type Registry
-// I11.0.5 Phase 4.4B.2: type_registry_adapter deprecated - unused in production
-// pub mod type_registry_adapter; // I11.0.2.3-B — Type Registry Compatibility Adapter
 pub mod symbol_function_registry; // I11.0.2.4 — Symbol-based Function Registry
-// I11.0.5 Phase 4.4B.2: function_registry_adapter deprecated - unused in production
-// pub mod function_registry_adapter; // I11.0.2.4-B — Function Registry Compatibility Adapter
 pub mod module_identity; // I11.0.3 Phase 1 — Module Identity System
 pub mod module_graph; // I11.0.3 Phase 2 — Module Graph with Cycle Detection
 pub mod import_resolver; // I11.0.4 — Import Resolver with ModuleId/SymbolId resolution
@@ -29,6 +23,7 @@ pub mod visibility; // I11.0.5 Phase 3 — Independent Visibility Checker
 pub mod ast_arena; // Arena-based AST (AST-1 Phase 1 — alongside old ast.rs)
 pub mod arena_visitor; // Visitor pattern for Arena<Node>
 pub mod semantic_arena; // Semantic analysis on Arena<Node> (AST-1 Phase 2/3)
+pub mod builtin_registry; // Shared builtin SSOT (legacy + arena + parity)
 pub mod trait_checker; // Shared trait-checking logic (I3.2)
 pub mod convert; // Converter: old AST ? new Arena<Node> (Phase 1 migration)
 pub mod const_eval; // I7.2 -- Const Expression System (compile-time constants)
@@ -42,6 +37,17 @@ pub mod audit_runner; // Evidence generation for Technical Director review
 pub mod diagnostics; // T2: Compiler Diagnostics Framework
 pub mod compiler_kpi;
 pub mod compiler_control_center; // Compiler Quality KPI Tracking
+pub mod typevar_audit; // INV-MD40: TypeVar Flow Audit
+pub mod runtime_abi; // INV-RT-01..06: Runtime ABI Verification (P1)
+pub mod interaction_coverage; // Orthogonal Feature Interaction Coverage
+pub mod interaction_tests; // Critical Interaction Coverage Reproducers
+pub mod pipeline_coverage; // Pipeline Stage Coverage Tracking
+pub mod pipeline_validator; // B1: Pipeline Validator - validate_ast(), validate_semantic(), validate_mir(), validate_nll(), validate_llvm()
+pub mod error_model; // B2: Error Model - كل Error مرتبط بـ Invariant
+pub mod security_validator; // G1: Security Validator - validates INV-SEC-01 to INV-SEC-25
+pub mod memory_validator; // G2: Memory Validator - validates INV-MEM-01 to INV-MEM-XX
+pub mod determinism_validator; // G3: Determinism Validator - validates INV-DET-01 to INV-DET-16
+pub mod metrics_dashboard; // G4: Compiler Metrics Dashboard
 
 pub use compiler_kpi::CompilerKPI;
 
@@ -96,6 +102,8 @@ pub mod mangling; // Single Source of Truth for name mangling (I6.5b)
 pub mod trait_diagnostics; // Unified Trait Diagnostics (I6.5c)
 pub mod regression_harness; // Dual pipeline comparison
 pub mod certification; // Cross-Pipeline Certification (E1)
+pub mod certification_engine; // Release-level certification framework (cargo xtask certify)
+pub mod parity; // Semantic Parity Report (Arena vs Legacy gap measurement)
 pub mod ir_diff; // IR Diff Tool (stage comparison)
 pub mod verifier; // MIR Verifier Levels (1–5)
 pub mod fuzzer; // Compiler fuzzing module
@@ -123,6 +131,8 @@ pub mod health_dashboard; // Compiler Health Dashboard (E3.6)
 pub mod build_fingerprint; // Build Fingerprint (E2.5c)
 #[cfg(test)]
 mod diagnostic_tests; // Diagnostics Engine Tests
+#[cfg(test)]
+mod ownership_guard; // Ownership Specification Freeze — Guardrail (spec/04_ownership.md v1.0.0)
 
 // Modules system (extensible runtime-level modules for Shahin)
 pub mod modules;
@@ -171,29 +181,75 @@ impl std::fmt::Display for SourceLocation {
     }
 }
 
+/// Run a closure on a dedicated thread with a large stack reserve.
+///
+/// The parser and the arena/semantic walkers are recursive, so deeply
+/// nested user programs (e.g. 200+ nested `if` statements or calls) can
+/// exceed the default thread stack (~8 MiB) and abort the process with a
+/// native stack overflow (STATUS_STACK_OVERFLOW). Running the whole
+/// compilation on a dedicated thread with a large stack avoids this.
+pub fn with_compiler_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let child = std::thread::Builder::new()
+        .name("shahin-compiler".to_string())
+        .stack_size(512 * 1024 * 1024)
+        .spawn(f)
+        .expect("failed to spawn compiler worker thread");
+    match child.join() {
+        Ok(value) => value,
+        Err(payload) => std::panic::resume_unwind(payload),
+    }
+}
+
 /// ?????? ?? ??? ????? ??? ????? LLVM IR
 pub fn check(source: &str) -> Result<Vec<String>, Vec<String>> {
-    let lexer = Lexer::new(source);
-    let mut session = crate::compiler_session::CompilerSession::default();
-    let file_id = crate::source_manager::FileId::new();
-    let mut parser = Parser::new(lexer, &mut session, file_id);
-    let program = parser.parse_program();
+    let source = source.to_owned();
+    with_compiler_stack(move || {
+        let lexer = Lexer::new(&source);
+        let mut session = crate::compiler_session::CompilerSession::default();
+        let file_id = crate::source_manager::FileId::new();
+        let mut parser = Parser::new(lexer, &mut session, file_id);
+        let program = parser.parse_program();
 
-    if !parser.errors().is_empty() {
-        return Err(parser.errors().to_vec());
-    }
+        if !parser.errors().is_empty() {
+            return Err(parser.errors().to_vec());
+        }
 
-    // Normalize the AST (unify conditionals/loops)
-    let normalized_program = crate::normalizer::normalize_program(&program);
+        // Normalize the AST (unify conditionals/loops)
+        let normalized_program = crate::normalizer::normalize_program(&program);
 
-    let mut analyzer = SemanticAnalyzer::new();
-    analyzer.analyze(&normalized_program);
+        // ── Legacy semantic analyzer (old trait-based AST) ──────────────────
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer.analyze(&normalized_program);
 
-    if !analyzer.errors().is_empty() {
-        return Err(analyzer.errors());
-    }
+        let mut all_errors = analyzer.errors();
 
-    Ok(vec!["????? ????!".to_string()])
+        // ── NEW: Arena-based semantic pipeline ─────────────────────────────
+        // Step 1: Convert old normalized Program → Arena<Node>
+        let mut pool = crate::intern::InternPool::new();
+        let mut spans = crate::intern::SpanTable::new();
+        let (arena_nodes, root_node_id) = crate::convert::convert_program(
+            &normalized_program, &mut pool, &mut spans,
+        );
+
+        // Step 2: Run SemanticArena (5-phase analyzer on arena AST)
+        let mut semantic_arena = crate::semantic_arena::SemanticArena::new();
+        semantic_arena.set_pool(pool);
+        semantic_arena.analyze(&arena_nodes, root_node_id);
+
+        // Step 3: Merge diagnostics from the arena-based pipeline
+        // NOTE: The SemanticArena pipeline is still under development.
+        // We collect diagnostics for visibility but do not fail compilation
+        // based on them until the pipeline is fully validated.
+        for diag in &semantic_arena.diagnostics {
+            eprintln!("[SemanticArena] {}", diag.message);
+        }
+
+        if !all_errors.is_empty() {
+            return Err(all_errors);
+        }
+
+        Ok(vec!["????? ????!".to_string()])
+    })
 }
 
 #[cfg(test)]
@@ -2428,7 +2484,9 @@ fn test_compiler_lexer_sha_mir() {
         log.push_str(&entry);
     }
     if !log.is_empty() {
-        std::fs::write("A:\\wtd\\wtd\\debug_stmt_errors.txt", &log).ok();
+        let debug_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("debug_stmt_errors.txt");
+        std::fs::write(debug_path, &log).ok();
     }
     assert!(semantic_errors.is_empty(), "semantic errors: {:?}", semantic_errors);
 
