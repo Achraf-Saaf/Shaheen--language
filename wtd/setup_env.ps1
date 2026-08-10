@@ -68,6 +68,28 @@ if ($env:PATH -notlike "*$bin*") {
     $env:PATH = "$bin;$env:PATH"
 }
 
+# 3b. Resolve the w64devkit (MinGW GCC) root used by compile_to_exe (SHAHIN_W64DEVKIT).
+#     If not set, search under $wsRoot for a w64devkit dir containing bin/gcc.exe.
+$w64 = $env:SHAHIN_W64DEVKIT
+if ($w64 -and (Test-Path -LiteralPath (Join-Path $w64 "bin\gcc.exe"))) {
+    # keep as-is
+} else {
+    $w64 = Get-ChildItem -LiteralPath $wsRoot -Directory -Filter "w64devkit*" -ErrorAction SilentlyContinue |
+        ForEach-Object { $_.FullName } |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_ "bin\gcc.exe") } |
+        Select-Object -First 1
+    if ($w64) {
+        $env:SHAHIN_W64DEVKIT = $w64
+        Write-Host "SHAHIN_W64DEVKIT (auto-detected) = $w64"
+    }
+}
+if ($w64) {
+    $gccBin = Join-Path $w64 "bin"
+    if ($env:PATH -notlike "*$gccBin*") {
+        $env:PATH = "$gccBin;$env:PATH"
+    }
+}
+
 # 4. lld-link import-lib search path: workspace dummy_libs + LLVM lib.
 $dummyLibs = Join-Path $wsRoot "dummy_libs"
 $llvmLib = Join-Path $prefix "lib"
