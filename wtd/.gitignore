@@ -74,21 +74,13 @@ tests/audit/
 tests/golden/e2e/
 tests/reproducers/
 
-# Tests/ownership_*.rs are NOT part of the reproducible green state. They assert
-# compiler behavior that is not yet implemented (mutable-borrow conflicts,
-# dangling-reference rejection, Send/Sync derivation, struct copy semantics), so
-# they fail `cargo test` even in the original workspace:
-#   - ownership_memory_safety.rs  : does not compile (mismatched closing delimiter)
-#   - ownership_concurrency.rs    : 2 of 28 fail
-#   - ownership_edge_cases.rs     : 9 of 32 fail
-#   - ownership_stress_tests.rs   : 3 of 18 fail
-#   - ownership_type_safety.rs    : 3 of 32 fail
-# Excluded from the reproducible closure; revisit when those ownership rules land.
-tests/ownership_memory_safety.rs
-tests/ownership_concurrency.rs
-tests/ownership_edge_cases.rs
-tests/ownership_stress_tests.rs
-tests/ownership_type_safety.rs
+# Tests/ownership_*.rs were excluded 2026-08-13 (pre-R4 baseline: 19 failures across
+# these suites). After R4-B/R7 implementation and R5/R6 verification (2026-08-15), all
+# suites are green (edge_use_after_move_in_match was reclassified as NOT A BUG / R7.1
+# and renamed edge_match_scrutinee_read_valid; R8 — Enum Copy Derivation — was added as
+# tests/ownership_r8_gates.rs and closed, see docs/compiler/r4-0-gap-analysis.md). They
+# now form the executable ownership specification and are tracked in git. Update this
+# comment, not the ignores, when the suite state changes.
 
 # Test scripts
 tests/generate_golden.py
@@ -96,3 +88,13 @@ tests/write_golden.py
 
 #Ignore vscode AI rules
 .github\instructions\codacy.instructions.md
+
+# E0.3 snapshot hygiene: transient session logs & build probes (repo root)
+/*.txt
+/*.sha
+*.rmeta
+/target/
+/compiler/target/
+/compiler/output.exe*
+/run_*.ps1
+/run_cmd.bat

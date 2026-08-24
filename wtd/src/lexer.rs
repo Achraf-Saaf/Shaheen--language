@@ -284,9 +284,12 @@ pub struct Lexer<'a> {
     input: std::str::Chars<'a>,
     current_char: Option<char>,
     // تتبع الموقع
-    position: usize, //当前位置
+    position: usize, //当前位置 (byte offset — see BytePos)
     line: usize,     // رقم السطر
     column: usize,   // رقم العمود
+    // Token span (byte offsets) of the most recently produced token
+    token_start: usize,
+    token_end: usize,
     // Cache for keyword lookup (O(1) performance)
     keywords: std::collections::HashMap<&'static str, Token>,
     // Tracks whether a newline was crossed during whitespace skipping
@@ -421,14 +424,21 @@ impl<'a> Lexer<'a> {
             position: 0,
             line: 1,
             column: 1,
+            token_start: 0,
+            token_end: 0,
             keywords,
             newline_between: false,
         }
     }
 
     fn read_char(&mut self) {
+        let consumed = self.current_char;
         self.current_char = self.input.next();
-        self.position += 1;
+        // Advance by the width of the character actually consumed, so `position`
+        // stays a true byte offset. (The previous code added the *next* char's
+        // width, silently dropping the first character of the document and
+        // shifting every token span by its byte length.)
+        self.position += consumed.map_or(0, |c| c.len_utf8());
         // أولاً تحقق من سطر جديد، ثم زد العمود
         if self.current_char == Some('\n') {
             self.line += 1;
@@ -445,6 +455,16 @@ impl<'a> Lexer<'a> {
     /// الحصول على الموقع الحالي
     pub fn get_position(&self) -> (usize, usize, usize) {
         (self.position, self.line, self.column)
+    }
+
+    /// Byte offset of the start of the most recently produced token.
+    pub fn token_start(&self) -> usize {
+        self.token_start
+    }
+
+    /// Byte offset just past the end of the most recently produced token.
+    pub fn token_end(&self) -> usize {
+        self.token_end
     }
 
     fn skip_whitespace(&mut self) {
@@ -707,7 +727,10 @@ impl<'a> Lexer<'a> {
     pub fn next_token(&mut self) -> Token {
         self.newline_between = false;
         self.skip_whitespace();
-        self.tokenize()
+        self.token_start = self.position;
+        let token = self.tokenize();
+        self.token_end = self.position;
+        token
     }
 
     fn tokenize(&mut self) -> Token {
@@ -777,7 +800,11 @@ impl<'a> Lexer<'a> {
                         suffix.clear();
                     }
                 } else if self.current_char == Some('\u{0645}') {
-                    // Arabic 'م' — save state before consuming, restore if match fails
+                    // Arabic 'م' — save state before consuming, restore if match fails.
+                    // R2 (short form): a lone `م` followed by whitespace-then-identifier
+                    // (or EOF) is the shorthand for `&متحرك` → MutRef. Any other
+                    // continuation (`مصفوفة`, `م.الحقل`, `م;`) keeps `&` as Ampersand
+                    // followed by the full identifier.
                     let saved_chars = self.input.clone();
                     let saved_current = self.current_char;
                     let saved_pos = self.position;
@@ -786,6 +813,10 @@ impl<'a> Lexer<'a> {
 
                     suffix.push('\u{0645}');
                     self.read_char();
+                    // Character right after `م` (and the iterator there) — the
+                    // short-form signal. Captured before the full-match attempt.
+                    let after_meem = self.current_char;
+                    let after_meem_iter = self.input.clone();
 
                     let expected = "تحرك";
                     let mut matched = true;
@@ -800,18 +831,47 @@ impl<'a> Lexer<'a> {
                     }
 
                     if !matched || suffix != "متحرك" {
-                        // Restore state — م was consumed but doesn't form متحرك
-                        self.input = saved_chars;
-                        self.current_char = saved_current;
-                        self.position = saved_pos;
-                        self.line = saved_line;
-                        self.column = saved_col;
-                        suffix.clear();
+                        let short_form = match after_meem {
+                            None => true,
+                            Some(c) => {
+                                let ws = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u{feff}';
+                                if ws {
+                                    // Look past whitespace: require an identifier
+                                    // start (or EOF) to confirm the short form.
+                                    let mut ahead = after_meem_iter;
+                                    let mut next = ahead.next();
+                                    while let Some(c2) = next {
+                                        if c2 == ' ' || c2 == '\t' || c2 == '\n' || c2 == '\r' || c2 == '\u{feff}' {
+                                            next = ahead.next();
+                                        } else {
+                                            break;
+                                        }
+                                    }
+                                    next.map_or(true, |c2| Self::is_letter(c2))
+                                } else {
+                                    false
+                                }
+                            }
+                        };
+                        if short_form {
+                            // `&م` = short form of `&متحرك` — keep `م` consumed,
+                            // MutRef is produced below.
+                            suffix.clear();
+                            suffix.push('\u{0645}');
+                        } else {
+                            // Restore state — م was consumed but doesn't form متحرك
+                            self.input = saved_chars;
+                            self.current_char = saved_current;
+                            self.position = saved_pos;
+                            self.line = saved_line;
+                            self.column = saved_col;
+                            suffix.clear();
+                        }
                     }
                 }
 
-                // If we found "mut" or "متحرك", return MutRef
-                if suffix == "mut" || suffix == "متحرك" {
+                // If we found "mut", "متحرك" or the short form "م", return MutRef
+                if suffix == "mut" || suffix == "متحرك" || suffix == "م" {
                     return Token::MutRef;
                 } else {
                     // Not &mut

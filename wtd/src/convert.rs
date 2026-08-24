@@ -1,27 +1,55 @@
 use crate::ast::*;
 use crate::ast_arena::{Node, Variance, ConditionalBranch as ArenaConditionalBranch, ConditionalBranchKind as ArenaConditionalBranchKind, LoopKind as ArenaLoopKind};
 use crate::intern::{Arena, InternPool, Span, SpanId, NodeId};
+use crate::source_manager::SourceSpan;
+
+/// Resolves an AST `SourceSpan` (byte-based) into 1-based (start_line,
+/// start_column, end_line, end_column) tuples for the arena `SpanTable`.
+/// Implementations know the source text (e.g. a `SourceManager`).
+/// Returns `None` when the file/position is unknown; callers then fall back to
+/// a dummy span.
+pub trait SourceSpanResolver {
+    fn resolve(&self, span: SourceSpan) -> Option<(usize, usize, usize, usize)>;
+}
+
+/// Resolver that never resolves — every converted node falls back to a dummy span.
+pub struct NullResolver;
+
+impl SourceSpanResolver for NullResolver {
+    fn resolve(&self, _span: SourceSpan) -> Option<(usize, usize, usize, usize)> {
+        None
+    }
+}
 
 pub fn convert_program(
     program: &Program,
     pool: &mut InternPool,
     spans: &mut crate::intern::SpanTable,
 ) -> (Arena<Node>, NodeId) {
+    convert_program_with_resolver(program, pool, spans, &NullResolver)
+}
+
+pub fn convert_program_with_resolver(
+    program: &Program,
+    pool: &mut InternPool,
+    spans: &mut crate::intern::SpanTable,
+    resolver: &dyn SourceSpanResolver,
+) -> (Arena<Node>, NodeId) {
     let mut arena = Arena::new();
     let mut stmt_ids = Vec::new();
     for stmt in &program.statements {
-        stmt_ids.push(convert_stmt(stmt.as_ref(), &mut arena, pool, spans));
+        stmt_ids.push(convert_stmt(stmt.as_ref(), &mut arena, pool, spans, resolver));
     }
     // Second pass: emit ImplDeclarations for inline struct methods
     for stmt in &program.statements {
         if let Some(s) = stmt.as_any().downcast_ref::<StructStatement>() {
             if !s.methods.is_empty() {
-                let type_name = arena.alloc(Node::Identifier { name: pool.intern(&s.name.value), span: dummy_span(spans) });
+                let type_name = arena.alloc(Node::Identifier { name: pool.intern(&s.name.value), span: real_span(spans, s.name.span, resolver) });
                 let mut methods = Vec::new();
                 for m in &s.methods {
-                    methods.push(convert_stmt(m.as_ref(), &mut arena, pool, spans));
+                    methods.push(convert_stmt(m.as_ref(), &mut arena, pool, spans, resolver));
                 }
-                stmt_ids.push(arena.alloc(Node::ImplDeclaration { type_name, trait_name: None, generics: Vec::new(), target_pattern: None, methods, associated_types: Vec::new(), is_public: true, span: dummy_span(spans) }));
+                stmt_ids.push(arena.alloc(Node::ImplDeclaration { type_name, trait_name: None, generics: Vec::new(), target_pattern: None, methods, associated_types: Vec::new(), is_public: true, span: real_span(spans, s.span, resolver) }));
             }
         }
     }
@@ -34,14 +62,24 @@ fn dummy_span(spans: &mut crate::intern::SpanTable) -> SpanId {
     spans.alloc(Span::dummy())
 }
 
-fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut InternPool, spans: &mut crate::intern::SpanTable) -> NodeId {
+fn real_span(spans: &mut crate::intern::SpanTable, src: SourceSpan, resolver: &dyn SourceSpanResolver) -> SpanId {
+    if src == SourceSpan::UNKNOWN {
+        return spans.alloc(Span::dummy());
+    }
+    match resolver.resolve(src) {
+        Some((sl, sc, el, ec)) => spans.alloc(Span::new(sl, sc, el, ec, crate::intern::FileId(src.file.as_u32() as usize))),
+        None => spans.alloc(Span::dummy()),
+    }
+}
+
+fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut InternPool, spans: &mut crate::intern::SpanTable, resolver: &dyn SourceSpanResolver) -> NodeId {
     let any = stmt.as_any();
-    let span = dummy_span(spans);
 
     if let Some(s) = any.downcast_ref::<VarStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.name.value);
         let value = match &s.value {
-            Some(v) => convert_expr(v.as_ref(), arena, pool, spans),
+            Some(v) => convert_expr(v.as_ref(), arena, pool, spans, resolver),
             // C2 (D3): annotated var without an initializer
             // (`متغير أ: مصفوفة[عدد, 2+3]`) — the type annotation string is
             // carried into the arena as a TypeAnnotation value node, resolved
@@ -52,19 +90,26 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
                 arena.alloc(Node::TypeAnnotation { name: pool.intern(&ann.value), params: Vec::new(), span })
             }
         };
-        arena.alloc(Node::LetStatement { name, value, mutable: true, span })
+        let type_ann = s.var_type.as_ref().map(|ann| {
+            arena.alloc(Node::TypeAnnotation { name: pool.intern(&ann.value), params: Vec::new(), span })
+        });
+        arena.alloc(Node::LetStatement { name, value, mutable: true, type_annotation: type_ann, span })
     } else if let Some(s) = any.downcast_ref::<ConstStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.name.value);
-        let value = convert_expr(s.value.as_ref().expect("ConstStatement without value — parser should prevent this").as_ref(), arena, pool, spans);
+        let value = convert_expr(s.value.as_ref().expect("ConstStatement without value — parser should prevent this").as_ref(), arena, pool, spans, resolver);
         arena.alloc(Node::ConstStatement { name, value, span })
     } else if let Some(s) = any.downcast_ref::<ExpressionStatement>() {
-        let expression = convert_expr(s.expression.as_ref().expect("ICE-020: ExpressionStatement without expression — parser invariant violated").as_ref(), arena, pool, spans);
+        let span = real_span(spans, s.span, resolver);
+        let expression = convert_expr(s.expression.as_ref().expect("ICE-020: ExpressionStatement without expression — parser invariant violated").as_ref(), arena, pool, spans, resolver);
         arena.alloc(Node::ExpressionStatement { expression, span })
     } else if let Some(s) = any.downcast_ref::<BlockStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let mut statements = Vec::new();
-        for inner in &s.statements { statements.push(convert_stmt(inner.as_ref(), arena, pool, spans)); }
+        for inner in &s.statements { statements.push(convert_stmt(inner.as_ref(), arena, pool, spans, resolver)); }
         arena.alloc(Node::BlockStatement { statements, span })
     } else if let Some(s) = any.downcast_ref::<FunctionStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.name.value);
         let mut params = Vec::new();
         for p in &s.parameters {
@@ -73,7 +118,7 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
             params.push(arena.alloc(Node::FunctionParameter { name: pname, type_annotation, mutable: true, span }));
         }
         let return_type = s.return_type.as_ref().map(|rt| arena.alloc(Node::TypeAnnotation { name: pool.intern(&rt.value), params: Vec::new(), span }));
-        let body = convert_stmt(&s.body, arena, pool, spans);
+        let body = convert_stmt(&s.body, arena, pool, spans, resolver);
         let generics: Vec<NodeId> = s.type_params.iter().map(|tp| {
             let bounds: Vec<NodeId> = tp.bounds.iter().map(|b| {
                 arena.alloc(Node::TypeAnnotation { name: pool.intern(&b.value), params: Vec::new(), span })
@@ -88,26 +133,33 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         }).collect();
         arena.alloc(Node::FunctionDeclaration { name, params, return_type, body, is_public: s.is_public, is_async: s.is_async, span, generics })
     } else if let Some(s) = any.downcast_ref::<ReturnStatement>() {
-        let value = s.return_value.as_ref().map(|v| convert_expr(v.as_ref(), arena, pool, spans));
+        let span = real_span(spans, s.span, resolver);
+        let value = s.return_value.as_ref().map(|v| convert_expr(v.as_ref(), arena, pool, spans, resolver));
         arena.alloc(Node::ReturnStatement { value, span })
-    } else if any.downcast_ref::<BreakStatement>().is_some() {
+    } else if let Some(s) = any.downcast_ref::<BreakStatement>() {
+        let span = real_span(spans, s.span, resolver);
         arena.alloc(Node::BreakStatement { span })
-    } else if any.downcast_ref::<ContinueStatement>().is_some() {
+    } else if let Some(s) = any.downcast_ref::<ContinueStatement>() {
+        let span = real_span(spans, s.span, resolver);
         arena.alloc(Node::ContinueStatement { span })
     } else if let Some(s) = any.downcast_ref::<ForStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let variable = arena.alloc(Node::Identifier { name: pool.intern(&s.variable.value), span });
-        let iterable = convert_expr(s.start.as_ref(), arena, pool, spans);
-        let end = convert_expr(s.end.as_ref(), arena, pool, spans);
-        let body = convert_stmt(&s.body, arena, pool, spans);
+        let iterable = convert_expr(s.start.as_ref(), arena, pool, spans, resolver);
+        let end = convert_expr(s.end.as_ref(), arena, pool, spans, resolver);
+        let body = convert_stmt(&s.body, arena, pool, spans, resolver);
         arena.alloc(Node::ForStatement { variable, iterable, end, body, span })
     } else if let Some(s) = any.downcast_ref::<PrintStatement>() {
-        let expression = convert_expr(s.expression.as_ref(), arena, pool, spans);
+        let span = real_span(spans, s.span, resolver);
+        let expression = convert_expr(s.expression.as_ref(), arena, pool, spans, resolver);
         arena.alloc(Node::ExpressionStatement { expression, span })
     } else if let Some(s) = any.downcast_ref::<InputStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.variable.value);
         let value = arena.alloc(Node::Identifier { name: pool.intern(""), span });
-        arena.alloc(Node::LetStatement { name, value, mutable: true, span })
+        arena.alloc(Node::LetStatement { name, value, mutable: true, type_annotation: None, span })
     } else if let Some(s) = any.downcast_ref::<ExternStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.name.value);
         let mut params = Vec::new();
         for (i, p) in s.parameters.iter().enumerate() {
@@ -120,10 +172,10 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         let return_type = s.return_type.as_ref().map(|rt| arena.alloc(Node::TypeAnnotation { name: pool.intern(&rt.value), params: Vec::new(), span }));
         arena.alloc(Node::ExternStatement { name, params, return_type, span })
     } else if let Some(s) = any.downcast_ref::<StructStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.name.value);
         let mut fields = Vec::new();
         for f in &s.fields {
-            eprintln!("DEBUG_SHL convert structdef field='{}'", f.name.value);
             let fname = pool.intern(&f.name.value);
             let type_annotation = arena.alloc(Node::TypeAnnotation { name: pool.intern(&f.field_type.value), params: Vec::new(), span });
             fields.push(arena.alloc(Node::StructField { name: fname, type_annotation, is_public: false, span }));
@@ -142,6 +194,7 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         }).collect();
         arena.alloc(Node::StructDeclaration { name, fields, is_public: s.is_public, span, generics })
     } else if let Some(s) = any.downcast_ref::<EnumStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.name.value);
         let mut variants = Vec::new();
         for v in &s.variants {
@@ -152,7 +205,7 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
                 let type_annotation = arena.alloc(Node::TypeAnnotation { name: pool.intern(&f.field_type.value), params: Vec::new(), span });
                 fields.push(arena.alloc(Node::StructField { name: ename, type_annotation, is_public: false, span }));
             }
-            let discriminant = v.discriminant.as_ref().map(|d| convert_expr(d.as_ref(), arena, pool, spans));
+            let discriminant = v.discriminant.as_ref().map(|d| convert_expr(d.as_ref(), arena, pool, spans, resolver));
             variants.push(arena.alloc(Node::EnumVariant { name: vname, fields, discriminant, span }));
         }
         let generics: Vec<NodeId> = s.type_params.iter().map(|tp| {
@@ -169,11 +222,12 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         }).collect();
         arena.alloc(Node::EnumDeclaration { name, variants, is_public: s.is_public, span, generics })
     } else if let Some(s) = any.downcast_ref::<ImplStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let type_name = arena.alloc(Node::Identifier { name: pool.intern(&s.struct_name.value), span });
         let mut methods = Vec::new();
         let mut associated_types = Vec::new();
         for m in &s.methods {
-            let conv = convert_stmt(m.as_ref(), arena, pool, spans);
+            let conv = convert_stmt(m.as_ref(), arena, pool, spans, resolver);
             let node = arena.get(conv);
             if matches!(node, Node::TraitAssociatedType { .. }) {
                 associated_types.push(conv);
@@ -183,6 +237,7 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         }
         arena.alloc(Node::ImplDeclaration { type_name, trait_name: None, generics: Vec::new(), target_pattern: None, methods, associated_types, is_public: true, span })
     } else if let Some(s) = any.downcast_ref::<ImplTraitStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let type_name = arena.alloc(Node::Identifier { name: pool.intern(&s.struct_name.value), span });
         let trait_name = Some(arena.alloc(Node::Identifier { name: pool.intern(&s.trait_name.value), span }));
         let generics = s.type_params.iter().map(|tp| {
@@ -198,7 +253,7 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         let mut methods = Vec::new();
         let mut associated_types = Vec::new();
         for m in &s.methods {
-            let conv = convert_stmt(m.as_ref(), arena, pool, spans);
+            let conv = convert_stmt(m.as_ref(), arena, pool, spans, resolver);
             let node = arena.get(conv);
             if matches!(node, Node::TraitAssociatedType { .. }) {
                 associated_types.push(conv);
@@ -208,15 +263,17 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         }
         arena.alloc(Node::ImplDeclaration { type_name, trait_name, generics, target_pattern, methods, associated_types, is_public: true, span })
     } else if let Some(s) = any.downcast_ref::<TypeAliasStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.name.value);
         let underlying = arena.alloc(Node::TypeAnnotation { name: pool.intern(&s.underlying_type.value), params: Vec::new(), span });
         arena.alloc(Node::TypeAliasDeclaration { name, underlying, is_public: s.is_public, span })
     } else if let Some(s) = any.downcast_ref::<TraitStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.name.value);
         let mut methods = Vec::new();
         for m in &s.methods {
             let mname = pool.intern(&m.name.value);
-            let default_body = m.default_body.as_ref().map(|b| convert_stmt(b.as_ref(), arena, pool, spans));
+            let default_body = m.default_body.as_ref().map(|b| convert_stmt(b.as_ref(), arena, pool, spans, resolver));
             let params = m.parameters.iter().map(|p| {
                 let pname = pool.intern(&p.name.value);
                 let t = p.param_type.as_ref().map(|pt| arena.alloc(Node::TypeAnnotation { name: pool.intern(&pt.value), params: Vec::new(), span }));
@@ -244,6 +301,7 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         }
         arena.alloc(Node::TraitDeclaration { name, methods, associated_types, bounds: converted_bounds, is_public: s.is_public, span })
     } else if let Some(s) = any.downcast_ref::<TraitAssociatedType>() {
+        let span = real_span(spans, s.span, resolver);
         let at_name = pool.intern(&s.name.value);
         let mut bounds = Vec::new();
         for b in &s.bounds {
@@ -252,26 +310,31 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         let underlying_type = s.underlying_type.as_ref().map(|ut| arena.alloc(Node::TypeAnnotation { name: pool.intern(&ut.value), params: Vec::new(), span }));
         arena.alloc(Node::TraitAssociatedType { name: at_name, bounds, underlying_type, span })
     } else if let Some(s) = any.downcast_ref::<UnsafeBlockStatement>() {
-        convert_stmt(&s.body, arena, pool, spans)
+        convert_stmt(&s.body, arena, pool, spans, resolver)
     } else if let Some(s) = any.downcast_ref::<CForStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let variable = arena.alloc(Node::Identifier { name: pool.intern(""), span });
         let iterable = arena.alloc(Node::NumberLiteral { value: 0, span });
         let end = arena.alloc(Node::NumberLiteral { value: 0, span });
-        let body = convert_stmt(&s.body, arena, pool, spans);
+        let body = convert_stmt(&s.body, arena, pool, spans, resolver);
         arena.alloc(Node::ForStatement { variable, iterable, end, body, span })
     } else if let Some(s) = any.downcast_ref::<SwitchStatement>() {
-        let value = convert_expr(s.discriminant.as_ref(), arena, pool, spans);
+        let span = real_span(spans, s.span, resolver);
+        let value = convert_expr(s.discriminant.as_ref(), arena, pool, spans, resolver);
         let mut arms = Vec::new();
         for arm in &s.arms {
-            let pattern = convert_expr(arm.value.as_ref(), arena, pool, spans);
-            let body = convert_stmt(&arm.body, arena, pool, spans);
-            arms.push(arena.alloc(Node::MatchArm { pattern, guard: None, body, span }));
+            let pattern = convert_expr(arm.value.as_ref(), arena, pool, spans, resolver);
+            let body = convert_stmt(&arm.body, arena, pool, spans, resolver);
+            arms.push(arena.alloc(Node::SwitchArm { value: pattern, body, span }));
         }
-        arena.alloc(Node::MatchExpression { value, arms, span })
+        let default = s.default.as_ref().map(|d| convert_stmt(d, arena, pool, spans, resolver));
+        arena.alloc(Node::SwitchStatement { discriminant: value, arms, default, span })
     } else if let Some(s) = any.downcast_ref::<ImportStatement>() {
+        let span = real_span(spans, s.span, resolver);
         let module_path: Vec<_> = s.path.value.split("::").map(|part| pool.intern(part)).collect();
         arena.alloc(Node::ImportStatement { module_path, alias: None, span })
     } else if let Some(s) = any.downcast_ref::<StructMethod>() {
+        let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.name.value);
         let mut params = Vec::new();
         // Reconstruct self parameter if receiver is present
@@ -294,7 +357,7 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
             params.push(arena.alloc(Node::FunctionParameter { name: pname, type_annotation, mutable: true, span }));
         }
         let return_type = s.return_type.as_ref().map(|rt| arena.alloc(Node::TypeAnnotation { name: pool.intern(&rt.value), params: Vec::new(), span }));
-        let body_stmts: Vec<NodeId> = s.body.statements.iter().map(|st| convert_stmt(st.as_ref(), arena, pool, spans)).collect();
+        let body_stmts: Vec<NodeId> = s.body.statements.iter().map(|st| convert_stmt(st.as_ref(), arena, pool, spans, resolver)).collect();
         let body = arena.alloc(Node::BlockStatement {
             statements: body_stmts,
             span,
@@ -305,176 +368,219 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
     }
 }
 
-fn convert_expr(expr: &dyn Expression, arena: &mut Arena<Node>, pool: &mut InternPool, spans: &mut crate::intern::SpanTable) -> NodeId {
+fn convert_expr(expr: &dyn Expression, arena: &mut Arena<Node>, pool: &mut InternPool, spans: &mut crate::intern::SpanTable, resolver: &dyn SourceSpanResolver) -> NodeId {
     let any = expr.as_any();
-    let span = dummy_span(spans);
 
     if let Some(e) = any.downcast_ref::<Identifier>() {
+        let span = real_span(spans, e.span, resolver);
         let name = pool.intern(&e.value);
         arena.alloc(Node::Identifier { name, span })
     } else if let Some(e) = any.downcast_ref::<IntegerLiteral>() {
+        let span = real_span(spans, e.span, resolver);
         arena.alloc(Node::NumberLiteral { value: e.value, span })
     } else if let Some(e) = any.downcast_ref::<FloatLiteral>() {
+        let span = real_span(spans, e.span, resolver);
         arena.alloc(Node::FloatLiteral { value: e.value, span })
     } else if let Some(e) = any.downcast_ref::<StringLiteral>() {
+        let span = real_span(spans, e.span, resolver);
         let value = pool.intern(&e.value);
         arena.alloc(Node::StringLiteral { value, span })
     } else if let Some(e) = any.downcast_ref::<BooleanLiteral>() {
+        let span = real_span(spans, e.span, resolver);
         arena.alloc(Node::BoolLiteral { value: e.value, span })
     } else if let Some(e) = any.downcast_ref::<PrefixExpression>() {
+        let span = real_span(spans, e.span, resolver);
         let operator = pool.intern(&e.operator);
-        let right = convert_expr(e.right.as_ref(), arena, pool, spans);
+        let right = convert_expr(e.right.as_ref(), arena, pool, spans, resolver);
         arena.alloc(Node::PrefixExpression { operator, right, span })
     } else if let Some(e) = any.downcast_ref::<InfixExpression>() {
-        let left = convert_expr(e.left.as_ref(), arena, pool, spans);
+        let span = real_span(spans, e.span, resolver);
+        let left = convert_expr(e.left.as_ref(), arena, pool, spans, resolver);
         let operator = pool.intern(&e.operator);
-        let right = convert_expr(e.right.as_ref(), arena, pool, spans);
+        let right = convert_expr(e.right.as_ref(), arena, pool, spans, resolver);
         arena.alloc(Node::InfixExpression { left, operator, right, span })
     } else if let Some(e) = any.downcast_ref::<CallExpression>() {
-        let function = convert_expr(e.function.as_ref(), arena, pool, spans);
+        let span = real_span(spans, e.span, resolver);
+        let function = convert_expr(e.function.as_ref(), arena, pool, spans, resolver);
         let mut arguments = Vec::new();
-        for a in &e.arguments { arguments.push(convert_expr(a.as_ref(), arena, pool, spans)); }
+        for a in &e.arguments { arguments.push(convert_expr(a.as_ref(), arena, pool, spans, resolver)); }
         let generic_args: Vec<NodeId> = e.generic_args.iter().map(|ga| {
             arena.alloc(Node::Identifier { name: pool.intern(ga), span })
         }).collect();
         arena.alloc(Node::CallExpression { function, arguments, generic_args, span })
     } else if let Some(e) = any.downcast_ref::<IndexExpression>() {
-        let left = convert_expr(e.left.as_ref(), arena, pool, spans);
-        let index = convert_expr(e.index.as_ref(), arena, pool, spans);
+        let span = real_span(spans, e.span, resolver);
+        let left = convert_expr(e.left.as_ref(), arena, pool, spans, resolver);
+        let index = convert_expr(e.index.as_ref(), arena, pool, spans, resolver);
         arena.alloc(Node::IndexExpression { left, index, span })
     } else if let Some(e) = any.downcast_ref::<ArrayLiteral>() {
+        let span = real_span(spans, e.span, resolver);
         let mut elements = Vec::new();
-        for el in &e.elements { elements.push(convert_expr(el.as_ref(), arena, pool, spans)); }
+        for el in &e.elements { elements.push(convert_expr(el.as_ref(), arena, pool, spans, resolver)); }
         arena.alloc(Node::ArrayLiteral { elements, span })
     } else if let Some(e) = any.downcast_ref::<FunctionLiteral>() {
-        let body = convert_stmt(&e.body, arena, pool, spans);
-        arena.alloc(Node::FunctionLiteral { params: Vec::new(), body, return_type: None, span })
+        let span = real_span(spans, e.span, resolver);
+        // E0.3.2-B1: carry closure parameters into the arena as
+        // FunctionParameter nodes so SemanticArena registers them in the
+        // closure scope (previously dropped → "متغير غير معروف" inside closures).
+        let params: Vec<NodeId> = e.parameters.iter().map(|p| {
+            let pspan = real_span(spans, p.span, resolver);
+            let name = pool.intern(&p.value);
+            arena.alloc(Node::FunctionParameter { name, type_annotation: None, mutable: false, span: pspan })
+        }).collect();
+        let body = convert_stmt(&e.body, arena, pool, spans, resolver);
+        arena.alloc(Node::FunctionLiteral { params, body, return_type: None, span })
     } else if let Some(e) = any.downcast_ref::<IfExpression>() {
-        let condition = convert_expr(e.condition.as_ref(), arena, pool, spans);
-        let consequence = convert_stmt(&e.consequence, arena, pool, spans);
-        let alternative = e.alternative.as_ref().map(|a| convert_stmt(a.as_ref(), arena, pool, spans));
+        let span = real_span(spans, e.span, resolver);
+        let condition = convert_expr(e.condition.as_ref(), arena, pool, spans, resolver);
+        let consequence = convert_stmt(&e.consequence, arena, pool, spans, resolver);
+        let alternative = e.alternative.as_ref().map(|a| convert_stmt(a.as_ref(), arena, pool, spans, resolver));
         arena.alloc(Node::IfExpression { condition, consequence, alternative, span })
     } else if let Some(e) = any.downcast_ref::<MatchExpression>() {
-        let value = convert_expr(e.expression.as_ref(), arena, pool, spans);
+        let span = real_span(spans, e.span, resolver);
+        let value = convert_expr(e.expression.as_ref(), arena, pool, spans, resolver);
         let mut arms = Vec::new();
         for arm in &e.arms {
-            let pattern = convert_pattern(&arm.pattern, arena, pool, spans);
-            let body = convert_expr(arm.consequence.as_ref(), arena, pool, spans);
+            let pattern = convert_pattern(&arm.pattern, arena, pool, spans, resolver);
+            let body = convert_expr(arm.consequence.as_ref(), arena, pool, spans, resolver);
             arms.push(arena.alloc(Node::MatchArm { pattern, guard: None, body, span }));
         }
         arena.alloc(Node::MatchExpression { value, arms, span })
     } else if let Some(e) = any.downcast_ref::<StructLiteral>() {
+        let span = real_span(spans, e.span, resolver);
         let name = pool.intern(&e.struct_type.value);
         let mut fields = Vec::new();
         for f in &e.fields {
             let fname = pool.intern(&f.name.value);
-            let value = convert_expr(f.value.as_ref(), arena, pool, spans);
+            let value = convert_expr(f.value.as_ref(), arena, pool, spans, resolver);
             fields.push(arena.alloc(Node::StructFieldValue { name: fname, value, span }));
         }
         arena.alloc(Node::StructLiteral { name, fields, span })
     } else if let Some(e) = any.downcast_ref::<FieldAccess>() {
+        let span = real_span(spans, e.span, resolver);
         let field = pool.intern(&e.field.value);
-        let obj = convert_expr(e.object.as_ref(), arena, pool, spans);
+        let obj = convert_expr(e.object.as_ref(), arena, pool, spans, resolver);
         arena.alloc(Node::FieldAccess { object: obj, field, span })
     } else if let Some(e) = any.downcast_ref::<MethodCall>() {
+        let span = real_span(spans, e.span, resolver);
         let method = pool.intern(&e.method.value);
-        let obj = convert_expr(e.object.as_ref(), arena, pool, spans);
+        let obj = convert_expr(e.object.as_ref(), arena, pool, spans, resolver);
         let mut args = Vec::new();
-        for a in &e.arguments { args.push(convert_expr(a.as_ref(), arena, pool, spans)); }
+        for a in &e.arguments { args.push(convert_expr(a.as_ref(), arena, pool, spans, resolver)); }
         arena.alloc(Node::MethodCall { object: obj, method, arguments: args, span })
     } else if let Some(e) = any.downcast_ref::<EnumConstructor>() {
+        let span = real_span(spans, e.span, resolver);
         let ename = pool.intern(&format!("{}::{}", e.enum_name.value, e.variant_name.value));
         let function = arena.alloc(Node::Identifier { name: ename, span });
         let mut arguments = Vec::new();
-        for a in &e.arguments { arguments.push(convert_expr(a.as_ref(), arena, pool, spans)); }
+        for a in &e.arguments { arguments.push(convert_expr(a.as_ref(), arena, pool, spans, resolver)); }
         arena.alloc(Node::CallExpression { function, arguments, generic_args: vec![], span })
     } else if let Some(e) = any.downcast_ref::<EnumVariantAccess>() {
+        let span = real_span(spans, e.enum_type.span, resolver);
         let name = pool.intern(&format!("{}::{}", e.enum_type.value, e.variant.value));
         arena.alloc(Node::Identifier { name, span })
-    } else if any.downcast_ref::<NoneExpression>().is_some() {
+    } else if let Some(e) = any.downcast_ref::<NoneExpression>() {
+        let span = real_span(spans, e.span, resolver);
         let name = pool.intern("لا_شئ");
         arena.alloc(Node::Identifier { name, span })
-    } else if any.downcast_ref::<NullExpression>().is_some() {
+    } else if let Some(e) = any.downcast_ref::<NullExpression>() {
+        let span = real_span(spans, e.span, resolver);
         let name = pool.intern("فارغ");
         arena.alloc(Node::Identifier { name, span })
     } else if let Some(e) = any.downcast_ref::<ReferenceExpression>() {
-        let target = convert_expr(e.expression.as_ref(), arena, pool, spans);
+        let span = real_span(spans, e.span, resolver);
+        let target = convert_expr(e.expression.as_ref(), arena, pool, spans, resolver);
         arena.alloc(Node::ReferenceExpression { target, mutable: e.is_mutable, span })
     } else if let Some(e) = any.downcast_ref::<DereferenceExpression>() {
-        convert_expr(e.expression.as_ref(), arena, pool, spans)
+        convert_expr(e.expression.as_ref(), arena, pool, spans, resolver)
     } else if let Some(e) = any.downcast_ref::<AwaitExpression>() {
-        convert_expr(e.value.as_ref(), arena, pool, spans)
+        convert_expr(e.value.as_ref(), arena, pool, spans, resolver)
     } else if let Some(e) = any.downcast_ref::<TryCatchExpression>() {
+        let span = real_span(spans, e.span, resolver);
         let fname = pool.intern("جرب");
         let function = arena.alloc(Node::Identifier { name: fname, span });
-        let try_block = convert_stmt(&e.try_block, arena, pool, spans);
-        let catch_block = convert_stmt(&e.catch_block, arena, pool, spans);
+        let try_block = convert_stmt(&e.try_block, arena, pool, spans, resolver);
+        let catch_block = convert_stmt(&e.catch_block, arena, pool, spans, resolver);
         arena.alloc(Node::CallExpression { function, arguments: vec![try_block, catch_block], generic_args: vec![], span })
     } else if let Some(e) = any.downcast_ref::<ThrowExpression>() {
-        convert_expr(e.value.as_ref(), arena, pool, spans)
+        convert_expr(e.value.as_ref(), arena, pool, spans, resolver)
     } else if let Some(e) = any.downcast_ref::<ClosureLiteral>() {
-        let body = convert_stmt(&e.body, arena, pool, spans);
-        arena.alloc(Node::FunctionLiteral { params: Vec::new(), body, return_type: None, span })
+        let span = real_span(spans, e.span, resolver);
+        // E0.3.2-B1: same as FunctionLiteral above — pipe-params must reach
+        // the arena so the closure scope knows its own parameters.
+        let params: Vec<NodeId> = e.parameters.iter().map(|p| {
+            let pspan = real_span(spans, p.span, resolver);
+            let name = pool.intern(&p.value);
+            arena.alloc(Node::FunctionParameter { name, type_annotation: None, mutable: false, span: pspan })
+        }).collect();
+        let body = convert_stmt(&e.body, arena, pool, spans, resolver);
+        arena.alloc(Node::FunctionLiteral { params, body, return_type: None, span })
     } else if let Some(e) = any.downcast_ref::<ConditionalExpression>() {
-        let discriminant = e.discriminant.as_ref().map(|d| convert_expr(d.as_ref(), arena, pool, spans));
+        let span = real_span(spans, e.span, resolver);
+        let discriminant = e.discriminant.as_ref().map(|d| convert_expr(d.as_ref(), arena, pool, spans, resolver));
         let branches = e.branches.iter().map(|branch| ArenaConditionalBranch {
             kind: match &branch.kind {
-                ConditionalBranchKind::Condition(c) => ArenaConditionalBranchKind::Condition(convert_expr(c.as_ref(), arena, pool, spans)),
+                ConditionalBranchKind::Condition(c) => ArenaConditionalBranchKind::Condition(convert_expr(c.as_ref(), arena, pool, spans, resolver)),
                 ConditionalBranchKind::IfLet(p, i) => {
                     // extract string from Pattern::Binding (or use placeholder for other patterns)
                     let name = match p {
                         Pattern::Binding(s) => s.clone(),
                         _ => "p".to_string(),
                     };
-                    ArenaConditionalBranchKind::IfLet(pool.intern(&name), convert_expr(i.as_ref(), arena, pool, spans))
+                    ArenaConditionalBranchKind::IfLet(pool.intern(&name), convert_expr(i.as_ref(), arena, pool, spans, resolver))
                 },
-                ConditionalBranchKind::Pattern(p) => ArenaConditionalBranchKind::Pattern(convert_pattern(p, arena, pool, spans)),
-                ConditionalBranchKind::SwitchValue(v) => ArenaConditionalBranchKind::SwitchValue(convert_expr(v.as_ref(), arena, pool, spans)),
+                ConditionalBranchKind::Pattern(p) => ArenaConditionalBranchKind::Pattern(convert_pattern(p, arena, pool, spans, resolver)),
+                ConditionalBranchKind::SwitchValue(v) => ArenaConditionalBranchKind::SwitchValue(convert_expr(v.as_ref(), arena, pool, spans, resolver)),
                 ConditionalBranchKind::Default => ArenaConditionalBranchKind::Default,
             },
-            consequence: convert_expr(branch.consequence.as_ref(), arena, pool, spans),
+            consequence: convert_expr(branch.consequence.as_ref(), arena, pool, spans, resolver),
         }).collect();
-        let default = e.default.as_ref().map(|d| convert_expr(d.as_ref(), arena, pool, spans));
+        let default = e.default.as_ref().map(|d| convert_expr(d.as_ref(), arena, pool, spans, resolver));
         arena.alloc(Node::ConditionalExpression { discriminant, branches, default, span })
     } else if let Some(e) = any.downcast_ref::<LoopExpression>() {
+        let span = real_span(spans, e.span, resolver);
         let kind = match &e.kind {
-            LoopKind::While(c) => ArenaLoopKind::While(convert_expr(c.as_ref(), arena, pool, spans)),
-            LoopKind::Repeat(count) => ArenaLoopKind::Repeat(convert_expr(count.as_ref(), arena, pool, spans)),
+            LoopKind::While(c) => ArenaLoopKind::While(convert_expr(c.as_ref(), arena, pool, spans, resolver)),
+            LoopKind::Repeat(count) => ArenaLoopKind::Repeat(convert_expr(count.as_ref(), arena, pool, spans, resolver)),
         };
-        let body = convert_stmt(&e.body, arena, pool, spans);
+        let body = convert_stmt(&e.body, arena, pool, spans, resolver);
         arena.alloc(Node::LoopExpression { kind, body, span })
     } else if let Some(e) = any.downcast_ref::<WhileExpression>() {
+        let span = real_span(spans, e.span, resolver);
         let fname = pool.intern("بينما");
         let function = arena.alloc(Node::Identifier { name: fname, span });
-        let condition = convert_expr(e.condition.as_ref(), arena, pool, spans);
-        let body = convert_stmt(&e.body, arena, pool, spans);
+        let condition = convert_expr(e.condition.as_ref(), arena, pool, spans, resolver);
+        let body = convert_stmt(&e.body, arena, pool, spans, resolver);
         arena.alloc(Node::CallExpression { function, arguments: vec![condition, body], generic_args: vec![], span })
     } else if let Some(e) = any.downcast_ref::<BlockExpression>() {
-        convert_stmt(&e.block, arena, pool, spans)
+        convert_stmt(&e.block, arena, pool, spans, resolver)
     } else if let Some(e) = any.downcast_ref::<RepeatExpression>() {
+        let span = real_span(spans, e.span, resolver);
         let fname = pool.intern("كرر");
         let function = arena.alloc(Node::Identifier { name: fname, span });
-        let count = convert_expr(e.count.as_ref(), arena, pool, spans);
-        let body = convert_stmt(&e.body, arena, pool, spans);
+        let count = convert_expr(e.count.as_ref(), arena, pool, spans, resolver);
+        let body = convert_stmt(&e.body, arena, pool, spans, resolver);
         arena.alloc(Node::CallExpression { function, arguments: vec![count, body], generic_args: vec![], span })
     } else if let Some(e) = any.downcast_ref::<SomeExpression>() {
-        convert_expr(e.value.as_ref(), arena, pool, spans)
+        convert_expr(e.value.as_ref(), arena, pool, spans, resolver)
     } else if let Some(e) = any.downcast_ref::<SliceExpression>() {
-        convert_expr(e.array.as_ref(), arena, pool, spans)
+        convert_expr(e.array.as_ref(), arena, pool, spans, resolver)
     } else if let Some(e) = any.downcast_ref::<CastExpression>() {
-        convert_expr(e.expression.as_ref(), arena, pool, spans)
+        convert_expr(e.expression.as_ref(), arena, pool, spans, resolver)
     } else if let Some(e) = any.downcast_ref::<QuestionExpression>() {
-        convert_expr(e.expression.as_ref(), arena, pool, spans)
+        convert_expr(e.expression.as_ref(), arena, pool, spans, resolver)
     } else if let Some(e) = any.downcast_ref::<IfLetExpression>() {
-        let condition = convert_expr(e.initializer.as_ref(), arena, pool, spans);
-        let consequence = convert_stmt(&e.consequence, arena, pool, spans);
-        let alternative = e.alternative.as_ref().map(|a| convert_stmt(a.as_ref(), arena, pool, spans));
+        let span = real_span(spans, e.span, resolver);
+        let condition = convert_expr(e.initializer.as_ref(), arena, pool, spans, resolver);
+        let consequence = convert_stmt(&e.consequence, arena, pool, spans, resolver);
+        let alternative = e.alternative.as_ref().map(|a| convert_stmt(a.as_ref(), arena, pool, spans, resolver));
         arena.alloc(Node::IfExpression { condition, consequence, alternative, span })
     } else if let Some(e) = any.downcast_ref::<WhileLetExpression>() {
+        let span = real_span(spans, e.span, resolver);
         let fname = pool.intern("بينما");
         let function = arena.alloc(Node::Identifier { name: fname, span });
-        let init = convert_expr(e.initializer.as_ref(), arena, pool, spans);
-        let body = convert_stmt(&e.body, arena, pool, spans);
+        let init = convert_expr(e.initializer.as_ref(), arena, pool, spans, resolver);
+        let body = convert_stmt(&e.body, arena, pool, spans, resolver);
         arena.alloc(Node::CallExpression { function, arguments: vec![init, body], generic_args: vec![], span })
     } else {
         panic!("ICE-022: Unknown expression type in converter — exhaustive match broken");
@@ -653,7 +759,7 @@ use crate::source_manager::FileId;
     }
 }
 
-fn convert_pattern(pattern: &Pattern, arena: &mut Arena<Node>, pool: &mut InternPool, spans: &mut crate::intern::SpanTable) -> NodeId {
+fn convert_pattern(pattern: &Pattern, arena: &mut Arena<Node>, pool: &mut InternPool, spans: &mut crate::intern::SpanTable, resolver: &dyn SourceSpanResolver) -> NodeId {
     let span = dummy_span(spans);
     match pattern {
         Pattern::Wildcard => arena.alloc(Node::PatternWildcard { span }),
@@ -681,12 +787,12 @@ fn convert_pattern(pattern: &Pattern, arena: &mut Arena<Node>, pool: &mut Intern
         }
         Pattern::Struct { struct_name: _, fields } => {
             let mut f = Vec::new();
-            for pf in fields { f.push((pool.intern(&pf.name), convert_pattern(&pf.pattern, arena, pool, spans))); }
+            for pf in fields { f.push((pool.intern(&pf.name), convert_pattern(&pf.pattern, arena, pool, spans, resolver))); }
             arena.alloc(Node::PatternStruct { name: pool.intern(""), fields: f, rest: false, span })
         }
         Pattern::Array { patterns, rest: _ } => {
             let mut ids = Vec::new();
-            for p in patterns { ids.push(convert_pattern(p, arena, pool, spans)); }
+            for p in patterns { ids.push(convert_pattern(p, arena, pool, spans, resolver)); }
             arena.alloc(Node::PatternOr { patterns: ids, span })
         }
         Pattern::Range { start, end, inclusive: _ } => {
@@ -696,7 +802,7 @@ fn convert_pattern(pattern: &Pattern, arena: &mut Arena<Node>, pool: &mut Intern
         }
         Pattern::Or(pats) => {
             let mut ids = Vec::new();
-            for p in pats { ids.push(convert_pattern(p, arena, pool, spans)); }
+            for p in pats { ids.push(convert_pattern(p, arena, pool, spans, resolver)); }
             arena.alloc(Node::PatternOr { patterns: ids, span })
         }
     }

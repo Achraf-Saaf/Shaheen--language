@@ -277,7 +277,20 @@ impl<'a> MirToIr<'a> {
         // Character functions
         self.ir_lines
             .push("declare i64 @shahin_char_at(i8*, i64)".to_string());
-        // Array functions
+        // Array functions — B.2 typed ABI
+        self.ir_lines
+            .push("declare i8* @shahin_array_new_typed(i64, i64)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_array_copy_out(i8*, i64, i8*, i64)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_array_copy_in(i8*, i64, i8*, i64)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_array_push_copy(i8*, i8*, i64)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_array_length(i8*)".to_string());
+        self.ir_lines
+            .push("declare i8* @shahin_array_element_ptr(i8*, i64)".to_string());
+        // Legacy array functions (compatibility layer)
         self.ir_lines
             .push("declare i8* @shahin_array_new(i64)".to_string());
         self.ir_lines
@@ -285,9 +298,13 @@ impl<'a> MirToIr<'a> {
         self.ir_lines
             .push("declare void @shahin_array_set(i8*, i64, i8*)".to_string());
         self.ir_lines
-            .push("declare i64 @shahin_array_length(i8*)".to_string());
-        self.ir_lines
             .push("declare i8* @shahin_array_push(i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_array_free(i8*)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_array_free_elements(i8*, i64, i64)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_array_drop_elements(i8*)".to_string());
         // 2D Array functions
         self.ir_lines
             .push("declare i8* @shahin_array2d_new(i64, i64)".to_string());
@@ -391,12 +408,26 @@ impl<'a> MirToIr<'a> {
 
     /// Add implementations for Arabic stdlib functions
     fn add_stdlib_implementations(&mut self) {
-        // اطبع_عدد - wrapper around print_i64
         self.ir_lines.push("; Arabic stdlib function implementations".to_string());
+        // اطبع_عدد - wrapper around print_i64
         self.ir_lines.push("define void @w_x627x637x628x639_x639x62fx62f(i64 %value) {".to_string());
         self.ir_lines.push("entry:".to_string());
         self.ir_lines.push("  call void @print_i64(i64 %value)".to_string());
         self.ir_lines.push("  ret void".to_string());
+        self.ir_lines.push("}".to_string());
+        self.ir_lines.push(String::new());
+        // اطبع_عشري - wrapper around print_double
+        self.ir_lines.push("define void @w_x627x637x628x639_x639x634x631x64a(double %value) {".to_string());
+        self.ir_lines.push("entry:".to_string());
+        self.ir_lines.push("  call void @print_double(double %value)".to_string());
+        self.ir_lines.push("  ret void".to_string());
+        self.ir_lines.push("}".to_string());
+        self.ir_lines.push(String::new());
+        // جذر - wrapper around shahin_math_sqrt
+        self.ir_lines.push("define double @w_x62cx630x631(double %value) {".to_string());
+        self.ir_lines.push("entry:".to_string());
+        self.ir_lines.push("  %result = call double @shahin_math_sqrt(double %value)".to_string());
+        self.ir_lines.push("  ret double %result".to_string());
         self.ir_lines.push("}".to_string());
         self.ir_lines.push(String::new());
     }
@@ -423,7 +454,7 @@ impl<'a> MirToIr<'a> {
 
         if let Some(func) = entry_functions.first() {
             if let Some(ref name) = func.name {
-                target_func_name = Some(name.clone());
+                target_func_name = Some(self.sanitize_name(name));
             }
         }
 
@@ -434,7 +465,7 @@ impl<'a> MirToIr<'a> {
                 if let Some(ref name) = func.name {
                     for main_name in &main_names {
                         if name == *main_name {
-                            target_func_name = Some(name.clone());
+                            target_func_name = Some(self.sanitize_name(name));
                             break;
                         }
                     }
@@ -451,12 +482,12 @@ impl<'a> MirToIr<'a> {
                 if let Some(ref name) = func.name {
                     // Check for Arabic main patterns
                     if name.contains("x627") && name.contains("x644") && name.contains("x631") {
-                        target_func_name = Some(name.clone());
+                        target_func_name = Some(self.sanitize_name(name));
                         break;
                     }
                     // Also try the اله variant (الرئيسيه)
                     if name.contains("x627") && name.contains("x644") && name.contains("x62a") {
-                        target_func_name = Some(name.clone());
+                        target_func_name = Some(self.sanitize_name(name));
                         break;
                     }
                 }
@@ -481,7 +512,7 @@ impl<'a> MirToIr<'a> {
                             });
 
                         if !is_struct_method && func.param_count == 0 {
-                            target_func_name = Some(name.clone());
+                            target_func_name = Some(self.sanitize_name(name));
                             break;
                         }
                     }
@@ -623,7 +654,13 @@ impl<'a> MirToIr<'a> {
         llvm_audit.log();
 
         // Validate INV-MD40
-        typevar_audit::validate_inv_md40("LLVM IR Generation", llvm_audit.typevar_count);
+        if !typevar_audit::validate_inv_md40("LLVM IR Generation", llvm_audit.typevar_count) {
+            panic!(
+                "ICE (E0.2.3): INV-MD40 violation — {} unresolved TypeVar(s) reached LLVM IR generation. \
+                 TypeVars must be resolved during monomorphization before IR emission.",
+                llvm_audit.typevar_count
+            );
+        }
 
         match ty {
             ShahinType::Void => "void".to_string(),
@@ -635,18 +672,14 @@ impl<'a> MirToIr<'a> {
             ShahinType::Float | ShahinType::Float64 | ShahinType::Float32 => "double".to_string(),
             ShahinType::Str => "i8*".to_string(),
             ShahinType::TypeVar(id) => {
-                // P0: TypeVar Resolution - This is a critical architectural bug
-                // TypeVars should be resolved during monomorphization before MIR generation
-                // If we reach here, it means the type information was lost in the pipeline
-                eprintln!(
-                    "ERROR: unresolved TypeVar({}) in IR generation - this indicates a monomorphization failure",
+                // E0.2.3 INV-E0.2.3: Unresolved TypeVars must never reach IR generation.
+                // This is a hard ICE — the monomorphization pipeline failed to resolve all type variables.
+                panic!(
+                    "ICE (E0.2.3): Unresolved TypeVar({}) in LLVM IR generation. \
+                     TypeVars must be fully resolved during monomorphization. \
+                     This indicates lost type information between Semantic Analysis and IR emission.",
                     id
                 );
-                eprintln!("This violates the TypeVar Resolution invariant (INV-MD40)");
-                eprintln!("Type information was lost between Semantic Analysis and LLVM IR generation");
-                // As a temporary fallback, use i64 to avoid crashing
-                // TODO: Remove this fallback once monomorphization is fixed
-                "i64".to_string()
             }
             ShahinType::Struct(_name, fields) => {
                 // Generate inline struct type definition
@@ -732,7 +765,19 @@ impl<'a> MirToIr<'a> {
             }
         }
 
-        // First, check instantiated_struct_types for generic struct instantiations
+        // B.3.4 Authority switch: Arena is primary, legacy is fallback
+        // Arena lookup: resolve struct fields by name
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
+            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
+                for (i, (field_name, _field_type)) in fields.iter().enumerate() {
+                    if self.type_arena.pool().get(*field_name) == field {
+                        return i;
+                    }
+                }
+            }
+        }
+
+        // Legacy fallback: check instantiated_struct_types for generic struct instantiations
         for (inst_name, inst_ty) in &self.instantiated_struct_types {
             let normalized_inst = inst_name.replace('\u{0647}', "\u{0629}");
             if normalized_inst == normalized_type || inst_name.contains(&normalized_type) {
@@ -746,16 +791,6 @@ impl<'a> MirToIr<'a> {
             }
         }
 
-        // Arena lookup: resolve struct fields by name
-        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
-            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
-                for (i, (field_name, _field_type)) in fields.iter().enumerate() {
-                    if self.type_arena.pool().get(*field_name) == field {
-                        return i;
-                    }
-                }
-            }
-        }
         0 // Default to first field
     }
 
@@ -775,7 +810,18 @@ impl<'a> MirToIr<'a> {
             return "{ i64, i64 }".to_string(); // Default: tag + data as i64
         }
 
-        // First, check instantiated_struct_types for generic struct instantiations
+        // B.3.4 Authority: arena lookup first for struct IR type
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
+            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
+                let field_types: Vec<String> = fields
+                    .iter()
+                    .map(|(_field_name, field_tid)| self.mir_type_to_ir(*field_tid))
+                    .collect();
+                return format!("{{ {} }}", field_types.join(", "));
+            }
+        }
+
+        // Legacy fallback: check instantiated_struct_types for generic struct instantiations
         for (inst_name, inst_ty) in &self.instantiated_struct_types {
             let normalized_inst = inst_name.replace('\u{0647}', "\u{0629}");
             if normalized_inst == normalized_type || inst_name.contains(&normalized_type) {
@@ -786,17 +832,6 @@ impl<'a> MirToIr<'a> {
                         .collect();
                     return format!("{{ {} }}", field_types.join(", "));
                 }
-            }
-        }
-
-        // Arena lookup: find struct fields by name
-        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
-            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
-                let field_types: Vec<String> = fields
-                    .iter()
-                    .map(|(_field_name, field_tid)| self.mir_type_to_ir(*field_tid))
-                    .collect();
-                return format!("{{ {} }}", field_types.join(", "));
             }
         }
 
@@ -818,7 +853,18 @@ impl<'a> MirToIr<'a> {
             } // Use i64 for simple enum values
         }
 
-        // First, check instantiated_struct_types for generic struct instantiations
+        // B.3.4 Authority: arena lookup first
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
+            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
+                for (field_name, field_tid) in fields.iter() {
+                    if self.type_arena.pool().get(*field_name) == field {
+                        return self.mir_type_to_ir(*field_tid);
+                    }
+                }
+            }
+        }
+
+        // Legacy fallback: check instantiated_struct_types for generic struct instantiations
         for (inst_name, inst_ty) in &self.instantiated_struct_types {
             let normalized_inst = inst_name.replace('\u{0647}', "\u{0629}");
             if normalized_inst == normalized_type || inst_name.contains(&normalized_type) {
@@ -831,23 +877,24 @@ impl<'a> MirToIr<'a> {
                 }
             }
         }
-
-        // Arena lookup: find struct field by name
-        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
-            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
-                for (field_name, field_tid) in fields.iter() {
-                    if self.type_arena.pool().get(*field_name) == field {
-                        return self.mir_type_to_ir(*field_tid);
-                    }
-                }
-            }
-        }
         "i32".to_string() // Default
     }
 
     fn get_struct_field_shahin_type(&self, struct_type: &str, field: &str) -> Option<ShahinType> {
         let normalized_type = struct_type.replace('\u{0647}', "\u{0629}");
 
+        // B.3.4 Authority: arena lookup first
+        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
+            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
+                for (field_name, field_tid) in fields.iter() {
+                    if self.type_arena.pool().get(*field_name) == field {
+                        return Some(self.type_arena.type_id_to_shahin_type(*field_tid));
+                    }
+                }
+            }
+        }
+
+        // Legacy fallback
         for (inst_name, inst_ty) in &self.instantiated_struct_types {
             let normalized_inst = inst_name.replace('\u{0647}', "\u{0629}");
             if normalized_inst == normalized_type || inst_name.contains(&normalized_type) {
@@ -856,17 +903,6 @@ impl<'a> MirToIr<'a> {
                         if field_name == field {
                             return Some(field_type.clone());
                         }
-                    }
-                }
-            }
-        }
-
-        // Arena lookup
-        if let Some(type_id) = self.type_arena.lookup_type_id_by_name(&normalized_type) {
-            if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
-                for (field_name, field_tid) in fields.iter() {
-                    if self.type_arena.pool().get(*field_name) == field {
-                        return Some(self.type_arena.type_id_to_shahin_type(*field_tid));
                     }
                 }
             }
@@ -991,6 +1027,10 @@ impl<'a> MirToIr<'a> {
         // Parameters are locals 0..param_count-1, temporaries follow after
         for (idx, local) in mir.locals.iter().enumerate() {
             let type_name = self.mir_type_to_ir(local.ty);
+            // Skip alloca for void-typed locals (void has no storage in LLVM IR)
+            if type_name == "void" {
+                continue;
+            }
             let alignment = self.get_alignment(&local.ty);
             self.ir_lines.push(format!(
                 "  %{} = alloca {}, align {}",
@@ -1085,9 +1125,64 @@ impl<'a> MirToIr<'a> {
                     self.emit_field_drops(dest, base_type, field_ty, local_id, &child_indices);
                 }
             }
-            ShahinType::Str | ShahinType::Pointer(_) | ShahinType::Ref(_, _) | ShahinType::Region(_) | ShahinType::Array(..) | ShahinType::Future(_) => {
+            ShahinType::Array(inner, _) => {
+                let field_ir_type = "i8*";
+                let gep_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = getelementptr {}, {}* {} {}",
+                    gep_reg, base_type, base_type, dest, if gep_indices.is_empty() { String::new() } else if gep_indices.len() == 1 { format!(", i32 {}", gep_indices[0]) } else { let first = format!("i32 {}", gep_indices[0]); let rest: String = gep_indices[1..].iter().map(|i| format!(", i64 {}", i)).collect(); format!(", {}, {}", first, rest) }
+                ));
+                let load_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = load {}, {}* %{}",
+                    load_reg, field_ir_type, field_ir_type, gep_reg
+                ));
+                let i8ptr_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = bitcast {} %{} to i8*",
+                    i8ptr_reg, field_ir_type, load_reg
+                ));
+                let is_null_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = icmp eq i8* %{}, null",
+                    is_null_reg, i8ptr_reg
+                ));
+                let label_id = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  br i1 %{}, label %fdrop_skip_{}, label %fdrop_free_{}",
+                    is_null_reg, label_id, label_id
+                ));
+                self.ir_lines.push(format!("fdrop_free_{}:", label_id));
+                if self.type_needs_drop_for_elements(inner) {
+                    self.ir_lines.push(format!("  call void @shahin_array_drop_elements(i8* %{})", i8ptr_reg));
+                } else {
+                    self.ir_lines.push(format!("  call void @shahin_array_free(i8* %{})", i8ptr_reg));
+                }
+                self.ir_lines.push(format!("  br label %fdrop_skip_{}", label_id));
+                self.ir_lines.push(format!("fdrop_skip_{}:", label_id));
+                self.ir_lines.push(format!(
+                    "  store {} null, {}* {}",
+                    field_ir_type, field_ir_type, gep_reg
+                ));
+            }
+            ShahinType::Str | ShahinType::Pointer(_) | ShahinType::Ref(_, _) | ShahinType::Region(_) | ShahinType::Future(_) => {
                 let field_ir_type = self.shahin_type_to_ir(shahin_type);
-                let indices_str: String = gep_indices.iter().map(|i| format!(", i32 {}", i)).collect();
+                // Use i64 for array indices, i32 for struct field indices
+                let indices_str: String = if gep_indices.is_empty() {
+                    String::new()
+                } else if gep_indices.len() == 1 {
+                    format!(", i32 {}", gep_indices[0])
+                } else {
+                    // First index is struct field (i32), rest are array indices (i64)
+                    let first = format!("i32 {}", gep_indices[0]);
+                    let rest: String = gep_indices[1..].iter().map(|i| format!(", i64 {}", i)).collect();
+                    format!(", {}, {}", first, rest)
+                };
                 let gep_reg = self.next_reg;
                 self.next_reg += 1;
                 self.ir_lines.push(format!(
@@ -1177,6 +1272,17 @@ impl<'a> MirToIr<'a> {
                 ));
             }
             _ => {} // Primitives and other types don't need dropping
+        }
+    }
+
+    /// Check if an array element type needs element-level drop (non-Copy)
+    fn type_needs_drop_for_elements(&self, ty: &ShahinType) -> bool {
+        match ty {
+            ShahinType::Str | ShahinType::Pointer(_) => true,
+            ShahinType::Struct(_, fields) => fields.iter().any(|(_, f)| self.type_needs_drop_for_elements(f)),
+            ShahinType::Array(inner, _) => self.type_needs_drop_for_elements(inner),
+            ShahinType::Optional(inner) => self.type_needs_drop_for_elements(inner),
+            _ => false,
         }
     }
 
@@ -1347,10 +1453,17 @@ impl<'a> MirToIr<'a> {
         field_type: &str,
         indices: &[u32],
     ) {
-        let indices_str: String = indices
-            .iter()
-            .map(|i| format!(", i32 {}", i))
-            .collect();
+        // Use i64 for array indices, i32 for struct field indices
+        let indices_str: String = if indices.is_empty() {
+            String::new()
+        } else if indices.len() == 1 {
+            format!(", i32 {}", indices[0])
+        } else {
+            // First index is struct field (i32), rest are array indices (i64)
+            let first = format!("i32 {}", indices[0]);
+            let rest: String = indices[1..].iter().map(|i| format!(", i64 {}", i)).collect();
+            format!(", {}, {}", first, rest)
+        };
         let gep_reg = self.next_reg;
         self.next_reg += 1;
         self.ir_lines.push(format!(
@@ -1378,10 +1491,17 @@ impl<'a> MirToIr<'a> {
     ) {
         match shahin_ty {
             ShahinType::Str => {
-                let indices_str: String = gep_indices
-                    .iter()
-                    .map(|i| format!(", i32 {}", i))
-                    .collect();
+                // Use i64 for array indices, i32 for struct field indices
+                let indices_str: String = if gep_indices.is_empty() {
+                    String::new()
+                } else if gep_indices.len() == 1 {
+                    format!(", i32 {}", gep_indices[0])
+                } else {
+                    // First index is struct field (i32), rest are array indices (i64)
+                    let first = format!("i32 {}", gep_indices[0]);
+                    let rest: String = gep_indices[1..].iter().map(|i| format!(", i64 {}", i)).collect();
+                    format!(", {}, {}", first, rest)
+                };
                 let gep_reg = self.next_reg;
                 self.next_reg += 1;
                 self.ir_lines.push(format!(
@@ -1498,9 +1618,15 @@ impl<'a> MirToIr<'a> {
             if let Projection::Field(idx) = proj {
                 let reg = self.next_reg;
                 self.next_reg += 1;
+                // For arrays (i8*), use i64 indices instead of i32
+                let index_type = if ir_ty == "i8*" || ir_ty == "i8**" {
+                    "i64"
+                } else {
+                    "i32"
+                };
                 self.ir_lines.push(format!(
-                    "  %{} = getelementptr {}, {}* {}, i32 0, i32 {}",
-                    reg, ir_ty, ir_ty, ptr, idx
+                    "  %{} = getelementptr {}, {}* {}, i32 0, {} {}",
+                    reg, ir_ty, ir_ty, ptr, index_type, idx
                 ));
                 ptr = format!("%{}", reg);
                 match &shahin_ty {
@@ -1709,6 +1835,52 @@ impl<'a> MirToIr<'a> {
                         ));
                     }
                 } else {
+                    // Check if this is a Copy of a Str type - need strdup + null instead of shallow copy
+                    let is_str_copy = if let Operand::Copy(_, p) = operand {
+                        if p.projection().is_empty() {
+                            if let Some(shahin_ty) =
+                                self.local_shahin_types.get(&p.local()).cloned()
+                            {
+                                matches!(shahin_ty, ShahinType::Str)
+                            } else {
+                                false
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+
+                    if is_str_copy {
+                        // Copy of a string: strdup the source to give the destination
+                        // its own allocation, then null the source so its Drop is a no-op.
+                        if let Operand::Copy(_, p) = operand {
+                            let src_type = self.local_types.get(&p.local()).cloned().unwrap_or_else(|| "i8*".to_string());
+                            let src_dest = self.place_to_string(p);
+                            let load_reg = self.next_reg;
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  %{} = load {}, {}* {}",
+                                load_reg, src_type, src_type, src_dest
+                            ));
+                            let dup_reg = self.next_reg;
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  %{} = call i8* @shahin_strdup(i8* %{})",
+                                dup_reg, load_reg
+                            ));
+                            self.ir_lines.push(format!(
+                                "  store {} %{}, {}* {}",
+                                place_type, dup_reg, place_type, dest
+                            ));
+                            // Null the source so its Drop is a no-op
+                            self.ir_lines.push(format!(
+                                "  store {} null, {}* {}",
+                                src_type, src_type, src_dest
+                            ));
+                        }
+                    } else {
                     // For Copy/Move operands, we need to load the value first, then store
                     // This handles both scalar values and struct values
                     let load_reg = self.next_reg;
@@ -1760,6 +1932,7 @@ impl<'a> MirToIr<'a> {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -2162,12 +2335,6 @@ impl<'a> MirToIr<'a> {
                 // Generate field access: getelementptr then load then store
                 let obj_str = self.operand_to_ptr_string(object);
                 if obj_str == "null" || obj_str == "0" {
-                    eprintln!(
-                        "[SH-DBG3] FieldAccess NULL-OBJ field='{}' struct_type='{}' obj_str='{}'",
-                        field,
-                        struct_type,
-                        obj_str
-                    );
                 }
 
                 // Get field offset from struct type
@@ -2699,6 +2866,17 @@ impl<'a> MirToIr<'a> {
                     }
                 }
 
+                // B.2.3: Typed array operation interception
+                // When the array argument has ShahinType::Array(elem, _), replace
+                // shahin_array_get/set/push with typed copy_out/copy_in/push_copy
+                let func_name_raw = func_str.trim_start_matches('@').to_string();
+                if let Some(typed_result) = self.try_typed_array_call(
+                    &func_name_raw, &args, destination, *target,
+                ) {
+                    self.ir_lines.extend(typed_result);
+                    return;
+                }
+
                 // Check if this is a void function (print, array_set, etc.)
                 // by looking at function_return_types from semantic analysis
                 let func_name_for_lookup = func_str.trim_start_matches('@');
@@ -2719,16 +2897,34 @@ impl<'a> MirToIr<'a> {
                     {
                         true
                     } else {
-                        // Second check: function_return_types from semantic analyzer
-                        let ret_type_opt = self.function_return_types.get(func_name_for_lookup);
-                        match ret_type_opt {
-                            Some(ret_type) => {
-                                // Check if return type is Void
-                                matches!(ret_type, ShahinType::Void)
+                        // B.3.4 Authority: check arena function registry first
+                        let arena_ret = self.type_arena.lookup_function_legacy(func_name_for_lookup)
+                            .map(|(_params, ret)| ret);
+                        match arena_ret {
+                            Some(ShahinType::Void) => true,
+                            Some(_) => false,
+                            None => {
+                                // Legacy fallback: function_return_types from semantic analyzer
+                                let ret_type_opt = self.function_return_types.get(func_name_for_lookup);
+                                match ret_type_opt {
+                                    Some(ret_type) => matches!(ret_type, ShahinType::Void),
+                                    None => false,
+                                }
                             }
-                            None => false,
                         }
                     }
+                };
+
+                // Also detect void by checking the destination local's type
+                let is_dest_void = if has_destination {
+                    if let Some((place, _)) = destination {
+                        let Place::Local { local, projection: _ } = place;
+                        self.local_types.get(local).map_or(false, |t| t == "void")
+                    } else {
+                        false
+                    }
+                } else {
+                    false
                 };
 
                 if needs_sret {
@@ -2752,7 +2948,7 @@ impl<'a> MirToIr<'a> {
                             self.ir_lines.push(format!("  br label %block_{}", block));
                         }
                     }
-                } else if has_destination && !is_void_function {
+                } else if has_destination && !is_void_function && !is_dest_void {
                     // Function returns a value - capture it
                     // Get the return type from the destination's allocation type
                     let ret_type = if let Some((place, _block)) = destination {
@@ -3336,6 +3532,20 @@ impl<'a> MirToIr<'a> {
         }
     }
 
+    /// Get alignment for an ArenaTypeKind (B.3.4 authority path)
+    fn arena_type_alignment(&self, ty: &ArenaTypeKind) -> u32 {
+        match ty {
+            ArenaTypeKind::Number | ArenaTypeKind::Int64 | ArenaTypeKind::Float64 => 8,
+            ArenaTypeKind::Int32 | ArenaTypeKind::Float32 | ArenaTypeKind::Float => 4,
+            ArenaTypeKind::Boolean | ArenaTypeKind::Char | ArenaTypeKind::Byte => 1,
+            ArenaTypeKind::Str => 8,
+            ArenaTypeKind::Pointer(_) | ArenaTypeKind::Ref(_, _) => 8,
+            ArenaTypeKind::Array(..) => 8,
+            ArenaTypeKind::Optional(_) => 8,
+            _ => 8,
+        }
+    }
+
     /// Get alignment for a ShahinType
     fn shahin_type_alignment(&self, ty: &ShahinType) -> u32 {
         match ty {
@@ -3347,7 +3557,22 @@ impl<'a> MirToIr<'a> {
             ShahinType::Array(..) => 8,
             ShahinType::Optional(_) => 8,
             ShahinType::Struct(name, _) => {
-                // For structs, check if we have size info
+                // B.3.4 Authority: check arena first for struct alignment
+                if let Some(type_id) = self.type_arena.lookup_type_id_by_name(name) {
+                    if let Some(ArenaTypeKind::Struct(_, fields)) = self.type_arena.lookup_type_by_id(type_id) {
+                        let mut max_align = 1u32;
+                        for (_, field_tid) in fields {
+                            if let Some(field_kind) = self.type_arena.lookup_type_by_id(*field_tid) {
+                                let field_align = self.arena_type_alignment(field_kind);
+                                if field_align > max_align {
+                                    max_align = field_align;
+                                }
+                            }
+                        }
+                        return max_align;
+                    }
+                }
+                // Legacy fallback: check instantiated_struct_types
                 if let Some(struct_info) = self.instantiated_struct_types.get(name) {
                     if let ShahinType::Struct(_, fields) = struct_info {
                         // Calculate max field alignment
@@ -3398,6 +3623,208 @@ impl<'a> MirToIr<'a> {
         }
     }
 
+    /// B.2.3: Try to lower shahin_array_get/set/push to typed copy_out/copy_in/push_copy.
+    /// Returns Some(lines) if the call was lowered, None otherwise.
+    fn try_typed_array_call(
+        &mut self,
+        func_name: &str,
+        args: &[Operand],
+        destination: &Option<(Place, BlockId)>,
+        target: BlockId,
+    ) -> Option<Vec<String>> {
+        let is_get = func_name == "shahin_array_get";
+        let is_set = func_name == "shahin_array_set";
+        let is_push = func_name == "shahin_array_push";
+        if !is_get && !is_set && !is_push {
+            return None;
+        }
+        if args.is_empty() {
+            return None;
+        }
+
+        // Extract the array argument and look up its ShahinType
+        let array_local = match &args[0] {
+            Operand::Copy(_, Place::Local { local, .. })
+            | Operand::Move(_, Place::Local { local, .. }) => *local,
+            _ => return None,
+        };
+        let array_shahin = self.local_shahin_types.get(&array_local).cloned();
+
+        // Extract the element type from ShahinType::Array(elem, _)
+        let (elem_ir_type, elem_size) = match &array_shahin {
+            Some(ShahinType::Array(inner, _)) => {
+                let ir = self.shahin_type_to_ir(inner);
+                let sz = shahin_type_elem_size(inner);
+                (ir, sz)
+            }
+            _ => return None, // No type info — fall through to legacy path
+        };
+
+        let mut lines = Vec::new();
+
+        // Process array argument (load from alloca if needed)
+        let arr_str = self.operand_to_string(&args[0]);
+        let arr_type = self.operand_to_type(&args[0]);
+        let arr_val = if arr_str.starts_with('%') && !arr_str.contains(".")
+            && arr_str[1..].chars().all(|c| c.is_ascii_digit())
+        {
+            let reg = format!("%b2a_{}", self.next_reg);
+            self.next_reg += 1;
+            lines.push(format!("  {} = load {}, {}* {}", reg, arr_type, arr_type, arr_str));
+            reg
+        } else {
+            arr_str
+        };
+
+        // Process index argument
+        let idx_str = if args.len() > 1 {
+            self.operand_to_string(&args[1])
+        } else {
+            return None;
+        };
+        let idx_type = self.operand_to_type(&args[1]);
+        let idx_val = if idx_str.starts_with('%') && !idx_str.contains(".")
+            && idx_str[1..].chars().all(|c| c.is_ascii_digit())
+        {
+            let reg = format!("%b2i_{}", self.next_reg);
+            self.next_reg += 1;
+            lines.push(format!("  {} = load {}, {}* {}", reg, idx_type, idx_type, idx_str));
+            reg
+        } else {
+            idx_str
+        };
+
+        if is_get {
+            // shahin_array_get → shahin_array_copy_out(arr, idx, &dst, elem_size)
+            // destination is the local where the element goes
+            if let Some((place, block)) = destination {
+                let dest_str = self.place_to_string(place);
+                let local = place.local();
+                let dest_type = self.local_types.get(&local)
+                    .cloned()
+                    .unwrap_or_else(|| elem_ir_type.clone());
+                // If dest is typed differently from elem_ir_type (e.g. dest is i8* for legacy),
+                // we need to allocate a typed temp
+                if dest_type == "i8*" {
+                    // Legacy dest type — allocate a typed temp, copy_out, then bitcast
+                    let temp = format!("%b2t_{}", self.next_reg);
+                    self.next_reg += 1;
+                    lines.push(format!("  {} = alloca {}", temp, elem_ir_type));
+                    lines.push(format!(
+                        "  call void @shahin_array_copy_out(i8* {}, i64 {}, {}* {}, i64 {})",
+                        arr_val, idx_val, elem_ir_type, temp, elem_size
+                    ));
+                    let loaded = format!("%b2v_{}", self.next_reg);
+                    self.next_reg += 1;
+                    lines.push(format!("  {} = load {}, {}* {}", loaded, elem_ir_type, elem_ir_type, temp));
+                    let casted = format!("%b2c_{}", self.next_reg);
+                    self.next_reg += 1;
+                    lines.push(format!("  {} = bitcast {} {} to i8*", casted, elem_ir_type, loaded));
+                    lines.push(format!("  store i8* {}, i8** {}", casted, dest_str));
+                } else {
+                    // Dest already has the right element type — copy directly
+                    lines.push(format!(
+                        "  call void @shahin_array_copy_out(i8* {}, i64 {}, {}* {}, i64 {})",
+                        arr_val, idx_val, elem_ir_type, dest_str, elem_size
+                    ));
+                }
+                lines.push(format!("  br label %block_{}", block));
+                return Some(lines);
+            }
+        }
+
+        if is_set || is_push {
+            // Process value argument (3rd arg for set, 2nd for push)
+            let val_arg_idx = if is_set { 2 } else { 1 };
+            if args.len() <= val_arg_idx {
+                return None;
+            }
+            let val_str = self.operand_to_string(&args[val_arg_idx]);
+            let val_type = self.operand_to_type(&args[val_arg_idx]);
+
+            if is_set {
+                // shahin_array_set → shahin_array_copy_in(arr, idx, &val, elem_size)
+                // value is already a pointer (alloca) — copy_in writes from pointer
+                lines.push(format!(
+                    "  call void @shahin_array_copy_in(i8* {}, i64 {}, {} {}, i64 {})",
+                    arr_val, idx_val, val_type, val_str, elem_size
+                ));
+                // Follow with branch
+                if let Some((_place, block)) = destination {
+                    lines.push(format!("  br label %block_{}", block));
+                } else if target != 0 {
+                    lines.push(format!("  br label %block_{}", target));
+                }
+                return Some(lines);
+            }
+
+            if is_push {
+                // shahin_array_push → shahin_array_push_copy(arr, &val, elem_size)
+                // Value might need loading if it's in an alloca
+                let actual_val = if val_str.starts_with('%') && !val_str.contains(".")
+                    && val_str[1..].chars().all(|c| c.is_ascii_digit())
+                {
+                    // It's a register reference — we need its address for push_copy
+                    // But push_copy takes a pointer, and the value is in an alloca
+                    // The alloca IS the pointer we want
+                    val_str
+                } else {
+                    return None; // Can't take address of a constant
+                };
+
+                // For the destination (push returns the array pointer)
+                if let Some((place, block)) = destination {
+                    let dest_str = self.place_to_string(place);
+                    let ret_type = self.local_types.get(&place.local())
+                        .cloned()
+                        .unwrap_or_else(|| "i8*".to_string());
+                    if ret_type == "i8*" {
+                        lines.push(format!(
+                            "  {} = call i8* @shahin_array_push_copy(i8* {}, {}* {}, i64 {})",
+                            format!("%b2p_{}", self.next_reg), arr_val, val_type, actual_val, elem_size
+                        ));
+                        self.next_reg += 1;
+                        let reg_name = format!("%b2p_{}", self.next_reg - 1);
+                        lines.push(format!("  store i8* {}, i8** {}", reg_name, dest_str));
+                    } else {
+                        lines.push(format!(
+                            "  {} = call {} @shahin_array_push_copy(i8* {}, {}* {}, i64 {})",
+                            format!("%b2p_{}", self.next_reg), ret_type, arr_val, val_type, actual_val, elem_size
+                        ));
+                        self.next_reg += 1;
+                        let reg_name = format!("%b2p_{}", self.next_reg - 1);
+                        lines.push(format!("  store {} {}, {}* {}", ret_type, reg_name, ret_type, dest_str));
+                    }
+                    lines.push(format!("  br label %block_{}", block));
+                } else {
+                    lines.push(format!(
+                        "  call i8* @shahin_array_push_copy(i8* {}, {}* {}, i64 {})",
+                        arr_val, val_type, actual_val, elem_size
+                    ));
+                    if target != 0 {
+                        lines.push(format!("  br label %block_{}", target));
+                    }
+                }
+                return Some(lines);
+            }
+        }
+
+        None
+    }
+
+}
+
+/// B.2.3: Compute element size in bytes for ShahinType (used for typed array ABI)
+fn shahin_type_elem_size(ty: &ShahinType) -> i64 {
+    match ty {
+        ShahinType::Number | ShahinType::Int64 | ShahinType::Float64 => 8,
+        ShahinType::Int32 | ShahinType::Float32 | ShahinType::Float => 4,
+        ShahinType::Boolean | ShahinType::Char | ShahinType::Byte => 1,
+        ShahinType::Str | ShahinType::Pointer(_) | ShahinType::Ref(_, _) => 8,
+        ShahinType::Array(..) | ShahinType::Optional(_) => 8,
+        ShahinType::Struct(_, _) | ShahinType::Enum(_, _) => 8,
+        _ => 8,
+    }
 }
 
 /// Generate IR from MIR functions
@@ -3464,5 +3891,23 @@ mod tests {
         // Check for module name and local variable allocation
         assert!(ir.contains("test"));
         assert!(ir.contains("%0"));
+    }
+
+    #[test]
+    #[should_panic(expected = "E0.2.3")]
+    fn e023_unresolved_typevar_panics_at_ir_generation() {
+        let mut arena = SemanticArena::new();
+        // Intern a TypeVar type — simulates an unresolved generic parameter
+        let typevar_tid = arena.intern_type(crate::semantic_arena::ArenaTypeKind::TypeVar(42));
+
+        let mut func = MirFunction::new();
+        func.name = Some("generic_func".to_string());
+        func.add_local(typevar_tid, Mutability::Immutable, Some("unresolved".to_string()));
+
+        let mut inst_types = HashMap::new();
+        let mut ret_types = HashMap::new();
+        let ir = generate_ir_from_mir(&[func], "e023_test", &mut arena, &mut inst_types, &mut ret_types);
+        // Should never reach here — panic expected before IR is returned
+        let _ = ir;
     }
 }

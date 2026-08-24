@@ -118,6 +118,366 @@ These rules define the contract between stages of the Shahin compiler. They must
 
 ---
 
+## 9. Runtime Dispatch (I10)
+
+> These invariants ensure the separation between compile-time specialization (I9) and runtime dispatch (I10). VirtualCall is the final stage and must never re-enter compile-time resolution.
+
+**INV-VC1** VirtualCall Never Re-enters Compile-Time Resolution
+
+The pipeline for trait method dispatch is strictly unidirectional:
+
+```
+Semantic Resolution
+        │
+        ▼
+TraitImplSpecialization (I9)
+        │
+        ▼
+VTable Generation
+        │
+        ▼
+VirtualCall (I10)
+        │
+        ▼
+IR Indirect Call
+```
+
+**Forbidden flows:**
+- VirtualCall → Ranking (compile-time candidate selection)
+- VirtualCall → CandidateProvider (trait impl lookup)
+- VirtualCall → TraitImplSpecialization
+
+**Verification:**
+- Code review: `mir_to_ir.rs` VirtualCall arm generates only indirect calls via vtable
+- No call to `resolve_trait_bound_call()` or `resolve_trait_impl()` from VirtualCall IR generation
+- MIR validator: VirtualCall terminator never contains `TraitName@methodName` mangled names
+
+---
+
+## 10. Symbol Identity & Module System (I11)
+
+> These invariants ensure the compiler transitions from name-based to identity-based compilation (AP-01). All semantic entities have canonical SymbolId, and registries are views over the CanonicalSymbolTable.
+
+**INV-MD1** Symbol Identity Independent From Files
+
+Moving a definition between files within the same module does not change its canonical identity.
+
+**Verification:**
+- Rename file → Same SymbolId
+- Split file → Same SymbolId
+- Merge files → Same SymbolId
+
+**INV-MD2** Import Resolution Is Deterministic
+
+Given the same workspace, import resolution always produces the same module graph.
+
+**Verification:**
+- Repeated builds produce identical graphs
+- No dependence on file system ordering
+
+**INV-MD3** Import Order Does Not Affect Semantics
+
+```
+import a
+import b
+```
+
+vs.
+
+```
+import b
+import a
+```
+
+Must produce identical symbol resolution and MIR.
+
+**INV-MD4** No Duplicate Registration Across Modules
+
+Every semantic entity is registered exactly once in the CanonicalSymbolTable.
+
+**Verification:**
+- No duplicate SymbolIds for the same entity
+- Aliases resolve to the same SymbolId
+- Imports do not create new symbols
+
+**INV-MD5** Import Cycles Detected Before Semantic Analysis
+
+Cycle detection happens during Module Graph construction, before Semantic Analysis.
+
+**Verification:**
+- Pipeline: Package Discovery → Module Graph → Cycle Detection → Semantic Analysis
+
+**INV-MD6** File Layout Does Not Define Symbol Identity
+
+Symbol identity is defined by PackageId + ModuleId + SymbolName, NOT by file path or directory structure.
+
+**Verification:**
+- Moving definitions between files preserves SymbolId
+- Renaming files preserves SymbolId
+
+**INV-MD7** Semantic Analysis Never Performs Filesystem Lookup
+
+Semantic Analysis has no knowledge of file paths, file names, or import statements.
+
+**Verification:**
+- Semantic operates only on resolved identities
+- No `lookup("name")` in Semantic Analysis
+
+**INV-MD8** Every Identifier Resolves Before Semantic Analysis
+
+After Name Resolution, the following operations are forbidden:
+- `lookup("name")` in Semantic Analysis
+- `lookup("name")` in Trait Resolution
+- `lookup("name")` in Specialization
+- `lookup("name")` in MIR lowering
+
+**Verification:**
+- Code review: no string-based lookups after Name Resolution
+- All consumers use SymbolId/TypeId/TraitId/FunctionId
+
+**INV-MD9** Every Semantic Entity Has One Canonical Identity
+
+No entity has multiple SymbolIds. No aliases create new identities.
+
+**Verification:**
+- `test_symbol_identity_uniqueness`: same registration → same SymbolId
+- No `SymbolId(10)` and `SymbolId(99)` for the same entity
+
+**INV-MD10** Registries Never Own Identity
+
+Registries are Views over CanonicalSymbolTable, not owners of identity.
+
+**Verification:**
+- CanonicalSymbolTable is the sole owner of identity
+- Registries store SymbolId references, not independent IDs
+
+**INV-MD11** Semantic Decisions Use Identities, Not Display Names
+
+No semantic decision may depend on user-visible name strings after canonical resolution.
+
+**Applies to:**
+- Overload resolution
+- Trait matching
+- Specialization
+- Monomorphization
+- MIR lowering
+
+**Verification:**
+- Code review: no string comparisons in semantic decisions
+- All decisions use SymbolId/TypeId/TraitId/FunctionId
+
+**INV-MD12** Specialized IDs Never Own Identity (ADR-024)
+
+TypeId, TraitId, FunctionId are typed views over SymbolId. They never allocate or own semantic identity.
+
+**Verification:**
+- TraitId = newtype wrapper around SymbolId
+- TypeId = newtype wrapper around SymbolId
+- FunctionId = newtype wrapper around SymbolId
+- `test_trait_symbol_identity_consistency`: TraitId wraps SymbolId
+
+**INV-MD13** Registries Are SymbolId Indexed (ADR-024)
+
+Every semantic registry stores SymbolId references. String keys are allowed only during unresolved frontend stages.
+
+**Verification:**
+- TraitImplRegistry: HashMap<SymbolId, ...> (after migration)
+- Type Registry: HashMap<SymbolId, ...> (after migration)
+- Function Registry: HashMap<SymbolId, ...> (after migration)
+
+**INV-MD14** Unresolved Names Exist Only Before Name Resolution
+
+Strings are allowed only in parser and unresolved frontend stages. Semantic, Trait Resolution, Specialization, and MIR must consume canonical identities.
+
+**Verification:**
+- Code review: no `trait_name: String` as decision source in Semantic/TraitResolution/Specialization/MIR
+- `test_no_string_identity_after_resolution`: verifies no string-based identity after Name Resolution
+- NameResolver is the single point of String → SymbolId conversion
+
+**INV-MD15** Trait Resolution Uses Canonical Identity
+
+Trait resolution decisions are performed only using TraitId and TypeId. Names are allowed only during compatibility adaptation.
+
+**Verification:**
+- Code review: Trait resolution uses TraitId/TypeId, not string names
+- `test_trait_resolution_uses_canonical_identity`: verifies trait resolution uses IDs
+- SymbolTraitImplRegistry uses TraitId/TypeId keys, not String
+
+**INV-MD16** Compatibility Layers Cannot Own Semantic State
+
+Compatibility adapters may translate legacy interfaces to canonical identities, but they never store or decide semantic information.
+
+**Verification:**
+- Code review: no HashMap<String, TraitImpl> in adapters
+- `test_adapter_no_duplicate_storage`: verifies adapter does not store data
+- Adapters only translate → forward, never own state
+
+**INV-MD17** Type Resolution Uses TypeId Only After Resolution
+
+After name resolution, all type semantic decisions operate on TypeId. Type names exist only for diagnostics and user-facing output.
+
+**Verification:**
+- Code review: Type resolution uses TypeId, not string names
+- `test_type_resolution_uses_type_id`: verifies type resolution uses IDs
+- SymbolTypeRegistry uses TypeId keys, not String
+
+**INV-MD18** Adapters Cannot Bypass Canonical Resolution
+
+Compatibility adapters must resolve names through NameResolver and may not construct or allocate SymbolId/TypeId directly.
+
+**Verification:**
+- Code review: adapters use NameResolver, never construct IDs manually
+- `test_adapter_uses_name_resolver`: verifies adapter goes through NameResolver
+- No manual SymbolId/TypeId allocation in adapters
+
+**INV-MD19** Functions Are Resolved by FunctionId After Name Resolution
+
+After canonical resolution, function identity and call resolution use FunctionId. Function names exist only for lookup and diagnostics before resolution.
+
+**Verification:**
+- Code review: Function resolution uses FunctionId, not string names
+- `test_function_resolution_uses_function_id`: verifies function resolution uses IDs
+- SymbolFunctionRegistry uses FunctionId keys, not String
+
+**INV-MD20** Function Adapter Preserves Canonical Identity
+
+Function registry adapters must resolve names through NameResolver and may not construct or allocate FunctionId directly. Function display names are for diagnostics only.
+
+**Verification:**
+- Code review: FunctionRegistryAdapter uses NameResolver, never constructs IDs
+- `test_function_adapter_preserves_identity`: verifies adapter preserves FunctionId
+- No manual FunctionId allocation in function adapters
+
+**INV-MD21** Module Identity Is Independent From File Layout
+
+ModuleId is canonical and independent from file paths. Renaming or moving files does not change ModuleId.
+
+**Verification:**
+- Code review: ModuleId allocation uses PackageId + ModuleName, not file path
+- `test_module_identity_file_independence`: verifies file rename doesn't change ModuleId
+- Module identity persists across file system changes
+
+**INV-MD22** Module Graph Is Built Before Semantic Analysis
+
+Module graph construction and cycle detection complete before semantic analysis begins.
+
+**Verification:**
+- Code review: Module graph built in early compilation phase
+- `test_module_graph_before_semantic`: verifies graph construction precedes semantic analysis
+- Import cycles detected before semantic resolution
+
+**INV-MD23** Import Resolution Does Not Own Symbols
+
+Import resolver only links modules and symbols; it does not own or allocate symbol identities.
+
+**Verification:**
+- Code review: ImportResolver uses existing ModuleId/SymbolId, never creates new ones
+- `test_import_resolver_no_symbol_ownership`: verifies resolver doesn't own symbols
+- Import resolution is lookup-only after identity allocation
+
+**INV-MD24** Import Cycles Are Detected Before Semantic Resolution
+
+Circular import dependencies are detected and reported before semantic analysis starts.
+
+**Verification:**
+- Code review: Cycle detection in module graph phase
+- `test_import_cycle_detection_before_semantic`: verifies cycles caught early
+- ImportCycleError raised before SemanticError
+
+**INV-MD25** Import Resolution Produces Canonical Identities
+
+After import resolution, all imports reference canonical ModuleId/SymbolId. String names exist only for diagnostics.
+
+**Verification:**
+- Code review: Import resolution uses ModuleId/SymbolId, not string names
+- `test_import_resolution_uses_canonical_ids`: verifies imports use canonical identities
+- ResolvedImport contains ModuleId/SymbolId, not String
+
+**INV-MD26** Import Resolver Does Not Own Symbols
+
+Import resolver only links existing modules and symbols; it does not own or allocate symbol identities.
+
+**Verification:**
+- Code review: ImportResolver uses existing ModuleId/SymbolId, never creates new ones
+- `test_import_resolver_no_symbol_ownership`: verifies resolver doesn't own symbols
+- Import resolution is lookup-only after identity allocation
+
+**INV-MD27** Import Order Does Not Affect Resolution
+
+Import resolution produces the same canonical identities regardless of import statement order.
+
+**Verification:**
+- Code review: Import resolution is order-independent
+- `test_import_order_independence`: verifies different import orders produce same result
+- Deterministic import resolution regardless of statement order
+
+**INV-MD28** Semantic Resolution Consumes Canonical Identifiers Only
+
+Semantic analysis must use SymbolId for all resolution, not string names. String names exist only for diagnostics.
+
+**Verification:**
+- Code review: Semantic analysis uses SymbolId, not String lookups
+- `test_semantic_uses_symbol_ids`: verifies semantic consumes canonical identities
+- No HashMap<String, ...> in semantic resolution paths
+
+**INV-MD29** Every Identifier Has Exactly One Resolution Result
+
+Each identifier resolves to exactly one SymbolId in a given scope. Ambiguous imports are errors, not implicit choices.
+
+**Verification:**
+- Code review: Name resolution returns single SymbolId or error
+- `test_identifier_single_resolution`: verifies one-to-one mapping
+- AmbiguousSymbolError raised for conflicts
+
+**INV-MD30** Visibility Is Checked After Identity Resolution
+
+Visibility (public/private/module-private) is checked after identity resolution, not before. Symbol identity exists regardless of visibility.
+
+**Verification:**
+- Code review: Visibility checks happen after SymbolId resolution
+- `test_visibility_after_identity`: verifies identity exists before visibility check
+- VisibilityDeniedError separate from NotFoundError
+
+**INV-MD31** Import Aliases Never Create New Identity
+
+Import aliases (e.g., `use foo::List as MyList`) reference existing SymbolId, never create new identity.
+
+**Verification:**
+- Code review: Import aliases map to existing SymbolId
+- `test_alias_preserves_identity`: verifies aliases don't create new SymbolId
+- MyList and List resolve to same SymbolId
+
+**INV-MD32** Visibility Checks Never Create or Modify Symbol Identity
+
+Visibility checks can only accept or deny access; they never create, modify, or copy SymbolId. Symbol identity exists regardless of visibility.
+
+**Verification:**
+- Code review: VisibilityChecker never creates or modifies SymbolId
+- `test_visibility_no_identity_creation`: verifies visibility doesn't create identity
+- VisibilityDeniedError separate from NotFoundError
+
+**INV-MD33** Trait Resolution Never Performs String-Based Lookup After Name Resolution
+
+Trait resolution must use TraitId and TypeId for all lookups after name resolution. String-based lookups are only allowed during name resolution itself.
+
+**Verification:**
+- Code review: trait_resolution.rs has no string-based lookup after name resolution
+- `test_trait_resolution_uses_ids`: verifies trait resolution uses TraitId/TypeId
+- Specialization receives IDs, not names
+- Candidate provider operates on IDs only
+
+**INV-MD34** Identity Migration Does Not Change Semantic Behavior
+
+(ADR-025) During the I11 identity migration, semantic entities are registered into both legacy and canonical registries. Introducing canonical identity must never change resolution results, impl selection, or type lookup.
+
+**Verification:**
+- Code review: registration writes both registries from the same analysis event; neither is derived from the other
+- `test_bridge_does_not_change_resolution`: same resolution before/after `trait_id` introduction
+- `test_bridge_populates_trait_id`: canonical identity populated and idempotent
+- Legacy consumers (arena_to_mir, candidate providers, trait_checker) unchanged until decommission
+
+---
+
 ## Invariant Verification
 
 Each invariant is verified by at least one of:

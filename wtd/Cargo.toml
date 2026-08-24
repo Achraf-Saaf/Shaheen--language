@@ -25,6 +25,9 @@ num_cpus = "1.16"
 
 # cc is not used in build.rs - it's called directly via std::process::Command at runtime
 
+[build-dependencies]
+which = "4.4"
+
 [[bin]]
 name = "shahin"
 path = "src/main.rs"
@@ -32,6 +35,10 @@ path = "src/main.rs"
 [[bin]]
 name = "check_chars"
 path = "src/bin/check_ast_to_mir_chars.rs"
+
+[[bin]]
+name = "xtask"
+path = "src/bin/xtask.rs"
 
 [lib]
 name = "shahin"
@@ -41,9 +48,13 @@ path = "src/lib.rs"
 name = "lang_validation"
 path = "tests/lang_validation/mod.rs"
 
+[[test]]
+name = "certification"
+path = "tests/certification_tests.rs"
+
 [dev-dependencies]
 tempfile = "3.8"
 
 [profile.release]
 opt-level = 3
-lto = true
+lto = "thin"

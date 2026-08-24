@@ -15,6 +15,7 @@ use shahin::ast_arena::Node;
 use shahin::intern::{Arena, InternPool, Span, SpanId, SymbolId};
 use shahin::source_manager::FileId;
 use shahin::ownership_context::OwnershipContext;
+use shahin::ownership::Location;
 use shahin::ownership_pass::OwnershipPass;
 use shahin::type_properties::TypeProperties;
 
@@ -40,7 +41,7 @@ fn test_ctx_declare_and_use_variable() {
     let var_id = ctx.declare_variable(name, node, 0, 0, span, false, "س", TypeProperties::copy_type());
 
     assert!(ctx.valid);
-    assert!(ctx.check_use_variable(var_id, node));
+    assert!(ctx.check_use_variable(var_id, node, Location::dummy()));
     assert_eq!(ctx.variables().len(), 1);
 }
 
@@ -58,7 +59,7 @@ fn test_ctx_move_variable() {
     let var_id = ctx.declare_variable(name, node, 1, 0, span, false, "س", TypeProperties::move_type());
 
     // Move the variable
-    assert!(ctx.move_variable(var_id, 100, node));
+    assert!(ctx.move_variable(var_id, 100, node, Location::dummy()));
     // Now it should NOT be usable
     assert!(ctx.valid);
 }
@@ -77,7 +78,7 @@ fn test_ctx_borrow_variable() {
     let var_id = ctx.declare_variable(name, node, 0, 0, span, true, "س", TypeProperties::copy_type());
 
     // Shared borrow should succeed
-    assert!(ctx.borrow_shared(var_id, node));
+    assert!(ctx.borrow_shared(var_id, node, Location::dummy()));
     assert!(ctx.valid);
 }
 
@@ -105,6 +106,7 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
     let mut _session = shahin::compiler_session::CompilerSession::default();
     let mut parser = shahin::parser::Parser::new(lexer, &mut _session, FileId::new());
     let program = parser.parse_program();
+    let parse_errors = parser.errors().clone();
     let normalized = shahin::normalizer::normalize_program(&program);
     let mut pool = InternPool::new();
     let mut spans = shahin::intern::SpanTable::new();
@@ -130,6 +132,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
     }
 
     pass.run(&arena, root, sym_strs);
+    if !parse_errors.is_empty() {
+        pass.ctx.valid = false;
+    }
     pass
 }
 

@@ -1,7 +1,7 @@
 use crate::ast::{Identifier, Program, Statement, VarStatement, ConstStatement, Expression, IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral, ArrayLiteral, IndexExpression, SliceExpression, ForStatement, CForStatement, PrintStatement, InputStatement, FunctionStatement, FunctionParameter, PrefixExpression, InfixExpression, ExpressionStatement, BlockStatement, IfExpression, FunctionLiteral, CallExpression, ReturnStatement, UnsafeBlockStatement, WhileExpression, RepeatExpression, ExternStatement, StructStatement, StructField, StructLiteral, StructFieldValue, FieldAccess, EnumStatement, EnumVariant, MatchExpression, MatchArm, ImplStatement, ImplTraitStatement, MethodCall, TryCatchExpression, ThrowExpression, TypeAliasStatement, TraitStatement, TraitMethod, TraitAssociatedType, TraitBound, AwaitExpression, BlockExpression, ImportStatement, CastExpression, Pattern, BreakStatement, ContinueStatement, SwitchStatement, SwitchArm, NullExpression, ReferenceExpression, ClosureLiteral, Receiver, StructMethod, TypeParameter, TypeParameterKind};
 use crate::lexer::Lexer;
 use crate::token::Token;
-use crate::source_manager::{SourceSpan, FileId};
+use crate::source_manager::{SourceSpan, FileId, BytePos};
 use crate::compiler_session::CompilerSession;
 
 #[derive(PartialEq, PartialOrd)]
@@ -29,10 +29,20 @@ pub struct Parser<'a> {
     cur_token: Token,
     peek_token: Token,
     errors: Vec<String>,
+    /// DX-2: parallel (byte_pos, line, char_col) captured at the moment each
+    /// parse error is pushed. Kept in sync with `errors` (same length).
+    error_locations: Vec<(usize, usize, usize)>,
     in_condition: bool,
     _session: &'a mut CompilerSession,
     _file_id: FileId,
     token_pos: usize, // temporary: token position counter for debugging
+    // Real byte offsets (in the source string) delimiting the current and peek tokens.
+    // `*_end` is the byte offset right after the token's last character, which is
+    // where the following token starts (whitespace/comments are skipped lazily).
+    cur_token_start: usize,
+    cur_token_end: usize,
+    peek_token_start: usize,
+    peek_token_end: usize,
 }
 
 /// # Parser Loop Invariant
@@ -103,7 +113,7 @@ impl ProgressGuard {
             );
             // Recovery in release builds
             parser.next_token();
-            parser.errors.push(format!(
+            parser.push_error(format!(
                 "خطأ داخلي: المحلل توقف عن التقدم في '{}'",
                 self.context
             ));
@@ -114,7 +124,7 @@ impl ProgressGuard {
 
         // Layer 2 — iteration limit (applied after first tick)
         if self.iteration > MAX_PARSER_ITERATIONS + 1 {
-            parser.errors.push(format!(
+            parser.push_error(format!(
                 "خطأ داخلي: تجاوز عدد التكرارات المسموح به في '{}'",
                 self.context
             ));
@@ -128,17 +138,26 @@ impl ProgressGuard {
 impl<'a> Parser<'a> {
     pub fn new(mut l: Lexer<'a>, session: &'a mut CompilerSession, file_id: FileId) -> Self {
         let cur_token = l.next_token();
+        let p2_start = l.token_start();
+        let p2_end = l.token_end();
         let peek_token = l.next_token();
+        let p3_start = l.token_start();
+        let p3_end = l.token_end();
         
         Self {
             l,
             cur_token,
             peek_token,
             errors: Vec::new(),
+            error_locations: Vec::new(),
             in_condition: false,
             _session: session,
             _file_id: file_id,
             token_pos: 0,
+            cur_token_start: p2_start,
+            cur_token_end: p2_end,
+            peek_token_start: p3_start,
+            peek_token_end: p3_end,
         }
     }
 
@@ -146,16 +165,48 @@ impl<'a> Parser<'a> {
         &self.errors
     }
 
+    /// DX-2: push a parse error, capturing the lexer position at that moment.
+    /// `errors()` and `error_locations()` stay the same length and index.
+    fn push_error(&mut self, msg: String) {
+        self.error_locations.push(self.l.get_position());
+        self.errors.push(msg);
+    }
+
+    /// DX-2: (byte_pos, line, char_col) for each parse error, aligned with
+    /// `errors()`. `char_col` is 1-based, char-counted (lexer convention).
+    pub fn error_locations(&self) -> &[(usize, usize, usize)] {
+        &self.error_locations
+    }
+
     /// الحصول على الموقع الحالي للم lexer
     pub fn get_position(&self) -> (usize, usize, usize) {
         self.l.get_position()
+    }
+
+    /// Span covering exactly the current token.
+    fn cur_span(&self) -> SourceSpan {
+        SourceSpan::new(
+            self._file_id,
+            BytePos::from_u32(self.cur_token_start as u32),
+            BytePos::from_u32(self.cur_token_end as u32),
+        )
+    }
+
+    /// Span from `start` (a byte offset captured at the beginning of a construct)
+    /// up to the end of the current token.
+    fn span_between(&self, start: usize) -> SourceSpan {
+        SourceSpan::new(
+            self._file_id,
+            BytePos::from_u32(start as u32),
+            BytePos::from_u32(self.cur_token_end as u32),
+        )
     }
 
     /// إنشاء معرف (أبسط شكل)
     #[allow(dead_code)]
     fn identifier(&self, value: String) -> Identifier {
         Identifier {
-            span: SourceSpan::default(),
+            span: self.cur_span(),
             token: Token::Identifier(value.clone()),
             value,
         }
@@ -310,7 +361,11 @@ impl<'a> Parser<'a> {
 
     fn next_token(&mut self) {
         self.cur_token = self.peek_token.clone();
+        self.cur_token_start = self.peek_token_start;
+        self.cur_token_end = self.peek_token_end;
         self.peek_token = self.l.next_token();
+        self.peek_token_start = self.l.token_start();
+        self.peek_token_end = self.l.token_end();
         self.token_pos += 1;
     }
 
@@ -381,7 +436,7 @@ impl<'a> Parser<'a> {
                                         self.next_token();
                                     } else if self.peek_token_is(Token::Comma) {
                                         // I9.3.2.2 (F5): reject comma in bounds — Grammar requires + only
-                                        self.errors.push(
+                                        self.push_error(
                                             format!("خطأ نحوي: فاصل القيود يجب أن يكون '+' وليس ','. استخدم 'ت: قائمة + نسخ' بدلاً من 'ت: قائمة، نسخ'")
                                         );
                                         return vec![]; // Return empty to indicate error
@@ -447,24 +502,13 @@ impl<'a> Parser<'a> {
             
             let stmt = self.parse_statement();
             if let Some(s) = stmt {
-                if std::env::var("SH_PARSER_DBG").is_ok() {
-                    let t = s.string();
-                    let short: String = t.chars().take(60).collect();
-                    eprintln!("[SH-PARSE] #{} pos={} {}", program.statements.len() + 1, self.token_pos, short);
-                }
                 program.statements.push(s);
                 // After successfully parsing a statement, advance to the next token
                 self.next_token();
             } else {
-                if std::env::var("SH_PARSER_DBG").is_ok() {
-                    eprintln!("[SH-PARSE] FAILED at pos {} token={:?}", self.token_pos, self.cur_token);
-                }
                 // If parsing failed, advance to prevent infinite loop
                 self.next_token();
             }
-        }
-        if std::env::var("SH_PARSER_DBG").is_ok() {
-            eprintln!("[SH-PARSE] END loop: pos={} cur_token={:?} errors={:?}", self.token_pos, self.cur_token, self.errors);
         }
 
         program
@@ -495,7 +539,7 @@ impl<'a> Parser<'a> {
                         self.next_token(); // => Trait
                         self.parse_trait_statement(true)
                     } else {
-                        self.errors.push(format!("غير متوقع بعد 'عام تزامني': {:?}", self.peek_token));
+                        self.push_error(format!("غير متوقع بعد 'عام تزامني': {:?}", self.peek_token));
                         None
                     }
                 } else if self.peek_token_is(Token::Trait) {
@@ -505,7 +549,7 @@ impl<'a> Parser<'a> {
                     self.next_token();
                     self.parse_type_alias_statement(true)
                 } else {
-                    self.errors.push(format!("غير متوقع بعد 'عام': {:?}", self.peek_token));
+                    self.push_error(format!("غير متوقع بعد 'عام': {:?}", self.peek_token));
                     None
                 }
             }
@@ -514,7 +558,7 @@ impl<'a> Parser<'a> {
                     self.next_token();
                     self.parse_function_statement(false, true)
                 } else {
-                    self.errors.push(format!("غير متوقع بعد 'تزامني': {:?}", self.peek_token));
+                    self.push_error(format!("غير متوقع بعد 'تزامني': {:?}", self.peek_token));
                     None
                 }
             }
@@ -582,6 +626,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expression_statement(&mut self) -> Option<Box<dyn Statement>> {
+        let start = self.cur_token_start;
         let expr = self.parse_expression(Precedence::Lowest);
         
         if expr.is_none() {
@@ -593,7 +638,7 @@ impl<'a> Parser<'a> {
         // Don't advance here - the caller will handle it
         
         let stmt = ExpressionStatement {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token: self.cur_token.clone(),
             expression: expr,
         };
@@ -602,6 +647,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_var_statement(&mut self) -> Option<Box<dyn Statement>> {
+        let start = self.cur_token_start;
         let var_token = self.cur_token.clone();
 
         if !self.expect_peek_identifier() {
@@ -609,7 +655,7 @@ impl<'a> Parser<'a> {
         }
 
         let name = Identifier {
-    span: SourceSpan::default(),
+            span: self.cur_span(),
             token: self.cur_token.clone(),
             value: Parser::identifier_value_from_token(&self.cur_token),
         };
@@ -624,7 +670,7 @@ impl<'a> Parser<'a> {
                 let type_value = if is_dyn {
                     // dyn Trait syntax
                     if !self.expect_peek_identifier() {
-                        self.errors.push(format!("خطأ: كنا نتوقع اسم الصفة بعد 'dyn'، لكن وجدنا: {:?}", self.cur_token));
+                        self.push_error(format!("خطأ: كنا نتوقع اسم الصفة بعد 'dyn'، لكن وجدنا: {:?}", self.cur_token));
                         "dyn".to_string()
                     } else {
                         let trait_name = Parser::identifier_value_from_token(&self.cur_token);
@@ -635,7 +681,7 @@ impl<'a> Parser<'a> {
                     self.parse_type_name()
                 };
                 var_type = Some(Identifier {
-    span: SourceSpan::default(),
+                    span: self.cur_span(),
                     token: self.cur_token.clone(),
                     value: type_value,
                 });
@@ -671,7 +717,7 @@ impl<'a> Parser<'a> {
         // Don't advance here - the caller will handle it
 
         Some(Box::new(VarStatement {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token: var_token,
             name,
             var_type,
@@ -680,6 +726,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_const_statement(&mut self) -> Option<Box<dyn Statement>> {
+        let start = self.cur_token_start;
         let const_token = self.cur_token.clone();
 
         if !self.expect_peek_identifier() {
@@ -687,7 +734,7 @@ impl<'a> Parser<'a> {
         }
 
         let name = Identifier {
-    span: SourceSpan::default(),
+            span: self.cur_span(),
             token: self.cur_token.clone(),
             value: Parser::identifier_value_from_token(&self.cur_token),
         };
@@ -698,7 +745,7 @@ impl<'a> Parser<'a> {
             if !Self::identifier_value_from_token(&self.peek_token).is_empty() {
                 self.next_token();
                 const_type = Some(Identifier {
-    span: SourceSpan::default(),
+                    span: self.cur_span(),
                     token: self.cur_token.clone(),
                     value: self.parse_type_name(),
                 });
@@ -720,7 +767,7 @@ impl<'a> Parser<'a> {
         // Don't advance here - the caller will handle it
 
         Some(Box::new(ConstStatement {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token: const_token,
             name,
             const_type,
@@ -808,7 +855,7 @@ impl<'a> Parser<'a> {
                 self.next_token();
             } else {
                 // Unexpected token, break out
-                self.errors.push(format!("الرمز غير متوقع في اختر: {:?}", self.cur_token));
+                self.push_error(format!("الرمز غير متوقع في اختر: {:?}", self.cur_token));
                 break;
             }
         }
@@ -938,6 +985,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_function_statement(&mut self, is_public: bool, is_async: bool) -> Option<Box<dyn Statement>> {
+        let start = self.cur_token_start;
         let token = self.cur_token.clone();
 
         if !self.expect_peek_identifier() {
@@ -945,7 +993,7 @@ impl<'a> Parser<'a> {
         }
 
         let name = Identifier {
-    span: SourceSpan::default(),
+            span: self.cur_span(),
             token: self.cur_token.clone(),
             value: Parser::identifier_value_from_token(&self.cur_token),
         };
@@ -976,7 +1024,7 @@ impl<'a> Parser<'a> {
                     let inner = self.parse_type_name();
                     let type_value = format!("&متحرك {}", inner);
                     return_type = Some(Identifier {
-    span: SourceSpan::default(),
+                        span: self.cur_span(),
                         token: self.cur_token.clone(),
                         value: type_value,
                     });
@@ -990,7 +1038,7 @@ impl<'a> Parser<'a> {
                     self.parse_type_name()
                 };
                 return_type = Some(Identifier {
-    span: SourceSpan::default(),
+                    span: self.cur_span(),
                     token: self.cur_token.clone(),
                     value: type_value,
                 });
@@ -1004,7 +1052,7 @@ impl<'a> Parser<'a> {
         let body = self.parse_block_statement();
 
         Some(Box::new(FunctionStatement {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token,
             name,
             parameters,
@@ -1019,6 +1067,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_print_statement(&mut self) -> Option<Box<dyn Statement>> {
+        let start = self.cur_token_start;
         let token = self.cur_token.clone();
 
         if !self.expect_peek(Token::LParen) {
@@ -1035,13 +1084,14 @@ impl<'a> Parser<'a> {
         // Don't advance here - the caller will handle it
 
         Some(Box::new(PrintStatement {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token,
             expression,
         }))
     }
 
     fn parse_reference_expression(&mut self) -> Option<Box<dyn Expression>> {
+        let start = self.cur_token_start;
         let token = self.cur_token.clone();
         self.next_token();
         // Check for mutable reference: &mut or &متحرك
@@ -1051,7 +1101,7 @@ impl<'a> Parser<'a> {
             self.next_token();
             let expr = self.parse_expression(Precedence::Prefix)?;
             return Some(Box::new(ReferenceExpression {
-                span: SourceSpan::default(),
+                span: self.span_between(start),
                 token,
                 expression: expr,
                 is_mutable: true,
@@ -1059,7 +1109,7 @@ impl<'a> Parser<'a> {
         }
         let expr = self.parse_expression(Precedence::Prefix)?;
         Some(Box::new(ReferenceExpression {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token,
             expression: expr,
             is_mutable: false,
@@ -1067,11 +1117,12 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_mut_reference_expression(&mut self) -> Option<Box<dyn Expression>> {
+        let start = self.cur_token_start;
         let token = self.cur_token.clone();
         self.next_token();
         let expr = self.parse_expression(Precedence::Prefix)?;
         Some(Box::new(ReferenceExpression {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token,
             expression: expr,
             is_mutable: true,
@@ -1155,25 +1206,26 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expression(&mut self, precedence: Precedence) -> Option<Box<dyn Expression>> {
+        let expr_start = self.cur_token_start;
         // Prefix parsers
         let mut left_exp = match &self.cur_token {
             Token::Identifier(val) => Some(Box::new(Identifier {
-    span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: val.clone(),
             }) as Box<dyn Expression>),
             Token::Number(val) => Some(Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: *val,
             }) as Box<dyn Expression>),
             Token::Float(val) => Some(Box::new(FloatLiteral {
-    span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: *val,
             }) as Box<dyn Expression>),
             Token::StringLiteral(val) => Some(Box::new(StringLiteral {
-    span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: val.clone(),
             }) as Box<dyn Expression>),
@@ -1190,12 +1242,12 @@ impl<'a> Parser<'a> {
             Token::Try => self.parse_try_expression(),
             Token::Throw => self.parse_throw_expression(),
             Token::Type(val) => Some(Box::new(Identifier {
-    span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: val.clone(),
             }) as Box<dyn Expression>),
             Token::Null => Some(Box::new(NullExpression {
-    span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
             }) as Box<dyn Expression>),
             Token::Ampersand => self.parse_reference_expression(),
@@ -1208,7 +1260,7 @@ impl<'a> Parser<'a> {
                 } else {
                     // Otherwise, treat as identifier (for bitwise OR operator)
                     Some(Box::new(Identifier {
-                        span: SourceSpan::default(),
+                        span: self.cur_span(),
                         token: self.cur_token.clone(),
                         value: "|".to_string(),
                     }) as Box<dyn Expression>)
@@ -1216,13 +1268,13 @@ impl<'a> Parser<'a> {
             },
             Token::Move => self.parse_closure_literal(),
             Token::Arrow => Some(Box::new(Identifier {
-    span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: "->".to_string(),
             }) as Box<dyn Expression>),
             Token::Semicolon => None, // skip - handled as statement separator
             Token::As | Token::For | Token::From | Token::To | Token::Else | Token::ElseIf => Some(Box::new(Identifier {
-    span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: Parser::identifier_value_from_token(&self.cur_token),
             }) as Box<dyn Expression>),
@@ -1230,11 +1282,11 @@ impl<'a> Parser<'a> {
                 // LBrace at expression level is NOT a valid prefix.
                 // Blocks are handled at the statement level, not here.
                 // If we get here, something is wrong - return None
-                self.errors.push(format!("Unexpected LBrace at expression level at {:?}", self.cur_token));
+                self.push_error(format!("Unexpected LBrace at expression level at {:?}", self.cur_token));
                 None
             }
             _ => {
-                self.errors.push(format!("لا يوجد معرب بادئ للرمز {:?} في السطر (pos:{})", self.cur_token, self.token_pos));
+                self.push_error(format!("لا يوجد معرب بادئ للرمز {:?} في السطر (pos:{})", self.cur_token, self.token_pos));
                 None
             }
         };
@@ -1319,7 +1371,7 @@ impl<'a> Parser<'a> {
                 // After the loop, we should be at RBrace.
                 // WE DO NOT advance past it, the caller/loop will handle it.
                 if !self.current_token_is(Token::RBrace) {
-                    self.errors.push(format!("خطأ: نتوقع '}}' لإغلاق الهيكل، لكن وجدنا: {:?} (pos:{})", self.cur_token, self.token_pos));
+                    self.push_error(format!("خطأ: نتوقع '}}' لإغلاق الهيكل، لكن وجدنا: {:?} (pos:{})", self.cur_token, self.token_pos));
                 }
 
                 left_exp = Some(Box::new(StructLiteral {
@@ -1338,22 +1390,22 @@ impl<'a> Parser<'a> {
 
             if let Some(left) = left_exp {
                 if self.current_token_is(Token::LParen) {
-                    left_exp = self.parse_call_expression(left);
+                    left_exp = self.parse_call_expression(left, expr_start);
                 } else if self.current_token_is(Token::LBracket) {
-                    left_exp = self.parse_index_expression(left);
+                    left_exp = self.parse_index_expression(left, expr_start);
                 } else if self.current_token_is(Token::Dot) {
-                    left_exp = self.parse_field_access(left);
+                    left_exp = self.parse_field_access(left, expr_start);
                 } else if self.current_token_is(Token::DoubleColon) {
                     // Turbofish: foo::<type>(args)
                     if self.peek_token_is(Token::Lt) {
                         // parse_turbofish_call expects cur_token = <, which is the peek_token
                         // Don't call next_token again — parse_turbofish_call starts with self.next_token()
-                        left_exp = self.parse_turbofish_call(left);
+                        left_exp = self.parse_turbofish_call(left, expr_start);
                     } else {
-                        left_exp = self.parse_field_access(left);
+                        left_exp = self.parse_field_access(left, expr_start);
                     }
                 } else {
-                    left_exp = self.parse_infix_expression(left);
+                    left_exp = self.parse_infix_expression(left, expr_start);
                 }
             } else {
                 return None;
@@ -1364,6 +1416,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_prefix_expression(&mut self) -> Option<Box<dyn Expression>> {
+        let start = self.cur_token_start;
         let token = self.cur_token.clone();
         let operator = match &token {
             Token::Bang | Token::Not => String::from("!"),
@@ -1376,14 +1429,14 @@ impl<'a> Parser<'a> {
         self.next_token();
 
         Some(Box::new(PrefixExpression {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token,
             operator,
             right: self.parse_expression(Precedence::Prefix).unwrap_or(Box::new(IntegerLiteral{ span: SourceSpan::default(),token: Token::Number(0), value: 0})),
         }))
     }
 
-    fn parse_infix_expression(&mut self, left: Box<dyn Expression>) -> Option<Box<dyn Expression>> {
+    fn parse_infix_expression(&mut self, left: Box<dyn Expression>, start: usize) -> Option<Box<dyn Expression>> {
         let token = self.cur_token.clone();
         
         // Handle cast expressions specially
@@ -1396,18 +1449,18 @@ impl<'a> Parser<'a> {
             // Parse the target type (should be an identifier)
             let target_type = match &self.cur_token {
                 Token::Identifier(type_name) => Identifier {
-    span: SourceSpan::default(),
+                    span: self.cur_span(),
                     token: self.cur_token.clone(),
                     value: type_name.clone(),
                 },
                 _ => {
-                    self.errors.push(format!("خطأ: نتوقع اسم النوع بعد 'كـ'، ولكن وجدنا: {:?}", self.cur_token));
+                    self.push_error(format!("خطأ: نتوقع اسم النوع بعد 'كـ'، ولكن وجدنا: {:?}", self.cur_token));
                     return None;
                 }
             };
             
             return Some(Box::new(CastExpression {
-    span: SourceSpan::default(),
+                span: self.span_between(start),
                 token,
                 expression: left,
                 target_type,
@@ -1443,7 +1496,7 @@ impl<'a> Parser<'a> {
         self.next_token();
 
         Some(Box::new(InfixExpression {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token,
             left,
             operator,
@@ -1454,7 +1507,7 @@ impl<'a> Parser<'a> {
     fn parse_boolean(&mut self) -> Option<Box<dyn Expression>> {
         let val = self.cur_token == Token::True;
         Some(Box::new(BooleanLiteral {
-    span: SourceSpan::default(),
+            span: self.cur_span(),
             token: self.cur_token.clone(),
             value: val,
         }))
@@ -1512,7 +1565,7 @@ impl<'a> Parser<'a> {
             } else if self.current_token_is(Token::LBrace) {
                 alternative = Some(Box::new(self.parse_block_statement()) as Box<dyn Statement>);
             } else {
-                self.errors.push(format!(
+                self.push_error(format!(
                     "خطأ: بعد 'والا' نتوقع '{{' أو 'اذا' ولكن وجدنا: {:?}", 
                     self.cur_token
                 ));
@@ -1530,9 +1583,6 @@ impl<'a> Parser<'a> {
 
     fn parse_while_expression(&mut self) -> Option<Box<dyn Expression>> {
         let token = self.cur_token.clone();
-        if std::env::var("SH_PARSER_DBG").is_ok() {
-            eprintln!("[WHILE] enter pos={} cur={:?}", self.token_pos, self.cur_token);
-        }
 
         self.next_token();
         
@@ -1551,9 +1601,6 @@ impl<'a> Parser<'a> {
         }
 
         let body = self.parse_block_statement();
-        if std::env::var("SH_PARSER_DBG").is_ok() {
-            eprintln!("[WHILE] exit pos={} cur={:?}", self.token_pos, self.cur_token);
-        }
 
         Some(Box::new(WhileExpression {
     span: SourceSpan::default(),
@@ -1593,14 +1640,12 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_block_statement(&mut self) -> BlockStatement {
-        if std::env::var("SH_PARSER_DBG").is_ok() {
-            eprintln!("[BLOCK] enter pos={} cur={:?}", self.token_pos, self.cur_token);
-        }
         let mut block = BlockStatement {
     span: SourceSpan::default(),
             token: self.cur_token.clone(),
             statements: Vec::new(),
         };
+        let block_start = self.cur_token_start;
 
         self.next_token();
 
@@ -1621,14 +1666,17 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        if std::env::var("SH_PARSER_DBG").is_ok() {
-            eprintln!("[BLOCK] exit pos={} cur={:?} stmts={}", self.token_pos, self.cur_token, block.statements.len());
-        }
 
         // Consuming the closing brace is now handled by the caller/loop
         if !self.current_token_is(Token::RBrace) && !self.current_token_is(Token::EOF) {
              // We stopped early due to some error, but we should be at RBrace
         }
+
+        block.span = SourceSpan::new(
+            self._file_id,
+            BytePos::from_u32(block_start as u32),
+            BytePos::from_u32(self.cur_token_end as u32),
+        );
 
         block
     }
@@ -1713,6 +1761,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_function_parameter(&mut self) -> FunctionParameter {
+        let start = self.cur_token_start;
         let is_mut_ref = self.current_token_is(Token::MutRef);
         let is_ref = is_mut_ref || self.current_token_is(Token::Ampersand);
         let is_receiver_prefix = is_ref || self.current_token_is(Token::Ampersand);
@@ -1721,12 +1770,12 @@ impl<'a> Parser<'a> {
             self.next_token();
             // next token should be the parameter name (ذات, self, etc.)
             if !matches!(self.cur_token, Token::Identifier(_)) {
-                self.errors.push(format!("خطأ: نتوقع اسم المعامل بعد '&', ولكن وجدنا: {:?}", self.cur_token));
+                self.push_error(format!("خطأ: نتوقع اسم المعامل بعد '&', ولكن وجدنا: {:?}", self.cur_token));
                 return FunctionParameter { span: SourceSpan::default(), name: Identifier { span: SourceSpan::default(), token: Token::Identifier("".to_string()), value: "".to_string() }, param_type: None };
             }
             let param_name = Parser::identifier_value_from_token(&self.cur_token);
             let mut name = Identifier {
-                span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: param_name.clone(),
             };
@@ -1734,7 +1783,7 @@ impl<'a> Parser<'a> {
             name
         } else {
             Identifier {
-                span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: Parser::identifier_value_from_token(&self.cur_token),
             }
@@ -1753,7 +1802,7 @@ impl<'a> Parser<'a> {
                 let inner = self.parse_type_name();
                 let type_value = format!("&متحرك {}", inner);
                 param_type = Some(Identifier {
-                    span: SourceSpan::default(),
+                    span: self.cur_span(),
                     token: self.cur_token.clone(),
                     value: type_value,
                 });
@@ -1768,7 +1817,7 @@ impl<'a> Parser<'a> {
                     let inner = self.parse_type_name();
                     let type_value = format!("&متحرك {}", inner);
                     param_type = Some(Identifier {
-                        span: SourceSpan::default(),
+                        span: self.cur_span(),
                         token: self.cur_token.clone(),
                         value: type_value,
                     });
@@ -1779,7 +1828,7 @@ impl<'a> Parser<'a> {
                     let inner = self.parse_type_name();
                     let type_value = format!("&{}", inner);
                     param_type = Some(Identifier {
-                        span: SourceSpan::default(),
+                        span: self.cur_span(),
                         token: self.cur_token.clone(),
                         value: type_value,
                     });
@@ -1801,7 +1850,7 @@ impl<'a> Parser<'a> {
                         self.parse_type_name()
                     };
                     param_type = Some(Identifier {
-                        span: SourceSpan::default(),
+                        span: self.cur_span(),
                         token: self.cur_token.clone(),
                         value: type_value,
                     });
@@ -1809,15 +1858,15 @@ impl<'a> Parser<'a> {
             }
         }
 
-        FunctionParameter { span: SourceSpan::default(), name, param_type }
+        FunctionParameter { span: self.span_between(start), name, param_type }
     }
 
-    fn parse_call_expression(&mut self, function: Box<dyn Expression>) -> Option<Box<dyn Expression>> {
+    fn parse_call_expression(&mut self, function: Box<dyn Expression>, start: usize) -> Option<Box<dyn Expression>> {
         let token = self.cur_token.clone();
         let arguments = self.parse_call_arguments();
 
         Some(Box::new(CallExpression {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token,
             function,
             arguments,
@@ -1827,7 +1876,7 @@ impl<'a> Parser<'a> {
 
     /// Parse explicit generic type arguments after `::` turbofish: `foo::<عدد, نص>(x, y)`.
     /// Called when `::` is cur_token and `<` is peek_token.
-    fn parse_turbofish_call(&mut self, function: Box<dyn Expression>) -> Option<Box<dyn Expression>> {
+    fn parse_turbofish_call(&mut self, function: Box<dyn Expression>, start: usize) -> Option<Box<dyn Expression>> {
         // Current state: cur_token = ::, peek_token = <
         // Skip the :: and <
         self.next_token(); // cur = <,  peek = first_type_arg
@@ -1839,7 +1888,7 @@ impl<'a> Parser<'a> {
             } else if let Token::Number(ref n) = self.cur_token {
                 generic_args.push(n.to_string());
             } else {
-                self.errors.push(format!("خطأ: نتوقع اسم نوع في معامل النوع العام، لكن وجدنا {:?}", self.cur_token));
+                self.push_error(format!("خطأ: نتوقع اسم نوع في معامل النوع العام، لكن وجدنا {:?}", self.cur_token));
                 return None;
             }
             if self.peek_token_is(Token::Comma) {
@@ -1851,14 +1900,14 @@ impl<'a> Parser<'a> {
                 self.next_token(); // consume >
                 break;
             }
-            self.errors.push(format!("خطأ: نتوقع '>' لإغلاق معاملات النوع العام، لكن وجدنا {:?}", self.peek_token));
+            self.push_error(format!("خطأ: نتوقع '>' لإغلاق معاملات النوع العام، لكن وجدنا {:?}", self.peek_token));
             return None;
         }
         // Now parse the call arguments ( )
         let token = self.cur_token.clone();
         let arguments = self.parse_call_arguments();
         Some(Box::new(CallExpression {
-    span: SourceSpan::default(),
+            span: self.span_between(start),
             token,
             function,
             arguments,
@@ -1966,7 +2015,7 @@ impl<'a> Parser<'a> {
             self.next_token();
             true
         } else {
-            self.errors.push(format!("الرمز المتوقع هو (اسم متغير)، لكن وجدنا: {:?} (pos:{})", self.peek_token, self.token_pos));
+            self.push_error(format!("الرمز المتوقع هو (اسم متغير)، لكن وجدنا: {:?} (pos:{})", self.peek_token, self.token_pos));
             false
         }
     }
@@ -2090,7 +2139,7 @@ impl<'a> Parser<'a> {
             self.next_token();
             true
         } else {
-            self.errors.push(format!("الرمز المتوقع هو (نص)، لكن وجدنا: {:?}", self.peek_token));
+            self.push_error(format!("الرمز المتوقع هو (نص)، لكن وجدنا: {:?}", self.peek_token));
             false
         }
     }
@@ -2100,7 +2149,7 @@ impl<'a> Parser<'a> {
             "خطأ: كنا نتوقع الرمز {:?} لكننا وجدنا {:?} (pos:{})",
             t, self.peek_token, self.token_pos
         );
-        self.errors.push(msg);
+        self.push_error(msg);
     }
 
     fn parse_array_literal(&mut self) -> Option<Box<dyn Expression>> {
@@ -2137,7 +2186,7 @@ impl<'a> Parser<'a> {
         list
     }
 
-    fn parse_index_expression(&mut self, left: Box<dyn Expression>) -> Option<Box<dyn Expression>> {
+    fn parse_index_expression(&mut self, left: Box<dyn Expression>, start: usize) -> Option<Box<dyn Expression>> {
         let token = self.cur_token.clone();
 
         self.next_token();
@@ -2155,7 +2204,7 @@ impl<'a> Parser<'a> {
             }
 
             Some(Box::new(SliceExpression {
-    span: SourceSpan::default(),
+                span: self.span_between(start),
                 token,
                 array: left,
                 start: None,
@@ -2182,7 +2231,7 @@ impl<'a> Parser<'a> {
                 }
 
                 Some(Box::new(SliceExpression {
-    span: SourceSpan::default(),
+                    span: self.span_between(start),
                     token,
                     array: left,
                     start: Some(start_index),
@@ -2195,7 +2244,7 @@ impl<'a> Parser<'a> {
                 }
 
                 Some(Box::new(IndexExpression {
-    span: SourceSpan::default(),
+                    span: self.span_between(start),
                     token,
                     left,
                     index: start_index,
@@ -2204,7 +2253,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_field_access(&mut self, left: Box<dyn Expression>) -> Option<Box<dyn Expression>> {
+    fn parse_field_access(&mut self, left: Box<dyn Expression>, start: usize) -> Option<Box<dyn Expression>> {
         let token = self.cur_token.clone();
         
         self.next_token();
@@ -2212,7 +2261,7 @@ impl<'a> Parser<'a> {
         let field_value = Parser::identifier_value_from_token(&self.cur_token);
         if !field_value.is_empty() {
             let field = Identifier {
-    span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: field_value,
             };
@@ -2222,7 +2271,7 @@ impl<'a> Parser<'a> {
                 self.next_token();
                 let arguments = self.parse_call_arguments();
                 return Some(Box::new(MethodCall {
-    span: SourceSpan::default(),
+                    span: self.span_between(start),
                     token,
                     object: left,
                     method: field,
@@ -2232,13 +2281,13 @@ impl<'a> Parser<'a> {
             // Always return FieldAccess for obj.field / Type.Variant
             // Disambiguation happens in the semantic analyzer
             Some(Box::new(FieldAccess {
-    span: SourceSpan::default(),
+                span: self.span_between(start),
                 token,
                 object: left,
                 field,
             }))
         } else {
-            self.errors.push(format!("كنا نتوقع اسم الحقل، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("كنا نتوقع اسم الحقل، لكن وجدنا: {:?}", self.cur_token));
             None
         }
     }
@@ -2490,7 +2539,7 @@ impl<'a> Parser<'a> {
         }
 
         if !self.current_token_is(Token::RBrace) {
-            self.errors.push(format!("خطأ: نتوقع '}}' لإغلاق الهيكل، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("خطأ: نتوقع '}}' لإغلاق الهيكل، لكن وجدنا: {:?}", self.cur_token));
         }
 
         Some(Box::new(StructStatement {
@@ -2610,7 +2659,7 @@ impl<'a> Parser<'a> {
 
         // Skip the 'implements' keyword and expect struct name
         if !self.expect_peek_identifier() {
-            self.errors.push(format!("كنا نتوقع اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("كنا نتوقع اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
 
@@ -2622,7 +2671,7 @@ impl<'a> Parser<'a> {
 
         // Expect opening brace
         if !self.expect_peek(Token::LBrace) {
-            self.errors.push(format!("كنا نتوقع '{{' بعد اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("كنا نتوقع '{{' بعد اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
 
@@ -2654,7 +2703,7 @@ impl<'a> Parser<'a> {
             } else if self.current_token_is(Token::TypeAlias) {
                 let token = self.cur_token.clone();
                 if !self.expect_peek_identifier() {
-                    self.errors.push(format!("كنا نتوقع اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
+                    self.push_error(format!("كنا نتوقع اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
                     break;
                 }
                 let at_name = Identifier {
@@ -2663,11 +2712,11 @@ impl<'a> Parser<'a> {
                     value: Parser::identifier_value_from_token(&self.cur_token),
                 };
                 if !self.expect_peek(Token::Assign) {
-                    self.errors.push(format!("كنا نتوقع '=' بعد اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
+                    self.push_error(format!("كنا نتوقع '=' بعد اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
                     break;
                 }
                 if !self.expect_peek_identifier() {
-                    self.errors.push(format!("كنا نتوقع النوع المطابق، لكن وجدنا: {:?}", self.cur_token));
+                    self.push_error(format!("كنا نتوقع النوع المطابق، لكن وجدنا: {:?}", self.cur_token));
                     break;
                 }
                 let at_type = Identifier {
@@ -2694,7 +2743,7 @@ impl<'a> Parser<'a> {
         }
 
         if !self.current_token_is(Token::RBrace) && !self.expect_peek(Token::RBrace) {
-            self.errors.push(format!("كنا نتوقع '}}' بعد_methods، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("كنا نتوقع '}}' بعد_methods، لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
 
@@ -2721,7 +2770,7 @@ impl<'a> Parser<'a> {
         }
 
         if !self.expect_peek_identifier() {
-            self.errors.push(format!("كنا نتوقع اسم السمة، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("كنا نتوقع اسم السمة، لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
 
@@ -2734,14 +2783,14 @@ impl<'a> Parser<'a> {
         self.next_token();
 
         if !self.current_token_is(Token::For) && !self.current_token_is(Token::Identifier("لـ".to_string())) {
-            self.errors.push(format!("كنا نتوقع 'لـ' أو 'لِ' بعد اسم السمة، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("كنا نتوقع 'لـ' أو 'لِ' بعد اسم السمة، لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
 
         self.next_token();
 
         if !matches!(self.cur_token, Token::Identifier(_) | Token::Type(_)) {
-            self.errors.push(format!("كنا نتوقع اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("كنا نتوقع اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
 
@@ -2756,7 +2805,7 @@ impl<'a> Parser<'a> {
         let target_pattern = self.parse_type_name();
 
         if !self.expect_peek(Token::LBrace) {
-            self.errors.push(format!("كنا نتوقع '{{' بعد اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("كنا نتوقع '{{' بعد اسم الهيكل، لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
 
@@ -2786,7 +2835,7 @@ impl<'a> Parser<'a> {
             } else if self.current_token_is(Token::TypeAlias) {
                 let token = self.cur_token.clone();
                 if !self.expect_peek_identifier() {
-                    self.errors.push(format!("كنا نتوقع اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
+                    self.push_error(format!("كنا نتوقع اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
                     break;
                 }
                 let at_name = Identifier {
@@ -2795,11 +2844,11 @@ impl<'a> Parser<'a> {
                     value: Parser::identifier_value_from_token(&self.cur_token),
                 };
                 if !self.expect_peek(Token::Assign) {
-                    self.errors.push(format!("كنا نتوقع '=' بعد اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
+                    self.push_error(format!("كنا نتوقع '=' بعد اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
                     break;
                 }
                 if !self.expect_peek_identifier() {
-                    self.errors.push(format!("كنا نتوقع النوع المطابق، لكن وجدنا: {:?}", self.cur_token));
+                    self.push_error(format!("كنا نتوقع النوع المطابق، لكن وجدنا: {:?}", self.cur_token));
                     break;
                 }
                 let at_type = Identifier {
@@ -2825,7 +2874,7 @@ impl<'a> Parser<'a> {
         }
 
         if !self.current_token_is(Token::RBrace) && !self.expect_peek(Token::RBrace) {
-            self.errors.push(format!("كنا نتوقع '}}' بعد_المحتوى، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("كنا نتوقع '}}' بعد_المحتوى، لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
 
@@ -2864,7 +2913,7 @@ impl<'a> Parser<'a> {
         let variants = self.parse_enum_variants();
 
         if !self.current_token_is(Token::RBrace) {
-            self.errors.push(format!("خطأ: نتوقع '}}' لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("خطأ: نتوقع '}}' لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
 
@@ -3054,7 +3103,7 @@ impl<'a> Parser<'a> {
                 // Pipe syntax: |pattern| { ... } - advance past pipe/closing to LBrace
                 self.next_token();
             } else {
-                self.errors.push(format!("خطأ: كنا نتوقع الرمز FatArrow لكننا وجدنا {:?}", self.peek_token));
+                self.push_error(format!("خطأ: كنا نتوقع الرمز FatArrow لكننا وجدنا {:?}", self.peek_token));
                 break;
             }
 
@@ -3119,7 +3168,9 @@ impl<'a> Parser<'a> {
 
 
 
-    // Parse a simple match pattern: integer, identifier, or underscore (as identifier)
+    // Parse a simple match pattern: integer, identifier, or underscore (as identifier).
+    // R4-B: also enum patterns `تعداد::متغير` / `تعداد::متغير(روابط)` (and the
+    // dot-separated form `تعداد.متغير` for compatibility with Pattern::string()).
     fn parse_match_pattern(&mut self) -> Option<Pattern> {
         let token = self.cur_token.clone();
         match &token {
@@ -3129,6 +3180,55 @@ impl<'a> Parser<'a> {
             Token::Identifier(s) => {
                 if s == "_" {
                     Some(Pattern::Wildcard)
+                } else if self.peek_token_is(Token::DoubleColon) || self.peek_token_is(Token::Dot) {
+                    // Enum pattern: Enum::Variant or Enum::Variant(a, b).
+                    // We consume up to (and including) the last token of the pattern so
+                    // the caller's `=>` logic in parse_match_expression keeps working.
+                    let enum_name = s.clone();
+                    self.next_token(); // skip `::` or `.`
+                    self.next_token(); // advance to the variant identifier
+                    let variant_name = match &self.cur_token {
+                        Token::Identifier(v) => v.clone(),
+                        _ => {
+                            self.push_error(format!(
+                                "خطأ: نتوقع اسم متغير التعداد بعد '::' لكننا وجدنا {:?}",
+                                self.cur_token
+                            ));
+                            return None;
+                        }
+                    };
+                    if self.peek_token_is(Token::LParen) {
+                        self.next_token(); // advance to (
+                        self.next_token(); // advance past ( to first binding
+                        let mut bindings = Vec::new();
+                        while !self.current_token_is(Token::RParen)
+                            && !self.current_token_is(Token::EOF)
+                        {
+                            if let Some(sub) = self.parse_match_pattern() {
+                                bindings.push(sub.string());
+                            } else {
+                                self.push_error(format!(
+                                    "خطأ: رابط غير صالح داخل نمط التعداد: {:?}",
+                                    self.cur_token
+                                ));
+                                return None;
+                            }
+                            if self.peek_token_is(Token::Comma) {
+                                self.next_token();
+                            }
+                            self.next_token();
+                        }
+                        Some(Pattern::EnumTuple {
+                            enum_name,
+                            variant: variant_name,
+                            bindings,
+                        })
+                    } else {
+                        Some(Pattern::EnumUnit {
+                            enum_name,
+                            variant: variant_name,
+                        })
+                    }
                 } else {
                     Some(Pattern::Binding(s.clone()))
                 }
@@ -3163,7 +3263,7 @@ impl<'a> Parser<'a> {
         
         // Now cur_token should be Catch - check that it is
         if !self.current_token_is(Token::Catch) {
-            self.errors.push(format!("Expected Catch but found {:?}", self.cur_token));
+            self.push_error(format!("Expected Catch but found {:?}", self.cur_token));
             return None;
         }
         
@@ -3172,7 +3272,7 @@ impl<'a> Parser<'a> {
         
         // Parse catch variable in parentheses: التقط(خطأ)
         if !self.current_token_is(Token::LParen) {
-            self.errors.push(format!("Expected LParen but found {:?}", self.cur_token));
+            self.push_error(format!("Expected LParen but found {:?}", self.cur_token));
             return None;
         }
 
@@ -3312,7 +3412,7 @@ impl<'a> Parser<'a> {
             if self.current_token_is(Token::TypeAlias) {
                 let token = self.cur_token.clone();
                 if !self.expect_peek_identifier() {
-                    self.errors.push(format!("كنا نتوقع اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
+                    self.push_error(format!("كنا نتوقع اسم النوع المرتبط، لكن وجدنا: {:?}", self.cur_token));
                     break;
                 }
                 let at_name = Identifier {
@@ -3364,7 +3464,7 @@ impl<'a> Parser<'a> {
             }
 
             if !self.current_token_is(Token::Function) {
-                self.errors.push(format!("كنا نتوقع دالة في الصفة، لكن وجدنا: {:?}", self.cur_token));
+                self.push_error(format!("كنا نتوقع دالة في الصفة، لكن وجدنا: {:?}", self.cur_token));
                 break;
             }
 
@@ -3420,7 +3520,7 @@ impl<'a> Parser<'a> {
         }
 
         if !self.current_token_is(Token::RBrace) {
-            self.errors.push(format!("كنا نتوقع '}}' لإنهاء الصفة، لكن وجدنا: {:?}", self.cur_token));
+            self.push_error(format!("كنا نتوقع '}}' لإنهاء الصفة، لكن وجدنا: {:?}", self.cur_token));
             return None;
         }
 

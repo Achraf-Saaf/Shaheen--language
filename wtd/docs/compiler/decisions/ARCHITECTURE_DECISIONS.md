@@ -1718,3 +1718,319 @@ Generics/Monomorphization → Coherence → Specialization
 - `docs/compiler/specialization-candidate-ranking.md` — تصميم I9.2 (الجدول الكامل للـ Ranks)
 - `docs/compiler/i9-2-impl-selection-audit.md` — التدقيق الذي حفّز هذا القرار
 - `docs/compiler/decisions/ROADMAP.md` — I9.3 Generic Impl Support
+
+---
+
+## ADR-023: Canonical Identity Architecture — تحويل المترجم من Name-based إلى Identity-based
+
+| الحقل | القيمة |
+|--------|--------|
+| **التاريخ** | 2026-07-31 |
+| **الحالة** | ✅ مقبول (Accepted) |
+| **المالك** | فريق المترجم |
+| **النوع** | قياسي (Standard) |
+
+> **ADR-023 يثبت التحول المعماري من مترجم يعتمد على الأسماء النصية إلى مترجم يعتمد على الهويات الكانونية**، مما يجعل المراحل اللاحقة (Semantic, Trait Resolution, Specialization, MIR) تعمل على SymbolId/TypeId/TraitId/FunctionId فقط، وليس على String names.
+
+### السياق (Context)
+
+قبل هذا القرار، كان المترجم يعتمد على **أسماء نصية (String names)** في عدة مراحل:
+
+1. **Registries تعتمد على String keys:**
+   - `TraitRegistry: HashMap<String, Trait>`
+   - `TypeRegistry: HashMap<String, Type>`
+   - `FunctionRegistry: HashMap<String, Function>`
+
+2. **Semantic يعتمد على lookup:**
+   - `resolve_trait_bound_call()` يبحث بالاسم في كل مرة
+   - لا يوجد SymbolId ثابت للكيانات الدلالية
+
+3. **File layout يؤثر على resolution:**
+   - نقل تعريف بين ملفات قد يغير الهوية
+   - لا يوجد فصل واضح بين Module و File
+
+4. **لا يوجد owner واحد للهوية:**
+   - كل Registry يملك هوياته بشكل مستقل
+   - لا يوجد CanonicalSymbolTable كمصدر وحيد للحقيقة
+
+### القرار (Decision)
+
+اعتماد **Canonical Identity Architecture**:
+
+```
+CanonicalSymbolTable (Owner of Identity)
+  ├── SymbolId
+  ├── TypeId
+  ├── TraitId
+  ├── FunctionId
+  ├── ModuleId
+  └── PackageId
+```
+
+**المبادئ الأساسية:**
+
+1. **CanonicalSymbolTable هو المصدر الوحيد للهوية** — لا Registry يملك هوية مستقلة
+2. **بعد Name Resolution، المترجم لا يفكر في الأسماء** — جميع المراحل اللاحقة تعمل على SymbolId فقط
+3. **Registries هي Views فوق CanonicalSymbolTable** — ليست مالكي الهوية
+4. **SymbolId فريد داخل Compilation Session** — لكن ليس ABI ثابت (future: StableSymbolHash)
+
+### البدائل المرفوضة (Rejected Alternatives)
+
+| البديل | سبب الرفض |
+|--------|-----------|
+| البقاء على String keys في Registries | يعيد مشكلة repeated lookups و file system coupling |
+| كل Registry يملك هوياته الخاصة | يخلق ازدواجية ويصعب تتبع الهوية عبر المراحل |
+| SymbolId كـ ABI ثابت | يحد من incremental compilation و cache future |
+| File layout يحدد الهوية | يجعل refactoring خطيرًا ويعتمد على نظام الملفات |
+
+### النتائج (Consequences)
+
+**الإيجابيات:**
+- ✅ Semantic مستقل عن الملفات (INV-MD7)
+- ✅ Trait Resolution أسرع وأكثر ثباتًا (يعمل على TraitId)
+- ✅ Specialization يعمل على IDs (INV-MD11)
+- ✅ MIR لا يحتاج أسماء نصية (INV-MD8)
+- ✅ مستقبلًا Incremental Compilation ممكن
+- ✅ IDE tooling أسهل (Symbol queries على IDs)
+- ✅ Parallel Compilation ممكن (الهويات مستقلة عن ترتيب التحميل)
+
+**التكلفة:**
+- Migration تدريجي للـ Registries (Phase A-D)
+- تحديث APIs القديمة (String → SymbolId)
+- انتقال من String keys إلى IDs في Trait Resolution, Specialization, MIR
+- اختبارات إضافية لضمان INV-MD1..MD11
+
+### تفاصيل التنفيذ
+
+**مراحل Migration (I11.0.1 - I11.0.5):**
+
+- **I11.0.1:** إنشاء CanonicalSymbolTable + SymbolId/TypeId/TraitId/FunctionId/ModuleId/PackageId
+- **I11.0.2:** تحويل Registries إلى Views (HashMap<String, Trait> → HashMap<SymbolId, TraitData>)
+- **I11.0.3:** بناء Module Graph مع cycle detection
+- **I11.0.4:** Import Resolver (Import Path → ModuleId/SymbolId)
+- **I11.0.5:** Name Resolver (Identifier → ResolvedSymbol)
+
+**Invariants المرتبطة:**
+- INV-MD1: Symbol Identity Independent From Files
+- INV-MD2: Import Resolution Is Deterministic
+- INV-MD3: Import Order Does Not Affect Semantics
+- INV-MD4: No Duplicate Registration Across Modules
+- INV-MD5: Import Cycles Detected Before Semantic Analysis
+- INV-MD6: File Layout Does Not Define Symbol Identity
+- INV-MD7: Semantic Analysis Never Performs Filesystem Lookup
+- INV-MD8: Every Identifier Resolves Before Semantic
+- INV-MD9: Every Semantic Entity Has One Canonical Identity
+- INV-MD10: Registries Never Own Identity
+- INV-MD11: Semantic Decisions Use Identities, Not Display Names
+
+### المراجع
+
+- `docs/compiler/i11-symbol-identity-rfc.md` — RFC الكامل لـ I11
+- `docs/compiler/INVARIANTS.md` — INV-MD1..MD11
+- `docs/compiler/decisions/ROADMAP.md` — I11 milestone
+
+---
+
+## ADR-024: Unified Semantic Identity — Specialized IDs as Views over SymbolId
+
+| الحقل | القيمة |
+|--------|--------|
+| **التاريخ** | 2026-08-01 |
+| **الحالة** | ✅ مقبول (Accepted) |
+| **المالك** | فريق المترجم |
+| **النوع** | قياسي (Standard) |
+
+> **ADR-024 يثبت أن جميع الكيانات الدلالية تمتلك SymbolId واحد، وأن TypeId/TraitId/FunctionId هي Views فقط وليست هويات منفصلة.** هذا يمنع تكرار مفهوم الهوية ويضمن أن جميع المراحل اللاحقة تعمل على هوية موحدة.
+
+### السياق (Context)
+
+قبل هذا القرار، كان التصميم المقترح لـ I11.0.2 يتضمن:
+
+```
+CanonicalSymbolTable
+  ├── SymbolId
+  ├── TypeId
+  ├── TraitId
+  ├── FunctionId
+  └── ...
+```
+
+هذا يقود إلى مشكلة معمارية:
+
+**هل SymbolId(42) == TraitId(42)؟ أم هما كيانان مختلفان؟**
+
+بدون قرار واضح، قد ينتهي بنا إلى:
+- تكرار مفهوم الهوية
+- صعوبة في المقارنة بين المراحل
+- تعقيد في Trait Resolution و Specialization
+- مشاكل في IDE queries و Incremental Compilation
+
+### القرار (Decision)
+
+**كل كيان دلالي يمتلك SymbolId واحد فقط.**
+
+الـ IDs المتخصصة هي **Views** فقط:
+
+```rust
+// Base identity
+pub struct SymbolId(pub u32);
+
+// Specialized views (newtype wrappers)
+pub struct TraitId(SymbolId);
+pub struct TypeId(SymbolId);
+pub struct FunctionId(SymbolId);
+```
+
+**البنية المعمارية:**
+
+```
+CanonicalSymbolTable
+  └── SymbolId (sole owner of identity)
+        ├── Kind::Type → TypeId(View)
+        ├── Kind::Trait → TraitId(View)
+        ├── Kind::Function → FunctionId(View)
+        └── Kind::Constant → ConstantId(View)
+```
+
+**المبادئ الأساسية:**
+
+1. **SymbolId هو المالك الوحيد للهوية** — لا TypeId ولا TraitId يملكون هوية مستقلة
+2. **الـ IDs المتخصصة هي Views فقط** — TypeId/TraitId/FunctionId هي newtype wrappers حول SymbolId
+3. **المقارنة دائمًا عبر SymbolId** — أي مقارنة بين كيانات دلالية تُجرى على SymbolId الأساسي
+4. **Registries تخزن SymbolId** — جميع الـ registries تستخدم SymbolId كمفتاح، الـ Views للـ type safety فقط
+
+### البدائل المرفوضة (Rejected Alternatives)
+
+| البديل | سبب الرفض |
+|--------|-----------|
+| TypeId/TraitId/FunctionId كأنواع منفصلة مع هويات مستقلة | يخلق تكرار في مفهوم الهوية ويصعب المقارنة بين المراحل |
+| TraitId يملك هوية مستقلة عن SymbolId | يكسر مبدأ Unified Identity ويجعل Trait Resolution معقدًا |
+| استخدام String keys في Registries بشكل دائم | يخالف AP-01 (Identity-Based Compilation) |
+
+### النتائج (Consequences)
+
+**الإيجابيات:**
+- ✅ هوية موحدة لجميع الكيانات الدلالية
+- ✅ مقارنة بسيطة عبر SymbolId
+- ✅ Trait Resolution و Specialization أسهل (نفس الهوية)
+- ✅ IDE queries و Incremental Compilation مباشرة (SymbolId lookup)
+- ✅ INV-MD12 محقق: Specialized IDs لا تملك الهوية
+
+**التكلفة:**
+- إعادة تصميم symbol_identity.rs ليعكس هذا القرار
+- تحديث TraitId/TypeId/FunctionId لتكون Views
+- تحديث جميع Registries لاستخدام SymbolId كمفتاح
+
+### تفاصيل التنفيذ
+
+**مراحل التحديث:**
+
+1. **تصحيح symbol_identity.rs:**
+   - TraitId = newtype wrapper حول SymbolId
+   - TypeId = newtype wrapper حول SymbolId (إذا لم يكن كذلك)
+   - FunctionId = newtype wrapper حول SymbolId
+
+2. **تحديث CanonicalSymbolTable:**
+   - إزالة next_trait_id منفصل (استخدم next_id فقط)
+   - register_trait() يُرجع TraitId(SymbolId)
+
+3. **تحديث Registries:**
+   - TraitImplRegistry: HashMap<SymbolId, ...>
+   - Type Registry: HashMap<SymbolId, ...>
+   - Function Registry: HashMap<SymbolId, ...>
+
+**Invariants المرتبطة:**
+- INV-MD12: Specialized IDs Never Own Identity
+- INV-MD13: Registries Are SymbolId Indexed
+
+### المراجع
+
+- `docs/compiler/i11-symbol-identity-rfc.md` — RFC لـ I11
+- `docs/compiler/INVARIANTS.md` — INV-MD1..MD13
+- `docs/compiler/decisions/ARCHITECTURE_DECISIONS.md` — ADR-023 (Canonical Identity Architecture)
+
+---
+
+## ADR-026: Dormant Canonical Entity Kinds
+
+| الحقل | القيمة |
+|--------|--------|
+| **التاريخ** | 2026-08-01 |
+| **الحالة** | ✅ مقبول (Accepted) |
+| **المالك** | فريق المترجم |
+| **النوع** | قياسي (Standard) |
+
+### السياق (Context)
+أثناء تطبيق المرحلة 4.2C لتهيئة هويات الثوابت (Constants) والمتغيرات العامة، تم اكتشاف أن لغة Shahin حالياً لا تمتلك كيانات دلالية لـ Constants أو Globals (فقط Const Generic Parameters موجودة كجزء من الأنواع/الصفات).
+لذا، إضافة `ConstantRegistry` إلى `SemanticArena` سيخلق سجلات وهمية ليس لها منتج (Producer) حقيقي في بناء الجملة الحالي. 
+هذا يتناقض مع قاعدة INV-MD10 التي تنص على أن السجلات يجب أن تمثل واقع الكيانات الدلالية بدلاً من الكيانات الافتراضية.
+
+### القرار (Decision)
+الـ `CanonicalSymbolTable` مسموح له باحتواء `SymbolKind`s استباقية (Forward-compatible) بدون الحاجة بالضرورة لإنشاء سجلات `SemanticArena` موازية لها.
+يتم تنشيط `SymbolKind` وإضافة سجله إلى الأرينا فقط عندما تحتوي اللغة على مسار حقيقي ينتج هذا الكيان.
+
+مثال على التوزيع الحالي:
+| SymbolKind | الحالة |
+|------------|--------|
+| Type | Active |
+| Trait | Active |
+| Function | Active |
+| Module | Active |
+| Package | Active |
+| Constant | Reserved/Future |
+
+### العواقب (Consequences)
+- تم إبقاء `ConstantId` في `CanonicalSymbolTable` كتمهيد مستقبلي.
+- لن يتم تلويث `SemanticArena` بسجلات `constant_registry` و `ConstantInfo` غير مستخدمة.
+- اختبارات الهوية المتعلقة بالثوابت تم إعادة تسميتها لتعكس أنها تختبر الدعم الاحتياطي المستقبلي (Reserved identity support).
+
+
+---
+
+## ADR-027: E0.3.5 Legacy API Triage - تثبيت الملكية المعمارية
+
+| الحقل | القيمة |
+|--------|--------|
+| **التاريخ** | 2026-08-23 |
+| **الحالة** | ✅ مقبول (Accepted) |
+| **المُقرِّر** | المدير التقني |
+| **الأولوية** | P0 |
+
+### السياق (Context)
+
+بعد إغلاق E0.3.2 (سلطة Arena + corpus الفئات) وE0.3.4 (تنظيف مخرجات التصحيح)، ظهرت حاجة لتثبيت رسمي لملكية كل طبقة من طبقات المترجم قبل E0.3.6 (Core Certification). الجرد أثبت أن مسار الإنتاج الفعلي هو: lexer -> parser (AST القديم كواجهة أمامية) -> normalizer -> convert -> Arena -> semantic_arena -> arena_to_mir، وأن الـCLI لا يستخدم st_to_mir إطلاقاً.
+
+هذا التصنيف **ليس عملية حذف**: البنية التحتية legacy لها قيمة مثبتة كـdifferential oracle (كشفت فعلاً أخطاء حقيقية في Arena خلال E0.3.2).
+
+### القرار (Decision)
+
+خمس فئات معتمدة:
+
+| الفئة | الوحدات | الملكية |
+|-------|---------|---------|
+| **A - Verification** | SemanticAnalyzer (semantic/mod.rs منطق التحليل)، st_to_mir.rs، parity.rs، shadow_mode.rs، egression_harness.rs، certification*، uzzer، determinism | oracle للتحقق التفريقي - **تُحتفظ به ولا يُحذف**؛ "legacy == 0" ليس معيار نجاح |
+| **B - Compatibility** (لا تُسمى legacy) | st.rs + parser.rs + lexer.rs + 	oken.rs (عقد الواجهة الأمامية المشترك)، 
+ormalizer.rs، مفردات ShahinType/SemanticError المشتركة | عقد كانون مشترك بين المسارين |
+| **C - Bridge** | بوابة legacy-oracle في check() + سجلا [E0.3.2 PARITY]، uiltin_registry، 
+ame_resolution | انتقالية بشرط تقاعد صريح (أدناه) |
+| **D - Obsolete** | استيراد ميت في main.rs لـgenerate_mir_from_program (أُزيل فعلاً) | مستهلكو إنتاج = صفر |
+| **E - Duplicate** (مرشحو توحيد مستقبلي فقط) | ShahinType <-> ArenaTypeKind، SemanticError <-> Diagnostic، مسارا lowering | لا دمج الآن؛ بعد تثبيت السلطة |
+
+**شرط تقاعد فئة C:** قلب سلطة check() إلى Arena بعد بناء قناة ErrorCode موحدة (Legacy category <-> Canonical ErrorCode <-> Arena diagnostic). بعدها يتحول SemanticAnalyzer بالكامل إلى فئة A.
+
+**شرط مسبق لأي إزالة مستقبلية لـsemantic/mod.rs:** استخراج المفردات المشتركة (ShahinType, SemanticError, SemanticErrorType) إلى وحدة B-class مستقلة أولاً - الملف يخلط منطق A مع عقود B.
+
+**ABI-GOLDEN-DRIFT (مسجل، غير معالج هنا):** ملفات golden LLVM تتوقع shahin_array_new(i64) بينما الكود الكانوني يصدر shahin_array_new_typed(i64, i64) (مثبت باختبار B.2.1 في lib.rs). المالك: مسار Array ABI / runtime ABI. إعادة توليد goldens تكون certification للعقد الجديد وليس snapshot update، وتحدث في E0.3.6 بعد تثبيت العقد.
+
+### النتائج (Consequences)
+
+- سلطة الإنتاج = Arena حصرياً في CLI؛ check() يبقى ثنائي المحرك حتى شرط التقاعد.
+- يُمنع تحويل E0.3.5 إلى حملة تنظيف: الـ134 unused-imports warning مؤجلة إلى E0.3.6.
+- أي عمل جديد على المسارات المزدوجة يجب أن يستشهد بهذا التصنيف.
+- معايير إغلاق E0.3.5: تصنيف 100% ✓، سلطة الإنتاج Arena ✓، ast_to_mir = verification only ✓، استيراد ميت مؤكد = 0 ✓، لا حذف legacy ✓، لا refactor سلوك ✓، هذا السجل ✓.
+
+### مراجع ذات صلة
+
+- ADR-001 (Arena Pipeline Migration)
+- docs/compiler/ARENA_PARITY.md وARENA_PARITY_COMPLETE.md
+- tests/e032_differential_parity.rs (بوابة corpus الفئوية)

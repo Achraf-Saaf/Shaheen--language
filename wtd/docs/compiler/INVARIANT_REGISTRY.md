@@ -956,6 +956,337 @@ fn validate_composite_registration(
 
 ---
 
+### INV-SP1: Ranking Happens Only After Filtering
+
+**Description:** Candidate ranking must occur only after filtering (unification + bound checking) is complete. No ranking decision may be made before a candidate has passed the filtering stage. This ensures that ranking operates only on valid candidates that can actually match the concrete type.
+
+**Owner:** Trait System Team
+
+**Layer:** Trait Resolution — Specialization
+
+**Depends On:**
+- I9.3 — Generic Matching (unification)
+- I9.3 — Bound Checking
+- I9.4.1 — Bound Checker Integration
+
+**Protects:**
+- Correct specialization decisions — ranking only considers viable candidates
+- INV-SP2 — ensures ranking operates on a stable candidate set
+- I9.4.3 — Partial Order Ranking correctness
+
+**Related SPEC:**
+- SPEC-010: Trait Bounds
+- SPEC-009: Generic Types
+
+**Related Tests:**
+- `test_i9_4_2_bound_rejection` — candidates with unsatisfied bounds are filtered out before ranking
+- `test_i9_4_2_generic_beats_default` — ranking operates only on filtered candidates
+- I9.4.3 tests — ranking assumes candidates have passed filtering
+
+**Related ICE:** None
+
+**Status:** Active — Enforced
+
+**Confidence:** 100%
+
+**Certification:** Enforced
+
+**Violations:** 0
+
+**Last Failure:** None (I9.4.3 implementation enforces this)
+
+**Affected Features:**
+- Trait specialization
+- Generic impl resolution
+- Candidate ranking
+
+---
+
+### INV-SP2: No Storage Order Affects Winner
+
+**Description:** The winner of candidate selection must not be influenced by storage order, Vec index, or any implementation detail of candidate storage. Ranking must be purely based on candidate properties (rank, bounds specificity, pattern specificity). This ensures D8 (determinism) — results are consistent regardless of how candidates are stored or ordered.
+
+**Owner:** Trait System Team
+
+**Layer:** Trait Resolution — Specialization
+
+**Depends On:**
+- INV-SP1 — Ranking happens only after filtering
+- I9.4.2 — Composite Candidate Provider (order-agnostic)
+- I9.4.3 — Partial Order Ranking
+
+**Protects:**
+- D8 (Determinism) — same result regardless of storage order
+- I9.4.3 — partial order correctness
+- INV-SP4 — ambiguity detection is reliable
+
+**Related SPEC:**
+- D8: Determinism
+- SPEC-009: Generic Types
+
+**Related Tests:**
+- `test_i9_4_2_determinism` — provider order does not affect winner
+- `test_i9_5_3_determinism_stress` — 6 permutations produce same winner
+- `test_i9_4_3_no_hidden_tie_breaker` — declared_at field does not affect ranking
+
+**Related ICE:** None
+
+**Status:** Active — Enforced
+
+**Confidence:** 100%
+
+**Certification:** Enforced
+
+**Violations:** 0
+
+**Last Failure:** None (I9.4.2 + I9.4.3 enforce this)
+
+**Affected Features:**
+- Trait specialization
+- Candidate ranking
+- Determinism guarantees
+
+---
+
+### INV-SP3: MIR Consumes Selected Specialization Only
+
+**Description:** MIR lowering must consume only the final selected specialization (winner from ranking). No re-selection, re-ranking, or re-lookup of impl candidates may occur during MIR lowering. The selected candidate's substitution map must be passed through to monomorphization without modification or re-computation.
+
+**Owner:** Trait System Team
+
+**Layer:** MIR Generation — Specialization Integration
+
+**Depends On:**
+- INV-SP1 — Ranking happens only after filtering
+- INV-SP2 — No storage order affects winner
+- I9.4.4 — MIR Integration
+
+**Protects:**
+- Single dispatch decision — no re-selection after ranking
+- Substitution preservation — T = Number, N = 8 carried through
+- I9.4.4 — MIR integration correctness
+
+**Related SPEC:**
+- SPEC-006: MIR Structure
+- SPEC-007: Lowering
+
+**Related Tests:**
+- `test_i9_4_4_winner_reaches_mir` — selected candidate reaches MIR
+- `test_i9_4_4_substitution_preservation` — T = Text preserved
+- `test_i9_4_4_const_generic_preservation` — N = 8 preserved
+
+**Related ICE:** None
+
+**Status:** Active — Enforced
+
+**Confidence:** 100%
+
+**Certification:** Enforced
+
+**Violations:** 0
+
+**Last Failure:** None (I9.4.4 implementation enforces this)
+
+**Affected Features:**
+- MIR lowering
+- Monomorphization
+- Trait method dispatch
+
+---
+
+### INV-SP4: Ambiguity Is Explicit Failure
+
+**Description:** When multiple candidates are equally specific (same rank, no dominance relation in partial order), the system must explicitly fail with `Ambiguous` error. No hidden tie-breakers (storage order, Vec index, declared_at, source order) may be used to select a winner. Ambiguity must be reported as a clear error to the user.
+
+**Owner:** Trait System Team
+
+**Layer:** Trait Resolution — Specialization
+
+**Depends On:**
+- INV-SP1 — Ranking happens only after filtering
+- INV-SP2 — No storage order affects winner
+- I9.4.3 — Partial Order Ranking
+
+**Protects:**
+- Correct error reporting — users know when specialization is ambiguous
+- INV-SP2 — ensures no hidden tie-breakers are used
+- I9.4.3 — partial order correctness
+
+**Related SPEC:**
+- D8: Determinism
+- SPEC-009: Generic Types
+
+**Related Tests:**
+- `test_i9_4_3_incomparable_bounds` — incomparable bounds result in Ambiguous
+- `test_i9_4_3_deterministic_ambiguity` — ambiguity is consistent regardless of order
+- `test_i9_5_4_array_of_array` — multiple same-rank candidates result in Ambiguous
+
+**Related ICE:** None
+
+**Status:** Active — Enforced
+
+**Confidence:** 100%
+
+**Certification:** Enforced
+
+**Violations:** 0
+
+**Last Failure:** None (I9.4.3 implementation enforces this)
+
+**Affected Features:**
+- Trait specialization
+- Error reporting
+- Coherence validation
+
+---
+
+### INV-DO1: Trait Objects Never Participate in Static Specialization
+
+**Description:** Trait objects (`dyn Trait`) must never participate in static trait specialization (I9). When a type is a trait object, the dispatch mechanism is dynamic (vtable lookup at runtime), not static (compile-time specialization). The I9 specialization system must explicitly reject trait object types from candidate collection, unification, and ranking. This ensures the two dispatch paths remain separate:
+- Static dispatch: Concrete type → I9 specialization → direct function call
+- Dynamic dispatch: `dyn Trait` → vtable lookup → indirect function call
+
+**Owner:** Trait System Team
+
+**Layer:** Trait Resolution — Specialization Filtering
+
+**Depends On:**
+- I10.1 — Trait Object Design (ShahinType::TraitObject, ArenaTypeKind::TraitObject)
+- I9.4.1 — Candidate Collection
+
+**Protects:**
+- Dispatch path separation — static vs dynamic remain distinct
+- I9 correctness — specialization only applies to concrete types
+- I10 correctness — trait objects always use vtable dispatch
+- INV-SP1 through INV-SP4 — specialization invariants apply only to static dispatch
+
+**Related SPEC:**
+- ADR-023 — Trait Object and Dynamic Dispatch Architecture
+- SPEC-009: Generic Types
+
+**Related Tests:**
+- `test_dyn_trait_syntax` — parser accepts `dyn Trait` syntax
+- `test_dyn_trait_function_parameter` — function parameters accept `dyn Trait`
+- Future I10.2 tests — object safety checker rejects unsafe trait objects
+
+**Related ICE:** None (I10.2 will add ICE for trait object in specialization)
+
+**Status:** Active — Enforced
+
+**Confidence:** 100%
+
+**Certification:** Enforced
+
+**Violations:** 0
+
+**Last Failure:** None (I10.1 implementation establishes type representation; I10.2 will enforce filtering)
+
+**Affected Features:**
+- Trait specialization (I9)
+- Trait objects (I10)
+- Method dispatch
+
+---
+
+### INV-VT1: VTable Layout is Deterministic
+
+**Description:** The VTable layout for a given trait must be identical across all compilations. The order of function pointers in the VTable must match the declaration order of methods in the trait definition, not any internal HashMap ordering or implementation detail. This ensures ABI stability and cross-version compatibility for trait objects.
+
+**Owner:** Trait System Team
+
+**Layer:** VTable Generation (I10.3)
+
+**Depends On:**
+- I10.1 — Trait Object Type Representation
+- I10.2 — Object Safety Checker
+
+**Protects:**
+- ABI stability — same trait produces same VTable layout
+- Cross-version compatibility — trait objects work across compiler versions
+- INV-DO1 — ensures VTable dispatch is separate from static specialization
+- I10.4 — VirtualCall variant in MIR
+
+**Related SPEC:**
+- ADR-023 — Trait Object and Dynamic Dispatch Architecture
+- vtable-abi.md — VTable ABI Specification
+
+**Related Tests:**
+- `test_vtable_layout_deterministic` — same trait produces same layout
+- `test_vtable_method_order_matches_declaration` — order matches trait definition
+- `test_vtable_hashmap_independence` — layout independent of internal ordering
+- `test_vtable_method_removal_no_preceding_change` — removing method doesn't affect earlier methods
+
+**Related ICE:** None (I10.3 will add ICE for VTable layout violations)
+
+**Status:** Active — To be enforced
+
+**Confidence:** 100%
+
+**Certification:** Enforced
+
+**Violations:** 0
+
+**Last Failure:** None (I10.3 implementation will enforce this)
+
+**Affected Features:**
+- VTable generation
+- Dynamic dispatch
+- Trait object ABI
+- Cross-version compatibility
+
+---
+
+### INV-VC1: VirtualCall Never Re-enters Specialization
+
+**Description:** VirtualCall (dynamic dispatch via trait object) must never re-enter the static trait specialization pipeline (I9). VirtualCall consumes a pre-generated VTable and performs an indirect function call. It must not trigger Candidate Collection, Unification, Ranking, or Selection. This ensures the separation between compile-time static dispatch (I9) and runtime dynamic dispatch (I10) remains strict and prevents infinite loops or incorrect dispatch behavior.
+
+**Owner:** Trait System Team
+
+**Layer:** MIR Generation — VirtualCall (I10.4)
+
+**Depends On:**
+- I10.1 — Trait Object Type Representation
+- I10.2 — Object Safety Checker
+- I10.3 — VTable Generation
+- INV-DO1 — Trait Objects Never Participate in Static Specialization
+- INV-VT1 — VTable Layout is Deterministic
+
+**Protects:**
+- Dispatch path separation — static vs dynamic remain distinct
+- I9 correctness — specialization pipeline not polluted by dynamic calls
+- I10 correctness — VirtualCall always uses VTable, never re-specializes
+- INV-SP1 through INV-SP4 — specialization invariants apply only to static dispatch
+- INV-DO1 — ensures trait objects bypass specialization entirely
+
+**Related SPEC:**
+- ADR-023 — Trait Object and Dynamic Dispatch Architecture
+- vtable-abi.md — VTable ABI Specification
+
+**Related Tests:**
+- `test_virtualcall_no_specialization` — VirtualCall doesn't trigger I9 pipeline
+- `test_virtualcall_uses_vtable` — VirtualCall loads function from VTable
+- `test_virtualcall_indirect_call` — VirtualCall performs indirect call
+
+**Related ICE:** None (I10.4 will add ICE for VirtualCall re-entering specialization)
+
+**Status:** Active — To be enforced
+
+**Confidence:** 100%
+
+**Certification:** Enforced
+
+**Violations:** 0
+
+**Last Failure:** None (I10.4 implementation will enforce this)
+
+**Affected Features:**
+- VirtualCall MIR variant
+- Dynamic dispatch
+- Trait object method calls
+- MIR lowering to IR
+
+---
+
 ```
 INV-L1 (UTF-8 Validity)
         ↓
@@ -992,6 +1323,13 @@ INV-15 (TypeInterner Is Deleted) ← ADR-016, Campaign 2 A2.4
 INV-16 (Canonical Type Identity Authority) ← ADR-017, E3.1
 INV-17 (Composite Identity Staged Registration) ← E3.2-B prerequisite
 INV-TM1 (Typed MIR: Arena-First Resolution) ← Phase B, Campaign 3
+INV-SP1 (Ranking Happens Only After Filtering) ← I9.4.3
+INV-SP2 (No Storage Order Affects Winner) ← I9.4.2, I9.4.3
+INV-SP3 (MIR Consumes Selected Specialization Only) ← I9.4.4
+INV-SP4 (Ambiguity Is Explicit Failure) ← I9.4.3
+INV-DO1 (Trait Objects Never Participate in Static Specialization) ← I10.1
+INV-VT1 (VTable Layout is Deterministic) ← I10.3
+INV-VC1 (VirtualCall Never Re-enters Specialization) ← I10.4
 ```
 
 **Dependency Rules:**

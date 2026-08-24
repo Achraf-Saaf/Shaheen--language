@@ -555,61 +555,132 @@ char* read_str() {
 
 // --- Array Functions ---
 
-// Create a new array with given size (elements are void*)
-void* shahin_array_new(int64_t size) {
-    // Allocate: size * sizeof(void*) + space for metadata (length at start)
-    int64_t metadata_size = sizeof(int64_t);
-    int64_t total_size = metadata_size + (size * sizeof(void*));
-    if (!check_size_safe(total_size)) {
-        return NULL;
-    }
-    void* ptr = malloc((size_t)total_size);
-    if (ptr != NULL) {
-        track_allocation(ptr, (size_t)total_size);
-        // Store length at the beginning
-        *(int64_t*)ptr = size;
-        // Zero out the array elements
-        memset((char*)ptr + metadata_size, 0, (size_t)(size * sizeof(void*)));
-    }
-    return ptr;
+// ShahinArray: typed array descriptor (internal ABI, not user-visible)
+// Compiler knows T and generates correct operations; runtime does raw storage.
+typedef struct {
+    int64_t length;
+    int64_t capacity;
+    int64_t element_size;  // bytes per element
+    uint8_t* data;
+} ShahinArray;
+
+// Typed array operations — B.2 ABI
+// These are the authoritative array primitives. The compiler generates calls
+// to these based on ShahinType::Array(elem_type). The runtime does NOT need
+// to know about Shahin type semantics (Copy vs owning); it only copies raw bytes.
+
+// Create a typed array with given count and element size.
+// Returns a ShahinArray* (cast to void* for C ABI).
+void* shahin_array_new_typed(int64_t count, int64_t element_size) {
+    if (element_size <= 0) return NULL;
+    if (count < 0) count = 0;
+    ShahinArray* arr = (ShahinArray*)malloc(sizeof(ShahinArray));
+    if (!arr) return NULL;
+    arr->length = count;
+    arr->capacity = count > 0 ? count : 4;  // pre-allocate for push
+    arr->element_size = element_size;
+    int64_t data_bytes = arr->capacity * element_size;
+    arr->data = (uint8_t*)malloc((size_t)data_bytes);
+    if (!arr->data) { free(arr); return NULL; }
+    track_allocation(arr->data, (size_t)data_bytes);
+    memset(arr->data, 0, (size_t)data_bytes);
+    return (void*)arr;
 }
 
-// Get element at index from array
-void* shahin_array_get(void* array, int64_t index) {
-    if (array == NULL) {
-        fprintf(stderr, "Error: null array access\n");
-        return NULL;
-    }
-    int64_t len = *(int64_t*)array;
-    if (index < 0 || index >= len) {
-        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n", (long long)index, (long long)len);
-        return NULL;
-    }
-    void** arr = (void**)((char*)array + sizeof(int64_t));
-    return arr[index];
-}
-
-// Set element at index in array
-void shahin_array_set(void* array, int64_t index, void* value) {
-    if (array == NULL) {
-        fprintf(stderr, "Error: null array access\n");
+// Copy element at index into dst (raw memcpy, no type semantics).
+void shahin_array_copy_out(void* array, int64_t index, void* dst, int64_t elem_size) {
+    if (!array || !dst) return;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (index < 0 || index >= arr->length) {
+        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
+                (long long)index, (long long)arr->length);
         return;
     }
-    int64_t len = *(int64_t*)array;
-    if (index < 0 || index >= len) {
-        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n", (long long)index, (long long)len);
-        return;
-    }
-    void** arr = (void**)((char*)array + sizeof(int64_t));
-    arr[index] = value;
+    memcpy(dst, arr->data + index * arr->element_size, (size_t)elem_size);
 }
 
-// Get array length
+// Copy from src into element at index (raw memcpy, no type semantics).
+void shahin_array_copy_in(void* array, int64_t index, const void* src, int64_t elem_size) {
+    if (!array || !src) return;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (index < 0 || index >= arr->length) {
+        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
+                (long long)index, (long long)arr->length);
+        return;
+    }
+    memcpy(arr->data + index * arr->element_size, src, (size_t)elem_size);
+}
+
+// Push element by copying raw bytes. Grows capacity if needed.
+void* shahin_array_push_copy(void* array, const void* src, int64_t elem_size) {
+    if (!array) return array;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (arr->length >= arr->capacity) {
+        int64_t new_cap = arr->capacity * 2;
+        if (new_cap < arr->capacity + 1) new_cap = arr->capacity + 1;
+        int64_t new_bytes = new_cap * elem_size;
+        untrack_allocation(arr->data);
+        uint8_t* new_data = (uint8_t*)realloc(arr->data, (size_t)new_bytes);
+        if (!new_data) return array;
+        arr->data = new_data;
+        arr->capacity = new_cap;
+        track_allocation(arr->data, (size_t)new_bytes);
+    }
+    memcpy(arr->data + arr->length * arr->element_size, src, (size_t)elem_size);
+    arr->length++;
+    return array;
+}
+
+// Get array length (shared across all typed arrays)
 int64_t shahin_array_length(void* array) {
-    if (array == NULL) {
-        return 0;
+    if (!array) return 0;
+    return ((ShahinArray*)array)->length;
+}
+
+// Get element pointer at index (returns pointer into data buffer, no copy)
+void* shahin_array_element_ptr(void* array, int64_t index) {
+    if (!array) return NULL;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (index < 0 || index >= arr->length) {
+        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
+                (long long)index, (long long)arr->length);
+        return NULL;
     }
-    return *(int64_t*)array;
+    return arr->data + index * arr->element_size;
+}
+
+// Legacy compatibility layer (deprecated, kept for transition)
+void* shahin_array_new(int64_t size) {
+    return shahin_array_new_typed(size, sizeof(void*));
+}
+
+// Legacy void* array functions — operate on the new ShahinArray layout.
+// These are wrappers for backward compatibility; prefer typed primitives.
+void* shahin_array_get(void* array, int64_t index) {
+    if (!array) return NULL;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (index < 0 || index >= arr->length) {
+        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
+                (long long)index, (long long)arr->length);
+        return NULL;
+    }
+    return *(void**)(arr->data + index * arr->element_size);
+}
+
+void shahin_array_set(void* array, int64_t index, void* value) {
+    if (!array) return;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (index < 0 || index >= arr->length) {
+        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
+                (long long)index, (long long)arr->length);
+        return;
+    }
+    *(void**)(arr->data + index * arr->element_size) = value;
+}
+
+// Legacy push — wraps typed push for void* elements
+void* shahin_array_push(void* array, void* value) {
+    return shahin_array_push_copy(array, &value, sizeof(void*));
 }
 
 // --- 2D Array Functions ---
@@ -1191,41 +1262,37 @@ int64_t shahin_type_size(int64_t size) {
     return size;
 }
 
-// --- Array Push (append element, may realloc) ---
-
-void* shahin_array_push(void* array, void* value) {
-    if (array == NULL) {
-        void* new_array = shahin_array_new(1);
-        if (new_array) {
-            shahin_array_set(new_array, 0, value);
-        }
-        return new_array;
-    }
-
-    int64_t old_len = *(int64_t*)array;
-    int64_t metadata_size = sizeof(int64_t);
-    int64_t old_total_size = metadata_size + (old_len * sizeof(void*));
-    int64_t new_len = old_len + 1;
-    int64_t new_total_size = metadata_size + (new_len * sizeof(void*));
-
-    untrack_allocation(array);
-    void* new_array = realloc(array, (size_t)new_total_size);
-    if (new_array == NULL) return NULL;
-    track_allocation(new_array, (size_t)new_total_size);
-
-    *(int64_t*)new_array = new_len;
-    void** elements = (void**)((char*)new_array + metadata_size);
-    elements[old_len] = value;
-
-    return new_array;
-}
+// --- Array Push is defined in the typed API section above (shahin_array_push_copy + legacy wrapper) ---
 
 // --- Array Free ---
 
+void shahin_array_free_elements(void* data, int64_t length, int64_t element_size) {
+    if (data == NULL || length <= 0 || element_size <= 0) return;
+    for (int64_t i = 0; i < length; i++) {
+        void* elem_ptr = (char*)data + i * element_size;
+        void* elem_val = *(void**)elem_ptr;
+        if (elem_val != NULL) {
+            untrack_allocation(elem_val);
+            free(elem_val);
+        }
+    }
+}
+
 void shahin_array_free(void* array) {
     if (array == NULL) return;
-    untrack_allocation(array);
-    free(array);
+    ShahinArray* arr = (ShahinArray*)array;
+    if (arr->data) {
+        untrack_allocation(arr->data);
+        free(arr->data);
+    }
+    free(arr);
+}
+
+void shahin_array_drop_elements(void* array) {
+    if (array == NULL) return;
+    ShahinArray* arr = (ShahinArray*)array;
+    shahin_array_free_elements(arr->data, arr->length, arr->element_size);
+    shahin_array_free(array);
 }
 
 // --- String Merge (concat, frees first string) ---

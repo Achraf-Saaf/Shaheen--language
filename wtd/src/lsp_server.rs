@@ -15,16 +15,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 #[derive(Clone)]
 pub struct LspServer {
-    documents: Arc<Mutex<HashMap<String, String>>>,
-    diagnostics: Arc<Mutex<HashMap<String, Vec<Diagnostic>>>>,
+    workspace: Arc<Mutex<crate::lsp::workspace::ShahinWorkspace>>,
     client_capabilities: Arc<Mutex<Option<ClientCapabilities>>>,
 }
 
 impl LspServer {
     pub fn new() -> Self {
         Self {
-            documents: Arc::new(Mutex::new(HashMap::new())),
-            diagnostics: Arc::new(Mutex::new(HashMap::new())),
+            workspace: Arc::new(Mutex::new(crate::lsp::workspace::ShahinWorkspace::new())),
             client_capabilities: Arc::new(Mutex::new(None)),
         }
     }
@@ -102,10 +100,10 @@ impl LspServer {
         let uri = params.text_document.uri.to_string();
         let text = params.text_document.text;
 
-        self.documents.lock().unwrap().insert(uri.clone(), text.clone());
+        self.workspace.lock().unwrap().document_opened(uri.clone(), text);
 
         // Trigger diagnostics
-        self.publish_diagnostics(uri).await;
+        let _ = self.publish_diagnostics(uri).await;
     }
 
     /// Handle text document did change
@@ -113,18 +111,17 @@ impl LspServer {
         let uri = params.text_document.uri.to_string();
 
         if let Some(change) = params.content_changes.first() {
-            self.documents.lock().unwrap().insert(uri.clone(), change.text.clone());
+            self.workspace.lock().unwrap().document_changed(uri.clone(), change.text.clone());
 
             // Trigger diagnostics
-            self.publish_diagnostics(uri).await;
+            let _ = self.publish_diagnostics(uri).await;
         }
     }
 
     /// Handle text document did close
     pub async fn handle_did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri.to_string();
-        self.documents.lock().unwrap().remove(&uri);
-        self.diagnostics.lock().unwrap().remove(&uri);
+        self.workspace.lock().unwrap().document_closed(&uri);
     }
 
     /// Handle completion request
@@ -136,10 +133,9 @@ impl LspServer {
         let line = params.text_document_position.position.line as usize;
         let column = params.text_document_position.position.character as usize;
 
-        let text = self.documents.lock().unwrap().get(&uri).cloned();
-
-        if let Some(source) = text {
-            let completions = self.get_completions(&source, line, column);
+        let workspace = self.workspace.lock().unwrap();
+        if let Some(doc) = workspace.get_document(&uri) {
+            let completions = self.get_completions(&doc.text, &uri, line, column);
             Ok(Some(CompletionResponse::List(completions)))
         } else {
             Ok(None)
@@ -152,20 +148,9 @@ impl LspServer {
         let line = params.text_document_position_params.position.line as usize;
         let column = params.text_document_position_params.position.character as usize;
 
-        let text = self.documents.lock().unwrap().get(&uri).cloned();
-
-        if let Some(source) = text {
-            if let Some(hover) = self.get_hover_info(&source, line, column) {
-                Ok(Some(Hover {
-                    contents: HoverContents::Markup(MarkupContent {
-                        kind: MarkupKind::Markdown,
-                        value: hover,
-                    }),
-                    range: None,
-                }))
-            } else {
-                Ok(None)
-            }
+        let workspace = self.workspace.lock().unwrap();
+        if let Some(doc) = workspace.get_document(&uri) {
+            Ok(self.get_hover_info(&doc.text, &uri, line, column))
         } else {
             Ok(None)
         }
@@ -180,13 +165,145 @@ impl LspServer {
         let line = params.text_document_position_params.position.line as usize;
         let column = params.text_document_position_params.position.character as usize;
 
-        let text = self.documents.lock().unwrap().get(&uri).cloned();
+        let workspace = self.workspace.lock().unwrap();
+        if let Some(doc) = workspace.get_document(&uri) {
+            let others: Vec<(String, String)> = workspace
+                .all_documents()
+                .into_iter()
+                .filter(|(u, _)| u != &uri)
+                .collect();
+            let location = crate::lsp::symbols::definition(
+                &doc.text,
+                &uri,
+                (line as u32, column as u32),
+                &others,
+            )
+            .as_ref()
+            .map(crate::lsp::adapter::convert_definition);
+            Ok(location.map(GotoDefinitionResponse::Scalar))
+        } else {
+            Ok(None)
+        }
+    }
 
-        if let Some(source) = text {
-            if let Some(location) = self.find_definition(&source, line, column, &uri) {
-                Ok(Some(GotoDefinitionResponse::Scalar(location)))
-            } else {
-                Ok(None)
+    /// Handle find-references request
+    pub async fn handle_references(
+        &self,
+        params: ReferenceParams,
+    ) -> Result<Option<Vec<Location>>, Value> {
+        let uri = params.text_document_position.text_document.uri.to_string();
+        let line = params.text_document_position.position.line as usize;
+        let column = params.text_document_position.position.character as usize;
+        let include_declaration = params.context.include_declaration;
+
+        let workspace = self.workspace.lock().unwrap();
+        if let Some(doc) = workspace.get_document(&uri) {
+            let others: Vec<(String, String)> = workspace
+                .all_documents()
+                .into_iter()
+                .filter(|(u, _)| u != &uri)
+                .collect();
+            let locations: Vec<Location> = crate::lsp::symbols::references(
+                &doc.text,
+                &uri,
+                (line as u32, column as u32),
+                &others,
+            )
+            .iter()
+            .filter(|r| {
+                include_declaration
+                    || r.role != crate::lsp::contract::ReferenceRole::Declaration
+            })
+            .map(crate::lsp::adapter::convert_reference)
+            .collect();
+            Ok(Some(locations))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// DX-7: Handle prepare-rename request.
+    ///
+    /// Returns the range of the identifier under the cursor when it can be
+    /// renamed, or an error response when the cursor is not on a renameable
+    /// symbol.
+    pub async fn handle_prepare_rename(
+        &self,
+        params: TextDocumentPositionParams,
+    ) -> Result<Option<lsp_types::PrepareRenameResponse>, Value> {
+        let uri = params.text_document.uri.to_string();
+        let line = params.position.line as usize;
+        let column = params.position.character as usize;
+
+        let workspace = self.workspace.lock().unwrap();
+        if let Some(doc) = workspace.get_document(&uri) {
+            let others: Vec<(String, String)> = workspace
+                .all_documents()
+                .into_iter()
+                .filter(|(u, _)| u != &uri)
+                .collect();
+            match crate::lsp::symbols::prepare_rename(
+                &doc.text,
+                &uri,
+                (line as u32, column as u32),
+                &others,
+            ) {
+                Some((range, _name)) => {
+                    Ok(Some(lsp_types::PrepareRenameResponse::Range(
+                        crate::lsp::adapter::source_range_to_lsp(&range),
+                    )))
+                }
+                None => Ok(None),
+            }
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// DX-7: Handle rename request.
+    ///
+    /// Returns a `WorkspaceEdit` that renames every occurrence (declaration +
+    /// usages) of the resolved binding to `new_name`. Returns `None` when the
+    /// cursor is not on a renameable symbol.
+    pub async fn handle_rename(
+        &self,
+        params: RenameParams,
+    ) -> Result<Option<WorkspaceEdit>, Value> {
+        let uri = params.text_document_position.text_document.uri.to_string();
+        let line = params.text_document_position.position.line as usize;
+        let column = params.text_document_position.position.character as usize;
+        let new_name = params.new_name;
+
+        let workspace = self.workspace.lock().unwrap();
+        if let Some(doc) = workspace.get_document(&uri) {
+            let others: Vec<(String, String)> = workspace
+                .all_documents()
+                .into_iter()
+                .filter(|(u, _)| u != &uri)
+                .collect();
+            match crate::lsp::symbols::rename(
+                &doc.text,
+                &uri,
+                (line as u32, column as u32),
+                &new_name,
+                &others,
+            ) {
+                Some(edits) => {
+                    let mut changes: HashMap<lsp_types::Url, Vec<TextEdit>> = HashMap::new();
+                    for edit in &edits {
+                        let url = lsp_types::Url::parse(&edit.uri)
+                            .unwrap_or_else(|_| lsp_types::Url::parse("file:///input.sha").unwrap());
+                        changes
+                            .entry(url)
+                            .or_default()
+                            .push(crate::lsp::adapter::convert_rename_edit(edit));
+                    }
+                    Ok(Some(WorkspaceEdit {
+                        changes: Some(changes),
+                        ..Default::default()
+                    }))
+                }
+                None => Ok(None),
             }
         } else {
             Ok(None)
@@ -199,10 +316,10 @@ impl LspServer {
         params: DocumentFormattingParams,
     ) -> Result<Option<Vec<TextEdit>>, Value> {
         let uri = params.text_document.uri.to_string();
-        let text = self.documents.lock().unwrap().get(&uri).cloned();
+        let workspace = self.workspace.lock().unwrap();
 
-        if let Some(source) = text {
-            let formatted = self.format_document(&source);
+        if let Some(doc) = workspace.get_document(&uri) {
+            let formatted = self.format_document(&doc.text);
             Ok(Some(vec![TextEdit {
                 range: Range {
                     start: Position::new(0, 0),
@@ -221,10 +338,17 @@ impl LspServer {
         params: CodeActionParams,
     ) -> Result<Option<Vec<CodeAction>>, Value> {
         let uri = params.text_document.uri.to_string();
-        let diagnostics = self.diagnostics.lock().unwrap().get(&uri).cloned();
+        let workspace = self.workspace.lock().unwrap();
 
-        if let Some(diags) = diagnostics {
-            let actions: Vec<CodeAction> = diags
+        if let Some(doc) = workspace.get_document(&uri) {
+            let mut diagnostics = Vec::new();
+            if let Some(analysis) = &doc.analysis_result {
+                for diag in &analysis.diagnostics {
+                    diagnostics.push(crate::lsp::adapter::convert_diagnostic(diag, &doc.text));
+                }
+            }
+
+            let actions: Vec<CodeAction> = diagnostics
                 .iter()
                 .map(|diag| CodeAction {
                     title: format!("Fix: {}", diag.message),
@@ -250,10 +374,10 @@ impl LspServer {
         params: DocumentSymbolParams,
     ) -> Result<Option<DocumentSymbolResponse>, Value> {
         let uri = params.text_document.uri.to_string();
-        let text = self.documents.lock().unwrap().get(&uri).cloned();
+        let workspace = self.workspace.lock().unwrap();
 
-        if let Some(source) = text {
-            let symbols = self.extract_symbols(&source);
+        if let Some(doc) = workspace.get_document(&uri) {
+            let symbols = self.extract_symbols(&doc.text);
             Ok(Some(DocumentSymbolResponse::Nested(symbols)))
         } else {
             Ok(None)
@@ -264,56 +388,46 @@ impl LspServer {
     // Helper Methods
     // ═══════════════════════════════════════════════════════════════════════
 
-    async fn publish_diagnostics(&self, uri: String) {
-        let text = self.documents.lock().unwrap().get(&uri).cloned();
+    /// DX-2.4: build the full set of LSP diagnostics for a document.
+    ///
+    /// Empty list ⇒ the source is valid; the client MUST receive the empty
+    /// `publishDiagnostics` payload so previously shown (stale) errors clear.
+    /// In a real transport this payload is sent as a `textDocument/publishDiagnostics`
+    /// notification; for now it is returned so handlers/tests can assert on it.
+    async fn publish_diagnostics(&self, uri: String) -> Vec<lsp_types::Diagnostic> {
+        let workspace = self.workspace.lock().unwrap();
+        let doc = workspace
+            .get_document(&uri)
+            .map(|d| d.text.clone())
+            .unwrap_or_default();
 
-        if let Some(source) = text {
-            let diagnostics = self.analyze_document(&source);
-            self.diagnostics.lock().unwrap().insert(uri.clone(), diagnostics.clone());
-
-            // In a real implementation, this would send to the client via JSON-RPC
-            // For now, we just store them
-        }
+        workspace
+            .diagnostics_for(&uri)
+            .iter()
+            .map(|diag| crate::lsp::adapter::convert_diagnostic(diag, &doc))
+            .collect()
     }
 
-    fn analyze_document(&self, _source: &str) -> Vec<Diagnostic> {
-        // This would integrate with the actual compiler diagnostics
-        // For now, return empty
-        vec![]
-    }
-
-    fn get_completions(&self, _source: &str, _line: usize, _column: usize) -> CompletionList {
-        let mut items = Vec::new();
-
-        // Keywords
-        let keywords = vec![
-            "متغير", "داله", "إذا", "والا", "بينما", "لـ", "كسر", "استمر", "ارجع",
-            "عدد", "نص", "منطقي", "كـ", "هيكل", "تطبيق", "صنف", "واجهة",
-        ];
-
-        for keyword in keywords {
-            items.push(CompletionItem {
-                label: keyword.to_string(),
-                kind: Some(CompletionItemKind::KEYWORD),
-                detail: Some("Keyword".to_string()),
-                documentation: None,
-                deprecated: Some(false),
-                preselect: Some(false),
-                sort_text: Some(format!("0_{}", keyword)),
-                ..Default::default()
-            });
-        }
-
-        // Types
-        let types = vec!["عدد", "نص", "منطقي", "قائمة", "خريطة"];
-        for type_name in types {
-            items.push(CompletionItem {
-                label: type_name.to_string(),
-                kind: Some(CompletionItemKind::CLASS),
-                detail: Some("Type".to_string()),
-                ..Default::default()
-            });
-        }
+    /// DX-3: real completion over the compiler pipeline.
+    ///
+    /// `line`/`column` are the LSP position (UTF-16, 0-based); the compiler
+    /// side (`lsp::symbols::complete`) converts them and never panics, so a
+    /// mid-typing document still yields usable completions.
+    fn get_completions(
+        &self,
+        source: &str,
+        uri: &str,
+        line: usize,
+        column: usize,
+    ) -> CompletionList {
+        let items: Vec<lsp_types::CompletionItem> = crate::lsp::symbols::complete(
+            source,
+            uri,
+            (line as u32, column as u32),
+        )
+        .iter()
+        .map(crate::lsp::adapter::convert_completion)
+        .collect();
 
         CompletionList {
             is_incomplete: false,
@@ -321,45 +435,18 @@ impl LspServer {
         }
     }
 
-    fn get_hover_info(&self, source: &str, line: usize, column: usize) -> Option<String> {
-        // Extract word at position
-        let lines: Vec<&str> = source.lines().collect();
-        if line >= lines.len() {
-            return None;
-        }
-
-        let line_text = lines[line];
-        if column >= line_text.len() {
-            return None;
-        }
-
-        // Simple word extraction
-        let word: String = line_text
-            .chars()
-            .skip(column)
-            .take_while(|c| c.is_alphanumeric() || *c == '_')
-            .collect();
-
-        if word.is_empty() {
-            return None;
-        }
-
-        // Return hover info based on word
-        match word.as_str() {
-            "متغير" => Some("تعريف متغير\n\n`متغير اسم: نوع = قيمة`".to_string()),
-            "داله" => Some("تعريف دالة\n\n`داله اسم(وسيطات) { ... }`".to_string()),
-            "إذا" => Some("جملة شرطية\n\n`إذا الشرط { ... }`".to_string()),
-            "بينما" => Some("حلقة while\n\n`بينما الشرط { ... }`".to_string()),
-            "لـ" => Some("حلقة for\n\n`لـ متغير في النطاق { ... }`".to_string()),
-            "ارجع" => Some("إرجاع قيمة من دالة\n\n`ارجع قيمة`".to_string()),
-            _ => None,
-        }
-    }
-
-    fn find_definition(&self, _source: &str, _line: usize, _column: usize, _uri: &str) -> Option<Location> {
-        // In a real implementation, this would use the symbol table
-        // For now, return None
-        None
+    /// DX-4: real hover over the compiler pipeline.
+    ///
+    /// `line`/`column` are the LSP position (UTF-16, 0-based); the compiler
+    /// side (`lsp::symbols::hover`) converts them, resolves the symbol under
+    /// the cursor inside the arena pipeline, and returns the DX-4 contract
+    /// `HoverInfo`. The adapter renders the Arabic markdown + identifier
+    /// range. No compiler-internal type (SemanticArena, TypeId, …) crosses
+    /// this boundary.
+    fn get_hover_info(&self, source: &str, uri: &str, line: usize, column: usize) -> Option<Hover> {
+        crate::lsp::symbols::hover(source, uri, (line as u32, column as u32))
+            .as_ref()
+            .map(crate::lsp::adapter::convert_hover)
     }
 
     fn format_document(&self, source: &str) -> String {
@@ -677,6 +764,99 @@ impl LspTransport {
                     }
                 }
             }
+            Some("textDocument/references") => {
+                match serde_json::from_value::<ReferenceParams>(
+                    request.get("params").cloned().unwrap_or(Value::Null)
+                ) {
+                    Ok(params) => {
+                        match self.server.handle_references(params).await {
+                            Ok(result) => {
+                                serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": request.get("id"),
+                                    "result": result
+                                })
+                            }
+                            Err(e) => {
+                                serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": request.get("id"),
+                                    "error": e
+                                })
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": request.get("id"),
+                            "error": { "code": -32700, "message": "Invalid params" }
+                        })
+                    }
+                }
+            }
+            Some("textDocument/prepareRename") => {
+                match serde_json::from_value::<TextDocumentPositionParams>(
+                    request.get("params").cloned().unwrap_or(Value::Null)
+                ) {
+                    Ok(params) => {
+                        match self.server.handle_prepare_rename(params).await {
+                            Ok(result) => {
+                                serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": request.get("id"),
+                                    "result": result
+                                })
+                            }
+                            Err(e) => {
+                                serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": request.get("id"),
+                                    "error": e
+                                })
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": request.get("id"),
+                            "error": { "code": -32700, "message": "Invalid params" }
+                        })
+                    }
+                }
+            }
+            Some("textDocument/rename") => {
+                match serde_json::from_value::<RenameParams>(
+                    request.get("params").cloned().unwrap_or(Value::Null)
+                ) {
+                    Ok(params) => {
+                        match self.server.handle_rename(params).await {
+                            Ok(result) => {
+                                serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": request.get("id"),
+                                    "result": result
+                                })
+                            }
+                            Err(e) => {
+                                serde_json::json!({
+                                    "jsonrpc": "2.0",
+                                    "id": request.get("id"),
+                                    "error": e
+                                })
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": request.get("id"),
+                            "error": { "code": -32700, "message": "Invalid params" }
+                        })
+                    }
+                }
+            }
             Some("textDocument/formatting") => {
                 match serde_json::from_value::<DocumentFormattingParams>(
                     request.get("params").cloned().unwrap_or(Value::Null)
@@ -791,14 +971,16 @@ mod tests {
     #[test]
     fn test_lsp_server_new() {
         let server = LspServer::new();
-        assert_eq!(server.documents.lock().unwrap().len(), 0);
+        // Workspace should be empty — no documents opened yet
+        let ws = server.workspace.lock().unwrap();
+        assert!(ws.get_document("file:///nonexistent").is_none());
     }
 
     #[test]
     fn test_get_completions() {
         let server = LspServer::new();
         let source = "متغير";
-        let completions = server.get_completions(source, 0, 0);
+        let completions = server.get_completions(source, "file:///test.sha", 0, 0);
         assert!(!completions.items.is_empty());
     }
 

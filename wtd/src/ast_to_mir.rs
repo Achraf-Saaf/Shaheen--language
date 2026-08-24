@@ -1338,10 +1338,6 @@ impl<'a> AstToMir<'a> {
                 }
 
                 // Fallback
-                eprintln!(
-                    "DEBUG substitute: no mapping for var_id {}, returning as-is",
-                    var_id
-                );
                 return ty.clone();
             }
 
@@ -1373,20 +1369,12 @@ impl<'a> AstToMir<'a> {
                 if *id < type_param_names.len() {
                     let param_name = &type_param_names[*id];
                     if let Some(concrete) = param_map.get(param_name) {
-                        eprintln!(
-                            "DEBUG substitute_type_vars: mapped TypeVar({}) via name '{}' to {:?}",
-                            id, param_name, concrete
-                        );
                         return concrete.clone();
                     }
                 }
 
                 // Also try direct ID lookup in type_mapping (this is the existing mechanism)
                 if let Some(concrete) = self.type_mapping.get(id) {
-                    eprintln!(
-                        "DEBUG substitute_type_vars: mapped TypeVar({}) via type_mapping to {:?}",
-                        id, concrete
-                    );
                     return concrete.clone();
                 }
 
@@ -1505,17 +1493,9 @@ impl<'a> AstToMir<'a> {
                     // This works when the struct literal uses concrete types like "زوج<عدد, نص>"
                     let normalized = name.replace('\u{0647}', "\u{0629}");
                     if let Some(instantiated) = self.instantiated_struct_types.get(&normalized) {
-                        eprintln!(
-                            "DEBUG specialize_type: found instantiated type for '{}'",
-                            normalized
-                        );
                         return instantiated.clone();
                     }
                     if let Some(instantiated) = self.instantiated_struct_types.get(&name) {
-                        eprintln!(
-                            "DEBUG specialize_type: found instantiated type for '{}'",
-                            name
-                        );
                         return instantiated.clone();
                     }
 
@@ -1553,10 +1533,6 @@ impl<'a> AstToMir<'a> {
                     }
 
                     // Fallback: just return with substituted fields but original name
-                    eprintln!(
-                        "DEBUG specialize_type: substituting fields for '{}': {:?}",
-                        name, substituted_fields
-                    );
                     return ShahinType::Struct(name, substituted_fields);
                 }
                 // If not a generic struct, return as-is
@@ -2003,10 +1979,6 @@ impl<'a> AstToMir<'a> {
                 // Handle &identifier
                 if let Some(inner_ident) = inner_any.downcast_ref::<Identifier>() {
                     if let Some(src_local_id) = self.lookup_var(&inner_ident.value) {
-                        eprintln!(
-                            "DEBUG ref_expr: creating ref for target var = {}",
-                            var.name.value
-                        );
 
                         let ref_local_id = self.next_local_id;
                         self.next_local_id += 1;
@@ -2046,10 +2018,6 @@ impl<'a> AstToMir<'a> {
                         }
 
                         let var_name = var.name.value.clone();
-                        eprintln!(
-                            "DEBUG: Redefining var '{}' to use ref_local {}",
-                            var_name, ref_local_id
-                        );
                         self.redefine_var(var_name, ref_local_id);
 
                         return current_block;
@@ -2253,26 +2221,14 @@ impl<'a> AstToMir<'a> {
             // Normalize the struct name for lookup and storage
             let normalized_name = struct_type_name.replace('\u{0647}', "\u{0629}");
 
-            eprintln!(
-                "DEBUG infer_type_from_expression: processing struct literal '{}'",
-                normalized_name
-            );
 
             // First, try to look up the instantiated type from semantic analysis
             // This has the correctly substituted field types!
             if let Some(instantiated_type) = self.instantiated_struct_types.get(&normalized_name) {
-                eprintln!(
-                    "DEBUG get_type_for_expression: found instantiated struct type for '{}': {:?}",
-                    normalized_name, instantiated_type
-                );
                 return self.intern_type(instantiated_type.clone());
             }
             // Also try without normalization
             if let Some(instantiated_type) = self.instantiated_struct_types.get(&struct_type_name) {
-                eprintln!(
-                    "DEBUG get_type_for_expression: found instantiated struct type for '{}': {:?}",
-                    struct_type_name, instantiated_type
-                );
                 return self.intern_type(instantiated_type.clone());
             }
 
@@ -3101,11 +3057,6 @@ impl<'a> AstToMir<'a> {
         self.in_try_block = old_in_try;
         self.try_catch_info = old_try_catch_info;
 
-        eprintln!(
-            "DEBUG: After restoring try state, mir.blocks.len() = {}",
-            mir.blocks.len()
-        );
-
         // Generate: Store result from try, then jump to merge
         if let Some(b) = mir.blocks.get_mut(try_end_block) {
             // Store the try result
@@ -3385,20 +3336,12 @@ impl<'a> AstToMir<'a> {
         let value_expr = expr.value.as_ref();
         let (value_operand, current_block) = self.lower_expression(value_expr, mir, block);
 
-        eprintln!(
-            "DEBUG lower_throw: in_try_block={}, try_catch_info={:?}",
-            self.in_try_block, self.try_catch_info
-        );
 
         // If we're in a try block, we need to generate cleanup code
         if self.in_try_block {
             // Use the catch block from the enclosing try-catch
             // self.try_catch_info contains (catch_block, cleanup_block, merge_block)
             if let Some((catch_block, cleanup_block, _merge_block, catch_local_id)) = self.try_catch_info {
-                eprintln!(
-                    "DEBUG lower_throw: Generating throw to catch={}, cleanup={}",
-                    catch_block, cleanup_block
-                );
 
                 // Generate the throw terminator that goes to the existing cleanup
                 if let Some(b) = mir.blocks.get_mut(current_block) {
@@ -3666,27 +3609,49 @@ impl<'a> AstToMir<'a> {
         block: BlockId,
     ) -> (Operand, BlockId) {
         let (left_op, b1) = self.lower_expression(index_expr.left.as_ref(), mir, block);
-        let (_idx_op, b2) = self.lower_expression(index_expr.index.as_ref(), mir, b1);
+        let (idx_op, b2) = self.lower_expression(index_expr.index.as_ref(), mir, b1);
 
-        // Determine left_op place
-        if let Operand::Copy(_, place) | Operand::Move(_, place) = left_op {
-            let ret_local_id = self.next_local_id;
-            self.next_local_id += 1;
-            let type_id = self.semantic.number_type();
-            mir.add_local(type_id, Mutability::Immutable, None);
-            let ret_place = Place::local_only(ret_local_id);
+        // E0.2.1: Typed array element access via shahin_array_get
+        let left_tid = crate::mir::operand_type_id(&left_op);
+        let left_shahin = self.semantic.type_id_to_shahin_type(left_tid);
 
-            if let Some(b) = mir.blocks.get_mut(b2) {
-                b.push_instruction(Instruction::Assign(
-                    ret_place.clone(),
-                    Rvalue::Use(type_id, Operand::Copy(type_id, place)),
-                ));
-            }
+        let elem_type_id = match &left_shahin {
+            ShahinType::Array(inner, _) => self.semantic.shahin_type_to_type_id(inner),
+            _ => left_tid,
+        };
 
-            return (Operand::Copy(type_id, ret_place), b2);
+        // Store array in a local
+        let array_local_id = self.next_local_id;
+        self.next_local_id += 1;
+        mir.add_local(left_tid, Mutability::Immutable, None);
+        let array_place = Place::local_only(array_local_id);
+        if let Some(b) = mir.blocks.get_mut(b2) {
+            b.push_instruction(Instruction::Assign(
+                array_place.clone(),
+                Rvalue::Use(left_tid, left_op),
+            ));
         }
 
-        (Operand::Constant(self.semantic.number_type(), Constant::Int(0)), b2)
+        // Call shahin_array_get(array, index) -> elem_type
+        let elem_local_id = self.next_local_id;
+        self.next_local_id += 1;
+        mir.add_local(elem_type_id, Mutability::Immutable, None);
+        let elem_place = Place::local_only(elem_local_id);
+        let get_func = Operand::Constant(self.semantic.number_type(), Constant::String("shahin_array_get".to_string()));
+        let next_block = mir.add_block();
+        if let Some(b) = mir.blocks.get_mut(b2) {
+            b.push_instruction(Instruction::StorageLive(elem_local_id));
+            b.terminator = Terminator::Call {
+                func: get_func,
+                args: vec![Operand::Copy(left_tid, array_place), idx_op],
+                destination: Some((elem_place.clone(), next_block)),
+                target: next_block,
+                unwind: next_block,
+                return_type: Some(elem_type_id),
+            };
+        }
+
+        (Operand::Copy(elem_type_id, elem_place), next_block)
     }
 
     fn lower_struct_literal(
@@ -3720,10 +3685,6 @@ impl<'a> AstToMir<'a> {
             let type_id = if let Some(instantiated) =
                 self.instantiated_struct_types.get(&normalized_orig)
             {
-                eprintln!(
-                    "DEBUG lower_struct_literal: found instantiated type for '{}'",
-                    normalized_orig
-                );
                 // Extract the type from instantiated_struct_types
                 match instantiated {
                     ShahinType::Struct(name, fields) => {
@@ -3867,10 +3828,6 @@ impl<'a> AstToMir<'a> {
                                 }
                             }
                             // Field not found in struct, return Number as fallback
-                            eprintln!(
-                                "DEBUG: Field '{}' not found in struct '{}'",
-                                field_name, struct_name
-                            );
                         }
 
                         // Handle Generic type (e.g., حاوية<ت>)
@@ -3912,10 +3869,6 @@ impl<'a> AstToMir<'a> {
                                 }
                             }
                             // Couldn't find struct definition
-                            eprintln!(
-                                "DEBUG: Could not find struct definition for generic '{}'",
-                                struct_name
-                            );
                         }
                     }
                 }
@@ -3991,10 +3944,6 @@ impl<'a> AstToMir<'a> {
         }
 
         // Default to Number if we can't determine
-        eprintln!(
-            "DEBUG: Could not determine field type for '{}', defaulting to Number",
-            field_name
-        );
         ShahinType::Number
     }
 
@@ -4008,17 +3957,6 @@ impl<'a> AstToMir<'a> {
         // FieldAccess, but when the object is a bare enum type name (not a
         // variable) this is a unit enum variant — lower it to its discriminant
         // constant instead of a field access on the type name.
-        eprintln!(
-            "[SH-DBG2] FieldAccess obj_name='{}' field='{}' is_ident={} obj_ty={}",
-            if let Some(id) = field_expr.object.as_any().downcast_ref::<Identifier>() {
-                id.value.clone()
-            } else {
-                String::new()
-            },
-            field_expr.field.value,
-            field_expr.object.as_any().downcast_ref::<Identifier>().is_some(),
-            std::any::type_name_of_val(field_expr.object.as_ref())
-        );
         if let Some(object_ident) = field_expr.object.as_any().downcast_ref::<Identifier>() {
             let enum_name = object_ident.value.clone();
             let var = self.lookup_var(&enum_name);
@@ -4134,13 +4072,9 @@ impl<'a> AstToMir<'a> {
         // Get the actual field type from the struct definition
         let field_type =
             self.get_field_type_from_expr(field_expr.object.as_ref(), &field_name, mir);
-        let field_needs_drop = self.type_needs_drop(&field_type);
+        let _field_needs_drop = self.type_needs_drop(&field_type);
 
         // Debug: print the field type
-        eprintln!(
-            "DEBUG lower_field_access: field '{}' has type {:?}",
-            field_name, field_type
-        );
 
         // Create a new local for the field access result
         let local_id = self.next_local_id;
@@ -5073,10 +5007,6 @@ impl<'a> AstToMir<'a> {
                         for scope in self.var_map_stack.iter_mut().rev() {
                             for (name, &id) in scope.iter() {
                                 if id == local_id {
-                                    eprintln!(
-                                        "DEBUG: Updating var '{}' from local {} to ref_local {}",
-                                        name, local_id, ref_local_id
-                                    );
                                     scope.insert(name.clone(), ref_local_id);
                                     break;
                                 }
@@ -5547,10 +5477,6 @@ impl<'a> AstToMir<'a> {
         }
 
         let return_type = if let Some(rt) = self.function_return_types.get(&func_name) {
-            eprintln!(
-                "DEBUG call return type: found direct match for '{}': {:?}",
-                func_name, rt
-            );
             // Now specialize the return type to resolve any generic parameters
             self.specialize_type(rt.clone(), &std::collections::HashMap::new())
         } else {
@@ -5562,10 +5488,6 @@ impl<'a> AstToMir<'a> {
                 .unwrap_or(&func_name)
                 .to_string();
             if let Some(rt) = self.function_return_types.get(&base_name) {
-                eprintln!(
-                    "DEBUG call return type: found base match for '{}': {:?}",
-                    base_name, rt
-                );
                 // Found base function - we need to specialize it
                 // Only use directly if not a generic function
                 let is_generic = self.generic_functions.contains_key(&original_name)
@@ -5580,18 +5502,10 @@ impl<'a> AstToMir<'a> {
             } else if let Some(gen_func) = self.generic_functions.get(&original_name) {
                 // This is a generic function - get return type from the AST
                 // The return type will be specialized based on the concrete types
-                eprintln!(
-                    "DEBUG call return type: handling generic function '{}'",
-                    original_name
-                );
                 if let Some(ref ret_id) = gen_func.return_type {
                     // Get the RAW return type name from the AST identifier
                     // This gives us the unsubstituted type like "زوج<ب, ا>"
                     let raw_ret_type_name = ret_id.value.clone();
-                    eprintln!(
-                        "DEBUG call return type: raw return type name from AST: {}",
-                        raw_ret_type_name
-                    );
 
                     // Now specialize the return type using the concrete types
                     // Get the type parameter names from the function definition
@@ -5601,10 +5515,6 @@ impl<'a> AstToMir<'a> {
                         .map(|tp| tp.name.value.clone())
                         .collect();
 
-                    eprintln!(
-                        "DEBUG call return type: type_param_names: {:?}, concrete_types: {:?}",
-                        type_param_names, concrete_types
-                    );
 
                     // Build a mapping from type parameter names to concrete types
                     // The order matters: first type param -> first concrete type, etc.
@@ -5613,10 +5523,6 @@ impl<'a> AstToMir<'a> {
                             // Set the type mapping for this parameter
                             // Use both ID-based and name-based mapping for reliability
                             self.type_mapping.insert(i, concrete_types[i].clone());
-                            eprintln!(
-                                "DEBUG call return type: mapping param {} ({}) -> {:?}",
-                                i, param_name, concrete_types[i]
-                            );
                         }
                     }
 
@@ -5718,10 +5624,6 @@ impl<'a> AstToMir<'a> {
                     // Build expected key from the ordered types
                     let expected_key =
                         format!("{}<{}>", base_struct_name, ordered_concrete.join(", "));
-                    eprintln!(
-                        "DEBUG call return type {:p}: looking up instantiated type with key: {}",
-                        self, expected_key
-                    );
 
                     // Debug: print all keys in instantiated_struct_types
                     if self.instantiated_struct_types.is_empty() {
@@ -5735,10 +5637,6 @@ impl<'a> AstToMir<'a> {
                     // Initialize with a default type - will be replaced if we find a match
                     let mut ret_type = ShahinType::Number;
                     if let Some(inst_type) = self.instantiated_struct_types.get(&expected_key) {
-                        eprintln!(
-                            "DEBUG call return type: found direct match for '{}'",
-                            expected_key
-                        );
                         ret_type = inst_type.clone();
                     } else {
                         // Try without normalization
@@ -5746,10 +5644,6 @@ impl<'a> AstToMir<'a> {
                         if let Some(inst_type) =
                             self.instantiated_struct_types.get(&expected_key_normalized)
                         {
-                            eprintln!(
-                                "DEBUG call return type: found normalized match for '{}'",
-                                expected_key_normalized
-                            );
                             ret_type = inst_type.clone();
                         } else {
                             // Fall back to field matching
@@ -5850,14 +5744,6 @@ impl<'a> AstToMir<'a> {
                         }
                     }
 
-                    eprintln!(
-                        "DEBUG call return type: substituted return type: {:?}",
-                        ret_type
-                    );
-                    eprintln!(
-                        "DEBUG call return type: specialized return type: {:?}",
-                        ret_type
-                    );
 
                     // Clear the type mapping after use
                     self.type_mapping.clear();

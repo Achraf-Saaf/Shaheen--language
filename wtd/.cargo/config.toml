@@ -16,10 +16,6 @@
 # Note: cargo does NOT expand ${VAR} inside config values; PATH must therefore
 # be prepared by the caller (setup_env.ps1) so the named linker below resolves.
 
-[target.x86_64-pc-windows-msvc]
-linker = "lld-link.exe"
-
-# GNU (MinGW) target is not part of the default build; if built, gcc.exe must
-# be discoverable on PATH (e.g. from w64devkit).
+# Use MinGW gcc for GNU target (avoids MSVC linker requirement)
 [target.x86_64-pc-windows-gnu]
 linker = "gcc.exe"

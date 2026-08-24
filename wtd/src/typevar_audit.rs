@@ -103,12 +103,8 @@ impl TypeVarAuditResult {
     }
 
     pub fn log(&self) {
-        eprintln!("=== TypeVar Audit: {} ===", self.stage);
-        eprintln!("TypeVar Count: {}", self.typevar_count);
-        if !self.typevar_ids.is_empty() {
-            eprintln!("TypeVar IDs: {:?}", self.typevar_ids);
-        }
-        eprintln!("==============================");
+        // E0.3.4: Debug tracing removed — log() is now a no-op.
+        // TypeVar audit data is still available via struct fields for programmatic use.
     }
 }
 
@@ -120,6 +116,103 @@ pub fn validate_inv_md40(stage: &str, typevar_count: usize) -> bool {
         return false;
     }
     true
+}
+
+pub fn scan_mir_typevars(
+    functions: &[crate::mir::MirFunction],
+    sem: &crate::semantic_arena::SemanticArena,
+) -> usize {
+    scan_mir_typevars_detailed(functions, sem)
+        .iter()
+        .map(|leak| leak.typevar_count)
+        .sum()
+}
+
+/// A single unresolved-TypeVar occurrence site found in MIR (E0.3.1 diagnostics).
+#[derive(Debug, Clone)]
+pub struct TypeVarLeak {
+    /// Mangled IR name of the function containing the leak, if known.
+    pub function: Option<String>,
+    /// Human-readable location (local index or instruction position).
+    pub location: String,
+    pub typevar_count: usize,
+    pub typevar_ids: Vec<usize>,
+}
+
+/// Like [`scan_mir_typevars`], but reports WHERE each unresolved TypeVar lives.
+pub fn scan_mir_typevars_detailed(
+    functions: &[crate::mir::MirFunction],
+    sem: &crate::semantic_arena::SemanticArena,
+) -> Vec<TypeVarLeak> {
+    use crate::mir::{Instruction, Operand, Rvalue, Terminator};
+
+    let mut leaks: Vec<TypeVarLeak> = Vec::new();
+
+    let mut push = |function: Option<String>, location: String, ty: crate::type_id::CompilerTypeId| {
+        if let Some(shahin_ty) = sem.type_id_to_shahin_type_opt(ty) {
+            let n = count_typevars(&shahin_ty);
+            if n > 0 {
+                leaks.push(TypeVarLeak {
+                    function,
+                    location,
+                    typevar_count: n,
+                    typevar_ids: collect_typevar_ids(&shahin_ty),
+                });
+            }
+        }
+    };
+
+    for func in functions {
+        let fname = func.name.clone();
+        for (i, local) in func.locals.iter().enumerate() {
+            push(fname.clone(), format!("local #{}", i), local.ty);
+        }
+
+        for block in &func.blocks {
+            for instr in &block.instructions {
+                if let Instruction::Assign(_, rvalue) = instr {
+                    let loc = |what: &str| format!("bb{} {}", block.id, what);
+                    match rvalue {
+                        Rvalue::Use(ty, _) => push(fname.clone(), loc("Use"), *ty),
+                        Rvalue::Borrow(ty, _, _) => push(fname.clone(), loc("Borrow"), *ty),
+                        Rvalue::UnaryOp(ty, _, _) => push(fname.clone(), loc("UnaryOp"), *ty),
+                        Rvalue::BinaryOp(ty, _, _, _) => push(fname.clone(), loc("BinaryOp"), *ty),
+                        Rvalue::Cast(ty, _, _) => push(fname.clone(), loc("Cast"), *ty),
+                        Rvalue::Dereference(ty, _) => push(fname.clone(), loc("Dereference"), *ty),
+                        Rvalue::FieldAccess { result_ty, .. } => {
+                            push(fname.clone(), loc("FieldAccess"), *result_ty)
+                        }
+                        Rvalue::StructConstruct { result_ty, .. } => {
+                            push(fname.clone(), loc("StructConstruct"), *result_ty)
+                        }
+                        Rvalue::VirtualCall { result_ty, .. } => {
+                            push(fname.clone(), loc("VirtualCall"), *result_ty)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            let tloc = |what: &str| format!("bb{} terminator {}", block.id, what);
+            match &block.terminator {
+                Terminator::Return { value: Some(op) } => {
+                    if let Operand::Constant(ty, _) | Operand::Copy(ty, _) | Operand::Move(ty, _) = op {
+                        push(fname.clone(), tloc("Return"), *ty);
+                    }
+                }
+                Terminator::Call { args, .. } => {
+                    for arg in args {
+                        if let Operand::Constant(ty, _) | Operand::Copy(ty, _) | Operand::Move(ty, _) = arg {
+                            push(fname.clone(), tloc("Call arg"), *ty);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    leaks
 }
 
 #[cfg(test)]

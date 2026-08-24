@@ -89,6 +89,8 @@ fn variant_name(node: &crate::ast_arena::Node) -> String {
         crate::ast_arena::Node::ForStatement { .. } => "ForStatement".to_string(),
         crate::ast_arena::Node::BreakStatement { .. } => "BreakStatement".to_string(),
         crate::ast_arena::Node::ContinueStatement { .. } => "ContinueStatement".to_string(),
+        crate::ast_arena::Node::SwitchStatement { .. } => "SwitchStatement".to_string(),
+        crate::ast_arena::Node::SwitchArm { .. } => "SwitchArm".to_string(),
         crate::ast_arena::Node::ImportStatement { .. } => "ImportStatement".to_string(),
         crate::ast_arena::Node::ExternStatement { .. } => "ExternStatement".to_string(),
         crate::ast_arena::Node::Identifier { .. } => "Identifier".to_string(),

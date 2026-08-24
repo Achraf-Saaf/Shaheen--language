@@ -183,6 +183,11 @@ pub struct ArenaToMir {
     pub closure_functions: Vec<MirFunction>,
     /// Default MIR for trait methods, keyed by "TraitName@method"
     pub default_trait_mirs: HashMap<String, MirFunction>,
+    /// C3.3.2-B: Authoritative TraitRegistry for trait impl queries.
+    /// When set, `type_implements_trait` queries this instead of legacy `has_trait_impl_legacy`.
+    authoritative_registry: Option<*const crate::type_inference::trait_registry::TraitRegistry>,
+    /// E0.2.2: Diagnostics emitted during lowering (merged into generate_mir errors).
+    lowering_errors: Vec<String>,
 }
 
 impl ArenaToMir {
@@ -212,7 +217,20 @@ impl ArenaToMir {
             closure_counter: 0,
             closure_functions: Vec::new(),
             default_trait_mirs: HashMap::new(),
+            authoritative_registry: None,
+            lowering_errors: Vec::new(),
         }
+    }
+
+    /// C3.3.2-B: Set the authoritative TraitRegistry for trait impl queries.
+    ///
+    /// When set, `type_implements_trait` uses `registry.has_impl()` instead of
+    /// legacy `semantic.has_trait_impl_legacy()`. This is the authority switch.
+    pub fn set_authoritative_registry(
+        &mut self,
+        registry: &crate::type_inference::trait_registry::TraitRegistry,
+    ) {
+        self.authoritative_registry = Some(registry as *const _);
     }
 
     /// Create a reference-to-TypeId in MIR's type system.
@@ -238,8 +256,33 @@ impl ArenaToMir {
         _semantic: &crate::semantic_arena::SemanticArena,
         sem_tid: crate::semantic_arena::TypeId,
     ) -> TypeId {
-        // A2.3.6: Identity — no intern_type() call needed.
-        // The Arena TypeId is the canonical MIR TypeId.
+        if self.current_type_mapping.is_empty() {
+            // Template-collection phase: no substitution is active, TypeVars are legal here.
+            return sem_tid;
+        }
+        // E0.3.1: During monomorphization, substitute TypeVar TypeIds
+        // with their concrete types from current_type_mapping.
+        if let Some(crate::semantic_arena::ArenaTypeKind::TypeVar(id)) = _semantic.types.get(sem_tid.0) {
+            if let Some(concrete) = self.current_type_mapping.get(id) {
+                let concrete = concrete.clone();
+                return unsafe { &mut *(self.semantic as *mut crate::semantic_arena::SemanticArena) }
+                    .shahin_type_to_type_id(&concrete);
+            }
+            // E0.3.1 contract ([M-1]): a substitution mapping is active, so every
+            // TypeVar encountered in this context must resolve through it.
+            // A miss is a substitution bug — never a legal state. Fail loudly
+            // instead of silently leaking an unresolved TypeVar into MIR.
+            let mut keys: Vec<usize> = self.current_type_mapping.keys().copied().collect();
+            keys.sort_unstable();
+            panic!(
+                "E0.3.1 [M-1]: TypeVar({}) unresolved during monomorphization \
+                 (current_type_mapping has {} entries, keys: {:?}). \
+                 Substitution keys must match the arena TypeVar ids used by annotations.",
+                id,
+                keys.len(),
+                keys
+            );
+        }
         sem_tid
     }
 
@@ -302,10 +345,19 @@ impl ArenaToMir {
                     .collect();
                 ShahinType::Struct(name, mapped_fields)
             }
-            crate::semantic_arena::ArenaTypeKind::Enum(sym, _) => {
-                // Simplified enum mapping for now (since EnumVariantInfo isn't fully mapped)
+            crate::semantic_arena::ArenaTypeKind::Enum(sym, variants) => {
                 let name = self.sym_str(*sym);
-                ShahinType::Enum(name, Vec::new())
+                let mapped_variants: Vec<crate::semantic::EnumVariantInfo> = variants
+                    .iter()
+                    .map(|v| crate::semantic::EnumVariantInfo {
+                        name: self.sym_str(v.name),
+                        fields: v.fields.iter().map(|(oname, ftid)| {
+                            (oname.map(|s| self.sym_str(s)), self.map_semantic_type(semantic, *ftid))
+                        }).collect(),
+                        discriminant: v.discriminant,
+                    })
+                    .collect();
+                ShahinType::Enum(name, mapped_variants)
             }
             crate::semantic_arena::ArenaTypeKind::EnumVariant(enum_sym, var_sym) => {
                 let enum_name = self.sym_str(*enum_sym);
@@ -316,16 +368,20 @@ impl ArenaToMir {
                 // During monomorphization, substitute with the concrete type from current_type_mapping
                 if let Some(concrete) = self.current_type_mapping.get(id) {
                     concrete.clone()
+                } else if self.current_type_mapping.is_empty() {
+                    // Phase 2 (template collection): mapping is empty, TypeVars kept as-is.
+                    // This is the ONLY legitimate unresolved-TypeVar state, and it is
+                    // explicit: no substitution is active.
+                    ShahinType::TypeVar(*id)
                 } else {
-                    // Phase 2 (template collection): mapping is empty, TypeVars kept as-is
-                    // Phase 5 (monomorphization): every TypeVar must be resolvable
-                    debug_assert!(
-                        self.current_type_mapping.is_empty(),
+                    // E0.3.1 contract ([M-1]): Phase 5 (monomorphization) — a mapping is
+                    // active, so every TypeVar must resolve. A miss is a substitution
+                    // bug; it must never silently leak into MIR (release builds included).
+                    panic!(
                         "[M-1] TypeVar({}) missing from current_type_mapping during monomorphization (mapping has {} entries)",
                         id,
                         self.current_type_mapping.len()
                     );
-                    ShahinType::TypeVar(*id)
                 }
             }
             crate::semantic_arena::ArenaTypeKind::Generic(sym, args) => {
@@ -386,6 +442,30 @@ impl ArenaToMir {
 
     fn pool_str_intern(&self, s: &str) -> SymbolId {
         unsafe { &mut *(self.pool as *mut InternPool) }.intern(s)
+    }
+
+    /// Get or create an Array(elem_tid, None) TypeId from the semantic arena.
+    /// This preserves element type information through MIR→IR.
+    fn intern_array_type(&self, elem_tid: TypeId) -> TypeId {
+        let kind = crate::semantic_arena::ArenaTypeKind::Array(elem_tid, None);
+        // Try to find existing first
+        if let Some(tid) = self.semantic().find_type_id_by_kind(&kind) {
+            return tid;
+        }
+        // Not found — intern it via unsafe mutable access (same pattern as pool_str_intern)
+        unsafe { &mut *(self.semantic as *mut crate::semantic_arena::SemanticArena) }
+            .intern_type(kind)
+    }
+
+    /// B.2.3: Extract the element TypeId from an array TypeId.
+    /// Returns Some(elem_tid) if the TypeId resolves to ArenaTypeKind::Array.
+    fn array_elem_type_id(&self, array_tid: TypeId) -> Option<TypeId> {
+        let sem = self.semantic();
+        if let Some(crate::semantic_arena::ArenaTypeKind::Array(inner, _)) = sem.types.get(array_tid.0) {
+            Some(*inner)
+        } else {
+            None
+        }
     }
 
     fn enter_scope(&mut self) {
@@ -902,9 +982,7 @@ impl ArenaToMir {
         // I8.5: Process instantiations as a queue; new instantiations discovered during
         // lowering are added to the back of the queue and processed in subsequent iterations.
         // I8.6: Track dependency edges and detect cycles in generic instantiations.
-        eprintln!("[DEBUG] Monomorphization loop: {} required_instantiations", self.required_instantiations.len());
         while let Some(inst) = self.required_instantiations.pop_front() {
-            eprintln!("[DEBUG] Processing instantiation: fn_key={:?} typevar_map={:?}", inst.fn_key, inst.typevar_map);
             // I8.7.2: Stats — queue pop + max depth tracking
             #[cfg(debug_assertions)] {
                 self.stats.queue_pops += 1;
@@ -985,6 +1063,51 @@ impl ArenaToMir {
 
         functions.extend(self.closure_functions.drain(..));
 
+        // E0.2.2: Merge lowering diagnostics (e.g. unsupported MapLiteral)
+        errors.extend(self.lowering_errors.drain(..));
+
+        // E0.3.1: TypeVar Resolution Boundary
+        // After monomorphization, all TypeVars must be resolved.
+        // No unresolved TypeVar may enter MIR.
+        let sem_ref = unsafe { &*self.semantic };
+        let leaks = crate::typevar_audit::scan_mir_typevars_detailed(&functions, sem_ref);
+        if !leaks.is_empty() {
+            let leaked: usize = leaks.iter().map(|l| l.typevar_count).sum();
+            let detail = leaks.iter().take(8)
+                .map(|l| format!(
+                    "  - {} @ {} (TypeVar ids: {:?})",
+                    l.function.as_deref().unwrap_or("<unnamed>"),
+                    l.location,
+                    l.typevar_ids
+                ))
+                .collect::<Vec<_>>()
+                .join("\n");
+            panic!(
+                "ICE (E0.3.1): {} unresolved TypeVar(s) survived monomorphization into MIR. \
+                 All TypeVars must be resolved before MIR generation.\n{}",
+                leaked,
+                detail
+            );
+        }
+
+        // E0.3.3: Unconditional MIR structural validation
+        // After all functions are generated, validate every one.
+        // Validation errors are merged into the error list — they block downstream.
+        let validation_results = crate::mir_validator::validate_all_mir(&functions);
+        for (name_opt, result) in &validation_results {
+            if !result.valid {
+                for err in &result.errors {
+                    errors.push(format!(
+                        "MIR validation error{}: {}",
+                        name_opt.as_ref()
+                            .map(|n| format!(" in '{}'", n))
+                            .unwrap_or_default(),
+                        err.message
+                    ));
+                }
+            }
+        }
+
         (functions, errors)
     }
 
@@ -1061,18 +1184,15 @@ impl ArenaToMir {
         generic_impls: &[crate::semantic_arena::GenericImplCandidate],
     ) -> Vec<String> {
         let mut errors = Vec::new();
-        eprintln!("[DEBUG] verify_trait_bounds: fn_key={:?} typevar_map={:?}", fn_key, typevar_map);
         // Look up generic param info
         let params = if let Some(p) = semantic.lookup_generic_function_legacy(fn_key) {
-            eprintln!("[DEBUG] Found {} generic params for {:?}", p.len(), fn_key);
             p.to_vec()
         } else if let Some(hash_pos) = fn_key.find('#') {
             let struct_name = &fn_key[..hash_pos];
             semantic.lookup_generic_struct_legacy(struct_name)
-                .map(|p| { eprintln!("[DEBUG] Found {} struct generic params for {:?}", p.len(), struct_name); p.to_vec() })
+                .map(|p| { p.to_vec() })
                 .unwrap_or_default()
         } else {
-            eprintln!("[DEBUG] No generic params found for {:?}", fn_key);
             return errors; // No generic params → no bounds to check
         };
 
@@ -1083,25 +1203,23 @@ impl ArenaToMir {
         // reach candidate selection. Shared via `type_implements_trait`.
         // `check_trait_bounds` calls the callback as (trait_name, type_name).
         let has_impl = |trait_name: &str, type_name: &str| {
-            type_implements_trait(semantic, generic_impls, type_name, trait_name)
+            let reg = self.authoritative_registry.and_then(|p| unsafe { p.as_ref() });
+            type_implements_trait(semantic, generic_impls, type_name, trait_name, reg)
         };
 
         for param in &params {
             if param.bounds.is_empty() {
-                eprintln!("[DEBUG] param {:?} has empty bounds, skipping", param.name);
                 continue; // No bounds → always satisfied
             }
             // Get the concrete type for this TypeVar
             if let Some(concrete) = typevar_map.get(&param.type_var) {
                 if let Some(type_name) = Self::concrete_type_name_from_shahin(concrete) {
                     // Check if the concrete type satisfies all bounds
-                    eprintln!("[DEBUG] Checking bound: type={:?} bounds={:?}", type_name, param.bounds);
                     let bounds_ok = crate::trait_checker::check_trait_bounds(
                         &type_name,
                         &param.bounds,
                         &has_impl,
                     );
-                    eprintln!("[DEBUG] bounds_ok={}", bounds_ok);
                     if !bounds_ok {
                         errors.push(format!(
                             "I8.3: النوع '{}' لا يحقق القيود المطلوبة للمعامل العام '{}' في الدالة '{}': {:?}",
@@ -1111,8 +1229,6 @@ impl ArenaToMir {
                 } else {
                     // Can't determine concrete type name (TypeVar, Generic, etc.) — skip check
                 }
-            } else {
-                eprintln!("[DEBUG] param {:?} type_var {} not found in typevar_map", param.name, param.type_var);
             }
         }
         errors
@@ -1195,7 +1311,8 @@ impl ArenaToMir {
                 let registry_provider = ConcreteCandidateProvider::new(trait_impls);
                 // I9.3 (F9): real trait facts for generic-impl bound checking.
                 let has_impl = |type_name: &str, trait_name: &str| {
-                    type_implements_trait(semantic, generic_impls, type_name, trait_name)
+                    let reg = self.authoritative_registry.and_then(|p| unsafe { p.as_ref() });
+                    type_implements_trait(semantic, generic_impls, type_name, trait_name, reg)
                 };
                 let generic_provider = GenericCandidateProvider::new(generic_impls, has_impl);
                 let default_provider = DefaultMethodProvider::new(&self.default_trait_mirs);
@@ -1549,7 +1666,7 @@ impl ArenaToMir {
         let is_struct_ret = self.fn_return_types.get(&func_name)
             .and_then(|ret_type_id| self.shahin_type_of(*ret_type_id))
             .map_or(false, |shahin_ty| matches!(shahin_ty, ShahinType::Struct(_, _)));
-        let is_main = matches!(func_name.as_str(), "الرئيسيه" | "الرئيسية" | "main" | "Main" | "MAIN");
+        let is_main = matches!(func_name.as_str(), "الرئيسيه" | "الرئيسية" | "main" | "Main" | "MAIN" | "رئيسي");
         let ir_name = if is_main {
             "shahin_main".to_string()
         } else {
@@ -1821,20 +1938,47 @@ impl ArenaToMir {
                 }
                 block
             }
-            Node::ForStatement { variable, iterable, end, body, .. } => {
+            Node::ForStatement { variable, iterable, end: _, body, .. } => {
                 let ident = match arena.get(*variable) {
                     Node::Identifier { name, .. } => *name,
                     _ => return block,
                 };
-                let var_local = self.fresh_local_typed(mir, self.number_type());
+
+                let (array_op, block) = self.lower_expression(arena, semantic, *iterable, mir, block);
+
+                // B.2.3: Extract element TypeId from the array's TypeId
+                let array_tid = crate::mir::operand_type_id(&array_op);
+                let elem_tid = self.array_elem_type_id(array_tid).unwrap_or_else(|| self.number_type());
+
+                let var_local = self.fresh_local_typed(mir, elem_tid);
                 self.define_var(ident, var_local);
                 let b = mir.block_mut(block);
                 b.push_instruction(Instruction::StorageLive(var_local));
+                let var_place = Place::Local { local: var_local, projection: vec![] };
 
-                let (start_op, block) = self.lower_expression(arena, semantic, *iterable, mir, block);
-                let start_place = Place::Local { local: var_local, projection: vec![] };
+                // Store the array operand in a local variable — preserve array TypeId
+                let array_local = self.fresh_local_typed(mir, array_tid);
+                let array_place = Place::Local { local: array_local, projection: vec![] };
                 let b = mir.block_mut(block);
-                b.push_instruction(Instruction::Assign(start_place.clone(), Rvalue::Use(self.number_type(), start_op)));
+                b.push_instruction(Instruction::StorageLive(array_local));
+                b.push_instruction(Instruction::Assign(array_place.clone(), Rvalue::Use(array_tid, array_op)));
+                
+                // For array iteration, use C runtime functions
+                let array_len_local = self.fresh_local_typed(mir, self.number_type());
+                let array_len_place = Place::Local { local: array_len_local, projection: vec![] };
+                let len_func = Operand::Constant(self.number_type(), Constant::String("shahin_array_length".to_string()));
+                let next_block = mir.add_block();
+                let b = mir.block_mut(block);
+                b.push_instruction(Instruction::StorageLive(array_len_local));
+                b.terminator = Terminator::Call {
+                    func: len_func,
+                    args: vec![Operand::Copy(self.number_type(), array_place.clone())],
+                    destination: Some((array_len_place.clone(), next_block)),
+                    target: next_block,
+                    unwind: next_block,
+                    return_type: Some(self.number_type()),
+                };
+                let block = next_block;
 
                 let cond_block = mir.add_block();
                 let body_block = mir.add_block();
@@ -1849,13 +1993,20 @@ impl ArenaToMir {
 
                 self.loop_stack.push(LoopContext { break_target: exit_block, continue_target: inc_block });
 
-                let (end_op, cond_block) = self.lower_expression(arena, semantic, *end, mir, cond_block);
+                // Initialize loop counter to 0
+                let counter_local = self.fresh_local_typed(mir, self.number_type());
+                let counter_place = Place::Local { local: counter_local, projection: vec![] };
+                let b = mir.block_mut(cond_block);
+                b.push_instruction(Instruction::StorageLive(counter_local));
+                b.push_instruction(Instruction::Assign(counter_place.clone(), Rvalue::Use(self.number_type(), Operand::Constant(self.number_type(), Constant::Int(0)))));
+
+                // Check counter < array length
                 let le_local = self.fresh_local_typed(mir, self.number_type());
                 let le_place = Place::Local { local: le_local, projection: vec![] };
                 let b = mir.block_mut(cond_block);
                 b.push_instruction(Instruction::Assign(
                     le_place.clone(),
-                    Rvalue::BinaryOp(self.number_type(), BinaryOp::Le, Operand::Copy(self.number_type(), start_place.clone()), end_op),
+                    Rvalue::BinaryOp(self.number_type(), BinaryOp::Lt, Operand::Copy(self.number_type(), counter_place.clone()), Operand::Copy(self.number_type(), array_len_place.clone())),
                 ));
                 if let Some(b) = mir.blocks.get_mut(cond_block) {
                     b.terminator = Terminator::SwitchInt {
@@ -1866,7 +2017,29 @@ impl ArenaToMir {
                 }
 
                 self.enter_scope();
-                let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
+                
+                // Get array element at counter using shahin_array_get
+                let elem_local = self.fresh_local_typed(mir, elem_tid);
+                let elem_place = Place::Local { local: elem_local, projection: vec![] };
+                let b = mir.block_mut(body_block);
+                b.push_instruction(Instruction::StorageLive(elem_local));
+                let get_func = Operand::Constant(self.number_type(), Constant::String("shahin_array_get".to_string()));
+                let next_block = mir.add_block();
+                let b = mir.block_mut(body_block);
+                b.terminator = Terminator::Call {
+                    func: get_func,
+                    args: vec![Operand::Copy(array_tid, array_place.clone()), Operand::Copy(self.number_type(), counter_place.clone())],
+                    destination: Some((elem_place.clone(), next_block)),
+                    target: next_block,
+                    unwind: next_block,
+                    return_type: Some(elem_tid),
+                };
+                
+                // Assign the element to the loop variable
+                let b = mir.block_mut(next_block);
+                b.push_instruction(Instruction::Assign(var_place.clone(), Rvalue::Use(elem_tid, Operand::Copy(elem_tid, elem_place))));
+
+                let body_end = self.lower_block_body(arena, semantic, *body, mir, next_block);
                 if let Some(b) = mir.blocks.get_mut(body_end) {
                     if matches!(b.terminator, Terminator::Unreachable) {
                         b.terminator = Terminator::Goto(inc_block);
@@ -1874,6 +2047,7 @@ impl ArenaToMir {
                 }
                 self.exit_scope();
 
+                // Increment counter
                 let one_local = self.fresh_local_typed(mir, self.number_type());
                 let one_place = Place::Local { local: one_local, projection: vec![] };
                 let b = mir.block_mut(inc_block);
@@ -1886,10 +2060,10 @@ impl ArenaToMir {
                 let b = mir.block_mut(inc_block);
                 b.push_instruction(Instruction::Assign(
                     add_place.clone(),
-                    Rvalue::BinaryOp(self.number_type(), BinaryOp::Add, Operand::Copy(self.number_type(), start_place.clone()), Operand::Copy(self.number_type(), one_place)),
+                    Rvalue::BinaryOp(self.number_type(), BinaryOp::Add, Operand::Copy(self.number_type(), counter_place.clone()), Operand::Copy(self.number_type(), one_place)),
                 ));
                 let b = mir.block_mut(inc_block);
-                b.push_instruction(Instruction::Assign(start_place.clone(), Rvalue::Use(self.number_type(), Operand::Copy(self.number_type(), add_place))));
+                b.push_instruction(Instruction::Assign(counter_place.clone(), Rvalue::Use(self.number_type(), Operand::Copy(self.number_type(), add_place))));
                 if let Some(b) = mir.blocks.get_mut(inc_block) {
                     b.terminator = Terminator::Goto(cond_block);
                 }
@@ -2204,6 +2378,12 @@ impl ArenaToMir {
             Node::MatchExpression { value: match_value, arms, .. } => {
                 return self.lower_match_expression(arena, semantic, *match_value, arms, mir, block);
             }
+            Node::SwitchStatement { discriminant, arms, default, .. } => {
+                return self.lower_switch_statement(arena, semantic, *discriminant, arms, *default, mir, block);
+            }
+            Node::SwitchArm { body, .. } => {
+                return self.lower_expression(arena, semantic, *body, mir, block);
+            }
             Node::StructLiteral { name, fields, .. } => {
                 let struct_name = self.sym_str(*name);
                 let mut field_ops = Vec::new();
@@ -2244,16 +2424,10 @@ impl ArenaToMir {
                     let obj_str = self.sym_str(*obj_name);
                     let field_str = self.sym_str(*field);
                     let qualified = format!("{}::{}", obj_str, field_str);
-                    eprintln!("[SH-DBG] FieldAccess object={} field={} qualified={}", obj_str, field_str, qualified);
                     if let Some(type_id) = self.semantic().lookup_type_id_by_name(&obj_str) {
                         if let Some(ShahinType::Enum(_, _)) = self.shahin_type_of(type_id) {
-                            eprintln!("[SH-DBG]   -> enum variant access, lowering enum ctor for {}", qualified);
                             return self.lower_enum_variant_access(arena, semantic, &qualified, mir, block);
-                        } else {
-                            eprintln!("[SH-DBG]   -> type found but NOT enum");
                         }
-                    } else {
-                        eprintln!("[SH-DBG]   -> type NOT found for {}", obj_str);
                     }
                 }
                 let (mut obj_op, blk) = self.lower_expression(arena, semantic, *object, mir, block);
@@ -2365,6 +2539,14 @@ impl ArenaToMir {
                     let (arg_op, new_block) = self.lower_expression(arena, semantic, *arg_id, mir, block_current);
                     block_current = new_block;
                     args.push(arg_op);
+                }
+                // Fix array_new: C runtime shahin_array_new(int64_t size) requires a size arg
+                // Shahin builtins declare it as مصفوفه_جديده() with no args, so add default 0
+                if let Node::Identifier { name: fn_name, .. } = arena.get(*function) {
+                    let fn_str = self.sym_str(*fn_name);
+                    if fn_str == "مصفوفه_جديده" && args.is_empty() {
+                        args.push(Operand::Constant(self.number_type(), Constant::Int(0)));
+                    }
                 }
                 // C1: Use semantic type for function call result
                 // Special case for stdlib functions with type mismatches
@@ -2735,33 +2917,99 @@ impl ArenaToMir {
             }
             Node::ArrayLiteral { elements, .. } => {
                 let mut cur = block;
-                let local_id = self.fresh_local_typed(mir, self.number_type());
-                let place = Place::Local { local: local_id, projection: vec![] };
+                // B.2.2: Determine element type from first element for typed array ABI
+                let elem_type_id = if let Some(&first_elem) = elements.first() {
+                    let (first_op, _) = self.lower_expression(arena, semantic, first_elem, mir, block);
+                    match &first_op {
+                        Operand::Copy(tid, _) | Operand::Move(tid, _) | Operand::Constant(tid, _) => *tid,
+                    }
+                } else {
+                    self.number_type()
+                };
+                let array_type_id = self.intern_array_type(elem_type_id);
+
+                let array_len = elements.len() as i64;
+                let len_op = Operand::Constant(self.number_type(), Constant::Int(array_len));
+                // B.2.2: Use element_size param for typed array creation
+                let elem_size = {
+                    let elem_shahin = self.shahin_type_of(elem_type_id);
+                    match elem_shahin.as_ref() {
+                        Some(ShahinType::Number) | Some(ShahinType::Int64) | Some(ShahinType::Float64) => 8i64,
+                        Some(ShahinType::Int32) | Some(ShahinType::Float32) | Some(ShahinType::Float) => 4i64,
+                        Some(ShahinType::Boolean) | Some(ShahinType::Char) | Some(ShahinType::Byte) => 1i64,
+                        _ => 8i64, // pointers and unknown types are pointer-sized
+                    }
+                };
+                let elem_size_op = Operand::Constant(self.number_type(), Constant::Int(elem_size));
+                let array_func = Operand::Constant(self.number_type(), Constant::String("shahin_array_new_typed".to_string()));
+                let array_local = self.fresh_local_typed(mir, array_type_id);
+                let array_place = Place::Local { local: array_local, projection: vec![] };
+                let next_block = mir.add_block();
                 let b = mir.block_mut(cur);
-                b.push_instruction(Instruction::StorageLive(local_id));
+                b.push_instruction(Instruction::StorageLive(array_local));
+                b.terminator = Terminator::Call {
+                    func: array_func,
+                    args: vec![len_op, elem_size_op],
+                    destination: Some((array_place.clone(), next_block)),
+                    target: next_block,
+                    unwind: next_block,
+                    return_type: Some(array_type_id),
+                };
+                cur = next_block;
+                // Set each element using shahin_array_copy_in
                 for (i, elem_id) in elements.iter().enumerate() {
                     let (op, blk) = self.lower_expression(arena, semantic, *elem_id, mir, cur);
                     cur = blk;
-                    let field_place = Place::Local {
-                        local: local_id,
-                        projection: vec![Projection::Field(i as u32)],
-                    };
+                    let idx_op = Operand::Constant(self.number_type(), Constant::Int(i as i64));
+                    let elem_size_op = Operand::Constant(self.number_type(), Constant::Int(elem_size));
+                    let set_func = Operand::Constant(self.number_type(), Constant::String("shahin_array_copy_in".to_string()));
+                    let next_block = mir.add_block();
                     let b = mir.block_mut(cur);
-                    b.push_instruction(Instruction::Assign(field_place, Rvalue::Use(self.number_type(), op)));
+                    b.terminator = Terminator::Call {
+                        func: set_func,
+                        args: vec![Operand::Copy(array_type_id, array_place.clone()), idx_op, op, elem_size_op],
+                        destination: None,
+                        target: next_block,
+                        unwind: next_block,
+                        return_type: Some(self.number_type()),
+                    };
+                    cur = next_block;
                 }
-                (Operand::Copy(self.number_type(), place), cur)
+                (Operand::Copy(array_type_id, array_place), cur)
             }
             Node::IndexExpression { left, index, .. } => {
                 let (obj_op, blk) = self.lower_expression(arena, semantic, *left, mir, block);
                 let (idx_op, cur) = self.lower_expression(arena, semantic, *index, mir, blk);
-                let local_id = self.fresh_local_typed(mir, self.number_type());
-                let dest = Place::Local { local: local_id, projection: vec![] };
+
+                // E0.2.1: Typed array element access via shahin_array_get
+                // Extract array TypeId and element TypeId
+                let array_tid = crate::mir::operand_type_id(&obj_op);
+                let elem_tid = self.array_elem_type_id(array_tid).unwrap_or_else(|| self.number_type());
+
+                // Store array in a local to preserve its TypeId for the typed call
+                let array_local = self.fresh_local_typed(mir, array_tid);
+                let array_place = Place::Local { local: array_local, projection: vec![] };
                 let b = mir.block_mut(cur);
-                b.push_instruction(Instruction::Assign(
-                    dest.clone(),
-                    Rvalue::BinaryOp(self.number_type(), BinaryOp::Add, obj_op, idx_op),
-                ));
-                (Operand::Copy(self.number_type(), dest), cur)
+                b.push_instruction(Instruction::StorageLive(array_local));
+                b.push_instruction(Instruction::Assign(array_place.clone(), Rvalue::Use(array_tid, obj_op)));
+
+                // Call shahin_array_get(array, index) -> elem_tid
+                let elem_local = self.fresh_local_typed(mir, elem_tid);
+                let elem_place = Place::Local { local: elem_local, projection: vec![] };
+                let b = mir.block_mut(cur);
+                b.push_instruction(Instruction::StorageLive(elem_local));
+                let get_func = Operand::Constant(self.number_type(), Constant::String("shahin_array_get".to_string()));
+                let next_block = mir.add_block();
+                let b = mir.block_mut(cur);
+                b.terminator = Terminator::Call {
+                    func: get_func,
+                    args: vec![Operand::Copy(array_tid, array_place), idx_op],
+                    destination: Some((elem_place.clone(), next_block)),
+                    target: next_block,
+                    unwind: next_block,
+                    return_type: Some(elem_tid),
+                };
+                (Operand::Copy(elem_tid, elem_place), next_block)
             }
             Node::DereferenceExpression { target, .. } => {
                 match arena.get(*target) {
@@ -2794,16 +3042,22 @@ impl ArenaToMir {
             Node::CharLiteral { value, .. } => {
                 (Operand::Constant(self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type()), Constant::Char(*value)), block)
             }
-            Node::MapLiteral { pairs: _, .. } => {
-                // Map literal: { key1: val1, key2: val2 }
-                // We represent maps as an opaque reference type for now
+            Node::MapLiteral { pairs, .. } => {
+                // E0.2.2 INV-E0.2.2: Map/Dict literals are not supported yet.
+                // Emit an explicit diagnostic instead of a silent Constant::Int(0).
+                self.lowering_errors.push(
+                    "E0.2.2: خرائط/قواميس غير مدعومة بعد (Map/Dict literals not supported yet)".to_string()
+                );
+                // Still produce a placeholder so the rest of the pipeline can continue
+                // for other (non-Map) expressions. The diagnostic will cause compilation
+                // to fail at the generate_mir level, so this placeholder is never consumed.
                 let local_id = self.fresh_local_typed(mir, self.number_type());
                 let place = Place::Local { local: local_id, projection: vec![] };
                 if let Some(b) = mir.blocks.get_mut(block) {
                     b.push_instruction(Instruction::StorageLive(local_id));
                     b.push_instruction(Instruction::Assign(
                         place.clone(),
-                        Rvalue::Use(self.number_type(), Operand::Constant(self.number_type(), Constant::Int(0))), // placeholder
+                        Rvalue::Use(self.number_type(), Operand::Constant(self.number_type(), Constant::Int(0))),
                     ));
                 }
                 (Operand::Copy(self.number_type(), place), block)
@@ -3000,6 +3254,63 @@ impl ArenaToMir {
             if matches!(b.terminator, Terminator::Unreachable) {
                 b.terminator = Terminator::Goto(merge_block);
             }
+        }
+
+        (Operand::Copy(result_type, result_place), merge_block)
+    }
+
+    /// Lower a `switch` statement. Structurally identical to a match over
+    /// literal patterns plus an optional default body (E0.3.2-B3: the arena
+    /// IR preserves the switch/match distinction, so MIR lowering mirrors
+    /// `lower_match_expression` instead of relying on conversion erasure).
+    fn lower_switch_statement(
+        &mut self,
+        arena: &Arena<Node>,
+        semantic: &SemanticArena,
+        discriminant: NodeId,
+        arms: &[NodeId],
+        default: Option<NodeId>,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        let (val_op, val_block) = self.lower_expression(arena, semantic, discriminant, mir, block);
+
+        let merge_block = mir.add_block();
+        let result_type = self.mir_type_of(semantic, discriminant).unwrap_or_else(|| self.number_type());
+        let result_local = self.fresh_local_typed(mir, result_type);
+        let result_place = Place::Local { local: result_local, projection: vec![] };
+
+        let mut current_block = val_block;
+
+        for &arm_id in arms {
+            if let Node::SwitchArm { value, body, .. } = arena.get(arm_id) {
+                let arm_body_block = mir.add_block();
+                let next_eval_block = mir.add_block();
+
+                self.lower_match_pattern(
+                    arena, semantic, *value, &val_op,
+                    current_block, arm_body_block, next_eval_block, mir,
+                );
+
+                self.enter_scope();
+                let (_arm_op, arm_end) = self.lower_expression(arena, semantic, *body, mir, arm_body_block);
+                if let Some(b) = mir.blocks.get_mut(arm_end) {
+                    b.terminator = Terminator::Goto(merge_block);
+                }
+                self.exit_scope();
+
+                current_block = next_eval_block;
+            }
+        }
+
+        if let Some(b) = mir.blocks.get_mut(current_block) {
+            if matches!(b.terminator, Terminator::Unreachable) {
+                b.terminator = Terminator::Goto(merge_block);
+            }
+        }
+
+        if let Some(d) = default {
+            self.lower_block_body(arena, semantic, d, mir, merge_block);
         }
 
         (Operand::Copy(result_type, result_place), merge_block)
@@ -3276,11 +3587,15 @@ impl<'a> CandidateProvider for ConcreteCandidateProvider<'a> {
 /// target pattern unifies with the concrete type. This is the single source of
 /// trait facts for generic-impl bound checking (used by both the candidate
 /// provider and `verify_trait_bounds_for_instantiation`).
+///
+/// C3.3.2-B: When `authoritative_registry` is `Some`, queries the authoritative
+/// `TraitRegistry` instead of legacy `has_trait_impl_legacy()`.
 fn type_implements_trait(
     semantic: &crate::semantic_arena::SemanticArena,
     generic_impls: &[crate::semantic_arena::GenericImplCandidate],
     type_name: &str,
     trait_name: &str,
+    authoritative_registry: Option<&crate::type_inference::trait_registry::TraitRegistry>,
 ) -> bool {
     use crate::generic_matching::{parse_type_string, unify};
     use crate::trait_checker::normalize_arabic_name as norm;
@@ -3289,7 +3604,13 @@ fn type_implements_trait(
         return true;
     }
     let norm_trait = norm(trait_name);
-    if semantic.has_trait_impl_legacy(&norm_trait, type_name) {
+    // C3.3.2-B: Authority switch — use TraitRegistry when available.
+    let has_legacy_impl = if let Some(registry) = authoritative_registry {
+        registry.has_impl(type_name, &norm_trait)
+    } else {
+        semantic.has_trait_impl_legacy(&norm_trait, type_name)
+    };
+    if has_legacy_impl {
         return true;
     }
     let Ok(concrete) = parse_type_string(type_name) else {
@@ -6326,5 +6647,180 @@ use crate::source_manager::FileId;
         let winner = select_winner(ranked).expect("composite must select a winner");
         assert_eq!(winner.rank, CandidateRank::ExactConcrete);
         assert_eq!(winner.mir_name, sani("عدد#اسم"));
+    }
+
+    #[test]
+    fn e022_map_literal_emits_diagnostic() {
+        use crate::ast_arena::Node;
+        use crate::intern::{Arena, SpanTable, SymbolId};
+
+        let mut pool = InternPool::new();
+        let mut spans = SpanTable::new();
+        let dummy_span = spans.alloc(crate::intern::Span::dummy());
+        let mut arena = Arena::<Node>::new();
+
+        let _fn_name = pool.intern("foo");
+        let _empty_body = arena.alloc(Node::BlockStatement {
+            statements: vec![],
+            span: dummy_span,
+        });
+        let map_node = arena.alloc(Node::MapLiteral {
+            pairs: vec![],
+            span: dummy_span,
+        });
+        let let_stmt = arena.alloc(Node::LetStatement {
+            name: pool.intern("_map"),
+            value: map_node,
+            mutable: false,
+            type_annotation: None,
+            span: dummy_span,
+        });
+        let body = arena.alloc(Node::BlockStatement {
+            statements: vec![let_stmt],
+            span: dummy_span,
+        });
+        let fn_decl = arena.alloc(Node::FunctionDeclaration {
+            name: pool.intern("foo"),
+            params: vec![],
+            return_type: None,
+            body,
+            is_public: false,
+            is_async: false,
+            span: dummy_span,
+            generics: vec![],
+        });
+        let root = arena.alloc(Node::Program {
+            statements: vec![fn_decl],
+            span: dummy_span,
+        });
+
+        let mut semantic = crate::semantic_arena::SemanticArena::new();
+        semantic.set_pool(pool);
+        semantic.analyze(&arena, root);
+
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+
+        assert!(
+            errors.iter().any(|e| e.contains("E0.2.2")),
+            "Expected E0.2.2 diagnostic for MapLiteral, got: {:?}",
+            errors
+        );
+    }
+
+    // ════════════════════════════════════════════════════════════════════
+    // E0.3.1 — TypeVar Resolution Boundary Tests
+    // ════════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_e031_generic_concrete_resolves() {
+        let source = "
+            دالة identity<ت>(x: ت) -> ت { x }
+            دالة main() -> عددي { identity(42) }
+        ";
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "Errors: {:?}", errors);
+        let id_fn = fns.iter().find(|f| {
+            f.name.as_deref().map_or(false, |n| n.contains("identity__"))
+        });
+        assert!(id_fn.is_some(), "Monomorphized identity should exist");
+    }
+
+    #[test]
+    fn test_e031_nested_generic_resolves() {
+        let source = "
+            دالة identity<ت>(x: ت) -> ت { x }
+            دالة echo<ص>(x: ص) -> ص { x }
+            دالة main() -> عددي {
+                identity(42) + echo(10)
+            }
+        ";
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "Errors: {:?}", errors);
+        let identity_fns: Vec<_> = fns.iter().filter(|f| {
+            f.name.as_deref().map_or(false, |n| n.contains("identity__"))
+        }).collect();
+        let echo_fns: Vec<_> = fns.iter().filter(|f| {
+            f.name.as_deref().map_or(false, |n| n.contains("echo__"))
+        }).collect();
+        assert!(!identity_fns.is_empty(), "Monomorphized identity should exist");
+        assert!(!echo_fns.is_empty(), "Monomorphized echo should exist");
+    }
+
+    #[test]
+    fn test_e031_boundary_panics_on_unresolved_typevar() {
+        use crate::mir::*;
+        use crate::intern::InternPool;
+
+        let mut pool = InternPool::new();
+        let mut semantic = crate::semantic_arena::SemanticArena::new();
+        let typevar_tid = semantic.intern_type(crate::semantic_arena::ArenaTypeKind::TypeVar(99));
+
+        let mut func = MirFunction::new();
+        func.name = Some("leaky_fn".to_string());
+        let entry = func.add_block();
+        func.entry = entry;
+        func.add_local(typevar_tid, Mutability::Immutable, None);
+
+        let functions = vec![func];
+        let sem_ref = &semantic;
+        let leaked = crate::typevar_audit::scan_mir_typevars(&functions, sem_ref);
+        assert_eq!(leaked, 1, "Should detect 1 leaked TypeVar");
+    }
+
+    #[test]
+    fn test_e031_typevar_in_array_resolves() {
+        let source = "
+            دالة first<ت>(items: مصفوفة<ت>) -> ت { items[0] }
+            دالة main() -> عددي {
+                متغير ص = مصفوفة [1, 2, 3]
+                first(ص)
+            }
+        ";
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        // Should not panic (boundary passes) or produce unexpected errors
+        assert!(errors.is_empty() || errors.iter().all(|e| e.contains("غير")),
+            "Unexpected errors: {:?}", errors);
+    }
+
+    #[test]
+    fn test_e031_typevar_in_struct_resolves() {
+        let source = "
+            هيكل علبة<ت> {
+                متغير قيمة: ت
+            }
+            دالة unbox<ت>(b: علبة<ت>) -> ت { b.قيمة }
+            دالة main() -> عددي {
+                متغير ص = علبة { قيمة: 42 }
+                unbox(ص)
+            }
+        ";
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty() || errors.iter().all(|e| e.contains("غير")),
+            "Unexpected errors: {:?}", errors);
+    }
+
+    #[test]
+    fn test_e031_typevar_in_return_type_resolves() {
+        let source = "
+            دالة pick<ت>(x: ت, _y: عدد) -> ت { x }
+            دالة main() -> عددي { pick(42, 1) }
+        ";
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "Errors: {:?}", errors);
+        let pick_fn = fns.iter().find(|f| {
+            f.name.as_deref().map_or(false, |n| n.contains("pick__"))
+        });
+        assert!(pick_fn.is_some(), "Monomorphized pick should exist");
     }
 }

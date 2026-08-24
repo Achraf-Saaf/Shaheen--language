@@ -36,6 +36,41 @@ impl Lifetime {
     }
 }
 
+/// A single point in the source (line, column), used for NLL liveness
+/// comparisons. Line and column are 1-based when they come from a real
+/// source span (via `SourceSpanResolver`); a `Location::dummy()` (0, 0) is
+/// used when no real span is available.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Location {
+    pub line: usize,
+    pub column: usize,
+}
+
+impl Location {
+    pub fn new(line: usize, column: usize) -> Self {
+        Location { line, column }
+    }
+
+    /// Synthetic location used when no real source span is available.
+    /// Preserves the old conservative behaviour (everything compares live).
+    pub fn dummy() -> Self {
+        Location { line: 0, column: 0 }
+    }
+
+    /// The start point of a span (source positions are 1-based).
+    pub fn from_span(span: &Span) -> Self {
+        Location {
+            line: span.start.line,
+            column: span.start.column,
+        }
+    }
+
+    /// A degenerate span at this location, for diagnostics that still carry `Span`.
+    pub fn to_span(self) -> Span {
+        Span::new(self.line, self.column)
+    }
+}
+
 /// أنواع عمليات الإقتراض
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BorrowKind {
@@ -56,6 +91,19 @@ impl BorrowKind {
             BorrowKind::Mutable => "&mut",
         }
     }
+}
+
+/// أنواع الوصول إلى مكان (R3-B.3 Access pipeline)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AccessKind {
+    /// قراءة
+    Read,
+    /// كتابة
+    Write,
+    /// نقل
+    Move,
+    /// إسقاط
+    Drop,
 }
 
 /// Represents a place in memory that can be borrowed or moved
@@ -448,7 +496,10 @@ pub struct Borrow {
     /// Location where borrow was created
     pub location: Span,
     /// Location where borrow ends (for NLL)
-    pub end_location: Option<Span>,
+    pub end_location: Option<Location>,
+    /// The reference variable holding this borrow (R3-B.4 NLL holder), or
+    /// `None` when there is no clear holder (e.g. H1: borrow without holder).
+    pub holder: Option<LocalId>,
 }
 
 /// A variable's ownership state
@@ -573,6 +624,12 @@ pub enum OwnershipError {
         variable: String,
         borrow_location: Span,
         mutate_location: Span,
+    },
+    /// محاولة قراءة متغير بينما توجد استعارة متغيرة نشطة (R3-B.3)
+    UseWhileBorrowed {
+        variable: String,
+        borrow_location: Span,
+        use_location: Span,
     },
     /// محاولة إنشاء mutable borrow لمغير غير قابل للتعديل
     BorrowMutOfImmutable { variable: String, location: Span },
@@ -746,6 +803,17 @@ impl fmt::Display for OwnershipError {
                     variable, location
                 )
             }
+            OwnershipError::UseWhileBorrowed {
+                variable,
+                borrow_location,
+                use_location,
+            } => {
+                write!(
+                    f,
+                    "لا يمكن قراءة المتغير '{}' بينما توجد استعارة متغيرة نشطة في {} (قراءة في {})",
+                    variable, borrow_location, use_location
+                )
+            }
             OwnershipError::MoveWhileBorrowed {
                 variable,
                 borrow_location,
@@ -810,11 +878,11 @@ pub struct OwnershipSystem {
     /// Copy types (primitives that don't need drop)
     copy_types: HashSet<String>,
     /// Lifetime end locations (for NLL)
-    lifetime_ends: HashMap<String, Span>,
+    lifetime_ends: HashMap<String, Location>,
     /// Borrow end locations (for NLL)
-    borrow_ends: HashMap<usize, Span>,
+    borrow_ends: HashMap<usize, Location>,
     /// Variable last use locations (for NLL)
-    last_use: HashMap<LocalId, Span>,
+    last_use: HashMap<LocalId, Location>,
     /// Borrow to variable mapping (for dangling reference detection)
     borrow_to_var: HashMap<usize, LocalId>,
     /// Variable to active borrows mapping (for mutation checking)
@@ -997,8 +1065,9 @@ impl OwnershipSystem {
             // ============================================================
             if let Some(scope_lts) = self.scope_lifetimes.remove(&scope_id) {
                 let end_span = Span::new(0, 0);
+                let end_location = Location::from_span(&end_span);
                 for lt_name in &scope_lts {
-                    self.lifetime_ends.insert(lt_name.clone(), end_span.clone());
+                    self.lifetime_ends.insert(lt_name.clone(), end_location);
                     self.lifetime_bindings.remove(lt_name);
                 }
             }
@@ -1155,7 +1224,7 @@ impl OwnershipSystem {
     pub fn validate_lifetime_usage(
         &self,
         lifetime: &Lifetime,
-        location: Span,
+        location: Location,
     ) -> Result<(), OwnershipError> {
         // Check if lifetime exists
         if !self.all_lifetimes.contains_key(&lifetime.name) {
@@ -1168,11 +1237,11 @@ impl OwnershipSystem {
 
         // Check if lifetime has ended
         if let Some(end_location) = self.lifetime_ends.get(&lifetime.name) {
-            if location.start.line > end_location.end.line {
+            if location.line > end_location.line {
                 return Err(OwnershipError::UseAfterLifetime {
                     variable: "unknown".to_string(),
-                    lifetime_end: end_location.clone(),
-                    use_location: location,
+                    lifetime_end: end_location.to_span(),
+                    use_location: location.to_span(),
                 });
             }
         }
@@ -1227,13 +1296,13 @@ impl OwnershipSystem {
     }
 
     /// إضافة نهاية lifetime
-    pub fn add_lifetime_end(&mut self, lifetime_name: &str, end_location: Span) {
+    pub fn add_lifetime_end(&mut self, lifetime_name: &str, end_location: Location) {
         self.lifetime_ends
             .insert(lifetime_name.to_string(), end_location);
     }
 
     /// الحصول على نهاية lifetime
-    pub fn get_lifetime_end(&self, lifetime_name: &str) -> Option<&Span> {
+    pub fn get_lifetime_end(&self, lifetime_name: &str) -> Option<&Location> {
         self.lifetime_ends.get(lifetime_name)
     }
 
@@ -1255,7 +1324,7 @@ impl OwnershipSystem {
                                 .get(&borrow.place.root_variable())
                                 .unwrap_or(&borrow.place.root_variable().to_string())
                                 .clone(),
-                            lifetime_end: end_location.clone(),
+                            lifetime_end: end_location.to_span(),
                             use_location: borrow.location.clone(),
                         });
                     }
@@ -1278,15 +1347,15 @@ impl OwnershipSystem {
                                 // the lifetime ended
                                 if !self.scope_outlives(*declared_scope, lt_scope_id) {
                                     if let Some(last_use_span) = self.last_use.get(&local_id) {
-                                        if last_use_span.start.line > end_location.end.line {
+                                        if last_use_span.line > end_location.line {
                                             errors.push(OwnershipError::UseAfterLifetime {
                                                 variable: self
                                                     .id_to_name
                                                     .get(&local_id)
                                                     .unwrap_or(&local_id.to_string())
                                                     .clone(),
-                                                lifetime_end: end_location.clone(),
-                                                use_location: last_use_span.clone(),
+                                                lifetime_end: end_location.to_span(),
+                                                use_location: last_use_span.to_span(),
                                             });
                                         }
                                     }
@@ -1305,7 +1374,7 @@ impl OwnershipSystem {
     pub fn validate_borrow_lifetime(
         &self,
         borrow_id: usize,
-        location: Span,
+        location: Location,
     ) -> Result<(), OwnershipError> {
         // Find the borrow
         if let Some(borrow) = self
@@ -1314,11 +1383,11 @@ impl OwnershipSystem {
             .find(|b| b.borrow_id == borrow_id)
         {
             // Check if the borrow's lifetime is still valid
-            self.validate_lifetime_usage(&borrow.lifetime, location.clone())?;
+            self.validate_lifetime_usage(&borrow.lifetime, location)?;
 
             // Check if the borrowed variable is still valid
             let borrowed_var = borrow.place.root_variable();
-            self.can_use_variable(borrowed_var, location)?;
+            self.can_use_variable(borrowed_var, location.to_span())?;
         }
 
         Ok(())
@@ -1607,13 +1676,16 @@ impl OwnershipSystem {
         }
 
         // التحقق من تعارض مع استعارات متغيرة موجودة (Projection-aware)
+        // R3-B.4: only LIVE borrows conflict — a reborrow after the holder's
+        // last use is allowed (P6/T16).
         for borrow in &self.active_borrows {
             if places_conflict(
                 &borrow.place,
                 &place,
                 AccessDepth::Deep,
                 PlaceConflictBias::Overlap,
-            ) {
+            ) && self.is_borrow_live_at(borrow.borrow_id, &Location::from_span(&location))
+            {
                 if borrow.kind == BorrowKind::Mutable {
                     return Err(OwnershipError::SharedBorrowWhileMutBorrow {
                         variable: self
@@ -1642,6 +1714,7 @@ impl OwnershipSystem {
             parent_borrow: None,
             location: location.clone(),
             end_location: None,
+            holder: None,
         };
 
         self.active_borrows.push(borrow);
@@ -1695,13 +1768,15 @@ impl OwnershipSystem {
         // التحقق من وجود أي استعارة تتعارض (قواعد Rust):
         // 1. لا يمكن وجود استعارتين متغيرتين في نفس الوقت لمواقع متداخلة
         // 2. لا يمكن وجود استعارة متغيرة بينما توجد استعارات مشتركة لمواقع متداخلة
+        // R3-B.4: only LIVE borrows conflict (NLL last-use liveness).
         for borrow in &self.active_borrows {
             if places_conflict(
                 &borrow.place,
                 &place,
                 AccessDepth::Deep,
                 PlaceConflictBias::Overlap,
-            ) {
+            ) && self.is_borrow_live_at(borrow.borrow_id, &Location::from_span(&location))
+            {
                 if borrow.kind == BorrowKind::Mutable {
                     // يوجد بالفعل استعارة متغيرة متداخلة - تعارض!
                     return Err(OwnershipError::BorrowConflict {
@@ -1756,6 +1831,7 @@ impl OwnershipSystem {
             parent_borrow: None,
             location: location.clone(),
             end_location: None,
+            holder: None,
         };
 
         self.active_borrows.push(borrow);
@@ -1772,14 +1848,14 @@ impl OwnershipSystem {
     }
 
     /// إنهاء مرجع
-    pub fn end_borrow(&mut self, borrow_id: usize, location: Span) {
+    pub fn end_borrow(&mut self, borrow_id: usize, location: Location) {
         // Update borrow end location
         if let Some(borrow) = self
             .active_borrows
             .iter_mut()
             .find(|b| b.borrow_id == borrow_id)
         {
-            borrow.end_location = Some(location.clone());
+            borrow.end_location = Some(location);
         }
 
         self.borrow_ends.insert(borrow_id, location);
@@ -1795,6 +1871,123 @@ impl OwnershipSystem {
         }
 
         self.active_borrows.retain(|b| b.borrow_id != borrow_id);
+    }
+
+    /// التحقق من وصول إلى مكان (R3-B.3)
+    ///
+    /// D3: تحقق (validation) فقط — لا يغيّر حالة الـ borrow.
+    /// - `Read`: تعارض فقط مع استعارة mutable حيّة تتراكب → `UseWhileBorrowed`
+    /// - `Write`/`Move`: تعارض مع أي استعارة حيّة تتراكب → `MutateWhileBorrowed`/`MoveWhileBorrowed`
+    /// - `Drop`: تعارض مع أي استعارة تتراكب → `DropWhileBorrowed`
+    pub fn check_access(
+        &self,
+        place: &Place,
+        kind: AccessKind,
+        location: Location,
+    ) -> Result<(), OwnershipError> {
+        let local_id = place.root_variable();
+        let variable = self
+            .id_to_name
+            .get(&local_id)
+            .cloned()
+            .unwrap_or_else(|| local_id.to_string());
+
+        match kind {
+            AccessKind::Read => {
+                for borrow in &self.active_borrows {
+                    if borrow.kind == BorrowKind::Mutable
+                        && places_conflict(
+                            &borrow.place,
+                            place,
+                            AccessDepth::Deep,
+                            PlaceConflictBias::Overlap,
+                        )
+                        && self.is_borrow_live_at(borrow.borrow_id, &location)
+                    {
+                        return Err(OwnershipError::UseWhileBorrowed {
+                            variable: variable.clone(),
+                            borrow_location: borrow.location.clone(),
+                            use_location: location.to_span(),
+                        });
+                    }
+                }
+            }
+            AccessKind::Write => {
+                for borrow in &self.active_borrows {
+                    if places_conflict(
+                        &borrow.place,
+                        place,
+                        AccessDepth::Deep,
+                        PlaceConflictBias::Overlap,
+                    ) && self.is_borrow_live_at(borrow.borrow_id, &location)
+                    {
+                        return Err(OwnershipError::MutateWhileBorrowed {
+                            variable: variable.clone(),
+                            borrow_location: borrow.location.clone(),
+                            mutate_location: location.to_span(),
+                        });
+                    }
+                }
+            }
+            AccessKind::Move => {
+                for borrow in &self.active_borrows {
+                    if places_conflict(
+                        &borrow.place,
+                        place,
+                        AccessDepth::Deep,
+                        PlaceConflictBias::Overlap,
+                    ) && self.is_borrow_live_at(borrow.borrow_id, &location)
+                    {
+                        return Err(OwnershipError::MoveWhileBorrowed {
+                            variable: variable.clone(),
+                            borrow_location: borrow.location.clone(),
+                            move_location: location.to_span(),
+                        });
+                    }
+                }
+            }
+            AccessKind::Drop => {
+                for borrow in &self.active_borrows {
+                    if places_conflict(
+                        &borrow.place,
+                        place,
+                        AccessDepth::Deep,
+                        PlaceConflictBias::Overlap,
+                    ) {
+                        return Err(OwnershipError::DropWhileBorrowed {
+                            variable: variable.clone(),
+                            borrow_location: borrow.location.clone(),
+                            drop_location: location.to_span(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// اقتل الاستعارات المتعارضة تأكيداً مع مكان كتابة/نقل (R3-B.3)
+    ///
+    /// D4: `places_conflict(Deep, NoOverlap)` — التعارض المؤكد فقط.
+    /// كتابة `س` تقتل استعارات `س` و`س.أ` و`س.ب`؛ كتابة `س.أ` لا تقتل `س.ب`.
+    /// لا تقوم بدور `check_access`: تُستدعى فقط بعد أن يمرّر الوصول التحقق.
+    pub fn kill_borrows_on_access(&mut self, place: &Place, location: Location) {
+        let to_kill: Vec<usize> = self
+            .active_borrows
+            .iter()
+            .filter(|b| {
+                places_conflict(
+                    &b.place,
+                    place,
+                    AccessDepth::Deep,
+                    PlaceConflictBias::NoOverlap,
+                )
+            })
+            .map(|b| b.borrow_id)
+            .collect();
+        for borrow_id in to_kill {
+            self.end_borrow(borrow_id, location);
+        }
     }
 
     /// التحقق من إمكانية استخدام متغير
@@ -1914,12 +2107,12 @@ impl OwnershipSystem {
     }
 
     /// تحديث موقع آخر استخدام لمتغير (لـ NLL)
-    pub fn update_last_use(&mut self, local_id: LocalId, location: Span) {
+    pub fn update_last_use(&mut self, local_id: LocalId, location: Location) {
         self.last_use.insert(local_id, location);
     }
 
     /// الحصول على موقع آخر استخدام لمتغير
-    pub fn get_last_use(&self, local_id: LocalId) -> Option<&Span> {
+    pub fn get_last_use(&self, local_id: LocalId) -> Option<&Location> {
         self.last_use.get(&local_id)
     }
 
@@ -1927,24 +2120,24 @@ impl OwnershipSystem {
     pub fn can_use_variable_at(
         &self,
         local_id: LocalId,
-        location: Span,
+        location: Location,
     ) -> Result<(), OwnershipError> {
         // Check basic constraints first
-        self.can_use_variable(local_id, location.clone())?;
+        self.can_use_variable(local_id, location.to_span())?;
 
         // Check lifetime constraints (NLL)
         if let Some(last_use) = self.last_use.get(&local_id) {
             // If we're using the variable after its last use, it's an error
             // This is a simplified check - real NLL is more complex
-            if location.start.line > last_use.end.line {
+            if location.line > last_use.line {
                 return Err(OwnershipError::UseAfterLifetime {
                     variable: self
                         .id_to_name
                         .get(&local_id)
                         .unwrap_or(&local_id.to_string())
                         .clone(),
-                    lifetime_end: last_use.clone(),
-                    use_location: location,
+                    lifetime_end: last_use.to_span(),
+                    use_location: location.to_span(),
                 });
             }
         }
@@ -1958,27 +2151,27 @@ impl OwnershipSystem {
         local_id: LocalId,
         location: Span,
     ) -> Result<(), OwnershipError> {
-        // Check if variable is borrowed
-        if let Some(is_borrowed) = self.is_borrowed.get(&local_id) {
-            if *is_borrowed {
-                // Find the borrow location
-                if let Some(borrows) = self.var_to_borrows.get(&local_id) {
-                    if let Some(&borrow_id) = borrows.first() {
-                        if let Some(borrow) = self
-                            .active_borrows
-                            .iter()
-                            .find(|b| b.borrow_id == borrow_id)
-                        {
-                            return Err(OwnershipError::MutateWhileBorrowed {
-                                variable: self
-                                    .id_to_name
-                                    .get(&local_id)
-                                    .unwrap_or(&local_id.to_string())
-                                    .clone(),
-                                borrow_location: borrow.location.clone(),
-                                mutate_location: location,
-                            });
-                        }
+        // R3-B.4 (D7): the legacy flag check is replaced by NLL liveness — an
+        // assignment is only rejected while a LIVE borrow of the variable
+        // overlaps (write after the holder's last use is valid, e.g. T11).
+        let loc = Location::from_span(&location);
+        if let Some(borrows) = self.var_to_borrows.get(&local_id) {
+            for &borrow_id in borrows {
+                if let Some(borrow) = self
+                    .active_borrows
+                    .iter()
+                    .find(|b| b.borrow_id == borrow_id)
+                {
+                    if self.is_borrow_live_at(borrow_id, &loc) {
+                        return Err(OwnershipError::MutateWhileBorrowed {
+                            variable: self
+                                .id_to_name
+                                .get(&local_id)
+                                .unwrap_or(&local_id.to_string())
+                                .clone(),
+                            borrow_location: borrow.location.clone(),
+                            mutate_location: location,
+                        });
                     }
                 }
             }
@@ -2190,7 +2383,7 @@ impl OwnershipSystem {
     /// إنهاء جميع الاستعارات لمتغير عند آخر استخدام حقيقي
     /// هذا هو جوهر NLL: بدلاً من انتهاء الاستعارة عند نهاية النطاق ( lớري)
     /// تنتهي عند آخر نقطة استخدام فعلي
-    pub fn end_borrows_at_last_use(&mut self, local_id: LocalId, location: Span) {
+    pub fn end_borrows_at_last_use(&mut self, local_id: LocalId, location: Location) {
         let borrow_ids: Vec<usize> = self
             .var_to_borrows
             .get(&local_id)
@@ -2198,44 +2391,115 @@ impl OwnershipSystem {
             .unwrap_or_default();
 
         for borrow_id in borrow_ids {
-            self.end_borrow(borrow_id, location.clone());
+            self.end_borrow(borrow_id, location);
         }
     }
 
     /// فحص ما إذا كانت الاستعارة لا تزال حية في موقع معين (NLL)
-    /// الاستعارة حية إذا كان آخر استخدام لها بعد الموقع المحدد
-    pub fn is_borrow_live_at(&self, borrow_id: usize, location: &Span) -> bool {
+    /// R3-B.4 (Architect ruling): pure predicate — NO state mutation. Liveness
+    /// is derived on demand from the last-use records of the borrowed place and
+    /// its holder, so the end is always `max(last_use(borrowed), last_use(holder))`
+    /// restricted to uses AFTER the borrow was created.
+    pub fn is_borrow_live_at(&self, borrow_id: usize, location: &Location) -> bool {
         if let Some(borrow) = self
             .active_borrows
             .iter()
             .find(|b| b.borrow_id == borrow_id)
         {
-            // Borrow is live if its end_location is after the given location
-            if let Some(ref end_loc) = borrow.end_location {
-                return location.start.line < end_loc.start.line
-                    || (location.start.line == end_loc.start.line
-                        && location.start.column <= end_loc.start.column);
+            match self.nll_end_for(borrow) {
+                // Borrow is live if its end is at or after the given location.
+                Some(end) => *location <= end,
+                // No recorded use after creation → still live.
+                None => true,
             }
-            // No end location means still live
-            return true;
+        } else {
+            false
         }
-        false
     }
 
-    /// تحديث موقع انتهاء الاستعارة (لـ NLL)
-    pub fn update_borrow_end(&mut self, borrow_id: usize, end_location: Span) {
+    /// R3-B.4: the NLL end of a borrow =
+    /// `max(last_use(borrowed_place.root_variable()), last_use(holder))`,
+    /// restricted to uses strictly AFTER the borrow's creation location (the
+    /// creation site is the borrow's START, never its end).
+    fn nll_end_for(&self, borrow: &Borrow) -> Option<Location> {
+        let start = Location::from_span(&borrow.location);
+        let mut end: Option<Location> = None;
+        let mut push = |loc: Location, end: &mut Option<Location>| {
+            if loc > start {
+                *end = Some(match *end {
+                    Some(e) => {
+                        if loc > e {
+                            loc
+                        } else {
+                            e
+                        }
+                    }
+                    None => loc,
+                });
+            }
+        };
+        if let Some(lu) = self.last_use.get(&borrow.place.root_variable()).copied() {
+            push(lu, &mut end);
+        }
+        if let Some(holder) = borrow.holder {
+            if let Some(lu) = self.last_use.get(&holder).copied() {
+                push(lu, &mut end);
+            }
+        }
+        end
+    }
+
+    /// R3-B.4: whether a reference variable (holder) still holds at least one
+    /// LIVE borrow at `location`. Returns `true` when the holder has no recorded
+    /// borrows (nothing to check — a non-reference deref must not error here).
+    pub fn holder_borrows_live(&self, holder: LocalId, location: Location) -> bool {
+        let held: Vec<usize> = self
+            .active_borrows
+            .iter()
+            .filter(|b| b.holder == Some(holder))
+            .map(|b| b.borrow_id)
+            .collect();
+        if held.is_empty() {
+            return true;
+        }
+        held.iter().any(|&bid| self.is_borrow_live_at(bid, &location))
+    }
+
+    /// R3-B.4: associate a borrow with its reference-variable holder.
+    pub fn set_borrow_holder(&mut self, borrow_id: usize, holder: LocalId) {
         if let Some(borrow) = self
             .active_borrows
             .iter_mut()
             .find(|b| b.borrow_id == borrow_id)
         {
-            borrow.end_location = Some(end_location.clone());
+            borrow.holder = Some(holder);
+        }
+    }
+
+    /// R3-B.4: the computed end location of a borrow (for unit-test assertions).
+    pub fn get_borrow_end_location(&self, borrow_id: usize) -> Option<Location> {
+        self.active_borrows
+            .iter()
+            .find(|b| b.borrow_id == borrow_id)
+            .and_then(|b| b.end_location)
+            .or_else(|| self.borrow_ends.get(&borrow_id).copied())
+    }
+
+    /// تحديث موقع انتهاء الاستعارة (لـ NLL)
+    pub fn update_borrow_end(&mut self, borrow_id: usize, end_location: Location) {
+        if let Some(borrow) = self
+            .active_borrows
+            .iter_mut()
+            .find(|b| b.borrow_id == borrow_id)
+        {
+            borrow.end_location = Some(end_location);
         }
         self.borrow_ends.insert(borrow_id, end_location);
     }
 
     /// حساب نهاية الاستعارات تلقائياً بناءً على آخر استخدام
     /// يُستدعى قبل إنهاء النطاق لتطبيق NLL
+    /// R3-B.4: end = max(last_use(borrowed place), last_use(holder)).
     pub fn compute_nll_borrow_ends(&mut self) {
         let borrow_ids: Vec<usize> = self.active_borrows.iter().map(|b| b.borrow_id).collect();
 
@@ -2245,29 +2509,7 @@ impl OwnershipSystem {
                 .iter()
                 .find(|b| b.borrow_id == borrow_id)
             {
-                let borrowed_var = borrow.place.root_variable();
-
-                // Find the last use of the borrowed variable
-                if let Some(last_use) = self.last_use.get(&borrowed_var) {
-                    // The borrow ends at the last use of the borrowed variable
-                    // or at the last use of the reference holder
-                    let ref_holder = self.borrow_to_var.get(&borrow_id).copied();
-                    let ref_last_use = ref_holder.and_then(|id| self.last_use.get(&id));
-
-                    // The borrow ends at the later of:
-                    // 1. Last use of the borrowed variable
-                    // 2. Last use of the reference holder
-                    let end_location = match ref_last_use {
-                        Some(ref_use) => {
-                            if ref_use.start.line > last_use.start.line {
-                                ref_use.clone()
-                            } else {
-                                last_use.clone()
-                            }
-                        }
-                        None => last_use.clone(),
-                    };
-
+                if let Some(end_location) = self.nll_end_for(borrow) {
                     self.update_borrow_end(borrow_id, end_location);
                 }
             }
@@ -2381,7 +2623,7 @@ impl OwnershipSystem {
     /// معالجة حلقة while/for
     /// المتغيرات المستعارة داخل الحلقة قد تُستخدم عدة مرات
     /// لذلك يجب التحقق من أن الاستعارة صالحة في كل تكرار
-    pub fn validate_loop_borrow(&self, location: &Span) -> Vec<OwnershipError> {
+    pub fn validate_loop_borrow(&self, location: &Location) -> Vec<OwnershipError> {
         let mut errors = Vec::new();
 
         for borrow in &self.active_borrows {
@@ -2402,7 +2644,7 @@ impl OwnershipSystem {
                         .unwrap_or(&local_id.to_string())
                         .clone(),
                     move_location: borrow.location.clone(),
-                    use_location: location.clone(),
+                    use_location: location.to_span(),
                 });
             }
         }
@@ -2498,6 +2740,7 @@ impl OwnershipSystem {
             parent_borrow: None,
             location: location.clone(),
             end_location: None,
+            holder: None,
         };
 
         self.active_borrows.push(borrow);
@@ -2586,6 +2829,7 @@ impl OwnershipSystem {
             parent_borrow: Some(source_borrow_id),
             location: location.clone(),
             end_location: None,
+            holder: None,
         };
 
         self.active_borrows.push(borrow);
@@ -2893,7 +3137,7 @@ impl OwnershipSystem {
             .collect();
 
         for bid in borrows_to_end {
-            self.end_borrow(bid, return_location.clone());
+            self.end_borrow(bid, Location::from_span(&return_location));
         }
 
         // Step 3: Now drop all variables in current scope (no borrows left)
@@ -3910,7 +4154,7 @@ mod tests {
             .is_err());
 
         // End the borrow
-        system.end_borrow(borrow_id, Span::new(1, 1));
+        system.end_borrow(borrow_id, Location::new(1, 1));
 
         // Should still not be able to create mutable borrow (second shared borrow is still active)
         assert!(system
@@ -3982,10 +4226,10 @@ mod tests {
         system.declare_variable(0, "x", true, Span::new(1, 1));
 
         // Update last use
-        system.update_last_use(0, Span::new(1, 5));
+        system.update_last_use(0, Location::new(1, 5));
 
         // Should be able to use before last use
-        assert!(system.can_use_variable_at(0, Span::new(1, 3)).is_ok());
+        assert!(system.can_use_variable_at(0, Location::new(1, 3)).is_ok());
 
         // Should not be able to use after last use (simplified check)
         // Note: This is a simplified test - real NLL is more complex
@@ -4014,7 +4258,7 @@ mod tests {
         assert!(system.can_mutate_variable(0, Span::new(1, 2)).is_err());
 
         // End borrow
-        system.end_borrow(borrow_id, Span::new(1, 2));
+        system.end_borrow(borrow_id, Location::new(1, 2));
 
         // Should be able to mutate again
         assert!(system.can_mutate_variable(0, Span::new(1, 3)).is_ok());
@@ -4041,7 +4285,7 @@ mod tests {
         assert!(system.can_drop_variable(0, Span::new(1, 2)).is_err());
 
         // End borrow
-        system.end_borrow(borrow_id, Span::new(1, 2));
+        system.end_borrow(borrow_id, Location::new(1, 2));
 
         // Should be able to drop now
         assert!(system.can_drop_variable(0, Span::new(1, 3)).is_ok());
@@ -4112,7 +4356,7 @@ mod tests {
         system.declare_lifetime("'a", Span::new(1, 1));
 
         // Add lifetime end
-        system.add_lifetime_end("'a", Span::new(5, 1));
+        system.add_lifetime_end("'a", Location::new(5, 1));
 
         // Get lifetime end
         assert!(system.get_lifetime_end("'a").is_some());
@@ -4140,7 +4384,7 @@ mod tests {
 
         // Validate borrow lifetime
         assert!(system
-            .validate_borrow_lifetime(borrow_id, Span::new(1, 2))
+            .validate_borrow_lifetime(borrow_id, Location::new(1, 2))
             .is_ok());
     }
 
@@ -4191,13 +4435,13 @@ mod tests {
         assert!(system.is_borrowed(0));
 
         // End first borrow
-        system.end_borrow(borrow_id1, Span::new(1, 3));
+        system.end_borrow(borrow_id1, Location::new(1, 3));
 
         // Variable should still be borrowed
         assert!(system.is_borrowed(0));
 
         // End second borrow
-        system.end_borrow(borrow_id2, Span::new(1, 4));
+        system.end_borrow(borrow_id2, Location::new(1, 4));
 
         // Variable should not be borrowed anymore
         assert!(!system.is_borrowed(0));
@@ -4261,13 +4505,13 @@ mod tests {
         assert!(system.is_borrowed(0));
 
         // End reborrow
-        system.end_borrow(borrow_id2, Span::new(1, 3));
+        system.end_borrow(borrow_id2, Location::new(1, 3));
 
         // Original borrow should still be active
         assert!(system.is_borrowed(0));
 
         // End original borrow
-        system.end_borrow(borrow_id1, Span::new(1, 4));
+        system.end_borrow(borrow_id1, Location::new(1, 4));
 
         // Variable should not be borrowed anymore
         assert!(!system.is_borrowed(0));
@@ -4293,7 +4537,7 @@ mod tests {
         assert!(system.can_drop_variable(0, Span::new(1, 2)).is_err());
 
         // End borrow
-        system.end_borrow(borrow_id, Span::new(1, 2));
+        system.end_borrow(borrow_id, Location::new(1, 2));
 
         // Should be able to drop now
         assert!(system.can_drop_variable(0, Span::new(1, 3)).is_ok());
@@ -4320,7 +4564,7 @@ mod tests {
         assert!(system.move_variable(0, 1, Span::new(1, 2)).is_err());
 
         // End borrow
-        system.end_borrow(borrow_id, Span::new(1, 2));
+        system.end_borrow(borrow_id, Location::new(1, 2));
 
         // Should be able to move now
         assert!(system.move_variable(0, 1, Span::new(1, 3)).is_ok());
@@ -4363,8 +4607,8 @@ mod tests {
         assert!(system.can_use_variable(1, Span::new(1, 3)).is_ok());
 
         // End borrows
-        system.end_borrow(borrow_id1, Span::new(1, 4));
-        system.end_borrow(borrow_id2, Span::new(1, 4));
+        system.end_borrow(borrow_id1, Location::new(1, 4));
+        system.end_borrow(borrow_id2, Location::new(1, 4));
 
         // Move variable
         system.declare_variable(2, "z", true, Span::new(1, 5));
@@ -4392,7 +4636,7 @@ mod tests {
             .unwrap();
 
         // Update last use of x
-        system.update_last_use(0, Span::new(1, 15));
+        system.update_last_use(0, Location::new(1, 15));
 
         // NLL: compute borrow ends based on last use
         system.compute_nll_borrow_ends();
@@ -4401,7 +4645,7 @@ mod tests {
         assert!(system.is_borrowed(0));
 
         // End the borrow explicitly
-        system.end_borrow(borrow_id, Span::new(1, 15));
+        system.end_borrow(borrow_id, Location::new(1, 15));
 
         // Now mutation should be allowed
         assert!(system.can_mutate_variable(0, Span::new(1, 20)).is_ok());
@@ -4449,11 +4693,11 @@ mod tests {
         assert!(system.is_borrowed(0));
 
         // End the reborrow
-        system.end_borrow(borrow_id2, Span::new(1, 7));
+        system.end_borrow(borrow_id2, Location::new(1, 7));
         assert!(system.is_borrowed(0)); // Original borrow still active
 
         // End original borrow
-        system.end_borrow(borrow_id1, Span::new(1, 8));
+        system.end_borrow(borrow_id1, Location::new(1, 8));
         assert!(!system.is_borrowed(0));
     }
 
@@ -4502,7 +4746,7 @@ mod tests {
             .is_err());
 
         // End borrow
-        system.end_borrow(borrow_id, Span::new(1, 7));
+        system.end_borrow(borrow_id, Location::new(1, 7));
 
         // Now can capture by move
         assert!(system
@@ -4547,7 +4791,7 @@ mod tests {
             .is_err());
 
         // End borrow
-        system.end_borrow(borrow_id, Span::new(1, 6));
+        system.end_borrow(borrow_id, Location::new(1, 6));
 
         // Now move should be OK
         assert!(system.check_move_while_borrowed(0, Span::new(1, 7)).is_ok());
@@ -4713,7 +4957,7 @@ mod tests {
         let borrow_id = system
             .borrow(0, "x", BorrowKind::Shared, Span::new(1, 5))
             .unwrap();
-        system.end_borrow(borrow_id, Span::new(1, 6));
+        system.end_borrow(borrow_id, Location::new(1, 6));
 
         let errors = system.validate_program(Span::new(10, 1));
         assert!(errors.is_empty());
@@ -4735,11 +4979,11 @@ mod tests {
             .unwrap();
 
         // End reborrow first
-        system.end_borrow(b2, Span::new(1, 7));
+        system.end_borrow(b2, Location::new(1, 7));
         assert!(system.is_borrowed(0)); // Original still active
 
         // End original
-        system.end_borrow(b1, Span::new(1, 8));
+        system.end_borrow(b1, Location::new(1, 8));
         assert!(!system.is_borrowed(0));
     }
 
@@ -4950,7 +5194,7 @@ mod tests {
 
         // End all borrows
         for bid in borrow_ids {
-            system.end_borrow(bid, Span::new(1, 2));
+            system.end_borrow(bid, Location::new(1, 2));
         }
 
         assert!(!system.is_borrowed(0));
@@ -5295,7 +5539,7 @@ mod tests {
         assert!(system.is_borrowed(0));
 
         // End the borrow
-        system.end_borrow(borrow_id, Span::new(1, 10));
+        system.end_borrow(borrow_id, Location::new(1, 10));
         assert!(!system.is_borrowed(0));
     }
 

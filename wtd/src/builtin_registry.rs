@@ -114,6 +114,7 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         ("اطبع_نص", vec![ParamOwnership::Copy]),
         ("اطبع_رقم", vec![ParamOwnership::Copy]),
         ("اطبع_عدد", vec![ParamOwnership::Copy]),
+        ("اطبع_عشري", vec![ParamOwnership::Copy]),
         ("هل_لاحقه", vec![ParamOwnership::Copy]),
         ("هل_حرف_معرف", vec![ParamOwnership::Copy]),
         ("هل_حرف_رقم", vec![ParamOwnership::Copy]),
@@ -132,6 +133,7 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
 pub fn builtin_return_type_name(func_name: &str) -> &'static str {
     match func_name {
         "اطبع" | "ادخل" | "اضف" | "احذف" => "void",
+        "اطبع_عشري" => "void",
         "انشئ_قائمه" => "array<number>",
         "حجم" | "طول_النص" | "مصفوفه_طول" => "number",
         "جيب" | "جيب_تمام" | "ظل" | "جذر" | "اس" => "float",

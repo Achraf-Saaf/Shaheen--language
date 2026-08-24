@@ -12,6 +12,7 @@ pub use shahin::arena_to_mir;
 pub use shahin::convert;
 pub use shahin::ast;
 pub use shahin::ast_to_mir;
+pub use shahin::shadow_mode;
 pub use shahin::borrow_check;
 pub use shahin::closure_capture;
 pub use shahin::drop_elaboration;
@@ -56,7 +57,6 @@ pub mod error_reporter;
 pub mod effect_system;
 mod phase2;
 
-use ast_to_mir::generate_mir_from_program;
 use metrics::{timer::Stopwatch, CompilerMetrics};
 use intern::SymbolId;
 use lexer::Lexer;
@@ -388,9 +388,10 @@ fn real_main() {
         }
         return;
     }
-    let use_arena = raw_args.iter().any(|a| a == "--arena");
     let use_force = raw_args.iter().any(|a| a == "--force");
     let use_compare = raw_args.iter().any(|a| a == "--compare");
+    let use_shadow = raw_args.iter().any(|a| a == "--shadow");
+    let no_shadow = raw_args.iter().any(|a| a == "--no-shadow");
     let is_verbose = raw_args.iter().any(|a| a == "--verbose");
     let use_profile = raw_args.iter().any(|a| a == "--profile");
     let use_metrics_json = raw_args.iter().any(|a| a == "--metrics-json");
@@ -437,11 +438,12 @@ fn real_main() {
             skip_next = true;
             return false;
         }
-        a != "--arena" && a != "--force" && a != "--compare" && a != "--verbose"
+        a != "--force" && a != "--compare" && a != "--verbose"
             && a != "--profile" && a != "--metrics-json" && a != "--determinism"
             && a != "--quality" && a != "--panic-audit" && a != "--dead-code-audit"
             && a != "--unsafe-audit" && a != "--health-dashboard"
             && a != "--build-fingerprint" && a != "--reproducible-check"
+            && a != "--shadow" && a != "--no-shadow"
     }).map(|(_, a)| a).collect();
 
     if args.get(1) == Some(&"--phase2".to_string()) {
@@ -523,9 +525,6 @@ fn real_main() {
         println!("   ⚠️  غير موجودة: {}", stdlib_result.missing_files.join("، "));
     }
     let input = stdlib_result.combined_source;
-    if std::env::var("SH_PARSER_DBG").is_ok() {
-        eprintln!("[SH-DBG] combined_source.len={} bytes", input.len());
-    }
     let stdlib_header = stdlib_loader::get_stdlib_header(source_file_arg.as_deref());
 
     // Initialize incremental compilation cache
@@ -636,520 +635,124 @@ fn real_main() {
     metrics.timers.normalization_ms = norm_sw.elapsed_ms();
     println!("✅ تم توحيد الشجرة بنجاح!");
 
-    // Arena AST path (experimental)
-    if use_arena {
-        println!();
-        println!("🔄 جاري تحليل الشجرة بنظام Arena (تجريبي)...");
-        let arena_sw = Stopwatch::start();
-        let mut spans = crate::intern::SpanTable::new();
-        let (arena, root) = crate::convert::convert_program(
-            &normalized_program, &mut session.interner, &mut spans,
-        );
-        let mut sema = crate::semantic_arena::SemanticArena::new();
-        sema.set_pool(std::mem::replace(&mut session.interner, crate::intern::InternPool::new()));
-        sema.analyze(&arena, root);
-        metrics.timers.arena_convert_ms = arena_sw.elapsed_ms();
-        metrics.collect_from_arena(&arena);
-        if sema.valid {
-            println!("✅ التحليل الدلالي (Arena) ناجح!");
-        } else {
-            println!("❌ أخطاء التحليل الدلالي (Arena):");
-            for d in &sema.diagnostics {
-                match d.code {
-                    Some(c) => println!("  - [{}] {}", c, d.message),
-                    None => println!("  - {}", d.message),
-                }
-            }
-            if !use_force {
-                println!("⚠️  استخدم --force لتجاهل أخطاء Arena والاستمرار");
-                std::process::exit(1);
-            }
-        }
-        println!("   النطاقات: {}, التصريحات: {}, الأنواع: {}",
-            sema.scopes.len(), sema.declarations.len(), sema.types.len());
-
-        // Ownership phase (Phase 4)
-        println!();
-        println!("🔄 جاري تحليل الملكية (Ownership Phase)...");
-        let mut ownership = crate::ownership_pass::OwnershipPass::new();
-        // A2.3: Feed type properties from semantic analysis (single source of truth)
-        ownership.set_type_props(sema.type_prop_map.clone());
-        // Feed node→type_id mapping for variable type resolution
-        let node_type_ids: std::collections::HashMap<_, _> = sema.iter_node_type_ids()
-            .map(|(n, tid)| (n, tid.0))
-            .collect();
-        ownership.set_node_type_ids(node_type_ids);
-        // Build symbol→string mapping for debug messages
-        let mut symbol_strings: std::collections::HashMap<SymbolId, String> = std::collections::HashMap::new();
-        for i in 0..sema.pool().len() {
-            let sym = SymbolId(i);
-            let s = sema.pool().get(sym).to_string();
-            symbol_strings.insert(sym, s);
-        }
-        ownership.run(&arena, root, symbol_strings);
-        if ownership.valid() {
-            println!("✅ تحليل الملكية ناجح!");
-        } else {
-            println!("⚠️  نتائج تحليل الملكية:");
-            for d in ownership.diagnostics() {
-                println!("  - {}", d.message);
-            }
-        }
-
-        // Arena AST → MIR (Phase 5)
-        println!();
-        println!("🔄 جاري تحويل Arena AST إلى MIR...");
-        let arena_to_mir_sw = Stopwatch::start();
-        let mut arena_to_mir = crate::arena_to_mir::ArenaToMir::new(&sema);
-        let (arena_mir_functions, arena_mir_errors) =
-            arena_to_mir.generate_mir(&arena, &sema, root);
-        metrics.timers.arena_to_mir_ms = arena_to_mir_sw.elapsed_ms();
-        if arena_mir_errors.is_empty() {
-            println!("✅ تم توليد {} دالة MIR من Arena", arena_mir_functions.len());
-        } else {
-            println!("❌ أخطاء في تحويل Arena AST إلى MIR:");
-            for e in &arena_mir_errors {
-                println!("  - {}", e);
-            }
-        }
-
-        println!();
-        println!("📊 MIR Summary (JSON):");
-        for func in &arena_mir_functions {
-            println!("{}", func.to_json());
-        }
-
-        // Use arena-generated MIR for the rest of the pipeline
-        let mut mir_functions = arena_mir_functions;
-        let mir_errors = arena_mir_errors;
-
-        if !mir_errors.is_empty() {
-            println!();
-            println!("❌ أخطاء في MIR:");
-            for e in &mir_errors {
-                println!("  - {}", e);
-            }
-            std::process::exit(1);
-        }
-        println!("✅ تم توليد {} دالة MIR", mir_functions.len());
-
-        // Validate MIR
-        let mir_validate_sw = Stopwatch::start();
-        let mir_results = crate::mir_validator::validate_all_mir(&mir_functions);
-        metrics.timers.mir_validation_ms = mir_validate_sw.elapsed_ms();
-        let mut has_validation_errors = false;
-        for (name_opt, result) in &mir_results {
-            let name = name_opt.as_deref().unwrap_or("<unknown>");
-            if !result.valid && !result.errors.is_empty() {
-                println!("  ❌ MIR Validation Failed: {} ({} خطأ)", name, result.errors.len());
-                for e in &result.errors {
-                    println!("      - {}", e.message);
-                }
-                has_validation_errors = true;
-            }
-            if !result.warnings.is_empty() {
-                println!("      {} تحذير: {}", name, result.warnings.len());
-                for w in &result.warnings {
-                    println!("      - تحذير: {}", w);
-                }
-            }
-        }
-        if has_validation_errors && !use_force {
-            eprintln!("❌ فشلت عملية التحقق من صحة MIR. تم إيقاف التجميع.");
-            std::process::exit(1);
-        }
-
-        // Multi-level MIR verification (arena path)
-        if let Some(levels) = &verify_level {
-            println!();
-            println!("🔍 جاري التحقق متعدد المستويات (MIR Verification)...");
-            let v_results = shahin::verifier::validate_all_at_levels(mir_functions.as_slice(), levels);
-            let mut has_failure = false;
-            for (name_opt, func_results) in &v_results {
-                shahin::verifier::print_validation_results(name_opt.as_deref(), func_results);
-                if !shahin::verifier::all_levels_valid(func_results) {
-                    has_failure = true;
-                }
-            }
-            if has_failure && !use_force {
-                eprintln!("❌ فشل التحقق من MIR. استخدم --force للتجاهل.");
-                std::process::exit(1);
-            }
-        }
-
-        // Build CFG + Dominators + Loop Detection
-        for func in &mir_functions {
-            let cfg = crate::mir_cfg::MirCfg::build(func);
-            let name = func.name.as_deref().unwrap_or("<unknown>");
-            let reachable = cfg.reachable.len();
-            let total = func.blocks.len();
-            let dead = total - reachable;
-            let loop_count = cfg.loops.len();
-            if use_force {
-                println!("  📊 CFG {}: {}/{} reachable, {} loops, max depth {}",
-                    name, reachable, total, loop_count,
-                    cfg.loop_depth.values().max().copied().unwrap_or(0));
-                if dead > 0 {
-                    println!("    ⚠️  {} blocks dead", dead);
-                }
-            }
-        }
-
-        // Collect MIR counters
-        metrics.collect_from_mir(&mir_functions);
-        metrics.opt_before(&mir_functions);
-        metrics.opt_after(&mir_functions);
-
-        // Run the PassManager pipeline (mirroring the non-arena path)
-        println!();
-        println!("📊 جاري تشغيل Pass Manager (Arena)...");
-        {
-            let mut pass_mgr = pass_manager::PassManager::new(mir_functions.len());
-            pass_mgr.register_default_pipelines();
-            let mut diagnostics: Vec<String> = Vec::new();
-            let mut pm_ctx = pass_manager::PassContext::new(
-                &mut mir_functions,
-                &mut metrics,
-                &mut diagnostics,
-                &debug_flags,
-            );
-            pm_ctx.pipeline_stage = "mir-pipeline".to_string();
-
-            // Run the MIR canonicalizer
-            {
-                let msg = pass_mgr.run_pass("canonicalize", &mut pm_ctx).stats.format("canonicalize");
-                if is_verbose { println!("  {}", msg); }
-            }
-            // Run the MIR validation pass
-            if pass_mgr.run_pass("mir-validate", &mut pm_ctx)
-                .errors
-                .iter()
-                .any(|_| true)
-                && !use_force
-            {
-                let r = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
-                if !r.success && !use_force {
-                    eprintln!("❌ فشلت عملية التحقق من صحة MIR.");
-                    for e in &r.errors { eprintln!("  - {}", e); }
-                    std::process::exit(1);
-                }
-            }
-            // Run optimization passes
-            {
-                let msg = pass_mgr.run_pass("constant-fold", &mut pm_ctx).stats.format("constant-fold");
-                if is_verbose { println!("  {}", msg); }
-            }
-            {
-                let msg = pass_mgr.run_pass("dce", &mut pm_ctx).stats.format("dce");
-                if is_verbose { println!("  {}", msg); }
-            }
-            {
-                let msg = pass_mgr.run_pass("copy-propagation", &mut pm_ctx).stats.format("copy-propagation");
-                if is_verbose { println!("  {}", msg); }
-            }
-            // Run advanced optimization passes
-            {
-                let msg = pass_mgr.run_pass("gvn", &mut pm_ctx).stats.format("gvn");
-                if is_verbose { println!("  {}", msg); }
-            }
-            {
-                let msg = pass_mgr.run_pass("licm", &mut pm_ctx).stats.format("licm");
-                if is_verbose { println!("  {}", msg); }
-            }
-            // Post-optimization validation
-            let post_val = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
-            if !post_val.success && !use_force {
-                eprintln!("❌ فشل التحقق من صحة MIR بعد التحسين.");
-                for e in &post_val.errors { eprintln!("  - {}", e); }
-                std::process::exit(1);
-            }
-            // Build analyses via analysis manager
-            pass_mgr.run_analysis(pass_manager::AnalysisKind::Cfg, &mut pm_ctx);
-            pass_mgr.run_analysis(pass_manager::AnalysisKind::Liveness, &mut pm_ctx);
-            pass_mgr.run_analysis(pass_manager::AnalysisKind::AliasAnalysis, &mut pm_ctx);
-            pass_mgr.run_analysis(pass_manager::AnalysisKind::MemorySSA, &mut pm_ctx);
-            pass_mgr.run_analysis(pass_manager::AnalysisKind::EscapeAnalysis, &mut pm_ctx);
-            if is_verbose {
-                for (i, func) in mir_functions.iter().enumerate() {
-                    if let Some(cfg) = pass_mgr.analyses.get_cfg(i) {
-                        let name = func.name.as_deref().unwrap_or("<unknown>");
-                        println!("  📊 CFG {}: {}/{} reachable, {} loops",
-                            name, cfg.reachable.len(), func.blocks.len(),
-                            cfg.loops.len());
-                    }
-                }
-            }
-        } // pm_ctx and pass_mgr dropped here
-
-        // Build function_return_types from Arena's function_registry (SSOT)
-        let mut arena_fn_ret_types:
-            std::collections::HashMap<String, crate::semantic::ShahinType> =
-            std::collections::HashMap::new();
-        for (sym, sig) in sema.iter_function_registry() {
-            let name = sema.pool().get(*sym).to_string();
-            let ret_type = sema.type_id_to_shahin_type(sig.return_type);
-            arena_fn_ret_types.insert(name.clone(), ret_type.clone());
-            arena_fn_ret_types.insert(format!("@{}", name), ret_type);
-        }
-        // Build instantiated_struct_types from Arena's named_types
-        let mut arena_inst_struct_types:
-            std::collections::HashMap<String, crate::semantic::ShahinType> =
-            std::collections::HashMap::new();
-        for (sym, type_id) in &sema.named_types {
-            let name = sema.pool().get(*sym).to_string();
-            if name.contains('<') {
-                let shahin_ty = sema.type_id_to_shahin_type(*type_id);
-                arena_inst_struct_types.insert(name, shahin_ty);
-            }
-        }
-        println!();
-        println!("4c️⃣ جاري تحويل MIR إلى LLVM IR...");
-        let mir_to_ir_sw = Stopwatch::start();
-        let mir_ir = generate_ir_from_mir(
-            &mir_functions,
-            "mir_module",
-            &mut sema,
-            &arena_inst_struct_types,
-            &arena_fn_ret_types,
-        );
-        metrics.timers.mir_to_ir_ms = mir_to_ir_sw.elapsed_ms();
-
-        println!("--- كود MIR IR ---");
-        println!("{}", mir_ir);
-        println!("--------------------");
-
-        println!();
-        println!("5️⃣  جاري توليد كود LLVM IR (باستخدام MIR)...");
-
-        let ir_code = mir_ir;
-
-        println!();
-        println!("--- كود LLVM IR ---");
-        if ir_code.chars().count() > 5000 {
-            let truncated: String = ir_code.chars().take(5000).collect();
-            println!("{}...", truncated);
-        } else {
-            println!("{}", ir_code);
-        }
-        println!("-----------------------------------------");
-
-        println!();
-        println!("6️⃣  جاري تجميع البرنامج...");
-
-        let exe_path = "output.exe";
-        let compile_sw = Stopwatch::start();
-        match compile_to_exe(&ir_code, exe_path, true) {
-            Ok(_) => {
-                metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
-                println!("✅ تم تجميع الملف التنفيذي بنجاح!");
-
-                println!();
-                println!("📺 مخرجات البرنامج:");
-                println!("==================");
-                match run_exe(exe_path) {
-                    Ok(output) => {
-                        println!("{}", output);
-                    }
-                    Err(e) => {
-                        println!("❌ خطأ في التشغيل: {}", e);
-                        std::process::exit(1);
-                    }
-                }
-                println!("==================");
-            }
-            Err(e) => {
-                metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
-                println!("❌ خطأ في التجميع: {}", e);
-                std::process::exit(1);
-            }
-        }
-
-        metrics.set_total(&total_sw);
-        if use_profile { print!("{}", metrics.profile()); }
-        if use_metrics_json { println!("{}", metrics.to_json()); }
-
-        println!();
-        println!("========================================");
-        println!("         اكتمل التحليل بنجاح!");
-        println!("========================================");
-        session.interner = sema.take_pool();
-        return;
-    }
-    
-    // التحقق الدلالي (Semantic Analysis) — old path
+    // Arena AST path (now default)
     println!();
-    println!("4️⃣  جاري التحليل الدلالي (Type Checking + Scopes)...");
-    let sema_sw = Stopwatch::start();
-    let mut analyzer = SemanticAnalyzer::with_stdlib(stdlib_header);
-    let mut sema_arena = crate::semantic_arena::SemanticArena::new();
-    sema_arena.set_pool(std::mem::replace(&mut session.interner, crate::intern::InternPool::new()));
-    analyzer.analyze_with_arena(&normalized_program, &mut sema_arena);
-    metrics.timers.semantic_ms = sema_sw.elapsed_ms();
+    println!("🔄 جاري تحليل الشجرة بنظام Arena...");
+    let arena_sw = Stopwatch::start();
+    let mut spans = crate::intern::SpanTable::new();
+    let (arena, root) = crate::convert::convert_program(
+        &normalized_program, &mut session.interner, &mut spans,
+    );
+    metrics.timers.arena_convert_ms = arena_sw.elapsed_ms();
+    println!("✅ تم تحويل الشجرة إلى Arena AST");
 
-    // Flush semantic diagnostics into session
-    analyzer.flush_to_session(&mut session);
-    for diag in session.diagnostics.diagnostics_mut() {
-        diag.file_id = Some(file_id);
+    // C3.3: Create the single authoritative CompilationContext.
+    let mut compilation_context = shahin::compilation_context::CompilationContext::with_std_traits();
+
+    // C2.5-B: Shadow mode — run new Type Engine BEFORE pool moves to SemanticArena
+    println!("🔄 جاري تشغيل Type Engine الجديد (Shadow Mode)...");
+    let shadow_result = shahin::shadow_mode::run_shadow(
+        &arena, root, &session.interner,
+        compilation_context.trait_registry_mut(),
+    );
+    println!("   ✅ Type Engine الجديد أكمل: {} حقائق", shadow_result.new_facts.len());
+
+    let mut sema = crate::semantic_arena::SemanticArena::new();
+    sema.set_pool(std::mem::replace(&mut session.interner, crate::intern::InternPool::new()));
+    sema.analyze(&arena, root);
+
+    // C2.5-B: Compare old vs new engine results
+    let old_facts = shahin::shadow_mode::extract_old_facts(&sema, compilation_context.trait_registry());
+    let comparison = shahin::shadow_mode::compare_and_report(&old_facts, &shadow_result.new_facts);
+    shahin::shadow_mode::print_shadow_report(&comparison);
+    metrics.timers.arena_convert_ms = arena_sw.elapsed_ms();
+    metrics.collect_from_arena(&arena);
+    if sema.valid {
+        println!("✅ التحليل الدلالي (Arena) ناجح!");
+    } else {
+        println!("❌ أخطاء التحليل الدلالي (Arena):");
+        for d in &sema.diagnostics {
+            match d.code {
+                Some(c) => println!("  - [{}] {}", c, d.message),
+                None => println!("  - {}", d.message),
+            }
+        }
+        if !use_force {
+            println!("⚠️  استخدم --force لتجاهل أخطاء Arena والاستمرار");
+            std::process::exit(1);
+        }
+    }
+    println!("   النطاقات: {}, التصريحات: {}, الأنواع: {}",
+        sema.scopes.len(), sema.declarations.len(), sema.types.len());
+
+    // Ownership phase (Phase 4)
+    println!();
+    println!("🔄 جاري تحليل الملكية (Ownership Phase)...");
+    let mut ownership = crate::ownership_pass::OwnershipPass::new();
+    // A2.3: Feed type properties from semantic analysis (single source of truth)
+    ownership.set_type_props(sema.type_prop_map.clone());
+    // Feed node→type_id mapping for variable type resolution
+    let node_type_ids: std::collections::HashMap<_, _> = sema.iter_node_type_ids()
+        .map(|(n, tid)| (n, tid.0))
+        .collect();
+    ownership.set_node_type_ids(node_type_ids);
+    // Build symbol→string mapping for debug messages
+    let mut symbol_strings: std::collections::HashMap<SymbolId, String> = std::collections::HashMap::new();
+    for i in 0..sema.pool().len() {
+        let sym = SymbolId(i);
+        let s = sema.pool().get(sym).to_string();
+        symbol_strings.insert(sym, s);
+    }
+    ownership.run(&arena, root, symbol_strings);
+    if ownership.valid() {
+        println!("✅ تحليل الملكية ناجح!");
+    } else {
+        println!("⚠️  نتائج تحليل الملكية:");
+        for d in ownership.diagnostics() {
+            println!("  - {}", d.message);
+        }
     }
 
-    if session.diagnostics.has_errors() {
+    // Arena AST → MIR (Phase 5)
+    println!();
+    println!("🔄 جاري تحويل Arena AST إلى MIR...");
+    let arena_to_mir_sw = Stopwatch::start();
+    let mut arena_to_mir = crate::arena_to_mir::ArenaToMir::new(&sema);
+    // C3.3.2-B: Feed authoritative TraitRegistry for trait impl queries.
+    arena_to_mir.set_authoritative_registry(compilation_context.trait_registry());
+    let (arena_mir_functions, arena_mir_errors) =
+        arena_to_mir.generate_mir(&arena, &sema, root);
+    metrics.timers.arena_to_mir_ms = arena_to_mir_sw.elapsed_ms();
+    if arena_mir_errors.is_empty() {
+        println!("✅ تم توليد {} دالة MIR من Arena", arena_mir_functions.len());
+    } else {
+        println!("❌ أخطاء في تحويل Arena AST إلى MIR:");
+        for e in &arena_mir_errors {
+            println!("  - {}", e);
+        }
+    }
+
+    println!();
+    println!("📊 MIR Summary (JSON):");
+    for func in &arena_mir_functions {
+        println!("{}", func.to_json());
+    }
+
+    // Use arena-generated MIR for the rest of the pipeline
+    let mut mir_functions = arena_mir_functions;
+    let mir_errors = arena_mir_errors;
+
+    if !mir_errors.is_empty() {
         println!();
-        println!("❌ أخطاء التحليل الدلالي:");
-        let renderer = DiagnosticRenderer::new(session.diagnostics.clone());
-        renderer.render().unwrap();
+        println!("❌ أخطاء في MIR:");
+        for e in &mir_errors {
+            println!("  - {}", e);
+        }
         std::process::exit(1);
     }
-    println!("✅ الكود سليم دلالياً!");
-
-    // تحويل AST إلى MIR (Mid-level Intermediate Representation)
-    println!();
-    println!("4b️⃣ جاري تحويل AST إلى MIR...");
-
-    // Build transitional views from SemanticArena (production path)
-    let structs_view: std::collections::HashMap<String, Vec<(String, crate::semantic::ShahinType)>> =
-        sema_arena.iter_structs_legacy().into_iter().collect();
-    let enums_view: std::collections::HashMap<String, Vec<crate::semantic::EnumVariantInfo>> =
-        sema_arena.iter_enums_legacy().into_iter().collect();
-    // Build function_return_types from Arena's function_registry (SSOT)
-    // Also add @-prefixed entries needed by ast_to_mir internal lookups
-    let mut function_return_types_view:
-        std::collections::HashMap<String, crate::semantic::ShahinType> =
-        std::collections::HashMap::new();
-    for (sym, sig) in sema_arena.iter_function_registry() {
-        let name = sema_arena.pool().get(*sym).to_string();
-        let ret_type = sema_arena.type_id_to_shahin_type(sig.return_type);
-        function_return_types_view.insert(name.clone(), ret_type.clone());
-        function_return_types_view.insert(format!("@{}", name), ret_type);
-    }
-
-    let (mut mir_functions, mut mir_diagnostics) = {
-        // Collect all imported program references
-        // Process imported programs FIRST so their function signatures are available
-        // when processing the main program's calls
-        let mut all_programs = Vec::new();
-        for imported in &analyzer.imported_programs {
-            all_programs.push(imported);
-        }
-        all_programs.push(&program);
-        generate_mir_from_program(
-            &all_programs[..],
-            &structs_view,
-            &enums_view,
-            &analyzer.get_required_instantiations_snapshot(),
-            &analyzer.get_instantiated_struct_types_snapshot(),
-            &mut sema_arena,
-        )
-    };
-
-    // Merge MIR diagnostics into session
-    session.diagnostics.extend(&mut mir_diagnostics);
-    for diag in session.diagnostics.diagnostics_mut() {
-        diag.file_id = Some(file_id);
-    }
-
     println!("✅ تم توليد {} دالة MIR", mir_functions.len());
 
-    // Check for MIR/NLL errors
-    if session.diagnostics.has_errors() {
-        println!();
-        println!("❌ أخطاء في MIR/NLL:");
-        let renderer = DiagnosticRenderer::new(session.diagnostics.clone());
-        renderer.render().unwrap();
-        if !use_force {
-            std::process::exit(1);
-        }
-    }
-
-    // Collect MIR counters
-    metrics.collect_from_mir(&mir_functions);
-
-    // Use PassManager for MIR pipeline (runs validate + optimize + validate)
-    println!();
-    println!("📊 جاري تشغيل Pass Manager...");
-    {
-        let mut pass_mgr = pass_manager::PassManager::new(mir_functions.len());
-        pass_mgr.register_default_pipelines();
-        let mut diagnostics: Vec<String> = Vec::new();
-        let mut pm_ctx = pass_manager::PassContext::new(
-            &mut mir_functions,
-            &mut metrics,
-            &mut diagnostics,
-            &debug_flags,
-        );
-        pm_ctx.pipeline_stage = "mir-pipeline".to_string();
-
-        // Run the MIR canonicalizer (normalize form, not optimize)
-        {
-            let msg = pass_mgr.run_pass("canonicalize", &mut pm_ctx).stats.format("canonicalize");
-            if is_verbose { println!("  {}", msg); }
-        }
-
-        // Run the MIR validation pass
-        // Note: canonicalize restructures blocks (merge, empty-block removal) which
-        // can cause the dataflow "read before assigned" check to produce false
-        // positives.  We downgrade post-canonicalize failures to warnings.
-        if pass_mgr.run_pass("mir-validate", &mut pm_ctx)
-            .errors
-            .iter()
-            .any(|_| true)
-            && !use_force
-        {
-            let r = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
-            if !r.success && !use_force {
-                for e in &r.errors { eprintln!("  ⚠ تحذير بعد canonicalize: {}", e); }
-            }
-        }
-        
-        // Run optimization passes
-        {
-            let msg = pass_mgr.run_pass("constant-fold", &mut pm_ctx).stats.format("constant-fold");
-            if is_verbose { println!("  {}", msg); }
-        }
-        {
-            let msg = pass_mgr.run_pass("dce", &mut pm_ctx).stats.format("dce");
-            if is_verbose { println!("  {}", msg); }
-        }
-        {
-            let msg = pass_mgr.run_pass("copy-propagation", &mut pm_ctx).stats.format("copy-propagation");
-            if is_verbose { println!("  {}", msg); }
-        }
-
-        // Run advanced optimization passes
-        {
-            let msg = pass_mgr.run_pass("gvn", &mut pm_ctx).stats.format("gvn");
-            if is_verbose { println!("  {}", msg); }
-        }
-        {
-            let msg = pass_mgr.run_pass("licm", &mut pm_ctx).stats.format("licm");
-            if is_verbose { println!("  {}", msg); }
-        }
-
-        // Run post-optimization validation (downgrade to warning since
-        // canonicalize false-positives propagate through optimizers)
-        let post_val = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
-        if !post_val.success && !use_force {
-            for e in &post_val.errors { eprintln!("  ⚠ تحذير بعد optimizations: {}", e); }
-        }
-
-        // Build analyses via analysis manager
-        pass_mgr.run_analysis(pass_manager::AnalysisKind::Cfg, &mut pm_ctx);
-        pass_mgr.run_analysis(pass_manager::AnalysisKind::Liveness, &mut pm_ctx);
-        pass_mgr.run_analysis(pass_manager::AnalysisKind::AliasAnalysis, &mut pm_ctx);
-        pass_mgr.run_analysis(pass_manager::AnalysisKind::MemorySSA, &mut pm_ctx);
-        pass_mgr.run_analysis(pass_manager::AnalysisKind::EscapeAnalysis, &mut pm_ctx);
-        if is_verbose {
-            for (i, func) in mir_functions.iter().enumerate() {
-                if let Some(cfg) = pass_mgr.analyses.get_cfg(i) {
-                    let name = func.name.as_deref().unwrap_or("<unknown>");
-                    println!("  📊 CFG {}: {}/{} reachable, {} loops",
-                        name, cfg.reachable.len(), func.blocks.len(),
-                        cfg.loops.len());
-                }
-            }
-        }
-    } // pm_ctx and pass_mgr dropped here — mir_functions released
-
-    // Multi-level MIR verification
+    // Multi-level MIR verification (arena path)
     if let Some(levels) = &verify_level {
         println!();
         println!("🔍 جاري التحقق متعدد المستويات (MIR Verification)...");
@@ -1167,27 +770,150 @@ fn real_main() {
         }
     }
 
-    // تحويل MIR إلى IR
+    // Build CFG + Dominators + Loop Detection
+    for func in &mir_functions {
+        let cfg = crate::mir_cfg::MirCfg::build(func);
+        let name = func.name.as_deref().unwrap_or("<unknown>");
+        let reachable = cfg.reachable.len();
+        let total = func.blocks.len();
+        let dead = total - reachable;
+        let loop_count = cfg.loops.len();
+        if use_force {
+            println!("  📊 CFG {}: {}/{} reachable, {} loops, max depth {}",
+                name, reachable, total, loop_count,
+                cfg.loop_depth.values().max().copied().unwrap_or(0));
+            if dead > 0 {
+                println!("    ⚠️  {} blocks dead", dead);
+            }
+        }
+    }
+
+    // Collect MIR counters
+    metrics.collect_from_mir(&mir_functions);
+    metrics.opt_before(&mir_functions);
+    metrics.opt_after(&mir_functions);
+
+    // Run the PassManager pipeline
+    println!();
+    println!("📊 جاري تشغيل Pass Manager...");
+    {
+        let mut pass_mgr = pass_manager::PassManager::new(mir_functions.len());
+        pass_mgr.register_default_pipelines();
+        let mut diagnostics: Vec<String> = Vec::new();
+        let mut pm_ctx = pass_manager::PassContext::new(
+            &mut mir_functions,
+            &mut metrics,
+            &mut diagnostics,
+            &debug_flags,
+        );
+        pm_ctx.pipeline_stage = "mir-pipeline".to_string();
+
+        // Run the MIR canonicalizer
+        {
+            let msg = pass_mgr.run_pass("canonicalize", &mut pm_ctx).stats.format("canonicalize");
+            if is_verbose { println!("  {}", msg); }
+        }
+        // Run the MIR validation pass
+        if pass_mgr.run_pass("mir-validate", &mut pm_ctx)
+            .errors
+            .iter()
+            .any(|_| true)
+            && !use_force
+        {
+            let r = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
+            if !r.success && !use_force {
+                eprintln!("❌ فشلت عملية التحقق من صحة MIR.");
+                for e in &r.errors { eprintln!("  - {}", e); }
+                std::process::exit(1);
+            }
+        }
+        // Run optimization passes
+        {
+            let msg = pass_mgr.run_pass("constant-fold", &mut pm_ctx).stats.format("constant-fold");
+            if is_verbose { println!("  {}", msg); }
+        }
+        {
+            let msg = pass_mgr.run_pass("dce", &mut pm_ctx).stats.format("dce");
+            if is_verbose { println!("  {}", msg); }
+        }
+        {
+            let msg = pass_mgr.run_pass("copy-propagation", &mut pm_ctx).stats.format("copy-propagation");
+            if is_verbose { println!("  {}", msg); }
+        }
+        // Run advanced optimization passes
+        {
+            let msg = pass_mgr.run_pass("gvn", &mut pm_ctx).stats.format("gvn");
+            if is_verbose { println!("  {}", msg); }
+        }
+        {
+            let msg = pass_mgr.run_pass("licm", &mut pm_ctx).stats.format("licm");
+            if is_verbose { println!("  {}", msg); }
+        }
+        // Post-optimization validation
+        let post_val = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
+        if !post_val.success && !use_force {
+            eprintln!("❌ فشل التحقق من صحة MIR بعد التحسين.");
+            for e in &post_val.errors { eprintln!("  - {}", e); }
+            std::process::exit(1);
+        }
+        // Build analyses via analysis manager
+        pass_mgr.run_analysis(pass_manager::AnalysisKind::Cfg, &mut pm_ctx);
+        pass_mgr.run_analysis(pass_manager::AnalysisKind::Liveness, &mut pm_ctx);
+        pass_mgr.run_analysis(pass_manager::AnalysisKind::AliasAnalysis, &mut pm_ctx);
+        pass_mgr.run_analysis(pass_manager::AnalysisKind::MemorySSA, &mut pm_ctx);
+        pass_mgr.run_analysis(pass_manager::AnalysisKind::EscapeAnalysis, &mut pm_ctx);
+        if is_verbose {
+            for (i, func) in mir_functions.iter().enumerate() {
+                if let Some(cfg) = pass_mgr.analyses.get_cfg(i) {
+                    let name = func.name.as_deref().unwrap_or("<unknown>");
+                    println!("  📊 CFG {}: {}/{} reachable, {} loops",
+                        name, cfg.reachable.len(), func.blocks.len(),
+                        cfg.loops.len());
+                }
+            }
+        }
+    } // pm_ctx and pass_mgr dropped here
+
+    // Build function_return_types from Arena's function_registry (SSOT)
+    let mut arena_fn_ret_types:
+        std::collections::HashMap<String, crate::semantic::ShahinType> =
+        std::collections::HashMap::new();
+    for (sym, sig) in sema.iter_function_registry() {
+        let name = sema.pool().get(*sym).to_string();
+        let ret_type = sema.type_id_to_shahin_type(sig.return_type);
+        arena_fn_ret_types.insert(name.clone(), ret_type.clone());
+        arena_fn_ret_types.insert(format!("@{}", name), ret_type);
+    }
+    // Build instantiated_struct_types from Arena's named_types
+    let mut arena_inst_struct_types:
+        std::collections::HashMap<String, crate::semantic::ShahinType> =
+        std::collections::HashMap::new();
+    for (sym, type_id) in &sema.named_types {
+        let name = sema.pool().get(*sym).to_string();
+        if name.contains('<') {
+            let shahin_ty = sema.type_id_to_shahin_type(*type_id);
+            arena_inst_struct_types.insert(name, shahin_ty);
+        }
+    }
     println!();
     println!("4c️⃣ جاري تحويل MIR إلى LLVM IR...");
     let mir_to_ir_sw = Stopwatch::start();
     let mir_ir = generate_ir_from_mir(
         &mir_functions,
         "mir_module",
-        &mut sema_arena,
-        &analyzer.get_instantiated_struct_types_snapshot(),
-        &function_return_types_view,
+        &mut sema,
+        &arena_inst_struct_types,
+        &arena_fn_ret_types,
     );
     metrics.timers.mir_to_ir_ms = mir_to_ir_sw.elapsed_ms();
+
     println!("--- كود MIR IR ---");
     println!("{}", mir_ir);
     println!("--------------------");
 
-    // استخدام MIR→IR للتجميع (بديل عن qamar)
     println!();
     println!("5️⃣  جاري توليد كود LLVM IR (باستخدام MIR)...");
 
-    // استخدام MIR IR الجديد بدلاً من qamar
     let ir_code = mir_ir;
 
     println!();
@@ -1200,11 +926,9 @@ fn real_main() {
     }
     println!("-----------------------------------------");
 
-    // تجميع وتشغيل البرنامج
     println!();
     println!("6️⃣  جاري تجميع البرنامج...");
 
-    // تجميع الـ IR إلى ملف تنفيذي
     let exe_path = "output.exe";
     let compile_sw = Stopwatch::start();
     match compile_to_exe(&ir_code, exe_path, true) {
@@ -1212,7 +936,6 @@ fn real_main() {
             metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
             println!("✅ تم تجميع الملف التنفيذي بنجاح!");
 
-            // تشغيل البرنامج
             println!();
             println!("📺 مخرجات البرنامج:");
             println!("==================");
@@ -1234,15 +957,6 @@ fn real_main() {
         }
     }
 
-    // Save incremental compilation cache
-    if let Some(source_path) = source_file_arg.as_ref() {
-        if incremental.get_cache_mut().get_compiled_artifact(std::path::Path::new(source_path)).is_some() {
-            incremental.update_cache(std::path::Path::new(source_path), std::collections::HashSet::new());
-            incremental.mark_compiled(std::path::Path::new(source_path), std::path::Path::new("output.exe"));
-        }
-        let _ = incremental.save_cache();
-    }
-
     metrics.set_total(&total_sw);
     if use_profile { print!("{}", metrics.profile()); }
     if use_metrics_json { println!("{}", metrics.to_json()); }
@@ -1251,5 +965,5 @@ fn real_main() {
     println!("========================================");
     println!("         اكتمل التحليل بنجاح!");
     println!("========================================");
-    session.interner = sema_arena.take_pool();
+    session.interner = sema.take_pool();
 }

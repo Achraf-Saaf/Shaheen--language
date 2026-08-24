@@ -720,9 +720,9 @@ fn check_values_defined_before_use(
             }
         }
 
-        // فحص الـ terminator
-        let term_uses = terminator_locals(&block.terminator);
-        for &local in &term_uses {
+        // فحص الـ terminator — reads only (destination of Call is a write, not a read)
+        let term_reads = terminator_reads_only(&block.terminator);
+        for &local in &term_reads {
             if !defined_locals.contains(&local) && local >= mir.param_count {
                 errors.push(ValidationError::at_block(
                     &format!("Local {} used before being defined in b{} terminator",
@@ -731,9 +731,55 @@ fn check_values_defined_before_use(
                 ));
             }
         }
+
+        // Call destination defines a local — add it to defined set
+        if let Terminator::Call { destination, .. } = &block.terminator {
+            if let Some((Place::Local { local, .. }, _)) = destination {
+                defined_locals.insert(*local);
+            }
+        }
     }
 
     errors
+}
+
+/// Return only locals that are READ by the terminator (excluding Call destinations which are writes).
+fn terminator_reads_only(term: &Terminator) -> Vec<LocalId> {
+    match term {
+        Terminator::Goto(_) => vec![],
+        Terminator::SwitchInt { discr, .. } => operand_locals(discr),
+        Terminator::Call { func, args, .. } => {
+            let mut v = operand_locals(func);
+            for a in args {
+                v.extend(operand_locals(a));
+            }
+            // destination is a write, NOT a read — exclude it
+            v
+        }
+        Terminator::Return { value } => {
+            value.as_ref().map(operand_locals).unwrap_or_default()
+        }
+        Terminator::Unreachable => vec![],
+        Terminator::DropAndContinue(place, _) => place_locals(place),
+        Terminator::Throw { value, .. } => operand_locals(value),
+        Terminator::TailCall { func, args } => {
+            let mut v = operand_locals(func);
+            for a in args {
+                v.extend(operand_locals(a));
+            }
+            v
+        }
+        Terminator::Yield { value, .. } => operand_locals(value),
+        Terminator::InlineAsm { operands, .. } => {
+            let mut v = Vec::new();
+            for op in operands {
+                v.extend(inline_asm_operand_locals(op));
+            }
+            v
+        }
+        Terminator::CoroutineDrop { .. } => vec![],
+        Terminator::Break { .. } | Terminator::Continue { .. } => vec![],
+    }
 }
 
 fn check_critical_edges(mir: &MirFunction, warnings: &mut Vec<String>) {
@@ -812,9 +858,9 @@ fn check_ownership_invariants(
             }
         }
 
-        // فحص الـ terminator
-        let term_uses = terminator_locals(&block.terminator);
-        for &local in &term_uses {
+        // فحص الـ terminator — reads only (destination of Call is a write, not a use)
+        let term_reads = terminator_reads_only(&block.terminator);
+        for &local in &term_reads {
             if moved_locals.contains(&local) {
                 errors.push(crate::mir_validator::MirValidationError {
                     message: format!("Local {} used after move in b{} terminator", local, block_id),

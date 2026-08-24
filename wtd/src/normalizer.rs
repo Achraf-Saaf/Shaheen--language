@@ -1,7 +1,6 @@
 
 // AST Normalizer for Shahin
 use crate::ast::*;
-use crate::source_manager::SourceSpan;
 
 // Convert Box<dyn Expression> to Box<dyn Expression> (identity)
 fn box_to_expr(e: Box<dyn Expression>) -> Box<dyn Expression> {
@@ -22,7 +21,7 @@ fn if_to_conditional(if_expr: &IfExpression) -> ConditionalExpression {
     branches.push(ConditionalBranch {
         kind: ConditionalBranchKind::Condition(if_expr.condition.clone_box()),
         consequence: block_to_expr(BlockStatement {
-            span: SourceSpan::default(),
+            span: if_expr.consequence.span,
             token: if_expr.consequence.token.clone(),
             statements: if_expr.consequence.statements.iter().map(|s| normalize_statement(s.as_ref())).collect(),
         }),
@@ -35,13 +34,13 @@ fn if_to_conditional(if_expr: &IfExpression) -> ConditionalExpression {
             box_to_expr(normalize_expression(&inner_cond))
         } else if let Some(inner_block) = alt.as_any().downcast_ref::<BlockStatement>() {
             block_to_expr(BlockStatement {
-                span: SourceSpan::default(),
+                span: inner_block.span,
                 token: inner_block.token.clone(),
                 statements: inner_block.statements.iter().map(|s| normalize_statement(s.as_ref())).collect(),
             })
         } else {
             block_to_expr(BlockStatement {
-                span: SourceSpan::default(),
+                span: if_expr.span,
                 token: if_expr.token.clone(),
                 statements: vec![normalize_statement(alt.as_ref())],
             })
@@ -49,7 +48,7 @@ fn if_to_conditional(if_expr: &IfExpression) -> ConditionalExpression {
     });
 
     ConditionalExpression {
-        span: SourceSpan::default(),
+        span: if_expr.span,
         token: if_expr.token.clone(),
         discriminant: None,
         branches,
@@ -66,7 +65,7 @@ fn if_let_to_conditional(if_let: &IfLetExpression) -> ConditionalExpression {
             normalize_expression(if_let.initializer.as_ref())
         ),
         consequence: block_to_expr(BlockStatement {
-            span: SourceSpan::default(),
+            span: if_let.consequence.span,
             token: if_let.consequence.token.clone(),
             statements: if_let.consequence.statements.iter().map(|s| normalize_statement(s.as_ref())).collect(),
         }),
@@ -74,14 +73,14 @@ fn if_let_to_conditional(if_let: &IfLetExpression) -> ConditionalExpression {
 
     let default = if_let.alternative.as_ref().map(|alt| {
         block_to_expr(BlockStatement {
-            span: SourceSpan::default(),
+            span: if_let.span,
             token: if_let.token.clone(),
             statements: vec![normalize_statement(alt.as_ref())],
         })
     });
 
     ConditionalExpression {
-        span: SourceSpan::default(),
+        span: if_let.span,
         token: if_let.token.clone(),
         discriminant: None,
         branches,
@@ -97,7 +96,7 @@ fn match_to_conditional(match_expr: &MatchExpression) -> ConditionalExpression {
     }).collect();
 
     ConditionalExpression {
-        span: SourceSpan::default(),
+        span: match_expr.span,
         token: match_expr.token.clone(),
         discriminant: Some(normalize_expression(match_expr.expression.as_ref())),
         branches,
@@ -110,7 +109,7 @@ fn switch_to_conditional(switch: &SwitchStatement) -> ConditionalExpression {
     let branches = switch.arms.iter().map(|arm| ConditionalBranch {
         kind: ConditionalBranchKind::SwitchValue(normalize_expression(arm.value.as_ref())),
         consequence: block_to_expr(BlockStatement {
-            span: SourceSpan::default(),
+            span: arm.body.span,
             token: arm.body.token.clone(),
             statements: arm.body.statements.iter().map(|s| normalize_statement(s.as_ref())).collect(),
         }),
@@ -118,14 +117,14 @@ fn switch_to_conditional(switch: &SwitchStatement) -> ConditionalExpression {
 
     let default = switch.default.as_ref().map(|def| {
         block_to_expr(BlockStatement {
-            span: SourceSpan::default(),
+            span: def.span,
             token: def.token.clone(),
             statements: def.statements.iter().map(|s| normalize_statement(s.as_ref())).collect(),
         })
     });
 
     ConditionalExpression {
-        span: SourceSpan::default(),
+        span: switch.span,
         token: switch.token.clone(),
         discriminant: Some(normalize_expression(switch.discriminant.as_ref())),
         branches,
@@ -140,11 +139,11 @@ fn while_to_loop(while_expr: &WhileExpression) -> LoopExpression {
         normalized_body.push(normalize_statement(s.as_ref()));
     }
     LoopExpression {
-        span: SourceSpan::default(),
+        span: while_expr.span,
         token: while_expr.token.clone(),
         kind: LoopKind::While(normalize_expression(while_expr.condition.as_ref())),
         body: BlockStatement {
-            span: SourceSpan::default(),
+            span: while_expr.body.span,
             token: while_expr.body.token.clone(),
             statements: normalized_body,
         }
@@ -158,11 +157,11 @@ fn repeat_to_loop(repeat_expr: &RepeatExpression) -> LoopExpression {
         normalized_body.push(normalize_statement(s.as_ref()));
     }
     LoopExpression {
-        span: SourceSpan::default(),
+        span: repeat_expr.span,
         token: repeat_expr.token.clone(),
         kind: LoopKind::Repeat(normalize_expression(repeat_expr.count.as_ref())),
         body: BlockStatement {
-            span: SourceSpan::default(),
+            span: repeat_expr.body.span,
             token: repeat_expr.body.token.clone(),
             statements: normalized_body,
         }
@@ -175,7 +174,7 @@ pub fn normalize_program(program: &Program) -> Program {
         normalized_statements.push(normalize_statement(stmt.as_ref()));
     }
     Program {
-        span: SourceSpan::default(),
+        span: program.span,
         statements: normalized_statements,
     }
 }
@@ -183,7 +182,7 @@ pub fn normalize_program(program: &Program) -> Program {
 fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
     if let Some(var_stmt) = stmt.as_any().downcast_ref::<VarStatement>() {
         Box::new(VarStatement {
-            span: SourceSpan::default(),
+            span: var_stmt.span,
             name: var_stmt.name.clone(),
             value: var_stmt.value.as_ref().map(|e| normalize_expression(e.as_ref())),
             var_type: var_stmt.var_type.clone(),
@@ -191,7 +190,7 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
         })
     } else if let Some(const_stmt) = stmt.as_any().downcast_ref::<ConstStatement>() {
         Box::new(ConstStatement {
-            span: SourceSpan::default(),
+            span: const_stmt.span,
             name: const_stmt.name.clone(),
             value: const_stmt.value.as_ref().map(|e| normalize_expression(e.as_ref())),
             const_type: const_stmt.const_type.clone(),
@@ -203,12 +202,12 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
             normalized_body.push(normalize_statement(s.as_ref()));
         }
         Box::new(FunctionStatement {
-            span: SourceSpan::default(),
+            span: func_stmt.span,
             name: func_stmt.name.clone(),
             parameters: func_stmt.parameters.clone(),
             return_type: func_stmt.return_type.clone(),
             body: BlockStatement {
-                span: SourceSpan::default(),
+                span: func_stmt.body.span,
                 statements: normalized_body,
                 token: func_stmt.body.token.clone(),
             },
@@ -221,7 +220,7 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
         })
     } else if let Some(print_stmt) = stmt.as_any().downcast_ref::<PrintStatement>() {
         Box::new(PrintStatement {
-            span: SourceSpan::default(),
+            span: print_stmt.span,
             expression: normalize_expression(print_stmt.expression.as_ref()),
             token: print_stmt.token.clone(),
         })
@@ -229,7 +228,7 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
         Box::new(input_stmt.clone())
     } else if let Some(expr_stmt) = stmt.as_any().downcast_ref::<ExpressionStatement>() {
         Box::new(ExpressionStatement {
-            span: SourceSpan::default(),
+            span: expr_stmt.span,
             expression: expr_stmt.expression.as_ref().map(|e| normalize_expression(e.as_ref())),
             token: expr_stmt.token.clone(),
         })
@@ -239,13 +238,13 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
             normalized_statements.push(normalize_statement(s.as_ref()));
         }
         Box::new(BlockStatement {
-            span: SourceSpan::default(),
+            span: block_stmt.span,
             statements: normalized_statements,
             token: block_stmt.token.clone(),
         })
     } else if let Some(ret_stmt) = stmt.as_any().downcast_ref::<ReturnStatement>() {
         Box::new(ReturnStatement {
-            span: SourceSpan::default(),
+            span: ret_stmt.span,
             return_value: ret_stmt.return_value.as_ref().map(|e| normalize_expression(e.as_ref())),
             token: ret_stmt.token.clone(),
         })
@@ -259,9 +258,9 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
             normalized_body.push(normalize_statement(s.as_ref()));
         }
         Box::new(UnsafeBlockStatement {
-            span: SourceSpan::default(),
+            span: unsafe_stmt.span,
             body: BlockStatement {
-                span: SourceSpan::default(),
+                span: unsafe_stmt.body.span,
                 statements: normalized_body,
                 token: unsafe_stmt.body.token.clone(),
             },
@@ -270,7 +269,7 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
     } else if let Some(switch_stmt) = stmt.as_any().downcast_ref::<SwitchStatement>() {
         let cond = switch_to_conditional(switch_stmt);
         Box::new(ExpressionStatement {
-            span: SourceSpan::default(),
+            span: switch_stmt.span,
             expression: Some(Box::new(cond)),
             token: switch_stmt.token.clone(),
         })
@@ -282,12 +281,12 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
             normalized_body.push(normalize_statement(s.as_ref()));
         }
         Box::new(ForStatement {
-            span: SourceSpan::default(),
+            span: for_stmt.span,
             variable: for_stmt.variable.clone(),
             start: normalized_start,
             end: normalized_end,
             body: BlockStatement {
-                span: SourceSpan::default(),
+                span: for_stmt.body.span,
                 statements: normalized_body,
                 token: for_stmt.body.token.clone(),
             },
@@ -302,12 +301,12 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
             normalized_body.push(normalize_statement(s.as_ref()));
         }
         Box::new(CForStatement {
-    span: SourceSpan::default(),
+    span: c_for_stmt.span,
             init: normalized_init,
             condition: normalized_cond,
             update: normalized_update,
             body: BlockStatement {
-    span: SourceSpan::default(),
+    span: c_for_stmt.body.span,
                 statements: normalized_body,
                 token: c_for_stmt.body.token.clone(),
             },
@@ -323,7 +322,7 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
             normalized_methods.push(normalize_statement(method.as_ref()));
         }
         Box::new(ImplStatement {
-    span: SourceSpan::default(),
+    span: impl_stmt.span,
             struct_name: impl_stmt.struct_name.clone(),
             methods: normalized_methods,
             token: impl_stmt.token.clone(),
@@ -334,7 +333,7 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
             normalized_methods.push(normalize_statement(method.as_ref()));
         }
         Box::new(ImplTraitStatement {
-    span: SourceSpan::default(),
+    span: impl_trait_stmt.span,
             trait_name: impl_trait_stmt.trait_name.clone(),
             struct_name: impl_trait_stmt.struct_name.clone(),
             type_params: impl_trait_stmt.type_params.clone(),
@@ -346,7 +345,7 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
         let mut normalized_methods = Vec::new();
         for method in &trait_stmt.methods {
             normalized_methods.push(TraitMethod {
-    span: SourceSpan::default(),
+    span: method.span,
                 name: method.name.clone(),
                 parameters: method.parameters.clone(),
                 return_type: method.return_type.clone(),
@@ -358,7 +357,7 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
         let normalized_nested = trait_stmt.nested_traits.clone();
         let normalized_associated = trait_stmt.associated_types.clone();
         Box::new(TraitStatement {
-    span: SourceSpan::default(),
+    span: trait_stmt.span,
             token: trait_stmt.token.clone(),
             name: trait_stmt.name.clone(),
             methods: normalized_methods,
@@ -382,7 +381,7 @@ fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {
 fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
     if let Some(cond) = expr.as_any().downcast_ref::<ConditionalExpression>() {
         Box::new(ConditionalExpression {
-    span: SourceSpan::default(),
+    span: cond.span,
             token: cond.token.clone(),
             discriminant: cond.discriminant.as_ref().map(|d| normalize_expression(d.as_ref())),
             branches: cond.branches.iter().map(|b| ConditionalBranch {
@@ -407,7 +406,7 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
         Box::new(bool_lit.clone())
     } else if let Some(some_expr) = expr.as_any().downcast_ref::<SomeExpression>() {
         Box::new(SomeExpression {
-    span: SourceSpan::default(),
+    span: some_expr.span,
             value: normalize_expression(some_expr.value.as_ref()),
             token: some_expr.token.clone(),
         })
@@ -419,14 +418,14 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
         Box::new(id.clone())
     } else if let Some(prefix_expr) = expr.as_any().downcast_ref::<PrefixExpression>() {
         Box::new(PrefixExpression {
-    span: SourceSpan::default(),
+    span: prefix_expr.span,
             right: normalize_expression(prefix_expr.right.as_ref()),
             operator: prefix_expr.operator.clone(),
             token: prefix_expr.token.clone(),
         })
     } else if let Some(cast_expr) = expr.as_any().downcast_ref::<CastExpression>() {
         Box::new(CastExpression {
-    span: SourceSpan::default(),
+    span: cast_expr.span,
             expression: normalize_expression(cast_expr.expression.as_ref()),
             target_type: cast_expr.target_type.clone(),
             is_unsafe: cast_expr.is_unsafe,
@@ -436,7 +435,7 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
         let left = normalize_expression(infix.left.as_ref());
         let right = normalize_expression(infix.right.as_ref());
         Box::new(InfixExpression {
-    span: SourceSpan::default(),
+    span: infix.span,
             left,
             operator: infix.operator.clone(),
             right,
@@ -448,7 +447,7 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
             normalized_args.push(normalize_expression(arg.as_ref()));
         }
         Box::new(CallExpression {
-    span: SourceSpan::default(),
+    span: call.span,
             function: normalize_expression(call.function.as_ref()),
             arguments: normalized_args,
             generic_args: call.generic_args.clone(),
@@ -460,20 +459,20 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
             normalized_elements.push(normalize_expression(elem.as_ref()));
         }
         Box::new(ArrayLiteral {
-    span: SourceSpan::default(),
+    span: arr_lit.span,
             elements: normalized_elements,
             token: arr_lit.token.clone(),
         })
     } else if let Some(index_expr) = expr.as_any().downcast_ref::<IndexExpression>() {
         Box::new(IndexExpression {
-    span: SourceSpan::default(),
+    span: index_expr.span,
             left: normalize_expression(index_expr.left.as_ref()),
             index: normalize_expression(index_expr.index.as_ref()),
             token: index_expr.token.clone(),
         })
     } else if let Some(slice_expr) = expr.as_any().downcast_ref::<SliceExpression>() {
         Box::new(SliceExpression {
-    span: SourceSpan::default(),
+    span: slice_expr.span,
             array: normalize_expression(slice_expr.array.as_ref()),
             start: slice_expr.start.as_ref().map(|e| normalize_expression(e.as_ref())),
             end: slice_expr.end.as_ref().map(|e| normalize_expression(e.as_ref())),
@@ -483,20 +482,20 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
         let mut normalized_fields = Vec::new();
         for field in &struct_lit.fields {
             normalized_fields.push(StructFieldValue {
-    span: SourceSpan::default(),
+    span: field.span,
                 name: field.name.clone(),
                 value: normalize_expression(field.value.as_ref()),
             });
         }
         Box::new(StructLiteral {
-    span: SourceSpan::default(),
+    span: struct_lit.span,
             struct_type: struct_lit.struct_type.clone(),
             fields: normalized_fields,
             token: struct_lit.token.clone(),
         })
     } else if let Some(field_access) = expr.as_any().downcast_ref::<FieldAccess>() {
         Box::new(FieldAccess {
-    span: SourceSpan::default(),
+    span: field_access.span,
             object: normalize_expression(field_access.object.as_ref()),
             field: field_access.field.clone(),
             token: field_access.token.clone(),
@@ -507,7 +506,7 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
             normalized_args.push(normalize_expression(arg.as_ref()));
         }
         Box::new(MethodCall {
-    span: SourceSpan::default(),
+    span: method_call.span,
             object: normalize_expression(method_call.object.as_ref()),
             method: method_call.method.clone(),
             arguments: normalized_args,
@@ -521,7 +520,7 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
             normalized_args.push(normalize_expression(arg.as_ref()));
         }
         Box::new(EnumConstructor {
-    span: SourceSpan::default(),
+    span: enum_ctor.span,
             enum_name: enum_ctor.enum_name.clone(),
             variant_name: enum_ctor.variant_name.clone(),
             arguments: normalized_args,
@@ -540,15 +539,15 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
             normalized_catch.push(normalize_statement(s.as_ref()));
         }
         Box::new(TryCatchExpression {
-    span: SourceSpan::default(),
+    span: try_catch.span,
             try_block: BlockStatement {
-    span: SourceSpan::default(),
+    span: try_catch.try_block.span,
                 statements: normalized_try,
                 token: try_catch.try_block.token.clone(),
             },
             catch_var: try_catch.catch_var.clone(),
             catch_block: BlockStatement {
-    span: SourceSpan::default(),
+    span: try_catch.catch_block.span,
                 statements: normalized_catch,
                 token: try_catch.catch_block.token.clone(),
             },
@@ -556,19 +555,19 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
         })
     } else if let Some(throw) = expr.as_any().downcast_ref::<ThrowExpression>() {
         Box::new(ThrowExpression {
-    span: SourceSpan::default(),
+    span: throw.span,
             value: normalize_expression(throw.value.as_ref()),
             token: throw.token.clone(),
         })
     } else if let Some(question) = expr.as_any().downcast_ref::<QuestionExpression>() {
         Box::new(QuestionExpression {
-    span: SourceSpan::default(),
+    span: question.span,
             expression: normalize_expression(question.expression.as_ref()),
             token: question.token.clone(),
         })
     } else if let Some(await_expr) = expr.as_any().downcast_ref::<AwaitExpression>() {
         Box::new(AwaitExpression {
-    span: SourceSpan::default(),
+    span: await_expr.span,
             value: normalize_expression(await_expr.value.as_ref()),
             token: await_expr.token.clone(),
         })
@@ -579,7 +578,7 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
         }
         Box::new(BlockExpression {
             block: BlockStatement {
-                span: SourceSpan::default(),
+                span: block_expr.block.span,
                 statements: normalized_body,
                 token: block_expr.block.token.clone(),
             },
@@ -587,14 +586,14 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
         })
     } else if let Some(ref_expr) = expr.as_any().downcast_ref::<ReferenceExpression>() {
         Box::new(ReferenceExpression {
-    span: SourceSpan::default(),
+    span: ref_expr.span,
             expression: normalize_expression(ref_expr.expression.as_ref()),
             is_mutable: ref_expr.is_mutable,
             token: ref_expr.token.clone(),
         })
     } else if let Some(deref_expr) = expr.as_any().downcast_ref::<DereferenceExpression>() {
         Box::new(DereferenceExpression {
-    span: SourceSpan::default(),
+    span: deref_expr.span,
             expression: normalize_expression(deref_expr.expression.as_ref()),
             token: deref_expr.token.clone(),
         })
@@ -604,11 +603,11 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
             normalized_body.push(normalize_statement(s.as_ref()));
         }
         Box::new(FunctionLiteral {
-    span: SourceSpan::default(),
+    span: func_lit.span,
             parameters: func_lit.parameters.clone(),
             return_type: func_lit.return_type.clone(),
             body: BlockStatement {
-    span: SourceSpan::default(),
+    span: func_lit.body.span,
                 statements: normalized_body,
                 token: func_lit.body.token.clone(),
             },
@@ -620,11 +619,11 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
             normalized_body.push(normalize_statement(s.as_ref()));
         }
         Box::new(ClosureLiteral {
-    span: SourceSpan::default(),
+    span: closure_lit.span,
             parameters: closure_lit.parameters.clone(),
             return_type: closure_lit.return_type.clone(),
             body: BlockStatement {
-    span: SourceSpan::default(),
+    span: closure_lit.body.span,
                 statements: normalized_body,
                 token: closure_lit.body.token.clone(),
             },
@@ -640,7 +639,7 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
         Box::new(cond)
     } else if let Some(while_let) = expr.as_any().downcast_ref::<WhileLetExpression>() {
         Box::new(WhileLetExpression {
-    span: SourceSpan::default(),
+    span: while_let.span,
             pattern: while_let.pattern.clone(),
             initializer: normalize_expression(while_let.initializer.as_ref()),
             body: {
@@ -649,7 +648,7 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
                     normalized_body.push(normalize_statement(s.as_ref()));
                 }
                 BlockStatement {
-    span: SourceSpan::default(),
+    span: while_let.body.span,
                     statements: normalized_body,
                     token: while_let.body.token.clone(),
                 }

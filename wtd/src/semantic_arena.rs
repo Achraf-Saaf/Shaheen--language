@@ -246,6 +246,15 @@ pub struct SemanticArena {
     pub diagnostics: Vec<Diagnostic>,
     /// Whether analysis was successful.
     pub valid: bool,
+    /// E0.3.2-B3: true while walking a loop body. Gates break/continue.
+    /// Covers structured loops AND the بينما/كرر builtin-call shapes that
+    /// conversion produces for while/repeat source syntax.
+    pub in_loop: bool,
+    /// E0.3.6: while walking a تطبيق (impl) block, the target struct type.
+    /// Binds the implicit `self` receiver inside method bodies (the old
+    /// comment at visit_impl_declaration claimed this binding but never did
+    /// it — `_self_type` was captured and dropped).
+    pub current_impl_self: Option<ArenaTypeKind>,
 
     // ── Phase 2: Type Resolution ──────────────────────────────────
     /// Named type registry: maps type name SymbolId → TypeId
@@ -369,6 +378,8 @@ impl SemanticArena {
             named_types: HashMap::new(),
             function_registry: HashMap::new(),
             builtin_symbols: HashSet::new(),
+            in_loop: false,
+            current_impl_self: None,
             struct_methods: HashMap::new(),
             custom_destructors: HashMap::new(),
             trait_registry: HashMap::new(),
@@ -463,7 +474,7 @@ impl SemanticArena {
         }
         let id = TypeId(self.types.len());
         let type_id = id.0;
-        let props = Self::type_properties_for_kind(&kind);
+        let props = self.type_properties_for_kind(&kind);
         self.type_prop_map.set(type_id, props);
         self.types.push(kind);
         // INV-17: New types start as Ready (legacy path) or Declared (transaction path).
@@ -651,7 +662,7 @@ impl SemanticArena {
             }
         }
         let id = TypeId(self.types.len());
-        let props = Self::type_properties_for_kind(&kind);
+        let props = self.type_properties_for_kind(&kind);
         self.type_prop_map.set(id.0, props);
         self.types.push(kind);
         self.registration_states.push(RegistrationState::Declared);
@@ -867,7 +878,7 @@ impl SemanticArena {
     }
 
     /// Determine TypeProperties for a given ArenaTypeKind.
-    fn type_properties_for_kind(kind: &ArenaTypeKind) -> TypeProperties {
+    fn type_properties_for_kind(&self, kind: &ArenaTypeKind) -> TypeProperties {
         match kind {
             ArenaTypeKind::Number | ArenaTypeKind::Int32 | ArenaTypeKind::Int64
             | ArenaTypeKind::Float | ArenaTypeKind::Float32 | ArenaTypeKind::Float64
@@ -908,7 +919,34 @@ impl SemanticArena {
                 is_zero_sized: false,
                 is_trivial: false,
             },
-            // All other types (Struct, Enum, Array, Function, etc.) are move-only
+            // Spec 04_ownership.md §3.8: a Struct is Copy if ALL of its fields
+            // are Copy, Move if any field is Move. Derived from field types —
+            // no hardcoded type names. Unresolved field types default to
+            // move-only, so the derivation is conservative (never claims Copy
+            // for a type that may contain a move value).
+            ArenaTypeKind::Struct(_, fields) => {
+                if fields.iter().all(|&(_, ftid)| self.type_prop_map.is_copy(ftid.0)) {
+                    TypeProperties::copy_type()
+                } else {
+                    TypeProperties::move_type()
+                }
+            }
+            // Spec 04_ownership.md §3.9: an Enum is Copy if its discriminant and
+            // ALL variant payloads are Copy, Move if any payload is Move. Mirrors
+            // the §3.8 Struct derivation. The discriminant is always a Copyable
+            // integer, so only payloads must be checked. Unresolved payload types
+            // default to move-only, keeping the derivation conservative.
+            ArenaTypeKind::Enum(_, variants) => {
+                let all_copy = variants.iter().all(|v| {
+                    v.fields.iter().all(|&(_, ftid)| self.type_prop_map.is_copy(ftid.0))
+                });
+                if all_copy {
+                    TypeProperties::copy_type()
+                } else {
+                    TypeProperties::move_type()
+                }
+            }
+            // All other types (Array, Function, etc.) are move-only
             _ => TypeProperties {
                 is_copy: false,
                 is_move: true,
@@ -1828,8 +1866,55 @@ impl SemanticArena {
             ArenaTypeKind::Str => ShahinType::Str,
             ArenaTypeKind::Void => ShahinType::Void,
             ArenaTypeKind::TypeVar(id) => ShahinType::TypeVar(*id),
-            ArenaTypeKind::Struct(sym, _) => ShahinType::Struct(self.pool_str(*sym).to_string(), vec![]),
-            _ => ShahinType::Unknown,
+            ArenaTypeKind::Struct(sym, fields) => {
+                let name = self.pool.get(*sym).to_string();
+                let field_pairs: Vec<(String, ShahinType)> = fields
+                    .iter()
+                    .map(|(fsym, ftid)| {
+                        (self.pool.get(*fsym).to_string(),
+                         self.type_id_to_shahin_type(*ftid))
+                    })
+                    .collect();
+                ShahinType::Struct(name, field_pairs)
+            }
+            ArenaTypeKind::Enum(sym, variants) => {
+                let name = self.pool.get(*sym).to_string();
+                let shahin_variants: Vec<crate::semantic::EnumVariantInfo> = variants
+                    .iter()
+                    .map(|v| crate::semantic::EnumVariantInfo {
+                        name: self.pool.get(v.name).to_string(),
+                        fields: v.fields.iter().map(|(oname, ftid)| {
+                            (oname.map(|s| self.pool.get(s).to_string()),
+                             self.type_id_to_shahin_type(*ftid))
+                        }).collect(),
+                        discriminant: v.discriminant,
+                    })
+                    .collect();
+                ShahinType::Enum(name, shahin_variants)
+            }
+            ArenaTypeKind::Function(params, ret) => {
+                let p: Vec<ShahinType> = params.iter().map(|id| self.type_id_to_shahin_type(*id)).collect();
+                let r = self.type_id_to_shahin_type(*ret);
+                ShahinType::Function(p, Box::new(r))
+            }
+            ArenaTypeKind::Future(inner) => ShahinType::Future(Box::new(self.type_id_to_shahin_type(*inner))),
+            ArenaTypeKind::Array(inner, size) => ShahinType::Array(Box::new(self.type_id_to_shahin_type(*inner)), size.clone()),
+            ArenaTypeKind::Pointer(inner) => ShahinType::Pointer(Box::new(self.type_id_to_shahin_type(*inner))),
+            ArenaTypeKind::Ref(inner, is_mut) => ShahinType::Ref(Box::new(self.type_id_to_shahin_type(*inner)), *is_mut),
+            ArenaTypeKind::Optional(inner) => ShahinType::Optional(Box::new(self.type_id_to_shahin_type(*inner))),
+            ArenaTypeKind::EnumVariant(enum_sym, var_sym) => {
+                ShahinType::EnumVariant(self.pool.get(*enum_sym).to_string(), self.pool.get(*var_sym).to_string())
+            }
+            ArenaTypeKind::Generic(sym, args) => {
+                let name = self.pool.get(*sym).to_string();
+                let mapped: Vec<ShahinType> = args.iter().map(|a| self.type_id_to_shahin_type(*a)).collect();
+                ShahinType::Generic(name, mapped)
+            }
+            ArenaTypeKind::Send => ShahinType::Send,
+            ArenaTypeKind::Sync => ShahinType::Sync,
+            ArenaTypeKind::Region(inner) => ShahinType::Region(Box::new(self.type_id_to_shahin_type(*inner))),
+            ArenaTypeKind::TraitObject(sym) => ShahinType::TraitObject(self.pool.get(*sym).to_string()),
+            ArenaTypeKind::Unknown => ShahinType::Unknown,
         }
     }
 
@@ -1954,6 +2039,79 @@ impl SemanticArena {
         &self.symbol_trait_info_registry
     }
 
+    // ═══════════════════════════════════════════════════════════════
+    // C3.3.2-A: Dual-Path Verification
+    //
+    // After semantic analysis completes, sync all trait_impls entries
+    // into the authoritative TraitRegistry. Then verify equivalence.
+    // ═══════════════════════════════════════════════════════════════
+
+    /// C3.3.2-A: Sync all legacy trait_impls into the authoritative TraitRegistry.
+    ///
+    /// Called after `analyze()` completes. This is the bridge between
+    /// legacy storage and the new single authority.
+    pub fn sync_to_trait_registry(
+        &self,
+        registry: &mut crate::type_inference::trait_registry::TraitRegistry,
+    ) {
+        for (trait_name, impls_map) in &self.trait_impls {
+            for (type_name, (_origin, methods)) in impls_map {
+                // Register the impl (trait_name implements for type_name).
+                registry.register_impl(trait_name, type_name);
+
+                // Register each method signature.
+                for (method_name, (params, ret)) in methods {
+                    let param_names: Vec<String> = params.iter().map(|p| format!("{:?}", p)).collect();
+                    registry.register_impl_method(
+                        trait_name,
+                        type_name,
+                        crate::type_inference::trait_registry::TraitMethodInfo {
+                            name: method_name.clone(),
+                            params: param_names,
+                            return_type: format!("{:?}", ret),
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    /// C3.3.2-A: Verify that the authoritative TraitRegistry and legacy trait_impls
+    /// contain the same set of (trait, type) pairs.
+    ///
+    /// Returns Ok(count) on success, Err(diff_description) on mismatch.
+    /// Checks the `impls` map directly — does NOT require the trait to be defined
+    /// in `definitions` (user-defined traits from arena won't have definitions registered yet).
+    pub fn verify_registry_equivalence(
+        &self,
+        registry: &crate::type_inference::trait_registry::TraitRegistry,
+    ) -> Result<usize, String> {
+        let mut legacy_pairs: Vec<(&str, &str)> = Vec::new();
+        for (trait_name, impls_map) in &self.trait_impls {
+            for (type_name, _) in impls_map {
+                legacy_pairs.push((trait_name.as_str(), type_name.as_str()));
+            }
+        }
+
+        let mut count = 0;
+        for (trait_name, type_name) in &legacy_pairs {
+            // Check the impls map directly — no definition required.
+            let found = registry.get_implementors(trait_name)
+                .map(|set| set.contains(*type_name))
+                .unwrap_or(false);
+            if found {
+                count += 1;
+            } else {
+                return Err(format!(
+                    "C3.3.2-A MISMATCH: legacy has ({}, {}) but registry impls map lacks it",
+                    trait_name, type_name,
+                ));
+            }
+        }
+
+        Ok(count)
+    }
+
     pub fn register_generic_struct_legacy(&mut self, name: &str, params: Vec<GenericParamInfo>) {
         self.generic_structs.insert(name.to_string(), params);
     }
@@ -1976,6 +2134,16 @@ impl SemanticArena {
 
     pub fn has_generic_function_legacy(&self, name: &str) -> bool {
         self.generic_functions.contains_key(name)
+    }
+
+    /// C2.6-A: Iterate all generic struct entries for canonical fact extraction.
+    pub fn iter_generic_structs(&self) -> impl Iterator<Item = (&str, &[GenericParamInfo])> {
+        self.generic_structs.iter().map(|(k, v)| (k.as_str(), v.as_slice()))
+    }
+
+    /// C2.6-A: Iterate all generic function entries for canonical fact extraction.
+    pub fn iter_generic_functions(&self) -> impl Iterator<Item = (&str, &[GenericParamInfo])> {
+        self.generic_functions.iter().map(|(k, v)| (k.as_str(), v.as_slice()))
     }
 
     pub fn register_generic_enum_legacy(&mut self, name: &str, params: Vec<GenericParamInfo>) {
@@ -2029,6 +2197,28 @@ impl SemanticArena {
 
     fn pool_str(&self, sym: SymbolId) -> &str {
         self.pool.get(sym)
+    }
+
+    /// Check if two ArenaTypeKinds are compatible for type annotation checking.
+    /// Unknown/TypeVar are compatible with anything (unresolved types).
+    fn types_compatible(&self, ann: &ArenaTypeKind, val: &ArenaTypeKind) -> bool {
+        match (ann, val) {
+            (ArenaTypeKind::Unknown, _) | (_, ArenaTypeKind::Unknown) => true,
+            (ArenaTypeKind::TypeVar(_), _) | (_, ArenaTypeKind::TypeVar(_)) => true,
+            (a, b) if a == b => true,
+            // Number types are compatible with each other
+            (ArenaTypeKind::Number, ArenaTypeKind::Float)
+            | (ArenaTypeKind::Number, ArenaTypeKind::Int32)
+            | (ArenaTypeKind::Number, ArenaTypeKind::Int64)
+            | (ArenaTypeKind::Float, ArenaTypeKind::Number)
+            | (ArenaTypeKind::Float, ArenaTypeKind::Float32)
+            | (ArenaTypeKind::Float, ArenaTypeKind::Float64)
+            | (ArenaTypeKind::Int32, ArenaTypeKind::Number)
+            | (ArenaTypeKind::Int64, ArenaTypeKind::Number)
+            | (ArenaTypeKind::Float32, ArenaTypeKind::Float)
+            | (ArenaTypeKind::Float64, ArenaTypeKind::Float) => true,
+            _ => false,
+        }
     }
 
     fn push_scope(&mut self) -> ScopeId {
@@ -2087,8 +2277,20 @@ impl SemanticArena {
         }
     }
 
-    fn binary_op_from_symbol(&self, sym: SymbolId) -> Option<ConstBinaryOp> {
-        use ConstBinaryOp::*;
+    /// E0.3.6 parity helper: does this initializer subtree contain any float
+    /// literal? The one const engine is integer-only (`ConstValue` has no
+    /// float variant), while legacy accepted float constants unevaluated.
+    fn expr_contains_float(&self, arena: &Arena<Node>, id: NodeId) -> bool {
+        match arena.get(id) {
+            Node::FloatLiteral { .. } => true,
+            Node::InfixExpression { left, right, .. } => {
+                self.expr_contains_float(arena, *left) || self.expr_contains_float(arena, *right)
+            }
+            _ => false,
+        }
+    }
+
+    fn binary_op_from_symbol(&self, sym: SymbolId) -> Option<ConstBinaryOp> {        use ConstBinaryOp::*;
         match self.pool_str(sym) {
             "+" => Some(Add),
             "-" => Some(Sub),
@@ -2833,7 +3035,15 @@ impl ArenaVisitor for SemanticArena {
         // Save and set current function return type
         let old_ret = self.current_function_return;
         let old_name = self.current_function_name;
-        self.current_function_return = Some(ret_tid);
+        // E0.3.2-B2: only DECLARED return types constrain `return`. For
+        // unannotated functions the registry keeps the Void placeholder
+        // (call-compatibility) but no semantic constraint is enforced -
+        // matching legacy behavior (`دالة مجموع() { ارجع 5 }` is legal).
+        self.current_function_return = if return_type.is_some() {
+            Some(ret_tid)
+        } else {
+            None
+        };
         self.current_function_name = Some(name);
 
         self.push_scope();
@@ -2854,15 +3064,47 @@ impl ArenaVisitor for SemanticArena {
 
     fn visit_let_statement(
         &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        value: NodeId, _mutable: bool,
+        value: NodeId, _mutable: bool, type_annotation: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.register_declaration(DeclarationKind::Variable, name, id);
+
+        // Resolve the type annotation first (if present)
+        let annotation_kind = if let Some(ta) = type_annotation {
+            self.visit_node(arena, ta);
+            self.node_types.get(&ta).cloned()
+        } else {
+            None
+        };
+
+        // Visit the value expression
         self.visit_node(arena, value);
-        if let Some(vt) = self.node_types.get(&value) {
+        let value_kind = self.node_types.get(&value).cloned();
+
+        // Set the variable type: annotation takes priority if present
+        if let Some(ref ann) = annotation_kind {
+            self.set_node_type(id, ann.clone());
+        } else if let Some(ref vt) = value_kind {
             self.set_node_type(id, vt.clone());
         } else {
             self.set_node_type(id, ArenaTypeKind::Unknown);
         }
+
+        // Type-check: if annotation and value type conflict, emit diagnostic
+        if let (Some(ref ann), Some(ref val)) = (&annotation_kind, &value_kind) {
+            if !self.types_compatible(ann, val) {
+                let type_name = self.pool_str(name).to_string();
+                let ann_name = format!("{:?}", ann);
+                let val_name = format!("{:?}", val);
+                self.error(
+                    format!(
+                        "تضارب في الأنواع: '{}' لا يتطابق مع {}",
+                        type_name, val_name
+                    ),
+                    Some(id),
+                );
+            }
+        }
+
         ((), WalkControl::Continue)
     }
 
@@ -2872,6 +3114,17 @@ impl ArenaVisitor for SemanticArena {
     ) -> ((), WalkControl) {
         self.register_declaration(DeclarationKind::Constant, name, id);
         let cid = self.symbols.register_constant(self.pool_str(name).to_string());
+        // E0.3.6 parity: legacy accepted float constants without evaluating
+        // them; our const engine is integer-only. Register float-bearing
+        // initializers as Unknown so downstream references still resolve.
+        if self.expr_contains_float(arena, value) {
+            self.constant_values.insert(cid, crate::const_eval::ConstValue::Unknown);
+            self.visit_node(arena, value);
+            if let Some(vt) = self.node_types.get(&value) {
+                self.set_node_type(id, vt.clone());
+            }
+            return ((), WalkControl::Continue);
+        }
         match self.const_expr_from_node(arena, value) {
             Some(expr) => match crate::const_eval::evaluate(&expr, &self.const_environment()) {
                 Ok(v) => {
@@ -3235,8 +3488,11 @@ impl ArenaVisitor for SemanticArena {
         self.node_scopes.insert(id, self.current_scope);
         self.push_scope();
         self.visit_node(arena, type_name);
-        // Bind `self` to the struct type for method bodies
-        let _self_type = self.node_types.get(&type_name).cloned();
+        // E0.3.6: actually bind the implicit `self` receiver for method
+        // bodies. The previous code only captured the type into `_self_type`
+        // and dropped it, so `self` inside a method hit "متغير غير معرّف".
+        let saved_self = self.current_impl_self.clone();
+        self.current_impl_self = self.node_types.get(&type_name).cloned();
 
         // I9.3 (D1): declared generic params are bound in a fresh type-param scope so
         // impl methods can reference them, and so the target pattern can be validated.
@@ -3281,6 +3537,7 @@ impl ArenaVisitor for SemanticArena {
         for &at in associated_types {
             self.visit_node(arena, at);
         }
+        self.current_impl_self = saved_self;
         self.type_param_stack = saved_tp;
 
         // I4.4.3: Register trait impl in trait_impls when trait_name is present.
@@ -3364,6 +3621,31 @@ impl ArenaVisitor for SemanticArena {
 
     fn visit_identifier(&mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
+
+        // E0.3.6 gap fixes: magic identifiers that conversion lowers to plain
+        // Identifier nodes (convert.rs NullExpression/NoneExpression) and the
+        // implicit `self` receiver inside تطبيق methods.
+        {
+            let name_str = self.pool.get(name);
+            if name_str == "\u{0641}\u{0627}\u{0631}\u{063A}" {
+                // فارغ (null literal): legacy types it as Pointer(Void)
+                let void_tid = self.intern_type(ArenaTypeKind::Void);
+                self.set_node_type(id, ArenaTypeKind::Pointer(void_tid));
+                return ((), WalkControl::Continue);
+            }
+            if name_str == "\u{0644}\u{0627}_\u{0634}\u{064A}\u{0621}" || name_str == "none" {
+                // لا_شيء (None): Optional(Unknown), inferred from context
+                let unk_tid = self.intern_type(ArenaTypeKind::Unknown);
+                self.set_node_type(id, ArenaTypeKind::Optional(unk_tid));
+                return ((), WalkControl::Continue);
+            }
+            if name_str == "self" {
+                if let Some(sty) = self.current_impl_self.clone() {
+                    self.set_node_type(id, sty);
+                    return ((), WalkControl::Continue);
+                }
+            }
+        }
 
         if let Some(decl) = self.resolve(name) {
             let decl_type = self.node_types.get(&decl.node).cloned();
@@ -3569,6 +3851,80 @@ impl ArenaVisitor for SemanticArena {
         ((), WalkControl::Continue)
     }
 
+    fn visit_switch_statement(
+        &mut self, arena: &Arena<Node>, id: NodeId, discriminant: NodeId,
+        arms: &[NodeId], default: Option<NodeId>,
+    ) -> ((), WalkControl) {
+        self.node_scopes.insert(id, self.current_scope);
+        self.visit_node(arena, discriminant);
+        let disc_type = self.node_types.get(&discriminant).cloned();
+        let mut seen_values: Vec<i64> = Vec::new();
+        for &a in arms {
+            self.node_scopes.insert(a, self.current_scope);
+            let (value_id, body_id) = match arena.get(a) {
+                Node::SwitchArm { value, body, .. } => (*value, *body),
+                _ => continue,
+            };
+            self.visit_node(arena, value_id);
+            let arm_type = self.node_types.get(&value_id).cloned();
+            if let (Some(dt), Some(at)) = (disc_type.clone(), arm_type) {
+                let skippable = |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
+                if !skippable(&dt) && !skippable(&at) && dt != at {
+                    self.error(format!(
+                        "\u{0646}\u{0648}\u{0639} \u{0642}\u{064a}\u{0645}\u{0629} \u{0627}\u{0644}\u{062d}\u{0627}\u{0644}\u{0629} '{:?}' \u{0644}\u{0627} \u{064a}\u{062a}\u{0637}\u{0627}\u{0628}\u{0642} \u{0645}\u{0639} \u{0646}\u{0648}\u{0639} \u{0627}\u{0644}\u{0645}\u{062d}\u{062f}\u{062f} '{:?}'",
+                        at, dt
+                    ), Some(a));
+                }
+            }
+            if let Node::NumberLiteral { value: v, .. } = arena.get(value_id) {
+                let v = *v;
+                if seen_values.contains(&v) {
+                    self.error(format!(
+                        "\u{0642}\u{064a}\u{0645}\u{0629} \u{0645}\u{0643}\u{0631}\u{0631}\u{0629} '{}' \u{0641}\u{064a} \u{062c}\u{0645}\u{0644}\u{0629} \u{0627}\u{062e}\u{062a}\u{0631}",
+                        v
+                    ), Some(a));
+                }
+                seen_values.push(v);
+            }
+            self.push_scope();
+            self.visit_node(arena, body_id);
+            self.pop_scope();
+        }
+        if let Some(d) = default {
+            self.node_scopes.insert(d, self.current_scope);
+            self.push_scope();
+            self.visit_node(arena, d);
+            self.pop_scope();
+        }
+        ((), WalkControl::Continue)
+    }
+
+    fn visit_break_statement(
+        &mut self, _arena: &Arena<Node>, id: NodeId,
+    ) -> ((), WalkControl) {
+        self.node_scopes.insert(id, self.current_scope);
+        if !self.in_loop {
+            self.error(
+                "'\u{0627}\u{0643}\u{0633}\u{0631}' \u{062e}\u{0627}\u{0631}\u{062c} \u{0627}\u{0644}\u{062d}\u{0644}\u{0642}\u{0629}".to_string(),
+                Some(id),
+            );
+        }
+        ((), WalkControl::Continue)
+    }
+
+    fn visit_continue_statement(
+        &mut self, _arena: &Arena<Node>, id: NodeId,
+    ) -> ((), WalkControl) {
+        self.node_scopes.insert(id, self.current_scope);
+        if !self.in_loop {
+            self.error(
+                "'\u{0623}\u{0643}\u{0645}\u{0644}' \u{062e}\u{0627}\u{0631}\u{062c} \u{0627}\u{0644}\u{062d}\u{0644}\u{0642}\u{0629}".to_string(),
+                Some(id),
+            );
+        }
+        ((), WalkControl::Continue)
+    }
+
     fn visit_conditional_expression(
         &mut self, arena: &Arena<Node>, id: NodeId,
         discriminant: Option<NodeId>, branches: &[ConditionalBranch],
@@ -3578,6 +3934,16 @@ impl ArenaVisitor for SemanticArena {
         if let Some(d) = discriminant {
             let _ = self.visit_node(arena, d);
         }
+        // E0.3.2-B3: the normalizer rewrites `switch` into a conditional
+        // expression whose arms carry SwitchValue kinds. Legacy validates the
+        // pre-normalized SwitchStatement (arm type vs discriminant type,
+        // duplicate integer cases); mirror those checks here so the arena
+        // path detects the same categories post-normalization.
+        let is_switch = branches
+            .iter()
+            .any(|b| matches!(b.kind, ConditionalBranchKind::SwitchValue(_)));
+        let disc_type = discriminant.and_then(|d| self.node_types.get(&d).cloned());
+        let mut seen_case_values: Vec<i64> = Vec::new();
         for branch in branches {
             match &branch.kind {
                 ConditionalBranchKind::Condition(c) => {
@@ -3590,7 +3956,32 @@ impl ArenaVisitor for SemanticArena {
                 },
                 ConditionalBranchKind::IfLet(_name, init) => { let _ = self.visit_node(arena, *init); },
                 ConditionalBranchKind::Pattern(p) => { let _ = self.visit_node(arena, *p); },
-                ConditionalBranchKind::SwitchValue(v) => { let _ = self.visit_node(arena, *v); },
+                ConditionalBranchKind::SwitchValue(v) => {
+                    let _ = self.visit_node(arena, *v);
+                    if is_switch {
+                        let arm_type = self.node_types.get(v).cloned();
+                        if let (Some(dt), Some(at)) = (disc_type.clone(), arm_type) {
+                            let skippable =
+                                |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
+                            if !skippable(&dt) && !skippable(&at) && dt != at {
+                                self.error(format!(
+                                    "\u{0646}\u{0648}\u{0639} \u{0642}\u{064a}\u{0645}\u{0629} \u{0627}\u{0644}\u{062d}\u{0627}\u{0644}\u{0629} '{:?}' \u{0644}\u{0627} \u{064a}\u{062a}\u{0637}\u{0627}\u{0628}\u{0642} \u{0645}\u{0639} \u{0646}\u{0648}\u{0639} \u{0627}\u{0644}\u{0645}\u{062d}\u{062f}\u{062f} '{:?}'",
+                                    at, dt
+                                ), Some(branch.consequence));
+                            }
+                        }
+                        if let Node::NumberLiteral { value: case_val, .. } = arena.get(*v) {
+                            let case_val = *case_val;
+                            if seen_case_values.contains(&case_val) {
+                                self.error(format!(
+                                    "\u{0642}\u{064a}\u{0645}\u{0629} \u{0645}\u{0643}\u{0631}\u{0631}\u{0629} '{}' \u{0641}\u{064a} \u{062c}\u{0645}\u{0644}\u{0629} \u{0627}\u{062e}\u{062a}\u{0631}",
+                                    case_val
+                                ), Some(branch.consequence));
+                            }
+                            seen_case_values.push(case_val);
+                        }
+                    }
+                },
                 ConditionalBranchKind::Default => {},
             }
             self.push_scope();
@@ -3627,7 +4018,10 @@ impl ArenaVisitor for SemanticArena {
             },
         }
         self.push_scope();
+        let old_loop = self.in_loop;
+        self.in_loop = true;
         let _ = self.visit_node(arena, body);
+        self.in_loop = old_loop;
         self.pop_scope();
         ((), WalkControl::Continue)
     }
@@ -3635,15 +4029,17 @@ impl ArenaVisitor for SemanticArena {
     fn visit_while_statement(
         &mut self, arena: &Arena<Node>, id: NodeId, condition: NodeId, body: NodeId,
     ) -> ((), WalkControl) {
-        self.node_scopes.insert(id, self.current_scope);
+        self.push_scope();
+        let old_loop = self.in_loop;
+        self.in_loop = true;
         self.visit_node(arena, condition);
         // Phase 3: Check condition is boolean
         let ct = self.node_types.get(&condition).cloned();
         if let Some(ct) = ct {
             self.check_condition_boolean(&ct, Some(id));
         }
-        self.push_scope();
         self.visit_node(arena, body);
+        self.in_loop = old_loop;
         self.pop_scope();
         ((), WalkControl::Continue)
     }
@@ -3661,7 +4057,10 @@ impl ArenaVisitor for SemanticArena {
         }
         self.visit_node(arena, iterable);
         self.visit_node(arena, end);
+        let old_loop = self.in_loop;
+        self.in_loop = true;
         self.visit_node(arena, body);
+        self.in_loop = old_loop;
         self.pop_scope();
         ((), WalkControl::Continue)
     }
@@ -3671,12 +4070,29 @@ impl ArenaVisitor for SemanticArena {
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
 
+        // E0.3.2-B3: conversion lowers `بينما`/`كرر` source syntax to builtin
+        // calls whose LAST argument is the loop body. Recognize that shape so
+        // break/continue inside while/repeat bodies validate like structured
+        // loops (legacy sees the pre-conversion While/RepeatExpression).
+        let loop_callee = match arena.get(function) {
+            Node::Identifier { name, .. } => {
+                let callee = self.pool.get(*name);
+                callee == "\u{0628}\u{064a}\u{0646}\u{0645}\u{0627}" || callee == "\u{0643}\u{0631}\u{0631}"
+            }
+            _ => false,
+        };
+
         // Visit the function being called (identifier or complex expression)
         self.visit_node(arena, function);
 
         // Visit all arguments
-        for &a in arguments {
+        for (i, &a) in arguments.iter().enumerate() {
+            let old_loop = self.in_loop;
+            if loop_callee && i + 1 == arguments.len() {
+                self.in_loop = true;
+            }
             self.visit_node(arena, a);
+            self.in_loop = old_loop;
         }
 
         // Visit explicit generic type arguments (e.g., foo<عدد, نص>(x, y))
@@ -3823,46 +4239,52 @@ impl ArenaVisitor for SemanticArena {
         let rt_is_num = rt.is_numeric();
         let lt_is_bool = lt == ArenaTypeKind::Boolean;
         let rt_is_bool = rt == ArenaTypeKind::Boolean;
+        let lt_unresolved = matches!(lt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
+        let rt_unresolved = matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
 
         // Phase 3: Check type compatibility for operators
         match op_str.as_str() {
             "=" => {
-                if lt != ArenaTypeKind::Unknown {
+                if !lt_unresolved {
                     self.check_type_compatible(&lt, &rt, Some(id));
                 }
             },
             "+" => {
                 let lt_is_str = lt == ArenaTypeKind::Str;
                 let rt_is_str = rt == ArenaTypeKind::Str;
-                if !(lt_is_str && rt_is_str) {
-                    if !lt_is_num && lt != ArenaTypeKind::Unknown {
+                // E0.3.6 parity: legacy accepts mixed concat (Str + numeric)
+                // silently — only fully non-numeric, non-string operands are
+                // rejected. Mirror that so check() doesn't regress programs
+                // the legacy oracle accepted.
+                if !(lt_is_str && rt_is_str) && !(lt_is_str || rt_is_str) {
+                    if !lt_is_num && !lt_unresolved {
                         self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, lt), Some(left));
                     }
-                    if !rt_is_num && rt != ArenaTypeKind::Unknown {
+                    if !rt_is_num && !rt_unresolved {
                         self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, rt), Some(right));
                     }
                 }
             },
             "-" | "*" | "/" | "%" => {
-                if !lt_is_num && lt != ArenaTypeKind::Unknown {
+                if !lt_is_num && !lt_unresolved {
                     self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, lt), Some(left));
                 }
-                if !rt_is_num && rt != ArenaTypeKind::Unknown {
+                if !rt_is_num && !rt_unresolved {
                     self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, rt), Some(right));
                 }
             },
             "==" | "!=" | "<" | ">" | "<=" | ">=" => {
-                if lt != ArenaTypeKind::Unknown && rt != ArenaTypeKind::Unknown && lt != rt {
+                if !lt_unresolved && !rt_unresolved && lt != rt {
                     if !(lt_is_num && rt_is_num) {
                         self.error(format!("لا يمكن مقارنة {:?} مع {:?}", lt, rt), Some(id));
                     }
                 }
             },
             "و" | "&&" | "أو" | "||" => {
-                if !lt_is_bool && lt != ArenaTypeKind::Unknown {
+                if !lt_is_bool && !lt_unresolved {
                     self.error(format!("العملية '{}' تتطلب قيماً منطقية وليس {:?}", op_str, lt), Some(left));
                 }
-                if !rt_is_bool && rt != ArenaTypeKind::Unknown {
+                if !rt_is_bool && !rt_unresolved {
                     self.error(format!("العملية '{}' تتطلب قيماً منطقية وليس {:?}", op_str, rt), Some(right));
                 }
             },
@@ -3892,18 +4314,31 @@ impl ArenaVisitor for SemanticArena {
 
         match op_str {
             "!" => {
-                if rt != ArenaTypeKind::Boolean && rt != ArenaTypeKind::Unknown {
+                if rt != ArenaTypeKind::Boolean && !matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
                     self.error(format!("عامل النفي (!) يتطلب قيمة منطقية وليس {:?}", rt), Some(right));
                 }
                 self.set_node_type(id, ArenaTypeKind::Boolean);
             },
             "-" => {
-                if rt.is_numeric() || rt == ArenaTypeKind::Unknown {
+                if rt.is_numeric() || matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
                     self.set_node_type(id, rt);
                 } else {
                     self.error(format!("عامل السالب (-) يتطلب رقماً وليس {:?}", rt), Some(right));
                     self.set_node_type(id, ArenaTypeKind::Unknown);
                 }
+            },
+            "*" => {
+                // E0.3.6: dereference mirrors legacy analyze_prefix_expression:
+                // *ref -> inner, *pointer -> inner, otherwise identity.
+                let resolved = match rt {
+                    ArenaTypeKind::Ref(inner_tid, _) | ArenaTypeKind::Pointer(inner_tid) => self
+                        .types
+                        .get(inner_tid.0)
+                        .cloned()
+                        .unwrap_or(ArenaTypeKind::Unknown),
+                    other => other,
+                };
+                self.set_node_type(id, resolved);
             },
             _ => {
                 self.set_node_type(id, rt);
@@ -4034,6 +4469,21 @@ impl ArenaVisitor for SemanticArena {
                     self.node_method_resolutions.insert(id, resolution);
                     self.set_node_type(id, return_type);
                     return ((), WalkControl::Continue);
+                }
+            }
+        }
+
+        // Path D: Enum variant constructor — `خيار::ب(5)` where `خيار` is a
+        // named enum and `ب` is one of its variants. The constructed value's
+        // type is the enum type itself, so ownership applies the §3.9 Copy
+        // derivation to values built from all-Copy payloads.
+        if let Node::Identifier { name: obj_name, .. } = arena.get(object) {
+            if let Some(tid) = self.named_types.get(obj_name) {
+                if let Some(ArenaTypeKind::Enum(esym, variants)) = self.types.get(tid.0) {
+                    if variants.iter().any(|v| self.pool.get(v.name) == method_name.as_str()) {
+                        self.set_node_type(id, ArenaTypeKind::Enum(*esym, variants.clone()));
+                        return ((), WalkControl::Continue);
+                    }
                 }
             }
         }
@@ -4237,7 +4687,6 @@ impl ArenaVisitor for SemanticArena {
                     } else {
                         let fname_str = self.pool_str(fname).to_string();
                         let sname_str = self.pool_str(*sname).to_string();
-                        eprintln!("DEBUG_SHL arena lookup='{}' struct='{}' expected={:?}", fname_str, sname_str, expected_fields.iter().map(|(n,_)| self.pool_str(*n).to_string()).collect::<Vec<_>>());
                         self.error(format!(
                             "الحقل {} غير موجود في الهيكل {}",
                             fname_str, sname_str
@@ -6628,5 +7077,108 @@ mod tests {
         out.push_str(&format!("RC4_LOCATE total mismatch diagnostics: {}\n", printed));
         std::fs::write("C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\rc4_functions.txt", &out).ok();
         assert_eq!(printed, 0, "expected 0 mismatch diagnostics after self-host type fixes, got {}", printed);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // C3.3.2-A: Dual-Path Verification Tests
+    // ═══════════════════════════════════════════════════════════════
+
+    use crate::type_inference::trait_registry::TraitRegistry;
+
+    /// C3.3.2-A: Empty arena syncs to empty registry without error.
+    #[test]
+    fn c332a_empty_arena_syncs_cleanly() {
+        let sa = SemanticArena::new();
+        let mut registry = TraitRegistry::new();
+        sa.sync_to_trait_registry(&mut registry);
+        let result = sa.verify_registry_equivalence(&registry);
+        assert_eq!(result, Ok(0));
+    }
+
+    /// C3.3.2-A: Single trait impl syncs correctly.
+    #[test]
+    fn c332a_single_impl_syncs() {
+        let mut sa = SemanticArena::new();
+        let mut methods = HashMap::new();
+        methods.insert("صوت".to_string(), (vec![], ShahinType::Void));
+        sa.register_trait_impl_legacy("قابل_للطباعة", "شخص", methods);
+
+        let mut registry = TraitRegistry::new();
+        sa.sync_to_trait_registry(&mut registry);
+
+        let result = sa.verify_registry_equivalence(&registry);
+        assert_eq!(result, Ok(1), "should find exactly 1 (trait, type) pair");
+
+        // Registry should contain the impl via direct lookup.
+        let implementors = registry.get_implementors("قابل_للطباعة").unwrap();
+        assert!(implementors.contains("شخص"));
+    }
+
+    /// C3.3.2-A: Multiple traits + types sync correctly.
+    #[test]
+    fn c332a_multiple_impls_sync() {
+        let mut sa = SemanticArena::new();
+        let mut methods1 = HashMap::new();
+        methods1.insert("صوت".to_string(), (vec![], ShahinType::Void));
+        let mut methods2 = HashMap::new();
+        methods2.insert("حركة".to_string(), (vec![], ShahinType::Void));
+        sa.register_trait_impl_legacy("قابل_للطباعة", "شخص", methods1);
+        sa.register_trait_impl_legacy("قابل_للحركة", "حيوان", methods2);
+        sa.register_trait_impl_legacy("قابل_للطباعة", "حيوان", HashMap::new());
+
+        let mut registry = TraitRegistry::new();
+        sa.sync_to_trait_registry(&mut registry);
+
+        let result = sa.verify_registry_equivalence(&registry);
+        assert_eq!(result, Ok(3), "should find exactly 3 (trait, type) pairs");
+
+        use crate::type_inference::trait_registry::TraitResolution;
+        assert!(registry.get_implementors("قابل_للطباعة").unwrap().contains("شخص"));
+        assert!(registry.get_implementors("قابل_للحركة").unwrap().contains("حيوان"));
+        assert!(registry.get_implementors("قابل_للطباعة").unwrap().contains("حيوان"));
+    }
+
+    /// C3.3.2-A: Std-builtins in registry don't break equivalence.
+    #[test]
+    fn c332a_std_builtins_coexist() {
+        let mut sa = SemanticArena::new();
+        let mut methods = HashMap::new();
+        methods.insert("صوت".to_string(), (vec![], ShahinType::Void));
+        sa.register_trait_impl_legacy("قابل_للطباعة", "شخص", methods);
+
+        // Registry starts with std traits (نسخ, تصحيح, etc.)
+        let mut registry = TraitRegistry::new_with_std_traits();
+        sa.sync_to_trait_registry(&mut registry);
+
+        let result = sa.verify_registry_equivalence(&registry);
+        assert!(result.is_ok(), "std builtins should not break equivalence: {:?}", result.err());
+
+        // Std traits are still there.
+        assert!(registry.has_trait("نسخ"));
+        assert!(registry.has_trait("تصحيح"));
+        // User trait is also there.
+        assert!(registry.has_trait("قابل_للطباعة"));
+    }
+
+    /// C3.3.2-A: Dual registration — sync to both legacy and registry.
+    #[test]
+    fn c332a_dual_path_consistency() {
+        let mut sa = SemanticArena::new();
+        let mut methods = HashMap::new();
+        methods.insert("process".to_string(), (vec![ShahinType::Number], ShahinType::Str));
+        sa.register_trait_impl_legacy("معالجة", "بيانات", methods.clone());
+
+        let mut registry = TraitRegistry::new_with_std_traits();
+        sa.sync_to_trait_registry(&mut registry);
+
+        // Both sources agree.
+        assert!(sa.has_trait_impl_legacy("معالجة", "بيانات"));
+        let result = sa.verify_registry_equivalence(&registry);
+        assert_eq!(result.unwrap(), 1);
+
+        // Duplicate sync is idempotent.
+        sa.sync_to_trait_registry(&mut registry);
+        let result2 = sa.verify_registry_equivalence(&registry);
+        assert_eq!(result2.unwrap(), 1, "double-sync must be idempotent");
     }
 }

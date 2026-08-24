@@ -237,6 +237,81 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
     let type_errors = check_type_consistency(mir);
     errors.extend(type_errors);
 
+    // 16. Call signature consistency — destination place must reference a valid local
+    //     and return_type must be present when destination is present
+    for (block_idx, block) in mir.blocks.iter().enumerate() {
+        if let Terminator::Call { destination, return_type, args, .. } = &block.terminator {
+            if let Some((place, dest_block)) = destination {
+                // destination block must be valid
+                if *dest_block >= mir.blocks.len() {
+                    errors.push(MirValidationError {
+                        message: format!(
+                            "Call destination block {} is out of range ({} blocks)",
+                            dest_block, mir.blocks.len()
+                        ),
+                        block: Some(block_idx),
+                        instruction: None,
+                    });
+                }
+                // destination place local must exist
+                if let Place::Local { local, .. } = place {
+                    if *local >= mir.locals.len() {
+                        errors.push(MirValidationError {
+                            message: format!(
+                                "Call destination local {} is out of range ({} locals)",
+                                local, mir.locals.len()
+                            ),
+                            block: Some(block_idx),
+                            instruction: None,
+                        });
+                    }
+                }
+                // if destination exists, return_type should not be None
+                if return_type.is_none() {
+                    errors.push(MirValidationError {
+                        message: "Call has destination but no return_type".to_string(),
+                        block: Some(block_idx),
+                        instruction: None,
+                    });
+                }
+            }
+            // argument count should be > 0 for non-void calls (warning)
+            if args.is_empty() && destination.is_some() {
+                warnings.push(format!(
+                    "Call in block {} has destination but no arguments",
+                    block_idx
+                ));
+            }
+        }
+    }
+
+    // 17. Return type consistency — Return value operand TypeId must not be placeholder (0)
+    for (block_idx, block) in mir.blocks.iter().enumerate() {
+        if let Terminator::Return { value: Some(op) } = &block.terminator {
+            let op_tid = operand_type_id(op);
+            if op_tid.0 == 0 {
+                warnings.push(format!(
+                    "Return in block {} has placeholder TypeId(0) — type may be unresolved",
+                    block_idx
+                ));
+            }
+            // Return value local must exist
+            if let Operand::Copy(_, Place::Local { local, .. })
+            | Operand::Move(_, Place::Local { local, .. }) = op {
+                if *local >= mir.locals.len() {
+                    errors.push(MirValidationError {
+                        message: format!(
+                            "Return value local {} is out of range ({} locals)",
+                            local, mir.locals.len()
+                        ),
+                        block: Some(block_idx),
+                        instruction: None,
+                    });
+                }
+            }
+        }
+    }
+
     let valid = errors.is_empty();
 
     MirValidationResult {
@@ -1411,5 +1486,224 @@ mod tests {
         }
         let result = validate_mir_function(&mir);
         assert!(result.valid, "Multi-block def-use should pass");
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // E0.3.3: Structural invalid-MIR rejection tests
+    // Each test constructs ONE specific violation and verifies rejection.
+    // ══════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn e033_reject_invalid_block_target() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_block_target".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        let entry = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.terminator = Terminator::Goto(999);
+        }
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject invalid block target");
+        assert!(result.errors.iter().any(|e| e.message.contains("999")));
+    }
+
+    #[test]
+    fn e033_reject_invalid_local_id() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_local_id".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        let entry = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.push_instruction(Instruction::StorageLive(99));
+            b.terminator = Terminator::Return { value: None };
+        }
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject invalid local ID");
+        assert!(result.errors.iter().any(|e| e.message.contains("99")));
+    }
+
+    #[test]
+    fn e033_reject_switch_int_invalid_target() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_switch_int".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        let entry = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.terminator = Terminator::SwitchInt {
+                discr: Operand::Constant(TypeId(0), Constant::Int(0)),
+                targets: vec![(1, 50)],
+                otherwise: 60,
+            };
+        }
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject SwitchInt with invalid targets");
+        let msgs: Vec<_> = result.errors.iter().map(|e| &e.message).collect();
+        assert!(msgs.iter().any(|m| m.contains("50") || m.contains("60")),
+            "Should mention invalid block IDs: {:?}", msgs);
+    }
+
+    #[test]
+    fn e033_reject_switch_int_empty_targets() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_switch_empty".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        let entry = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.terminator = Terminator::SwitchInt {
+                discr: Operand::Constant(TypeId(0), Constant::Int(0)),
+                targets: vec![],
+                otherwise: 0,
+            };
+        }
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject SwitchInt with no targets");
+    }
+
+    #[test]
+    fn e033_reject_entry_out_of_range() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_entry_oob".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        let entry = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.terminator = Terminator::Return { value: None };
+        }
+        mir.entry = 99;
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject entry block out of range");
+    }
+
+    #[test]
+    fn e033_reject_param_count_exceeds_locals() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_param_overflow".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        mir.param_count = 5;
+        let entry = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.terminator = Terminator::Return { value: None };
+        }
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject param_count > locals");
+    }
+
+    #[test]
+    fn e033_reject_duplicate_block_ids() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_dup_block".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        mir.blocks.push(BasicBlock { id: 0, instructions: vec![], terminator: Terminator::Unreachable });
+        mir.blocks.push(BasicBlock { id: 0, instructions: vec![], terminator: Terminator::Return { value: None } });
+        mir.entry = 0;
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject duplicate block IDs");
+        assert!(result.errors.iter().any(|e| e.message.contains("Duplicate")));
+    }
+
+    #[test]
+    fn e033_reject_unreachable_with_instructions() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_unreachable_inst".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        let entry = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.push_instruction(Instruction::StorageLive(0));
+            b.terminator = Terminator::Unreachable;
+        }
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject Unreachable with instructions");
+    }
+
+    #[test]
+    fn e033_reject_call_destination_invalid_local() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_call_dest_local".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        let entry = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.terminator = Terminator::Call {
+                func: Operand::Constant(TypeId(0), Constant::Int(0)),
+                args: vec![],
+                destination: Some((Place::local_only(99), 0)),
+                target: 0,
+                unwind: 0,
+                return_type: Some(TypeId(1)),
+            };
+        }
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject Call with destination local out of range");
+        assert!(result.errors.iter().any(|e| e.message.contains("destination local")));
+    }
+
+    #[test]
+    fn e033_reject_call_no_return_type_with_destination() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_call_no_retty".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        let entry = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.terminator = Terminator::Call {
+                func: Operand::Constant(TypeId(0), Constant::Int(0)),
+                args: vec![],
+                destination: Some((Place::local_only(0), 0)),
+                target: 0,
+                unwind: 0,
+                return_type: None,
+            };
+        }
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject Call with destination but no return_type");
+    }
+
+    #[test]
+    fn e033_reject_return_value_invalid_local() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_ret_local".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        let entry = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.terminator = Terminator::Return {
+                value: Some(Operand::Copy(TypeId(0), Place::local_only(99))),
+            };
+        }
+        let result = validate_mir_function(&mir);
+        assert!(!result.valid, "Must reject Return with invalid local");
+        assert!(result.errors.iter().any(|e| e.message.contains("Return value local")));
+    }
+
+    #[test]
+    fn e033_valid_minimal_function_passes() {
+        let mir = make_valid_function();
+        let result = validate_mir_function(&mir);
+        assert!(result.valid, "Minimal valid function must pass: {:?}", result.errors);
+    }
+
+    #[test]
+    fn e033_valid_multiblock_function_passes() {
+        let mut mir = MirFunction::new();
+        mir.name = Some("e033_valid_multi".to_string());
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        mir.add_local(TypeId(1), Mutability::Immutable, None);
+        let entry = mir.add_block();
+        let body = mir.add_block();
+        mir.entry = entry;
+        if let Some(b) = mir.blocks.get_mut(entry) {
+            b.terminator = Terminator::Goto(body);
+        }
+        if let Some(b) = mir.blocks.get_mut(body) {
+            b.terminator = Terminator::Return { value: None };
+        }
+        let result = validate_mir_function(&mir);
+        assert!(result.valid, "Valid multi-block must pass: {:?}", result.errors);
     }
 }

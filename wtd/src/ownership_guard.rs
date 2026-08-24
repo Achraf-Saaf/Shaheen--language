@@ -24,14 +24,28 @@ mod tests {
 
     /// Runs the ownership pass on a source string and returns the pass result.
     fn run_ownership_pass(source: &str) -> OwnershipPass {
+        let id = FileId::new();
+        let mut sm = crate::source_manager::SourceManager::new();
+        sm.add_file_with_id(id, std::path::PathBuf::from("guard.sha"), source.to_string());
         let lexer = crate::lexer::Lexer::new(source);
         let mut _session = crate::compiler_session::CompilerSession::default();
-        let mut parser = crate::parser::Parser::new(lexer, &mut _session, FileId::new());
+        let mut parser = crate::parser::Parser::new(lexer, &mut _session, id);
         let program = parser.parse_program();
         let normalized = crate::normalizer::normalize_program(&program);
         let mut pool = InternPool::new();
         let mut spans = crate::intern::SpanTable::new();
-        let (arena, root) = crate::convert::convert_program(&normalized, &mut pool, &mut spans);
+        let (arena, root) = {
+            struct R<'a>(&'a crate::source_manager::SourceManager);
+            impl<'a> crate::convert::SourceSpanResolver for R<'a> {
+                fn resolve(&self, span: crate::source_manager::SourceSpan) -> Option<(usize, usize, usize, usize)> {
+                    let file = self.0.get(span.file)?;
+                    let sl = file.line_col(span.start)?;
+                    let el = file.line_col(span.end).unwrap_or(sl);
+                    Some((sl.line as usize, sl.column as usize, el.line as usize, el.column as usize))
+                }
+            }
+            crate::convert::convert_program_with_resolver(&normalized, &mut pool, &mut spans, &R(&sm))
+        };
 
         let mut sema = crate::semantic_arena::SemanticArena::new();
         sema.set_pool(pool);
@@ -44,6 +58,9 @@ mod tests {
             .map(|(&n, &tid)| (n, tid.0))
             .collect();
         pass.set_node_type_ids(node_type_ids);
+        // R3-B.4: real source spans let the NLL last-use liveness ordering
+        // (INV-NLL-01) be expressed in the engine (dummy (0,0) locations cannot).
+        pass.set_spans(spans);
 
         let mut sym_strs: HashMap<SymbolId, String> = HashMap::new();
         for i in 0..pool.len() {

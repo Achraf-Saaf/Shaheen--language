@@ -436,12 +436,81 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
 
     registry.register(
         RuntimeAbiFunction::new("shahin_array_new", "declare i8* @shahin_array_new(i64)")
-            .with_arabic_names(vec!["مصفوفه_جديده", "مصفوفة_جديدة"])
+            .with_arabic_names(vec!["\u{0645}\u{0635}\u{0641}\u{0648}\u{0641}\u{0629}_\u{062c}\u{062f}\u{064a}\u{062f}\u{0629}", "\u{0645}\u{0635}\u{0641}\u{0648}\u{0641}\u{0647}_\u{062c}\u{062f}\u{064a}\u{062f}\u{0647}"])
             .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x62cx62fx64ax62f"])
             .with_param_types(vec![LlvmType::I64])
             .with_return_type(LlvmType::Ptr)
             .with_ownership(vec![ParamOwnership::Copy])
             .with_section(RuntimeAbiSection::Array),
+    );
+    // E0.3.6 ABI-GOLDEN-DRIFT: register the canonical B.2 typed array ABI.
+    // These are the functions the arena lowering (arena_to_mir B.2.2/B.2.3)
+    // and mir_to_ir declarations actually emit; runtime.c implements them
+    // directly (`shahin_array_new_typed` at runtime.c, `shahin_array_new`
+    // remains as a thin compatibility wrapper delegating to the typed form).
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_new_typed",
+            "declare i8* @shahin_array_new_typed(i64, i64)",
+        )
+        .with_param_types(vec![LlvmType::I64, LlvmType::I64])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_copy_out",
+            "declare void @shahin_array_copy_out(i8*, i64, i8*, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![
+            ParamOwnership::Borrow,
+            ParamOwnership::Copy,
+            ParamOwnership::Borrow,
+            ParamOwnership::Copy,
+        ])
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_copy_in",
+            "declare void @shahin_array_copy_in(i8*, i64, i8*, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![
+            ParamOwnership::Borrow,
+            ParamOwnership::Copy,
+            ParamOwnership::Borrow,
+            ParamOwnership::Copy,
+        ])
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_push_copy",
+            "declare i8* @shahin_array_push_copy(i8*, i8*, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![
+            ParamOwnership::Borrow,
+            ParamOwnership::Borrow,
+            ParamOwnership::Copy,
+        ])
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_element_ptr",
+            "declare i8* @shahin_array_element_ptr(i8*, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![ParamOwnership::Borrow, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Array),
     );
     registry.register(
         RuntimeAbiFunction::new("shahin_array_get", "declare i8* @shahin_array_get(i8*, i64)")
@@ -834,6 +903,11 @@ mod tests {
             "declare void @print_i64(i64)".to_string(),
             "declare void @shahin_array_set(i8*, i64, i8*)".to_string(),
             "declare i8* @shahin_array_new(i64)".to_string(),
+            "declare i8* @shahin_array_new_typed(i64, i64)".to_string(),
+            "declare void @shahin_array_copy_out(i8*, i64, i8*, i64)".to_string(),
+            "declare void @shahin_array_copy_in(i8*, i64, i8*, i64)".to_string(),
+            "declare i8* @shahin_array_push_copy(i8*, i8*, i64)".to_string(),
+            "declare i8* @shahin_array_element_ptr(i8*, i64)".to_string(),
             "declare i8* @shahin_array_get(i8*, i64)".to_string(),
             "declare i64 @shahin_array_length(i8*)".to_string(),
             "declare i8* @shahin_array_push(i8*, i8*)".to_string(),

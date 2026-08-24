@@ -253,8 +253,21 @@ fn test_arena_for_loop() {
     }
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("icmp sle"), "for-loop should contain icmp sle (<=)\n{}", ir);
+    assert!(ir.contains("icmp slt"), "for-loop should contain icmp slt (<) — exclusive upper bound\n{}", ir);
     assert!(ir.contains("add i64"), "for-loop should contain add i64 (increment)\n{}", ir);
+}
+
+#[test]
+fn test_arena_for_loop_exclusive_upper_bound() {
+    let source = "\
+دالة foo() {
+    لكل س من 0 إلى 10 {
+        متغير ص = س;
+    }
+}";
+    let ir = compile_arena_to_ir(source).unwrap();
+    assert!(ir.contains("icmp slt"), "exclusive upper bound requires slt, not sle\n{}", ir);
+    assert!(!ir.contains("icmp sle"), "exclusive upper bound must NOT use sle\n{}", ir);
 }
 
 #[test]

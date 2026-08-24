@@ -1882,10 +1882,6 @@ impl SemanticAnalyzer {
 
                         // Also check generic structs
                         if let Some(type_param_info) = self.get_generic_struct(&normalized) {
-                            eprintln!(
-                                "DEBUG string_to_type: FOUND generic_structs for '{}'",
-                                normalized
-                            );
                             // This is a generic struct being used
                             if let Some(fields) = self.get_struct(&normalized) {
                                 // Create substitution mapping: struct's type var ID -> provided type
@@ -1930,23 +1926,11 @@ impl SemanticAnalyzer {
                                     }
                                 }
 
-                                // Debug output
-                                eprintln!(
-                                    "DEBUG string_to_type: subst for {} = {:?}",
-                                    normalized, subst
-                                );
-
                                 // Substitute type variables in fields
                                 let instantiated_fields: Vec<(String, ShahinType)> = fields
                                     .iter()
                                     .map(|(n, t)| (n.clone(), self.apply_subst(t.clone(), &subst)))
                                     .collect();
-
-                                // Debug output
-                                eprintln!(
-                                    "DEBUG string_to_type: instantiated_fields for {} = {:?}",
-                                    normalized, instantiated_fields
-                                );
 
                                 // Create a unique name based on the actual type parameters
                                 // This helps code generation find the correct struct definition
@@ -2971,19 +2955,11 @@ impl SemanticAnalyzer {
 
         let sig_count = self.ownership.function_signatures().iter().count();
         let discovered = self.discovered_functions.len();
-        println!("============================");
-        println!(" Ownership Signature Report");
-        println!("============================");
-        println!(" Functions discovered : {}", discovered);
-        println!(" Signatures registered : {}", sig_count);
-        println!(" Missing               : {}", missing_sigs.len());
+        // E0.3.4: Debug println removed — ownership validation proceeds silently.
+        // Missing signatures are reported as errors via add_error() below.
 
-        if missing_sigs.is_empty() {
-            println!(" ✓ Ownership Signature Validation Passed");
-        } else {
-            println!(" ✗ Missing Signatures:");
+        if !missing_sigs.is_empty() {
             for name in &missing_sigs {
-                println!("   - {}", name);
                 self.add_error(
                     format!(
                         "Compiler Internal Error — Missing ownership signature for function '{}'. This indicates a compiler registration bug.",
@@ -3780,7 +3756,6 @@ impl SemanticAnalyzer {
         let mut ownership_fields = Vec::new();
         for field in &stmt.fields {
             let field_name = field.name.value.clone();
-            eprintln!("DEBUG_SHL register_struct_type field='{}'", field_name);
             let field_type_str = field.field_type.value.clone();
             let field_type = self.string_to_type(&field_type_str);
             fields.push((field_name.clone(), field_type));
@@ -4126,38 +4101,6 @@ impl SemanticAnalyzer {
     fn analyze_var_statement(&mut self, stmt: &VarStatement) {
         let var_name = stmt.name.value.clone();
 
-        // DEBUG: Log what we're processing
-        if let Some(ref value) = stmt.value {
-            let any = value.as_any();
-            // Try to downcast to known expression types
-            let type_desc: &str = if any.downcast_ref::<Identifier>().is_some() {
-                "Identifier"
-            } else if any.downcast_ref::<FieldAccess>().is_some() {
-                "FieldAccess"
-            } else if any.downcast_ref::<InfixExpression>().is_some() {
-                "InfixExpression"
-            } else if any.downcast_ref::<CallExpression>().is_some() {
-                "CallExpression"
-            } else if any.downcast_ref::<StructLiteral>().is_some() {
-                "StructLiteral"
-            } else if any.downcast_ref::<IntegerLiteral>().is_some() {
-                "IntegerLiteral"
-            } else if any.downcast_ref::<StringLiteral>().is_some() {
-                "StringLiteral"
-            } else {
-                "Unknown_expression_type"
-            };
-            eprintln!(
-                "DEBUG analyze_var_statement: var_name={}, value_type={}",
-                var_name, type_desc
-            );
-        } else {
-            eprintln!(
-                "DEBUG analyze_var_statement: var_name={}, value=None",
-                var_name
-            );
-        }
-
         // Resolve explicit type if provided
         let explicit_type = stmt
             .var_type
@@ -4240,10 +4183,6 @@ impl SemanticAnalyzer {
         // (e.g. Ref types whose string name won't match copy_types set)
         if var_type.is_primitive() {
             self.ownership.mark_no_drop(local_id);
-        }
-        // DEBUG: for ح variable, trace type
-        if var_name == "ح" {
-            eprintln!("DEBUG: var 'ح' type={:?}, type_name='{}', is_primitive={}", var_type, type_name, var_type.is_primitive());
         }
 
         if let Err(e) = self.current_scope().define(var_name, var_type.clone()) {
@@ -4729,7 +4668,7 @@ impl SemanticAnalyzer {
 
                 // NLL: Update last use location for this variable
                 let use_span = Span::new(self.current_line, 1);
-                self.ownership.update_last_use(local_id, use_span);
+                self.ownership.update_last_use(local_id, crate::ownership::Location::from_span(&use_span));
 
                 if is_moved {
                     let _local_type = format!("{:?}", var_type);
@@ -5269,7 +5208,6 @@ impl SemanticAnalyzer {
 
     fn analyze_call_expression(&mut self, expr: &CallExpression) -> ShahinType {
         let func_name = expr.function.string();
-        eprintln!("DEBUG: analyze_call_expression: func_name='{}' at line {}", func_name, self.current_line);
 
         // Analyze arguments once and store their types
         let mut arg_types = Vec::new();
@@ -5456,7 +5394,7 @@ impl SemanticAnalyzer {
         // End borrows after the call — the borrow was only needed for the call duration.
         let end_line = self.current_line;
         for (local_id, _) in &borrowed_locals {
-            self.ownership.end_borrows_at_last_use(*local_id, Span::new(end_line, 1));
+            self.ownership.end_borrows_at_last_use(*local_id, crate::ownership::Location::new(end_line, 1));
         }
 
         // Check if function is defined (check function registry first for pre-registered helper functions)
@@ -5621,7 +5559,7 @@ impl SemanticAnalyzer {
 
         // Validate loop borrows before entering the loop body
         let loop_span = Span::new(self.current_line, 1);
-        let loop_errors = self.ownership.validate_loop_borrow(&loop_span);
+        let loop_errors = self.ownership.validate_loop_borrow(&crate::ownership::Location::from_span(&loop_span));
         for err in loop_errors {
             self.add_ownership_error(err.to_string(), error_codes::OWN_CANNOT_BORROW, None);
         }
@@ -5986,9 +5924,6 @@ impl SemanticAnalyzer {
                     &resolved_type
                 );
                 instantiation_audit.log();
-
-                // Debug: Log the full type being stored
-                eprintln!("DEBUG: Storing in instantiated_struct_types: {} -> {:?}", name, resolved_type);
             }
         }
 
@@ -6036,7 +5971,6 @@ impl SemanticAnalyzer {
                     );
                 }
             } else {
-                eprintln!("DEBUG_SHL lookup='{}' struct='{}' expected={:?}", field_name, name, struct_fields.iter().map(|(n,_)| n.clone()).collect::<Vec<_>>());
                 self.add_error(
                     format!("الحقل '{}' غير موجود في هيكل '{}'", field_name, name),
                     None,
@@ -6050,20 +5984,6 @@ impl SemanticAnalyzer {
 
     // تحليل تعبير الاستعارة (Reference Expression) - مثل: &متغير أو &mut متغير
     fn analyze_reference_expression(&mut self, expr: &ReferenceExpression) -> ShahinType {
-        eprintln!(
-            "DEBUG analyze_reference_expression: is_mutable={}, inner expr type={}",
-            expr.is_mutable,
-            if expr
-                .expression
-                .as_any()
-                .downcast_ref::<Identifier>()
-                .is_some()
-            {
-                "Identifier"
-            } else {
-                "other"
-            }
-        );
         // تحليل التعبير الذي نأخذ استعارة له
         let inner_type = self.analyze_expression(expr.expression.as_ref());
 
@@ -6389,13 +6309,6 @@ impl SemanticAnalyzer {
 
         if !has_catch_all {
             if let ShahinType::Enum(name, variants) = &resolved_matched {
-                // Debug: print covered variants
-                //eprintln!("DEBUG: covered_variants = {:?}", covered_variants);
-                eprintln!(
-                    "DEBUG: enum variants = {:?}",
-                    variants.iter().map(|v| v.name.clone()).collect::<Vec<_>>()
-                );
-
                 let missing: Vec<String> = variants
                     .iter()
                     .filter(|v| !covered_variants.contains(&v.name))

@@ -272,6 +272,15 @@ impl SourceManager {
         id
     }
 
+    /// Register a source file under an externally supplied FileId (e.g. the one
+    /// a parser was created with), so the file is findable during conversion.
+    pub fn add_file_with_id(&mut self, id: FileId, path: PathBuf, source: String) {
+        let mut file = SourceFile::new(path.clone(), source);
+        file.id = id;
+        self.path_index.insert(path, id);
+        self.files.insert(id, file);
+    }
+
     /// Remove a file by FileId.
     pub fn remove(&mut self, id: FileId) {
         if let Some(file) = self.files.remove(&id) {

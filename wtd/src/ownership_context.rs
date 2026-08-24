@@ -8,7 +8,7 @@
 //! - Can be tested independently from the full semantic pipeline
 
 use crate::intern::{NodeId, SpanId, SymbolId};
-use crate::ownership::{BorrowKind, LocalId, OwnershipSystem};
+use crate::ownership::{AccessKind, BorrowKind, Lifetime, LocalId, Location, OwnershipSnapshot, OwnershipSystem, Place};
 use crate::type_properties::TypeProperties;
 use crate::variable_id::{VariableId, VariableTable};
 use crate::ast::Span;
@@ -36,6 +36,10 @@ pub struct OwnershipContext {
     diagnostics: Vec<OwnershipDiagnostic>,
     /// Whether analysis has been valid so far.
     pub valid: bool,
+    /// R3-B.4: the borrow_id created by the most recent successful
+    /// `borrow_shared` / `borrow_mutable` / `register_borrow` call. Used to
+    /// associate a borrow with its reference-variable holder (NLL last-use).
+    last_borrow: Option<usize>,
 }
 
 impl OwnershipContext {
@@ -47,6 +51,7 @@ impl OwnershipContext {
             next_local_id: 0,
             diagnostics: Vec::new(),
             valid: true,
+            last_borrow: None,
         }
     }
 
@@ -90,12 +95,12 @@ impl OwnershipContext {
 
     /// Check if a variable can be used (not moved).
     /// Returns true if OK, false if error was emitted.
-    pub fn check_use_variable(&mut self, var_id: VariableId, node: NodeId) -> bool {
+    pub fn check_use_variable(&mut self, var_id: VariableId, node: NodeId, location: Location) -> bool {
         let info = match self.variables.get(var_id) {
             Some(i) => i,
             None => return true,
         };
-        match self.system.can_use_variable(info.local_id, dummy_span()) {
+        match self.system.can_use_variable(info.local_id, location.to_span()) {
             Ok(_) => true,
             Err(e) => {
                 self.error(format!("لا يمكن استخدام المتغير: {:?}", e), Some(node));
@@ -105,12 +110,12 @@ impl OwnershipContext {
     }
 
     /// Move a variable's value to another location.
-    pub fn move_variable(&mut self, from: VariableId, to: LocalId, node: NodeId) -> bool {
+    pub fn move_variable(&mut self, from: VariableId, to: LocalId, node: NodeId, location: Location) -> bool {
         let info = match self.variables.get(from) {
             Some(i) => i,
             None => return true,
         };
-        match self.system.move_variable(info.local_id, to, dummy_span()) {
+        match self.system.move_variable(info.local_id, to, location.to_span()) {
             Ok(_) => true,
             Err(e) => {
                 self.error(format!("لا يمكن نقل الملكية: {:?}", e), Some(node));
@@ -120,22 +125,25 @@ impl OwnershipContext {
     }
 
     /// Update the last use of a variable (for NLL).
-    pub fn update_last_use(&mut self, var_id: VariableId) {
+    pub fn update_last_use(&mut self, var_id: VariableId, location: Location) {
         if let Some(info) = self.variables.get(var_id) {
-            self.system.update_last_use(info.local_id, dummy_span());
+            self.system.update_last_use(info.local_id, location);
         }
     }
 
     // ── Borrowing ──────────────────────────────────────────────────
 
     /// Create a shared borrow (`&T`).
-    pub fn borrow_shared(&mut self, var_id: VariableId, node: NodeId) -> bool {
+    pub fn borrow_shared(&mut self, var_id: VariableId, node: NodeId, location: Location) -> bool {
         let info = match self.variables.get(var_id) {
             Some(i) => i,
             None => return true,
         };
-        match self.system.borrow(info.local_id, &info.name, BorrowKind::Shared, dummy_span()) {
-            Ok(_) => true,
+        match self.system.borrow(info.local_id, &info.name, BorrowKind::Shared, location.to_span()) {
+            Ok(id) => {
+                self.last_borrow = Some(id);
+                true
+            }
             Err(e) => {
                 self.error(format!("لا يمكن الاستعارة: {:?}", e), Some(node));
                 false
@@ -144,13 +152,16 @@ impl OwnershipContext {
     }
 
     /// Create a mutable borrow (`&mut T`).
-    pub fn borrow_mutable(&mut self, var_id: VariableId, node: NodeId) -> bool {
+    pub fn borrow_mutable(&mut self, var_id: VariableId, node: NodeId, location: Location) -> bool {
         let info = match self.variables.get(var_id) {
             Some(i) => i,
             None => return true,
         };
-        match self.system.borrow(info.local_id, &info.name, BorrowKind::Mutable, dummy_span()) {
-            Ok(_) => true,
+        match self.system.borrow(info.local_id, &info.name, BorrowKind::Mutable, location.to_span()) {
+            Ok(id) => {
+                self.last_borrow = Some(id);
+                true
+            }
             Err(e) => {
                 self.error(format!("لا يمكن الاستعارة المتغيرة: {:?}", e), Some(node));
                 false
@@ -158,10 +169,34 @@ impl OwnershipContext {
         }
     }
 
+    /// R3-B.4: associate the most recently created borrow with its holder
+    /// variable (`متغير ب = &أ` / `ب = &أ`). This is how NLL learns that the
+    /// borrow of `أ` ends at `max(last_use(أ), last_use(ب))`.
+    pub fn bind_last_borrow_to_holder(&mut self, holder: VariableId) {
+        let holder_local = match self.variables.get(holder).map(|i| i.local_id) {
+            Some(l) => l,
+            None => return,
+        };
+        if let Some(bid) = self.last_borrow {
+            self.system.set_borrow_holder(bid, holder_local);
+        }
+    }
+
+    /// R3-B.4: whether the reference variable `var_id` still holds at least one
+    /// LIVE borrow at `location`. Used by the deref check to report
+    /// "استخدام مرجع بعد انتهاء استعارته" (using a reference after its borrow
+    /// ended).
+    pub fn holder_borrows_live(&self, var_id: VariableId, location: Location) -> bool {
+        match self.variables.get(var_id).map(|i| i.local_id) {
+            Some(local) => self.system.holder_borrows_live(local, location),
+            None => true,
+        }
+    }
+
     /// Check if a variable can be mutated (assigned to).
-    pub fn can_mutate_variable(&mut self, var_id: VariableId, node: NodeId) {
+    pub fn can_mutate_variable(&mut self, var_id: VariableId, node: NodeId, location: Location) {
         if let Some(info) = self.variables.get(var_id) {
-            if let Err(e) = self.system.can_mutate_variable(info.local_id, dummy_span()) {
+            if let Err(e) = self.system.can_mutate_variable(info.local_id, location.to_span()) {
                 self.error(format!("لا يمكن تعديل المتغير: {:?}", e), Some(node));
             }
         }
@@ -191,10 +226,81 @@ impl OwnershipContext {
     }
 
     /// End all active borrows of a variable (NLL: borrow ends at last use).
-    pub fn end_borrows_at_last_use(&mut self, var_id: VariableId) {
+    pub fn end_borrows_at_last_use(&mut self, var_id: VariableId, location: Location) {
         if let Some(info) = self.variables.get(var_id) {
-            self.system.end_borrows_at_last_use(info.local_id, dummy_span());
+            self.system.end_borrows_at_last_use(info.local_id, location);
         }
+    }
+
+    // ── Place-based borrowing (R3-B.2) ─────────────────────────────
+
+    /// Register a borrow on a real `Place` (variable, field, index, deref).
+    /// R3-B.2: this is the only path that creates a borrow for a non-identifier
+    /// target. Returns `true` if OK, `false` if an error was emitted.
+    pub fn register_borrow(&mut self, place: Place, kind: BorrowKind, node: NodeId, location: Location) -> bool {
+        let lifetime = Lifetime::new("'a", location.to_span());
+        let result = match kind {
+            BorrowKind::Shared => self.system.borrow_shared(place, lifetime, location.to_span()),
+            BorrowKind::Mutable => self.system.borrow_mutable(place, lifetime, location.to_span()),
+        };
+        match result {
+            Ok(id) => {
+                self.last_borrow = Some(id);
+                true
+            }
+            Err(e) => {
+                self.error(format!("لا يمكن الاستعارة: {:?}", e), Some(node));
+                false
+            }
+        }
+    }
+
+    // ── Place-based access (R3-B.3) ───────────────────────────────
+
+    /// Validate an access to a real `Place` (read/write/move/drop).
+    /// R3-B.3: pure validation — does NOT change borrow state. Returns `true`
+    /// if OK, `false` if an error was emitted.
+    pub fn check_access(&mut self, place: &Place, kind: AccessKind, node: NodeId, location: Location) -> bool {
+        match self.system.check_access(place, kind, location) {
+            Ok(_) => true,
+            Err(e) => {
+                let verb = match kind {
+                    AccessKind::Read => "قراءة",
+                    AccessKind::Write => "تعديل",
+                    AccessKind::Move => "نقل",
+                    AccessKind::Drop => "إسقاط",
+                };
+                self.error(format!("لا يمكن {} المكان: {:?}", verb, e), Some(node));
+                false
+            }
+        }
+    }
+
+    /// Kill borrows that certainly conflict with a written/moved place.
+    /// R3-B.3: state transition only — call AFTER `check_access` passed.
+    pub fn kill_borrows_on_access(&mut self, place: &Place, location: Location) {
+        self.system.kill_borrows_on_access(place, location);
+    }
+
+    // ── Branch analysis (R7: path-sensitive moves) ────────────────
+
+    /// Capture the current ownership state (owners, moves, borrows).
+    /// Used to analyze each branch of a conditional from the same pre-state.
+    pub fn take_snapshot(&self) -> OwnershipSnapshot {
+        self.system.take_snapshot()
+    }
+
+    /// Restore the system to a previously captured state.
+    pub fn restore_snapshot(&mut self, snap: &OwnershipSnapshot) {
+        self.system.restore_snapshot(snap);
+    }
+
+    /// Merge the end states of two mutually-exclusive branches.
+    /// Union for moves/drops (a variable moved along either path is treated as
+    /// moved afterwards), intersection for borrows (a borrow must outlive both
+    /// paths to survive).
+    pub fn merge_branch_states(&mut self, then_snap: &OwnershipSnapshot, else_snap: &OwnershipSnapshot) {
+        self.system.merge_branch_states(then_snap, else_snap);
     }
 
     // ── Diagnostics ────────────────────────────────────────────────
@@ -230,6 +336,15 @@ impl OwnershipContext {
 
     pub fn lookup_variable(&self, node: NodeId) -> Option<VariableId> {
         self.variables.lookup_by_node(node)
+    }
+
+    /// B.4.1: the last-use `Location` recorded for a variable (NLL), or `None`
+    /// if the variable was never used. Returns the dummy (0, 0) location when
+    /// no real spans are configured.
+    pub fn last_use_of(&self, var_id: VariableId) -> Option<Location> {
+        self.variables
+            .get(var_id)
+            .and_then(|i| self.system.get_last_use(i.local_id).copied())
     }
 }
 

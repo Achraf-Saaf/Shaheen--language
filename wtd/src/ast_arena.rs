@@ -73,6 +73,7 @@ pub enum Node {
         name: SymbolId,
         value: NodeId,
         mutable: bool,
+        type_annotation: Option<NodeId>,
         span: SpanId,
     },
     ConstStatement {
@@ -110,6 +111,17 @@ pub enum Node {
         span: SpanId,
     },
     ContinueStatement {
+        span: SpanId,
+    },
+    SwitchStatement {
+        discriminant: NodeId,
+        arms: Vec<NodeId>,
+        default: Option<NodeId>,
+        span: SpanId,
+    },
+    SwitchArm {
+        value: NodeId,
+        body: NodeId,
         span: SpanId,
     },
     ImportStatement {
@@ -433,6 +445,8 @@ impl fmt::Display for Node {
             Node::ForStatement { .. } => write!(f, "For"),
             Node::BreakStatement { .. } => write!(f, "Break"),
             Node::ContinueStatement { .. } => write!(f, "Continue"),
+            Node::SwitchStatement { arms, .. } => write!(f, "Switch({} arms)", arms.len()),
+            Node::SwitchArm { .. } => write!(f, "SwitchArm"),
             Node::ImportStatement { module_path, .. } => write!(f, "Import({} parts)", module_path.len()),
             Node::ExternStatement { name, .. } => write!(f, "Extern({})", name.0),
             Node::ExpressionStatement { .. } => write!(f, "ExprStmt"),
@@ -513,6 +527,8 @@ pub fn get_node_span(node: &Node) -> SpanId {
         | Node::ForStatement { span, .. }
         | Node::BreakStatement { span }
         | Node::ContinueStatement { span }
+        | Node::SwitchStatement { span, .. }
+        | Node::SwitchArm { span, .. }
         | Node::ImportStatement { span, .. }
         | Node::ExternStatement { span, .. }
         | Node::Identifier { span, .. }

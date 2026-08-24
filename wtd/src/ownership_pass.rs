@@ -8,8 +8,9 @@
 
 use std::collections::{HashMap, HashSet};
 use crate::arena_visitor::{ArenaVisitor, WalkControl};
-use crate::ast_arena::{Node, ConditionalBranch, ConditionalBranchKind, LoopKind};
-use crate::intern::{Arena, NodeId, SpanId, SymbolId};
+use crate::ast_arena::{get_node_span, Node, ConditionalBranch, ConditionalBranchKind, LoopKind};
+use crate::intern::{Arena, NodeId, SpanId, SpanTable, SymbolId};
+use crate::ownership::{AccessKind, BorrowKind, Location, OwnershipSnapshot, Place};
 use crate::ownership_context::{OwnershipContext, OwnershipDiagnostic};
 use crate::type_properties::{TypeProperties, TypePropertyMap};
 
@@ -36,6 +37,24 @@ pub struct OwnershipPass {
     /// Reference holders: holder symbol → borrowed variable symbols.
     /// Populated when `متغير ب = &أ` / `ب = &أ` — used for NLL and dangling checks.
     ref_holders: HashMap<SymbolId, Vec<SymbolId>>,
+    /// R3-B.3: when true, `visit_identifier`/`visit_field_access` skip the
+    /// read-access check. Set while walking a path's *object/prefix* so the
+    /// access is accounted once, at the full-place level (`كائن` in `كائن.ب`
+    /// is not itself a read).
+    suppress_read_access: bool,
+    /// B.4.1: real source spans (from the arena `SpanTable`) used to derive
+    /// `Location` for NLL liveness. `None` → all locations are dummy (0, 0),
+    /// which preserves the previous conservative behaviour.
+    spans: Option<SpanTable>,
+    /// R3-B.4: when true, `use_variable` skips `update_last_use`. Set while
+    /// walking the TARGET of a borrow (`&س` / `&متحرك س`): borrowing a place is
+    /// NOT a use of it, and recording one here would wrongly extend older
+    /// borrows of the same place up to the reborrow site (breaking T16).
+    suppress_last_use: bool,
+    /// R5: scope IDs of enclosing function declarations (innermost last).
+    /// Used to reject returning a reference to a variable declared inside the
+    /// function body (the reference would escape the function's scope).
+    function_scope_stack: Vec<usize>,
 }
 
 impl OwnershipPass {
@@ -51,6 +70,10 @@ impl OwnershipPass {
             symbol_strings: HashMap::new(),
             moved_fields: HashMap::new(),
             ref_holders: HashMap::new(),
+            suppress_read_access: false,
+            spans: None,
+            suppress_last_use: false,
+            function_scope_stack: Vec::new(),
         };
         pass.enter_scope();
         pass
@@ -58,6 +81,13 @@ impl OwnershipPass {
 
     pub fn set_node_type_ids(&mut self, ids: HashMap<NodeId, usize>) {
         self.type_id_map = ids;
+    }
+
+    /// B.4.1: Provide the arena `SpanTable` so real source locations flow into
+    /// the ownership engine (NLL liveness). Without it, dummy (0,0) locations
+    /// are used and the analysis behaves as before.
+    pub fn set_spans(&mut self, spans: SpanTable) {
+        self.spans = Some(spans);
     }
 
     /// A2.3: Set type properties from SemanticArena (single source of truth).
@@ -80,6 +110,19 @@ impl OwnershipPass {
         self.symbol_strings.get(&sym).cloned().unwrap_or_else(|| format!("sym_{}", sym.0))
     }
 
+    /// B.4.1: Resolve a node's real source location from the arena `SpanTable`.
+    /// Falls back to `Location::dummy()` when no spans are configured.
+    fn loc_for(&self, arena: &Arena<Node>, node: NodeId) -> Location {
+        match self.spans {
+            Some(ref table) => {
+                let span_id = get_node_span(arena.get(node));
+                let span = table.get(span_id);
+                Location::new(span.start_line, span.start_column)
+            }
+            None => Location::dummy(),
+        }
+    }
+
     pub fn run(
         &mut self,
         arena: &Arena<Node>,
@@ -93,6 +136,8 @@ impl OwnershipPass {
         self.symbol_strings = symbol_strings;
         self.moved_fields.clear();
         self.ref_holders.clear();
+        self.function_scope_stack.clear();
+        self.suppress_read_access = false;
         self.enter_scope();
         self.visit_node(arena, root);
     }
@@ -119,6 +164,39 @@ impl OwnershipPass {
     }
 
     fn exit_scope(&mut self) {
+        // R6: a holder declared in a scope that SURVIVES must not reference a
+        // variable declared in the scope about to be popped — the borrow target
+        // dies while the holder lives, leaving a dangling reference.
+        // (Cloned: `error` borrows `self` mutably while iterating.)
+        if let Some(popping_id) = self.scope_stack.last().map(|&(id, _)| id) {
+            for (holder, borrowed_list) in self.ref_holders.clone() {
+                if let Some((_, holder_scope)) = self.scope_resolve(holder) {
+                    if holder_scope == popping_id {
+                        continue; // holder dies with this scope — no escape
+                    }
+                    // R6: only a holder in a scope that REMAINS active survives
+                    // the pop. Holders declared in already-exited (retired)
+                    // scopes are dead, so their borrows cannot dangle.
+                    if !self.active_scopes.contains(&holder_scope) {
+                        continue;
+                    }
+                    for b in borrowed_list {
+                        if let Some((_, b_scope)) = self.scope_resolve(b) {
+                            if b_scope == popping_id {
+                                self.ctx.error(
+                                    format!(
+                                        "مرجع متدلي: المتغير '{}' في النطاق الخارجي يُشير إلى '{}' المعلن في نطاق داخلي يخرج الآن",
+                                        self.sym_str(holder),
+                                        self.sym_str(b),
+                                    ),
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if let Some((scope_id, _)) = self.scope_stack.pop() {
             self.active_scopes.remove(&scope_id);
         }
@@ -166,13 +244,19 @@ impl OwnershipPass {
 
     // ── Variable operations ────────────────────────────────────────
 
-    fn use_variable(&mut self, decl_node: Option<(NodeId, usize)>, use_node: NodeId) {
+    fn use_variable(&mut self, arena: &Arena<Node>, decl_node: Option<(NodeId, usize)>, use_node: NodeId) {
         if let Some((decl, scope_id)) = decl_node {
             let var_name = self.ctx.lookup_variable(decl)
                 .and_then(|vid| self.ctx.variables().get(vid))
                 .map(|info| info.name.clone())
                 .unwrap_or_else(|| "unknown".to_string());
             if !self.is_scope_active(scope_id) {
+                eprintln!(
+                    "[R4DBG] use of '{}' declared in scope {} while scope_stack={:?} active_scopes={:?}",
+                    var_name, scope_id,
+                    self.scope_stack.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+                    self.active_scopes.iter().copied().collect::<Vec<_>>()
+                );
                 self.ctx.error(
                     format!("المتغير '{}' مُستخدم خارج نطاقه (scope {})", var_name, scope_id),
                     Some(use_node),
@@ -180,13 +264,18 @@ impl OwnershipPass {
                 return;
             }
             if let Some(var_id) = self.ctx.lookup_variable(decl) {
-                self.ctx.check_use_variable(var_id, use_node);
-                self.ctx.update_last_use(var_id);
+                let loc = self.loc_for(arena, use_node);
+                self.ctx.check_use_variable(var_id, use_node, loc);
+                // R3-B.4: the target of a borrow is not a use (see
+                // `suppress_last_use`).
+                if !self.suppress_last_use {
+                    self.ctx.update_last_use(var_id, loc);
+                }
             }
         }
     }
 
-    fn move_variable(&mut self, decl_node: Option<(NodeId, usize)>, dest: usize, use_node: NodeId) {
+    fn move_variable(&mut self, arena: &Arena<Node>, decl_node: Option<(NodeId, usize)>, dest: usize, use_node: NodeId) {
         if let Some((decl, scope_id)) = decl_node {
             if !self.is_scope_active(scope_id) {
                 self.ctx.error(
@@ -196,12 +285,12 @@ impl OwnershipPass {
                 return;
             }
             if let Some(var_id) = self.ctx.lookup_variable(decl) {
-                self.ctx.move_variable(var_id, dest, use_node);
+                self.ctx.move_variable(var_id, dest, use_node, self.loc_for(arena, use_node));
             }
         }
     }
 
-    fn borrow_shared_var(&mut self, decl_node: Option<(NodeId, usize)>, use_node: NodeId) {
+    fn borrow_shared_var(&mut self, arena: &Arena<Node>, decl_node: Option<(NodeId, usize)>, use_node: NodeId) {
         if let Some((decl, scope_id)) = decl_node {
             if !self.is_scope_active(scope_id) {
                 self.ctx.error(
@@ -211,12 +300,12 @@ impl OwnershipPass {
                 return;
             }
             if let Some(var_id) = self.ctx.lookup_variable(decl) {
-                self.ctx.borrow_shared(var_id, use_node);
+                self.ctx.borrow_shared(var_id, use_node, self.loc_for(arena, use_node));
             }
         }
     }
 
-    fn borrow_mutable_var(&mut self, decl_node: Option<(NodeId, usize)>, use_node: NodeId) {
+    fn borrow_mutable_var(&mut self, arena: &Arena<Node>, decl_node: Option<(NodeId, usize)>, use_node: NodeId) {
         if let Some((decl, scope_id)) = decl_node {
             if !self.is_scope_active(scope_id) {
                 self.ctx.error(
@@ -226,35 +315,35 @@ impl OwnershipPass {
                 return;
             }
             if let Some(var_id) = self.ctx.lookup_variable(decl) {
-                self.ctx.borrow_mutable(var_id, use_node);
+                self.ctx.borrow_mutable(var_id, use_node, self.loc_for(arena, use_node));
             }
         }
     }
 
     /// Resolve identifier, then use the variable.
-    fn resolve_and_use(&mut self, name: SymbolId, node: NodeId) {
+    fn resolve_and_use(&mut self, arena: &Arena<Node>, name: SymbolId, node: NodeId) {
         let decl = self.scope_resolve(name);
-        self.use_variable(decl, node);
+        self.use_variable(arena, decl, node);
     }
 
     /// Resolve identifier, then move the variable.
-    fn resolve_and_move(&mut self, name: SymbolId, dest: usize, node: NodeId) {
+    fn resolve_and_move(&mut self, arena: &Arena<Node>, name: SymbolId, dest: usize, node: NodeId) {
         let decl = self.scope_resolve(name);
-        self.move_variable(decl, dest, node);
+        self.move_variable(arena, decl, dest, node);
     }
 
     /// Resolve identifier, then borrow.
-    fn resolve_and_borrow(&mut self, name: SymbolId, node: NodeId, mutable: bool) {
+    fn resolve_and_borrow(&mut self, arena: &Arena<Node>, name: SymbolId, node: NodeId, mutable: bool) {
         let decl = self.scope_resolve(name);
         if mutable {
-            self.borrow_mutable_var(decl, node);
+            self.borrow_mutable_var(arena, decl, node);
         } else {
-            self.borrow_shared_var(decl, node);
+            self.borrow_shared_var(arena, decl, node);
         }
     }
 
     /// Resolve identifier, then check if it can be mutated (assigned to).
-    fn resolve_and_assign(&mut self, name: SymbolId, node: NodeId) {
+    fn resolve_and_assign(&mut self, arena: &Arena<Node>, name: SymbolId, node: NodeId) {
         if let Some((decl, scope_id)) = self.scope_resolve(name) {
             if !self.is_scope_active(scope_id) {
                 self.ctx.error(
@@ -264,14 +353,115 @@ impl OwnershipPass {
                 return;
             }
             if let Some(var_id) = self.ctx.lookup_variable(decl) {
+                let loc = self.loc_for(arena, node);
                 // Assignment to a moved variable re-initializes it (valid).
                 if self.ctx.is_moved(var_id) {
                     self.ctx.reinitialize(var_id);
-                    self.ctx.update_last_use(var_id);
+                    self.ctx.update_last_use(var_id, loc);
                     return;
                 }
-                self.ctx.can_mutate_variable(var_id, node);
+                self.ctx.can_mutate_variable(var_id, node, loc);
             }
+        }
+    }
+
+    // ── Place lowering (R3-B.1) ─────────────────────────────────
+
+    /// R3-B.3: read-access check on the full place of an expression node.
+    /// Pure validation via `check_access` — emits an error if a live mutable
+    /// borrow overlaps. Skipped for path prefixes (see `suppress_read_access`).
+    fn access_read(&mut self, arena: &Arena<Node>, node: NodeId) {
+        if self.suppress_read_access {
+            return;
+        }
+        if let Some(place) = self.resolve_place_from_node(arena, node) {
+            self.ctx.check_access(&place, AccessKind::Read, node, self.loc_for(arena, node));
+        }
+    }
+
+    /// Resolve an AST expression node into an ownership `Place`.
+    /// R3-B.1: guarantees `س` / `كائن` / `كائن.أ` / `كائن.ب` / `*ص` lower to
+    /// `Place::Variable` / `Place::Field` / `Place::Deref` here in the pass,
+    /// before borrow registration (R3-B.2) and access checking (R3-B.3).
+    ///
+    /// Returns `None` for nodes that cannot be lowered to a borrowable place
+    /// (literals, calls, method calls, unknown identifiers, ...).
+    fn resolve_place_from_node(&self, arena: &Arena<Node>, node: NodeId) -> Option<Place> {
+        match arena.get(node) {
+            Node::Identifier { name, .. } => {
+                let (decl, _) = self.scope_resolve(*name)?;
+                let var_id = self.ctx.lookup_variable(decl)?;
+                let local_id = self.ctx.get_local_id(var_id)?;
+                Some(Place::Variable(local_id))
+            }
+            Node::FieldAccess { object, field, .. } => {
+                let receiver = self.resolve_place_from_node(arena, *object)?;
+                Some(Place::Field {
+                    receiver: Box::new(receiver),
+                    field: self.sym_str(*field),
+                })
+            }
+            Node::IndexExpression { left, index, .. } => {
+                let receiver = self.resolve_place_from_node(arena, *left)?;
+                match arena.get(*index) {
+                    Node::NumberLiteral { value, .. } => Some(Place::ConstantIndex {
+                        receiver: Box::new(receiver),
+                        offset: u64::try_from(*value).ok()?,
+                        min_length: 0,
+                        from_end: false,
+                    }),
+                    Node::Identifier { name, .. } => {
+                        let (decl, _) = self.scope_resolve(*name)?;
+                        let var_id = self.ctx.lookup_variable(decl)?;
+                        let idx_local = self.ctx.get_local_id(var_id)?;
+                        Some(Place::Index {
+                            receiver: Box::new(receiver),
+                            index: idx_local,
+                        })
+                    }
+                    _ => None,
+                }
+            }
+            Node::DereferenceExpression { target, .. } => {
+                let receiver = self.resolve_place_from_node(arena, *target)?;
+                Some(Place::Deref {
+                    receiver: Box::new(receiver),
+                })
+            }
+            Node::PrefixExpression { operator, right, .. } => {
+                // The parser produces `PrefixExpression("*", expr)` for `*ptr`.
+                if self.sym_str(*operator) == "*" {
+                    let receiver = self.resolve_place_from_node(arena, *right)?;
+                    Some(Place::Deref {
+                        receiver: Box::new(receiver),
+                    })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    // R6: collect the borrowed-variable symbols of any `&ت` expressions nested
+    // inside `value` (struct literal fields, including nested literals). Lets
+    // `متغير ح = بنية { حقل: &س }` register the same holder→borrowed relation
+    // as a direct `متغير ب = &أ`, so escaping-scope dangling detection works.
+    fn collect_ref_targets(&self, arena: &Arena<Node>, node: NodeId, out: &mut Vec<SymbolId>) {
+        match arena.get(node) {
+            Node::ReferenceExpression { target, .. } => {
+                if let Node::Identifier { name, .. } = arena.get(*target) {
+                    out.push(*name);
+                }
+            }
+            Node::StructLiteral { fields, .. } => {
+                for &f in fields {
+                    if let Node::StructFieldValue { value, .. } = arena.get(f) {
+                        self.collect_ref_targets(arena, *value, out);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -279,6 +469,21 @@ impl OwnershipPass {
     // moved variable, this is a use of a dangling reference.
     fn check_dangling_use(&mut self, arena: &Arena<Node>, id: NodeId, target: NodeId) {
         if let Node::Identifier { name, .. } = arena.get(target) {
+            // R3-B.4 (D6): using a reference after its borrow ended is an error.
+            // The holder is being dereferenced here; if none of the borrows it
+            // holds are live at this location, the reference is dead.
+            if let Some((decl, _)) = self.scope_resolve(*name) {
+                if let Some(var_id) = self.ctx.lookup_variable(decl) {
+                    let loc = self.loc_for(arena, id);
+                    if !self.ctx.holder_borrows_live(var_id, loc) {
+                        self.ctx.error(
+                            format!("استخدام مرجع '{}' بعد انتهاء استعارته", self.sym_str(*name)),
+                            Some(id),
+                        );
+                        return;
+                    }
+                }
+            }
             if let Some(borrowed) = self.ref_holders.get(name).cloned() {
                 for b in borrowed {
                     if let Some((decl, _)) = self.scope_resolve(b) {
@@ -322,9 +527,11 @@ impl ArenaVisitor for OwnershipPass {
         params: &[NodeId], _return_type: Option<NodeId>, body: NodeId,
         _is_public: bool, _is_async: bool, _generics: &[NodeId],
     ) -> ((), WalkControl) {
-        self.enter_scope();
+        let fn_scope = self.enter_scope();
+        self.function_scope_stack.push(fn_scope);
         for &p in params { self.visit_node(arena, p); }
         self.visit_node(arena, body);
+        self.function_scope_stack.pop();
         self.exit_scope();
         ((), WalkControl::Continue)
     }
@@ -409,7 +616,27 @@ impl ArenaVisitor for OwnershipPass {
         default: Option<NodeId>,
     ) -> ((), WalkControl) {
         if let Some(d) = discriminant { self.visit_node(arena, d); }
+
+        if branches.is_empty() {
+            if let Some(d) = default {
+                self.enter_scope();
+                self.visit_node(arena, d);
+                self.exit_scope();
+            }
+            return ((), WalkControl::Continue);
+        }
+
+        // R7: path-sensitive branch analysis. Each branch is analyzed from the
+        // SAME pre-branch state (moves along one path must not leak into the
+        // other path's analysis), then the branch end-states are joined:
+        // a variable moved along ANY path is treated as moved afterwards, and
+        // a borrow must outlive EVERY path to survive. When no default branch
+        // exists, the "not taken" path (the pre-state) is part of the join.
+        let before_snap = self.ctx.take_snapshot();
+        let mut branch_states: Vec<OwnershipSnapshot> = Vec::new();
+
         for branch in branches {
+            self.ctx.restore_snapshot(&before_snap);
             match &branch.kind {
                 ConditionalBranchKind::Condition(c) => { self.visit_node(arena, *c); },
                 ConditionalBranchKind::IfLet(_, v) => { self.visit_node(arena, *v); },
@@ -420,12 +647,32 @@ impl ArenaVisitor for OwnershipPass {
             self.enter_scope();
             self.visit_node(arena, branch.consequence);
             self.exit_scope();
+            branch_states.push(self.ctx.take_snapshot());
         }
+
         if let Some(d) = default {
+            self.ctx.restore_snapshot(&before_snap);
             self.enter_scope();
             self.visit_node(arena, d);
             self.exit_scope();
+            branch_states.push(self.ctx.take_snapshot());
+        } else {
+            // The conditional may not have been taken — the pre-state is also
+            // a reachable end state.
+            branch_states.push(before_snap.clone());
         }
+
+        // Join the branch end-states (union for moves/drops, intersection for
+        // borrows — both set operations are associative, so pairwise folding is
+        // exact).
+        let mut acc = branch_states[0].clone();
+        self.ctx.restore_snapshot(&acc);
+        for s in &branch_states[1..] {
+            self.ctx.merge_branch_states(&acc, s);
+            acc = self.ctx.take_snapshot();
+        }
+        self.ctx.restore_snapshot(&acc);
+
         ((), WalkControl::Continue)
     }
 
@@ -474,7 +721,7 @@ impl ArenaVisitor for OwnershipPass {
 
     fn visit_let_statement(
         &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        value: NodeId, mutable: bool,
+        value: NodeId, mutable: bool, _type_annotation: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.visit_node(arena, value);
         let type_id = self.type_id_for(value);
@@ -496,7 +743,7 @@ impl ArenaVisitor for OwnershipPass {
                                     Some(value),
                                 );
                             } else {
-                                self.resolve_and_move(*src_name, 0xFFFF, value);
+                                self.resolve_and_move(arena, *src_name, 0xFFFF, value);
                             }
                         }
                     }
@@ -521,6 +768,25 @@ impl ArenaVisitor for OwnershipPass {
             if let Node::Identifier { name: target_name, .. } = arena.get(*target) {
                 self.ref_holders.entry(name).or_default().push(*target_name);
             }
+            // R3-B.4 (NLL): bind the borrow created while visiting `value` to
+            // this variable so its end = max(last_use(أ), last_use(ب)).
+            if let Some(holder_var_id) = self.ctx.lookup_variable(id) {
+                self.ctx.bind_last_borrow_to_holder(holder_var_id);
+            }
+        } else {
+            // R6: `متغير ح = بنية { حقل: &س }` — references stored inside a
+            // struct literal create a holder relationship like a direct `&أ`.
+            let mut targets = Vec::new();
+            self.collect_ref_targets(arena, value, &mut targets);
+            if !targets.is_empty() {
+                let entry = self.ref_holders.entry(name).or_default();
+                for t in targets {
+                    entry.push(t);
+                }
+                if let Some(holder_var_id) = self.ctx.lookup_variable(id) {
+                    self.ctx.bind_last_borrow_to_holder(holder_var_id);
+                }
+            }
         }
 
         ((), WalkControl::Continue)
@@ -529,20 +795,39 @@ impl ArenaVisitor for OwnershipPass {
     // ── Identifier resolution ────────────────────────────────────
 
     fn visit_identifier(
-        &mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId,
+        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
     ) -> ((), WalkControl) {
-        self.resolve_and_use(name, id);
-        // NLL: when a reference holder is used (dereferenced/passed), the
-        // borrow of its target ends at this last use.
-        if let Some(borrowed) = self.ref_holders.get(&name).cloned() {
-            for b in borrowed {
-                if let Some((decl, _)) = self.scope_resolve(b) {
-                    if let Some(var_id) = self.ctx.lookup_variable(decl) {
-                        self.ctx.end_borrows_at_last_use(var_id);
+        self.resolve_and_use(arena, name, id);
+
+        // Partial-move whole-use detection: using a struct as a whole after
+        // any field has been moved out is an error.  Skipped when the
+        // identifier is a path prefix (suppress_read_access == true) because
+        // field/index access is handled separately.
+        if !self.suppress_read_access {
+            if let Some(moved) = self.moved_fields.get(&name) {
+                if !moved.is_empty() {
+                    if let Some((decl, _)) = self.scope_resolve(name) {
+                        if let Some(var_id) = self.ctx.lookup_variable(decl) {
+                            if let Some(info) = self.ctx.variables().get(var_id) {
+                                if !self.type_props.is_copy(info.type_id) {
+                                    self.ctx.error(
+                                        format!(
+                                            "لا يمكن استخدام '{}' كاملاً بعد نقل حقل منه",
+                                            self.sym_str(name)
+                                        ),
+                                        Some(id),
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+
+        // R3-B.3: read-access check for a bare-variable read (closes P2 gap):
+        // reading a variable directly while a mutable borrow of it is live errors.
+        self.access_read(arena, id);
         ((), WalkControl::Continue)
     }
 
@@ -567,12 +852,55 @@ impl ArenaVisitor for OwnershipPass {
                     = (arena.get(left), arena.get(*target))
                 {
                     self.ref_holders.entry(*holder).or_default().push(*target_name);
+                    // R3-B.4 (NLL): bind the borrow (created while visiting
+                    // `right`) to holder `ب` so its end =
+                    // max(last_use(أ), last_use(ب)).
+                    if let Some((holder_decl, _)) = self.scope_resolve(*holder) {
+                        if let Some(holder_var_id) = self.ctx.lookup_variable(holder_decl) {
+                            self.ctx.bind_last_borrow_to_holder(holder_var_id);
+                        }
+                    }
+                }
+            }
+            // R6: `ح = بنية { حقل: &س }` — a reference stored inside a struct
+            // literal registers the holder relation (dangling/escape tracking).
+            if let (Node::Identifier { name: holder, .. }, Node::StructLiteral { .. })
+                = (arena.get(left), arena.get(right))
+            {
+                let mut targets = Vec::new();
+                self.collect_ref_targets(arena, right, &mut targets);
+                if !targets.is_empty() {
+                    let entry = self.ref_holders.entry(*holder).or_default();
+                    for t in targets {
+                        entry.push(t);
+                    }
+                    if let Some((holder_decl, _)) = self.scope_resolve(*holder) {
+                        if let Some(holder_var_id) = self.ctx.lookup_variable(holder_decl) {
+                            self.ctx.bind_last_borrow_to_holder(holder_var_id);
+                        }
+                    }
                 }
             }
             if let Node::Identifier { name, .. } = arena.get(left) {
-                self.resolve_and_assign(*name, left);
+                // R3-B.4: the target of `=` is a WRITE, not a use. Record no
+                // last-use here (a write must not extend a borrow's life through
+                // itself) and skip the read-access path — `can_mutate_variable`
+                // validates the mutation against live borrows.
+                self.resolve_and_assign(arena, *name, left);
+            } else {
+                // R3-B.3: place-based write access for field/index/deref targets.
+                // Validate first (D3), then kill the borrows that certainly
+                // conflict (D4) — state is only changed on a passing access.
+                if let Some(place) = self.resolve_place_from_node(arena, left) {
+                    let loc = self.loc_for(arena, left);
+                    if self.ctx.check_access(&place, AccessKind::Write, left, loc) {
+                        self.ctx.kill_borrows_on_access(&place, loc);
+                    }
+                }
+                // Place targets still read the object/pointer being written
+                // through, so visit them (records the holder's last use).
+                self.visit_node(arena, left);
             }
-            self.visit_node(arena, left);
         } else {
             self.visit_node(arena, left);
         }
@@ -584,10 +912,30 @@ impl ArenaVisitor for OwnershipPass {
     fn visit_reference_expression(
         &mut self, arena: &Arena<Node>, _id: NodeId, target: NodeId, mutable: bool,
     ) -> ((), WalkControl) {
-        if let Node::Identifier { name, .. } = arena.get(target) {
-            self.resolve_and_borrow(*name, target, mutable);
-        }
+        // R3-B.3: visit the target BEFORE registering the borrow so that
+        // `&متحرك س` / `&س` never self-conflict with the new borrow. The
+        // target's read is checked against *existing* borrows only.
+        // R3-B.4: the target is not a *use* — suppressing its last-use record
+        // keeps an older borrow of the same place from being extended to this
+        // reborrow site (T16), while use-after-move is still checked.
+        let prev = self.suppress_last_use;
+        self.suppress_last_use = true;
         self.visit_node(arena, target);
+        self.suppress_last_use = prev;
+        // Bare identifiers keep the legacy path (scope-active check + ref_holders);
+        // every other target (fields, indices, derefs) goes through the real
+        // Place lowering (R3-B.1) and borrow registration (R3-B.2).
+        match arena.get(target) {
+            Node::Identifier { name, .. } => {
+                self.resolve_and_borrow(arena, *name, target, mutable);
+            }
+            _ => {
+                let kind = if mutable { BorrowKind::Mutable } else { BorrowKind::Shared };
+                if let Some(place) = self.resolve_place_from_node(arena, target) {
+                    self.ctx.register_borrow(place, kind, target, self.loc_for(arena, target));
+                }
+            }
+        }
         ((), WalkControl::Continue)
     }
 
@@ -627,7 +975,25 @@ impl ArenaVisitor for OwnershipPass {
                 }
             }
         }
+        // R3-B.3: the full-place read is checked here (`كائن.أ`), and the
+        // object's own visit is suppressed so `كائن` is not double-accounted.
+        self.access_read(arena, id);
+        self.suppress_read_access = true;
         self.visit_node(arena, object);
+        self.suppress_read_access = false;
+        ((), WalkControl::Continue)
+    }
+
+    fn visit_index_expression(
+        &mut self, arena: &Arena<Node>, id: NodeId, left: NodeId, index: NodeId,
+    ) -> ((), WalkControl) {
+        // R3-B.3: full-place read check (`ق[i]`), object suppressed, index read
+        // normally (it is a value read, not part of the path).
+        self.access_read(arena, id);
+        self.suppress_read_access = true;
+        self.visit_node(arena, left);
+        self.suppress_read_access = false;
+        self.visit_node(arena, index);
         ((), WalkControl::Continue)
     }
 
@@ -652,7 +1018,7 @@ impl ArenaVisitor for OwnershipPass {
                                         Some(a),
                                     );
                                 } else {
-                                    self.resolve_and_move(*name, 0xFFFF, a);
+                                    self.resolve_and_move(arena, *name, 0xFFFF, a);
                                 }
                             }
                         }
@@ -671,11 +1037,51 @@ impl ArenaVisitor for OwnershipPass {
     fn visit_return_statement(
         &mut self, arena: &Arena<Node>, _id: NodeId, value: Option<NodeId>,
     ) -> ((), WalkControl) {
+        // R1 (F-OWN-002): the returned value is visited exactly ONCE.
+        // Reading then moving mirrors call/let: a Copy identifier is a pure
+        // read (no move marking), a non-Copy identifier is one move with no
+        // re-read — the previous code moved first and then re-visited the
+        // same node, producing a spurious UseAfterMove.
         if let Some(v) = value {
-            if let Node::Identifier { name, .. } = arena.get(v) {
-                self.resolve_and_move(*name, 0xFFFF, v);
-            }
             self.visit_node(arena, v);
+            if let Node::Identifier { name, .. } = arena.get(v) {
+                if let Some((decl, _)) = self.scope_resolve(*name) {
+                    if let Some(var_id) = self.ctx.lookup_variable(decl) {
+                        if let Some(info) = self.ctx.variables().get(var_id) {
+                            if !self.type_props.is_copy(info.type_id) {
+                                if self.moved_fields.get(name).map_or(false, |s| !s.is_empty()) {
+                                    self.ctx.error(
+                                        format!("لا يمكن نقل الهيكل '{}' بعد نقل حقل منه", self.sym_str(*name)),
+                                        Some(v),
+                                    );
+                                } else {
+                                    self.resolve_and_move(arena, *name, 0xFFFF, v);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // R5: returning a reference whose target is a variable declared
+            // inside the current function body escapes the function scope —
+            // the target is dropped when the function returns (E0515).
+            if let Node::ReferenceExpression { target, .. } = arena.get(v) {
+                if let Node::Identifier { name, .. } = arena.get(*target) {
+                    if let Some((_, target_scope)) = self.scope_resolve(*name) {
+                        if let Some(function_scope) = self.function_scope_stack.last() {
+                            if target_scope > *function_scope {
+                                self.ctx.error(
+                                    format!(
+                                        "لا يمكن إرجاع مرجع إلى المتغير المحلي '{}' (يهرب نطاق الدالة)",
+                                        self.sym_str(*name),
+                                    ),
+                                    Some(v),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
         ((), WalkControl::Continue)
     }
@@ -684,5 +1090,258 @@ impl ArenaVisitor for OwnershipPass {
 
     fn visit_default(&mut self, _arena: &Arena<Node>, _id: NodeId) -> ((), WalkControl) {
         ((), WalkControl::Continue)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::intern::InternPool;
+    use crate::type_properties::TypeProperties;
+
+    /// Build a pass with one declared variable `س` (local_id 0) already in scope.
+    fn pass_with_variable(pass: &mut OwnershipPass, arena: &mut Arena<Node>, pool: &mut InternPool) {
+        let name = pool.intern("س");
+        let decl = arena.alloc(Node::Identifier { name, span: SpanId(0) });
+        pass.symbol_strings.insert(name, "س".to_string());
+        pass.ctx.declare_variable(
+            name,
+            decl,
+            0,
+            0,
+            SpanId(0),
+            false,
+            "س",
+            TypeProperties::copy_type(),
+        );
+        pass.scope_declare(name, decl);
+    }
+
+    #[test]
+    fn ownership_place_lowering_variable() {
+        let mut pass = OwnershipPass::new();
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        pass_with_variable(&mut pass, &mut arena, &mut pool);
+
+        let name = pool.intern("س");
+        let use_node = arena.alloc(Node::Identifier { name, span: SpanId(0) });
+
+        let place = pass.resolve_place_from_node(&arena, use_node).expect("identifier lowers");
+        assert_eq!(place, Place::Variable(0));
+    }
+
+    #[test]
+    fn ownership_place_lowering_field() {
+        let mut pass = OwnershipPass::new();
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        pass_with_variable(&mut pass, &mut arena, &mut pool);
+
+        let name = pool.intern("س");
+        let field = pool.intern("أ");
+        pass.symbol_strings.insert(field, "أ".to_string());
+        let object = arena.alloc(Node::Identifier { name, span: SpanId(0) });
+        let field_access = arena.alloc(Node::FieldAccess {
+            object,
+            field,
+            span: SpanId(0),
+        });
+
+        let place = pass.resolve_place_from_node(&arena, field_access).expect("field lowers");
+        assert_eq!(
+            place,
+            Place::Field {
+                receiver: Box::new(Place::Variable(0)),
+                field: "أ".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn ownership_place_lowering_nested_field() {
+        let mut pass = OwnershipPass::new();
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        pass_with_variable(&mut pass, &mut arena, &mut pool);
+
+        let name = pool.intern("س");
+        let outer = pool.intern("أ");
+        let inner = pool.intern("ب");
+        pass.symbol_strings.insert(outer, "أ".to_string());
+        pass.symbol_strings.insert(inner, "ب".to_string());
+        let object = arena.alloc(Node::Identifier { name, span: SpanId(0) });
+        let inner_acc = arena.alloc(Node::FieldAccess {
+            object,
+            field: inner,
+            span: SpanId(0),
+        });
+        let outer_acc = arena.alloc(Node::FieldAccess {
+            object: inner_acc,
+            field: outer,
+            span: SpanId(0),
+        });
+
+        let place = pass.resolve_place_from_node(&arena, outer_acc).expect("nested field lowers");
+        assert_eq!(
+            place,
+            Place::Field {
+                receiver: Box::new(Place::Field {
+                    receiver: Box::new(Place::Variable(0)),
+                    field: "ب".to_string(),
+                }),
+                field: "أ".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn ownership_place_lowering_constant_index() {
+        let mut pass = OwnershipPass::new();
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        pass_with_variable(&mut pass, &mut arena, &mut pool);
+
+        let name = pool.intern("س");
+        let object = arena.alloc(Node::Identifier { name, span: SpanId(0) });
+        let index_lit = arena.alloc(Node::NumberLiteral { value: 5, span: SpanId(0) });
+        let index_expr = arena.alloc(Node::IndexExpression {
+            left: object,
+            index: index_lit,
+            span: SpanId(0),
+        });
+
+        let place = pass.resolve_place_from_node(&arena, index_expr).expect("index lowers");
+        assert_eq!(
+            place,
+            Place::ConstantIndex {
+                receiver: Box::new(Place::Variable(0)),
+                offset: 5,
+                min_length: 0,
+                from_end: false,
+            }
+        );
+    }
+
+    #[test]
+    fn ownership_place_lowering_variable_index() {
+        let mut pass = OwnershipPass::new();
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        pass_with_variable(&mut pass, &mut arena, &mut pool);
+
+        let name = pool.intern("س");
+        let idx_name = pool.intern("م");
+        let idx_decl = arena.alloc(Node::Identifier { name: idx_name, span: SpanId(0) });
+        pass.symbol_strings.insert(idx_name, "م".to_string());
+        pass.ctx.declare_variable(
+            idx_name,
+            idx_decl,
+            0,
+            0,
+            SpanId(0),
+            false,
+            "م",
+            TypeProperties::copy_type(),
+        );
+        pass.scope_declare(idx_name, idx_decl);
+
+        let object = arena.alloc(Node::Identifier { name, span: SpanId(0) });
+        let idx_use = arena.alloc(Node::Identifier { name: idx_name, span: SpanId(0) });
+        let index_expr = arena.alloc(Node::IndexExpression {
+            left: object,
+            index: idx_use,
+            span: SpanId(0),
+        });
+
+        let place = pass.resolve_place_from_node(&arena, index_expr).expect("index lowers");
+        assert_eq!(
+            place,
+            Place::Index {
+                receiver: Box::new(Place::Variable(0)),
+                index: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn ownership_place_lowering_deref_node() {
+        let mut pass = OwnershipPass::new();
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        pass_with_variable(&mut pass, &mut arena, &mut pool);
+
+        let name = pool.intern("س");
+        let target = arena.alloc(Node::Identifier { name, span: SpanId(0) });
+        let deref = arena.alloc(Node::DereferenceExpression {
+            target,
+            span: SpanId(0),
+        });
+
+        let place = pass.resolve_place_from_node(&arena, deref).expect("deref lowers");
+        assert_eq!(
+            place,
+            Place::Deref {
+                receiver: Box::new(Place::Variable(0)),
+            }
+        );
+    }
+
+    #[test]
+    fn ownership_place_lowering_prefix_star() {
+        let mut pass = OwnershipPass::new();
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        pass_with_variable(&mut pass, &mut arena, &mut pool);
+
+        let name = pool.intern("س");
+        let star = pool.intern("*");
+        pass.symbol_strings.insert(star, "*".to_string());
+        let target = arena.alloc(Node::Identifier { name, span: SpanId(0) });
+        let prefix = arena.alloc(Node::PrefixExpression {
+            operator: star,
+            right: target,
+            span: SpanId(0),
+        });
+
+        let place = pass.resolve_place_from_node(&arena, prefix).expect("prefix * lowers");
+        assert_eq!(
+            place,
+            Place::Deref {
+                receiver: Box::new(Place::Variable(0)),
+            }
+        );
+    }
+
+    #[test]
+    fn ownership_place_lowering_unknown_identifier() {
+        let mut pass = OwnershipPass::new();
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+
+        let ghost = pool.intern("غ");
+        let ghost_use = arena.alloc(Node::Identifier { name: ghost, span: SpanId(0) });
+
+        assert!(pass.resolve_place_from_node(&arena, ghost_use).is_none());
+    }
+
+    #[test]
+    fn ownership_place_lowering_non_place_node() {
+        let mut pass = OwnershipPass::new();
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        pass_with_variable(&mut pass, &mut arena, &mut pool);
+
+        let lit = arena.alloc(Node::NumberLiteral { value: 42, span: SpanId(0) });
+        assert!(pass.resolve_place_from_node(&arena, lit).is_none());
+
+        let neg = pool.intern("-");
+        pass.symbol_strings.insert(neg, "-".to_string());
+        let prefix = arena.alloc(Node::PrefixExpression {
+            operator: neg,
+            right: lit,
+            span: SpanId(0),
+        });
+        assert!(pass.resolve_place_from_node(&arena, prefix).is_none());
     }
 }

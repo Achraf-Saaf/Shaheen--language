@@ -1,41 +1,42 @@
-# Phase 3 — Architecture Scaling & Effects
+# TODO — Ownership Specification Freeze: Ownership Guard 22/22
 
-## Step 1 — Canonical Analysis API
-- [x] Inspect existing analysis/pass infrastructure
-- [ ] Define `AnalysisSlot`, `AnalysisState`, and `Analysis` trait as canonical interface (align naming/semantics)
-- [ ] Refactor `AnalysisManager` internals to be slot-centric (HashMap<TypeId, AnalysisSlot>)
-- [ ] Add typed accessors: `analysis.get::<T>(func_idx)` / `analysis.set::<T>(func_idx, ...)` / `analysis.get_global::<T>()`
-- [ ] Add generation/version + invalidation semantics (stale vs invalid)
-- [ ] Update passes to use typed `analysis.get::<T>()` instead of raw kind-based access where applicable
+> **Contract:** spec/04_ownership.md v1.0.0 — enforced by `src/ownership_guard.rs` (22 tests).
+> **Guiding order:** SPEC → Tests → Implementation (never the reverse).
+> **Phase rule:** each phase ends with green tests before moving to the next.
 
-## Step 2 — MIR Specification Docs
-- [ ] Create `docs/en/mir/` and `docs/ar/mir/` directories
-- [ ] Document `instruction_set.md` (Purpose, Inputs, Outputs, Side Effects, Ownership, Example, Optimization)
-- [ ] Document `memory_model.md`, `ownership.md`, `cfg.md`, `ssa.md`
+---
 
-## Step 3 — MIR Invariants
-- [ ] Create `docs/en/mir/invariants.md`
-- [ ] Update `src/mir_validator.rs` to enforce all stated invariants
+## Phase 0 — Baseline
+- [x] Read `src/ownership_guard.rs`, `src/ownership_pass.rs`, `src/ownership_context.rs`, `src/ownership.rs`, `src/type_properties.rs`
+- [ ] Run baseline: `cargo test --lib ownership_guard -- --test-threads=1` → record current pass/fail
 
-## Step 4 — Property System & Value Categories
-- [ ] Implement Value Categories (LValue, RValue, XValue, Move, Temporary)
-- [ ] Add `MirFunction.properties` core properties (Pure, Const, Inline, Hot, Cold, ...)
+## Phase 1 — Fix False Positives (most safe; does not change ownership philosophy)
+- [ ] `visit_call_expression`: don't move Copy args; don't process args twice; closure capture = borrow, not move
+- [ ] Fix contradictory `inv_mem_05` test AFTER verifying SPEC (Copy types → don't move → the `assert_invalid` on int-Copy is the wrong assertion)
+- [ ] Verify: `cargo test --lib ownership_guard` — failures drop from 12 (≈8-9)
 
-## Step 5 — Effect System
-- [ ] Create `src/effect/` module (effect.rs, inference.rs, verifier.rs, lattice.rs, ...)
-- [ ] Implement hierarchical effect definitions + lattice
-- [ ] Implement hybrid inference/verification logic
+## Phase 2 — Implement Move Rules
+- [ ] `visit_let_statement`: use `move_variable()` (not use) for non-Copy values → enables move-while-borrowed + use-after-move detection
+- [ ] Verify: `cargo test --lib ownership_guard` green
 
-## Step 6 — Call Graph Integration
-- [ ] Create `src/effect/callgraph.rs`
-- [ ] Link Call Graph to Effect Inference
+## Phase 3 — Mutation Rules
+- [ ] `visit_infix_expression`: call `can_mutate_variable()` before any assignment (mutation-while-borrowed)
+- [ ] Re-initialize moved var on assignment (`declare_variable` / reinit helper) → reinitialize-after-move valid
+- [ ] Add missing `OwnershipContext` methods (`can_mutate`, `reinitialize`) wrapping existing engine primitives
+- [ ] Verify: `cargo test --lib ownership_guard` green
 
-## Step 7 — Escape Analysis & Ownership
-- [ ] Extend escape analysis using Memory SSA + aliasing
-- [ ] Complete ownership tracking and arena integration
+## Phase 4 — Lifetime / Dangling / Partial Move
+- [ ] Scope-exit dangling detection (`check_dangling_reference`)
+- [ ] Use-after-scope detection
+- [ ] Partial move tracking (field access via `register_partial_move`)
+- [ ] NLL last-use handling (`end_borrows_at_last_use`)
+- [ ] Verify: **22/22 `cargo test --lib ownership_guard`**
 
-## Step 8 — Optimizers
-- [ ] Implement Load/Store Elimination
-- [ ] Implement Global Value Numbering (GVN)
-- [ ] Implement Loop Invariant Code Motion (LICM)
+## Phase 5 — Certification & No Regression
+- [ ] Full suite: `cargo test --lib` — ensure 889+ baseline, 0 regressions
+- [ ] `cargo xtask certify --release` — Ownership Guard 22/22 PASS in certificate
+- [ ] Update docs: ownership freeze status / ADR / certificate states "Ownership Contract: Verified"
 
+---
+
+*"المحرك موجود — المشكلة في الـ Pass الذي لا يستعمله بصورة صحيحة."*

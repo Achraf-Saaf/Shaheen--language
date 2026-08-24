@@ -45,7 +45,7 @@ pub trait ArenaVisitor {
         match node {
             Node::Program { statements, .. } => self.visit_program(arena, id, statements),
             Node::ExpressionStatement { expression, .. } => self.visit_expression_statement(arena, id, *expression),
-            Node::LetStatement { name, value, mutable, .. } => self.visit_let_statement(arena, id, *name, *value, *mutable),
+            Node::LetStatement { name, value, mutable, type_annotation, .. } => self.visit_let_statement(arena, id, *name, *value, *mutable, *type_annotation),
             Node::ConstStatement { name, value, .. } => self.visit_const_statement(arena, id, *name, *value),
             Node::ReturnStatement { value, .. } => self.visit_return_statement(arena, id, *value),
             Node::BlockStatement { statements, .. } => self.visit_block_statement(arena, id, statements),
@@ -58,6 +58,10 @@ pub trait ArenaVisitor {
             }
             Node::BreakStatement { .. } => self.visit_break_statement(arena, id),
             Node::ContinueStatement { .. } => self.visit_continue_statement(arena, id),
+            Node::SwitchStatement { discriminant, arms, default, .. } => {
+                self.visit_switch_statement(arena, id, *discriminant, arms, *default)
+            }
+            Node::SwitchArm { value, body, .. } => self.visit_switch_arm(arena, id, *value, *body),
             Node::ImportStatement { module_path, alias, .. } => self.visit_import_statement(arena, id, module_path, *alias),
             Node::ExternStatement { name, params, return_type, .. } => {
                 self.visit_extern_statement(arena, id, *name, params, *return_type)
@@ -155,7 +159,10 @@ pub trait ArenaVisitor {
         self.visit_node(arena, expression);
         self.visit_default(arena, id)
     }
-    fn visit_let_statement(&mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, value: NodeId, _mutable: bool) -> (Self::Output, WalkControl) {
+    fn visit_let_statement(&mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, value: NodeId, _mutable: bool, type_annotation: Option<NodeId>) -> (Self::Output, WalkControl) {
+        if let Some(ta) = type_annotation {
+            self.visit_node(arena, ta);
+        }
         self.visit_node(arena, value);
         self.visit_default(arena, id)
     }
@@ -193,6 +200,17 @@ pub trait ArenaVisitor {
     }
     fn visit_break_statement(&mut self, arena: &Arena<Node>, id: NodeId) -> (Self::Output, WalkControl) { self.visit_default(arena, id) }
     fn visit_continue_statement(&mut self, arena: &Arena<Node>, id: NodeId) -> (Self::Output, WalkControl) { self.visit_default(arena, id) }
+    fn visit_switch_statement(&mut self, arena: &Arena<Node>, id: NodeId, discriminant: NodeId, arms: &[NodeId], default: Option<NodeId>) -> (Self::Output, WalkControl) {
+        self.visit_node(arena, discriminant);
+        for &a in arms { self.visit_node(arena, a); }
+        if let Some(d) = default { self.visit_node(arena, d); }
+        self.visit_default(arena, id)
+    }
+    fn visit_switch_arm(&mut self, arena: &Arena<Node>, id: NodeId, value: NodeId, body: NodeId) -> (Self::Output, WalkControl) {
+        self.visit_node(arena, value);
+        self.visit_node(arena, body);
+        self.visit_default(arena, id)
+    }
     fn visit_import_statement(&mut self, arena: &Arena<Node>, id: NodeId, _module_path: &[SymbolId], _alias: Option<SymbolId>) -> (Self::Output, WalkControl) { self.visit_default(arena, id) }
     fn visit_extern_statement(&mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, params: &[NodeId], _return_type: Option<NodeId>) -> (Self::Output, WalkControl) {
         for &p in params { self.visit_node(arena, p); }

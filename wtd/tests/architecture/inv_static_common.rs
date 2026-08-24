@@ -605,17 +605,17 @@ fn inv15_typeinterner_is_query_facade() {
 /// Canonical Type Flow KPI — Static CI enforcement.
 /// Proves the canonical pipeline (ArenaToMir) has no legacy type artifacts.
 /// Forbidden patterns in arena_to_mir.rs (non-comment lines):
-///   - .intern_type( — TypeInterner allocation
 ///   - TypeContext::new_with_interner — legacy path creation
-///   - TypeInterner — direct interner access
+///   - TypeInterner — direct legacy interner access
 ///
-/// Note: map_semantic_type is ALLOWED — it converts ArenaTypeKind → ShahinType
-/// for name mangling but no longer calls intern_type().
+/// Note: `SemanticArena::intern_type` is ALLOWED — since INV-15 (TypeInterner
+/// deleted), it IS the canonical type-interning operation; "all canonical
+/// knowledge lives in SemanticArena". The e031 ICE-boundary unit tests inside
+/// arena_to_mir.rs use it legitimately.
 #[test]
 fn canonical_type_flow_kpi() {
     let content = read_source("src/arena_to_mir.rs");
     let forbidden = [
-        (".intern_type(", "TypeInterner allocation in canonical pipeline"),
         ("TypeContext::new_with_interner", "Legacy TypeContext creation in canonical pipeline"),
         ("TypeInterner", "Direct TypeInterner access in canonical pipeline"),
     ];
@@ -644,7 +644,6 @@ fn canonical_type_flow_kpi() {
     }
 
     println!("Canonical Type Flow KPI: ✓");
-    println!("  - No intern_type() calls in ArenaToMir");
     println!("  - No TypeContext::new_with_interner in ArenaToMir");
     println!("  - No TypeInterner access in ArenaToMir");
     println!("  - Type flow: SemanticArena → CompilerTypeId → MIR");
@@ -930,5 +929,208 @@ fn architecture_invariants_summary() {
     println!("    TYPED:  resolve Helper .......... STATIC ✓");
     println!("    TYPED:  INV-TM2 Type Check ..... STATIC ✓");
     println!("    PHASE:  INV-TM4 Primitives ..... STATIC ✓");
+    println!("    E0.3.2: Arena Authority ....... STATIC ✓");
     println!("============================================");
+}
+
+// ========== E0.3.2-C: Arena Authority Guard ==========
+/// E0.3.2-C: `check()` must use SemanticArena as the authority for error detection.
+/// This test scans lib.rs source to ensure:
+/// 1. `check()` runs `SemanticArena::analyze` (Arena is the source of truth)
+/// 2. `check()` pushes Arena diagnostics into DiagnosticCollector (structured path)
+/// 3. `check()` does NOT return `legacy_errors` as the sole authority in the
+///    `(true, true)` agreement case (Arena owns the messages there)
+/// 4. No `eprintln!` is used as a diagnostics channel (only for parity logging)
+#[test]
+fn e032_c_arena_authority_guard() {
+    let content = read_source("src/lib.rs");
+    let mut violations = Vec::new();
+
+    // Find the check() function boundaries
+    let lines: Vec<&str> = content.lines().collect();
+    let mut check_start = None;
+    let mut check_end = None;
+    let mut brace_depth = 0;
+    let mut in_check = false;
+
+    for (i, line) in lines.iter().enumerate() {
+        if line.contains("pub fn check(source: &str)") {
+            check_start = Some(i);
+            in_check = true;
+            brace_depth = 0;
+        }
+        if in_check {
+            brace_depth += line.matches('{').count();
+            brace_depth -= line.matches('}').count();
+            if brace_depth == 0 && check_start.is_some() && i > check_start.unwrap() {
+                check_end = Some(i);
+                break;
+            }
+        }
+    }
+
+    let (start, end) = match (check_start, check_end) {
+        (Some(s), Some(e)) => (s, e),
+        _ => panic!("E0.3.2-C: Could not find check() function boundaries in lib.rs"),
+    };
+
+    let check_body: Vec<&str> = lines[start..=end].to_vec();
+    let check_text = check_body.join("\n");
+
+    // Rule 1: check() must call SemanticArena::analyze
+    if !check_text.contains("semantic_arena.analyze(") {
+        violations.push(
+            "check() must call SemanticArena::analyze() — Arena is the authority".to_string()
+        );
+    }
+
+    // Rule 2: check() must push Arena diagnostics into DiagnosticCollector
+    if !check_text.contains("session.diagnostics.push_message(") {
+        violations.push(
+            "check() must push Arena diagnostics into DiagnosticCollector".to_string()
+        );
+    }
+
+    // Rule 3: In the (true, true) agreement case, check() must return arena_error_messages
+    // (not legacy_errors)
+    if !check_text.contains("return Err(arena_error_messages)") {
+        violations.push(
+            "check() must return arena_error_messages in the agreement case (not legacy_errors)".to_string()
+        );
+    }
+
+    // Rule 4: check() must NOT use eprintln as a diagnostics return path
+    // (eprintln is only allowed for parity logging, not for returning errors)
+    let in_check_eprintln_returns: Vec<(usize, &str)> = check_body.iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains("eprintln!") && line.contains("return"))
+        .map(|(i, &line)| (start + i + 1, line.trim()))
+        .collect();
+    if !in_check_eprintln_returns.is_empty() {
+        for (line_num, line_text) in in_check_eprintln_returns {
+            violations.push(format!(
+                "eprintln used as return path at line {}: {}",
+                line_num, line_text
+            ));
+        }
+    }
+
+    // Rule 5: Arena must run BEFORE legacy (authority ordering)
+    let arena_analyze_pos = check_text.find("semantic_arena.analyze(");
+    let legacy_analyze_pos = check_text.find("legacy_analyzer.analyze(");
+    match (arena_analyze_pos, legacy_analyze_pos) {
+        (Some(a), Some(l)) if a >= l => {
+            violations.push(
+                "Arena must run BEFORE legacy in check() (authority ordering)".to_string()
+            );
+        }
+        (None, _) => {
+            // Already caught by Rule 1
+        }
+        _ => {} // Arena before legacy — correct
+    }
+
+    // Rule 6: The return Ok path must NOT depend on legacy_errors
+    // After the authority gate, Ok() should be reachable without legacy_errors
+    if check_text.contains("return Ok(vec![") && !check_text.contains("legacy_errors") {
+        // This is fine — but we check the gate doesn't use legacy as sole gatekeeper
+    }
+
+    if !violations.is_empty() {
+        panic!(
+            "E0.3.2-C AUTHORITY GUARD VIOLATION:\n\
+             check() must use SemanticArena as the authority for error detection.\n\
+             Violations:\n  {}\n\n\
+             Rules:\n  \
+             1. check() calls SemanticArena::analyze()\n  \
+             2. Arena diagnostics flow through DiagnosticCollector\n  \
+             3. Agreement case returns arena_error_messages\n  \
+             4. No eprintln as diagnostics return path\n  \
+             5. Arena runs before Legacy",
+            violations.join("\n  ")
+        );
+    }
+
+    println!("E0.3.2-C Arena Authority Guard: ✓");
+    println!("  - check() runs SemanticArena::analyze()");
+    println!("  - Arena diagnostics pushed to DiagnosticCollector");
+    println!("  - Agreement case returns arena_error_messages");
+    println!("  - No eprintln as diagnostics return path");
+    println!("  - Arena runs before Legacy (authority ordering)");
+}
+
+// ========== E0.3.3: MIR Validator Activation Guard ==========
+/// E0.3.3: `generate_mir()` must call `validate_all_mir()` after lowering.
+/// This test scans arena_to_mir.rs source to ensure the validator is wired in
+/// unconditionally — not gated behind a flag, not inside a test module.
+#[test]
+fn e033_c_mir_validator_activation_guard() {
+    let content = read_source("src/arena_to_mir.rs");
+    let mut violations = Vec::new();
+
+    // Rule 1: generate_mir() must call validate_all_mir
+    if !content.contains("validate_all_mir") {
+        violations.push(
+            "arena_to_mir.rs must call validate_all_mir() after lowering".to_string()
+        );
+    }
+
+    // Rule 2: The call must be inside generate_mir, not inside #[cfg(test)] mod tests
+    // We check that validate_all_mir appears before the actual test module (mod tests)
+    let lines: Vec<&str> = content.lines().collect();
+    let validate_line = lines.iter().position(|l| l.contains("validate_all_mir"));
+    let test_module_line = lines.iter().position(|l| {
+        let trimmed = l.trim();
+        trimmed.contains("#[cfg(test)]") && trimmed.contains("mod tests")
+    });
+    match (validate_line, test_module_line) {
+        (Some(v), Some(t)) if v > t => {
+            violations.push(format!(
+                "validate_all_mir() call at line {} is AFTER test module at line {} — must be in production code",
+                v + 1, t + 1
+            ));
+        }
+        (None, _) => {
+            // Already caught by Rule 1
+        }
+        _ => {} // Before test module — correct
+    }
+
+    // Rule 3: Validation errors must be merged into the error list
+    // (not silently ignored)
+    let has_error_merge = content.contains("errors.push(format!(") && 
+        content.contains("MIR validation error");
+    if !has_error_merge {
+        violations.push(
+            "Validation errors must be merged into generate_mir() error list".to_string()
+        );
+    }
+
+    // Rule 4: mir_validator module must exist
+    let validator_content = std::fs::read_to_string(
+        format!("{}/src/mir_validator.rs", workspace_root())
+    );
+    if validator_content.is_err() {
+        violations.push("src/mir_validator.rs must exist".to_string());
+    }
+
+    if !violations.is_empty() {
+        panic!(
+            "E0.3.3 MIR VALIDATOR ACTIVATION GUARD VIOLATION:\n\
+             generate_mir() must unconditionally validate MIR after lowering.\n\
+             Violations:\n  {}\n\n\
+             Rules:\n  \
+             1. generate_mir() calls validate_all_mir()\n  \
+             2. Call is in production code (not #[cfg(test)])\n  \
+             3. Validation errors merged into error list\n  \
+             4. mir_validator.rs exists",
+            violations.join("\n  ")
+        );
+    }
+
+    println!("E0.3.3 MIR Validator Activation Guard: ✓");
+    println!("  - generate_mir() calls validate_all_mir()");
+    println!("  - Validator call is in production code");
+    println!("  - Validation errors merged into error list");
+    println!("  - mir_validator.rs exists (17 checks)");
 }

@@ -34,3 +34,8 @@ TECHNICAL_DEBT.md
 
 # Legacy docs tree at repo root; project docs live in wtd/docs/
 /docs/
+
+/*.txt
+/*.sha
+*.rmeta
+

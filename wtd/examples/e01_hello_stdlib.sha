@@ -1,0 +1,15 @@
+// E0.1 — Hello Stdlib: tests builtins through the Arena pipeline
+// Phase 1: print (int, string, float) + math (sqrt)
+
+دالة الرئيسه() -> فارغ {
+    // Print int
+    اطبع_عدد(42)
+
+    // Print float via sqrt
+    متغير ن = جذر(144.0)
+    اطبع_عشري(ن)
+
+    // Print string
+    اطبع_نص("=== Shahin E0.1 Stdlib Test ===")
+    اطبع_نص("All builtins working!")
+}

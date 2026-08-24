@@ -10,6 +10,7 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
     let mut _session = shahin::compiler_session::CompilerSession::default();
     let mut parser = shahin::parser::Parser::new(lexer, &mut _session, FileId::new());
     let program = parser.parse_program();
+    let parse_errors = parser.errors().clone();
     let normalized = shahin::normalizer::normalize_program(&program);
     let mut pool = InternPool::new();
     let mut spans = shahin::intern::SpanTable::new();
@@ -35,6 +36,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
     }
 
     pass.run(&arena, root, sym_strs);
+    if !parse_errors.is_empty() {
+        pass.ctx.valid = false;
+    }
     pass
 }
 
