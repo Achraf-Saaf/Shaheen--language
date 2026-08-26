@@ -38,6 +38,7 @@ pub mod diagnostics; // T2: Compiler Diagnostics Framework
 pub mod compiler_kpi;
 pub mod compiler_control_center; // Compiler Quality KPI Tracking
 pub mod typevar_audit; // INV-MD40: TypeVar Flow Audit
+pub mod match_checker; // E4-P2: Canonical match exhaustiveness + unreachable pattern checker
 pub mod type_inference; // T1-Gate Type Inference Module - Foundation for Type System Enhancement
 pub mod runtime_abi; // INV-RT-01..06: Runtime ABI Verification (P1)
 pub mod shadow_mode; // C2.5-B: Shadow / Comparison Mode for New Type Engine

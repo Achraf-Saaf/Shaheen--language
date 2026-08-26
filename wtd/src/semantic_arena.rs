@@ -358,6 +358,8 @@ pub struct SemanticArena {
     current_scope: ScopeId,
     next_type_var: usize,
     pool: InternPool,
+    /// P0-C: narrowed pattern variables from match arms — SymbolId → narrowed ArenaTypeKind
+    narrowed_pattern_vars: HashMap<SymbolId, ArenaTypeKind>,
 }
 
 impl SemanticArena {
@@ -414,6 +416,7 @@ impl SemanticArena {
             current_scope: global_scope,
             next_type_var: 0,
             pool: InternPool::new(),
+            narrowed_pattern_vars: HashMap::new(),
         };
         sa.register_primitive_types();
         sa
@@ -2898,6 +2901,51 @@ impl Default for SemanticArena {
     }
 }
 
+impl SemanticArena {
+    /// P0-C: Walk a pattern node and populate narrowed_pattern_vars for each
+    /// binding based on the discriminant's enum variant payload types.
+    fn narrow_pattern_bindings(&mut self, arena: &Arena<Node>, pattern_id: NodeId, disc_type: &ArenaTypeKind) {
+        match arena.get(pattern_id) {
+            Node::PatternEnum { name, variant, args, .. } => {
+                match disc_type {
+                    ArenaTypeKind::Enum(_, v) => {
+                        let variant_name = if self.pool.get(*variant).is_empty() { name } else { variant };
+                        if let Some(variant_info) = v.iter().find(|v| v.name == *variant_name) {
+                            for (arg_id, (_, field_tid)) in args.iter().zip(variant_info.fields.iter()) {
+                                if let Node::PatternIdentifier { name, .. } = arena.get(*arg_id) {
+                                    if let Some(field_kind) = self.types.get(field_tid.0).cloned() {
+                                        self.narrowed_pattern_vars.insert(*name, field_kind);
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    ArenaTypeKind::Optional(inner_tid) => {
+                        // `بعض(س)` on Optional(inner) → bind `س` to inner type
+                        if let Some(inner_kind) = self.types.get(inner_tid.0).cloned() {
+                            for arg_id in args {
+                                if let Node::PatternIdentifier { name, .. } = arena.get(*arg_id) {
+                                    self.narrowed_pattern_vars.insert(*name, inner_kind.clone());
+                                }
+                            }
+                        }
+                    },
+                    _ => return,
+                }
+            },
+            Node::PatternIdentifier { name, .. } => {
+                self.narrowed_pattern_vars.insert(*name, disc_type.clone());
+            },
+            Node::PatternOr { patterns, .. } => {
+                if let Some(first) = patterns.first() {
+                    self.narrow_pattern_bindings(arena, *first, disc_type);
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
 // ── ArenaTypeKind helpers ─────────────────────────────────────────
 
 impl ArenaTypeKind {
@@ -3648,7 +3696,12 @@ impl ArenaVisitor for SemanticArena {
         }
 
         if let Some(decl) = self.resolve(name) {
-            let decl_type = self.node_types.get(&decl.node).cloned();
+            // P0-C: if this name was narrowed by a pattern match, use the narrowed type
+            let decl_type = if let Some(narrowed) = self.narrowed_pattern_vars.get(&name) {
+                Some(narrowed.clone())
+            } else {
+                self.node_types.get(&decl.node).cloned()
+            };
             let decl_scope = decl.scope;
             if let Some(dt) = decl_type {
                 self.set_node_type(id, dt);
@@ -3945,17 +3998,22 @@ impl ArenaVisitor for SemanticArena {
         let disc_type = discriminant.and_then(|d| self.node_types.get(&d).cloned());
         let mut seen_case_values: Vec<i64> = Vec::new();
         for branch in branches {
+            let saved_narrowed = std::mem::take(&mut self.narrowed_pattern_vars);
             match &branch.kind {
                 ConditionalBranchKind::Condition(c) => {
                     let _ = self.visit_node(arena, *c);
-                    // Check condition is boolean
                     let ct = self.node_types.get(c).cloned();
                     if let Some(ct) = ct {
                         self.check_condition_boolean(&ct, Some(*c));
                     }
                 },
                 ConditionalBranchKind::IfLet(_name, init) => { let _ = self.visit_node(arena, *init); },
-                ConditionalBranchKind::Pattern(p) => { let _ = self.visit_node(arena, *p); },
+                ConditionalBranchKind::Pattern(p) => {
+                    let _ = self.visit_node(arena, *p);
+                    if let Some(ref dt) = disc_type {
+                        self.narrow_pattern_bindings(arena, *p, dt);
+                    }
+                },
                 ConditionalBranchKind::SwitchValue(v) => {
                     let _ = self.visit_node(arena, *v);
                     if is_switch {
@@ -3987,12 +4045,54 @@ impl ArenaVisitor for SemanticArena {
             self.push_scope();
             let _ = self.visit_node(arena, branch.consequence);
             self.pop_scope();
+            self.narrowed_pattern_vars = saved_narrowed;
         }
         if let Some(d) = default {
             self.push_scope();
             let _ = self.visit_node(arena, d);
             self.pop_scope();
         }
+
+        // ── E4-P2: Match exhaustiveness for normalized MatchExpression ──
+        let is_match = branches
+            .iter()
+            .any(|b| matches!(b.kind, ConditionalBranchKind::Pattern(_)));
+        if is_match {
+            if let Some(dt) = disc_type.clone() {
+                let skippable = |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
+                if !skippable(&dt) {
+                    let has_default = default.is_some();
+                    let pattern_diags = crate::match_checker::check_match_conditional(
+                        &dt, branches, has_default, arena, &self.pool,
+                    );
+                    for d in pattern_diags {
+                        self.error(d.message, d.node);
+                    }
+                    // Arm type consistency for Pattern branches
+                    let pattern_bodies: Vec<NodeId> = branches
+                        .iter()
+                        .filter_map(|b| {
+                            if matches!(b.kind, ConditionalBranchKind::Pattern(_)) {
+                                Some(b.consequence)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    if pattern_bodies.len() > 1 {
+                        let body_types: Vec<ArenaTypeKind> = pattern_bodies
+                            .iter()
+                            .map(|bid| self.node_types.get(bid).cloned().unwrap_or(ArenaTypeKind::Unknown))
+                            .collect();
+                        let type_diags = crate::match_checker::check_arm_types(&body_types, &pattern_bodies);
+                        for d in type_diags {
+                            self.error(d.message, d.node);
+                        }
+                    }
+                }
+            }
+        }
+
         ((), WalkControl::Continue)
     }
 
@@ -4525,6 +4625,22 @@ impl ArenaVisitor for SemanticArena {
             _ => ArenaTypeKind::Unknown,
         };
         self.set_node_type(id, inner);
+        ((), WalkControl::Continue)
+    }
+
+    fn visit_optional_value(
+        &mut self, arena: &Arena<Node>, id: NodeId, inner: Option<NodeId>,
+    ) -> ((), WalkControl) {
+        self.node_scopes.insert(id, self.current_scope);
+        let inner_type_id = if let Some(inner) = inner {
+            self.visit_node(arena, inner);
+            let inner_tid = self.node_types.get(&inner).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            self.intern_type(inner_tid)
+        } else {
+            // None literal: Optional(Unknown)
+            self.intern_type(ArenaTypeKind::Unknown)
+        };
+        self.set_node_type(id, ArenaTypeKind::Optional(inner_type_id));
         ((), WalkControl::Continue)
     }
 

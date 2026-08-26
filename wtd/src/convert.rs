@@ -481,8 +481,7 @@ fn convert_expr(expr: &dyn Expression, arena: &mut Arena<Node>, pool: &mut Inter
         arena.alloc(Node::Identifier { name, span })
     } else if let Some(e) = any.downcast_ref::<NoneExpression>() {
         let span = real_span(spans, e.span, resolver);
-        let name = pool.intern("لا_شئ");
-        arena.alloc(Node::Identifier { name, span })
+        arena.alloc(Node::OptionalValue { inner: None, span })
     } else if let Some(e) = any.downcast_ref::<NullExpression>() {
         let span = real_span(spans, e.span, resolver);
         let name = pool.intern("فارغ");
@@ -562,7 +561,9 @@ fn convert_expr(expr: &dyn Expression, arena: &mut Arena<Node>, pool: &mut Inter
         let body = convert_stmt(&e.body, arena, pool, spans, resolver);
         arena.alloc(Node::CallExpression { function, arguments: vec![count, body], generic_args: vec![], span })
     } else if let Some(e) = any.downcast_ref::<SomeExpression>() {
-        convert_expr(e.value.as_ref(), arena, pool, spans, resolver)
+        let span = real_span(spans, e.span, resolver);
+        let inner = convert_expr(e.value.as_ref(), arena, pool, spans, resolver);
+        arena.alloc(Node::OptionalValue { inner: Some(inner), span })
     } else if let Some(e) = any.downcast_ref::<SliceExpression>() {
         convert_expr(e.array.as_ref(), arena, pool, spans, resolver)
     } else if let Some(e) = any.downcast_ref::<CastExpression>() {

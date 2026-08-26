@@ -246,6 +246,10 @@ pub enum Node {
         target: NodeId,
         span: SpanId,
     },
+    OptionalValue {
+        inner: Option<NodeId>,
+        span: SpanId,
+    },
 
     // ═══ Patterns ══════════════════════════════════════════════════
     PatternIdentifier {
@@ -509,6 +513,9 @@ impl fmt::Display for Node {
                 if *mutable { write!(f, "RefMut") } else { write!(f, "Ref") }
             },
             Node::DereferenceExpression { .. } => write!(f, "Deref"),
+            Node::OptionalValue { inner, .. } => {
+                if inner.is_some() { write!(f, "SomeVal") } else { write!(f, "NoneVal") }
+            },
         }
     }
 }
@@ -576,6 +583,7 @@ pub fn get_node_span(node: &Node) -> SpanId {
         | Node::FieldAccess { span, .. }
         | Node::MethodCall { span, .. }
         | Node::ReferenceExpression { span, .. }
-        | Node::DereferenceExpression { span, .. } => *span,
+        | Node::DereferenceExpression { span, .. }
+        | Node::OptionalValue { span, .. } => *span,
     }
 }

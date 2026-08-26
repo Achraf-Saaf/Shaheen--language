@@ -99,6 +99,7 @@ pub trait ArenaVisitor {
             Node::StructFieldValue { name, value, .. } => self.visit_struct_field_value(arena, id, *name, *value),
             Node::ReferenceExpression { target, mutable, .. } => self.visit_reference_expression(arena, id, *target, *mutable),
             Node::DereferenceExpression { target, .. } => self.visit_dereference_expression(arena, id, *target),
+            Node::OptionalValue { inner, .. } => self.visit_optional_value(arena, id, *inner),
             Node::FunctionDeclaration { name, params, return_type, body, is_public, is_async, generics, .. } => {
                 self.visit_function_declaration(arena, id, *name, params, *return_type, *body, *is_public, *is_async, generics)
             }
@@ -323,6 +324,10 @@ pub trait ArenaVisitor {
     }
     fn visit_dereference_expression(&mut self, arena: &Arena<Node>, id: NodeId, target: NodeId) -> (Self::Output, WalkControl) {
         self.visit_node(arena, target);
+        self.visit_default(arena, id)
+    }
+    fn visit_optional_value(&mut self, arena: &Arena<Node>, id: NodeId, inner: Option<NodeId>) -> (Self::Output, WalkControl) {
+        if let Some(inner) = inner { self.visit_node(arena, inner); }
         self.visit_default(arena, id)
     }
     fn visit_function_declaration(&mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, params: &[NodeId], _return_type: Option<NodeId>, body: NodeId, _is_public: bool, _is_async: bool, _generics: &[NodeId]) -> (Self::Output, WalkControl) {

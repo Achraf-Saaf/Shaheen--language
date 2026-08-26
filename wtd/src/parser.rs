@@ -1,4 +1,4 @@
-use crate::ast::{Identifier, Program, Statement, VarStatement, ConstStatement, Expression, IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral, ArrayLiteral, IndexExpression, SliceExpression, ForStatement, CForStatement, PrintStatement, InputStatement, FunctionStatement, FunctionParameter, PrefixExpression, InfixExpression, ExpressionStatement, BlockStatement, IfExpression, FunctionLiteral, CallExpression, ReturnStatement, UnsafeBlockStatement, WhileExpression, RepeatExpression, ExternStatement, StructStatement, StructField, StructLiteral, StructFieldValue, FieldAccess, EnumStatement, EnumVariant, MatchExpression, MatchArm, ImplStatement, ImplTraitStatement, MethodCall, TryCatchExpression, ThrowExpression, TypeAliasStatement, TraitStatement, TraitMethod, TraitAssociatedType, TraitBound, AwaitExpression, BlockExpression, ImportStatement, CastExpression, Pattern, BreakStatement, ContinueStatement, SwitchStatement, SwitchArm, NullExpression, ReferenceExpression, ClosureLiteral, Receiver, StructMethod, TypeParameter, TypeParameterKind};
+use crate::ast::{Identifier, Program, Statement, VarStatement, ConstStatement, Expression, IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral, ArrayLiteral, IndexExpression, SliceExpression, ForStatement, CForStatement, PrintStatement, InputStatement, FunctionStatement, FunctionParameter, PrefixExpression, InfixExpression, ExpressionStatement, BlockStatement, IfExpression, FunctionLiteral, CallExpression, ReturnStatement, UnsafeBlockStatement, WhileExpression, RepeatExpression, ExternStatement, StructStatement, StructField, StructLiteral, StructFieldValue, FieldAccess, EnumStatement, EnumVariant, MatchExpression, MatchArm, ImplStatement, ImplTraitStatement, MethodCall, TryCatchExpression, ThrowExpression, TypeAliasStatement, TraitStatement, TraitMethod, TraitAssociatedType, TraitBound, AwaitExpression, BlockExpression, ImportStatement, CastExpression, Pattern, BreakStatement, ContinueStatement, SwitchStatement, SwitchArm, NullExpression, ReferenceExpression, ClosureLiteral, Receiver, StructMethod, TypeParameter, TypeParameterKind, SomeExpression, NoneExpression};
 use crate::lexer::Lexer;
 use crate::token::Token;
 use crate::source_manager::{SourceSpan, FileId, BytePos};
@@ -1250,6 +1250,14 @@ impl<'a> Parser<'a> {
                 span: self.cur_span(),
                 token: self.cur_token.clone(),
             }) as Box<dyn Expression>),
+            Token::None => {
+                let expr = Box::new(NoneExpression {
+                    span: self.cur_span(),
+                    token: self.cur_token.clone(),
+                }) as Box<dyn Expression>;
+                Some(expr)
+            }
+            Token::Some => self.parse_some_expression(),
             Token::Ampersand => self.parse_reference_expression(),
             Token::MutRef => self.parse_mut_reference_expression(),
             Token::Pipe => {
@@ -1523,6 +1531,26 @@ impl<'a> Parser<'a> {
         }
 
         expression
+    }
+
+    fn parse_some_expression(&mut self) -> Option<Box<dyn Expression>> {
+        let token = self.cur_token.clone();
+        self.next_token();
+        if !self.current_token_is(Token::LParen) {
+            self.push_error(format!("توقع ( بعد بعض لكن وجدنا {:?}", self.cur_token));
+            return None;
+        }
+        self.next_token();
+        let value = match self.parse_expression(Precedence::Lowest) {
+            Some(v) => v,
+            None => return None,
+        };
+        let span = self.cur_span();
+        if !self.expect_peek(Token::RParen) {
+            return None;
+        }
+        self.next_token();
+        Some(Box::new(SomeExpression { token, value, span }) as Box<dyn Expression>)
     }
 
     fn parse_if_expression(&mut self) -> Option<Box<dyn Expression>> {
@@ -3238,6 +3266,41 @@ impl<'a> Parser<'a> {
             }
             Token::False => {
                 Some(Pattern::BoolLiteral(false))
+            }
+            Token::Some => {
+                // بعض(绑定) → خيار::بعض pattern
+                self.next_token(); // advance past Some to (
+                if !self.current_token_is(Token::LParen) {
+                    self.push_error(format!("توقع ( بعد بعض في النمط لكن وجدنا {:?}", self.cur_token));
+                    return None;
+                }
+                self.next_token(); // advance past ( to first binding
+                let mut bindings = Vec::new();
+                while !self.current_token_is(Token::RParen) && !self.current_token_is(Token::EOF) {
+                    if let Some(sub) = self.parse_match_pattern() {
+                        bindings.push(sub.string());
+                    } else {
+                        self.push_error(format!("خطأ: رابط غير صالح داخل بعض: {:?}", self.cur_token));
+                        return None;
+                    }
+                    if self.peek_token_is(Token::Comma) {
+                        self.next_token();
+                    }
+                    self.next_token();
+                }
+                // cur_token is now RParen — same as existing EnumTuple handler
+                Some(Pattern::EnumTuple {
+                    enum_name: "خيار".to_string(),
+                    variant: "بعض".to_string(),
+                    bindings,
+                })
+            }
+            Token::None => {
+                // لا_شئ → خيار::لا_شئ pattern (no advance — caller handles it)
+                Some(Pattern::EnumUnit {
+                    enum_name: "خيار".to_string(),
+                    variant: "لا_شئ".to_string(),
+                })
             }
             _ => None,
         }

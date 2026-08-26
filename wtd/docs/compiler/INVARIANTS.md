@@ -478,6 +478,25 @@ Trait resolution must use TraitId and TypeId for all lookups after name resoluti
 
 ---
 
+## E3 Closure: Pattern-Match Narrowing Authority
+
+### E3-CLOSURE-1: Optional Type Narrowing
+
+**Invariant:** When matching on a value of type `Optional(T)` with the pattern `بعض(بinded)`, the bound variable MUST have type `T` (the inner type), not `Optional(T)` or an unconstrained TypeVar.
+
+**Authority:** `semantic_arena.rs` → `narrow_pattern_bindings` (line ~2907) and `visit_identifier` (line ~3687)
+
+**Implementation Chain:**
+1. Parser (`parser.rs`): `Token::Some` → `parse_some_expression()` → `SomeExpression`; `Token::None` → `NoneExpression`; both as prefix expressions and match patterns
+2. Converter (`convert.rs`): `SomeExpression` → `Node::OptionalValue { inner: Some(...) }`; `NoneExpression` → `Node::OptionalValue { inner: None }`
+3. Semantic arena (`semantic_arena.rs`): `visit_optional_value` → types node as `Optional(inner_type)`
+4. Pattern matching (`semantic_arena.rs`): `narrow_pattern_bindings` handles `Optional(T)` discriminant by extracting inner type for `PatternEnum` args
+5. Variable resolution (`semantic_arena.rs`): `visit_identifier` checks `narrowed_pattern_vars` before declaration type
+
+**Verification:** `e3_type_safety_closure.rs` — 6 P0-C tests + 2 cross-cutting tests
+
+---
+
 ## Invariant Verification
 
 Each invariant is verified by at least one of:
