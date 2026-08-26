@@ -3205,6 +3205,9 @@ impl<'a> Parser<'a> {
             Token::Number(n) => {
                 Some(Pattern::IntLiteral(*n))
             }
+            Token::StringLiteral(s) => {
+                Some(Pattern::StrLiteral(s.clone()))
+            }
             Token::Identifier(s) => {
                 if s == "_" {
                     Some(Pattern::Wildcard)

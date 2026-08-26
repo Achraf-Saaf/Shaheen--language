@@ -227,11 +227,11 @@ fn check_exhaustiveness(
                 .map(|v| pool.get(*v).to_string())
                 .collect();
             let has_some = covered_names.iter().any(|n| n == "بعض");
-            let has_none = covered_names.iter().any(|n| n == "لا_شيء");
+            let has_none = covered_names.iter().any(|n| n == "لا_شئ");
             if !has_some || !has_none {
                 let mut missing = Vec::new();
                 if !has_some { missing.push("بعض(...)".to_string()); }
-                if !has_none { missing.push("لا_شيء".to_string()); }
+                if !has_none { missing.push("لا_شئ".to_string()); }
                 diagnostics.push(MatchDiagnostic {
                     message: format!(
                         "تعبير 'طابق' للنوع الاختياري غير شامل. يفتقد: {}",
@@ -398,7 +398,7 @@ mod tests {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
         let sym_a = pool.intern("بعض");
-        let sym_b = pool.intern("لا_شيء");
+        let sym_b = pool.intern("لا_شئ");
         let sym_t = pool.intern("خيار");
         let enum_ty = ArenaTypeKind::Enum(sym_t, vec![
             crate::semantic_arena::ArenaEnumVariantInfo {
@@ -413,7 +413,7 @@ mod tests {
         let arm = arena.alloc(Node::MatchArm { pattern: pat, guard: None, body, span: sp() });
         let diagnostics = check_match(&enum_ty, &[arm], &arena, &pool);
         assert_eq!(diagnostics.len(), 1);
-        assert!(diagnostics[0].message.contains("لا_شيء"));
+        assert!(diagnostics[0].message.contains("لا_شئ"));
     }
 
     #[test]
@@ -542,5 +542,82 @@ mod tests {
         let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
         let diagnostics = check_match(&ArenaTypeKind::Str, &[arm1, arm2, w_arm], &arena, &pool);
         assert!(diagnostics.is_empty(), "two distinct strings + wildcard should be valid");
+    }
+
+    #[test]
+    fn string_no_wildcard_conditional_exhaustiveness() {
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        let s1 = pool.intern("مرحبا");
+        let s2 = pool.intern("عالم");
+        let body = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
+        let lit1 = arena.alloc(Node::StringLiteral { value: s1, span: sp() });
+        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
+        let lit2 = arena.alloc(Node::StringLiteral { value: s2, span: sp() });
+        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
+        let branches = vec![
+            crate::ast_arena::ConditionalBranch {
+                kind: ConditionalBranchKind::Pattern(pat1),
+                consequence: body,
+            },
+            crate::ast_arena::ConditionalBranch {
+                kind: ConditionalBranchKind::Pattern(pat2),
+                consequence: body,
+            },
+        ];
+        let diagnostics = check_match_conditional(
+            &ArenaTypeKind::Str, &branches, false, &arena, &pool,
+        );
+        assert_eq!(diagnostics.len(), 1, "string match without wildcard should error");
+    }
+
+    #[test]
+    fn string_duplicate_conditional_redundancy() {
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        let s = pool.intern("foo");
+        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
+        let lit1 = arena.alloc(Node::StringLiteral { value: s, span: sp() });
+        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
+        let lit2 = arena.alloc(Node::StringLiteral { value: s, span: sp() });
+        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
+        let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
+        let branches = vec![
+            crate::ast_arena::ConditionalBranch {
+                kind: ConditionalBranchKind::Pattern(pat1),
+                consequence: body,
+            },
+            crate::ast_arena::ConditionalBranch {
+                kind: ConditionalBranchKind::Pattern(pat2),
+                consequence: body,
+            },
+            crate::ast_arena::ConditionalBranch {
+                kind: ConditionalBranchKind::Pattern(w_pat),
+                consequence: body,
+            },
+        ];
+        let diagnostics = check_match_conditional(
+            &ArenaTypeKind::Str, &branches, false, &arena, &pool,
+        );
+        assert_eq!(diagnostics.len(), 1, "duplicate string in conditional should error");
+    }
+
+    #[test]
+    fn bool_incomplete_conditional_exhaustiveness() {
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        let body = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
+        let t_lit = arena.alloc(Node::BoolLiteral { value: true, span: sp() });
+        let t_pat = arena.alloc(Node::PatternLiteral { value: t_lit, span: sp() });
+        let branches = vec![
+            crate::ast_arena::ConditionalBranch {
+                kind: ConditionalBranchKind::Pattern(t_pat),
+                consequence: body,
+            },
+        ];
+        let diagnostics = check_match_conditional(
+            &ArenaTypeKind::Boolean, &branches, false, &arena, &pool,
+        );
+        assert_eq!(diagnostics.len(), 1, "bool match missing arm should error");
     }
 }
