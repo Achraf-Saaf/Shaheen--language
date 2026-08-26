@@ -167,6 +167,36 @@ const C2_MATCH: &[Probe] = &[
         expect_ok: true,
         note: "nested match = allowed",
     },
+    Probe {
+        name: "c2_9_match_string_wildcard",
+        src: "دالة main() -> عدد { طابق \"مرحبا\" { \"مرحبا\" => 1, _ => 2 } ارجع 0 }",
+        expect_ok: true,
+        note: "string match with wildcard = allowed",
+    },
+    Probe {
+        name: "c2_10_match_string_no_wildcard",
+        src: "دالة main() -> عدد { طابق \"مرحبا\" { \"مرحبا\" => 1, \"عالم\" => 2 } ارجع 0 }",
+        expect_ok: false,
+        note: "string match without wildcard = REJECTED (requires wildcard)",
+    },
+    Probe {
+        name: "c2_11_match_number_wildcard",
+        src: "دالة main() -> عدد { طابق 1 { 1 => 1, 2 => 2, _ => 3 } ارجع 0 }",
+        expect_ok: true,
+        note: "number match with wildcard = allowed",
+    },
+    Probe {
+        name: "c2_12_match_number_no_wildcard",
+        src: "دالة main() -> عدد { طابق 1 { 1 => 1, 2 => 2 } ارجع 0 }",
+        expect_ok: false,
+        note: "number match without wildcard = REJECTED (requires wildcard)",
+    },
+    Probe {
+        name: "c2_13_match_string_duplicate",
+        src: "دالة main() -> عدد { طابق \"مرحبا\" { \"مرحبا\" => 1, \"مرحبا\" => 2, _ => 3 } ارجع 0 }",
+        expect_ok: false,
+        note: "duplicate string pattern = REJECTED (redundant pattern)",
+    },
 ];
 
 // ────────────────────────────────────────────────────────────────

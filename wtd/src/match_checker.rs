@@ -30,6 +30,8 @@ pub enum PatternKind {
 struct PatternCoverage {
     covered_variants: std::collections::HashSet<SymbolId>,
     covered_bools: std::collections::HashSet<bool>,
+    covered_numbers: std::collections::HashSet<i64>,
+    covered_strings: std::collections::HashSet<SymbolId>,
     has_catch_all: bool,
 }
 
@@ -38,6 +40,8 @@ impl PatternCoverage {
         Self {
             covered_variants: std::collections::HashSet::new(),
             covered_bools: std::collections::HashSet::new(),
+            covered_numbers: std::collections::HashSet::new(),
+            covered_strings: std::collections::HashSet::new(),
             has_catch_all: false,
         }
     }
@@ -141,8 +145,25 @@ fn analyze_patterns(
                 }
                 cov.covered_bools.insert(*v);
             }
-            PatternKind::NumberLiteral(_) => {}
-            PatternKind::StringLiteral(_) | PatternKind::Other => {
+            PatternKind::NumberLiteral(v) => {
+                if cov.covered_numbers.contains(v) {
+                    diagnostics.push(MatchDiagnostic {
+                        message: "نمط طابق غير قابل للوصول (redundant pattern)".to_string(),
+                        node: Some(pi.node),
+                    });
+                }
+                cov.covered_numbers.insert(*v);
+            }
+            PatternKind::StringLiteral(s) => {
+                if cov.covered_strings.contains(s) {
+                    diagnostics.push(MatchDiagnostic {
+                        message: "نمط طابق غير قابل للوصول (redundant pattern)".to_string(),
+                        node: Some(pi.node),
+                    });
+                }
+                cov.covered_strings.insert(*s);
+            }
+            PatternKind::Other => {
                 cov.has_catch_all = true;
             }
         }
@@ -393,5 +414,133 @@ mod tests {
         let diagnostics = check_match(&enum_ty, &[arm], &arena, &pool);
         assert_eq!(diagnostics.len(), 1);
         assert!(diagnostics[0].message.contains("لا_شيء"));
+    }
+
+    #[test]
+    fn pattern_info_number_literal() {
+        let mut arena = Arena::new();
+        let pool = InternPool::new();
+        let lit = arena.alloc(Node::NumberLiteral { value: 42, span: sp() });
+        let pat = arena.alloc(Node::PatternLiteral { value: lit, span: sp() });
+        let info = extract_pattern_info(pat, &arena, &pool);
+        assert_eq!(info.kind, PatternKind::NumberLiteral(42));
+    }
+
+    #[test]
+    fn pattern_info_string_literal() {
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        let sym = pool.intern("مرحبا");
+        let lit = arena.alloc(Node::StringLiteral { value: sym, span: sp() });
+        let pat = arena.alloc(Node::PatternLiteral { value: lit, span: sp() });
+        let info = extract_pattern_info(pat, &arena, &pool);
+        assert_eq!(info.kind, PatternKind::StringLiteral(sym));
+    }
+
+    #[test]
+    fn number_literal_no_redundancy_across_values() {
+        let mut arena = Arena::new();
+        let pool = InternPool::new();
+        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
+        let lit1 = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
+        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
+        let arm1 = arena.alloc(Node::MatchArm { pattern: pat1, guard: None, body, span: sp() });
+        let lit2 = arena.alloc(Node::NumberLiteral { value: 2, span: sp() });
+        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
+        let arm2 = arena.alloc(Node::MatchArm { pattern: pat2, guard: None, body, span: sp() });
+        let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let diagnostics = check_match(&ArenaTypeKind::Number, &[arm1, arm2, w_arm], &arena, &pool);
+        assert!(diagnostics.is_empty(), "distinct number literals + wildcard should be clean");
+    }
+
+    #[test]
+    fn number_literal_duplicate_redundancy() {
+        let mut arena = Arena::new();
+        let pool = InternPool::new();
+        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
+        let lit1 = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
+        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
+        let arm1 = arena.alloc(Node::MatchArm { pattern: pat1, guard: None, body, span: sp() });
+        let lit2 = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
+        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
+        let arm2 = arena.alloc(Node::MatchArm { pattern: pat2, guard: None, body, span: sp() });
+        let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let diagnostics = check_match(&ArenaTypeKind::Number, &[arm1, arm2, w_arm], &arena, &pool);
+        assert_eq!(diagnostics.len(), 1, "duplicate number literal should be flagged");
+        assert!(diagnostics[0].message.contains("غير قابل للوصول"));
+    }
+
+    #[test]
+    fn string_literal_no_redundancy_across_values() {
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        let s1 = pool.intern("foo");
+        let s2 = pool.intern("bar");
+        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
+        let lit1 = arena.alloc(Node::StringLiteral { value: s1, span: sp() });
+        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
+        let arm1 = arena.alloc(Node::MatchArm { pattern: pat1, guard: None, body, span: sp() });
+        let lit2 = arena.alloc(Node::StringLiteral { value: s2, span: sp() });
+        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
+        let arm2 = arena.alloc(Node::MatchArm { pattern: pat2, guard: None, body, span: sp() });
+        let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let diagnostics = check_match(&ArenaTypeKind::Str, &[arm1, arm2, w_arm], &arena, &pool);
+        assert!(diagnostics.is_empty(), "distinct string literals + wildcard should be clean");
+    }
+
+    #[test]
+    fn string_literal_duplicate_redundancy() {
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        let s = pool.intern("foo");
+        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
+        let lit1 = arena.alloc(Node::StringLiteral { value: s, span: sp() });
+        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
+        let arm1 = arena.alloc(Node::MatchArm { pattern: pat1, guard: None, body, span: sp() });
+        let lit2 = arena.alloc(Node::StringLiteral { value: s, span: sp() });
+        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
+        let arm2 = arena.alloc(Node::MatchArm { pattern: pat2, guard: None, body, span: sp() });
+        let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let diagnostics = check_match(&ArenaTypeKind::Str, &[arm1, arm2, w_arm], &arena, &pool);
+        assert_eq!(diagnostics.len(), 1, "duplicate string literal should be flagged");
+        assert!(diagnostics[0].message.contains("غير قابل للوصول"));
+    }
+
+    #[test]
+    fn string_literal_not_treated_as_catch_all() {
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        let s = pool.intern("foo");
+        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
+        let lit = arena.alloc(Node::StringLiteral { value: s, span: sp() });
+        let pat = arena.alloc(Node::PatternLiteral { value: lit, span: sp() });
+        let arm = arena.alloc(Node::MatchArm { pattern: pat, guard: None, body, span: sp() });
+        let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let diagnostics = check_match(&ArenaTypeKind::Str, &[arm, w_arm], &arena, &pool);
+        assert!(diagnostics.is_empty(), "string literal + wildcard should be valid");
+    }
+
+    #[test]
+    fn string_literal_with_wildcard_not_redundant() {
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        let s1 = pool.intern("foo");
+        let s2 = pool.intern("bar");
+        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
+        let lit1 = arena.alloc(Node::StringLiteral { value: s1, span: sp() });
+        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
+        let arm1 = arena.alloc(Node::MatchArm { pattern: pat1, guard: None, body, span: sp() });
+        let lit2 = arena.alloc(Node::StringLiteral { value: s2, span: sp() });
+        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
+        let arm2 = arena.alloc(Node::MatchArm { pattern: pat2, guard: None, body, span: sp() });
+        let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let diagnostics = check_match(&ArenaTypeKind::Str, &[arm1, arm2, w_arm], &arena, &pool);
+        assert!(diagnostics.is_empty(), "two distinct strings + wildcard should be valid");
     }
 }
