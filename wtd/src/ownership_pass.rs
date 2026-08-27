@@ -55,6 +55,11 @@ pub struct OwnershipPass {
     /// Used to reject returning a reference to a variable declared inside the
     /// function body (the reference would escape the function's scope).
     function_scope_stack: Vec<usize>,
+    /// P0-B: when visiting a ConditionalExpression's Pattern branches, this
+    /// holds the discriminant's NodeId so that `visit_pattern_identifier`
+    /// can declare the binding using the canonical path and so that the
+    /// discriminant can be moved (consumed) by the match.
+    current_pattern_discriminant: Option<NodeId>,
 }
 
 impl OwnershipPass {
@@ -74,6 +79,7 @@ impl OwnershipPass {
             spans: None,
             suppress_last_use: false,
             function_scope_stack: Vec::new(),
+            current_pattern_discriminant: None,
         };
         pass.enter_scope();
         pass
@@ -626,6 +632,18 @@ impl ArenaVisitor for OwnershipPass {
             return ((), WalkControl::Continue);
         }
 
+        // P0-B: detect whether this conditional has Pattern branches that
+        // consume the discriminant. If the discriminant is non-Copy, the
+        // match consumes it — we must move it in each Pattern branch.
+        let has_pattern_branches = branches.iter().any(|b|
+            matches!(&b.kind, ConditionalBranchKind::Pattern(_))
+        );
+        let discriminant_is_non_copy = discriminant.map_or(false, |d| {
+            let tid = self.type_id_for(d);
+            !self.type_props.is_copy(tid)
+        });
+        let should_consume_discriminant = has_pattern_branches && discriminant_is_non_copy;
+
         // R7: path-sensitive branch analysis. Each branch is analyzed from the
         // SAME pre-branch state (moves along one path must not leak into the
         // other path's analysis), then the branch end-states are joined:
@@ -640,7 +658,26 @@ impl ArenaVisitor for OwnershipPass {
             match &branch.kind {
                 ConditionalBranchKind::Condition(c) => { self.visit_node(arena, *c); },
                 ConditionalBranchKind::IfLet(_, v) => { self.visit_node(arena, *v); },
-                ConditionalBranchKind::Pattern(p) => { self.visit_node(arena, *p); },
+                ConditionalBranchKind::Pattern(p) => {
+                    // P0-B: set discriminant context so visit_pattern_identifier
+                    // can declare bindings using the canonical path.
+                    self.current_pattern_discriminant = discriminant;
+                    self.visit_node(arena, *p);
+                    self.current_pattern_discriminant = None;
+                    // P0-B: consume the discriminant if non-Copy. The match
+                    // destructures the scrutinee — this is a move, regardless
+                    // of which arm is taken. Done per-branch (snapshot restore
+                    // ensures each branch starts from the same pre-state, so
+                    // the moves are independent and the join correctly merges
+                    // them: moved ∪ moved = moved).
+                    if should_consume_discriminant {
+                        if let Some(d) = discriminant {
+                            if let Node::Identifier { name, .. } = arena.get(d) {
+                                self.resolve_and_move(arena, *name, 0xFFFF, d);
+                            }
+                        }
+                    }
+                },
                 ConditionalBranchKind::SwitchValue(v) => { self.visit_node(arena, *v); },
                 ConditionalBranchKind::Default => {},
             }
@@ -1082,6 +1119,33 @@ impl ArenaVisitor for OwnershipPass {
                     }
                 }
             }
+        }
+        ((), WalkControl::Continue)
+    }
+
+    // ── Pattern bindings (P0-B) ────────────────────────────────
+
+    /// P0-B: Declare a pattern binding using the canonical declaration path.
+    /// Called when visiting `PatternIdentifier` inside a `ConditionalBranchKind::Pattern`.
+    /// The binding is declared as immutable; type defaults to move-type (type_id 0,
+    /// non-Copy) which is conservative — correct for non-Copy discriminants and may
+    /// produce false-positive move errors for Copy discriminants (sound but imprecise).
+    fn visit_pattern_identifier(
+        &mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId,
+    ) -> ((), WalkControl) {
+        if self.current_pattern_discriminant.is_some() {
+            let name_str = self.sym_str(name);
+            // type_id 0: unregistered → TypePropertyMap::get returns move_type() (non-Copy).
+            // Conservative: treats the binding as non-Copy, which is correct for
+            // Option<نص>, Option<هيكل>, etc. May over-reject for Option<عدد> but
+            // that's sound (no use-after-move possible).
+            let type_id = 0usize;
+            let props = self.type_props.get(type_id);
+            self.ctx.declare_variable(
+                name, id, type_id, self.scope_stack.len(),
+                SpanId(0xFFFF), false, &name_str, props,
+            );
+            self.scope_declare(name, id);
         }
         ((), WalkControl::Continue)
     }
