@@ -2577,6 +2577,43 @@ impl SemanticArena {
     /// to TypeVars, and maps the corresponding generic parameter name to the
     /// argument type at the same position. This avoids positional assumptions about
     /// which argument maps to which generic parameter.
+    fn push_generic_instantiation(
+        &mut self,
+        fn_name_str: &str,
+        function_id: Option<crate::symbol_identity::SymbolId>,
+        param_map: Vec<(String, String)>,
+        id: NodeId,
+    ) {
+        // GAP-01 FIX: Early trait bound enforcement in Semantic phase.
+        if let Some(gp) = self.lookup_generic_function_legacy(fn_name_str).map(|v| v.to_vec()) {
+            for (param_name, concrete_name) in &param_map {
+                if let Some(info) = gp.iter().find(|g| &g.name == param_name) {
+                    for bound in &info.bounds {
+                        let has_impl = self.has_trait_impl_legacy(bound, concrete_name)
+                            || self.generic_impl_could_satisfy(bound, concrete_name);
+                        if !has_impl {
+                            let msg = format!(
+                                "النوع '{}' لا يحقق القيد المطلوب '{}' للمعامل العام '{}' في الدالة '{}'",
+                                concrete_name, bound, param_name, fn_name_str
+                            );
+                            self.error(msg, Some(id));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(sym_id) = function_id {
+            self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
+        } else {
+            #[cfg(test)]
+            {
+                self.instantiation_requests.push((InstantiationTarget::FunctionName(fn_name_str.to_string()), param_map));
+            }
+            #[cfg(not(test))]
+            {}
+        }
+    }
+
     fn build_param_name_map(
         &self,
         arena: &Arena<Node>,
@@ -4225,54 +4262,33 @@ impl ArenaVisitor for SemanticArena {
                 // I11.0.5 Phase 4.4B.1: Use FunctionId instead of FunctionName
                 let function_id = self.symbols.lookup(&fn_name_str, crate::symbol_identity::SymbolKind::Function, None);
                 
-                // Prefer explicit type args (from foo<عدد, نص>(x)) over inference from argument types
-                let param_map = if explicit_type_arg_names.len() == 1
-                    && explicit_type_arg_names[0].is_empty() {
-                    // Empty explicit args — fall back to inference
-                    self.build_param_name_map_from_type_names(arena, *fn_name, &[])
-                } else if !explicit_type_arg_names.is_empty() {
-                    // Use explicit type args directly
-                    self.build_param_name_map_from_type_names(arena, *fn_name, &explicit_type_arg_names)
-                } else {
-                    // Fall back to type inference from argument types
-                    self.build_param_name_map(arena, *fn_name, &arg_types)
-                };
-                if !param_map.is_empty() {
-                    // GAP-01 FIX: Early trait bound enforcement in Semantic phase.
-                    // I8.3: Before registering instantiation, verify that all declared trait bounds
-                    // are satisfied by the concrete type arguments. This catches the error in the
-                    // semantic phase (proper place) rather than relying on MIR monomorphization
-                    // which only works when instantiation_requests reach Phase 5 end-to-end.
-                    if let Some(gp) = self.lookup_generic_function_legacy(&fn_name_str).map(|v| v.to_vec()) {
-                        for (param_name, concrete_name) in &param_map {
-                            if let Some(info) = gp.iter().find(|g| &g.name == param_name) {
-                                for bound in &info.bounds {
-                                    let has_impl = self.has_trait_impl_legacy(bound, concrete_name)
-                                        || self.generic_impl_could_satisfy(bound, concrete_name);
-                                    if !has_impl {
-                                        let msg = format!(
-                                            "النوع '{}' لا يحقق القيد المطلوب '{}' للمعامل العام '{}' في الدالة '{}'",
-                                            concrete_name, bound, param_name, fn_name_str
-                                        );
-                                        self.error(msg, Some(id));
-                                    }
-                                }
-                            }
+                // ADV05-b FIX: validate generic arity — explicit or inferred.
+                if let Some(infos) = self.generic_functions.get(&fn_name_str) {
+                    let expected = infos.len();
+                    if !explicit_type_arg_names.is_empty() && explicit_type_arg_names.len() != expected {
+                        // Turbofish arity mismatch (e.g. foo::<عدد, نص>(x) for fn foo<ت>(x))
+                        let msg = format!(
+                            "الدالة '{}' تتطلب {} معاملات نوع صريحة لكن تم تقديم {}",
+                            fn_name_str, expected, explicit_type_arg_names.len()
+                        );
+                        self.error(msg, Some(id));
+                    } else if !explicit_type_arg_names.is_empty() {
+                        // Explicit arity matches — use the explicit map
+                        let param_map = self.build_param_name_map_from_type_names(arena, *fn_name, &explicit_type_arg_names);
+                        if !param_map.is_empty() {
+                            self.push_generic_instantiation(&fn_name_str, function_id, param_map, id);
                         }
-                    }
-
-                    // I11.0.5 Phase 4.4B.1: Use FunctionId only in production, FunctionName as test fallback
-                    if let Some(sym_id) = function_id {
-                        self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
                     } else {
-                        #[cfg(test)]
-                        {
-                            self.instantiation_requests.push((InstantiationTarget::FunctionName(fn_name_str.to_string()), param_map));
-                        }
-                        #[cfg(not(test))]
-                        {
-                            // In production, skip instantiation if FunctionId not available
-                            // This should not happen with proper symbol registration
+                        // Inference path: check all params were resolved
+                        let param_map = self.build_param_name_map(arena, *fn_name, &arg_types);
+                        if param_map.len() < expected {
+                            let msg = format!(
+                                "لا يمكن استنتاج جميع المعاملات العامة للدالة '{}' — مطلوب {} لكن تم استنتاج {}",
+                                fn_name_str, expected, param_map.len()
+                            );
+                            self.error(msg, Some(id));
+                        } else if !param_map.is_empty() {
+                            self.push_generic_instantiation(&fn_name_str, function_id, param_map, id);
                         }
                     }
                 }

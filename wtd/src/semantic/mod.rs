@@ -2173,7 +2173,7 @@ impl SemanticAnalyzer {
         // are rejected. We pass local_id as both source and destination because
         // move_variable() validates the source state; the destination ownership
         // is transferred to a synthetic target to avoid polluting real variables.
-        let _ = self.ownership.move_variable(local_id, local_id, span);
+        let _ = self.ownership.move_variable(local_id, local_id, crate::ownership::Location::from_span(&span));
     }
 
     /// التحقق إذا كان المتغير قد تم نقله - نستخدم OwnershipSystem الرسمي
@@ -4121,7 +4121,7 @@ impl SemanticAnalyzer {
                     let span = Span::new(self.current_line, 1);
                     let local_id = self.get_or_create_local_id(ident_name);
                     let moved_id = self.get_or_create_local_id("__assigned__");
-                    let _ = self.ownership.move_variable(local_id, moved_id, span);
+                    let _ = self.ownership.move_variable(local_id, moved_id, crate::ownership::Location::from_span(&span));
                 }
 
                 value_type
@@ -5093,7 +5093,7 @@ impl SemanticAnalyzer {
 
                     // Move the variable (includes move-while-borrowed check)
                     let moved_id = self.get_or_create_local_id("__assigned__");
-                    if let Err(e) = self.ownership.move_variable(local_id, moved_id, span) {
+                    if let Err(e) = self.ownership.move_variable(local_id, moved_id, crate::ownership::Location::from_span(&span)) {
                         self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_MOVE, None);
                     }
                 }
@@ -5382,7 +5382,7 @@ impl SemanticAnalyzer {
                                 let span = Span::new(current_line, 1);
                                 let local_id = self.get_or_create_local_id(&ident.value);
                                 let moved_id = self.get_or_create_local_id(&func_name);
-                                let _ = self.ownership.move_variable(local_id, moved_id, span);
+                                let _ = self.ownership.move_variable(local_id, moved_id, crate::ownership::Location::from_span(&span));
                             }
                         }
                         ParamOwnership::Copy => {}

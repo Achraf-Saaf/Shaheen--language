@@ -40,6 +40,10 @@ pub struct OwnershipContext {
     /// `borrow_shared` / `borrow_mutable` / `register_borrow` call. Used to
     /// associate a borrow with its reference-variable holder (NLL last-use).
     last_borrow: Option<usize>,
+    /// Monotonic counter for NLL ordering — stamps every location that passes
+    /// through the context so that `nll_end_for` can distinguish operations
+    /// even when source spans are all `(0, 0)` (NullResolver).
+    visit_seq: usize,
 }
 
 impl OwnershipContext {
@@ -52,6 +56,20 @@ impl OwnershipContext {
             diagnostics: Vec::new(),
             valid: true,
             last_borrow: None,
+            visit_seq: 1,
+        }
+    }
+
+    /// Stamp a location with the next sequence number when it's a dummy (0,0).
+    /// This ensures NLL can distinguish temporally ordered operations even
+    /// when source spans are all identical.
+    fn stamp(&mut self, location: Location) -> Location {
+        if location.line == 0 && location.column == 0 && location.seq == 0 {
+            let s = self.visit_seq;
+            self.visit_seq += 1;
+            Location::new_with_seq(0, 0, s)
+        } else {
+            location
         }
     }
 
@@ -111,11 +129,12 @@ impl OwnershipContext {
 
     /// Move a variable's value to another location.
     pub fn move_variable(&mut self, from: VariableId, to: LocalId, node: NodeId, location: Location) -> bool {
+        let stamped = self.stamp(location);
         let info = match self.variables.get(from) {
             Some(i) => i,
             None => return true,
         };
-        match self.system.move_variable(info.local_id, to, location.to_span()) {
+        match self.system.move_variable(info.local_id, to, stamped) {
             Ok(_) => true,
             Err(e) => {
                 self.error(format!("لا يمكن نقل الملكية: {:?}", e), Some(node));
@@ -126,8 +145,9 @@ impl OwnershipContext {
 
     /// Update the last use of a variable (for NLL).
     pub fn update_last_use(&mut self, var_id: VariableId, location: Location) {
+        let stamped = self.stamp(location);
         if let Some(info) = self.variables.get(var_id) {
-            self.system.update_last_use(info.local_id, location);
+            self.system.update_last_use(info.local_id, stamped);
         }
     }
 
@@ -261,7 +281,8 @@ impl OwnershipContext {
     /// R3-B.3: pure validation — does NOT change borrow state. Returns `true`
     /// if OK, `false` if an error was emitted.
     pub fn check_access(&mut self, place: &Place, kind: AccessKind, node: NodeId, location: Location) -> bool {
-        match self.system.check_access(place, kind, location) {
+        let stamped = self.stamp(location);
+        match self.system.check_access(place, kind, stamped) {
             Ok(_) => true,
             Err(e) => {
                 let verb = match kind {

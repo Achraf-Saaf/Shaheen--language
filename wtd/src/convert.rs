@@ -152,7 +152,14 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
     } else if let Some(s) = any.downcast_ref::<PrintStatement>() {
         let span = real_span(spans, s.span, resolver);
         let expression = convert_expr(s.expression.as_ref(), arena, pool, spans, resolver);
-        arena.alloc(Node::ExpressionStatement { expression, span })
+        let func_name = pool.intern("اطبع");
+        let func_id = arena.alloc(Node::Identifier { name: func_name, span });
+        arena.alloc(Node::CallExpression {
+            function: func_id,
+            arguments: vec![expression],
+            generic_args: Vec::new(),
+            span,
+        })
     } else if let Some(s) = any.downcast_ref::<InputStatement>() {
         let span = real_span(spans, s.span, resolver);
         let name = pool.intern(&s.variable.value);

@@ -40,21 +40,52 @@ impl Lifetime {
 /// comparisons. Line and column are 1-based when they come from a real
 /// source span (via `SourceSpanResolver`); a `Location::dummy()` (0, 0) is
 /// used when no real span is available.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+///
+/// The `seq` field is a monotonic counter incremented by the ownership pass
+/// on each visit.  It provides a total ordering even when source spans are
+/// all `(0, 0)` (NullResolver).  Comparisons first check `(line, column)`
+/// and fall back to `seq` when source positions are equal.
+#[derive(Debug, Clone, Copy, Eq, Hash)]
 pub struct Location {
     pub line: usize,
     pub column: usize,
+    pub seq: usize,
+}
+
+impl PartialEq for Location {
+    fn eq(&self, other: &Self) -> bool {
+        self.line == other.line && self.column == other.column && self.seq == other.seq
+    }
+}
+
+impl PartialOrd for Location {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Location {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.line
+            .cmp(&other.line)
+            .then_with(|| self.column.cmp(&other.column))
+            .then_with(|| self.seq.cmp(&other.seq))
+    }
 }
 
 impl Location {
     pub fn new(line: usize, column: usize) -> Self {
-        Location { line, column }
+        Location { line, column, seq: 0 }
+    }
+
+    pub fn new_with_seq(line: usize, column: usize, seq: usize) -> Self {
+        Location { line, column, seq }
     }
 
     /// Synthetic location used when no real source span is available.
     /// Preserves the old conservative behaviour (everything compares live).
     pub fn dummy() -> Self {
-        Location { line: 0, column: 0 }
+        Location { line: 0, column: 0, seq: 0 }
     }
 
     /// The start point of a span (source positions are 1-based).
@@ -62,6 +93,7 @@ impl Location {
         Location {
             line: span.start.line,
             column: span.start.column,
+            seq: 0,
         }
     }
 
@@ -883,6 +915,10 @@ pub struct OwnershipSystem {
     borrow_ends: HashMap<usize, Location>,
     /// Variable last use locations (for NLL)
     last_use: HashMap<LocalId, Location>,
+    /// Monotonic counter for NLL ordering — stamps every location so that
+    /// `nll_end_for` can distinguish operations even when source spans are
+    /// all `(0, 0)` (NullResolver).
+    next_seq: usize,
     /// Borrow to variable mapping (for dangling reference detection)
     borrow_to_var: HashMap<usize, LocalId>,
     /// Variable to active borrows mapping (for mutation checking)
@@ -967,6 +1003,7 @@ impl OwnershipSystem {
             lifetime_ends: HashMap::new(),
             borrow_ends: HashMap::new(),
             last_use: HashMap::new(),
+            next_seq: 1,
             borrow_to_var: HashMap::new(),
             var_to_borrows: HashMap::new(),
             is_borrowed: HashMap::new(),
@@ -1545,7 +1582,7 @@ impl OwnershipSystem {
         &mut self,
         from: LocalId,
         to: LocalId,
-        location: Span,
+        location: Location,
     ) -> Result<(), OwnershipError> {
         // Check if source is moved
         if self.moved_variables.contains(&from) {
@@ -1555,8 +1592,8 @@ impl OwnershipSystem {
                     .get(&from)
                     .unwrap_or(&from.to_string())
                     .clone(),
-                move_location: location.clone(),
-                use_location: location,
+                move_location: location.to_span(),
+                use_location: location.to_span(),
             });
         }
 
@@ -1568,16 +1605,20 @@ impl OwnershipSystem {
                     .get(&from)
                     .unwrap_or(&from.to_string())
                     .clone(),
-                drop_location: location.clone(),
-                use_location: location,
+                drop_location: location.to_span(),
+                use_location: location.to_span(),
             });
         }
 
         // Check if source has active borrows — can't move while borrowed
-        if self.is_borrowed(from) {
+        // NLL: only reject if a borrow is LIVE at the move location.
+        let has_live_borrow = self.active_borrows.iter().any(|b| {
+            b.place.root_variable() == from && self.is_borrow_live_at(b.borrow_id, &location)
+        });
+        if has_live_borrow {
             let borrow_loc = self
                 .get_borrow_location(from)
-                .unwrap_or_else(|| location.clone());
+                .unwrap_or_else(|| location.to_span());
             return Err(OwnershipError::MoveWhileBorrowed {
                 variable: self
                     .id_to_name
@@ -1585,7 +1626,7 @@ impl OwnershipSystem {
                     .unwrap_or(&from.to_string())
                     .clone(),
                 borrow_location: borrow_loc,
-                move_location: location,
+                move_location: location.to_span(),
             });
         }
 
@@ -2108,7 +2149,13 @@ impl OwnershipSystem {
 
     /// تحديث موقع آخر استخدام لمتغير (لـ NLL)
     pub fn update_last_use(&mut self, local_id: LocalId, location: Location) {
-        self.last_use.insert(local_id, location);
+        let stamped = if location.line == 0 && location.column == 0 && location.seq == 0 {
+            Location { seq: self.next_seq, ..location }
+        } else {
+            location
+        };
+        self.next_seq += 1;
+        self.last_use.insert(local_id, stamped);
     }
 
     /// الحصول على موقع آخر استخدام لمتغير
@@ -2417,36 +2464,27 @@ impl OwnershipSystem {
         }
     }
 
-    /// R3-B.4: the NLL end of a borrow =
-    /// `max(last_use(borrowed_place.root_variable()), last_use(holder))`,
-    /// restricted to uses strictly AFTER the borrow's creation location (the
-    /// creation site is the borrow's START, never its end).
+    /// R3-B.4: the NLL end of a borrow.
+    ///
+    /// When a holder (reference variable) exists, the borrow ends at the
+    /// holder's last use — uses of the borrowed variable after the holder's
+    /// last use do NOT extend the borrow, because the reference is dead and
+    /// the data is no longer accessed through it.
+    ///
+    /// When no holder exists (e.g. H1: bare borrow), the borrow ends at the
+    /// last use of the borrowed variable itself.
+    ///
+    /// Both cases are restricted to uses strictly AFTER the borrow's creation
+    /// location (the creation site is the borrow's START, never its end).
     fn nll_end_for(&self, borrow: &Borrow) -> Option<Location> {
         let start = Location::from_span(&borrow.location);
-        let mut end: Option<Location> = None;
-        let mut push = |loc: Location, end: &mut Option<Location>| {
-            if loc > start {
-                *end = Some(match *end {
-                    Some(e) => {
-                        if loc > e {
-                            loc
-                        } else {
-                            e
-                        }
-                    }
-                    None => loc,
-                });
-            }
-        };
-        if let Some(lu) = self.last_use.get(&borrow.place.root_variable()).copied() {
-            push(lu, &mut end);
-        }
         if let Some(holder) = borrow.holder {
-            if let Some(lu) = self.last_use.get(&holder).copied() {
-                push(lu, &mut end);
-            }
+            // With a holder, the borrow lifetime is the holder's live range.
+            self.last_use.get(&holder).copied().filter(|&loc| loc > start)
+        } else {
+            // Without a holder, fall back to the borrowed variable's last use.
+            self.last_use.get(&borrow.place.root_variable()).copied().filter(|&loc| loc > start)
         }
-        end
     }
 
     /// R3-B.4: whether a reference variable (holder) still holds at least one
@@ -4113,7 +4151,7 @@ mod tests {
         assert!(system.can_use_variable(0, Span::new(1, 1)).is_ok());
 
         // Move it
-        system.move_variable(0, 1, Span::new(1, 1)).unwrap();
+        system.move_variable(0, 1, Location::new(1, 1)).unwrap();
 
         // Should not be able to use it anymore
         assert!(system.can_use_variable(0, Span::new(1, 1)).is_err());
@@ -4561,13 +4599,13 @@ mod tests {
             .unwrap();
 
         // Should not be able to move while borrowed
-        assert!(system.move_variable(0, 1, Span::new(1, 2)).is_err());
+        assert!(system.move_variable(0, 1, Location::new(1, 2)).is_err());
 
         // End borrow
         system.end_borrow(borrow_id, Location::new(1, 2));
 
         // Should be able to move now
-        assert!(system.move_variable(0, 1, Span::new(1, 3)).is_ok());
+        assert!(system.move_variable(0, 1, Location::new(1, 3)).is_ok());
     }
 
     #[test]
@@ -4612,7 +4650,7 @@ mod tests {
 
         // Move variable
         system.declare_variable(2, "z", true, Span::new(1, 5));
-        system.move_variable(0, 2, Span::new(1, 5)).unwrap();
+        system.move_variable(0, 2, Location::new(1, 5)).unwrap();
 
         // Exit scope - should drop all variables
         let dropped = system.exit_scope();
@@ -4765,7 +4803,7 @@ mod tests {
         let _before = system.take_snapshot();
 
         // Move x in then branch
-        system.move_variable(0, 1, Span::new(1, 5)).unwrap();
+        system.move_variable(0, 1, Location::new(1, 5)).unwrap();
         let _then_snap = system.take_snapshot();
         assert!(system.is_moved(0));
 
@@ -4912,7 +4950,7 @@ mod tests {
         assert!(!before.moved_variables.contains(&0));
 
         // Move inside loop
-        system.move_variable(0, 1, Span::new(1, 5)).unwrap();
+        system.move_variable(0, 1, Location::new(1, 5)).unwrap();
         assert!(system.is_moved(0));
     }
 
@@ -5108,7 +5146,7 @@ mod tests {
 
         // Move the variable
         system.declare_variable(1, "y", true, Span::new(1, 1));
-        system.move_variable(0, 1, Span::new(1, 5)).unwrap();
+        system.move_variable(0, 1, Location::new(1, 5)).unwrap();
 
         let diag = system.diagnose_variable(0);
         assert!(diag.is_moved);
@@ -5209,7 +5247,7 @@ mod tests {
         let _before = system.take_snapshot();
 
         // Simulate then-branch: move x
-        system.move_variable(0, 1, Span::new(1, 5)).unwrap();
+        system.move_variable(0, 1, Location::new(1, 5)).unwrap();
         let then_snap = system.take_snapshot();
 
         // Restore and simulate else-branch: don't move x
@@ -5273,7 +5311,7 @@ mod tests {
         assert!(snap.moved_variables.is_empty());
 
         // Move x
-        system.move_variable(0, 1, Span::new(1, 5)).unwrap();
+        system.move_variable(0, 1, Location::new(1, 5)).unwrap();
         assert!(system.is_moved(0));
 
         // Snapshot should still be clean

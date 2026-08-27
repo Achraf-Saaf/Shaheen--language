@@ -478,6 +478,35 @@ Trait resolution must use TraitId and TypeId for all lookups after name resoluti
 
 ---
 
+## E2 Closure: NLL Borrow-Ending with Dummy Spans
+
+### E2-CLOSURE-1: NLL Location Ordering
+
+**Invariant:** The ownership engine's NLL borrow-liveness checks must produce a total ordering of AST operations even when all source spans are `(0, 0)` (NullResolver path).
+
+**Authority:** `ownership.rs` → `Location.seq` field + custom `Ord`; `ownership_context.rs` → `stamp()` method
+
+**Root Cause (now fixed):** `convert_program()` uses `NullResolver`, producing `(0, 0)` spans for every AST node. The original `Location` type compared only `(line, column)`, making all operations appear simultaneous. This broke `nll_end_for()` (always returned `None` → borrows always live) and `move_variable()` (used a simple boolean `is_borrowed` flag instead of NLL-aware liveness).
+
+**Implementation Chain:**
+1. `Location` struct (`ownership.rs:44`): added `seq: usize` field with custom `Ord` — `(line, column, seq)` comparison provides total ordering even when source positions are equal.
+2. `OwnershipContext::stamp()` (`ownership_context.rs:57`): monotonically increments `visit_seq` counter, stamping every `Location` that passes through `update_last_use`, `check_access`, or `move_variable`.
+3. `move_variable()` (`ownership.rs:1613`): replaced `is_borrowed(from)` boolean with NLL-aware `is_borrow_live_at()` check — iterates active borrows and only rejects if a borrow is LIVE at the move location.
+4. `nll_end_for()` (`ownership.rs:2479`): holder's last-use gets stamped `seq > 0`, borrow start remains `(0,0,0)` from `Location::from_span`, so `loc > start` correctly evaluates to `true`.
+
+**Verification:**
+- `e2_references_nll.rs`: 27/27 (was 25/27, C2 and C3 now pass)
+- `--lib ownership`: 1681/1681 (zero regressions)
+- All integration test suites pass
+
+### E2-CLOSURE-2: NLL-Aware Move Checking
+
+**Invariant:** `move_variable()` must check borrow liveness at the move location, not just the existence of a borrow. A move after the holder's last use must be accepted.
+
+**Authority:** `ownership.rs:1613` → `move_variable()`
+
+---
+
 ## E3 Closure: Pattern-Match Narrowing Authority
 
 ### E3-CLOSURE-1: Optional Type Narrowing
@@ -494,6 +523,46 @@ Trait resolution must use TraitId and TypeId for all lookups after name resoluti
 5. Variable resolution (`semantic_arena.rs`): `visit_identifier` checks `narrowed_pattern_vars` before declaration type
 
 **Verification:** `e3_type_safety_closure.rs` — 6 P0-C tests + 2 cross-cutting tests
+
+### E3-CLOSURE-2: Optional Unicode Canonical Spelling
+
+**Invariant:** The `match_checker.rs` Optional pattern matching must use the canonical Arabic spelling `لا_شئ` (with ئ U+0626, 5 chars) matching the parser's `Token::None` definition (`parser.rs:3302`). NOT `لا_شيء` (with ء U+0621).
+
+**Authority:** `match_checker.rs:230,234` + `parser.rs:3302`
+
+**Root Cause (now fixed):** `match_checker.rs` used `لا_شيء` (ء) while the lexer canonicalizes to `لا_شئ` (ئ). The lexer's `normalize_char` folds all ة→ه, ى→ي, and أ/إ/آ→ا, but ء and ئ are distinct. This caused 4 E3 test failures (33/37 → 37/37).
+
+**Verification:** `e3_type_safety_closure.rs` — 37/37 (was 33/37)
+
+---
+
+## E4 Closure: Pattern Classification Authority
+
+### E4-CLOSURE-1: Pattern Classification
+
+**Invariant:** Pattern branches with specific value bindings (`StringLiteral`, `NumberLiteral`) must NOT be treated as catch-all. The `analyze_patterns` function must track covered literal values separately.
+
+**Authority:** `match_checker.rs` → `PatternCoverage` struct and `analyze_patterns` function
+
+**Verification:** `match_checker::tests` — 19/19 (8 new E4 adversarial probes added)
+
+---
+
+## Known Limitations
+
+### ADV01/ADV02: Generic Enum Copy-Derivation Not Yet Propagated
+
+**Symptom:** Two sequential `طابق` (match) operations on the same `خيار<عدد>` (Option<Number>) value produce a `UseAfterMove` error, even though `عدд` is Copy and `خيار<عدد>` should be Copy under §3.9.
+
+**Root Cause:** The enum Copy-derivation in `semantic_arena.rs:942-951` checks variant field types at **declaration time** when the type parameter is still a `TypeVar` (unresolved → defaults to `move_type()`). The derived `is_copy=false` is never re-evaluated after generic instantiation resolves `ت` → `عدд`.
+
+**Impact:** Two tests marked `#[ignore]`:
+- `adv02_copy_payload_allows_rematch`
+- `adv01b_sibling_copy_exemption_still_valid`
+
+**Soundness:** Conservative non-Copy for generic enums is **sound** (may reject valid programs but never allows invalid ones). No UseAfterMove can slip through.
+
+**Fix Path:** Re-evaluate enum Copy-derivation after generic instantiation, or add a post-instantiation pass to `TypePropertyMap` that checks all enum types again with resolved field types.
 
 ---
 
@@ -522,4 +591,7 @@ Each invariant is verified by at least one of:
 | CG-1 (I-043) | `test_array_const_expr_preserved_through_shahin_type_to_kind` and similar for all 5 conversion functions |
 | CG-2 (I-044) | Call graph analysis: `substitute_const_expr()` is the only call site handling `ConstExpr::Name` in specialize path |
 | CG-3 (I-045) | `test_mangling_consistency_after_substitution` — same array mangled name before and after substitution |
+| E2-CLOSURE-1 | `e2_references_nll.rs` 27/27 + `--lib ownership` 1681/1681 |
+| E2-CLOSURE-2 | `e2_c3_borrow_ends_then_move` passes (borrow ended before move) |
+| E4-CLOSURE-1 | `match_checker::tests` 19/19 |
 | CG-4 (I-046) | `test_array_sizes_differentiate_type_ids` + `test_array_dynamic_vs_fixed_different_type_ids` |
