@@ -1911,13 +1911,24 @@ impl<'a> Parser<'a> {
         self.next_token(); // cur = first_type_arg, peek = next (or , or >)
         let mut generic_args = Vec::new();
         loop {
-            if let Token::Identifier(ref id) = self.cur_token {
-                generic_args.push(Parser::identifier_value_from_token(&self.cur_token));
-            } else if let Token::Number(ref n) = self.cur_token {
-                generic_args.push(n.to_string());
-            } else {
-                self.push_error(format!("خطأ: نتوقع اسم نوع في معامل النوع العام، لكن وجدنا {:?}", self.cur_token));
-                return None;
+            // Accept any type-name token (Identifier, or a Type/other keyword that
+            // names a builtin like `عدد`), exactly like parse_type_name does via
+            // identifier_value_from_token. Previously only Token::Identifier was
+            // accepted, which rejected canonical primitives such as ::<عدد>.
+            match self.cur_token {
+                Token::Identifier(_) | Token::Type(_) => {
+                    generic_args.push(Parser::identifier_value_from_token(&self.cur_token));
+                }
+                Token::Number(_) => {
+                    generic_args.push(match &self.cur_token {
+                        Token::Number(ref n) => n.to_string(),
+                        _ => unreachable!(),
+                    });
+                }
+                _ => {
+                    self.push_error(format!("خطأ: نتوقع اسم نوع في معامل النوع العام، لكن وجدنا {:?}", self.cur_token));
+                    return None;
+                }
             }
             if self.peek_token_is(Token::Comma) {
                 self.next_token(); // consume comma
@@ -1931,6 +1942,12 @@ impl<'a> Parser<'a> {
             self.push_error(format!("خطأ: نتوقع '>' لإغلاق معاملات النوع العام، لكن وجدنا {:?}", self.peek_token));
             return None;
         }
+        // The loop broke with cur ON the closing `>`. Advance once so cur lands on
+        // the `(` that opens the argument list (peek = first arg or `)`), which is
+        // exactly the contract parse_call_expression relies on. Without this, the
+        // first argument would be mis-parsed as a parenthesized `(expr)` group that
+        // also swallows the call's own closing `)`.
+        self.next_token(); // cur = (, peek = first_arg (or ))
         // Now parse the call arguments ( )
         let token = self.cur_token.clone();
         let arguments = self.parse_call_arguments();
