@@ -822,7 +822,8 @@ impl ArenaToMir {
         // Phase 3: collect required instantiations from SemanticArena
         // instantiation_requests is Vec<(InstantiationTarget, Vec<(param_name, concrete_type_name)>)>
         for (target, param_pairs) in &semantic.instantiation_requests {
-            // I11.0.5 Phase 4.4B.1: Handle canonical variants (Type/Function) and legacy variants (transitional)
+            // E1-INST-3: canonical-only. Both side share the exact same variants; no
+            // cfg(test) legacy arms remain.
             let fn_name = match target {
                 // Canonical variants - extract name from canonical symbol table for now (transitional)
                 crate::semantic_arena::InstantiationTarget::Type(type_id) => {
@@ -845,13 +846,6 @@ impl ArenaToMir {
                         continue; // Skip if name not available
                     }
                 }
-                // Legacy variants (test-only)
-                #[cfg(test)]
-                crate::semantic_arena::InstantiationTarget::FunctionName(name) => name.clone(),
-                #[cfg(test)]
-                crate::semantic_arena::InstantiationTarget::TypeName(name) => name.clone(),
-                #[cfg(not(test))]
-                _ => continue,
             };
 
             let mut typevar_map: HashMap<usize, ShahinType> = HashMap::new();

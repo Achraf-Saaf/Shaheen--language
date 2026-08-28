@@ -182,23 +182,14 @@ pub struct ArenaTraitImplMethod {
 /// I11.0.5 Phase 4.3: Instantiation target enum for generic instantiation tracking.
 /// Explicitly represents the canonical identity being instantiated (Type or Function).
 /// This avoids ambiguous Option<TypeId>/Option<FunctionId> unions and enables future expansion.
-///
-/// During transition, we support both canonical IDs and legacy string names.
-/// The canonical path will be populated when TypeId/FunctionId are available during extraction.
-/// 
-/// I11.0.5 Phase 4.4B.1: Legacy variants restricted to tests only
+/// E1-INST-3: canonical-only. The legacy string variants were removed; production path is
+/// the ONLY canonical path and test/production share these exact variants.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum InstantiationTarget {
-    /// Type instantiation with canonical TypeId (preferred)
+    /// Type instantiation with canonical TypeId
     Type(CanonicalTypeId),
-    /// Function instantiation with canonical FunctionId (preferred)
+    /// Function instantiation with canonical FunctionId
     Function(CanonicalFunctionId),
-    /// Legacy string name for type (test-only fallback)
-    #[cfg(test)]
-    TypeName(String),
-    /// Legacy string name for function (test-only fallback)
-    #[cfg(test)]
-    FunctionName(String),
 }
 
 /// I9.3: Generic impl candidate stored in GenericImplRegistry (Vec storage-only, D8 Pure Selection).
@@ -2584,7 +2575,8 @@ impl SemanticArena {
         param_map: Vec<(String, String)>,
         id: NodeId,
     ) {
-        // GAP-01 FIX: Early trait bound enforcement in Semantic phase.
+        // E1-INST-3: production path is the ONLY canonical path. With functions
+        // registered in the CanonicalSymbolTable (Step 1), function_id must resolve.
         if let Some(gp) = self.lookup_generic_function_legacy(fn_name_str).map(|v| v.to_vec()) {
             for (param_name, concrete_name) in &param_map {
                 if let Some(info) = gp.iter().find(|g| &g.name == param_name) {
@@ -2602,15 +2594,15 @@ impl SemanticArena {
                 }
             }
         }
+        // E1-INST-3: production path is the ONLY canonical path. With functions
+        // registered in the CanonicalSymbolTable (Step 1), function_id must resolve.
+        // If it is None, the lookup failed and we must NOT silently drop the request.
         if let Some(sym_id) = function_id {
             self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
         } else {
-            #[cfg(test)]
-            {
-                self.instantiation_requests.push((InstantiationTarget::FunctionName(fn_name_str.to_string()), param_map));
-            }
-            #[cfg(not(test))]
-            {}
+            // No cfg(test) fallback. If function_id is None the canonical lookup
+            // failed; surface it so the divergence is visible rather than masked.
+            self.error(format!("تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي", fn_name_str), Some(id));
         }
     }
 
@@ -3055,6 +3047,15 @@ impl ArenaVisitor for SemanticArena {
         params: &[NodeId], return_type: Option<NodeId>, body: NodeId,
         _is_public: bool, _is_async: bool, generics: &[NodeId],
     ) -> ((), WalkControl) {
+        // E1-INST-3: register function in CanonicalSymbolTable so production
+        // generic instantiation can resolve function_id (mirrors structs/enums).
+        // register() is idempotent (INV-MD9): duplicate calls return the same id.
+        let fn_name_for_symbol = self.pool_str(name).to_string();
+        self.symbols.register(
+            fn_name_for_symbol,
+            crate::symbol_identity::SymbolKind::Function,
+            None,
+        );
         self.register_declaration(DeclarationKind::Function, name, id);
 
         let is_generic = !generics.is_empty();
@@ -4515,19 +4516,12 @@ impl ArenaVisitor for SemanticArena {
                 .collect();
             let param_map = self.build_param_name_map(arena, method, &arg_types);
             if !param_map.is_empty() {
-                // I11.0.5 Phase 4.4B.1: Use FunctionId only in production, FunctionName as test fallback
+                // E1-INST-3: canonical-only. function_id must resolve now that
+                // functions register in the CanonicalSymbolTable.
                 if let Some(sym_id) = function_id {
                     self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
                 } else {
-                    #[cfg(test)]
-                    {
-                        self.instantiation_requests.push((InstantiationTarget::FunctionName(method_name.clone()), param_map));
-                    }
-                    #[cfg(not(test))]
-                    {
-                        // In production, skip instantiation if FunctionId not available
-                        // This should not happen with proper symbol registration
-                    }
+                    self.error(format!("تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي", method_name), Some(id));
                 }
             }
         }
@@ -4553,19 +4547,11 @@ impl ArenaVisitor for SemanticArena {
                                 .map(|(p, ct)| (p.name.clone(), ct.clone()))
                                 .collect();
                             if !param_map.is_empty() {
-                                // I11.0.5 Phase 4.4B.1: Use FunctionId only in production, FunctionName as test fallback
+                                // E1-INST-3: canonical-only. function_id must resolve.
                                 if let Some(sym_id) = function_id {
                                     self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
                                 } else {
-                                    #[cfg(test)]
-                                    {
-                                        self.instantiation_requests.push((InstantiationTarget::FunctionName(method_key), param_map));
-                                    }
-                                    #[cfg(not(test))]
-                                    {
-                                        // In production, skip instantiation if FunctionId not available
-                                        // This should not happen with proper symbol registration
-                                    }
+                                    self.error(format!("تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي", method_key), Some(id));
                                 }
                             }
                         }
@@ -4738,19 +4724,12 @@ impl ArenaVisitor for SemanticArena {
                         .zip(concrete_type_names.iter())
                         .map(|(p, ct)| (p.name.clone(), ct.clone()))
                         .collect();
-                    // I11.0.5 Phase 4.4B.1: Use TypeId only in production, TypeName as test fallback
+                    // E1-INST-3: canonical-only. type_id must resolve now that
+                    // structs/enums register in the CanonicalSymbolTable.
                     if let Some(sym_id) = type_id {
                         self.instantiation_requests.push((InstantiationTarget::Type(CanonicalTypeId::from_symbol_id(sym_id)), param_map));
                     } else {
-                        #[cfg(test)]
-                        {
-                            self.instantiation_requests.push((InstantiationTarget::TypeName(base_name.clone()), param_map));
-                        }
-                        #[cfg(not(test))]
-                        {
-                            // In production, skip instantiation if TypeId not available
-                            // This should not happen with proper symbol registration
-                        }
+                        self.error(format!("تعذر حل النوع العام '{}' في جدول الرموز الداخلي", base_name), Some(id));
                     }
                 }
 
@@ -6965,30 +6944,22 @@ mod tests {
 
     /// I11.0.5 Phase 4.4B.1: Test that InstantiationTarget uses canonical identity
     /// This test verifies INV-MD39: Generic instantiation requests must carry TypeId or FunctionId.
+    /// E1-INST-3: canonical-only. The legacy string variants were removed.
     #[test]
     fn test_instantiation_target_has_no_string_identity() {
-        // This test verifies the structure of InstantiationTarget enum
-        // During transition, we allow both canonical and legacy variants
-        // After Phase 4.4B.2, we will assert that only canonical variants are used
-        
-        // Verify that canonical variants compile correctly
+        // Verify that canonical variants compile and are the ONLY variants
         let canonical_type = InstantiationTarget::Type(CanonicalTypeId::from_symbol_id(
             crate::symbol_identity::SymbolId(0)
         ));
         let canonical_function = InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(
             crate::symbol_identity::SymbolId(0)
         ));
-        
-        // Verify that legacy variants still compile (transitional)
-        let legacy_type_name = InstantiationTarget::TypeName("صندوق".to_string());
-        let legacy_function_name = InstantiationTarget::FunctionName("foo".to_string());
-        
-        // The key assertion: both variant types exist and compile
-        // This test will be updated after Phase 4.4B.2 to remove legacy variants
+
+        // The key assertion: only canonical variants exist (no string identity).
+        // The legacy TypeName/FunctionName variants were removed, so this is
+        // guaranteed at compile time by the enum definition itself.
         assert!(matches!(canonical_type, InstantiationTarget::Type(_)));
         assert!(matches!(canonical_function, InstantiationTarget::Function(_)));
-        assert!(matches!(legacy_type_name, InstantiationTarget::TypeName(_)));
-        assert!(matches!(legacy_function_name, InstantiationTarget::FunctionName(_)));
     }
 
     /// I11.0.5 Phase 4.4B.1.1: Test that no new string-based instantiation requests are created
