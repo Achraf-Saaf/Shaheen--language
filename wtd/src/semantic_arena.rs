@@ -76,6 +76,7 @@ pub enum ArenaTypeKind {
     Pointer(TypeId),
     Ref(TypeId, bool),
     Optional(TypeId),
+    Result(TypeId, TypeId),
     Struct(SymbolId, Vec<(SymbolId, TypeId)>),
     Enum(SymbolId, Vec<ArenaEnumVariantInfo>),
     EnumVariant(SymbolId, SymbolId),
@@ -286,6 +287,11 @@ pub struct SemanticArena {
     generic_structs: HashMap<String, Vec<GenericParamInfo>>,
     /// Generic function parameter registry: function name → params.
     generic_functions: HashMap<String, Vec<GenericParamInfo>>,
+    /// Generic function VALUE-param arity registry: function name → number of
+    /// value parameters. The type-param registry above only tracks generic
+    /// (type/const) parameters, so a separate map is needed to diagnose
+    /// value-argument arity overflow on generic call sites (P0-B s06).
+    generic_function_value_arity: HashMap<String, usize>,
     /// Generic enum parameter registry: enum name → params.
     generic_enums: HashMap<String, Vec<GenericParamInfo>>,
     /// I9.3: Generic impl registry (Vec storage-only, D8 Pure Selection).
@@ -382,7 +388,8 @@ impl SemanticArena {
             trait_impl_typeids: HashMap::new(),
             symbol_trait_impls: HashMap::new(),
             generic_structs: HashMap::new(),
-            generic_functions: HashMap::new(),
+generic_functions: HashMap::new(),
+        generic_function_value_arity: HashMap::new(),
             generic_enums: HashMap::new(),
             generic_impls: Vec::new(),
             type_bounds: HashMap::new(),
@@ -1241,6 +1248,12 @@ impl SemanticArena {
             ArenaTypeKind::Optional(inner) => {
                 ShahinType::Optional(Box::new(self.type_id_to_shahin_type(*inner)))
             }
+            ArenaTypeKind::Result(ok, err) => {
+                ShahinType::Generic(
+                    "نتيجه".to_string(),
+                    vec![self.type_id_to_shahin_type(*ok), self.type_id_to_shahin_type(*err)],
+                )
+            }
             ArenaTypeKind::Struct(sym, fields) => {
                 let name = self.pool.get(*sym).to_string();
                 let field_pairs: Vec<(String, ShahinType)> = fields
@@ -1789,7 +1802,7 @@ impl SemanticArena {
                 typevar_id, method_name, &self.type_bounds, &self.symbol_trait_info_registry, &self.symbols,
             )
         } else {
-            // Test fallback: use legacy resolution when canonical registry is empty
+            // Legacy resolution when canonical registry is empty (test fallback)
             #[cfg(test)]
             {
                 crate::trait_resolution::resolve_typevar_method(
@@ -1870,6 +1883,12 @@ impl SemanticArena {
                     })
                     .collect();
                 ShahinType::Struct(name, field_pairs)
+            }
+            ArenaTypeKind::Result(ok, err) => {
+                ShahinType::Generic(
+                    "نتيجه".to_string(),
+                    vec![self.type_id_to_shahin_type(*ok), self.type_id_to_shahin_type(*err)],
+                )
             }
             ArenaTypeKind::Enum(sym, variants) => {
                 let name = self.pool.get(*sym).to_string();
@@ -2211,6 +2230,28 @@ impl SemanticArena {
             | (ArenaTypeKind::Int64, ArenaTypeKind::Number)
             | (ArenaTypeKind::Float32, ArenaTypeKind::Float)
             | (ArenaTypeKind::Float64, ArenaTypeKind::Float) => true,
+            // G2 (F01-2): two Result kinds are compatible iff BOTH slots are
+            // compatible. Recursion lets an open slot (`Result(..Unknown)`
+            // from a constructor) close against a concrete annotation, while
+            // `نتيجه<..>` vs `خيار<..>` fall through to `false` (distinct
+            // identities preserved).
+            (ArenaTypeKind::Result(a_ok, a_err), ArenaTypeKind::Result(b_ok, b_err)) => {
+                let a_ok_kind = self.types.get(a_ok.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let b_ok_kind = self.types.get(b_ok.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let a_err_kind = self.types.get(a_err.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let b_err_kind = self.types.get(b_err.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                self.types_compatible(&a_ok_kind, &b_ok_kind)
+                    && self.types_compatible(&a_err_kind, &b_err_kind)
+            }
+            // G2 (F01-2): Optional recursion closes annotation-vs-constructor
+            // slots inside nested composites (`خيار<نتيجه<..>>`). Mirrors the
+            // numeric compatibility already accepted for plain numbers: the
+            // inner `عدد`/`عائم` family stays interchangeable.
+            (ArenaTypeKind::Optional(a), ArenaTypeKind::Optional(b)) => {
+                let a_inner = self.types.get(a.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let b_inner = self.types.get(b.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                self.types_compatible(&a_inner, &b_inner)
+            }
             _ => false,
         }
     }
@@ -2338,6 +2379,17 @@ impl SemanticArena {
             if Self::is_array_base(&base) && !parts.is_empty() {
                 return self.resolve_array_annotation(&name_str, node);
             }
+            if Self::is_optional_base(&base) {
+                let inner = if parts.is_empty() {
+                    ArenaTypeKind::Unknown
+                } else {
+                    self.resolve_element_kind(&parts[0], node)
+                };
+                return ArenaTypeKind::Optional(self.intern_type(inner));
+            }
+            if Self::is_result_base(&base) {
+                return self.resolve_result_annotation(&name_str, node);
+            }
         }
         self.resolve_named_type(name, Some(&self.pool))
     }
@@ -2366,8 +2418,40 @@ impl SemanticArena {
             if Self::is_array_base(&base) && !parts.is_empty() {
                 return self.resolve_array_annotation(elem, node);
             }
+            if Self::is_optional_base(&base) {
+                let inner = if parts.is_empty() {
+                    ArenaTypeKind::Unknown
+                } else {
+                    self.resolve_element_kind(&parts[0], node)
+                };
+                return ArenaTypeKind::Optional(self.intern_type(inner));
+            }
+            if Self::is_result_base(&base) {
+                return self.resolve_result_annotation(elem, node);
+            }
         }
         Self::type_name_to_kind(elem.trim())
+    }
+
+    /// G2 (F01-2): resolve a `نتيجه<T, E>` annotation string into
+    /// `Result(ok_tid, err_tid)`. Either slot may be omitted in text form
+    /// (it then resolves to `Unknown`, matching Option's open-slot contract).
+    /// Each param resolves through `resolve_element_kind`, so nested
+    /// `نتيجه<خيار<عدد>, نص>` and `خيار<نتيجه<..>>` work.
+    fn resolve_result_annotation(&mut self, name: &str, node: Option<NodeId>) -> ArenaTypeKind {
+        let (_, parts) = Self::split_generic_annotation(name)
+            .expect("resolve_result_annotation requires a generic annotation string");
+        let ok = if parts.len() >= 1 {
+            self.resolve_element_kind(&parts[0], node)
+        } else {
+            ArenaTypeKind::Unknown
+        };
+        let err = if parts.len() >= 2 {
+            self.resolve_element_kind(&parts[1], node)
+        } else {
+            ArenaTypeKind::Unknown
+        };
+        ArenaTypeKind::Result(self.intern_type(ok), self.intern_type(err))
     }
 
     /// C2 (D4): resolve a const size expression text (e.g. `5`, `2+3`, `حجم`,
@@ -2552,6 +2636,53 @@ impl SemanticArena {
     fn is_array_base(base: &str) -> bool {
         let normalized = crate::trait_checker::normalize_arabic_name(base);
         matches!(normalized.as_str(), "مصفوفة" | "array" | "Array")
+    }
+
+    fn is_optional_base(base: &str) -> bool {
+        let normalized = crate::trait_checker::normalize_arabic_name(base);
+        matches!(normalized.as_str(), "خيار" | "اختياري" | "option" | "Optional")
+    }
+
+    fn is_result_base(base: &str) -> bool {
+        let normalized = crate::trait_checker::normalize_arabic_name(base);
+        matches!(normalized.as_str(), "نتيجه" | "نتيجة" | "result" | "Result")
+    }
+
+    /// P0-B: check whether a function body guarantees a value is produced on
+    /// every exit path. Returns true when the body contains an explicit
+    /// value-carrying `return` statement (anywhere, unconditional), or when it
+    /// ends with a value-producing expression (implicit tail return). Empty
+    /// bodies and bodies that end in a let-binding do not guarantee a value.
+    fn body_guarantees_return_value(&self, arena: &Arena<Node>, body: NodeId) -> bool {
+        let statements: Vec<NodeId> = match arena.get(body) {
+            Node::BlockStatement { statements, .. } => statements.clone(),
+            _ => return false,
+        };
+        let mut has_explicit_return = false;
+        let mut has_tail_value = false;
+        for (i, &s) in statements.iter().enumerate() {
+            match arena.get(s) {
+                Node::ReturnStatement { value: Some(_), .. } => has_explicit_return = true,
+                _ => {}
+            }
+            if i == statements.len() - 1 {
+                has_tail_value = self.statement_produces_value(arena, s);
+            }
+        }
+        has_explicit_return || has_tail_value
+    }
+
+    /// Determine whether a statement produces a value when used as a tail
+    /// expression (implicit return). Any expression statement can produce a
+    /// value (the specific expression node kind is irrelevant: calls, matches,
+    /// blocks, references, etc. all may yield a value). A trailing let-binding
+    /// or other declaration cannot — that is the P0-B missing-return case.
+    fn statement_produces_value(&self, arena: &Arena<Node>, s: NodeId) -> bool {
+        match arena.get(s) {
+            Node::ExpressionStatement { .. } => true,
+            Node::ReturnStatement { value: Some(_), .. } => true,
+            _ => false,
+        }
     }
 
     /// Report a trait-related diagnostic with stable error code.
@@ -2902,6 +3033,23 @@ impl SemanticArena {
         if expected.is_numeric() && actual.is_numeric() {
             return true;
         }
+        // G2 (F01-2): Result recursion (mirrors types_compatible) — an open
+        // constructor slot closes against the annotation slot, and any
+        // mismatch inside Ok or Err is a real type error.
+        if let (ArenaTypeKind::Result(a_ok, a_err), ArenaTypeKind::Result(b_ok, b_err)) = (expected, actual) {
+            let a_ok_kind = self.types.get(a_ok.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            let b_ok_kind = self.types.get(b_ok.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            let a_err_kind = self.types.get(a_err.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            let b_err_kind = self.types.get(b_err.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            return self.check_type_compatible(&a_ok_kind, &b_ok_kind, node)
+                && self.check_type_compatible(&a_err_kind, &b_err_kind, node);
+        }
+        // G2 (F01-2): Optional recursion for nested composites (same contract).
+        if let (ArenaTypeKind::Optional(a), ArenaTypeKind::Optional(b)) = (expected, actual) {
+            let a_inner = self.types.get(a.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            let b_inner = self.types.get(b.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            return self.check_type_compatible(&a_inner, &b_inner, node);
+        }
         self.error(format!(
             "عدم تطابق النوع: توقع {:?} ولكن وجد {:?}{}",
             expected,
@@ -3084,6 +3232,9 @@ impl ArenaVisitor for SemanticArena {
             }
             let fn_name_str = self.pool_str(name).to_string();
             self.register_generic_function_legacy(&fn_name_str, generic_param_infos);
+            // P0-B s06: record the VALUE-param arity separately so generic call
+            // sites can diagnose arity overflow (too many value arguments).
+            self.generic_function_value_arity.insert(fn_name_str, params.len());
             self.type_param_stack.push(type_param_map);
         }
 
@@ -3138,6 +3289,22 @@ impl ArenaVisitor for SemanticArena {
         }
         self.visit_node(arena, body);
         self.pop_scope();
+
+        // P0-B: a function with a DECLARED non-Void return type whose body
+        // neither contains a value-carrying `return` nor ends in a value
+        // expression (implicit tail return) is a missing-return diagnostic.
+        if let Some(rt) = return_type {
+            let rt_kind = self.node_types.get(&rt).cloned().unwrap_or(ArenaTypeKind::Void);
+            if rt_kind != ArenaTypeKind::Void && rt_kind != ArenaTypeKind::Unknown {
+                if !self.body_guarantees_return_value(arena, body) {
+                    self.error(format!(
+                        "الدالة '{}' تعلن نوع الإرجاع {:?} لكن جسمها لا يرجّع قيمة في كل المسارات",
+                        self.pool_str(name),
+                        rt_kind
+                    ), Some(id));
+                }
+            }
+        }
 
         if is_generic {
             self.type_param_stack.pop();
@@ -4203,10 +4370,73 @@ impl ArenaVisitor for SemanticArena {
         ((), WalkControl::Continue)
     }
 
+    fn visit_c_style_for_statement(
+        &mut self, arena: &Arena<Node>, id: NodeId, init: Option<NodeId>,
+        condition: Option<NodeId>, update: Option<NodeId>, body: NodeId,
+    ) -> ((), WalkControl) {
+        self.node_scopes.insert(id, self.current_scope);
+        if let Some(init) = init {
+            let _ = self.visit_node(arena, init);
+        }
+        if let Some(cond) = condition {
+            let _ = self.visit_node(arena, cond);
+            let ct = self.node_types.get(&cond).cloned();
+            if let Some(ct) = ct {
+                self.check_condition_boolean(&ct, Some(id));
+            }
+        }
+        if let Some(upd) = update {
+            let _ = self.visit_node(arena, upd);
+        }
+        self.push_scope();
+        let old_loop = self.in_loop;
+        self.in_loop = true;
+        self.visit_node(arena, body);
+        self.in_loop = old_loop;
+        self.pop_scope();
+        ((), WalkControl::Continue)
+    }
+
     fn visit_call_expression(
         &mut self, arena: &Arena<Node>, id: NodeId, function: NodeId, arguments: &[NodeId], generic_args: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
+
+        // G2 (F01-2): `نجاح(T)` / `فشل(E)` are first-class Result
+        // constructors, handled BEFORE the callee node is visited so the names
+        // never surface as "متغير غير معرّف". نجاح(x) → Result(type_of_x,
+        // Unknown), فشل(e) → Result(Unknown, type_of_e); slot types are closed
+        // against annotations at the assignment/return/param sites. The names
+        // are shadowed outside the user function registry (stdlib نجح/فشل stay
+        // unreferenced).
+        if let Node::Identifier { name, .. } = arena.get(function) {
+            let callee = self.pool_str(*name).to_string();
+            if callee == "نجاح" || callee == "فشل" {
+                if arguments.len() != 1 {
+                    self.error(
+                        format!("إنشاء '{}' يتطلب وسيطاً واحداً وجد {}",
+                            callee, arguments.len()),
+                        Some(id),
+                    );
+                }
+                if let Some(payload) = arguments.first() {
+                    self.visit_node(arena, *payload);
+                }
+                let payload_tid = arguments.first()
+                    .and_then(|a| self.node_types.get(a))
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                let payload_interned = self.intern_type(payload_tid);
+                let unknown_interned = self.intern_type(ArenaTypeKind::Unknown);
+                let result_kind = if callee == "نجاح" {
+                    ArenaTypeKind::Result(payload_interned, unknown_interned)
+                } else {
+                    ArenaTypeKind::Result(unknown_interned, payload_interned)
+                };
+                self.set_node_type(id, result_kind);
+                return ((), WalkControl::Continue);
+            }
+        }
 
         // E0.3.2-B3: conversion lowers `بينما`/`كرر` source syntax to builtin
         // calls whose LAST argument is the loop body. Recognize that shape so
@@ -4266,6 +4496,21 @@ impl ArenaVisitor for SemanticArena {
                 // ADV05-b FIX: validate generic arity — explicit or inferred.
                 if let Some(infos) = self.generic_functions.get(&fn_name_str) {
                     let expected = infos.len();
+                    // P0-B s06: value-argument arity overflow. A generic call
+                    // that passes more value args than the function declares
+                    // must be diagnosed (legacy behavior); the value-arg count
+                    // is stored separately because GenericParamInfo tracks only
+                    // type/const params.
+                    if let Some(&declared_value_params) = self.generic_function_value_arity.get(&fn_name_str) {
+                        let actual_value_args = arguments.len();
+                        if actual_value_args > declared_value_params {
+                            let msg = format!(
+                                "عدد الوسائط غير صحيح: الدالة '{}' تتوقع {} وسيط قيم لكن وجد {}",
+                                fn_name_str, declared_value_params, actual_value_args
+                            );
+                            self.error(msg, Some(id));
+                        }
+                    }
                     if !explicit_type_arg_names.is_empty() && explicit_type_arg_names.len() != expected {
                         // Turbofish arity mismatch (e.g. foo::<عدد, نص>(x) for fn foo<ت>(x))
                         let msg = format!(

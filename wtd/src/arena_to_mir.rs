@@ -332,6 +332,14 @@ impl ArenaToMir {
                 let mapped = self.map_semantic_type(semantic, *inner);
                 ShahinType::Optional(Box::new(mapped))
             }
+            crate::semantic_arena::ArenaTypeKind::Result(ok, err) => {
+                // G2 (F01-2): نتيجه<T,E> lowers as a generic composite, so the
+                // entire existing pipeline (Phase F resolution, layout, naming)
+                // handles it with no new ShahinType variant.
+                let mapped_ok = self.map_semantic_type(semantic, *ok);
+                let mapped_err = self.map_semantic_type(semantic, *err);
+                ShahinType::Generic("نتيجه".to_string(), vec![mapped_ok, mapped_err])
+            }
             crate::semantic_arena::ArenaTypeKind::Struct(sym, fields) => {
                 let name = self.sym_str(*sym);
                 let mapped_fields = fields
@@ -900,8 +908,8 @@ impl ArenaToMir {
                 }
             }
 
-            if all_resolved && !typevar_map.is_empty() {
-                // I8.4: Instance cache — O(1) dedup using hash-based cache key
+                if all_resolved && !typevar_map.is_empty() {
+                    // I8.4: Instance cache — O(1) dedup using hash-based cache key
                 let cache_key = self.instantiation_cache_key(&fn_name, &typevar_map);
                 if !self.instantiation_cache.contains_key(&cache_key) {
                     // I8.7.2: Stats — cache miss, new instance
@@ -2104,6 +2112,63 @@ impl ArenaToMir {
 
                 exit_block
             }
+            Node::CStyleForStatement { init, condition, update, body, .. } => {
+                let mut block = block;
+                if let Some(init_node) = init {
+                    block = self.lower_statement(arena, semantic, *init_node, mir, block);
+                }
+
+                let cond_block = mir.add_block();
+                let body_block = mir.add_block();
+                let update_block = mir.add_block();
+                let exit_block = mir.add_block();
+
+                if let Some(b) = mir.blocks.get_mut(block) {
+                    if matches!(b.terminator, Terminator::Unreachable) {
+                        b.terminator = Terminator::Goto(cond_block);
+                    }
+                }
+
+                match condition {
+                    Some(cond) => {
+                        let (cond_op, _) = self.lower_expression(arena, semantic, *cond, mir, cond_block);
+                        if let Some(b) = mir.blocks.get_mut(cond_block) {
+                            b.terminator = Terminator::SwitchInt {
+                                discr: cond_op,
+                                targets: vec![(1, body_block)],
+                                otherwise: exit_block,
+                            };
+                        }
+                    }
+                    None => {
+                        if let Some(b) = mir.blocks.get_mut(cond_block) {
+                            b.terminator = Terminator::Goto(body_block);
+                        }
+                    }
+                }
+
+                self.loop_stack.push(LoopContext { break_target: exit_block, continue_target: update_block });
+                self.enter_scope();
+                let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
+                if let Some(b) = mir.blocks.get_mut(body_end) {
+                    if matches!(b.terminator, Terminator::Unreachable) {
+                        b.terminator = Terminator::Goto(update_block);
+                    }
+                }
+                self.exit_scope();
+                self.loop_stack.pop();
+
+                if let Some(upd) = update {
+                    let (_, _) = self.lower_expression(arena, semantic, *upd, mir, update_block);
+                }
+                if let Some(b) = mir.blocks.get_mut(update_block) {
+                    if matches!(b.terminator, Terminator::Unreachable) {
+                        b.terminator = Terminator::Goto(cond_block);
+                    }
+                }
+
+                exit_block
+            }
             Node::BreakStatement { .. } => {
                 if let Some(ctx) = self.loop_stack.last() {
                     if let Some(b) = mir.blocks.get_mut(block) {
@@ -2466,6 +2531,43 @@ impl ArenaToMir {
                 (Operand::Copy(result_ty, dest), blk)
             }
             Node::CallExpression { function, arguments, generic_args, .. } => {
+                // G2 (F01-2): Result constructors lower to a tagged
+                // StructConstruct over enum_نتيجه, mirroring the enum_خيار
+                // Optional lowering (tag = discriminant, data = payload).
+                if let Node::Identifier { name: fn_name, .. } = arena.get(*function) {
+                    let fn_str = self.sym_str(*fn_name);
+                    if fn_str == "نجاح" || fn_str == "فشل" {
+                        let result_ty = self.mir_type_of(semantic, expr_id)
+                            .unwrap_or_else(|| self.number_type());
+                        let (variant, data_op, block_current) = match arguments.first() {
+                            Some(payload) => {
+                                let (op, blk) = self.lower_expression(arena, semantic, *payload, mir, block);
+                                (if fn_str == "نجاح" { "نجاح" } else { "فشل" }, op, blk)
+                            }
+                            None => {
+                                (if fn_str == "نجاح" { "نجاح" } else { "فشل" },
+                                 Operand::Constant(self.number_type(), Constant::Int(0)), block)
+                            }
+                        };
+                        let discriminant = self.find_variant_discriminant("نتيجه", variant);
+                        let local_id = self.fresh_local_typed(mir, result_ty);
+                        let place = Place::Local { local: local_id, projection: vec![] };
+                        if let Some(b) = mir.blocks.get_mut(block_current) {
+                            b.push_instruction(Instruction::Assign(
+                                place.clone(),
+                                Rvalue::StructConstruct {
+                                    result_ty,
+                                    struct_type: "enum_نتيجه".to_string(),
+                                    fields: vec![
+                                        ("tag".to_string(), Operand::Constant(self.number_type(), Constant::Int(discriminant))),
+                                        ("data".to_string(), data_op),
+                                    ],
+                                },
+                            ));
+                        }
+                        return (Operand::Copy(result_ty, place), block_current);
+                    }
+                }
                 // Check if this is an enum constructor (EnumName::VariantName)
                 // Parser handles EnumName::VariantName as FieldAccess(EnumName, VariantName)
                 if let Node::FieldAccess { object, field, .. } = arena.get(*function) {
@@ -2489,6 +2591,21 @@ impl ArenaToMir {
                         let fn_str = self.sym_str(*name);
                         // Phase F: Check for generic function call → use mangled name
                         if self.generic_fn_templates.contains_key(&fn_str) {
+                            // P0-B s06: value-argument arity overflow on a
+                            // generic call site. Too many value args would
+                            // produce a call whose argument list mismatches
+                            // the monomorphized MIR signature, so it must be
+                            // diagnosed at MIR generation to stop the pipeline
+                            // before backend IR is produced.
+                            if let Some(template) = self.generic_fn_templates.get(&fn_str) {
+                                let declared = template.params.len();
+                                if arguments.len() > declared {
+                                    self.lowering_errors.push(format!(
+                                        "عدد الوسائط غير صحيح: الدالة '{}' تتوقع {} وسيط قيم لكن وجد {}",
+                                        fn_str, declared, arguments.len()
+                                    ));
+                                }
+                            }
                             // Collect explicit type arg names from generic_args if present
                             let explicit_type_names: Vec<ShahinType> = generic_args.iter()
                                 .filter_map(|ga| {
@@ -3110,6 +3227,38 @@ impl ArenaToMir {
 
                 (Operand::Constant(self.number_type(), Constant::String(closure_name)), block)
             }
+            Node::OptionalValue { inner, .. } => {
+                // أدواتها (بعض(x)/لا_شئ) تُبنى كنسخة موسومة من تعداد خيار:
+                // StructConstruct { tag: discriminant, data: payload } عبر enum_خيار.
+                let result_ty = self.mir_type_of(semantic, expr_id)
+                    .unwrap_or_else(|| self.number_type());
+                let (variant, data_op, block_current) = match inner {
+                    Some(child) => {
+                        let (op, blk) = self.lower_expression(arena, semantic, *child, mir, block);
+                        ("بعض", op, blk)
+                    }
+                    None => {
+                        ("لا_شئ", Operand::Constant(self.number_type(), Constant::Int(0)), block)
+                    }
+                };
+                let discriminant = self.find_variant_discriminant("خيار", variant);
+                let local_id = self.fresh_local_typed(mir, result_ty);
+                let place = Place::Local { local: local_id, projection: vec![] };
+                if let Some(b) = mir.blocks.get_mut(block_current) {
+                    b.push_instruction(Instruction::Assign(
+                        place.clone(),
+                        Rvalue::StructConstruct {
+                            result_ty,
+                            struct_type: "enum_خيار".to_string(),
+                            fields: vec![
+                                ("tag".to_string(), Operand::Constant(self.number_type(), Constant::Int(discriminant))),
+                                ("data".to_string(), data_op),
+                            ],
+                        },
+                    ));
+                }
+                (Operand::Copy(result_ty, place), block_current)
+            }
             _ => (Operand::Constant(self.number_type(), Constant::Int(0)), block),
         }
     }
@@ -3432,6 +3581,14 @@ impl ArenaToMir {
 
     /// Find the discriminant value for an enum variant by name.
     fn find_variant_discriminant(&mut self, enum_name: &str, variant_name: &str) -> i64 {
+        // G2 (F01-2): نتيجه is a builtin meta-enum (never user-registered), so
+        // give it a canonical discriminant without touching the خيار path.
+        if enum_name == "نتيجه" {
+            return match variant_name {
+                "نجاح" => 0,
+                _ => 1,
+            };
+        }
         if let Some(type_id) = self.semantic().lookup_type_id_by_name(enum_name) {
             if let Some(ShahinType::Enum(_, variants)) = self.shahin_type_of(type_id) {
                 for v in variants.iter() {

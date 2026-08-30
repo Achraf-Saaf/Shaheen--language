@@ -89,3 +89,57 @@ Each gets its own adversarial + regression gate per entry criteria; no commits y
   param positions (angle support was absent everywhere on HEAD).
 - **Next gate:** G2 (F01): model Result as first-class generic (E1-INST-3) + نجاح/فشل
   constructors together.
+
+### G2 — F01 Result modeling: CLOSED ✅ (2026-08-30)
+
+**Director rulings that shaped implementation:**
+- **D3 (legacy differential parity):** legacy has NO Result model (no channel
+  `semantic/mod.rs` Result path; no Result sources in e032); differential parity for G2
+  is **N/A — Arena-authoritative**. Legacy `semantic/mod.rs` untouched.
+- **D2 (stdlib collision):** stdlib `نتائج.sha` (`نجح`/`فشل`) is NOT loaded by
+  `shahin::check` → the `نجاح`/`فشل` constructor names win unconditionally. Proceed.
+- **Patterns (`نجاح(خ)` / `فشل(رسالة)`) deferred to F03** — not a G2 acceptance criterion.
+
+**Model (mirrors `خيار<T>`/`بعض` architecturally):**
+- `ArenaTypeKind::Result(TypeId, TypeId)` in `src/semantic_arena.rs`; base names
+  `نتيجه|نتيجة|result|Result`; T/E split via `split_generic_annotation` (Arabic comma
+  `،` captured as ASCII `,`).
+- **P2 constructor typing:** `نجاح(x)` → `Result(type_of_x, Unknown)`; `فشل(e)` →
+  `Result(Unknown, type_of_e)`. Slots close against annotations/assignments/returns/params
+  via recursion in `types_compatible` (Result AND Optional arms added). Typed numeric
+  family stays interchangeable (`نتيجه<عدد>` accepts `نجاح(1.5)` — same policy as plain
+  numbers/`بعض(1.5)`).
+- **No `==` operator-logic edits (condition 1).** Equality is strict structure:
+  `نجاح(1)==نجاح(1)`/`فشل(1)==فشل(1)` pass by identically-interned unclosed literals;
+  same binding `ر == ر` passes; cross-constructor (نجاح vs فشل, نجاح vs بعض، vs لا_شئ)
+  rejected via concrete identity. **By design:** a closed variable `أ: نتيجه<عدد،نص>`
+  compared to an unclosed literal `نجاح(1)` (`Result(Num,Str)` vs `Result(Num,Unk)`) is
+  REJECTED — smoke tests assert `أ == أ`/`ر == ر`, never closed-vs-unclosed.
+- **MIR (`src/arena_to_mir.rs`):** `map_semantic_type` Result→
+  `ShahinType::Generic("نتيجه",[ok,err])` (no new ShahinType variant); constructor
+  lowering = `StructConstruct{struct_type:"enum_نتيجه", fields:[tag,data]}` mirroring
+  `enum_خيار`; `فشل`→tag 1; discriminant fallback نتيجه: نجاح=0, فشل=1 (خيار path
+  untouched).
+- **p9b parser fix (included, `src/parser.rs` `parse_some_expression`):** the
+  some-expression NEVER consumes its own `)`, and ALWAYS lands cur ON it via one
+  `expect_peek(RParen)` — works for `نجاح(بعض(1))` (call-arg), `بعض(نجاح(1))`
+  (call payload), `بعض(بعض(3))` (nested), and bare `بعض(1)`.
+
+**Implementation artifacts:** `semantic_arena.rs` (Result variant,
+`is_result_base`/`resolve_result_annotation`/`resolve_annotation_kind`/`resolve_element_kind`
+recursion, `types_compatible`/`check_type_compatible` arms, `visit_call_expression` نجاح/فشل
+short-circuit, `type_id_to_shahin_type`/`arena_kind_to_shahin` arms; `==` guard untouched);
+`arena_to_mir.rs` (3 sites above); `parser.rs` (some-expression cursor fix);
+`tests/e3_g2_result_smoke.rs` (new 12-test assertion suite).
+
+**Regression results (all green):** `e3_g2_result_smoke` **12/12**; `e3_type_system_hardening`
+**115/0** (e3_c15 gate ✅ — the exact trigger now passes); `e3_type_safety_closure` 37/37;
+`e3_g1_parser_shr` 8/8; `e032_differential_parity` 9/9; `e1_inst_and_unicode` 17/17;
+`sh_audit_e3_f02_team1` / `sh_audit_e3_f03_team2` / `sh_audit_e3_enforcement_team2` /
+`sh_audit_e4_control_flow` / `sh_audit_e3_g2_team2_result` / `audit_independent` all pass.
+
+**G2 gate record:** full matrix rows live in `tests/e3_g2_result_smoke.rs` (constructors,
+arity, inference with open-slot close, return propagation, nesting incl.
+`خيار<نتيجه<..>>`/`نتيجه<نتيجه<..>>`, Result≠Option identity, equality same/cross-type,
+wrong-payload diagnostic is semantic not parser). Gate closed; implementation + regression
+evidence delivered.

@@ -1546,10 +1546,17 @@ impl<'a> Parser<'a> {
             None => return None,
         };
         let span = self.cur_span();
+        // Parser contract: expression parsers leave cur ON their terminating
+        // token; the enclosing argument-list/statement advances. The value
+        // parser consumes every token it owns, so the Some's own `)` is always
+        // the NEXT token regardless of how the value ends (a plain `بعض(1)`,
+        // a call `بعض(نجاح(1))`, or a nested `بعض(بعض(3))`). Advancing exactly
+        // one `)` lands cur on OUR terminator — never PAST it (that would eat
+        // the caller's `)` when the Some is a call argument, e.g.
+        // `نجاح(بعض(1))`, leaving the argument list scanning into EOF).
         if !self.expect_peek(Token::RParen) {
             return None;
         }
-        self.next_token();
         Some(Box::new(SomeExpression { token, value, span }) as Box<dyn Expression>)
     }
 
