@@ -4708,17 +4708,14 @@ impl ArenaVisitor for SemanticArena {
             "+" => {
                 let lt_is_str = lt == ArenaTypeKind::Str;
                 let rt_is_str = rt == ArenaTypeKind::Str;
-                // E0.3.6 parity: legacy accepts mixed concat (Str + numeric)
-                // silently — only fully non-numeric, non-string operands are
-                // rejected. Mirror that so check() doesn't regress programs
-                // the legacy oracle accepted.
-                if !(lt_is_str && rt_is_str) && !(lt_is_str || rt_is_str) {
-                    if !lt_is_num && !lt_unresolved {
-                        self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, lt), Some(left));
-                    }
-                    if !rt_is_num && !rt_unresolved {
-                        self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, rt), Some(right));
-                    }
+                if lt_is_str && rt_is_str {
+                    // Valid string concatenation
+                } else if lt_is_num && rt_is_num {
+                    // Valid numeric addition
+                } else if lt_unresolved || rt_unresolved {
+                    // Leniency for unresolved types (TypeVar / Unknown)
+                } else {
+                    self.error(format!("العملية '+' غير صالحة بين {:?} و {:?}", lt, rt), Some(id));
                 }
             },
             "-" | "*" | "/" | "%" => {
@@ -4748,14 +4745,12 @@ impl ArenaVisitor for SemanticArena {
         }
 
         // Determine result type
-        let result = lt.result_type_for_operator(&rt, &op_str);
-        if result != ArenaTypeKind::Unknown {
-            self.set_node_type(id, result);
-        } else if lt != ArenaTypeKind::Unknown {
-            self.set_node_type(id, lt);
+        let result = if op_str == "=" {
+            if lt != ArenaTypeKind::Unknown { lt } else { rt }
         } else {
-            self.set_node_type(id, rt);
-        }
+            lt.result_type_for_operator(&rt, &op_str)
+        };
+        self.set_node_type(id, result);
 
         ((), WalkControl::Continue)
     }
