@@ -2138,34 +2138,75 @@ impl<'a> Parser<'a> {
         // Note: dyn may have been consumed by the caller, so we check current token
         let base = Parser::identifier_value_from_token(&self.cur_token);
 
-        // If the current token is the trait name after dyn, just return it with dyn prefix
-        // The caller should have handled the dyn token
-        if self.peek_token_is(Token::LBracket) {
-            self.next_token(); // advance past base to LBracket
-            self.next_token(); // advance past LBracket to first item
+        // Generic type arguments may appear in two notations:
+        //   `مصفوفة[عدد, 2+3]`  (bracket form, primitive array sugar)
+        //   `خيار<عدد>`          (angle-bracket form, generic types)
+        // Both are normalized to `<...>` in the captured annotation string.
+        let open_bracket = self.peek_token_is(Token::LBracket);
+        let open_angle = self.peek_token_is(Token::Lt);
+        if open_bracket || open_angle {
+            self.next_token(); // advance past base to LBracket/Lt
+            self.next_token(); // advance past LBracket/Lt to first item
             let mut parts = Vec::new();
             let mut current = String::new();
             let mut depth = 0u32;
-            // Collect every comma-separated item inside [...] as its raw token text.
+            // Track bracket nesting separately so a `>>` sign inside a bracket
+            // const-expression (e.g. `مصفوفة[عدد، 1 >> 2]`) is kept as TEXT,
+            // while the same `>>` in generic-argument (angle) position is
+            // treated as two closing angle brackets for nested generics.
+            let mut bracket_nesting = 0u32;
+            // Collect every comma-separated item inside [...]/<...> as its raw token text.
             loop {
                 match self.cur_token {
-                    Token::RBracket if depth == 0 => break,
-                    Token::LBracket => { depth += 1; current.push('['); }
-                    Token::RBracket => { depth -= 1; current.push(']'); }
+                    Token::RBracket if depth == 0 && open_bracket => break,
+                    Token::Gt if depth == 0 && open_angle => break,
+                    Token::LBracket => { depth += 1; bracket_nesting += 1; current.push('['); }
+                    Token::Lt => { depth += 1; current.push('<'); }
+                    Token::RBracket => {
+                        depth = depth.saturating_sub(1);
+                        if bracket_nesting > 0 { bracket_nesting -= 1; }
+                        current.push(']');
+                    }
+                    Token::Gt => { depth = depth.saturating_sub(1); current.push('>'); }
                     Token::Comma if depth == 0 => {
                         parts.push(current.trim().to_string());
                         current = String::new();
                     }
-                    Token::EOF => return base,
+                    Token::Shr if open_angle && bracket_nesting == 0 && depth >= 1 => {
+                        // `>>` is two adjacent `>`. Each closes one open `<` level:
+                        // the first half closes the innermost level (pushed into the
+                        // captured text); the second either closes the next level or
+                        // IS the outermost closer — the lafter is re-created by the
+                        // `format!("{}<{}>", ..)` below, so it is NOT pushed here.
+                        // If a closer still follows (e.g. `>>>`), fall through and
+                        // advance so the ordinary Gt arms finish the type, keeping
+                        // `cur` on the LAST token of the type (parser contract).
+                        let mut half = 0;
+                        while half < 2 && depth > 0 {
+                            depth -= 1;
+                            current.push('>');
+                            half += 1;
+                        }
+                        if depth == 0 && !matches!(self.peek_token, Token::Gt | Token::Shr) {
+                            break;
+                        }
+                    }
+                    Token::EOF => {
+                        self.push_error(format!(
+                            "خطأ: نوع غير مكتمل — الرمز المتوقع (>) لكن وجدنا نهاية الملف (pos:{})",
+                            self.token_pos
+                        ));
+                        return base;
+                    }
                     ref tok => current.push_str(&tok.clone().into_string()),
                 }
                 self.next_token();
             }
-            // At the closing RBracket (depth 0): stop with cur ON the `]`.
+            // At the closing bracket (depth 0): stop with cur ON it.
             // Contract: parse_type_name leaves cur on the LAST token of the type
             // (matching the bare-identifier path), so callers that advance once
             // (parse_program, struct-field loops) land on the following token
-            // instead of skipping it. Advancing past the `]` here silently
+            // instead of skipping it. Advancing past here silently
             // swallowed the next statement's keyword after a value-less
             // annotated var (`متغير أ: مصفوفة[عدد, حجم]`).
             if !current.trim().is_empty() {
