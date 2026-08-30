@@ -1,4 +1,4 @@
-use crate::ast::{Identifier, Program, Statement, VarStatement, ConstStatement, Expression, IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral, ArrayLiteral, IndexExpression, SliceExpression, ForStatement, CForStatement, PrintStatement, InputStatement, FunctionStatement, FunctionParameter, PrefixExpression, InfixExpression, ExpressionStatement, BlockStatement, IfExpression, FunctionLiteral, CallExpression, ReturnStatement, UnsafeBlockStatement, WhileExpression, RepeatExpression, ExternStatement, StructStatement, StructField, StructLiteral, StructFieldValue, FieldAccess, EnumStatement, EnumVariant, MatchExpression, MatchArm, ImplStatement, ImplTraitStatement, MethodCall, TryCatchExpression, ThrowExpression, TypeAliasStatement, TraitStatement, TraitMethod, TraitAssociatedType, TraitBound, AwaitExpression, BlockExpression, ImportStatement, CastExpression, Pattern, BreakStatement, ContinueStatement, SwitchStatement, SwitchArm, NullExpression, ReferenceExpression, ClosureLiteral, Receiver, StructMethod, TypeParameter, TypeParameterKind, SomeExpression, NoneExpression};
+use crate::ast::{Identifier, Program, Statement, VarStatement, ConstStatement, Expression, IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral, ArrayLiteral, IndexExpression, SliceExpression, ForStatement, CForStatement, PrintStatement, InputStatement, FunctionStatement, FunctionParameter, PrefixExpression, InfixExpression, ExpressionStatement, BlockStatement, IfExpression, IfLetExpression, FunctionLiteral, CallExpression, ReturnStatement, UnsafeBlockStatement, WhileExpression, RepeatExpression, ExternStatement, StructStatement, StructField, StructLiteral, StructFieldValue, FieldAccess, EnumStatement, EnumVariant, MatchExpression, MatchArm, ImplStatement, ImplTraitStatement, MethodCall, TryCatchExpression, ThrowExpression, TypeAliasStatement, TraitStatement, TraitMethod, TraitAssociatedType, TraitBound, AwaitExpression, BlockExpression, ImportStatement, CastExpression, Pattern, BreakStatement, ContinueStatement, SwitchStatement, SwitchArm, NullExpression, ReferenceExpression, ClosureLiteral, Receiver, StructMethod, TypeParameter, TypeParameterKind, SomeExpression, NoneExpression};
 use crate::lexer::Lexer;
 use crate::token::Token;
 use crate::source_manager::{SourceSpan, FileId, BytePos};
@@ -1565,6 +1565,62 @@ impl<'a> Parser<'a> {
 
         self.next_token();
         
+        if self.current_token_is(Token::Var) || self.current_token_is(Token::Let) {
+            self.next_token(); // advance past 'دع' / 'متغير' to pattern
+            let pattern = match self.parse_match_pattern() {
+                Some(p) => p,
+                None => return None,
+            };
+            if !self.expect_peek(Token::Assign) {
+                return None;
+            }
+            self.next_token(); // advance past '=' to initializer
+            self.in_condition = true;
+            let initializer = match self.parse_expression(Precedence::Lowest) {
+                Some(i) => i,
+                None => {
+                    self.in_condition = false;
+                    return None;
+                }
+            };
+            self.in_condition = false;
+            if !self.expect_peek(Token::LBrace) {
+                return None;
+            }
+            let consequence = self.parse_block_statement();
+            let mut alternative = None;
+            if self.peek_token_is(Token::Else) || self.peek_token_is(Token::ElseIf) {
+                self.next_token();
+                if self.current_token_is(Token::Else) {
+                    self.next_token();
+                }
+                if self.current_token_is(Token::If) || self.current_token_is(Token::ElseIf) {
+                    if let Some(else_if) = self.parse_if_expression() {
+                        alternative = Some(Box::new(ExpressionStatement {
+                            span: SourceSpan::default(),
+                            token: Token::If,
+                            expression: Some(else_if),
+                        }) as Box<dyn Statement>);
+                    }
+                } else if self.current_token_is(Token::LBrace) {
+                    alternative = Some(Box::new(self.parse_block_statement()) as Box<dyn Statement>);
+                } else {
+                    self.push_error(format!(
+                        "خطأ: بعد 'والا' نتوقع '{{' أو 'اذا' ولكن وجدنا: {:?}", 
+                        self.cur_token
+                    ));
+                }
+            }
+            return Some(Box::new(IfLetExpression {
+                span: SourceSpan::default(),
+                token,
+                pattern,
+                initializer,
+                consequence,
+                alternative,
+            }));
+        }
+
         self.in_condition = true;
         let condition = self.parse_expression(Precedence::Lowest);
         self.in_condition = false;

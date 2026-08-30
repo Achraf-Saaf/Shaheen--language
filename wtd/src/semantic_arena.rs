@@ -4266,6 +4266,7 @@ impl ArenaVisitor for SemanticArena {
         for branch in branches {
             let saved_narrowed = std::mem::take(&mut self.narrowed_pattern_vars);
             let is_pattern = matches!(branch.kind, ConditionalBranchKind::Pattern(_));
+            let is_if_let = matches!(branch.kind, ConditionalBranchKind::IfLet(_, _));
             // F03-1: declare/register pattern bindings INSIDE this arm's scope.
             // Previously the pattern was visited (visit_pattern_identifier →
             // register_declaration) while current_scope was still the ENCLOSING
@@ -4282,6 +4283,33 @@ impl ArenaVisitor for SemanticArena {
                         self.narrow_pattern_bindings(arena, *p, dt);
                     }
                 }
+            } else if is_if_let {
+                // G8 (IFLET-01): declare/register if-let binding inside this branch's scope
+                self.push_scope();
+                if let ConditionalBranchKind::IfLet(name, init) = &branch.kind {
+                    let _ = self.visit_node(arena, *init);
+                    let init_type = self.node_types.get(init).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                    let inner_kind = match init_type {
+                        ArenaTypeKind::Optional(inner_tid) => {
+                            self.types.get(inner_tid.0).cloned().unwrap_or(ArenaTypeKind::Unknown)
+                        }
+                        ArenaTypeKind::Result(ok_tid, _) => {
+                            self.types.get(ok_tid.0).cloned().unwrap_or(ArenaTypeKind::Unknown)
+                        }
+                        ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_) => {
+                            ArenaTypeKind::Unknown
+                        }
+                        other => {
+                            self.error(format!(
+                                "تعبير 'اذا_دع' يتطلب نوع خيار (Optional) أو نتيجه (Result) وليس {:?}",
+                                other
+                            ), Some(*init));
+                            ArenaTypeKind::Unknown
+                        }
+                    };
+                    self.register_declaration(DeclarationKind::Variable, *name, branch.consequence);
+                    self.narrowed_pattern_vars.insert(*name, inner_kind);
+                }
             }
             match &branch.kind {
                 ConditionalBranchKind::Condition(c) => {
@@ -4291,7 +4319,7 @@ impl ArenaVisitor for SemanticArena {
                         self.check_condition_boolean(&ct, Some(*c));
                     }
                 },
-                ConditionalBranchKind::IfLet(_name, init) => { let _ = self.visit_node(arena, *init); },
+                ConditionalBranchKind::IfLet(_name, _init) => {},
                 ConditionalBranchKind::Pattern(_) => {},
                 ConditionalBranchKind::SwitchValue(v) => {
                     let _ = self.visit_node(arena, *v);
@@ -4324,7 +4352,7 @@ impl ArenaVisitor for SemanticArena {
             self.push_scope();
             let _ = self.visit_node(arena, branch.consequence);
             self.pop_scope();
-            if is_pattern {
+            if is_pattern || is_if_let {
                 self.pop_scope();
             }
             self.narrowed_pattern_vars = saved_narrowed;
