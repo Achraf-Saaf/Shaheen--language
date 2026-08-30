@@ -2960,11 +2960,13 @@ generic_functions: HashMap::new(),
 
     fn type_name_to_kind(name: &str) -> ArenaTypeKind {
         match name {
-            "عدد" | "Number" | "Int64" | "i64" => ArenaTypeKind::Number,
-            "Int32" | "i32" => ArenaTypeKind::Int32,
-            "عدد_عشري" | "Float" | "Float64" | "f64" => ArenaTypeKind::Float,
-            "Float32" | "f32" => ArenaTypeKind::Float32,
-            "منطق" | "Bool" | "Boolean" => ArenaTypeKind::Boolean,
+            "عدد" | "رقم" | "Number" | "Int64" | "i64" => ArenaTypeKind::Number,
+            "Int32" | "i32" | "عدد32" => ArenaTypeKind::Int32,
+            "عدد64" => ArenaTypeKind::Number,
+            "عدد_عشري" | "عشري" | "عائم" | "Float" | "Float64" | "f64" => ArenaTypeKind::Float,
+            "Float32" | "f32" | "عشري32" => ArenaTypeKind::Float32,
+            "عشري64" => ArenaTypeKind::Float64,
+            "منطق" | "منطقي" | "بوليان" | "Bool" | "Boolean" => ArenaTypeKind::Boolean,
             "نص" | "Str" | "String" => ArenaTypeKind::Str,
             "حرف" | "Char" => ArenaTypeKind::Char,
             "بايت" | "Byte" => ArenaTypeKind::Byte,

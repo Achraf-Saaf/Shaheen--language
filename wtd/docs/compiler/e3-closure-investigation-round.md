@@ -186,3 +186,112 @@ sh_audit_e3_f03_team2 / sh_audit_e3_enforcement_team2 / audit_independent all pa
 bindings are never declared by the arena walker at all (only the init is visited) — a candidate
 separate finding (likely REJECT_VALID inside if-let bodies), independent of F03-1. F03-2 and
 F03-3 remain untouched.
+
+### G4 — F02-2/3 aliases + Unknown masking: INVESTIGATION (2026-08-30) — no fix applied
+
+**Scope:** decide (via evidence, no auto-fix) whether عشري = 42 and friends are green due
+to Unknown fallback (semantic_arena.rs type_name_to_kind _ => Unknown, :2972) and whether
+unknown annotations diagnose anything. Differential matrix probed per
+alias × payload {42, 1.5, "abc", صحيح}: shahin::check verdict + arena analyzer errors +
+legacy analyzer errors (scratch probe, deleted).
+
+**Alias inventory — legacy string_to_type (semantic/mod.rs:1967-1978, µة-folded) vs arena
+	ype_name_to_kind (:2961).**
+| canonical kind | legacy names | arena names (present/missing) |
+|---|---|---|
+| Number | عدد رقم int | عدد Number Int64 i64 (missing رقما) |
+| Int32 | عدد32 int32 i32 | Int32 i32 (missing عدد32) |
+| Int64 | عدد64 int64 i64 | (none — Int64 flattened to Number) |
+| Float | عشري عائم float | عدد_عشري Float Float64 f64 (missing عشري عائم) |
+| Float32 | عشري32 float32 f32 | Float32 f32 (missing عشري32) |
+| Float64 | عشري64 float64 f64 | (missing عشري64) |
+| Boolean | منطقي بوليان bool | منطق Bool Boolean (missing منطقي بوليان) |
+| Char / Byte / Str / Void | حرف / بايت / نص / فارغ | present (حرف بايت نص فارغ) |
+
+**Evidence (var annotations, متغير س: A = P):**
+- REAL (correctly typed, non-Unknown): عدد="abc" REJECT; عدد=42/=1.5 ACCEPT (numeric
+  family, real); منطق="abc" REJECT (arena strict — legacy does NOT know منطق, accepts).
+- FALSE-GREENS (arena ACCEPTS via Unknown, legacy REJECTS): رقم="abc", عشري="abc",
+  عائم="abc", عدد32="abc", عدد64="abc", عشري32="abc", عشري64="abc",
+  منطقي={42,1.5,"abc"}, بوليان="abc" — arena_errs=0 each (zero diagnostics).
+- MASKED-BY-NUMERIC payloads (director's hypothesis CONFIRMED): عشري=42 green with
+  arena_errs=0 — passes via UNKNOWN, not coercion; legacy also green but via Float~Number.
+- Both-engines-silent (typos): عشرة and ورقة ACCEPT any payload in BOTH (legacy also
+  Unknown) — parity, but silent (F02-3 fix is STRICTER than legacy → policy).
+- fn-return annotations replicate the same masking: -> عشري {رجع "abc"}, -> منطقي {رجع 42},
+  -> منطقي {رجع "abc"}, -> عائم {رجع "abc"}, -> عشري {رجع 42} ALL check=true.
+  -> عدد {رجع "abc"} check=false (real). Param annotations(س: عشري) likewise silent.
+- F02-5 re-check at HEAD (CORRECTED 2026-08-30 after concrete probe):
+  بايت/حرف are REAL arena kinds and Char/Byte are IN is_numeric (:3131), yet the
+  var-assignment path still REJECTS بايت=42 / حرف=42 (legacy ACCEPTS) — the Byte↔Number /
+  Char↔Number int-COERCION parity gap is OPEN at HEAD. NOT part of G4-A (aliases only).
+
+**Root-cause mechanism (single):**
+1. Arena annotation resolution does raw match on the annotation text with NO Arabic
+   normalization (legacy folds ة→ه and carries the full alias set); missing aliases fall to
+   _ => Unknown.
+2. check_type_compatible (:3023-3025) returns TRUE unconditionally when either side is
+   Unknown, and NO unknown-annotation diagnostic is emitted anywhere (var/param/return).
+
+**Classification:** F02-2 = **(a) arena implementation gap** (alias table parity). F02-3 =
+**(a) gap + policy**: unknown-annotation diagnostic is a deliberate STRICTNESS beyond legacy
+(legacy is equally silent on typos) — fix requires director policy call. IFLET-01 (separate,
+from G3) remains OBSERVED/unfixed.
+
+**Fix-decision candidates (NOT implemented):**
+- **A (parity, low-risk):** merge legacy alias set into 	ype_name_to_kind mapping to the
+  closest existing arena kind (رقم→Number, عشري/عائم→Float, عدد32→Int32, عشري32→Float32,
+  عشري64→Float64, منطقي/بوليان→Boolean; note عدد64 has no arena Int64 — arena already
+  flattens "Int64"/"i64" into Number, so عدد64→Number is the minimal-consistent choice).
+  Consequence: عشري="abc", منطقي=42, etc. flip to REJECT (legacy parity); عشري=42
+  stays ACCEPT but now via numeric coercion (kills the false-green); p0b_num_coercion_int_float_ok
+  stays green (mechanism becomes real). No existing green test asserts the false-greens
+  (متغير س: عشري = "مرحبا" etc. are REJECT-expected probes only).
+- **B (policy):** after A, add unknown-annotation diagnostic so true typos (عشرة, ورقة,
+  منطق? no — منطق is arena-strict and should stay) REJECT with a coded message. STRICTER
+  than legacy (which is silent) ⇒ director approval required. Keeps arena's existing extra
+  strictness منطق→Boolean.
+- **C (fidelity note, separate finding):** arena flattens "Int64"/"i64"→Number and lacks a
+  true Int64; عدد64 fidelity is a distinct follow-up if numeric widths matter.
+
+### G4-A — F02-2 alias parity merge: IMPLEMENTED (2026-08-30) — awaiting closure ruling
+
+**Director decision (accepted):** G4-F02-2 GO (A only). G4-F02-3 (unknown-annotation
+diagnostic) DEFERRED (policy). F02-4/INT-WIDTH-FIDELITY DEFERRED (do not change the
+Int64→Number flattening). Do NOT touch Unknown compatibility in this commit.
+
+**Implementation (type_name_to_kind only, semantic_arena.rs:2961-2974):**
+رقم→Number, عشري→Float, عائم→Float, عدد32→Int32, عشري32→Float32, عشري64→Float64,
+منطقي→Boolean, بوليان→Boolean, عدد64→Number. Existing mappings untouched (منطق remains
+Boolean, Int64/i64 still flatten to Number, no unknown-annotation diagnostic added).
+
+**Evidence:**
+- Global overview after A: legacy-alias annotations now resolve to canonical kinds; the
+  false-green mechanism (missing alias → Unknown → unconditional ACCEPT) is gone for the
+  merged set. رقم/عشري/عائم/عدد32/عدد64/عشري32/عشري64/منطقي/بوليان all REJECT wrong
+  payloads with real diagnostics and ACCEPT correct payloads.
+- عشري=42 ACCEPTS via REAL numeric-family coercion (Number↔Float in check_type_compatible
+  :3032), not Unknown — false-green→real-coercion inversion proven; existing
+  p0b_num_coercion_int_float_ok stays green.
+- All annotation surfaces route through type_name_to_kind: variable (LetStatement),
+  parameter (ParamDeclaration), return (fn signature), and generic inner
+  (خيار<عشري>, نتيجه<عشري، نص>) — covered by tests.
+- F02-type audit (sh_audit_e3_f02_team1, report-only): 32/37 matched (was 29/37) — A2, A4,
+  A5 flipped ACCEPT_INVALID → MATCH. Remaining mismatches are exactly the deferred scope:
+  A1 (ورقة typo), D4 (fn Unknown return), I1 (const annotation dropped in convert) = B-policy
+  deferred; B1/B2 (بايت=42 / حرف=42 int-coercion parity, open, NOT aliases).
+
+**Open / out of scope (recorded, not fixed here):**
+- F02-5 remainder: Byte↔Number / Char↔Number int-coercion (بايت=42, حرف=42): legacy ACCEPT,
+  arena REJECT — parity gap at HEAD, independent of aliases (see §9 correction).
+- Array literal binding to مصفوفة<..> annotations (legacy ACCEPT, arena REJECT even with
+  non-alias element names) — pre-existing arena gap, unrelated to aliases (generic-context
+  closure criterion applied only to supported خيار/نتيجه paths).
+- F02-3 (B): unknown-annotation diagnostic DEFERRED (policy). Int64 width DEFERRED.
+
+**Regression (15 binaries, all green):** audit_independent 1/1; e032 9/9; e1_inst 17/17;
+e3_g1 8/8; e3_g2 12/12; e3_g3 9/9; e3_g4 (NEW, tests/e3_g4_f02_alias_parity.rs) 9/9;
+e3_type_safety_closure 37/37 (incl p0b_num_coercion_int_float_ok); e3_type_system_hardening
+115/115 (incl e3_c15); lang_validation 3/3 (E4); sh e2_g2_team2/g3_team2/g2_team2_result/
+enforcement_team2/f02_team1/e4_control_flow all pass. cargo check --lib clean (95 pre-existing
+warnings). Legacy/oracle for F02-2 = legacy string_to_type alias set (differential, matches).
