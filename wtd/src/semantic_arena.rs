@@ -4204,6 +4204,24 @@ impl ArenaVisitor for SemanticArena {
         let mut seen_case_values: Vec<i64> = Vec::new();
         for branch in branches {
             let saved_narrowed = std::mem::take(&mut self.narrowed_pattern_vars);
+            let is_pattern = matches!(branch.kind, ConditionalBranchKind::Pattern(_));
+            // F03-1: declare/register pattern bindings INSIDE this arm's scope.
+            // Previously the pattern was visited (visit_pattern_identifier →
+            // register_declaration) while current_scope was still the ENCLOSING
+            // scope, so the binding survived the match as a visible TypeVar
+            // (usable outside the arm, and polymorphic). This one arm scope
+            // wraps pattern declaration → narrowing → body; the body block is a
+            // child scope inheriting the bindings, and pop_scope() discards
+            // them on arm exit. Unchanged scope behavior for non-pattern arms.
+            if is_pattern {
+                self.push_scope();
+                if let ConditionalBranchKind::Pattern(p) = &branch.kind {
+                    let _ = self.visit_node(arena, *p);
+                    if let Some(ref dt) = disc_type {
+                        self.narrow_pattern_bindings(arena, *p, dt);
+                    }
+                }
+            }
             match &branch.kind {
                 ConditionalBranchKind::Condition(c) => {
                     let _ = self.visit_node(arena, *c);
@@ -4213,12 +4231,7 @@ impl ArenaVisitor for SemanticArena {
                     }
                 },
                 ConditionalBranchKind::IfLet(_name, init) => { let _ = self.visit_node(arena, *init); },
-                ConditionalBranchKind::Pattern(p) => {
-                    let _ = self.visit_node(arena, *p);
-                    if let Some(ref dt) = disc_type {
-                        self.narrow_pattern_bindings(arena, *p, dt);
-                    }
-                },
+                ConditionalBranchKind::Pattern(_) => {},
                 ConditionalBranchKind::SwitchValue(v) => {
                     let _ = self.visit_node(arena, *v);
                     if is_switch {
@@ -4250,6 +4263,9 @@ impl ArenaVisitor for SemanticArena {
             self.push_scope();
             let _ = self.visit_node(arena, branch.consequence);
             self.pop_scope();
+            if is_pattern {
+                self.pop_scope();
+            }
             self.narrowed_pattern_vars = saved_narrowed;
         }
         if let Some(d) = default {

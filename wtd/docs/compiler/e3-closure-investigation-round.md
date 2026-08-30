@@ -143,3 +143,46 @@ arity, inference with open-slot close, return propagation, nesting incl.
 `خيار<نتيجه<..>>`/`نتيجه<نتيجه<..>>`, Result≠Option identity, equality same/cross-type,
 wrong-payload diagnostic is semantic not parser). Gate closed; implementation + regression
 evidence delivered.
+### G3 — F03-1 pattern-binding scope lifecycle: CLOSED ✅ (2026-08-30)
+
+**Root cause (classification (a) — arena implementation gap):** isit_conditional_expression
+in src/semantic_arena.rs handles the normalized match arm (ConditionalBranchKind::Pattern)
+by visiting the pattern (→ isit_pattern_identifier → egister_declaration) and calling
+
+arrow_pattern_bindings while current_scope was still the ENCLOSING scope; push_scope()
+came AFTER, around the body only. Pattern bindings were thus declared in the function scope and
+survived the match as a visible bare TypeVar — usable after the match, usable in OTHER arms,
+and type-polymorphic (س * 2 on a string payload ACCEPTED).
+
+**Reproduced at HEAD (c6d61eb)** with a print-only probe (scratch, deleted before commit):
+single use-after-match, rm-to-arm use, and polymorphic escape all VERDICT=OK (leak);
+narrowing itself was verified correct WITHIN arms.
+
+**Minimal fix (src/semantic_arena.rs, ~15 lines):** one arm scope now wraps
+pattern declare → narrow_pattern_bindings → body; pop_scope() discards the bindings at arm
+exit. Non-pattern branches (Condition/IfLet/SwitchValue/Default) keep byte-identical scope
+behavior; E4 exhaustiveness/arm-consistency block (reads stored node types after the loop)
+untouched; isit_match_arm already had the correct order.
+
+**Adversarial suite 	ests/e3_g3_f03_scope_lifecycle.rs (9/9):** single binding (in-arm OK /
+after-match REJECT متغير غير معرّف), multiple bindings (enum tuple مزدوج::زوج(س، ص) in-arm
+OK / both REJECT after), arm-to-arm isolation both directions, nested match inner-scope
+isolation, loop-in-arm / match-in-loop, narrowing preserved in-arm (نص annot on numeric payload
+REJECT, عدد/عائم lenient per G2 numeric policy), no TypeVar escape (polymorphic use REJECT),
+shadow-after-match clean redeclare, non-pattern arms/exhaustiveness untouched.
+
+**Legacy/oracle comparison:** legacy is NON-oracle for F03-1 — the legacy normalizer rewrites
+طابق to ConditionalExpression and legacy never binds payloads (nalyze_conditional_expression
+area), so there is no legacy notion of pattern-binding scope to diff against. Oracle basis =
+director contract + E1-INST-3 canonical lexical scope semantics; arena-authoritative.
+
+**Regression from HEAD c6d61eb (all green, no suite flipped):** e3_g3_f03_scope_lifecycle 9/9;
+e3_g1_parser_shr 8/8 (G1); e3_g2_result_smoke 12/12 + e3_type_system_hardening 115/0 (G2);
+lang_validation 3/3 + sh_audit_e4_control_flow 2/2 (E4); e1_inst_and_unicode 17/17 (E1-INST-3);
+e3_type_safety_closure 37/37; e032_differential_parity 9/9; sh_audit_e3_f02_team1 /
+sh_audit_e3_f03_team2 / sh_audit_e3_enforcement_team2 / audit_independent all pass.
+
+**Observations for future gates (NOT implemented, per director rule):** اذا_دع (IfLet)
+bindings are never declared by the arena walker at all (only the init is visited) — a candidate
+separate finding (likely REJECT_VALID inside if-let bodies), independent of F03-1. F03-2 and
+F03-3 remain untouched.
