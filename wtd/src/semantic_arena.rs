@@ -357,6 +357,11 @@ pub struct SemanticArena {
     pool: InternPool,
     /// P0-C: narrowed pattern variables from match arms — SymbolId → narrowed ArenaTypeKind
     narrowed_pattern_vars: HashMap<SymbolId, ArenaTypeKind>,
+    /// G6 (F03-3): bindings produced by INVALID patterns (unknown variant or
+    /// wrong payload arity). While a match is being visited, referencing such
+    /// a binding yields an undefined-variable error instead of escaping as a
+    /// fresh TypeVar.
+    invalid_bindings: HashSet<SymbolId>,
 }
 
 impl SemanticArena {
@@ -415,6 +420,7 @@ generic_functions: HashMap::new(),
             next_type_var: 0,
             pool: InternPool::new(),
             narrowed_pattern_vars: HashMap::new(),
+            invalid_bindings: HashSet::new(),
         };
         sa.register_primitive_types();
         sa
@@ -3091,21 +3097,26 @@ impl SemanticArena {
                         let variant_name = if self.pool.get(*variant).is_empty() { name } else { variant };
                         if let Some(variant_info) = v.iter().find(|v| v.name == *variant_name) {
                             for (arg_id, (_, field_tid)) in args.iter().zip(variant_info.fields.iter()) {
-                                if let Node::PatternIdentifier { name, .. } = arena.get(*arg_id) {
-                                    if let Some(field_kind) = self.types.get(field_tid.0).cloned() {
-                                        self.narrowed_pattern_vars.insert(*name, field_kind);
-                                    }
+                                if let Some(field_kind) = self.types.get(field_tid.0).cloned() {
+                                    self.narrow_pattern_bindings(arena, *arg_id, &field_kind);
                                 }
                             }
                         }
                     },
                     ArenaTypeKind::Optional(inner_tid) => {
-                        // `بعض(س)` on Optional(inner) → bind `س` to inner type
                         if let Some(inner_kind) = self.types.get(inner_tid.0).cloned() {
                             for arg_id in args {
-                                if let Node::PatternIdentifier { name, .. } = arena.get(*arg_id) {
-                                    self.narrowed_pattern_vars.insert(*name, inner_kind.clone());
-                                }
+                                self.narrow_pattern_bindings(arena, *arg_id, &inner_kind);
+                            }
+                        }
+                    },
+                    ArenaTypeKind::Result(ok_tid, err_tid) => {
+                        let variant_name = if self.pool.get(*variant).is_empty() { name } else { variant };
+                        let vstr = self.pool.get(*variant_name).to_string();
+                        let target_tid = if vstr == "نجاح" { ok_tid } else if vstr == "فشل" { err_tid } else { &crate::semantic_arena::TypeId(0) };
+                        if let Some(inner_kind) = self.types.get(target_tid.0).cloned() {
+                            for arg_id in args {
+                                self.narrow_pattern_bindings(arena, *arg_id, &inner_kind);
                             }
                         }
                     },
@@ -3915,6 +3926,17 @@ impl ArenaVisitor for SemanticArena {
             }
         }
 
+        // G6 (F03-3): bindings produced by an INVALID pattern must not live on
+        // as escapable TypeVars — referencing one is an undefined variable.
+        if self.invalid_bindings.contains(&name) {
+            self.error(format!(
+                "\u{0645}\u{062a}\u{063a}\u{064a}\u{0631} \u{063a}\u{064a}\u{0631} \u{0645}\u{0639}\u{0631}\u{0641} \u{0645}\u{0646} \u{0646}\u{0645}\u{0637} \u{063a}\u{064a}\u{0631} \u{0635}\u{0627}\u{0644}\u{062d}: {}",
+                self.pool.get(name)
+            ), Some(id));
+            self.set_node_type(id, ArenaTypeKind::Unknown);
+            return ((), WalkControl::Continue);
+        }
+
         if let Some(decl) = self.resolve(name) {
             // P0-C: if this name was narrowed by a pattern match, use the narrowed type
             let decl_type = if let Some(narrowed) = self.narrowed_pattern_vars.get(&name) {
@@ -4216,6 +4238,30 @@ impl ArenaVisitor for SemanticArena {
             .iter()
             .any(|b| matches!(b.kind, ConditionalBranchKind::SwitchValue(_)));
         let disc_type = discriminant.and_then(|d| self.node_types.get(&d).cloned());
+        // G6 (F03-3): validate pattern arms against the concrete discriminant
+        // BEFORE visiting the arm bodies, so that bindings created by invalid
+        // patterns are marked and cannot escape as fresh TypeVars. Wildcards
+        // and default branches do NOT bypass this validation.
+        let is_match = branches
+            .iter()
+            .any(|b| matches!(b.kind, ConditionalBranchKind::Pattern(_)));
+        let mut invalid_bindings: Vec<SymbolId> = Vec::new();
+        if is_match {
+            if let Some(dt) = disc_type.clone() {
+                let skippable = |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
+                if !skippable(&dt) {
+                    let (pat_diags, invalid_names) =
+                        crate::match_checker::validate_match_patterns(&dt, branches, arena, &self.pool);
+                    for d in pat_diags {
+                        self.error(d.message, d.node);
+                    }
+                    for name in &invalid_names {
+                        self.invalid_bindings.insert(*name);
+                    }
+                    invalid_bindings = invalid_names;
+                }
+            }
+        }
         let mut seen_case_values: Vec<i64> = Vec::new();
         for branch in branches {
             let saved_narrowed = std::mem::take(&mut self.narrowed_pattern_vars);
@@ -4283,6 +4329,9 @@ impl ArenaVisitor for SemanticArena {
             }
             self.narrowed_pattern_vars = saved_narrowed;
         }
+        for name in invalid_bindings {
+            self.invalid_bindings.remove(&name);
+        }
         if let Some(d) = default {
             self.push_scope();
             let _ = self.visit_node(arena, d);
@@ -4290,9 +4339,6 @@ impl ArenaVisitor for SemanticArena {
         }
 
         // ── E4-P2: Match exhaustiveness for normalized MatchExpression ──
-        let is_match = branches
-            .iter()
-            .any(|b| matches!(b.kind, ConditionalBranchKind::Pattern(_)));
         if is_match {
             if let Some(dt) = disc_type.clone() {
                 let skippable = |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
@@ -5236,8 +5282,13 @@ impl ArenaVisitor for SemanticArena {
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.register_declaration(DeclarationKind::Variable, name, id);
-        let tv = self.new_type_var();
-        self.set_node_type(id, tv);
+        
+        let ty = if self.invalid_bindings.contains(&name) {
+            ArenaTypeKind::Unknown
+        } else {
+            self.new_type_var()
+        };
+        self.set_node_type(id, ty);
         ((), WalkControl::Continue)
     }
 

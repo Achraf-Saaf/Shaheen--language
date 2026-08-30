@@ -283,6 +283,166 @@ pub fn check_arm_types(
     diagnostics
 }
 
+/// G6 (F03-3): validate pattern arms against a REAL enum/optional
+/// discriminant — every enum-variant pattern must reference an existing
+/// variant with the correct payload arity. Wildcard `_` and default branches
+/// do NOT bypass this validation. Bindings produced by INVALID patterns are
+/// returned so the caller can keep them from surviving as escapable TypeVars.
+pub fn validate_match_patterns(
+    scrutinee_type: &ArenaTypeKind,
+    branches: &[crate::ast_arena::ConditionalBranch],
+    arena: &Arena<Node>,
+    pool: &InternPool,
+) -> (Vec<MatchDiagnostic>, Vec<SymbolId>) {
+    let mut diagnostics = Vec::new();
+    let mut invalid_bindings = Vec::new();
+    for branch in branches {
+        if let ConditionalBranchKind::Pattern(pid) = branch.kind {
+            validate_pattern(
+                arena, pool, scrutinee_type, pid, &mut diagnostics, &mut invalid_bindings,
+            );
+        }
+    }
+    (diagnostics, invalid_bindings)
+}
+
+fn validate_pattern(
+    arena: &Arena<Node>,
+    pool: &InternPool,
+    scr: &ArenaTypeKind,
+    pid: NodeId,
+    diagnostics: &mut Vec<MatchDiagnostic>,
+    invalid_bindings: &mut Vec<SymbolId>,
+) {
+    match arena.get(pid) {
+        Node::PatternEnum { name, variant, args, .. } => {
+            let vname = if pool.get(*variant).is_empty() { *name } else { *variant };
+            let vstr = pool.get(vname).to_string();
+            match scr {
+                ArenaTypeKind::Enum(_ename, variants) => {
+                    match variants.iter().find(|v| v.name == vname) {
+                        None => {
+                            diagnostics.push(MatchDiagnostic {
+                                message: format!(
+                                    "لم يُعثر على المتغير '{}' في التعداد '{}'",
+                                    vstr, pool.get(*_ename)
+                                ),
+                                node: Some(pid),
+                            });
+                            collect_binding_names(arena, args, invalid_bindings);
+                        },
+                        Some(vi) => {
+                            let n = vi.fields.len();
+                            if args.len() != n {
+                                diagnostics.push(MatchDiagnostic {
+                                    message: format!(
+                                        "عدد حقول المتغير '{}' هو {} لكن النمط يُمرِّر {} قيمة",
+                                        vstr, n, args.len()
+                                    ),
+                                    node: Some(pid),
+                                });
+                                collect_binding_names(arena, args, invalid_bindings);
+                            }
+                        }
+                    }
+                },
+                ArenaTypeKind::Optional(_) => {
+                    match vstr.as_str() {
+                        "بعض" => {
+                            if args.len() != 1 {
+                                diagnostics.push(MatchDiagnostic {
+                                    message: "نمط 'بعض(...)' يمرِّر قيمة واحدة بالضبط للحمولة".to_string(),
+                                    node: Some(pid),
+                                });
+                                collect_binding_names(arena, args, invalid_bindings);
+                            }
+                        },
+                        "لا_شئ" => {
+                            if !args.is_empty() {
+                                diagnostics.push(MatchDiagnostic {
+                                    message: "النمط 'لا_شئ' لا يقبل أي حمولة".to_string(),
+                                    node: Some(pid),
+                                });
+                                collect_binding_names(arena, args, invalid_bindings);
+                            }
+                        },
+                        other => {
+                            diagnostics.push(MatchDiagnostic {
+                                message: format!(
+                                    "النمط '{}' غير صالح للنوع الاختياري؛ استخدم بعض(...) أو لا_شئ",
+                                    other
+                                ),
+                                node: Some(pid),
+                            });
+                            collect_binding_names(arena, args, invalid_bindings);
+                        }
+                    }
+                },
+                ArenaTypeKind::Result(_, _) => {
+                    match vstr.as_str() {
+                        "نجاح" | "فشل" => {
+                            if args.len() != 1 {
+                                diagnostics.push(MatchDiagnostic {
+                                    message: format!(
+                                        "نمط '{}' يمرِّر قيمة واحدة بالضبط للحمولة",
+                                        vstr
+                                    ),
+                                    node: Some(pid),
+                                });
+                                collect_binding_names(arena, args, invalid_bindings);
+                            }
+                        },
+                        other => {
+                            diagnostics.push(MatchDiagnostic {
+                                message: format!(
+                                    "النمط '{}' غير صالح للنوع نتيجه؛ استخدم نجاح(...) أو فشل(...)",
+                                    other
+                                ),
+                                node: Some(pid),
+                            });
+                            collect_binding_names(arena, args, invalid_bindings);
+                        }
+                    }
+                },
+                ArenaTypeKind::Number
+                | ArenaTypeKind::Float
+                | ArenaTypeKind::Int32
+                | ArenaTypeKind::Int64
+                | ArenaTypeKind::Float32
+                | ArenaTypeKind::Float64
+                | ArenaTypeKind::Boolean
+                | ArenaTypeKind::Char
+                | ArenaTypeKind::Byte
+                | ArenaTypeKind::Str => {
+                    diagnostics.push(MatchDiagnostic {
+                        message: format!("النمط '{}' غير صالح لهذا النوع لأنه ليس تعدادًا", vstr),
+                        node: Some(pid),
+                    });
+                    collect_binding_names(arena, args, invalid_bindings);
+                },
+                _ => {},
+            }
+        },
+        Node::PatternOr { patterns, .. } => {
+            for p in patterns {
+                validate_pattern(arena, pool, scr, *p, diagnostics, invalid_bindings);
+            }
+        },
+        _ => {},
+    }
+}
+
+fn collect_binding_names(arena: &Arena<Node>, args: &[NodeId], out: &mut Vec<SymbolId>) {
+    for arg in args {
+        match arena.get(*arg) {
+            Node::PatternIdentifier { name, .. } => out.push(*name),
+            Node::PatternEnum { args: inner_args, .. } => collect_binding_names(arena, inner_args, out),
+            Node::PatternOr { patterns, .. } => collect_binding_names(arena, patterns, out),
+            _ => {},
+        }
+    }
+}
+
 fn extract_pattern_info(node: NodeId, arena: &Arena<Node>, pool: &InternPool) -> PatternInfo {
     match arena.get(node) {
         Node::PatternWildcard { .. } => PatternInfo { kind: PatternKind::Wildcard, node },
