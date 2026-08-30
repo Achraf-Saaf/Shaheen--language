@@ -295,3 +295,104 @@ e3_type_safety_closure 37/37 (incl p0b_num_coercion_int_float_ok); e3_type_syste
 115/115 (incl e3_c15); lang_validation 3/3 (E4); sh e2_g2_team2/g3_team2/g2_team2_result/
 enforcement_team2/f02_team1/e4_control_flow all pass. cargo check --lib clean (95 pre-existing
 warnings). Legacy/oracle for F02-2 = legacy string_to_type alias set (differential, matches).
+
+### G5 — F03-2 + F03-3: INVESTIGATION (2026-08-30) — no fix applied
+
+**Director pre-decision:** investigate both, decide whether they share one root; if two
+different causes → split gates. Baseline HEAD = 7ab597d. Probe evidence: scratch probe
+(print-only, deleted) at HEAD plus code tracing. ASCII of Arabic diag messages masked; rows
+below show verdict + diag_count only.
+
+**F03-2 — unannotated arm-consistency silently skipped (probe e1).**
+Source: unannotated fn, طابق خ { بعض(س) => { ارجع 1 }, لا_شئ => { ارجع \"نص\" } }.
+HEAD verdict: **ACCEPT, diag_count=0** (should REJECT per E4-F05). Annotated twin (e2,
+-> عدد) REJECTs with 1 diag — via the ارجع-vs-declared-return check (visit_return_statement
+:4036-4039), NOT via arm consistency.
+Mechanism (verified empirically): the normalized arm consequence is a Block; 
+visit_block_statement (:4007) never calls set_node_type → node_types.get(block)=None ⇒
+body_types = [Unknown,…] (:4306-4309); check_arm_types (:261-268) early-returns when
+body_types[0] is skippable (Unknown/TypeVar) ⇒ **consistency check NEVER fires (0 diags)**.
+Also nested gate: the caller only runs the block when the scrutinee itself is not
+Unknown/TypeVar (:4283-4286); for e1 scrutinee Optional(Number) passes that gate, so the
+sole blocker is the untyped-block/Unknown-first sink.
+Control kept green: { اطبع(س) } vs { اطبع(\"x\") } arms (no returns, side-effect match):
+ACCEPT (must stay ACCEPT — a no-result match is not a type error).
+
+**F03-3 — invalid patterns silently accepted (probes m1/m2/n1).**
+- m1 بعض(س) arm on user enum لون{أحمر،أخضر} + _ default: **ACCEPT, diag_count=0**.
+- m2 لون::أخضر_داكن(س) (nonexistent variant) + _: **ACCEPT, diag_count=0**.
+- n1 نتيجة::نجاح(ق، ص) (2 bindings vs 1 field) + _: **ACCEPT, diag_count=0**
+  (ارجع ص passes even in -> عدد fn — ص is the UN-NARROWED extra binding → fresh TypeVar).
+- m3 twin فشل(ق، ص) REJECTs with 1 diag — only because the FIRST binding نarrows ق→Str and
+  ارجع ق collides with the declared return; the arity error itself is still not emitted.
+Mechanism:
+1. check_match_conditional counts covered variants but NEVER validates that a pattern's
+   variant exists in the scrutinee enum (:77-108).
+2. _/wildcard/default sets has_catch_all → check_exhaustiveness is SKIPPED entirely
+   (:99-105), so even coverage cannot incidentally surface the bogus variant.
+3. narrow_pattern_bindings zip-truncates pattern args vs variant fields — extra bindings
+   silently dropped with no arity diagnostic (:3091, :3103).
+4. visit_pattern_identifier (:5204-5212) registers every binding as a FRESH TypeVar BEFORE
+   narrowing; un-narrowed bindings stay TypeVar → skippable in every check (check_arm_types,
+   check_type_compatible, return checks) → fully polymorphic silent escape.
+Oracle note: legacy binds nothing (normalizer rewrites طابق → ConditionalExpression,
+bypassing analyze_match_expression) so legacy ACCEPTs m1/m2/n1 too — legacy is NOT the oracle;
+the contract is that nonexistent variants / wrong arity on a REAL enum must be diagnosed by
+the engine that DOES model narrowing (arena). Classification (a) arena implementation gap.
+
+**Classification — DIFFERENT ROOTS (two gates):**
+- F03-2 root: arm-result types are never computed (blocks untyped) and check_arm_types is fed
+  block-node types + Unknown-first sink → consistency is dead code for statement matches.
+  Fix scope = unannotated fns only (annotated already rejects via ارجع-check).
+- F03-3 root: no variant-existence/arity validation in pattern handling + TypeVar fallback
+  for un-narrowed bindings masks it. Fix scope = validate pattern against scrutinee enum + arity
+  + do not leave extra/un-narrowed bindings as live TypeVars.
+Monolithic fix would blend: check_arm_types rework (result-type extraction, block typing or
+arm-scoped result scan) with pattern-validation (match_checker + narrow + binding fallback).
+Recommend splitting: G5 = F03-2 (arm consistency), G6 = F03-3 (pattern validity).
+
+**Fix candidates (NOT implemented; awaiting director):**
+- F03-2: (A1) type Block via last-statement (global behavior change, widest blast radius —
+  asserts block types might flip other checks); (A2) arm-scoped result-type extraction in
+  visit_conditional_expression (scan each arm for its terminating ارجع value type; skip arms
+  with no return; consistency only among returning arms) + relax the Unknown-first sink to
+  only skip genuinely result-less matches. A2 is narrower; needs the mixed-arm policy rule.
+- F03-3: (B1) in check_match_conditional / narrow: when scrutinee is a concrete Enum, validate
+  each EnumVariant pattern (name exists, arg count == field count) with coded diagnostics;
+  (B2) visit_pattern_identifier binds a fresh TypeVar for pattern identifiers that are NOT
+  narrowed and not handled by a known variant — emit "binding لا ينتمي لأي متغير في النوع" or
+  leave-unresolved so uses error; (B3) guard that extra pattern args beyond the variant field
+  count produce a diagnostic rather than silent zip truncation.
+
+### G5 (F03-2) — EXECUTED / CLOSED (2026-08-30)
+
+**Ruling accepted:** F03-2 arm result-type consistency implemented; F03-3 (G6) stays separate.
+Policy ratified: an arm without a value-return does NOT participate in consistency; with <2
+returning arms the check is skipped; annotated-fn ارجع-vs-declared-return behavior untouched.
+No void/control-flow semantics redefinition.
+
+**Implementation (src/semantic_arena.rs):**
+- helper arm_result_type (:3115): returns the ارجع VALUE type of an arm whose body block
+  terminates in ارجع value (inspecting the ReturnStatement node_type directly; None when
+  the arm has no terminal value-return).
+- visit_conditional_expression (:4326): pattern-arm consistency now feeds check_arm_types
+  ONLY the participating (returning) result types + their nodes; Unknown/TypeVar results are
+  still excluded (leniency preserved), and the old Unknown-first sink is unreachable for
+  participating arms since they carry real value types.
+
+**Adversarial suite tests/e3_g5_f03_arm_consistency.rs — 8/8 green:**
+عدد+عدد ACCEPT، نص+نص ACCEPT، عدد+نص REJECT (x3: option, option-str, bool)؛ result from
+نarrowed payload (بعض(س)->ارجع س vs نص REJECT؛ vs 0 ACCEPT)؛ mixed ارجع+no-return ACCEPT
+(incl. director 3-arm A-ارجع1/B-اطبع/C-ارجع2)؛ no-return-only ACCEPT؛ non-terminal return
+not counted (rule locked)؛ annotated preserved (->عدد mismatch REJECT via ارجع-check؛ same-
+type ACCEPT؛ mixed ACCEPT؛ trailing ارجع 0 ACCEPT)؛ user-enum 3-variant all-عدد ACCEPT /
+ز-نص REJECT. (Note: و/م are operator keywords → cannot be enum variant names.)
+
+**Regression — 15/15 targets green:** audit_independent 1/1؛ e032 9/9؛ e1_inst 17/17؛ e3_g1 8/8؛
+e3_g2 12/12؛ e3_g3 9/9؛ e3_g4 9/9؛ e3_g5 8/8 (new)؛ e3_type_safety_closure 37/37؛
+e3_type_system_hardening 115/115؛ sh audits (f02_team1, f03_team2, g2_team2, enforcement_team2,
+e4_control_flow) all pass. No new lib warnings.
+
+**Explicitly NOT touched (findings remain independent):** G4-B unknown policy، F02-5 byte/char
+coercion، اذا_دع، array literal binding، Int64 fidelity، UNKNOWN-CONCAT، Result/Option.
+Scratch probes deleted. Next: G6 (F03-3) variant-existence + payload-arity validation.

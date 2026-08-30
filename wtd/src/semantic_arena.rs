@@ -3123,6 +3123,19 @@ impl SemanticArena {
             _ => {},
         }
     }
+
+    /// G5 (F03-2): result type of a match arm whose body block terminates in a
+    /// value-carrying `ارجع`. Returns None when the arm does not return a value.
+    fn arm_result_type(&self, arena: &Arena<Node>, body: NodeId) -> Option<ArenaTypeKind> {
+        let last = match arena.get(body) {
+            Node::BlockStatement { statements, .. } => *statements.last()?,
+            _ => body,
+        };
+        match arena.get(last) {
+            Node::ReturnStatement { value: Some(_), .. } => self.node_types.get(&last).cloned(),
+            _ => None,
+        }
+    }
 }
 
 // ── ArenaTypeKind helpers ─────────────────────────────────────────
@@ -4303,11 +4316,28 @@ impl ArenaVisitor for SemanticArena {
                         })
                         .collect();
                     if pattern_bodies.len() > 1 {
-                        let body_types: Vec<ArenaTypeKind> = pattern_bodies
-                            .iter()
-                            .map(|bid| self.node_types.get(bid).cloned().unwrap_or(ArenaTypeKind::Unknown))
-                            .collect();
-                        let type_diags = crate::match_checker::check_arm_types(&body_types, &pattern_bodies);
+                        // G5 (F03-2): arm result-type consistency over the
+                        // arms that actually return a value. An arm
+                        // participates iff its body block terminates in
+                        // `ارجع value`; its result type is the return
+                        // statement's node type (visit_return_statement sets
+                        // it to the value node's type). Arms without a
+                        // value-return are excluded — mixed matches (some
+                        // arms return, some do not) are NOT an error in this
+                        // gate, and no-return-only matches skip the check.
+                        let mut returning_types: Vec<ArenaTypeKind> = Vec::new();
+                        let mut returning_nodes: Vec<NodeId> = Vec::new();
+                        for bid in &pattern_bodies {
+                            let rt = self.arm_result_type(arena, *bid);
+                            if let Some(k) = rt {
+                                if !matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
+                                    returning_types.push(k);
+                                    returning_nodes.push(*bid);
+                                }
+                            }
+                        }
+                        let type_diags =
+                            crate::match_checker::check_arm_types(&returning_types, &returning_nodes);
                         for d in type_diags {
                             self.error(d.message, d.node);
                         }
