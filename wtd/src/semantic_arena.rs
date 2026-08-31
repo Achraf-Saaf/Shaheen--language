@@ -2710,6 +2710,20 @@ generic_functions: HashMap::new(),
         self.diagnostics.push(Diagnostic { message, node, code: Some(code) });
     }
 
+    /// A3 [M-3]: report an unresolved generic-type inference as the coded
+    /// SEMANTIC diagnostic E20018 (Arabic) — the last barrier before MIR.
+    /// This is the "UNRESOLVED → E20018 → STOP" terminal path: the invalid
+    /// program is marked invalid here and must never reach ArenaToMir
+    /// monomorphization (no MIR specialization, no ICE, no Unknown back door).
+    fn emit_generic_inference_error(&mut self, msg: String, node: Option<NodeId>) {
+        self.valid = false;
+        self.diagnostics.push(Diagnostic {
+            message: msg,
+            node,
+            code: Some(crate::diagnostic::error_codes::SEM_GENERIC_INFERENCE),
+        });
+    }
+
     /// Build a (param_name → concrete_type_name) map for a generic function call.
     ///
     /// Looks up the function declaration's parameter nodes, finds which ones resolve
@@ -2799,6 +2813,42 @@ generic_functions: HashMap::new(),
             }
         }
         result
+    }
+
+    /// A3 [M-3]: count how many declared generic type parameters of `fn_name_sym`
+    /// correspond to a PRESENT TypeVar-typed argument (a call inside a generic
+    /// body passing a parameter of the enclosing function). Those parameters are
+    /// legitimately DEFERRED to the ArenaToMir call-site seam (A1) and do NOT
+    /// count as inference failures. A shortfall that exceeds this deferred count
+    /// is a genuine unresolved-generic-inference (missing/ unresolvable arg) and
+    /// must be reported as E20018.
+    fn deferred_typevar_param_count(
+        &self,
+        arena: &Arena<Node>,
+        fn_name_sym: SymbolId,
+        arg_types: &[ArenaTypeKind],
+    ) -> usize {
+        let mut deferred = 0;
+        if let Some(decl_ids) = self.symbol_decls.get(&fn_name_sym) {
+            for &decl_id in decl_ids {
+                let decl = &self.declarations[decl_id.0];
+                if decl.kind == DeclarationKind::Function {
+                    if let Node::FunctionDeclaration { params, .. } = arena.get(decl.node) {
+                        for (pi, &param_id) in params.iter().enumerate() {
+                            if let Some(ArenaTypeKind::TypeVar(_)) = self.node_types.get(&param_id) {
+                                if let Some(arg_type) = arg_types.get(pi) {
+                                    if matches!(arg_type, ArenaTypeKind::TypeVar(_)) {
+                                        deferred += 1;
+                                    }
+                                }
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        deferred
     }
 
     /// Build a parameter name → concrete type name map from explicit type arg names.
@@ -4624,7 +4674,20 @@ impl ArenaVisitor for SemanticArena {
         }
 
         // Visit explicit generic type arguments (e.g., foo<عدد, نص>(x, y))
+        // A3 [M-3]: type-argument position — resolve the name as a TYPE
+        // (primitive keyword مثل عدد/نص, named type, or type param) and set the
+        // node's type, never visiting it as a value identifier (which would
+        // spuriously report "متغير غير معرّف" for primitives — the turbofish
+        // primitive trip). Genuinely unknown type-arg names still fall through
+        // to the normal visit (and are reported there).
         for &ga in generic_args {
+            if let Node::Identifier { name, .. } = arena.get(ga) {
+                let kind = self.resolve_named_type(*name, Some(&self.pool));
+                if !matches!(kind, ArenaTypeKind::Unknown) {
+                    self.set_node_type(ga, kind);
+                    continue;
+                }
+            }
             self.visit_node(arena, ga);
         }
 
@@ -4685,14 +4748,29 @@ impl ArenaVisitor for SemanticArena {
                             self.push_generic_instantiation(&fn_name_str, function_id, param_map, id);
                         }
                     } else {
-                        // Inference path: check all params were resolved
+                        // Inference path: check all params were resolved.
+                        // A3 [M-3]: a shortfall is a genuine unresolved-generic
+                        // inference ONLY when it exceeds the number of TypeVar-
+                        // typed arguments that are legitimately deferred to the
+                        // ArenaToMir seam (A1). A true shortfall (missing value
+                        // arg, or unresolvable non-TypeVar arg type) is reported
+                        // as the coded SEMANTIC diagnostic E20018 and the partial
+                        // instantiation is NOT pushed — it must never reach MIR.
                         let param_map = self.build_param_name_map(arena, *fn_name, &arg_types);
-                        if param_map.len() < expected && self.type_param_stack.is_empty() {
+                        let deferred = self.deferred_typevar_param_count(arena, *fn_name, &arg_types);
+                        // A3 [M-3]: an invalid mapping value (Void/سائل/غير_معروف
+                        // from a Function or Unknown argument) is not a concrete
+                        // type — it must be reported as E20018, never passed to
+                        // ArenaToMir as a bogus specialization (and never the
+                        // legacy English "Could not resolve concrete types").
+                        let has_invalid_mapping_value =
+                            param_map.iter().any(|(_, ty)| ty == "خلاء" || ty == "غير_معروف");
+                        if param_map.len() + deferred < expected || has_invalid_mapping_value {
                             let msg = format!(
                                 "لا يمكن استنتاج جميع المعاملات العامة للدالة '{}' — مطلوب {} لكن تم استنتاج {}",
                                 fn_name_str, expected, param_map.len()
                             );
-                            self.error(msg, Some(id));
+                            self.emit_generic_inference_error(msg, Some(id));
                         } else if !param_map.is_empty() {
                             self.push_generic_instantiation(&fn_name_str, function_id, param_map, id);
                         }

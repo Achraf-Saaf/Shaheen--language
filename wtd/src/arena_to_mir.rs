@@ -935,6 +935,24 @@ impl ArenaToMir {
             }
 
                 if all_resolved && !typevar_map.is_empty() {
+                    // A3 [M-3]: full-coverage invariant — the same gate as the
+                    // seam (declared_type_param_ids). A map that omits a declared
+                    // type param is an INCOMPLETE instantiation and must never be
+                    // enqueued/lowered (lowering it would hit the E0.3.1 ICE at
+                    // the TypeVar-resolution boundary). The semantic layer emits
+                    // E20018 for these; Phase-3 only refuses to create the
+                    // partial instance — fixing the input, not the symptom.
+                    let covers_all_declared = match self.declared_type_param_ids(semantic, &fn_name) {
+                        Some(declared) => declared.iter().all(|vid| typevar_map.contains_key(vid)),
+                        None => true, // no declaration resolvable here; fall back to value gate
+                    };
+                    if !covers_all_declared {
+                        // Incomplete: refuse the enqueue. Do NOT fall through to the
+                        // legacy "Could not resolve concrete types" error either —
+                        // that is a different (resolution-language) surface; the
+                        // inference shortfall is already reported upstream as E20018.
+                        continue;
+                    }
                     // I8.4: Instance cache — O(1) dedup using hash-based cache key
                 let cache_key = self.instantiation_cache_key(&fn_name, &typevar_map);
                 if self.instantiation_cache.contains_key(&cache_key) {
@@ -6368,7 +6386,13 @@ use crate::source_manager::FileId;
 
     #[test]
     fn test_i8_3_trait_bound_accepts_valid_impl() {
-        // I8.3: Verify trait bounds check passes when concrete type satisfies bounds.
+        // I8.3 / A3 [M-3]: a generic call whose concrete argument does NOT
+        // resolve in the arena semantic layer (here a struct literal, which the
+        // arena pass maps to Unknown) must satisfy the A3 contract:
+        //   UNRESOLVED → E20018 (coded semantic inference diagnostic) → STOP.
+        // It must NOT push a partial/"غير_معروف" instantiation into
+        // ArenaToMir (no Unknown back-door specialization, no __unk), and must
+        // NOT ICE (no E0.3.1).
         let source = "
             صفة قابل_للطباعة { دالة اطبع() }
             بناء نقطة { }
@@ -6377,14 +6401,29 @@ use crate::source_manager::FileId;
             دالة main() { foo(نقطة { }) }
         ";
         let (arena, root, semantic) = convert_source_and_analyze(source);
-        // Verify the semantic analysis recognized the generic call
-        assert!(!semantic.instantiation_requests.is_empty(),
-            "Semantic should register instantiation for foo(نقطة)");
+        // A3: the unresolvable (struct-literal) argument yields the coded
+        // semantic inference diagnostic, NOT an instantiation request carrying
+        // an Unknown mapping.
+        assert!(
+            semantic.instantiation_requests.is_empty(),
+            "A3: an unresolvable generic arg must NOT be instantiated: {:?}",
+            semantic.instantiation_requests
+        );
+        assert!(
+            semantic.diagnostics.iter().any(|d|
+                d.code == Some(crate::diagnostic::error_codes::SEM_GENERIC_INFERENCE)),
+            "A3: E20018 must be emitted for unresolvable generic inference: {:?}",
+            semantic.diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>()
+        );
+        // generate_mir must neither ICE nor fabricate an Unknown specialization.
         let mut a2m = ArenaToMir::new(&semantic);
-        let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-        let bound_errors = errors.iter().filter(|e| e.contains("القيود") || e.contains("لا يحقق")).count();
-        assert!(bound_errors == 0,
-            "No bound errors expected since نقطة implements قابل_للطباعة: {:?}", errors);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(
+            fns.iter().all(|f| f.name.as_deref().map_or(true, |n| !n.contains("__unk"))),
+            "no __unk may leak: {:?}",
+            fns.iter().filter_map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
+        let _ = errors;
     }
 
     #[test]

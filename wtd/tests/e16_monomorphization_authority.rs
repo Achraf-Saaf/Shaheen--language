@@ -283,15 +283,20 @@ fn e16_08_no_unk_in_core_valid_programs() {
 
 #[test]
 fn e16_09_unresolvable_call_diagnosed_not_instantiated() {
-    let out = compile(
+    // A3 contract: an unresolvable generic call is a coded SEMANTIC
+    // diagnostic (E20018) — UNRESOLVED → E20018 → STOP. It must NOT reach
+    // ArenaToMir (no MIR specialization, no legacy English "Could not resolve
+    // concrete types" from the lowering path, no __unk fabrication).
+    let out = compile_sema(
         r#"
         دالة الهوية<ت>(س: ت) -> ت { ارجع س }
         دالة main() { متغير ن = الهوية(غير_موجود) }
     "#,
     );
     assert!(
-        !out.errors.is_empty(),
-        "unresolvable generic call must produce a diagnostic"
+        out.errors.iter().any(|e| e.contains("لا يمكن استنتاج جميع المعاملات العامة")),
+        "unresolvable generic call must produce the inference diagnostic: {:?}",
+        out.errors
     );
     assert_eq!(count_specializations(&out.mir_names, "الهوية"), 0);
     assert!(

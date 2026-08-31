@@ -437,6 +437,17 @@ pub mod error_codes {
     pub const SEM_DUPLICATE_CASE: ErrorCode = ErrorCode::semantic(12);
     pub const SEM_DUPLICATE_IMPL: ErrorCode = ErrorCode::semantic(13);
 
+    // A3 [M-3]: unresolved generic-type inference. Renders E20018.
+    // semantic(18) is the first number unused in the E2xxxx render space
+    // (used: semantic 1-13,20-23; type_error 1-17,100-164). It is a
+    // SEMANTIC-category code, distinct from the colliding E20001
+    // (SEM_UNDEFINED_VARIABLE == trait TRAIT_NOT_IMPLEMENTED error). A valid
+    // program must never reach MIR monomorphization on this path: the code is
+    // emitted at the semantic layer (coded channel, Arabic message) as the
+    // last barrier BEFORE ArenaToMir, then STOP — no MIR specialization, no
+    // ICE, no Unknown back door.
+    pub const SEM_GENERIC_INFERENCE: ErrorCode = ErrorCode::semantic(18);
+
     // Object safety errors (E2000-E2999)
     pub const OBJECT_SAFETY_GENERIC_METHOD: ErrorCode = ErrorCode::semantic(20);
     pub const OBJECT_SAFETY_SELF_BY_VALUE: ErrorCode = ErrorCode::semantic(21);
