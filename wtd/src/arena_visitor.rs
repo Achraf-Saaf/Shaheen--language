@@ -56,6 +56,9 @@ pub trait ArenaVisitor {
             Node::ForStatement { variable, iterable, end, body, .. } => {
                 self.visit_for_statement(arena, id, *variable, *iterable, *end, *body)
             }
+            Node::CStyleForStatement { init, condition, update, body, .. } => {
+                self.visit_c_style_for_statement(arena, id, *init, *condition, *update, *body)
+            }
             Node::BreakStatement { .. } => self.visit_break_statement(arena, id),
             Node::ContinueStatement { .. } => self.visit_continue_statement(arena, id),
             Node::SwitchStatement { discriminant, arms, default, .. } => {
@@ -196,6 +199,13 @@ pub trait ArenaVisitor {
         self.visit_node(arena, variable);
         self.visit_node(arena, iterable);
         self.visit_node(arena, end);
+        self.visit_node(arena, body);
+        self.visit_default(arena, id)
+    }
+    fn visit_c_style_for_statement(&mut self, arena: &Arena<Node>, id: NodeId, init: Option<NodeId>, condition: Option<NodeId>, update: Option<NodeId>, body: NodeId) -> (Self::Output, WalkControl) {
+        if let Some(i) = init { self.visit_node(arena, i); }
+        if let Some(c) = condition { self.visit_node(arena, c); }
+        if let Some(u) = update { self.visit_node(arena, u); }
         self.visit_node(arena, body);
         self.visit_default(arena, id)
     }

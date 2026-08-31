@@ -107,6 +107,13 @@ pub enum Node {
         body: NodeId,
         span: SpanId,
     },
+    CStyleForStatement {
+        init: Option<NodeId>,
+        condition: Option<NodeId>,
+        update: Option<NodeId>,
+        body: NodeId,
+        span: SpanId,
+    },
     BreakStatement {
         span: SpanId,
     },
@@ -447,6 +454,7 @@ impl fmt::Display for Node {
             Node::IfStatement { .. } => write!(f, "If"),
             Node::WhileStatement { .. } => write!(f, "While"),
             Node::ForStatement { .. } => write!(f, "For"),
+            Node::CStyleForStatement { .. } => write!(f, "CStyleFor"),
             Node::BreakStatement { .. } => write!(f, "Break"),
             Node::ContinueStatement { .. } => write!(f, "Continue"),
             Node::SwitchStatement { arms, .. } => write!(f, "Switch({} arms)", arms.len()),
@@ -532,6 +540,7 @@ pub fn get_node_span(node: &Node) -> SpanId {
         | Node::IfStatement { span, .. }
         | Node::WhileStatement { span, .. }
         | Node::ForStatement { span, .. }
+        | Node::CStyleForStatement { span, .. }
         | Node::BreakStatement { span }
         | Node::ContinueStatement { span }
         | Node::SwitchStatement { span, .. }
