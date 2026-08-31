@@ -5,7 +5,7 @@ the E10–E19 gate drafts against the committed compiler API. Nothing here impli
 is closed; closure is decided per-target after Contract → migration → verification.
 
 **Date:** 2026-08-31
-**Branch:** milestone/i9.3 (HEAD `2fb13c5` — E12 API migration)
+**Branch:** milestone/i9.3 (HEAD `4f6439a` — E13 API migration)
 
 ## Purpose
 
@@ -22,7 +22,7 @@ to architectural fact merely because a test depends on it.
 |---|---|---|
 | **E11** | **CLOSED / API reconciliation** (commit `b06aee0`) | Untracked-gate fixed test-only: forward mapping via `term_to_shahin_type`, INV-E1-6 rewritten against `ArenaToMir::generate_mir`. 24/24, G1–G9 20/20, lib 1681/0. |
 | **E12** | **CLOSED / API migration** (commit `2fb13c5`) | Concrete TypeTerm/ShahinType round-trip contract on committed `shahin_type_to_term`/`term_to_shahin_type`. 26/26; deliberate lossiness (Var kinds, Symbolic array len, enum field names/discriminants) documented as KNOWN LIMITATIONS, not hidden failures. No compiler change. |
-| **E13** | migration candidate (Track A) | Classification contract. `classify_fact/FactClassification/classify_all/ClassificationReport` reference an uncommitted taxonomy; committed equivalent = `compare_facts`/`DiffClassification`/`CanonicalFact`/`normalize_type_str`. Pilot tests depend on uncommitted `type_resolution_pilot` → deferred subset. |
+| **E13** | **CLOSED / API migration** (commit `4f6439a`) | Classification contract migrated onto committed `compare_facts`/`DiffClassification`/`CanonicalFact`. Draft taxonomy (`classify_fact`/`classify_all`/`FactClassification`/`ClassificationReport`) not re-created; 5 labels are test-side buckets; `promotion_safe` is test-side policy only (no ComparisonReport method); test-side α-collapse (`Var(GenericParam/InferenceVar)` ≡ `alphaN`) pinned against committed `normalize_type_str`; LifetimeVar never collapses (E1.2). 15/15; pilot harness suite DEFERRED (`type_resolution_pilot` untracked); BridgeType round-trip lives in E12. No compiler change. |
 | **E14** | migration candidate (Track A) | Generic-surface contract is **largely migratable as-is** on committed generics API (`GenericSignature`/`GenericContext`/`instantiate_type`/`ConstraintGenerator` allocation). Bridge + pilot subsets deferred. |
 | **E15** | **builds; runtime evaluation pending** | Compiles on committed API; runtime not yet evaluated (out of scope until Track A/B close). |
 | **E16** | migration candidate (Track B) + **possible accessor contract** | `instantiation_cache_keys()` not public. Director approved a small public accessor in principle, but only after a dedicated Contract (what keys mean, determinism, read-only, stable-identity vs representation). `dependency_graph_size()` maps to `finalize_stats().dep_graph_nodes/edges`. `MAX_PROCESSED_INSTANTIATIONS` never existed (config has `max_queue_depth`). |
@@ -82,6 +82,7 @@ own Contract).
 
 - 2026-08-31: E11 committed as `b06aee0` (test/API reconciliation — not a type-system fix).
 - 2026-08-31: E12 committed as `2fb13c5` (test-only TypeTerm/ShahinType boundary round-trip; 26/26 at gate; G1–G9 gates + closure + hardening green; lib 1681/0; no compiler change).
+- 2026-08-31: E13 committed as `4f6439a` (test-only classification-on-`compare_facts`; 15/15 at gate; G1–G9 gates + closure + hardening + c-series + audits green; lib 1681/0; no compiler change).
 - 2026-08-31: Track A approved (E12→E13→E14); Track B approved (E16→E17→E18), pending the
   `instantiation_cache_keys()` accessor Contract before any library change.
 - 2026-08-31: E19 deferred (qamar untracked); E10 deferred (real feature gap).
