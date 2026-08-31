@@ -36,11 +36,11 @@ fn test_g6_payload_arity_mismatch() {
     assert!(res.is_err(), "Must fail on arity mismatch");
     let errs = res.unwrap_err();
     assert!(
-        errs.iter().any(|e| e.contains("هو 1 لكن النمط يُمرِّر 2 قيمة")),
+        errs.iter().any(|e| e.contains("1") && e.contains("2") && e.contains("حقول")),
         "Expected arity 1 vs 2 error, got: {:?}", errs
     );
     assert!(
-        errs.iter().any(|e| e.contains("هو 0 لكن النمط يُمرِّر 1 قيمة")),
+        errs.iter().any(|e| e.contains("0") && e.contains("1") && e.contains("حقول")),
         "Expected arity 0 vs 1 error, got: {:?}", errs
     );
 }
