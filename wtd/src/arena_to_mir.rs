@@ -87,6 +87,9 @@ impl GenericInstanceGraph {
 
     /// Return a topological ordering of the given nodes.
     /// Uses Kahn's algorithm. Returns `None` if a cycle is detected.
+    /// Reserved for A2 / topological ordering; not used as an error gate since
+    /// MFC-A1 (dedup-bounded cycles are legal recursion).
+    #[allow(dead_code)]
     fn topological_sort(&self, nodes: &[String]) -> Option<Vec<String>> {
         let mut in_degree: HashMap<&str, usize> = HashMap::new();
         for node in nodes {
@@ -128,6 +131,7 @@ impl GenericInstanceGraph {
     }
 
     /// Detect cycles in the given set of nodes.
+    #[allow(dead_code)]
     fn has_cycle(&self, nodes: &[String]) -> bool {
         self.topological_sort(nodes).is_none()
     }
@@ -174,6 +178,11 @@ pub struct ArenaToMir {
     /// Current type parameter mapping during specialization (Phase D)
     /// Maps TypeVar ID → concrete ShahinType during monomorphization.
     current_type_mapping: HashMap<usize, ShahinType>,
+    /// A1: cache key of the instance currently being lowered (None outside Phase 5).
+    /// Lets call sites inside a generic body register caller→callee dependency
+    /// edges on the real instance identity while lowering the substitution
+    /// (`current_type_mapping`) that resolved the callee's type arguments.
+    current_instantiation_key: Option<String>,
     /// Instantiated struct types from the arena path
     #[allow(dead_code)]
     instantiated_struct_types_map: HashMap<String, TypeId>,
@@ -213,6 +222,7 @@ impl ArenaToMir {
             #[cfg(debug_assertions)]
             stats: CompilerStats::default(),
             current_type_mapping: HashMap::new(),
+            current_instantiation_key: None,
             instantiated_struct_types_map: HashMap::new(),
             closure_counter: 0,
             closure_functions: Vec::new(),
@@ -1013,19 +1023,23 @@ impl ArenaToMir {
 
             let result = if let Some((params, body, orig_name)) = self.generic_fn_templates.get(&inst.fn_key).map(|t| (t.params.clone(), t.body, t.original_name)) {
                 let old_mapping = std::mem::replace(&mut self.current_type_mapping, type_mapping);
+                let old_inst_key = std::mem::replace(&mut self.current_instantiation_key, Some(cache_key.clone()));
                 let mangled_name = self.mangle_name_from_map(&inst.fn_key, &inst.typevar_map);
 
                 let res = self.lower_function(arena, semantic, orig_name, &params, body);
                 self.current_type_mapping = old_mapping;
+                self.current_instantiation_key = old_inst_key;
                 (res, mangled_name)
             } else if let Some((struct_name, method_name, params, body)) = self.generic_method_templates.get(&inst.fn_key).map(|t| {
                 (t.struct_name.clone(), t.name, t.params.clone(), t.body)
             }) {
                 let old_mapping = std::mem::replace(&mut self.current_type_mapping, type_mapping);
+                let old_inst_key = std::mem::replace(&mut self.current_instantiation_key, Some(cache_key.clone()));
                 let mangled_name = self.mangle_name_from_map(&inst.fn_key, &inst.typevar_map);
 
                 let res = self.lower_method(arena, semantic, &struct_name, method_name, &params, body, &mangled_name);
                 self.current_type_mapping = old_mapping;
+                self.current_instantiation_key = old_inst_key;
                 (res, mangled_name)
             } else {
                 errors.push(format!("No generic template found for: {}", inst.fn_key));
@@ -1039,29 +1053,24 @@ impl ArenaToMir {
                     // I9.3 (D8): generic impl candidates come from the storage-only Vec registry.
                     let generic_impls = semantic.iter_generic_impls_legacy();
                     self.patch_trait_bound_calls(semantic, &mut mir_fn, &inst.typevar_map, &impls, &generic_impls, &mut functions, &mut errors);
-                    // I8.6: Scan for generic calls and register dependency edges
-                    for block in &mir_fn.blocks {
-                        if let Terminator::Call { ref func, .. } = block.terminator {
-                            if let Operand::Constant(_, Constant::String(ref callee)) = func {
-                                if self.instantiation_cache.contains_key(callee) {
-                                    self.instance_graph.add_dependency(&cache_key, callee);
-                                    #[cfg(debug_assertions)] { self.stats.dep_graph_edges += 1; }
-                                }
-                            }
-                        }
-                    }
+                    // A1: dependency edges are registered at the call-site seam
+                    // during lowering (register_generic_call_instantiation). The
+                    // former post-hoc scan here keyed mangled callee names against
+                    // cache keys and could never match — removed (finding F1).
                     functions.push(mir_fn);
                 }
                 (Err(e), _) => errors.push(e),
             }
         }
 
-        // I8.6: Detect cycles in generic instantiation graph
-        let all_nodes: Vec<String> = self.instance_graph.edges.keys().cloned().collect();
-        if !all_nodes.is_empty() && self.instance_graph.has_cycle(&all_nodes) {
-            errors.push("I8.6: سلسلة مرجعية دائرية في الاستنساخ العام (cyclic dependency in generic instantiation)"
-                .to_string());
-        }
+        // A1: The I8.6 "cyclic dependency" error is retired as an error.
+        // Under lowering-driven discovery every cycle is dedup-bounded: an edge
+        // is registered only for an instantiation identity that already exists
+        // in the cache, so any cycle consists of finitely many known instances —
+        // i.e. legal recursion (self or mutual, MFC-A1 contract). Unbounded
+        // expansion is a *chain* of growing types, not a cycle; it is bounded by
+        // the [M-2] instantiation ceiling (A2), not by cycle detection. The graph
+        // helpers remain for A2 / future topological usage.
 
         functions.extend(self.closure_functions.drain(..));
 
@@ -1130,7 +1139,11 @@ impl ArenaToMir {
     #[cfg(debug_assertions)]
     pub fn finalize_stats(&mut self) -> CompilerStats {
         self.stats.dep_graph_nodes = self.instance_graph.edges.len();
-        self.stats.dep_graph_edges = self.instance_graph.reverse_edges.len();
+        // A1 (F1): edges are the registered dependencies, NOT the node-key count.
+        // Prior code used reverse_edges.len() == key count, which is why
+        // dep_graph_edges always equalled dep_graph_nodes. Sum the actual
+        // instance→instance dependency registrations instead.
+        self.stats.dep_graph_edges = self.instance_graph.edges.values().map(|v| v.len()).sum();
         self.stats.clone()
     }
 
@@ -1414,6 +1427,112 @@ impl ArenaToMir {
             }
         }
         mapping
+    }
+
+    /// A1: declared type-param ids for a generic function or struct method key.
+    /// Mirrors `build_typevar_mapping`'s lookup (generic functions first, then
+    /// "Struct#method" via the struct). Returns `None` when the declaration is
+    /// not resolvable — callers then fall back to the value-level gate.
+    fn declared_type_param_ids(
+        &self,
+        semantic: &crate::semantic_arena::SemanticArena,
+        fn_key: &str,
+    ) -> Option<Vec<usize>> {
+        if let Some(params) = semantic.lookup_generic_function_legacy(fn_key) {
+            return Some(params.iter().map(|p| p.type_var).collect());
+        }
+        if let Some(hash_pos) = fn_key.find('#') {
+            let struct_name = &fn_key[..hash_pos];
+            if let Some(params) = semantic.lookup_generic_struct_legacy(struct_name) {
+                return Some(params.iter().map(|p| p.type_var).collect());
+            }
+        }
+        None
+    }
+
+    /// A1: Lowering-driven discovery at the generic-call seam.
+    ///
+    /// A concrete generic call is lowered here (in particular inside a generic
+    /// body, where `current_type_mapping` has already substituted the callee's
+    /// type arguments to concrete types). The computed substitution must not be
+    /// lost: enqueue the instantiation if it is not already known, and register
+    /// the dependency edge on the real instance identity.
+    ///
+    /// Deduplication by cache key is the recursion/termination mechanism: a
+    /// self-specialization maps to its own key and stops — no infinite chain.
+    /// Self-edges are legal and are registered normally (MFC-A1 contract).
+    ///
+    /// A1 soundness gate: only enqueue when the mapping is fully concrete.
+    /// Unknown/TypeVar/Void mappings mean "not resolvable here" — those belong
+    /// to later inference work ([E20001] / A3/A5), never to this seam, and must
+    /// not fabricate a `__unk`/Void specialization to keep the suite green.
+    ///
+    /// A1 partial-inference guard: the mapping must additionally COVER every
+    /// declared type parameter of the callee. A mapping that omits a declared
+    /// param (an unbound TypeVar) is an incomplete instantiation that this seam
+    /// cannot resolve — lowering it would ICE on the unresolved TypeVar
+    /// (E0.3.1 [M-1]). The semantic layer diagnoses the invalid program
+    /// (incomplete generic inference); the seam only refuses to create the
+    /// partial instance instead of panicking mid-MIR.
+    fn register_generic_call_instantiation(
+        &mut self,
+        semantic: &crate::semantic_arena::SemanticArena,
+        fn_key: &str,
+        typevar_mapping: &HashMap<usize, ShahinType>,
+    ) {
+        if typevar_mapping.is_empty() {
+            return;
+        }
+        for ty in typevar_mapping.values() {
+            if matches!(
+                ty,
+                ShahinType::Unknown
+                    | ShahinType::TypeVar(_)
+                    | ShahinType::Void
+                    | ShahinType::Function(_, _)
+                    | ShahinType::Send
+                    | ShahinType::Sync
+            ) {
+                return;
+            }
+        }
+        // A1 (partial-inference): require full coverage over the callee's
+        // declared type parameters when the declaration is resolvable. If the
+        // declaration is not resolvable here, fall back to the value gate above
+        // (never more permissive than before the coverage check).
+        if let Some(declared) = self.declared_type_param_ids(semantic, fn_key) {
+            if declared.iter().any(|vid| !typevar_mapping.contains_key(vid)) {
+                return;
+            }
+        }
+
+        let cache_key = self.instantiation_cache_key(fn_key, typevar_mapping);
+        if !self.instantiation_cache.contains_key(&cache_key) {
+            // I8.7.2: Stats — cache miss, new instance
+            #[cfg(debug_assertions)] { self.stats.cache_misses += 1; self.stats.instances_created += 1; }
+            let idx = self.required_instantiations.len();
+            self.instantiation_cache.insert(cache_key.clone(), idx);
+            // I8.7.2: Stats — queue push
+            #[cfg(debug_assertions)] { self.stats.queue_pushes += 1; }
+            self.required_instantiations.push_back(RequiredInstantiation {
+                fn_key: fn_key.to_string(),
+                typevar_map: typevar_mapping.clone(),
+                cache_key: cache_key.clone(),
+            });
+            // I8.6: Register node in the dependency graph
+            self.instance_graph.edges.entry(cache_key.clone()).or_insert_with(Vec::new);
+            self.instance_graph.reverse_edges.entry(cache_key.clone()).or_insert_with(Vec::new);
+        } else {
+            // I8.7.2: Stats — cache hit
+            #[cfg(debug_assertions)] { self.stats.cache_hits += 1; }
+        }
+        // A1: Register the real dependency edge. Only instance-to-instance edges
+        // belong to the graph; callers lowered outside an instantiation (Phase 2)
+        // have no node key. Self-edges are legal — dedup bounds recursion.
+        if let Some(caller_key) = &self.current_instantiation_key {
+            self.instance_graph.add_dependency(caller_key, &cache_key);
+            #[cfg(debug_assertions)] { self.stats.dep_graph_edges += 1; }
+        }
     }
 
     /// Short encoding of a ShahinType for mangling.
@@ -2628,6 +2747,10 @@ impl ArenaToMir {
                                     .collect()
                             };
                             let type_mapping = self.build_typevar_mapping(semantic, &fn_str, &concrete_types);
+                            // A1: The substitution computed here must not be lost.
+                            // Enqueue the instantiation (dedup by cache key) and
+                            // register the dependency edge when inside an instance.
+                            self.register_generic_call_instantiation(semantic, &fn_str, &type_mapping);
                             let mangled = if type_mapping.is_empty() {
                                 // Fallback to runtime name if no type mapping
                                 crate::ast_to_mir::get_c_runtime_name(&fn_str)

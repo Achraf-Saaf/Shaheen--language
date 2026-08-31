@@ -2776,6 +2776,16 @@ generic_functions: HashMap::new(),
                                             &self.pool.get(fn_name_sym).to_string()
                                         ) {
                                             if let Some(info) = infos.iter().find(|i| i.type_var == *vid) {
+                                                // A1: an argument whose type is a TypeVar (a call inside
+                                                // a generic body passing a parameter of the enclosing
+                                                // function) is DEFERRED, not stringified to
+                                                // "غير_معروف" and pushed. Its substitution depends on
+                                                // the enclosing instantiation and is resolved at the
+                                                // ArenaToMir call-site seam during monomorphization,
+                                                // where `current_type_mapping` makes it concrete.
+                                                if matches!(arg_type, ArenaTypeKind::TypeVar(_)) {
+                                                    continue;
+                                                }
                                                 result.push((info.name.clone(), self.arena_type_kind_name(arg_type)));
                                             }
                                         }
@@ -4677,7 +4687,7 @@ impl ArenaVisitor for SemanticArena {
                     } else {
                         // Inference path: check all params were resolved
                         let param_map = self.build_param_name_map(arena, *fn_name, &arg_types);
-                        if param_map.len() < expected {
+                        if param_map.len() < expected && self.type_param_stack.is_empty() {
                             let msg = format!(
                                 "لا يمكن استنتاج جميع المعاملات العامة للدالة '{}' — مطلوب {} لكن تم استنتاج {}",
                                 fn_name_str, expected, param_map.len()
