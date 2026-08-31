@@ -309,7 +309,86 @@ impl ArenaToMir {
                 keys
             );
         }
+        // A4 (MFC-A4): array-literal element substitution. An Array whose element
+        // is a bound TypeVar (e.g. `[س]` where `س: ت` in `متغير م = [س]`), possibly
+        // nested, must resolve those element TypeVars through the active instance
+        // mapping before it reaches MIR, otherwise the element TypeVar survives
+        // into the local and the E0.3.1 boundary panics. Scoped to array element
+        // positions ONLY (contract); this is not a general TypeVar substitution
+        // for other composite kinds.
+        if let Some(ty) = self.shahin_type_of(sem_tid) {
+            if matches!(ty, ShahinType::Array(..)) {
+                return self.substitute_array_type(&ty);
+            }
+        }
         sem_tid
+    }
+
+    /// A4 (MFC-A4): substitute the instance mapping into an Array's element type
+    /// tree (recursively through nested array elements) and re-intern the result.
+    /// Only array-element positions are rewritten — other composites are left as-is
+    /// (strict contract boundary; not a general TypeVar substitution). When no
+    /// substitution mapping is active (Phase 2 template collection) the type is
+    /// returned unchanged. A bound TypeVar triplet element that is absent from the
+    /// mapping is an E0.3.1 [M-1] violation and panics loudly.
+    fn substitute_array_type(&self, ty: &ShahinType) -> TypeId {
+        if self.current_type_mapping.is_empty() {
+            // Phase 2 (template collection): no substitution active; TypeVar
+            // elements are legal here and resolved per-instance at Phase 5.
+            return self.intern_shahin_type(ty.clone());
+        }
+        match ty {
+            ShahinType::TypeVar(id) => {
+                if let Some(concrete) = self.current_type_mapping.get(id) {
+                    let concrete = concrete.clone();
+                    return unsafe { &mut *(self.semantic as *mut crate::semantic_arena::SemanticArena) }
+                        .shahin_type_to_type_id(&concrete);
+                }
+                let mut keys: Vec<usize> = self.current_type_mapping.keys().copied().collect();
+                keys.sort_unstable();
+                panic!(
+                    "E0.3.1 [M-1]: TypeVar({}) unresolved as array element during monomorphization \
+                     (current_type_mapping has {} entries, keys: {:?})",
+                    id,
+                    keys.len(),
+                    keys
+                );
+            }
+            ShahinType::Array(inner, size) => {
+                let inner_id = self.substitute_array_type(inner);
+                let inner_ty = {
+                    let sem = self.semantic();
+                    sem.type_id_to_shahin_type_opt(inner_id)
+                        .unwrap_or_else(|| ShahinType::Number)
+                };
+                let array_ty = ShahinType::Array(Box::new(inner_ty), size.clone());
+                return self.intern_shahin_type(array_ty);
+            }
+            other => {
+                // Backstop: intern as-is (non-array positions are out of scope).
+                return self.intern_shahin_type(other.clone());
+            }
+        }
+    }
+
+    fn intern_shahin_type(&self, ty: ShahinType) -> TypeId {
+        unsafe { &mut *(self.semantic as *mut crate::semantic_arena::SemanticArena) }
+            .shahin_type_to_type_id(&ty)
+    }
+
+    /// A4 (MFC-A4): substitute the instance mapping into the array-literal element
+    /// type BEFORE `intern_array_type`. If the first-element operand type is (or
+    /// contains) a TypeVar, it is resolved through `current_type_mapping` so the
+    /// interned array type is concrete (no survived TypeVar → no E0.3.1).
+    /// Non-TypeVar element types are returned untouched.
+    fn substitute_elem_typevar_for_instance(&self, elem_type_id: TypeId) -> TypeId {
+        let sem = self.semantic();
+        if let Some(ty) = sem.type_id_to_shahin_type_opt(elem_type_id) {
+            if matches!(ty, ShahinType::TypeVar(_) | ShahinType::Array(..)) {
+                return self.substitute_array_type(&ty);
+            }
+        }
+        elem_type_id
     }
 
     pub fn map_semantic_type(
@@ -3228,6 +3307,10 @@ impl ArenaToMir {
                 } else {
                     self.number_type()
                 };
+                // A4 (MFC-A4): substitute the instance mapping into the array-literal
+                // element type BEFORE intern_array_type so the interned array type is
+                // concrete (array element TypeVar must not survive into MIR).
+                let elem_type_id = self.substitute_elem_typevar_for_instance(elem_type_id);
                 let array_type_id = self.intern_array_type(elem_type_id);
 
                 let array_len = elements.len() as i64;
