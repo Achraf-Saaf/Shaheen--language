@@ -42,7 +42,8 @@ fn must_fail_with(src: &str, label: &str, needle: &str) {
 // Authority: semantic_arena.rs visit_infix_expression (line 5355)
 //
 // Rule (line 5377): "-"|"*"|"/"|"%" require BOTH operands numeric.
-// Rule (line 5361): "+" accepts Str+Str, Num+Num, Str+Num (E0.3.6 concat).
+// Rule (line 5361): "+" accepts Str+Str and Num+Num only; mixed Str+Num
+// concat is REJECTED (G7 / UNKNOWN-CONCAT closed — no asymmetric forging).
 // ═══════════════════════════════════════════════════════════════════════
 
 // ── C1.1: Valid arithmetic ──────────────────────────────────────────
@@ -80,14 +81,23 @@ fn e3_c1_str_add_str() {
 }
 
 #[test]
-fn e3_c1_str_add_num_is_concat() {
-    // E0.3.6: Str + numeric accepted silently as concat.
-    ok("متغير س = \"数值=\" + 42");
+fn e3_c1_str_add_num_rejected() {
+    // G7 (UNKNOWN-CONCAT closed): mixed Str + Num concat is REJECTED.
+    must_fail_with(
+        "متغير س = \"数值=\" + 42",
+        "str + num",
+        "العملية '+' غير صالحة",
+    );
 }
 
 #[test]
-fn e3_c1_num_add_str_is_concat() {
-    ok("متغير س = 42 + \"abc\"");
+fn e3_c1_num_add_str_rejected() {
+    // G7 (UNKNOWN-CONCAT closed): mixed Num + Str concat is REJECTED.
+    must_fail_with(
+        "متغير س = 42 + \"abc\"",
+        "num + str",
+        "العملية '+' غير صالحة",
+    );
 }
 
 // ── C1.3: Reject arithmetic on non-numeric types ───────────────────
