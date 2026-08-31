@@ -2258,6 +2258,17 @@ generic_functions: HashMap::new(),
                 let b_inner = self.types.get(b.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
                 self.types_compatible(&a_inner, &b_inner)
             }
+            // G9 (F04): Array structural compatibility (recursive element matching & size semantics)
+            (ArenaTypeKind::Array(a_elem, a_size), ArenaTypeKind::Array(b_elem, b_size)) => {
+                let a_inner = self.types.get(a_elem.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let b_inner = self.types.get(b_elem.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let elem_ok = self.types_compatible(&a_inner, &b_inner);
+                let size_ok = match (a_size, b_size) {
+                    (Some(s1), Some(s2)) => s1 == s2,
+                    _ => true,
+                };
+                elem_ok && size_ok
+            }
             _ => false,
         }
     }
@@ -3056,6 +3067,23 @@ generic_functions: HashMap::new(),
         if let (ArenaTypeKind::Optional(a), ArenaTypeKind::Optional(b)) = (expected, actual) {
             let a_inner = self.types.get(a.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
             let b_inner = self.types.get(b.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            return self.check_type_compatible(&a_inner, &b_inner, node);
+        }
+        // G9 (F04): Array structural compatibility (recursive element matching & size semantics)
+        if let (ArenaTypeKind::Array(a_elem, a_size), ArenaTypeKind::Array(b_elem, b_size)) = (expected, actual) {
+            let a_inner = self.types.get(a_elem.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            let b_inner = self.types.get(b_elem.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            let size_ok = match (a_size, b_size) {
+                (Some(s1), Some(s2)) => s1 == s2,
+                _ => true,
+            };
+            if !size_ok {
+                self.error(format!(
+                    "عدم تطابق حجم المصفوفة: توقع {:?} ولكن وجد {:?}",
+                    a_size, b_size
+                ), node);
+                return false;
+            }
             return self.check_type_compatible(&a_inner, &b_inner, node);
         }
         self.error(format!(
