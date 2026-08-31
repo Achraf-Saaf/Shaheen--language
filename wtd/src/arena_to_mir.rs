@@ -40,6 +40,18 @@ struct RequiredInstantiation {
     cache_key: String,
 }
 
+/// A2 [M-2]: the maximum number of UNIQUE monomorphization instantiations that
+/// may be created in a single compilation run. Counted on canonical
+/// instantiation identity (the cache key), NOT on queue entries, dependency
+/// edges, recursion depth, or source call count. When the run reaches this
+/// limit, the next NEW identity is rejected with a specific diagnostic
+/// (emitted once per run); dedup hits never count and never reject.
+///
+/// This is the recursion/expansion bound for type-growing chains ([M-2]
+/// contract): unbounded expansion is a chain of growing types, not a cycle,
+/// so it is bounded here (see A1 note on the retired I8.6 cycle error).
+const MAX_MONOMORPHIZATION_INSTANCES: usize = 4096;
+
 /// I8.7.2: Compiler instrumentation counters (debug builds only).
 /// Tracks key metrics for performance regression detection.
 #[cfg(debug_assertions)]
@@ -183,6 +195,9 @@ pub struct ArenaToMir {
     /// edges on the real instance identity while lowering the substitution
     /// (`current_type_mapping`) that resolved the callee's type arguments.
     current_instantiation_key: Option<String>,
+    /// A2: set once when the [M-2] instantiation ceiling fires — one specific
+    /// diagnostic per compilation run.
+    instantiation_ceiling_reported: bool,
     /// Instantiated struct types from the arena path
     #[allow(dead_code)]
     instantiated_struct_types_map: HashMap<String, TypeId>,
@@ -223,6 +238,7 @@ impl ArenaToMir {
             stats: CompilerStats::default(),
             current_type_mapping: HashMap::new(),
             current_instantiation_key: None,
+            instantiation_ceiling_reported: false,
             instantiated_struct_types_map: HashMap::new(),
             closure_counter: 0,
             closure_functions: Vec::new(),
@@ -921,7 +937,10 @@ impl ArenaToMir {
                 if all_resolved && !typevar_map.is_empty() {
                     // I8.4: Instance cache — O(1) dedup using hash-based cache key
                 let cache_key = self.instantiation_cache_key(&fn_name, &typevar_map);
-                if !self.instantiation_cache.contains_key(&cache_key) {
+                if self.instantiation_cache.contains_key(&cache_key) {
+                    // I8.7.2: Stats — cache hit
+                    #[cfg(debug_assertions)] { self.stats.cache_hits += 1; }
+                } else if self.monomorphization_ceiling_allows(&fn_name) {
                     // I8.7.2: Stats — cache miss, new instance
                     #[cfg(debug_assertions)] { self.stats.cache_misses += 1; self.stats.instances_created += 1; }
                     let idx = self.required_instantiations.len();
@@ -936,10 +955,11 @@ impl ArenaToMir {
                     // I8.6: Register node in the dependency graph
                     self.instance_graph.edges.entry(cache_key.clone()).or_insert_with(Vec::new);
                     self.instance_graph.reverse_edges.entry(cache_key.clone()).or_insert_with(Vec::new);
-                } else {
-                    // I8.7.2: Stats — cache hit
-                    #[cfg(debug_assertions)] { self.stats.cache_hits += 1; }
                 }
+                // A2 [M-2]: ceiling reached for this NEW identity — rejected and
+                // diagnosed once by monomorphization_ceiling_allows. Deliberately
+                // falls into NEITHER branch below: the request is fully resolved,
+                // so the "Could not resolve concrete types" error must NOT fire.
             } else if !param_pairs.is_empty() {
                 errors.push(format!("Could not resolve concrete types for generic call: {}", fn_name));
             }
@@ -1450,6 +1470,28 @@ impl ArenaToMir {
         None
     }
 
+    /// A2 [M-2]: unique-instantiation ceiling gate. Returns `true` when a NEW
+    /// cache-miss instance may be created; `false` once the run has already
+    /// created `MAX_MONOMORPHIZATION_INSTANCES` unique instances and no
+    /// further generation may be added. Emits the ceiling diagnostic exactly
+    /// once per run (Arabic, specific). Callers MUST only consult this on a
+    /// cache miss — dedup hits are existing known instances and never count.
+    fn monomorphization_ceiling_allows(&mut self, fn_key: &str) -> bool {
+        if self.instantiation_cache.len() >= MAX_MONOMORPHIZATION_INSTANCES {
+            if !self.instantiation_ceiling_reported {
+                self.instantiation_ceiling_reported = true;
+                self.lowering_errors.push(format!(
+                    "تجاوز حد استنساخ الدوال العامة (M-2): وصل هذا التجميع إلى الحد الأقصى \
+                     البالغ {} استنساخًا فريدًا؛ رُفض الاستنساخ الجديد للدالة '{}'",
+                    MAX_MONOMORPHIZATION_INSTANCES,
+                    fn_key
+                ));
+            }
+            return false;
+        }
+        true
+    }
+
     /// A1: Lowering-driven discovery at the generic-call seam.
     ///
     /// A concrete generic call is lowered here (in particular inside a generic
@@ -1508,6 +1550,14 @@ impl ArenaToMir {
 
         let cache_key = self.instantiation_cache_key(fn_key, typevar_mapping);
         if !self.instantiation_cache.contains_key(&cache_key) {
+            // A2 [M-2]: a NEW unique identity must fit under the per-run
+            // ceiling. On rejection, the caller is diagnosed (once per run);
+            // refuse the enqueue AND the edge — the callee instance does not
+            // exist, so no dependency may reference it. The call operand is
+            // emitted normally; the run is already invalid via the diagnostic.
+            if !self.monomorphization_ceiling_allows(fn_key) {
+                return;
+            }
             // I8.7.2: Stats — cache miss, new instance
             #[cfg(debug_assertions)] { self.stats.cache_misses += 1; self.stats.instances_created += 1; }
             let idx = self.required_instantiations.len();
