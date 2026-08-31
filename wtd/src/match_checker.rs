@@ -333,11 +333,17 @@ fn validate_pattern(
                         },
                         Some(vi) => {
                             let n = vi.fields.len();
-                            if args.len() != n {
+                            let a = args.len();
+                            // A bare variant pattern (0 args, e.g. `ثلاثي::أحمر`
+                            // on أحمر(عدد)) binds nothing and remains legal
+                            // (G5-approved leniency). An arity mismatch is only
+                            // diagnosed when the pattern carries arguments that
+                            // do not fill the payload.
+                            if !(a == n || (a == 0 && n > 0)) {
                                 diagnostics.push(MatchDiagnostic {
                                     message: format!(
-                                        "عدد حقول المتغير '{}' هو {} لكن النمط يُمرِّر {} قيمة",
-                                        vstr, n, args.len()
+                                        "المتغير '{}' يتوقع {} حقول لكن النمط يمرر {} قيمة",
+                                        vstr, n, a
                                     ),
                                     node: Some(pid),
                                 });

@@ -396,3 +396,26 @@ e4_control_flow) all pass. No new lib warnings.
 **Explicitly NOT touched (findings remain independent):** G4-B unknown policy، F02-5 byte/char
 coercion، اذا_دع، array literal binding، Int64 fidelity، UNKNOWN-CONCAT، Result/Option.
 Scratch probes deleted. Next: G6 (F03-3) variant-existence + payload-arity validation.
+
+### G6 (F03-3) — CLOSED upstream; reconciliation of G5/G6 arity semantics (2026-08-31)
+
+G6 was landed as 4b3d971 (strict enum-pattern variant-existence + payload-arity validation,
+wildcard does not bypass it, invalid bindings cannot escape as TypeVars), followed by
+G7 (2e5f577 mixed-+ soundness), G8 (a5a7f5f if-let lifecycle) and G9 (ded3530 array parity).
+
+**Regression found and fixed here:** 4b3d971's strict rule rgs.len() != fields.len() also
+rejected BARE payload-variant patterns (ثلاثي::أحمر on أحمر(عدد)) — a leniency the
+director-approved G5 suite (e3_g5_f03_arm_consistency, cd40a47) depends on. Reconcile in
+src/match_checker.rs validate_pattern: a bare 0-arg pattern on a payload variant remains
+legal (binds nothing); arity diagnostics apply only when the pattern CARRIES arguments that
+do not fill the payload. 0 < args < fields REJECTED (أفل), args > fields REJECTED (أكثر),
+exact match ACCEPTED, and بعض still requires exactly 1 payload (some() REJECTED). Proven by
+tests/e3_g6_f03_pattern_validity.rs (9 tests: variant-exists ACCEPT, non-existent REJECT,
+أفل/أكثر REJECT, narrow correctness, invalid-binding no-escape, _ does not bypass, arm-scope
+preservation, scalar-disc REJECT). e3_g5 suite back to 8/8; all gate suites (g6 6/6, g7 8/8,
+g8 9/9, g9 8/8) + audits green.
+
+**Pre-existing at HEAD (NOT mine, NOT touched — UNKNOWN-CONCAT policy):**
+e3_type_system_hardening rows e3_c1_str_add_num_is_concat / e3_c1_num_add_str_is_concat
+(assert Str+Number ACCEPT) now fail because G7 deliberately makes mixed-+ sound. They
+belong to G7 closure / UNKNOWN-CONCAT maintenance, not to F03-3.
