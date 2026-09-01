@@ -2898,6 +2898,16 @@ generic_functions: HashMap::new(),
         self.types.get(id.0)
     }
 
+    /// INV-08: public accessor for a node's resolved `ArenaTypeKind`.
+    /// Routes through the public TypeId API (`type_of` + `lookup_type_by_id`) so
+    /// consumers never touch the `node_types`/`node_type_ids` storage directly.
+    /// Equivalent to `node_types.get(node)` (the two maps are kept in sync by
+    /// `set_node_type`), so this is behavior-preserving for existing readers.
+    pub fn node_kind(&self, node: NodeId) -> Option<&ArenaTypeKind> {
+        self.type_of(node)
+            .and_then(|tid| self.lookup_type_by_id(tid))
+    }
+
     /// Look up a TypeId by type name (e.g. "Point", "عدد", etc.).
     /// Searches named_types via SymbolId, then falls back to string comparison.
     pub fn lookup_type_id_by_name(&self, name: &str) -> Option<TypeId> {

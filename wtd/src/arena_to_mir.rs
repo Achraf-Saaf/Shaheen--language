@@ -854,9 +854,27 @@ impl ArenaToMir {
                         }
                     }
                     if generics.is_empty() {
+                        // Plain emission is ALWAYS preserved (E16 p14: an uncalled
+                        // is-inferable fn such as untyped `جمع` still emits under its
+                        // plain name with no specializations). Do not suppress it.
                         match self.lower_function(arena, semantic, *name, params, *body) {
                             Ok(mir_fn) => functions.push(mir_fn),
                             Err(e) => errors.push(e),
+                        }
+                        // E17-P2: make an is-inferable (>=1 untyped value-param) fn
+                        // TEMPLATE-CAPABLE in addition to its plain emission, so a
+                        // positional call can specialize it through the EXISTING A1
+                        // seam (`register_generic_call_instantiation`). This does not
+                        // gate on "is there a call?" (no side-channel): the plain
+                        // definition and any specialized instance coexist. The <T>
+                        // path below is unchanged.
+                        if self.e17_is_fully_untyped(semantic, params) {
+                            self.generic_fn_templates.insert(fn_name, GenericFnTemplate {
+                                params: params.clone(),
+                                body: *body,
+                                type_params: generics.clone(),
+                                original_name: *name,
+                            });
                         }
                     } else {
                         self.generic_fn_templates.insert(fn_name, GenericFnTemplate {
@@ -1567,6 +1585,78 @@ impl ArenaToMir {
         None
     }
 
+    /// E17-P2: an is-inferable function may enter the A1 bridge ONLY when it is
+    /// FULLY untyped (every value parameter is an inference TypeVar). A partially
+    /// annotated function (some params concrete, e.g. `مزيج(س: عدد، ص)`) must keep its
+    /// legacy non-specializing behavior (E16 p16 pin): the positional adapter only
+    /// applies to fully-untyped fns like the `جمع(س، ص)` golden.
+    fn e17_is_fully_untyped(
+        &self,
+        semantic: &crate::semantic_arena::SemanticArena,
+        params: &[NodeId],
+    ) -> bool {
+        !params.is_empty()
+            && params.iter().all(|p| {
+                matches!(
+                    semantic.node_kind(*p),
+                    Some(crate::semantic_arena::ArenaTypeKind::TypeVar(_))
+                )
+            })
+    }
+
+    /// E17-P2 adapter: turn the POSITIONAL concrete argument types of an
+    /// is-inferable (>=1 untyped value-param) function into the canonical
+    /// `typevar_mapping` used by the SAME A1 `register_generic_call_instantiation`
+    /// seam. The mapping keys are the VALUE-PARAMETER TypeVar ids (the fresh
+    /// inference vars `visit_function_parameter` seeded for untyped params in
+    /// SemanticArena), NOT declared `<T>` type-param ids. This is the conceptual
+    /// boundary fixed by the P2 contract: Declared-Generic-TypeVar goes through
+    /// the existing `<T>` path (`declared_type_param_ids`/`build_typevar_mapping`);
+    /// Value-Parameter-TypeVar enters through this adapter — both feed the same A1.
+    fn e17_value_param_mapping(
+        &self,
+        semantic: &crate::semantic_arena::SemanticArena,
+        fn_key: &str,
+        concrete_types: &[ShahinType],
+    ) -> HashMap<usize, ShahinType> {
+        let mut mapping = HashMap::new();
+        if let Some(t) = self.generic_fn_templates.get(fn_key) {
+            for (i, &param_id) in t.params.iter().enumerate() {
+                if let Some(crate::semantic_arena::ArenaTypeKind::TypeVar(vid)) =
+                    semantic.node_kind(param_id)
+                {
+                    if let Some(ty) = concrete_types.get(i) {
+                        mapping.insert(*vid, ty.clone());
+                    }
+                }
+            }
+        }
+        mapping
+    }
+
+    /// E17-P2: resolve a concrete `ShahinType` (as stored in a specialization's
+    /// `current_type_mapping`) to the Arena/MIR `TypeId` it denotes. The Arena
+    /// TypeId IS the MIR TypeId (see `init_primitive_types`), so we look the
+    /// primitive up by its `ArenaTypeKind`. Only concrete types reach this in the
+    /// E17 path (A1 already gates out Unknown/TypeVar/Void).
+    fn mir_type_id_from_shahin(
+        &self,
+        semantic: &crate::semantic_arena::SemanticArena,
+        ty: &ShahinType,
+    ) -> Option<TypeId> {
+        let kind = match ty {
+            ShahinType::Number => crate::semantic_arena::ArenaTypeKind::Number,
+            ShahinType::Float => crate::semantic_arena::ArenaTypeKind::Float,
+            ShahinType::Int32 => crate::semantic_arena::ArenaTypeKind::Int32,
+            ShahinType::Boolean => crate::semantic_arena::ArenaTypeKind::Boolean,
+            ShahinType::Char => crate::semantic_arena::ArenaTypeKind::Char,
+            ShahinType::Str => crate::semantic_arena::ArenaTypeKind::Str,
+            ShahinType::Void => crate::semantic_arena::ArenaTypeKind::Void,
+            _ => return None,
+        };
+        semantic.find_type_id_by_kind(&kind)
+    }
+
     /// A2 [M-2]: unique-instantiation ceiling gate. Returns `true` when a NEW
     /// cache-miss instance may be created; `false` once the run has already
     /// created `MAX_MONOMORPHIZATION_INSTANCES` unique instances and no
@@ -1984,7 +2074,30 @@ impl ArenaToMir {
                                 .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
                                 .unwrap_or_else(|| self.number_type())
                         } else {
-                            self.number_type()
+                            // E17-P2: inside a template specialization, an untyped
+                            // value-param must take its type from the specialization's
+                            // `current_type_mapping` keyed on the value-param TypeVar --
+                            // NO Number backdoor: a missing mapping is a fail. Plain
+                            // (non-specialized) emission keeps the Number default, so
+                            // E16 p14 / e033 / differential stay green.
+                            let vid = match semantic.node_kind(*param_id) {
+                                Some(crate::semantic_arena::ArenaTypeKind::TypeVar(v)) => Some(*v),
+                                _ => None,
+                            };
+                            match (vid, self.current_instantiation_key.is_some() || !self.current_type_mapping.is_empty()) {
+                                (Some(v), true) => match self.current_type_mapping.get(&v) {
+                                    Some(concrete) => self
+                                        .mir_type_id_from_shahin(semantic, concrete)
+                                        .unwrap_or_else(|| self.number_type()),
+                                    None => {
+                                        return Err(format!(
+                                            "الدالة '{}' معاملها '{}' بلا نوع: لا يوجد معرّف تخصيص ({}) في خريطة التخصيص",
+                                            self.sym_str(name), pname_str, v
+                                        ));
+                                    }
+                                },
+                                _ => self.number_type(),
+                            }
                         };
                         let id = self.fresh_local_typed(&mut mir, param_type);
                         self.var_type_map.insert(*pname, param_type);
@@ -2894,6 +3007,27 @@ impl ArenaToMir {
                                     .collect()
                             };
                             let type_mapping = self.build_typevar_mapping(semantic, &fn_str, &concrete_types);
+                            // E17-P2 adapter: a non-<T> is-inferable fn (e.g. untyped
+                            // `جمع`) has NO declared generic params, so
+                            // build_typevar_mapping (declared-ids) yields empty. Map its
+                            // VALUE-PARAMETER TypeVars positionally to the concrete
+                            // argument types, then feed the SAME A1 seam below. The <T>
+                            // path is untouched: when declared ids resolve, this is a
+                            // no-op.
+                            let fully_untyped_spec = self
+                                .generic_fn_templates
+                                .get(&fn_str)
+                                .map(|t| self.e17_is_fully_untyped(semantic, &t.params))
+                                .unwrap_or(false);
+                            let type_mapping = if type_mapping.is_empty() {
+                                if fully_untyped_spec {
+                                    self.e17_value_param_mapping(semantic, &fn_str, &concrete_types)
+                                } else {
+                                    type_mapping
+                                }
+                            } else {
+                                type_mapping
+                            };
                             // A1: The substitution computed here must not be lost.
                             // Enqueue the instantiation (dedup by cache key) and
                             // register the dependency edge when inside an instance.
