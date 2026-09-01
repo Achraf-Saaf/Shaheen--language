@@ -1661,6 +1661,155 @@ impl ArenaToMir {
         semantic.find_type_id_by_kind(&kind)
     }
 
+    /// E17_04: convert a concrete `ShahinType` (from a specialization mapping) to the
+    /// `ArenaTypeKind` used by the operator-acceptance authorities. Only the primitive
+    /// concrete types in E17_04 scope map; composite/unknown types yield `None`.
+    fn e17_04_shahin_kind(ty: &ShahinType) -> Option<crate::semantic_arena::ArenaTypeKind> {
+        Some(match ty {
+            ShahinType::Number => crate::semantic_arena::ArenaTypeKind::Number,
+            ShahinType::Float => crate::semantic_arena::ArenaTypeKind::Float,
+            ShahinType::Boolean => crate::semantic_arena::ArenaTypeKind::Boolean,
+            ShahinType::Char => crate::semantic_arena::ArenaTypeKind::Char,
+            ShahinType::Str => crate::semantic_arena::ArenaTypeKind::Str,
+            ShahinType::Void => crate::semantic_arena::ArenaTypeKind::Void,
+            _ => return None,
+        })
+    }
+
+    /// E17_04: binary-operator acceptance predicate. This mirrors the acceptance rules of
+    /// the existing semantic operator authority (SemanticArena::visit_infix_expression,
+    /// src/semantic_arena.rs L4891-4934) surfaced as a pure predicate so the pre-A1 gate
+    /// can evaluate them against the CONCRETE operand types of a fully-untyped
+    /// specialization (where the sema-time operands are TypeVars). No TypeVar leniency is
+    /// needed because operands are already concrete.
+    fn e17_04_binary_accepts(op: &str, lt: &crate::semantic_arena::ArenaTypeKind, rt: &crate::semantic_arena::ArenaTypeKind) -> bool {
+        use crate::semantic_arena::ArenaTypeKind;
+        match op {
+            "=" => lt == rt || (lt.is_numeric() && rt.is_numeric()),
+            "+" => {
+                (*lt == ArenaTypeKind::Str && *rt == ArenaTypeKind::Str)
+                    || (lt.is_numeric() && rt.is_numeric())
+            }
+            "-" | "*" | "/" | "%" => lt.is_numeric() && rt.is_numeric(),
+            "==" | "!=" | "<" | ">" | "<=" | ">=" => lt == rt || (lt.is_numeric() && rt.is_numeric()),
+            "و" | "&&" | "أو" | "||" => {
+                *lt == ArenaTypeKind::Boolean && *rt == ArenaTypeKind::Boolean
+            }
+            _ => false,
+        }
+    }
+
+    /// E17_04: resolve a single operand of a binary expression inside a template body to
+    /// its CONCRETE kind, given the call's value-param type mapping. A parameter reference
+    /// resolves through its declared TypeVar -> concrete mapping; literals resolve directly.
+    fn e17_04_operand_kind(
+        &self,
+        arena: &Arena<Node>,
+        semantic: &crate::semantic_arena::SemanticArena,
+        fn_params: &[NodeId],
+        type_mapping: &HashMap<usize, ShahinType>,
+        id: NodeId,
+    ) -> Option<crate::semantic_arena::ArenaTypeKind> {
+        use crate::semantic_arena::ArenaTypeKind;
+        match arena.get(id) {
+            Node::NumberLiteral { .. } => Some(ArenaTypeKind::Number),
+            Node::FloatLiteral { .. } => Some(ArenaTypeKind::Float),
+            Node::StringLiteral { .. } => Some(ArenaTypeKind::Str),
+            Node::CharLiteral { .. } => Some(ArenaTypeKind::Char),
+            Node::BoolLiteral { .. } => Some(ArenaTypeKind::Boolean),
+            Node::Identifier { name, .. } => {
+                let nm = self.sym_str(*name);
+                for &p in fn_params {
+                    if let Node::FunctionParameter { name: pn, .. } = arena.get(p) {
+                        if self.sym_str(*pn) == nm {
+                            if let Some(ArenaTypeKind::TypeVar(vid)) = semantic.node_kind(p) {
+                                if let Some(concrete) = type_mapping.get(vid) {
+                                    return Self::e17_04_shahin_kind(concrete);
+                                }
+                            }
+                        }
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// E17_04: recursively walk a template body looking for binary expressions whose
+    /// concrete operand the shared operator authority rejects. Returns the first Arabic
+    /// diagnostic, or `None` when the body is operator-accepting (or un-resolvable
+    /// operands are conservatively skipped, i.e. never blocked on a false positive).
+    fn e17_04_walk(
+        &self,
+        arena: &Arena<Node>,
+        semantic: &crate::semantic_arena::SemanticArena,
+        fn_params: &[NodeId],
+        type_mapping: &HashMap<usize, ShahinType>,
+        id: NodeId,
+    ) -> Option<String> {
+        match arena.get(id) {
+            Node::InfixExpression { left, operator, right, .. } => {
+                let op_key = self.sym_str(*operator);
+                let lt = self.e17_04_operand_kind(arena, semantic, fn_params, type_mapping, *left);
+                let rt = self.e17_04_operand_kind(arena, semantic, fn_params, type_mapping, *right);
+                if let (Some(ltk), Some(rtk)) = (lt, rt) {
+                    if !Self::e17_04_binary_accepts(&op_key, &ltk, &rtk) {
+                        return Some(format!(
+                            "تضارب الأنواع في التخصيص: العملية '{}' لا تقبل {:?} و {:?}",
+                            op_key, ltk, rtk
+                        ));
+                    }
+                }
+                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *left)
+                    .or_else(|| self.e17_04_walk(arena, semantic, fn_params, type_mapping, *right))
+            }
+            Node::ExpressionStatement { expression, .. } => {
+                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *expression)
+            }
+            Node::ReturnStatement { value: Some(v), .. } => {
+                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *v)
+            }
+            Node::LetStatement { value, .. } => {
+                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *value)
+            }
+            Node::BlockStatement { statements, .. } => {
+                for s in statements {
+                    if let Some(d) = self.e17_04_walk(arena, semantic, fn_params, type_mapping, *s) {
+                        return Some(d);
+                    }
+                }
+                None
+            }
+            Node::IfStatement { condition, consequence, alternative, .. } => {
+                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *condition)
+                    .or_else(|| self.e17_04_walk(arena, semantic, fn_params, type_mapping, *consequence))
+                    .or_else(|| {
+                        alternative
+                            .map(|a| self.e17_04_walk(arena, semantic, fn_params, type_mapping, a))
+                            .flatten()
+                    })
+            }
+            _ => None,
+        }
+    }
+
+    /// E17_04: pre-A1 admission gate for a fully-untyped concrete specialization. Walks the
+    /// template body; if any binary operator rejects its concrete operand pair, returns an
+    /// Arabic diagnostic so the candidate is NOT admitted to A1 (no instance, no mangled
+    /// `__ad_ns`). `<T>` and other paths are untouched (non-full-untyped -> empty mapping
+    /// -> gate is a no-op).
+    fn e17_04_specialization_conflict(
+        &self,
+        arena: &Arena<Node>,
+        semantic: &crate::semantic_arena::SemanticArena,
+        fn_key: &str,
+        type_mapping: &HashMap<usize, ShahinType>,
+    ) -> Option<String> {
+        let t = self.generic_fn_templates.get(fn_key)?;
+        self.e17_04_walk(arena, semantic, &t.params, type_mapping, t.body)
+    }
+
     /// A2 [M-2]: unique-instantiation ceiling gate. Returns `true` when a NEW
     /// cache-miss instance may be created; `false` once the run has already
     /// created `MAX_MONOMORPHIZATION_INSTANCES` unique instances and no
@@ -3032,17 +3181,36 @@ impl ArenaToMir {
                             } else {
                                 type_mapping
                             };
-                            // A1: The substitution computed here must not be lost.
-                            // Enqueue the instantiation (dedup by cache key) and
-                            // register the dependency edge when inside an instance.
-                            self.register_generic_call_instantiation(semantic, &fn_str, &type_mapping);
-                            let mangled = if type_mapping.is_empty() {
-                                // Fallback to runtime name if no type mapping
-                                crate::ast_to_mir::get_c_runtime_name(&fn_str)
+                            // E17_04: operator-acceptance gate BEFORE A1 admission. A
+                            // FULLY-UNTYPED concrete specialization is admitted to A1 only
+                            // if every binary operator in its body accepts its concrete
+                            // operand pair (per the shared semantic operator authority). A
+                            // conflict yields an Arabic diagnostic and NO A1 registration /
+                            // NO instance. The gate is a NO-OP unless the value-param
+                            // adapter produced the mapping, so <T> and all other paths are
+                            // strictly untouched.
+                            let e17_04_conflict = if !fully_untyped_spec {
+                                None
                             } else {
-                                crate::mangling::mangle_name_from_map(&fn_str, &type_mapping)
+                                self.e17_04_specialization_conflict(arena, semantic, &fn_str, &type_mapping)
                             };
-                            Operand::Constant(self.number_type(), Constant::String(mangled))
+                            if let Some(diag) = e17_04_conflict {
+                                self.lowering_errors.push(diag);
+                                let runtime_name = crate::ast_to_mir::get_c_runtime_name(&fn_str);
+                                Operand::Constant(self.number_type(), Constant::String(runtime_name))
+                            } else {
+                                // A1: The substitution computed here must not be lost.
+                                // Enqueue the instantiation (dedup by cache key) and
+                                // register the dependency edge when inside an instance.
+                                self.register_generic_call_instantiation(semantic, &fn_str, &type_mapping);
+                                let mangled = if type_mapping.is_empty() {
+                                    // Fallback to runtime name if no type mapping
+                                    crate::ast_to_mir::get_c_runtime_name(&fn_str)
+                                } else {
+                                    crate::mangling::mangle_name_from_map(&fn_str, &type_mapping)
+                                };
+                                Operand::Constant(self.number_type(), Constant::String(mangled))
+                            }
                         } else {
                             let runtime_name = crate::ast_to_mir::get_c_runtime_name(&fn_str);
                             Operand::Constant(self.number_type(), Constant::String(runtime_name))
