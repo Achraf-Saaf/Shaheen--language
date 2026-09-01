@@ -292,6 +292,15 @@ pub struct SemanticArena {
     /// (type/const) parameters, so a separate map is needed to diagnose
     /// value-argument arity overflow on generic call sites (P0-B s06).
     generic_function_value_arity: HashMap<String, usize>,
+    /// E17-P1: is-inferable registry (broad rule). A function is inferable iff
+    /// it has >= 1 value-parameter carrying a TypeVar (i.e. an untyped value
+    /// parameter, which the analyzer seeds with a fresh inference var). This is
+    /// the E17 contract's broad is-inferable rule; it is a pure classification
+    /// signal consumed by the E17 P2+ call-site inference seam and does NOT
+    /// alter E0.3.1 generic registration (generic_functions) nor function
+    /// signatures (function_registry): functions with no TypeVar value-param
+    /// are never present here, so normal-function behavior is unchanged.
+    inferable_functions: HashSet<String>,
     /// Generic enum parameter registry: enum name → params.
     generic_enums: HashMap<String, Vec<GenericParamInfo>>,
     /// I9.3: Generic impl registry (Vec storage-only, D8 Pure Selection).
@@ -395,6 +404,7 @@ impl SemanticArena {
             generic_structs: HashMap::new(),
 generic_functions: HashMap::new(),
         generic_function_value_arity: HashMap::new(),
+            inferable_functions: HashSet::new(),
             generic_enums: HashMap::new(),
             generic_impls: Vec::new(),
             type_bounds: HashMap::new(),
@@ -2155,6 +2165,18 @@ generic_functions: HashMap::new(),
         self.generic_functions.contains_key(name)
     }
 
+    /// E17-P1: is-inferable (broad rule). Returns true iff `name` was classified
+    /// as an inferable function, i.e. it has >= 1 value-parameter carrying a
+    /// TypeVar (an untyped value parameter). This is the E17 contract's broad
+    /// is-inferable rule, recorded at declaration time in
+    /// `visit_function_declaration`. It is a classification signal for the E17
+    /// P2+ call-site inference seam and is independent of E0.3.1 generic
+    /// registration (`has_generic_function_legacy`). Functions with no TypeVar
+    /// value-parameter are never listed here.
+    pub fn is_inferable_function(&self, name: &str) -> bool {
+        self.inferable_functions.contains(name)
+    }
+
     /// C2.6-A: Iterate all generic struct entries for canonical fact extraction.
     pub fn iter_generic_structs(&self) -> impl Iterator<Item = (&str, &[GenericParamInfo])> {
         self.generic_structs.iter().map(|(k, v)| (k.as_str(), v.as_slice()))
@@ -3373,6 +3395,29 @@ impl ArenaVisitor for SemanticArena {
                     let tid = self.intern_type(pt.clone());
                     param_type_ids.push(tid);
                 }
+            }
+        }
+
+        // E17-P1 barrier: broaden is-inferable to the contract's broad rule.
+        // A function is inferable iff it has >= 1 value-parameter whose node
+        // type is a TypeVar (an untyped value parameter, seeded by
+        // `visit_function_parameter` with a fresh inference var). This is a
+        // pure classification signal (E17 contract item 1): it is recorded in
+        // `inferable_functions` for the E17 P2+ call-site inference seam and
+        // does NOT retarget E0.3.1 (`generic_functions`/`is_generic`) and does
+        // NOT touch `function_registry`, so functions with no TypeVar in a
+        // value-parameter (all-annotated or no params) keep EXACTLY their
+        // present behavior. No instantiation happens here (P2 is Frozen).
+        {
+            let fn_name_str = self.pool_str(name).to_string();
+            let has_typevar_value_param = params.iter().any(|&p| {
+                matches!(
+                    self.node_types.get(&p),
+                    Some(ArenaTypeKind::TypeVar(_))
+                )
+            });
+            if has_typevar_value_param {
+                self.inferable_functions.insert(fn_name_str);
             }
         }
 
@@ -7777,5 +7822,45 @@ mod tests {
         sa.sync_to_trait_registry(&mut registry);
         let result2 = sa.verify_registry_equivalence(&registry);
         assert_eq!(result2.unwrap(), 1, "double-sync must be idempotent");
+    }
+
+    // ── E17-P1: is-inferable (broad rule) ──────────────────────────
+    // The E17 contract item 1: a function is inferable iff it has >= 1
+    // value-parameter carrying a TypeVar (an untyped value parameter).
+    // P1 records this classification as a pure signal (inferable_functions)
+    // and must NOT change behavior of functions without a TypeVar value-param.
+
+    #[test]
+    fn e17_p1_untyped_value_param_is_inferable() {
+        // `جمع` has untyped value-params (س, ص) -> each is a TypeVar -> inferable.
+        let sa = analyze("دالة جمع(س, ص) { ارجع 1 }");
+        assert!(
+            sa.is_inferable_function("جمع"),
+            "untyped value-params must make a function is-inferable"
+        );
+    }
+
+    #[test]
+    fn e17_p1_annotated_and_no_param_functions_are_not_inferable() {
+        // All value-params annotated -> no TypeVar in a value-param -> NOT inferable.
+        let sa = analyze("دالة محسوبة(س: عدد, ص: نص) { ارجع س } دالة مجردة() { ارجع 1 }");
+        assert!(
+            !sa.is_inferable_function("محسوبة"),
+            "fully-annotated function must NOT be is-inferable"
+        );
+        assert!(
+            !sa.is_inferable_function("مجردة"),
+            "no-param function must NOT be is-inferable"
+        );
+    }
+
+    #[test]
+    fn e17_p1_single_untyped_param_is_inferable() {
+        // One untyped value-param alone is enough per the broad rule.
+        let sa = analyze("دالة معرف(س) { ارجع س }");
+        assert!(
+            sa.is_inferable_function("معرف"),
+            "a single untyped value-param must make a function is-inferable"
+        );
     }
 }
