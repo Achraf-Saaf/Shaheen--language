@@ -1664,10 +1664,21 @@ impl ArenaToMir {
     /// E17_04: convert a concrete `ShahinType` (from a specialization mapping) to the
     /// `ArenaTypeKind` used by the operator-acceptance authorities. Only the primitive
     /// concrete types in E17_04 scope map; composite/unknown types yield `None`.
+    /// E17_05 Clause 1: mapping is TOTAL over the canonical numeric set
+    /// {Number, Int32, Int64, Float, Float32, Float64, Byte, Char} — the full
+    /// domain of `ArenaTypeKind::is_numeric()` — so a fully-untyped concrete
+    /// specialization never falls through to `None` (silent skip) merely because
+    /// its operand kind is a known primitive numeric. Char is numeric per the
+    /// canonical authority (`visit_infix_expression` via `is_numeric()`).
     fn e17_04_shahin_kind(ty: &ShahinType) -> Option<crate::semantic_arena::ArenaTypeKind> {
         Some(match ty {
             ShahinType::Number => crate::semantic_arena::ArenaTypeKind::Number,
             ShahinType::Float => crate::semantic_arena::ArenaTypeKind::Float,
+            ShahinType::Int32 => crate::semantic_arena::ArenaTypeKind::Int32,
+            ShahinType::Int64 => crate::semantic_arena::ArenaTypeKind::Int64,
+            ShahinType::Float32 => crate::semantic_arena::ArenaTypeKind::Float32,
+            ShahinType::Float64 => crate::semantic_arena::ArenaTypeKind::Float64,
+            ShahinType::Byte => crate::semantic_arena::ArenaTypeKind::Byte,
             ShahinType::Boolean => crate::semantic_arena::ArenaTypeKind::Boolean,
             ShahinType::Char => crate::semantic_arena::ArenaTypeKind::Char,
             ShahinType::Str => crate::semantic_arena::ArenaTypeKind::Str,
@@ -1691,11 +1702,31 @@ impl ArenaToMir {
                     || (lt.is_numeric() && rt.is_numeric())
             }
             "-" | "*" | "/" | "%" => lt.is_numeric() && rt.is_numeric(),
+            // E17_05 Clause 2 (Decision B, gate-only): `& | ^ << >>` are accepted
+            // by the GATE when both operands are numeric. This is the concrete
+            // acceptance predicate ONLY; it does NOT touch the semantic authority
+            // (`visit_infix_expression`) or the bitwise lowering itself — those are
+            // a separate recorded Contract. Non-numeric operand pairs fall through
+            // to `_ => false` and are rejected inside the gate.
+            "&" | "|" | "^" | "<<" | ">>" => lt.is_numeric() && rt.is_numeric(),
             "==" | "!=" | "<" | ">" | "<=" | ">=" => lt == rt || (lt.is_numeric() && rt.is_numeric()),
             "و" | "&&" | "أو" | "||" => {
                 *lt == ArenaTypeKind::Boolean && *rt == ArenaTypeKind::Boolean
             }
             _ => false,
+        }
+    }
+
+    /// E17_05 Clause 3: prefix-operator acceptance predicate. Mirrors the canonical
+    /// prefix authority (`SemanticArena::visit_prefix_expression`, src/semantic_arena.rs
+    /// L4947-4988): `!` accepts only a Boolean operand; unary `-` accepts a numeric
+    /// operand. Any prefix operator OUTSIDE E17_05 scope (`*` deref, `~`, ...) returns
+    /// `true` — it is not gated here (conservative, never blocks on an out-of-scope op).
+    fn e17_04_prefix_accepts(op: &str, rt: &crate::semantic_arena::ArenaTypeKind) -> bool {
+        match op {
+            "!" => *rt == crate::semantic_arena::ArenaTypeKind::Boolean,
+            "-" => rt.is_numeric(),
+            _ => true,
         }
     }
 
@@ -1736,10 +1767,12 @@ impl ArenaToMir {
         }
     }
 
-    /// E17_04: recursively walk a template body looking for binary expressions whose
-    /// concrete operand the shared operator authority rejects. Returns the first Arabic
-    /// diagnostic, or `None` when the body is operator-accepting (or un-resolvable
-    /// operands are conservatively skipped, i.e. never blocked on a false positive).
+    /// E17_04 / E17_05: recursively walk a template body looking for binary or prefix
+    /// expressions whose concrete operand the shared operator authority rejects. Returns
+    /// the first Arabic diagnostic, or `None` when the body is operator-accepting (or
+    /// un-resolvable operands are conservatively skipped, i.e. never blocked on a false
+    /// positive). E17_05 adds prefix `!`/unary `-` coverage per the canonical prefix
+    /// authority.
     fn e17_04_walk(
         &self,
         arena: &Arena<Node>,
@@ -1763,6 +1796,22 @@ impl ArenaToMir {
                 }
                 self.e17_04_walk(arena, semantic, fn_params, type_mapping, *left)
                     .or_else(|| self.e17_04_walk(arena, semantic, fn_params, type_mapping, *right))
+            }
+            // E17_05 Clause 3: prefix operators `!` and unary `-` are now gated per the
+            // canonical prefix authority. Un-resolvable operands are conservatively
+            // skipped (never a false-positive block).
+            Node::PrefixExpression { operator, right, .. } => {
+                let op_key = self.sym_str(*operator);
+                let rk = self.e17_04_operand_kind(arena, semantic, fn_params, type_mapping, *right);
+                if let Some(rtk) = rk {
+                    if !Self::e17_04_prefix_accepts(&op_key, &rtk) {
+                        return Some(format!(
+                            "تضارب الأنواع في التخصيص: العملية البادئة '{}' لا تقبل النوع {:?}",
+                            op_key, rtk
+                        ));
+                    }
+                }
+                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *right)
             }
             Node::ExpressionStatement { expression, .. } => {
                 self.e17_04_walk(arena, semantic, fn_params, type_mapping, *expression)
@@ -7574,5 +7623,94 @@ use crate::source_manager::FileId;
             f.name.as_deref().map_or(false, |n| n.contains("pick__"))
         });
         assert!(pick_fn.is_some(), "Monomorphized pick should exist");
+    }
+
+    // =========================================================================
+    // E17_05 — AUTHORITY-ONLY layer (Clause 1/2/3). These assert the gate's pure
+    // predicates directly (no source round-trip), covering the cells that the
+    // current source/type-propagation surface cannot surface as concrete call-arg
+    // kinds (Int32/Int64/Float32/Float64/Char) or that are not source-constructible
+    // (`|`). The REQUIRED/MUST-PASS end-to-end layer lives in tests/e17_05_probe.rs.
+    // =========================================================================
+
+    /// Clause 1 — `e17_04_shahin_kind` is TOTAL over the canonical numeric set
+    /// {Number, Int32, Int64, Float, Float32, Float64, Byte, Char}. This is the
+    /// authority claim: no numeric operand kind falls through to `None` (silent
+    /// gate skip). Authority-only (the specific kinds are not source-observable
+    /// end-to-end; see probe header).
+    #[test]
+    fn e17_05_authority_shahin_kind_total_over_numeric_set() {
+        use crate::semantic_arena::ArenaTypeKind as K;
+        use crate::semantic::ShahinType as T;
+        let cases = [
+            (T::Number, K::Number),
+            (T::Int32, K::Int32),
+            (T::Int64, K::Int64),
+            (T::Float, K::Float),
+            (T::Float32, K::Float32),
+            (T::Float64, K::Float64),
+            (T::Byte, K::Byte),
+            (T::Char, K::Char),
+        ];
+        for (ref shahin, ref expect) in cases {
+            assert_eq!(
+                ArenaToMir::e17_04_shahin_kind(shahin),
+                Some(expect.clone()),
+                "e17_04_shahin_kind must map {shahin:?} -> {expect:?}"
+            );
+        }
+        // Non-numeric primitives still map (Str/Boolean/Void) — regression guard.
+        assert_eq!(ArenaToMir::e17_04_shahin_kind(&T::Str), Some(K::Str));
+        assert_eq!(ArenaToMir::e17_04_shahin_kind(&T::Boolean), Some(K::Boolean));
+        assert_eq!(ArenaToMir::e17_04_shahin_kind(&T::Void), Some(K::Void));
+        // Unknown is the only sentinel that falls through (it is never a concrete
+        // primitive operand) — this keeps the numeric-set guarantee total.
+        assert_eq!(ArenaToMir::e17_04_shahin_kind(&T::Unknown), None);
+    }
+
+    /// Clause 2 — the gate-only `& | ^ << >>` cells are ACCEPT iff both operands
+    /// are numeric. `|` is covered here at the authority level because it shares
+    /// `Token::Pipe` with closure syntax and is not source-constructible as infix.
+    #[test]
+    fn e17_05_authority_bitwise_cells() {
+        use crate::semantic_arena::ArenaTypeKind as K;
+        for op in ["&", "|", "^", "<<", ">>"] {
+            // both numeric -> accept
+            for (l, r) in [(K::Number, K::Int64), (K::Float, K::Byte), (K::Int32, K::Float64)] {
+                assert!(
+                    ArenaToMir::e17_04_binary_accepts(op, &l, &r),
+                    "`{op}` on ({l:?},{r:?}) must ACCEPT"
+                );
+            }
+            // any non-numeric -> reject
+            for (l, r) in [(K::Number, K::Str), (K::Str, K::Number), (K::Boolean, K::Number), (K::Str, K::Str)] {
+                assert!(
+                    !ArenaToMir::e17_04_binary_accepts(op, &l, &r),
+                    "`{op}` on ({l:?},{r:?}) must REJECT"
+                );
+            }
+        }
+    }
+
+    /// Clause 3 — `!` accepts only Boolean; unary `-` accepts only numeric;
+    /// out-of-scope prefix ops are conservatively accepted (never gated).
+    #[test]
+    fn e17_05_authority_prefix_cells() {
+        use crate::semantic_arena::ArenaTypeKind as K;
+        // `!` Boolean-only.
+        assert!(ArenaToMir::e17_04_prefix_accepts("!", &K::Boolean));
+        for k in [K::Number, K::Int64, K::Float, K::Byte, K::Str, K::Char] {
+            assert!(!ArenaToMir::e17_04_prefix_accepts("!", &k), "`!` must reject {k:?}");
+        }
+        // unary `-` numeric-only.
+        for k in [K::Number, K::Int32, K::Int64, K::Float, K::Float32, K::Float64, K::Byte, K::Char] {
+            assert!(ArenaToMir::e17_04_prefix_accepts("-", &k), "`-` must accept {k:?}");
+        }
+        for k in [K::Boolean, K::Str] {
+            assert!(!ArenaToMir::e17_04_prefix_accepts("-", &k), "`-` must reject {k:?}");
+        }
+        // out-of-scope prefix ops are never blocked.
+        assert!(ArenaToMir::e17_04_prefix_accepts("*", &K::Number));
+        assert!(ArenaToMir::e17_04_prefix_accepts("~", &K::Str));
     }
 }
