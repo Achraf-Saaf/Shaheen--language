@@ -1652,6 +1652,10 @@ impl ArenaToMir {
             ShahinType::Char => crate::semantic_arena::ArenaTypeKind::Char,
             ShahinType::Str => crate::semantic_arena::ArenaTypeKind::Str,
             ShahinType::Void => crate::semantic_arena::ArenaTypeKind::Void,
+            ShahinType::Int64 => crate::semantic_arena::ArenaTypeKind::Int64,
+            ShahinType::Float32 => crate::semantic_arena::ArenaTypeKind::Float32,
+            ShahinType::Float64 => crate::semantic_arena::ArenaTypeKind::Float64,
+            ShahinType::Byte => crate::semantic_arena::ArenaTypeKind::Byte,
             _ => return None,
         };
         semantic.find_type_id_by_kind(&kind)
