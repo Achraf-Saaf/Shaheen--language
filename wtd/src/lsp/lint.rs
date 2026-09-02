@@ -289,7 +289,11 @@ fn arena_code(message: &str) -> String {
     if message.contains("غير معرّف") {
         return "E-UNKNOWN-NAME".into();
     }
-    if message.contains("تتطلب") || message.contains("لا يتطابق") || message.contains("أنواع") {
+    if message.contains("تتطلب")
+        || message.contains("لا يتطابق")
+        || message.contains("أنواع")
+        || message.contains("غير صالحة")
+    {
         return "E-TYPE".into();
     }
     if message.contains("اقتراض") || message.contains("استعارة") {
