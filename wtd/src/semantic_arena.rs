@@ -4970,8 +4970,15 @@ impl ArenaVisitor for SemanticArena {
                 self.set_node_type(id, ArenaTypeKind::Boolean);
             },
             "-" => {
-                if rt.is_numeric() || matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
+                // C2: Never write a live TypeVar into the node type. An unresolved operand
+                // (TypeVar / Unknown) resolves to Unknown; a numeric operand keeps its own
+                // numeric kind (Number->Number, Float->Float); a non-numeric operand is a
+                // diagnostic error. Semantically the unary `-` result mirrors the operand's
+                // numeric type without binary-promotion assumptions.
+                if rt.is_numeric() {
                     self.set_node_type(id, rt);
+                } else if matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
+                    self.set_node_type(id, ArenaTypeKind::Unknown);
                 } else {
                     self.error(format!("عامل السالب (-) يتطلب رقماً وليس {:?}", rt), Some(right));
                     self.set_node_type(id, ArenaTypeKind::Unknown);
