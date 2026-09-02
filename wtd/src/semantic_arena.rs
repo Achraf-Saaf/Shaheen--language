@@ -5444,7 +5444,22 @@ impl ArenaVisitor for SemanticArena {
         for &p in params {
             self.visit_node(arena, p);
             if let Some(pt) = self.node_types.get(&p) {
-                param_types.push(self.intern_type(pt.clone()));
+                // C1 (E0.3.1 closure TypeVar boundary): an UNTYPED closure
+                // parameter gets a fresh unconstrained TypeVar from
+                // `new_type_var`. If that TypeVar is carried into the closure's
+                // `Function([...], ...)` type and then into the enclosing `let`'s
+                // local (via mir_type_of), it survives into MIR and the E0.3.1
+                // monomorphization boundary panics. The closure's own MIR
+                // lowering already defaults untyped params to Number
+                // (arena_to_mir::FunctionLiteral), so mirror that here: default a
+                // TypeVar param contribution to a concrete Number. Typed closure
+                // params are concrete (from annotation) and pass through unchanged.
+                if matches!(pt, ArenaTypeKind::TypeVar(_)) {
+                    let number_tid = self.intern_type(ArenaTypeKind::Number);
+                    param_types.push(number_tid);
+                } else {
+                    param_types.push(self.intern_type(pt.clone()));
+                }
             }
         }
         let _outer_scope = self.current_scope;
