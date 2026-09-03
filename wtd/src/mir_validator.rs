@@ -569,6 +569,23 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
     let mut def_in: Vec<HashSet<LocalId>> = vec![HashSet::new(); n];
     let mut def_out: Vec<HashSet<LocalId>> = vec![HashSet::new(); n];
 
+    // C3: build the predecessor adjacency ONCE (O(n + edges)) instead of
+    // re-scanning all n blocks for every block on every fixpoint iteration
+    // (which was O(n^2) per iteration -> O(n^3) total on straight-line
+    // if-chains). Semantics are identical: each block unions exactly the
+    // def_out of its true predecessors.
+    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        let targets = terminator_targets(&block.terminator);
+        for &target in &targets {
+            if target < n {
+                predecessors[target].push(block_id);
+                successors[block_id].push(target);
+            }
+        }
+    }
+
     // Parameters are defined at entry
     if mir.entry < n {
         for p in 0..mir.param_count {
@@ -578,52 +595,70 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
 
     // Converge the dataflow fixpoint BEFORE checking reads, so loop-back edges
     // and later-ordered predecessors have propagated their definitions.
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (block_id, block) in mir.blocks.iter().enumerate() {
-            if !reachable.contains(&block_id) { continue; }
+    // C3: worklist-driven fixpoint. Instead of sweeping every block until no
+    // change (O(iterations x blocks)), only revisit a block when one of its
+    // predecessors' def_out changes. For a straight-line/deeply-nested chain
+    // this collapses from O(n^2)-O(n^3) sweeps to one pass over each changed
+    // edge. The converged def_in/def_out sets are identical to the full sweep.
+    let mut worklist: Vec<usize> = (0..n).filter(|&b| reachable.contains(&b)).collect();
+    let mut in_work: Vec<bool> = vec![false; n];
+    for &b in &worklist { in_work[b] = true; }
 
-            // Union of predecessors' def_out
-            let mut new_def_in = HashSet::new();
-            for p in 0..n {
-                let targets = terminator_targets(&mir.blocks[p].terminator);
-                if targets.contains(&block_id) && reachable.contains(&p) {
-                    new_def_in.extend(&def_out[p]);
+    while let Some(block_id) = worklist.pop() {
+        in_work[block_id] = false;
+
+        // Union of predecessors' def_out (walk ONLY true predecessors)
+        let mut new_def_in = HashSet::new();
+        for p in &predecessors[block_id] {
+            if reachable.contains(p) {
+                new_def_in.extend(&def_out[*p]);
+            }
+        }
+        if block_id == mir.entry {
+            for p in 0..mir.param_count {
+                new_def_in.insert(p);
+            }
+        }
+
+        if new_def_in != def_in[block_id] {
+            def_in[block_id] = new_def_in;
+            // def_in changed -> successors may need recomputation; the
+            // def_out recheck below also covers this, but guard explicitly.
+            for &s in &successors[block_id] {
+                if reachable.contains(&s) && !in_work[s] {
+                    in_work[s] = true;
+                    worklist.push(s);
                 }
             }
-            if block_id == mir.entry {
-                for p in 0..mir.param_count {
-                    new_def_in.insert(p);
+        }
+
+        // Compute def_out by processing instructions
+        let block = &mir.blocks[block_id];
+        let mut state = def_in[block_id].clone();
+        for instr in &block.instructions {
+            // Definitions
+            match instr {
+                Instruction::Assign(Place::Local { local, .. }, _) => { state.insert(*local); }
+                _ => {}
+            }
+        }
+
+        // Call destination is a definition
+        if let Terminator::Call { destination, .. } = &block.terminator {
+            if let Some((place, _)) = destination {
+                let Place::Local { local, .. } = place;
+                state.insert(*local);
+            }
+        }
+
+        if def_out[block_id] != state {
+            def_out[block_id] = state;
+            // def_out changed -> successors may need recomputation of def_in
+            for &s in &successors[block_id] {
+                if reachable.contains(&s) && !in_work[s] {
+                    in_work[s] = true;
+                    worklist.push(s);
                 }
-            }
-
-            if new_def_in != def_in[block_id] {
-                def_in[block_id] = new_def_in;
-                changed = true;
-            }
-
-            // Compute def_out by processing instructions
-            let mut state = def_in[block_id].clone();
-            for instr in &block.instructions {
-                // Definitions
-                match instr {
-                    Instruction::Assign(Place::Local { local, .. }, _) => { state.insert(*local); }
-                    _ => {}
-                }
-            }
-
-            // Call destination is a definition
-            if let Terminator::Call { destination, .. } = &block.terminator {
-                if let Some((place, _)) = destination {
-                    let Place::Local { local, .. } = place;
-                    state.insert(*local);
-                }
-            }
-
-            if def_out[block_id] != state {
-                def_out[block_id] = state;
-                changed = true;
             }
         }
     }
