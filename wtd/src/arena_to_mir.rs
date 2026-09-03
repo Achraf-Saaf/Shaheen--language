@@ -3198,6 +3198,7 @@ impl ArenaToMir {
                                     }
                                 })
                                 .collect();
+                            let has_explicit_type_args = !explicit_type_names.is_empty();
                             let concrete_types: Vec<ShahinType> = if !explicit_type_names.is_empty() {
                                 explicit_type_names
                             } else {
@@ -3208,7 +3209,23 @@ impl ArenaToMir {
                                     })
                                     .collect()
                             };
-                            let type_mapping = self.build_typevar_mapping(semantic, &fn_str, &concrete_types);
+                            // C3-branch I4 (Path-B contract): `build_typevar_mapping`
+                            // is POSITIONAL over DECLARED GENERIC params (params[i]),
+                            // so its `concrete_types` must be in canonical
+                            // `<T,U,...>` order (guaranteed ONLY by explicit `<>`,
+                            // i.e. `explicit_type_names`). The no-`<>` fallback
+                            // builds the vector from VALUE arguments — whose index
+                            // space diverges from generic-param order whenever
+                            // #value_args != #generic_params. We therefore ONLY feed
+                            // `build_typevar_mapping` the explicit-`<>` vector; for
+                            // the no-`<>` case we leave it empty and let the
+                            // alignment-safe value-param adapter (or the semantic
+                            // canonical path) supply the substitution.
+                            let type_mapping = if has_explicit_type_args {
+                                self.build_typevar_mapping(semantic, &fn_str, &concrete_types)
+                            } else {
+                                HashMap::new()
+                            };
                             // E17-P2 adapter: a non-<T> is-inferable fn (e.g. untyped
                             // `جمع`) has NO declared generic params, so
                             // build_typevar_mapping (declared-ids) yields empty. Map its
