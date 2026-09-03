@@ -1812,24 +1812,14 @@ generic_functions: HashMap::new(),
         typevar_id: usize,
         method_name: &str,
     ) -> Option<MethodResolution> {
-        // Use canonical path when available, fallback to legacy for tests
-        let resolved = if !self.symbol_trait_info_registry.is_empty() {
-            crate::trait_resolution::resolve_typevar_method_canonical_with_lookup(
-                typevar_id, method_name, &self.type_bounds, &self.symbol_trait_info_registry, &self.symbols,
-            )
-        } else {
-            // Legacy resolution when canonical registry is empty (test fallback)
-            #[cfg(test)]
-            {
-                crate::trait_resolution::resolve_typevar_method(
-                    typevar_id, method_name, &self.type_bounds, &self.trait_registry,
-                )
-            }
-            #[cfg(not(test))]
-            {
-                None
-            }
-        }?;
+        // F-C (Path C production gap): canonical TraitId-based resolver is the sole
+        // production path. `visit_trait_declaration` now records a canonical TraitId
+        // (via `self.symbols.register_trait`) in each TraitInfo, so `register_trait_legacy`
+        // writes through to `symbol_trait_info_registry`. The legacy string-based
+        // resolver stays test-only and is NOT wired into production.
+        let resolved = crate::trait_resolution::resolve_typevar_method_canonical_with_lookup(
+            typevar_id, method_name, &self.type_bounds, &self.symbol_trait_info_registry, &self.symbols,
+        )?;
         
         let param_types: Vec<ArenaTypeKind> = resolved.param_types.iter()
             .map(|p| self.shahin_type_to_arena_kind(p))
@@ -3963,8 +3953,12 @@ impl ArenaVisitor for SemanticArena {
             }
         }
         let trait_has_default = trait_methods.iter().any(|m| m.has_default_impl);
+        // F-C: record the canonical TraitId (idempotent register) so the write-through
+        // in register_trait_legacy populates symbol_trait_info_registry, enabling the
+        // canonical TypeVar trait-bound resolver in production.
+        let trait_canonical_id = self.symbols.register_trait(trait_name.clone());
         self.register_trait_legacy(&trait_name, TraitInfo {
-            trait_id: None,
+            trait_id: Some(trait_canonical_id),
             name: trait_name.clone(),
             methods: trait_methods,
             has_default_impl: trait_has_default,
@@ -6041,9 +6035,11 @@ mod tests {
     #[test]
     fn test_lookup_typevar_method_direct() {
         let mut sa = SemanticArena::new();
-        // Manually register a trait
+        // Manually register a trait (F-C: register a canonical TraitId so the
+        // write-through populates symbol_trait_info_registry, matching production)
+        let trait_id = sa.symbols.register_trait("قابل_للطباعة".to_string());
         sa.register_trait_legacy("قابل_للطباعة", TraitInfo {
-            trait_id: None,
+            trait_id: Some(trait_id),
             name: "قابل_للطباعة".to_string(),
             methods: vec![crate::semantic::TraitMethodInfo {
                 name: "طابق".to_string(),
@@ -6076,8 +6072,9 @@ mod tests {
     #[test]
     fn test_lookup_typevar_method_not_found() {
         let mut sa = SemanticArena::new();
+        let trait_id = sa.symbols.register_trait("قابل_للطباعة".to_string());
         sa.register_trait_legacy("قابل_للطباعة", TraitInfo {
-            trait_id: None,
+            trait_id: Some(trait_id),
             name: "قابل_للطباعة".to_string(),
             methods: vec![],
             has_default_impl: false,
