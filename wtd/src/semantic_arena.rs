@@ -1844,6 +1844,112 @@ generic_functions: HashMap::new(),
         })
     }
 
+    /// I4 (Path E): Resolve a method on a CONCRETE (non-TypeVar) receiver whose
+    /// method comes from a trait impl (`impl Trait for ConcreteStruct`), reusing
+    /// the existing candidate machinery
+    /// (`ConcreteCandidateProvider` → `rank_candidates` → `select_winner`).
+    ///
+    /// Returns `TraitImplSpecialization` when a unique winner is selected, or
+    /// `None` (having emitted the existing E20012 ambiguity diagnostic) when
+    /// multiple candidates tie at the best rank — never "first trait found".
+    ///
+    /// Scope note: this deliberately does NOT model method origin (inherent vs
+    /// trait). The `struct_methods` table conflates both under the same `S#m`
+    /// symbol (see `visit_impl_declaration` registering trait methods there), and
+    /// I4 does not invent an origin model; that is an architectural backlog item.
+    fn lookup_concrete_trait_impl_method(
+        &mut self,
+        struct_name: &str,
+        method_name: &str,
+        node: Option<NodeId>,
+    ) -> Option<MethodResolution> {
+        use crate::arena_to_mir::{
+            Candidate, CandidateProvider, ConcreteCandidateProvider, rank_candidates, select_winner,
+        };
+        use crate::trait_checker::normalize_arabic_name as norm;
+        let (signature, (candidates, trait_names)) = {
+            let norm_struct = norm(struct_name);
+            let norm_method = norm(method_name);
+
+            // COLLECTION PHASE (read-only, scoped): For each trait whose concrete
+            // impl for `struct_name` provides `method_name`, record the candidate
+            // (via the existing ConcreteCandidateProvider), the impl signature, and
+            // the trait's name. All concrete candidates keep their canonical shape:
+            // rank = ExactConcrete, declared_at = 0, mir_name = `S#method` — so any
+            // two candidates from different traits tie under the selection key and
+            // `select_winner` reports Ambiguous (never "first trait wins").
+            let registry = self.get_trait_impls();
+            let resolver = ConcreteCandidateProvider::new(registry);
+            let mut candidates: Vec<Candidate> = Vec::new();
+            let mut trait_names: Vec<String> = Vec::new();
+            let mut signature: Option<(Vec<ShahinType>, ShahinType)> = None;
+            for (trait_name, impls_for_trait) in registry {
+                let Some((_origin, methods)) = impls_for_trait.get(&norm_struct) else { continue };
+                let sig = methods.get(method_name).or_else(|| methods.get(&norm_method));
+                let Some(sig) = sig else { continue };
+                if resolver
+                    .collect_candidates(trait_name, struct_name, method_name)
+                    .is_empty()
+                {
+                    continue;
+                }
+                if signature.is_none() {
+                    signature = Some(sig.clone());
+                }
+                trait_names.push(trait_name.clone());
+                candidates.push(Candidate {
+                    rank: crate::arena_to_mir::CandidateRank::ExactConcrete,
+                    mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
+                        &format!("{}#{}", norm_struct, method_name),
+                    ),
+                    source: crate::arena_to_mir::CandidateSource::ConcreteImpl,
+                    declared_at: 0,
+                });
+            }
+            (signature, (candidates, trait_names))
+        }; // registry + resolver DROPPED here — `&mut self` is now allowed.
+
+        if candidates.is_empty() {
+            return None;
+        }
+
+        // SELECTION PHASE (existing machinery). A tie at the best rank is
+        // Ambiguous (E20012) — never "first trait found".
+        let ranked = rank_candidates(candidates);
+        let winner = match select_winner(ranked) {
+            Ok(winner) => winner,
+            Err(crate::arena_to_mir::SelectionError::NoCandidates) => return None,
+            Err(crate::arena_to_mir::SelectionError::Ambiguous { best_rank, .. }) => {
+                let td = crate::trait_diagnostics::TraitDiagnostic::ambiguous_method_call(
+                    struct_name.to_string(),
+                    struct_name.to_string(),
+                    method_name.to_string(),
+                    crate::arena_to_mir::rank_number(best_rank),
+                    trait_names,
+                );
+                self.emit_trait_diagnostic(td, node);
+                return None;
+            }
+        };
+
+        let (param_types, return_type) =
+            signature.expect("a selected candidate implies a signature");
+        let param_kinds: Vec<ArenaTypeKind> = param_types
+            .iter()
+            .map(|p| self.shahin_type_to_arena_kind(p))
+            .collect();
+        let ret_kind = self.shahin_type_to_arena_kind(&return_type);
+        let _ = winner; // mir_name is `S#method`; MIR lowering rebuilds it from concrete_type.
+        Some(MethodResolution::TraitImplSpecialization {
+            trait_name: String::new(), // concrete receiver has no single borrow-owning trait namespace
+            concrete_type: struct_name.to_string(),
+            method_name: method_name.to_string(),
+            substitution: HashMap::new(),
+            param_types: param_kinds,
+            return_type: ret_kind,
+        })
+    }
+
     /// Convert a ShahinType to an ArenaTypeKind (helper for lookup_typevar_method).
     fn shahin_type_to_arena_kind(&mut self, ty: &ShahinType) -> ArenaTypeKind {
         match ty {
@@ -5124,6 +5230,33 @@ impl ArenaVisitor for SemanticArena {
                 if let Some(ArenaTypeKind::Enum(esym, variants)) = self.types.get(tid.0) {
                     if variants.iter().any(|v| self.pool.get(v.name) == method_name.as_str()) {
                         self.set_node_type(id, ArenaTypeKind::Enum(*esym, variants.clone()));
+                        return ((), WalkControl::Continue);
+                    }
+                }
+            }
+        }
+
+        // Path E: Concrete receiver — resolve a method that comes from a trait
+        // impl (`impl Trait for ConcreteStruct`). Fired only when the receiver is
+        // a concrete (non-TypeVar) struct and no inherent/generic/TypeVar path
+        // above produced a resolution. Uses the existing candidate machinery
+        // (ConcreteCandidateProvider → rank → select_winner); a unique winner
+        // yields `TraitImplSpecialization`, a tie surfaces E20012.
+        if let Some(obj_kind) = self.node_types.get(&object) {
+            if let ArenaTypeKind::Struct(sym, _) = obj_kind {
+                let struct_name = self.pool_str(*sym).to_string();
+                if !struct_name.is_empty() {
+                    if let Some(resolution) =
+                        self.lookup_concrete_trait_impl_method(&struct_name, &method_name, Some(id))
+                    {
+                        let return_type = match &resolution {
+                            MethodResolution::TraitImplSpecialization { return_type, .. } => {
+                                return_type.clone()
+                            }
+                            _ => ArenaTypeKind::Unknown,
+                        };
+                        self.node_method_resolutions.insert(id, resolution);
+                        self.set_node_type(id, return_type);
                         return ((), WalkControl::Continue);
                     }
                 }
