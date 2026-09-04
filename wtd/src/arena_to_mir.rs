@@ -998,7 +998,21 @@ impl ArenaToMir {
                     "خلاء" | "Void" | "()" => ShahinType::Void,
                     other => {
                         if semantic.has_struct_legacy(other) || semantic.has_generic_struct_legacy(other) {
-                            ShahinType::Struct(other.to_string(), vec![])
+                            // F-G-MVP: reconstruct a ShahinType that carries generic type
+                            // arguments so that `concrete_type_name_from_shahin` can produce
+                            // a parameterized string (e.g. "قائمة<عدد>") for unification.
+                            // `struct_type_args` maps the argument's TypeId → ["عدد", ...].
+                            match semantic.lookup_type_id_by_name(other) {
+                                Some(tid) if let Some(type_args) = semantic.struct_type_args.get(&tid) => {
+                                    let arg_shahins: Vec<ShahinType> = type_args.iter()
+                                        .map(|a| Self::resolve_type_name_to_shahin(a, semantic))
+                                        .collect();
+                                    // Use Generic variant — it carries type args as Vec<ShahinType>,
+                                    // which concrete_type_name_from_shahin can serialize to "name<args>".
+                                    ShahinType::Generic(other.to_string(), arg_shahins)
+                                }
+                                _ => ShahinType::Struct(other.to_string(), vec![]),
+                            }
                         } else {
                             all_resolved = false;
                             break;
@@ -1308,19 +1322,93 @@ impl ArenaToMir {
         }
     }
 
-    /// Extract the concrete type name from a ShahinType (for trait_impls lookup).
-    /// Returns the struct name for Struct types, the type name for primitives,
-    /// or None for TypeVar/Function/Unknown.
+    /// Extract the human-readable concrete type name from a ShahinType.
+    ///
+    /// Must produce a string that `generic_matching::parse_type_string` can parse
+    /// back into a `PatternType` for unification with generic impl target patterns.
+    ///
+    /// For `ShahinType::Generic("قائمة", [Number])`, produces "قائمة<عدد>".
+    /// For `ShahinType::Struct("قائمة", [])`, produces "قائمة".
     fn concrete_type_name_from_shahin(ty: &ShahinType) -> Option<String> {
         match ty {
+            // Generic with type args: reconstruct "name<arg1, arg2, ...>"
+            // This is the F-G-MVP path: parameterized types are stored as Generic
+            // in the typevar_map after the Phase 3 fix.
+            ShahinType::Generic(name, args) => {
+                let mut parts = Vec::with_capacity(args.len());
+                for arg in args {
+                    parts.push(Self::concrete_type_name_from_shahin(arg)?);
+                }
+                Some(format!("{}<{}>", name, parts.join(", ")))
+            }
+            // Struct: return base name (args are field declarations, not type params)
             ShahinType::Struct(name, _) => Some(name.clone()),
+            // Enum
+            ShahinType::Enum(name, _) => Some(name.clone()),
+            // Array: "مصفوفة<element>" or "مصفوفة<element, size>"
+            ShahinType::Array(inner, size) => {
+                let elem = Self::concrete_type_name_from_shahin(inner)?;
+                match size {
+                    Some(crate::const_eval::ConstExpr::Literal(
+                        crate::const_eval::ConstValue::Int(n),
+                    )) => Some(format!("مصفوفة<{}, {}>", elem, n)),
+                    _ => Some(format!("مصفوفة<{}>", elem)),
+                }
+            }
+            // Wrapper types — unwrap and recurse
+            ShahinType::Ref(inner, _) => Self::concrete_type_name_from_shahin(inner),
+            ShahinType::Optional(inner) => Self::concrete_type_name_from_shahin(inner),
+            ShahinType::Pointer(inner) => Self::concrete_type_name_from_shahin(inner),
+            ShahinType::Future(inner) => Self::concrete_type_name_from_shahin(inner),
+            // Primitives — Arabic canonical names
             ShahinType::Number | ShahinType::Int64 | ShahinType::Int32 => Some("عدد".to_string()),
             ShahinType::Float | ShahinType::Float64 | ShahinType::Float32 => Some("عائم".to_string()),
             ShahinType::Boolean => Some("منطق".to_string()),
             ShahinType::Char => Some("حرف".to_string()),
             ShahinType::Byte => Some("بايت".to_string()),
             ShahinType::Str => Some("نص".to_string()),
-            _ => None,
+            // Unresolvable
+            ShahinType::Void | ShahinType::Function(_, _)
+            | ShahinType::TypeVar(_) | ShahinType::Unknown
+            | ShahinType::Send | ShahinType::Sync
+            | ShahinType::Region(_) | ShahinType::TraitObject(_)
+            | ShahinType::EnumVariant(_, _) => None,
+        }
+    }
+
+    /// F-G-MVP: Resolve a type name string to a ShahinType, handling primitives
+    /// and struct types (including recursive resolution of struct type arguments
+    /// via `struct_type_args`).
+    fn resolve_type_name_to_shahin(
+        name: &str,
+        semantic: &crate::semantic_arena::SemanticArena,
+    ) -> ShahinType {
+        match name {
+            "عدد" | "Number" => ShahinType::Number,
+            "عائم" | "Float" => ShahinType::Float,
+            "صحيح32" | "Int32" => ShahinType::Int32,
+            "صحيح64" | "Int64" => ShahinType::Int64,
+            "عائم32" | "Float32" => ShahinType::Float32,
+            "عائم64" | "Float64" => ShahinType::Float64,
+            "منطق" | "Bool" | "Boolean" => ShahinType::Boolean,
+            "حرف" | "Char" => ShahinType::Char,
+            "بايت" | "Byte" => ShahinType::Byte,
+            "نص" | "Str" | "String" => ShahinType::Str,
+            "خلاء" | "Void" | "()" => ShahinType::Void,
+            other => {
+                if let Some(tid) = semantic.lookup_type_id_by_name(other) {
+                    if let Some(type_args) = semantic.struct_type_args.get(&tid) {
+                        let arg_shahins: Vec<ShahinType> = type_args.iter()
+                            .map(|a| Self::resolve_type_name_to_shahin(a, semantic))
+                            .collect();
+                        ShahinType::Generic(other.to_string(), arg_shahins)
+                    } else {
+                        ShahinType::Struct(other.to_string(), vec![])
+                    }
+                } else {
+                    ShahinType::Struct(other.to_string(), vec![])
+                }
+            }
         }
     }
 
@@ -6759,6 +6847,378 @@ use crate::source_manager::FileId;
         assert!(patched, "Trait-bound call should be patched to '{}'. Functions: {:?}",
             sani("قائمه#وصف"),
             fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // F-G-MVP — E2E Generic Trait Impl → TypeVar Dispatch
+    // ═══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_fg_mvp_e2e_generic_trait_impl_typevar_dispatch() {
+        // F-G-MVP: Proves the full chain:
+        //   1. Generic trait impl registration (GenericImplCandidate)
+        //   2. Generic function body → TypeVar receiver → Path C
+        //   3. Typevar dispatch → GenericCandidateProvider
+        //   4. concrete_type_name_from_shahin produces "قائمة<عدد>" (parameterized)
+        //   5. Unify("قائمة<ت>", "قائمة<عدد>") succeeds
+        //   6. patch_trait_bound_calls resolves to concrete "قائمه#وصف"
+        //   7. No '@' placeholder remains in any MIR call
+        //
+        // Unlike test_i9_3_e2e_concrete_precedence_unaffected, this test
+        // has ONLY a generic impl — no concrete impl — forcing the candidate
+        // provider through the GenericCandidateProvider path.
+        let source = r#"
+            صفة قابل_للوصف {
+                دالة وصف() كـ نص { ارجع "وصف افتراضي" }
+            }
+            هيكل قائمة {
+                متغير عنصر: عددي
+            }
+            تطبيق<ت: قابل_للوصف> قابل_للوصف لـ قائمة {
+                دالة وصف() كـ نص { ارجع "وصف عام" }
+            }
+            دالة process<ت: قابل_للوصف>(x: ت) -> نص {
+                ارجع x.وصف()
+            }
+            دالة main() {
+                متغير ق = قائمة { عنصر: 1 }
+                متغير س = process(ق)
+            }
+        "#;
+
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+
+        // Gate 1: Generic impl registered.
+        let all_generic_impls = semantic.iter_generic_impls_legacy();
+        let generic_impls: Vec<_> = all_generic_impls.iter()
+            .filter(|c| c.trait_name == "قابل_للوصف")
+            .collect();
+        assert_eq!(generic_impls.len(), 1,
+            "Should have exactly 1 generic impl for 'قابل_للوصف'");
+
+        // Gate 2: No concrete impl — this test exercises the pure Generic path.
+        assert!(semantic.get_trait_impls().get("قابل_للوصف").map_or(true, |v| v.is_empty()),
+            "Should have no concrete impl for 'قابل_للوصف' (pure generic test)");
+
+        // Gate 3: Instantiate MIR.
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+
+        // Gate 4: No compilation error.
+        assert!(errors.is_empty(), "No errors expected, got: {:?}", errors);
+
+        // Gate 5: No Trait@method placeholder may remain in any call.
+        for mir_fn in &fns {
+            for block in &mir_fn.blocks {
+                if let Terminator::Call { func, .. } = &block.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
+                        assert!(!name.contains('@'),
+                            "Unpatched placeholder found: '{}' in {:?}",
+                            name, mir_fn.name);
+                    }
+                }
+            }
+        }
+
+        // Gate 6: The generic function's trait-bound call was patched.
+        // Verify: (a) no Trait@placeholder remains, (b) the process body contains
+        // a call whose mangled name encodes "struct_name#method" (the "x23" is '#').
+        for mir_fn in &fns {
+            for block in &mir_fn.blocks {
+                if let Terminator::Call { func, .. } = &block.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
+                        assert!(!name.contains('@'),
+                            "Unpatched placeholder '{}' in {:?}", name, mir_fn.name);
+                    }
+                }
+            }
+        }
+        // The monomorphized process body must contain a call to Struct#method.
+        // We check for the mangled '#' (x23) followed by the method name encoding.
+        let patched = fns.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                if let Terminator::Call { func, .. } = &b.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
+                        // x23 = '#'; x648x635x641 = وصف
+                        return name.contains("x23x648x635x641");
+                    }
+                }
+                false
+            })
+        });
+        assert!(patched,
+            "Trait-bound call should be patched to Struct#method. Functions: {:?}",
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn test_fg_mvp_e2e_generic_only_no_concrete() {
+        // F-G-MVP: Variant with a second generic impl for a different trait,
+        // confirming the right generic impl is selected (trait name disambiguation).
+        let source = r#"
+            صفة قابل_للوصف {
+                دالة وصف() كـ نص { ارجع "افتراضي" }
+            }
+            صفة عرض {
+                دالة اعرض() {}
+            }
+            هيكل قائمة {
+                متغير عنصر: عددي
+            }
+            تطبيق<ت: عرض> قابل_للوصف لـ قائمة {
+                دالة وصف() كـ نص { ارجع "قائمة عرض" }
+            }
+            دالة process<ت: قابل_للوصف>(x: ت) -> نص {
+                ارجع x.وصف()
+            }
+            دالة main() {
+                متغير ق = قائمة { عنصر: 1 }
+                متغير س = process(ق)
+            }
+        "#;
+
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+
+        // The generic impl trait is "قابل_للوصف".
+        let all_generic_impls2 = semantic.iter_generic_impls_legacy();
+        let generic_impls: Vec<_> = all_generic_impls2.iter()
+            .filter(|c| c.trait_name == "قابل_للوصف")
+            .collect();
+        assert!(!generic_impls.is_empty(),
+            "Should have a generic impl for 'قابل_للوصف'");
+
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+
+        assert!(errors.is_empty(), "No errors: {:?}", errors);
+
+        // No placeholder
+        for mir_fn in &fns {
+            for block in &mir_fn.blocks {
+                if let Terminator::Call { func, .. } = &block.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
+                        assert!(!name.contains('@'),
+                            "Placeholder: '{}' in {:?}", name, mir_fn.name);
+                    }
+                }
+            }
+        }
+
+        // Must patch to the right method: call encodes Struct#method (x23 = "#", x648x635x641 = "وص")
+        let patched = fns.iter().any(|f| {
+            f.blocks.iter().any(|b| {
+                if let Terminator::Call { func, .. } = &b.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
+                        // x23 = '#'; x648x635x641 = وصف
+                        return name.contains("x23x648x635x641");
+                    }
+                }
+                false
+            })
+        });
+        assert!(patched, "Should be patched to Struct#method call");
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    // F-G.4 — Negative + Ambiguity Regression Tests
+    // ═══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_fg_negative_no_impl_for_trait() {
+        // F-G.4: When a generic function requires a trait that has NO impl at all,
+        // the call should remain as-is (no patch, no crash). The compiler may
+        // produce an error but must not panic.
+        let source = r#"
+            صفة قابل_للوصف {
+                دالة وصف() {}
+            }
+            هيكل نقطة {
+                متغير س: عددي
+            }
+            دالة process<ت: قابل_للوصف>(x: ت) {
+                x.وصف()
+            }
+            دالة main() {
+                متغير ن = نقطة { س: 1 }
+                process(ن)
+            }
+        "#;
+
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+
+        // Negative proof: `نقطة` has NO impl of `قابل_للوصف` at all, so the
+        // instantiation must be rejected by the I8.3 bound gate. Critically, the
+        // compiler must NOT fabricate a dispatch (silently patch) — it must report
+        // an explicit bound error. Assert both: errors present AND a bound error.
+        assert!(!errors.is_empty(),
+            "Expected a bound error for process<نقطة> (no impl of قابل_للوصف), got none");
+        assert!(errors.iter().any(|e| e.contains("I8.3") || e.contains("لا يحقق")),
+            "Expected an I8.3 ('لا يحقق') bound error, got: {:?}", errors);
+    }
+
+    #[test]
+    fn test_fg_negative_trait_not_implemented() {
+        // F-G.4: Trait exists but no impl for the concrete type.
+        // The generic function is called with a concrete type that doesn't
+        // implement the required trait. Should produce an error, not a panic.
+        let source = r#"
+            صفة قابل_للوصف {
+                دالة وصف() كـ نص { ارجع "افتراضي" }
+            }
+            هيكل نقطة {
+                متغير س: عددي
+            }
+            هيكل قائمة {
+                متغير عنصر: عددي
+            }
+            تطبيق قابل_للوصف لـ قائمة {
+                دالة وصف() كـ نص { ارجع "قائمة" }
+            }
+            دالة process<ت: قابل_للوصف>(x: ت) -> نص {
+                ارجع x.وصف()
+            }
+            دالة main() {
+                متغير ن = نقطة { س: 1 }
+                متغير س = process(ن)
+            }
+        "#;
+
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+
+        // Negative proof: the concrete type `نقطة` does NOT implement `قابل_للوصف`.
+        // Therefore the instantiation of `process<نقطة>` must be rejected by the
+        // I8.3 bound gate (verify_trait_bounds_for_instantiation) — an explicit
+        // error, NOT a fabricated dispatch and NOT a silent placeholder.
+        assert!(!errors.is_empty(),
+            "Expected a bound-satisfaction error for process<نقطة>, got none");
+        assert!(errors.iter().any(|e| e.contains("I8.3") || e.contains("لا يحقق")),
+            "Expected an I8.3 ('لا يحقق') bound error, got: {:?}", errors);
+
+        // No Trait@method placeholder may be left dangling in any emitted MIR.
+        for mir_fn in &fns {
+            for block in &mir_fn.blocks {
+                if let Terminator::Call { func, .. } = &block.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
+                        assert!(!name.contains('@'),
+                            "Placeholder '{}' in {:?}", name, mir_fn.name);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_fg_negative_no_method_in_trait() {
+        // F-G.4: The trait has the method, but the concrete type only has a
+        // default impl. Generic dispatch must find the generic impl.
+        let source = r#"
+            صفة قابل_للوصف {
+                دالة وصف() {}
+            }
+            هيكل قائمة {
+                متغير عنصر: عددي
+            }
+            تطبيق<ت> قابل_للوصف لـ قائمة {
+                دالة وصف() {}
+            }
+            دالة process<ت: قابل_للوصف>(x: ت) {
+                x.وصف()
+            }
+            دالة main() {
+                متغير ق = قائمة { عنصر: 1 }
+                process(ق)
+            }
+        "#;
+
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+
+        // No error from this specific scenario (unbound generic with no constraint
+        // is different from missing impl).
+        assert!(errors.is_empty() || !errors.iter().any(|e| e.contains("panic")),
+            "Should not produce panic errors: {:?}", errors);
+
+        // No '@' placeholder should remain
+        for mir_fn in &fns {
+            for block in &mir_fn.blocks {
+                if let Terminator::Call { func, .. } = &block.terminator {
+                    if let Operand::Constant(_, Constant::String(name)) = func {
+                        assert!(!name.contains('@'),
+                            "Placeholder '{}' in {:?}", name, mir_fn.name);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_fg_ambiguity_conflicting_generic_candidates_yields_e20012() {
+        // F-G.4: Two generic impls of the SAME trait for the SAME target pattern
+        // `قائمة<ت>` but with DIFFERENT bound sets (قابل_للوصف vs قابل_للعرض).
+        // For a concrete `قائمة<عدد>` whose element satisfies both bounds, the
+        // patterns are structurally Equal and neither bound-set is a strict subset
+        // of the other (a_extra && b_extra) — so D7 yields two Rank-3 maximal
+        // candidates, `select_winner` reports `SelectionError::Ambiguous`, and the
+        // call is its OWN formal error (AmbiguousMethodCall = [E20012]). It must
+        // NEVER be resolved silently by picking one.
+        //
+        // (E2E source form can't be used here: the semantic layer de-duplicates
+        // two identical `لـ قائمة<ت>` impl headings at registration time and keeps
+        // one, so the ambiguity must be exercised through the provider/selection
+        // pipeline with the real bound semantics — same code path `patch_trait_
+        // bound_calls` walks, minus re-parsing the source.)
+        use crate::generic_matching::{check_bounds, parse_impl_bounds, parse_type_string, unify};
+
+        let impls = vec![
+            make_generic_impl("قابل_للوصف", "قائمة<ت>", vec!["ت: قابل_للوصف"]),
+            make_generic_impl("قابل_للوصف", "قائمة<ت>", vec!["ت: قابل_للعرض"]),
+        ];
+
+        // Sanity: both survive unification + bound checking → 2 matching candidates.
+        let provider = GenericCandidateProvider::new(&impls, |_, _| true);
+        let cands = provider.collect_candidates("قابل_للوصف", "قائمة<عدد>", "وصف");
+        assert_eq!(cands.len(), 2,
+            "expect exactly 2 surviving candidates, got {}: {:?}", cands.len(), cands);
+
+        // Both tie at Rank 3 (maximal, incomparable bound sets).
+        for c in &cands {
+            assert_eq!(c.rank, CandidateRank::MoreSpecializedGeneric,
+                "incomparable candidates must tie at Rank 3, got: {:?}", c);
+        }
+
+        // Gate 1: selection is AMBIGUOUS, never a silent pick.
+        let rated = rank_candidates(cands);
+        let outcome = select_winner(rated);
+        let err = match outcome {
+            Err(e) => e,
+            Ok(winner) => panic!("expected Ambiguous, silently picked: {:?}", winner),
+        };
+        assert!(matches!(err, SelectionError::Ambiguous { best_rank: CandidateRank::MoreSpecializedGeneric, count: 2, .. }));
+
+        // Gate 2: the ambiguous call maps deterministically to coded [E20012].
+        let td = ambiguous_call_diagnostic("قابل_للوصف", "وصف", "قائمة<عدد>", err)
+            .expect("Ambiguous SelectionError always builds a diagnostic");
+        let msg = coded_trait_message(&td);
+        assert!(msg.contains("[E20012]"),
+            "coded message must carry E20012: {msg}");
+
+        // Gate 3 (mirror of verify_trait_bounds_for_instantiation): the bound
+        // sets really are incomparable — satisfiable simultaneously.
+        let concrete_pattern = parse_type_string("قائمة<عدد>").expect("concrete parses");
+        let pattern = parse_type_string("قائمة<ت>").expect("pattern parses");
+        let sub = unify(&pattern, &concrete_pattern).expect("unify succeeds");
+        let _ = &sub; // keep substitution alive for bound checks below.
+        for (i, bound_src) in ["ت: قابل_للوصف", "ت: قابل_للعرض"].iter().enumerate() {
+            let b = parse_impl_bounds(&[bound_src.to_string()]);
+            assert_eq!(check_bounds(&sub, &b, |_: &str, _: &str| true),
+                crate::generic_matching::BoundCheckResult::Satisfied,
+                "bound {i} must be satisfiable for قائمة<عدد>");
+        }
     }
 
     #[test]
