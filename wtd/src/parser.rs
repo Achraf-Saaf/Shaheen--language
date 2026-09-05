@@ -401,23 +401,39 @@ impl<'a> Parser<'a> {
         if !matches!(self.peek_token, Token::Lt) {
             return false;
         }
+        // `Shr` lexes `>>` (two adjacent `>`), so nested-generic closers arrive
+        // fused. Mirror parse_type_name: every `Shr` half closes one `<` level.
+        // Whenever a closing half brings depth to 0, the argument list is sealed —
+        // the token after it must be `{`.
         let mut probe = self.l.clone();
+        let mut depth: i32 = 0;
         let mut seen_type = false;
         loop {
-            match probe.next_token() {
+            let t = probe.next_token();
+            match t {
                 Token::Identifier(_) | Token::Type(_) | Token::Number(_) => seen_type = true,
                 Token::Comma => {
-                    if !seen_type { return false; }
-                    seen_type = false;
+                    if depth == 0 {
+                        if !seen_type { return false; }
+                        seen_type = false;
+                    }
                 }
-                Token::Gt => {
-                    if !seen_type { return false; }
-                    break;
+                Token::Lt | Token::Shl => {
+                    depth += if matches!(t, Token::Shl) { 2 } else { 1 };
                 }
+                Token::Gt | Token::Shr => {
+                    for _ in 0..if matches!(t, Token::Shr) { 2 } else { 1 } {
+                        if depth == 0 {
+                            if !seen_type { return false; }
+                            return matches!(probe.next_token(), Token::LBrace);
+                        }
+                        depth -= 1;
+                    }
+                }
+                Token::EOF => return false,
                 _ => return false,
             }
         }
-        matches!(probe.next_token(), Token::LBrace)
     }
 
     fn parse_type_params_list(&mut self) -> Vec<TypeParameter> {
@@ -1369,28 +1385,75 @@ impl<'a> Parser<'a> {
                 if is_generic_struct_literal {
                     self.next_token(); // consume '<' (cur_token is '<')
                     self.next_token(); // now at first type argument
+                    // GAP1-P1: explicit type args may themselves be NESTED generic
+                    // type names — `قائمة<قائمة<عدد>>`. This scanner collects each
+                    // arg as its canonical string (e.g. "قائمه<عدد>"), tracking `<`
+                    // depth so only top-level `,`/`>` split/terminate the arg list.
+                    let mut current = String::new();
+                    let mut depth: i32 = 0;
                     loop {
                         match &self.cur_token {
                             Token::Identifier(_) | Token::Type(_) => {
-                                generic_args.push(Parser::identifier_value_from_token(&self.cur_token));
+                                current.push_str(&Parser::identifier_value_from_token(&self.cur_token));
                             }
-                            Token::Number(ref n) => generic_args.push(n.to_string()),
+                            Token::Number(ref n) => current.push_str(&n.to_string()),
+                            Token::Lt => {
+                                current.push('<');
+                                depth += 1;
+                            }
+                            Token::Shl => {
+                                // `<<` = two adjacent `<` — both open nesting levels.
+                                current.push_str("<<");
+                                depth += 2;
+                            }
+                            Token::Gt => {
+                                if depth == 0 {
+                                    // Top-level close — leave cur ON '>' so the
+                                    // caller's two next_token() calls land on '{'
+                                    // then the first field (same contract as before).
+                                    break;
+                                }
+                                current.push('>');
+                                depth -= 1;
+                            }
+                            Token::Shr => {
+                                // `>>` = two adjacent '>', each closing one level.
+                                // For `قائمة<قائمة<عدد>>` the first half closes the
+                                // nested arg; the second half IS this list's own
+                                // close (break, leave cur ON Shr for the caller).
+                                let mut half = 0;
+                                while half < 2 && depth > 0 {
+                                    current.push('>');
+                                    depth -= 1;
+                                    half += 1;
+                                }
+                                if half < 2 {
+                                    if !current.is_empty() {
+                                        generic_args.push(std::mem::take(&mut current));
+                                    }
+                                    break;
+                                }
+                            }
+                            Token::Comma => {
+                                if depth > 0 {
+                                    current.push(',');
+                                } else {
+                                    if current.is_empty() {
+                                        self.push_error(format!("خطأ: معامل نوع فارغ في البنية العامة {:?}", self.cur_token));
+                                        return left_exp;
+                                    }
+                                    generic_args.push(std::mem::take(&mut current));
+                                }
+                            }
                             _ => {
                                 self.push_error(format!("خطأ: نتوقع اسم نوع في معاملات البنية العامة، لكن وجدنا {:?}", self.cur_token));
                                 return left_exp;
                             }
                         }
-                        if self.peek_token_is(Token::Comma) {
-                            self.next_token(); // consume comma
-                            self.next_token(); // advance past comma to next arg
-                            continue;
-                        }
-                        if self.peek_token_is(Token::Gt) {
-                            self.next_token(); // consume '>'
-                            break;
-                        }
-                        self.push_error(format!("خطأ: نتوقع '>' لإغلاق معاملات البنية العامة، لكن وجدنا {:?}", self.peek_token));
-                        return left_exp;
+                        self.next_token();
+                    }
+                    if !current.is_empty() {
+                        generic_args.push(current);
                     }
                 }
                 

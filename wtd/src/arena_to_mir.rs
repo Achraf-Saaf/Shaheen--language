@@ -1021,7 +1021,15 @@ impl ArenaToMir {
                     "بايت" | "Byte" => ShahinType::Byte,
                     "نص" | "Str" | "String" => ShahinType::Str,
                     "خلاء" | "Void" | "()" => ShahinType::Void,
-                    other => {
+other if other.contains('<') => {
+                // GAP1-P1: the name is an embedded generic annotation such as
+                // "قائمه<عدد>" (a nested explicit type argument collected by the
+                // parser). It carries no arena TypeId, so decompose into a base
+                // name + nested args and build the nested Generic ShahinType at
+                // the string level (recursive).
+                Self::resolve_type_name_to_shahin(other, semantic)
+            }
+            other => {
                         if semantic.has_struct_legacy(other) || semantic.has_generic_struct_legacy(other) {
                             // F-G-MVP: reconstruct a ShahinType that carries generic type
                             // arguments so that `concrete_type_name_from_shahin` can produce
@@ -1404,6 +1412,55 @@ impl ArenaToMir {
     /// F-G-MVP: Resolve a type name string to a ShahinType, handling primitives
     /// and struct types (including recursive resolution of struct type arguments
     /// via `struct_type_args`).
+    /// GAP1-P1: split the inner text of an embedded generic annotation (e.g.
+    /// "عدد, قائمه<عدد>") on TOP-LEVEL commas only, so nested `<...>` groups
+    /// stay intact. Depth is tracked over `<`/`>` — all an explicit
+    /// type-argument string can contain.
+    fn split_top_level_typed_args(inner: &str) -> Vec<String> {
+        let mut parts = Vec::new();
+        let mut current = String::new();
+        let mut depth = 0i32;
+        for c in inner.chars() {
+            match c {
+                '<' => {
+                    depth += 1;
+                    current.push(c);
+                }
+                '>' => {
+                    depth -= 1;
+                    current.push(c);
+                }
+                ',' if depth == 0 => {
+                    if !current.trim().is_empty() {
+                        parts.push(current.trim().to_string());
+                    }
+                    current = String::new();
+                }
+                _ => current.push(c),
+            }
+        }
+        if !current.trim().is_empty() {
+            parts.push(current.trim().to_string());
+        }
+        parts
+    }
+
+    /// GAP1-P1: the receiver-side mapping value for one struct type argument.
+    /// A primitive arg maps to its leaf ShahinType (`عدد` → Number). A NESTED
+    /// generic arg maps the method's typevar to the FULL composite type — e.g.
+    /// receiver `قائمه<قائمه<عدد>>`'s `ت` resolves to
+    /// `Generic("قائمه", [Generic("قائمه", [Number])])` — per the gate's mangle.
+    fn receiver_typevar_for_arg(arg_name: &str, semantic: &crate::semantic_arena::SemanticArena) -> ShahinType {
+        if arg_name.contains('<') {
+            if let Some(open) = arg_name.find('<') {
+                let base = arg_name[..open].trim().to_string();
+                let composite = Self::resolve_type_name_to_shahin(arg_name, semantic);
+                return ShahinType::Generic(base, vec![composite]);
+            }
+        }
+        Self::resolve_type_name_to_shahin(arg_name, semantic)
+    }
+
     fn resolve_type_name_to_shahin(
         name: &str,
         semantic: &crate::semantic_arena::SemanticArena,
@@ -1420,6 +1477,23 @@ impl ArenaToMir {
             "بايت" | "Byte" => ShahinType::Byte,
             "نص" | "Str" | "String" => ShahinType::Str,
             "خلاء" | "Void" | "()" => ShahinType::Void,
+            other if other.contains('<') => {
+                // GAP1-P1: embedded generic annotation (e.g. "قائمه<عدد>").
+                // Decompose at the string level into base + nested args so
+                // recursion builds `Generic("قائمه", [Generic("قائمه",[Number])])`
+                // — matching the canonical mangled encoding of the typevar_map.
+                if let Some(open) = other.find('<') {
+                    let base = other[..open].trim().to_string();
+                    let inner = other[open + 1..].strip_suffix('>').unwrap_or(&other[open + 1..]);
+                    let sub_args: Vec<ShahinType> = Self::split_top_level_typed_args(inner)
+                        .into_iter()
+                        .map(|a| Self::resolve_type_name_to_shahin(&a, semantic))
+                        .collect();
+                    ShahinType::Generic(base, sub_args)
+                } else {
+                    ShahinType::Struct(other.to_string(), vec![])
+                }
+            }
             other => {
                 if let Some(tid) = semantic.lookup_type_id_by_name(other) {
                     if let Some(type_args) = semantic.struct_type_args.get(&tid) {
@@ -3601,9 +3675,15 @@ impl ArenaToMir {
                         if let Some(concrete_args) = semantic.struct_type_args.get(&obj_tid) {
                             if declared.len() == concrete_args.len() {
                                 for (info, arg_name) in declared.iter().zip(concrete_args.iter()) {
+                                    // GAP1-P1: an explicit arg that is ITSELF a
+                                    // nested generic (e.g. "قائمه<عدد>") maps the
+                                    // receiver's typevar to the FULL composite type
+                                    // (`قائمه<قائمه<عدد>>`), matching the gate's
+                                    // mangled encoding. Primitive args resolve to a
+                                    // leaf (`عدد`) exactly as before.
                                     receiver_map.insert(
                                         info.type_var,
-                                        Self::resolve_type_name_to_shahin(arg_name, semantic),
+                                        Self::receiver_typevar_for_arg(arg_name, semantic),
                                     );
                                 }
                             }
@@ -8396,7 +8476,6 @@ use crate::source_manager::FileId;
     }
 
     #[test]
-    #[ignore = "P1 escalation locked by director: 'قائمة<قائمة<عدد>> {...}' parses as InfixExpression (probe: value_node=InfixExpression, typed Boolean), NOT a StructLiteral. Nested generic struct literals need a P1 parser fix; this gate opens when P1 lands."]
     fn test_gap1_nested_parameterized_e2e() {
         // GAP1 verification appendix: `قائمة<قائمة<عدد>>` — the Phase-3 recursion
         // must carry the nested type through to a distinct instance.

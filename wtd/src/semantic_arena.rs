@@ -3204,6 +3204,57 @@ generic_functions: HashMap::new(),
         }
     }
 
+    /// GAP1-P1: resolve an explicit type-argument STRING (single or nested, e.g.
+    /// `"عدد"` or `"قائمه<عدد>"`) to a concrete ArenaTypeKind. Nested generic
+    /// names re-enter this resolver recursively so `قائمه<قائمه<عدد>>` builds
+    /// the substituted Struct kind of the INNER instance — interned, so it
+    /// dedups to the same TypeId the inner literal already registered.
+    fn resolve_type_arg_string(&mut self, ts: &str) -> ArenaTypeKind {
+        let ts = ts.trim();
+        if ts.contains('<') {
+            if let Some((base, args)) = Self::split_generic_annotation(ts) {
+                let base_struct = self.named_types.values().find(|tid| {
+                    if let ArenaTypeKind::Struct(sname, _) = &self.types[(*tid).0] {
+                        self.pool_str(*sname) == base
+                    } else if let ArenaTypeKind::Generic(sname, _) = &self.types[(*tid).0] {
+                        self.pool_str(*sname) == base
+                    } else {
+                        false
+                    }
+                }).copied();
+                if let Some(base_tid) = base_struct {
+                    if let ArenaTypeKind::Struct(sname, base_fields) = self.types[base_tid.0].clone() {
+                        let generic_infos = self.generic_structs.get(&base).cloned();
+                        if let Some(infos) = &generic_infos {
+                            let name_to_arg: HashMap<String, String> = infos.iter()
+                                .zip(args.iter())
+                                .map(|(p, a)| (p.name.clone(), a.clone()))
+                                .collect();
+                            let mut substituted = Vec::new();
+                            for (f, f_tid) in &base_fields {
+                                let mut new_tid = *f_tid;
+                                for info in infos.iter() {
+                                    let is_tv = self.types[(*f_tid).0] == ArenaTypeKind::TypeVar(info.type_var);
+                                    if is_tv {
+                                        if let Some(arg) = name_to_arg.get(&info.name) {
+                                            let arg_kind = self.resolve_type_arg_string(arg);
+                                            new_tid = self.intern_type(arg_kind);
+                                        }
+                                    }
+                                }
+                                substituted.push((*f, new_tid));
+                            }
+                            return ArenaTypeKind::Struct(sname, substituted);
+                        }
+                    }
+                }
+            }
+            ArenaTypeKind::Unknown
+        } else {
+            Self::type_name_to_kind(ts)
+        }
+    }
+
     /// Look up a named type in the registry. Falls back to type_name_to_kind.
     fn resolve_named_type(&self, name: SymbolId, pool: Option<&InternPool>) -> ArenaTypeKind {
         if let Some(&tid) = self.named_types.get(&name) {
@@ -5484,7 +5535,7 @@ impl ArenaVisitor for SemanticArena {
                                     let vid = info.type_var;
                                     if self.types[f_tid.0] == ArenaTypeKind::TypeVar(vid) {
                                         if let Some(ref type_name) = name_to_type.get(&info.name) {
-                                            let concrete_kind = Self::type_name_to_kind(type_name);
+                                            let concrete_kind = self.resolve_type_arg_string(type_name);
                                             new_tid = self.intern_type(concrete_kind);
                                         }
                                     }
