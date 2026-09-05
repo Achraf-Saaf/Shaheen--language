@@ -392,6 +392,34 @@ impl<'a> Parser<'a> {
         false
     }
 
+    // Non-consuming probe: `Identifier < type_args > {` must hold for the
+    // generic struct literal path. Reads ahead on a cloned lexer so the real
+    // cursor state (cur_token/peek_token/token_pos) is never disturbed. The
+    // accepted type-argument tokens are exactly the ones parse_type_name /
+    // parse_turbofish_call already accept — no new whitelist.
+    fn probe_matches_generic_struct_literal(&self) -> bool {
+        if !matches!(self.peek_token, Token::Lt) {
+            return false;
+        }
+        let mut probe = self.l.clone();
+        let mut seen_type = false;
+        loop {
+            match probe.next_token() {
+                Token::Identifier(_) | Token::Type(_) | Token::Number(_) => seen_type = true,
+                Token::Comma => {
+                    if !seen_type { return false; }
+                    seen_type = false;
+                }
+                Token::Gt => {
+                    if !seen_type { return false; }
+                    break;
+                }
+                _ => return false,
+            }
+        }
+        matches!(probe.next_token(), Token::LBrace)
+    }
+
     fn parse_type_params_list(&mut self) -> Vec<TypeParameter> {
         if self.peek_token_is(Token::Lt) {
             self.next_token(); // consume <
@@ -1321,11 +1349,50 @@ impl<'a> Parser<'a> {
                 } else { false }
             } else { false };
 
-            if is_struct_literal {
-                // This is a struct literal like "Type { ... }"
+            let is_generic_struct_literal: bool = if !self.in_condition && matches!(self.peek_token, Token::Lt) {
+                if let Some(ref left) = left_exp {
+                    if let Some(id) = left.as_any().downcast_ref::<Identifier>() {
+                        !self.is_keyword(&id.value) && self.probe_matches_generic_struct_literal()
+                    } else { false }
+                } else { false }
+            } else { false };
+
+            if is_struct_literal || is_generic_struct_literal {
+                // This is a struct literal like "Type { ... }" or "Type<Args> { ... }"
                 
                 // Extract the type name
                 let struct_type = left_exp.as_ref().expect("[ICE-023] INV-P1 violated: struct literal without left expression").as_any().downcast_ref::<Identifier>().expect("[ICE-023] INV-P1 violated: struct literal type is not an Identifier").clone();
+                
+                // For generic struct literals the current token is '<'; consume the
+                // explicit type arguments first (same model as CallExpression.generic_args).
+                let mut generic_args = Vec::new();
+                if is_generic_struct_literal {
+                    self.next_token(); // consume '<' (cur_token is '<')
+                    self.next_token(); // now at first type argument
+                    loop {
+                        match &self.cur_token {
+                            Token::Identifier(_) | Token::Type(_) => {
+                                generic_args.push(Parser::identifier_value_from_token(&self.cur_token));
+                            }
+                            Token::Number(ref n) => generic_args.push(n.to_string()),
+                            _ => {
+                                self.push_error(format!("خطأ: نتوقع اسم نوع في معاملات البنية العامة، لكن وجدنا {:?}", self.cur_token));
+                                return left_exp;
+                            }
+                        }
+                        if self.peek_token_is(Token::Comma) {
+                            self.next_token(); // consume comma
+                            self.next_token(); // advance past comma to next arg
+                            continue;
+                        }
+                        if self.peek_token_is(Token::Gt) {
+                            self.next_token(); // consume '>'
+                            break;
+                        }
+                        self.push_error(format!("خطأ: نتوقع '>' لإغلاق معاملات البنية العامة، لكن وجدنا {:?}", self.peek_token));
+                        return left_exp;
+                    }
+                }
                 
                 // Advance past the identifier and the {
                 self.next_token(); // now at {
@@ -1386,6 +1453,7 @@ impl<'a> Parser<'a> {
     span: SourceSpan::default(),
                     token: Token::Struct,
                     struct_type: struct_type,
+                    generic_args,
                     fields,
                 }));
                 continue;
@@ -4065,5 +4133,60 @@ use crate::source_manager::FileId;
         // Unclosed nested blocks
         assert_parsing_terminates("دالة اختبار() { إذا (صحيح) {");
         assert_parsing_terminates("هيكل نقطة { دالة () {");
+    }
+
+    // ── GAP1 / P1-A: Parser AST contract ─────────────────────────────
+    // `قائمة<عدد> { ... }` must classify as Node::StructLiteral with explicit
+    // generic_args, NOT as InfixExpression. Negative: `<` comparisons remain
+    // infix.
+
+    fn parse_first_expr_gap1(input: &str) -> Box<dyn Expression> {
+        let l = Lexer::new(input);
+        let mut _session = CompilerSession::default();
+        let mut p = Parser::new(l, &mut _session, FileId::new());
+        let program = p.parse_program();
+        check_parser_errors(&p);
+        let expr_stmt = program.statements[0]
+            .as_any()
+            .downcast_ref::<ExpressionStatement>()
+            .expect("expected ExpressionStatement");
+        expr_stmt.expression.as_ref().expect("non-empty expression").clone_box()
+    }
+
+    #[test]
+    fn gap1_p1a_generic_struct_literal_single_arg() {
+        let e = parse_first_expr_gap1("قائمة<عدد> { عنصر: 5 }");
+        let lit = e.as_any().downcast_ref::<StructLiteral>()
+            .expect("GAP1/P1-A: قائمة<عدد> { ... } must be a StructLiteral, got InfixExpression");
+        assert_eq!(lit.struct_type.value, "قائمه", "lexer-canonical struct type name");
+        assert_eq!(lit.generic_args, vec!["عدد".to_string()]);
+        assert_eq!(lit.fields.len(), 1);
+        assert_eq!(lit.fields[0].name.value, "عنصر");
+    }
+
+    #[test]
+    fn gap1_p1a_generic_struct_literal_text_arg() {
+        let e = parse_first_expr_gap1("قائمة<نص> { عنصر: 5 }");
+        let lit = e.as_any().downcast_ref::<StructLiteral>()
+            .expect("GAP1/P1-A: قائمة<نص> { ... } must be a StructLiteral");
+        assert_eq!(lit.generic_args, vec!["نص".to_string()]);
+    }
+
+    #[test]
+    fn gap1_p1a_generic_struct_literal_two_args() {
+        let e = parse_first_expr_gap1("جزء<عدد، نص> { }");
+        let lit = e.as_any().downcast_ref::<StructLiteral>()
+            .expect("GAP1/P1-A: multi-arg generic struct literal must be a StructLiteral");
+        assert_eq!(lit.generic_args, vec!["عدد".to_string(), "نص".to_string()]);
+    }
+
+    #[test]
+    fn gap1_p1a_lt_stays_infix() {
+        for input in ["ا < 5", "ا < ب", "ا < ب { }"] {
+            let e = parse_first_expr_gap1(input);
+            let inf = e.as_any().downcast_ref::<InfixExpression>()
+                .expect(&format!("GAP1/P1-A: '{input}' must stay an InfixExpression"));
+            assert_eq!(inf.operator, "<", "operator for '{input}'");
+        }
     }
 }

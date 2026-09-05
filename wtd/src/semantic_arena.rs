@@ -575,6 +575,30 @@ generic_functions: HashMap::new(),
                     }
                 }
             }
+            // G2-prepass: inline struct methods (`هيكل قائمة<ت> { دالة م ... }`
+            // lowers to an ImplDeclaration with `trait_name == None`) must
+            // register their canonical identity `struct#method` BEFORE any
+            // function body is analyzed. Body-first visit order would otherwise
+            // make call-site Path B see function_id == None at the very first
+            // (and only) opportunity. register() is idempotent (INV-MD9).
+            for &stmt in statements {
+                if let Node::ImplDeclaration { type_name, trait_name: None, methods, .. } = arena.get(stmt) {
+                    if let Node::Identifier { name: struct_sym, .. } = arena.get(*type_name) {
+                        let struct_name_str = self.pool_str(*struct_sym).to_string();
+                        for &m in methods {
+                            if let Node::FunctionDeclaration { name: method_sym, .. } = arena.get(m) {
+                                let method_name_str = self.pool_str(*method_sym).to_string();
+                                let method_key = format!("{}#{}", struct_name_str, method_name_str);
+                                self.symbols.register(
+                                    method_key,
+                                    crate::symbol_identity::SymbolKind::Function,
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -4135,11 +4159,27 @@ impl ArenaVisitor for SemanticArena {
             }
         }
 
+        // G2: inline struct methods (impl with no trait) must register their
+        // canonical identity `struct#method` (raw pool name — same authority the
+        // call-site Path B and T1 template registry use) so `function_id` resolves
+        // and instantiation_requests drive generic dispatch. register() is
+        // idempotent (INV-MD9).
+        if trait_name.is_none() {
+            if let Node::Identifier { name: struct_sym, .. } = arena.get(type_name) {
+                let struct_name_str = self.pool_str(*struct_sym).to_string();
+                for &m in methods {
+                    if let Node::FunctionDeclaration { name: method_sym, .. } = arena.get(m) {
+                        let method_name_str = self.pool_str(*method_sym).to_string();
+                        let method_key = format!("{}#{}", struct_name_str, method_name_str);
+                        self.symbols.register(method_key, crate::symbol_identity::SymbolKind::Function, None);
+                    }
+                }
+            }
+        }
+
         self.pop_scope();
         ((), WalkControl::Continue)
     }
-
-    // ── Expression nodes ──────────────────────────────────────────
 
     fn visit_identifier(&mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
@@ -5376,12 +5416,24 @@ impl ArenaVisitor for SemanticArena {
                 (fname, fval, ftype)
             }).collect();
 
-        // Check for generic struct instantiation
+        // Check for generic struct instantiation. Explicit type arguments now
+        // arrive on the AST node (GAP1/P1-A): `قائمة<عدد> { ... }` is classified
+        // as a StructLiteral by the parser, so prefer them over the legacy
+        // angle-bracket-embedded name path (kept for fully-qualified callers).
+        let node_generic_args: Vec<String> = match arena.get(id) {
+            crate::ast_arena::Node::StructLiteral { generic_args, .. } => generic_args.clone(),
+            _ => Vec::new(),
+        };
         let name_str = self.pool_str(name);
-        if name_str.contains('<') && name_str.contains('>') {
-            let concrete_type_names: Vec<String> = self.extract_generic_params(name_str);
-            if !concrete_type_names.is_empty() {
-                let base_name = name_str.split('<').next().unwrap_or("").to_string();
+        let concrete_type_names: Vec<String> = if !node_generic_args.is_empty() {
+            node_generic_args
+        } else if name_str.contains('<') && name_str.contains('>') {
+            self.extract_generic_params(name_str)
+        } else {
+            Vec::new()
+        };
+        if !concrete_type_names.is_empty() {
+            let base_name = name_str.split('<').next().unwrap_or("").to_string();
                 // I11.0.5 Phase 4.4B.1: Use TypeId instead of TypeName
                 let type_id = self.symbols.lookup(&base_name, crate::symbol_identity::SymbolKind::Type, None);
                 
@@ -5393,9 +5445,13 @@ impl ArenaVisitor for SemanticArena {
                         .collect();
                     // E1-INST-3: canonical-only. type_id must resolve now that
                     // structs/enums register in the CanonicalSymbolTable.
-                    if let Some(sym_id) = type_id {
-                        self.instantiation_requests.push((InstantiationTarget::Type(CanonicalTypeId::from_symbol_id(sym_id)), param_map));
-                    } else {
+                    // G2: a Type-target request is NOT emitted — struct
+                    // instances are built in-line below (named_types), and the
+                    // only Phase-3 consumer would mis-handle it as a function
+                    // call and raise a spurious "Could not resolve concrete
+                    // types for generic call: <struct>" error. Instantiation of
+                    // generic METHODS flows through Path B's Function request.
+                    if type_id.is_none() {
                         self.error(format!("تعذر حل النوع العام '{}' في جدول الرموز الداخلي", base_name), Some(id));
                     }
                 }
@@ -5436,19 +5492,39 @@ impl ArenaVisitor for SemanticArena {
                             }
                             substituted_fields.push((*f_name, new_tid));
                         }
-                        let instantiated = ArenaTypeKind::Struct(sname, substituted_fields);
+                        let instantiated = ArenaTypeKind::Struct(sname, substituted_fields.clone());
                         let inst_tid = self.begin_composite_registration(instantiated);
-                        self.commit_composite(inst_tid);
-                        self.named_types.insert(name, inst_tid);
-                        // Store concrete type args for generic method dispatch
+                        // INV-17 safety: begin_composite_registration may return a
+                        // pre-existing identical composite that is already Ready;
+                        // only run the full lifecycle for a fresh Declared slot.
+                        if self.registration_state(inst_tid) == RegistrationState::Declared {
+                            self.commit_composite(inst_tid);
+                        }
+                        // G2: the literal node is typed with ITS OWN concrete
+                        // instance (substituted fields), NOT the by-name struct type
+                        // (which is last-writer-wins once multiple `قائمه<...>`
+                        // instances exist). Per-instance identity is what keeps
+                        // call-site Path B's `struct_type_args[obj_tid]` accurate.
+                        self.set_node_type(id, ArenaTypeKind::Struct(sname.clone(), substituted_fields.clone()));
+                        // G2 NOTE: named_types[name] must stay the CANONICAL base
+                        // struct (TypeVar fields). Overwriting it with an instance
+                        // would make the NEXT `قائمه<...>` literal derive from the
+                        // previous instance and collapse distinct instantiations.
                         self.struct_type_args.insert(inst_tid, concrete_type_names.clone());
                     }
                 }
             }
-        }
 
-        // Look up the struct type
-        let struct_type = self.resolve_named_type(name, Some(&self.pool));
+        // Look up the struct type. For a generic instance the literal node
+        // already carries its own per-instance Struct kind (set above), so
+        // validation + node typing must use THAT — never the by-name struct
+        // type, which is last-writer-wins across multiple `قائمه<...>`
+        // instances and would collapse distinct instantiations into one.
+        let struct_type = self
+            .node_types
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| self.resolve_named_type(name, Some(&self.pool)));
         let mut field_types = Vec::new();
 
         match &struct_type {

@@ -1249,7 +1249,7 @@ mod tests {
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let sname = pool.intern("Point");
-        let slit = arena.alloc(Node::StructLiteral { name: sname, fields: vec![], span: sp });
+        let slit = arena.alloc(Node::StructLiteral { name: sname, generic_args: vec![], fields: vec![], span: sp });
         let expr_stmt = arena.alloc(Node::ExpressionStatement { expression: slit, span: sp });
         let root = arena.alloc(Node::Program { statements: vec![expr_stmt], span: sp });
 
@@ -1756,7 +1756,7 @@ mod tests {
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let unknown = pool.intern("شيء_غير_معرف");
-        let slit = arena.alloc(Node::StructLiteral { name: unknown, fields: vec![], span: sp });
+        let slit = arena.alloc(Node::StructLiteral { name: unknown, generic_args: vec![], fields: vec![], span: sp });
         let stmt = arena.alloc(Node::ExpressionStatement { expression: slit, span: sp });
         let root = arena.alloc(Node::Program { statements: vec![stmt], span: sp });
 

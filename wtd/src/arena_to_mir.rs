@@ -890,7 +890,21 @@ impl ArenaToMir {
                         Node::Identifier { name, .. } => self.sym_str(*name),
                         _ => continue,
                     };
-                    let struct_name = raw_struct_name.replace('\u{0647}', "\u{0629}");
+                    // The struct name is taken verbatim from the intern pool — the SAME
+                    // string SemanticArena registers under (visit_struct_declaration) and
+                    // the call-site extracts from the receiver TypeId. No ه→ة rewrite
+                    // here: rewriting would desync the template registry/method keys from
+                    // the semantic registry and the call-site identity (GAP1 contract:
+                    // one canonical name everywhere).
+                    let struct_name = raw_struct_name;
+                    // GAP1: methods living on a GENERIC struct (`هيكل قائمة<ت>`) are
+                    // specializable from the receiver's concrete type args. They must
+                    // reach the generic_method_templates registry (keyed `struct#method`)
+                    // so the Phase-3/5 instantiation seam can lower them per-instance.
+                    // Direct lowering here would (a) drop them before Phase 5 can find
+                    // any template and (b) run the body with an EMPTY type mapping,
+                    // racing the E0.3.1 boundary when the body mentions `ت`.
+                    let is_generic_struct = semantic.lookup_generic_struct_legacy(&struct_name).is_some();
                     // Lower each method in the impl block
                     for method_id in methods {
                         if let Node::FunctionDeclaration { name, params, return_type, body, generics, .. } = arena.get(*method_id) {
@@ -903,7 +917,18 @@ impl ArenaToMir {
                                 self.method_return_types.insert(mangled.clone(), ret_tid);
                             }
                             }
-                            if generics.is_empty() {
+                            if is_generic_struct {
+                                // GAP1: struct-level parameters (via semantic lookup) drive
+                                // specialization; the method-level `generics` list is empty here
+                                // because the struct (not the method) is parameterized.
+                                self.generic_method_templates.insert(mangled.clone(), GenericMethodTemplate {
+                                    struct_name: struct_name.clone(),
+                                    name: *name,
+                                    params: params.clone(),
+                                    body: *body,
+                                    type_params: generics.clone(),
+                                });
+                            } else if generics.is_empty() {
                                 match self.lower_method(arena, semantic, &struct_name, *name, params, *body, &mangled) {
                                     Ok(mir_fn) => functions.push(mir_fn),
                                     Err(e) => errors.push(e),
@@ -2062,16 +2087,6 @@ impl ArenaToMir {
         }
     }
 
-    /// Short encoding of a ShahinType for mangling.
-    /// Delegates to crate::mangling — see there for SST.
-    fn shahin_type_encoding(&self, t: &ShahinType) -> String {
-        crate::mangling::shahin_type_encoding(t)
-    }
-
-    fn type_name_to_encoding(&self, name: &str) -> String {
-        crate::mangling::type_name_to_encoding(name)
-    }
-
     /// Register a struct type by reference from SemanticArena.
     /// No longer builds ShahinType::Struct from AST — queries the canonical identity.
     fn register_struct_type(
@@ -2239,10 +2254,7 @@ impl ArenaToMir {
         semantic: &crate::semantic_arena::SemanticArena, type_name: NodeId, methods: &[NodeId]) {
         // Resolve the struct name from the type_name node
         let struct_name = match arena.get(type_name) {
-            Node::Identifier { name, .. } => {
-                let raw = self.sym_str(*name);
-                raw.replace('\u{0647}', "\u{0629}")
-            }
+            Node::Identifier { name, .. } => self.sym_str(*name).to_string(),
             _ => return,
         };
 
@@ -2448,10 +2460,42 @@ impl ArenaToMir {
                 Node::FunctionParameter { name: pname, type_annotation, .. } => {
                     let pname_str = self.sym_str(*pname);
                         let local_id = if (pname_str == "ذات" || pname_str == "هذا") && i == 0 {
-                        // Get struct TypeId from SemanticArena (or default for tests)
-                        let struct_tid = semantic.lookup_type_id_by_name(struct_name)
-                            .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-                            .unwrap_or(TypeId(0)); // Fallback to Void
+                        // Get struct TypeId from SemanticArena (or default for tests).
+                        // GAP1 (authorized T2/Phase-F): while monomorphizing, the
+                        // receiver must reflect THIS instance's concrete field types.
+                        // By-name resolution returns the CANONICAL generic struct
+                        // (TypeVar fields); substituting those fields through
+                        // current_type_mapping keeps TypeVars out of MIR (E0.3.1).
+                        let struct_tid = if self.current_type_mapping.is_empty() {
+                            semantic.lookup_type_id_by_name(struct_name)
+                                .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
+                                .unwrap_or(TypeId(0)) // Fallback to Void
+                        } else {
+                            match semantic.lookup_type_id_by_name(struct_name) {
+                                Some(base_tid) => {
+                                    if let Some(crate::semantic_arena::ArenaTypeKind::Struct(sname, ref fields)) =
+                                        semantic.types.get(base_tid.0)
+                                    {
+                                        let sub_fields: Vec<(SymbolId, TypeId)> = fields
+                                            .iter()
+                                            .map(|(fn_, ft)| (*fn_, self.mir_type_id_of(semantic, *ft)))
+                                            .collect();
+                                        let kind = crate::semantic_arena::ArenaTypeKind::Struct(*sname, sub_fields);
+                                        if let Some(t) = semantic.find_type_id_by_kind(&kind) {
+                                            t
+                                        } else {
+                                            unsafe {
+                                                &mut *(self.semantic as *mut crate::semantic_arena::SemanticArena)
+                                            }
+                                            .intern_type(kind)
+                                        }
+                                    } else {
+                                        self.mir_type_id_of(semantic, base_tid)
+                                    }
+                                }
+                                None => TypeId(0),
+                            }
+                        };
 
                         let is_mut = receiver_kind == Some(crate::ast::Receiver::SelfMutRef);
                         let is_ref = is_mut || receiver_kind == Some(crate::ast::Receiver::SelfRef);
@@ -3124,6 +3168,12 @@ impl ArenaToMir {
                     }
                 }
                 // Phase F: handle generic struct instantiations
+                // GAP1 (authorized T2/Phase-F): for `قائمه<عدد>{...}` literals the
+                // semantic pass records a concrete per-instance type on the node;
+                // prefer it over by-name resolution so distinct instantiations get
+                // distinct StructConstructs. By-name lookup returns the CANONICAL
+                // generic struct (TypeVar fields) and would leak those TypeVars into
+                // MIR (E0.3.1 boundary). Kept as fallback for plain literals.
                 let struct_type_id = if struct_name.contains('<') {
                     if let Some(sem_tid) = semantic.lookup_type_id_by_name(&struct_name) {
                         self.mir_type_id_of(semantic, sem_tid)
@@ -3131,7 +3181,9 @@ impl ArenaToMir {
                         self.number_type()
                     }
                 } else {
-                    self.semantic().lookup_type_id_by_name(&struct_name)
+                    semantic.type_of(expr_id)
+                        .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
+                        .or_else(|| self.semantic().lookup_type_id_by_name(&struct_name))
                         .unwrap_or_else(|| self.number_type())
                 };
                 let local_id = self.fresh_local_typed(mir, struct_type_id);
@@ -3529,25 +3581,43 @@ impl ArenaToMir {
                 // Uses semantic_arena::TypeId directly — no identity recreation.
                 let struct_name = semantic.type_of(*object)
                     .and_then(|sem_tid| self.extract_struct_name_from_type_id(semantic, sem_tid));
-                // 3. Build the mangled function name: StructName#methodName[__types]
+                // 3. Build the unified mangled function identity (GAP1).
+                // The call-site identity MUST equal the Phase-5 identity:
+                //   * template registry key  = `struct#method` (same as Phase 2 registration)
+                //   * instantiation request = the SAME A1 seam (`register_generic_call_instantiation`)
+                //   * mangled name          = `mangle_name_from_map` (same call as Phase 5)
+                // The receiver's concrete type args are zipped onto the struct's
+                // declared generic params (`ت → عدد` for `قائمة<عدد>`) BEFORE lowering,
+                // so a `ت`-using body lowers without hitting the E0.3.1 boundary.
                 let method_str = self.sym_str(*method);
-                let mut raw_func_name = if let Some(ref sn) = struct_name {
+                let raw_fn_key = if let Some(ref sn) = struct_name {
                     format!("{}#{}", sn, method_str)
                 } else {
                     method_str.clone()
                 };
-                // For generic methods, append type argument suffixes
-                if let Some(obj_tid) = semantic.type_of(*object) {
-                    if let Some(concrete_type_args) = semantic.struct_type_args.get(&obj_tid) {
-                        if !concrete_type_args.is_empty() {
-                            for type_arg_name in concrete_type_args {
-                                let encoding = crate::mangling::type_name_to_encoding(type_arg_name);
-                                raw_func_name.push_str(&format!("__{}", encoding));
+                let mut receiver_map: HashMap<usize, ShahinType> = HashMap::new();
+                if let (Some(sn), Some(obj_tid)) = (&struct_name, semantic.type_of(*object)) {
+                    if let Some(declared) = semantic.lookup_generic_struct_legacy(sn) {
+                        if let Some(concrete_args) = semantic.struct_type_args.get(&obj_tid) {
+                            if declared.len() == concrete_args.len() {
+                                for (info, arg_name) in declared.iter().zip(concrete_args.iter()) {
+                                    receiver_map.insert(
+                                        info.type_var,
+                                        Self::resolve_type_name_to_shahin(arg_name, semantic),
+                                    );
+                                }
                             }
                         }
                     }
                 }
-                let func_name = crate::name_sanitizer::NameSanitizer::sanitize(&raw_func_name);
+                let func_name = if !receiver_map.is_empty() {
+                    // GAP1: generic-struct receiver — same seam + same mangle as Phase 5.
+                    self.register_generic_call_instantiation(semantic, &raw_fn_key, &receiver_map);
+                    crate::mangling::mangle_name_from_map(&raw_fn_key, &receiver_map)
+                } else {
+                    // Legacy concrete/non-generic receiver — unchanged behavior.
+                    crate::name_sanitizer::NameSanitizer::sanitize(&raw_fn_key)
+                };
                 let func_op = Operand::Constant(self.number_type(), Constant::String(func_name));
 
                 // 4. Receiver is the first argument (matching legacy pipeline)
@@ -8189,5 +8259,338 @@ use crate::source_manager::FileId;
         // out-of-scope prefix ops are never blocked.
         assert!(ArenaToMir::e17_04_prefix_accepts("*", &K::Number));
         assert!(ArenaToMir::e17_04_prefix_accepts("~", &K::Str));
+    }
+
+    // ── GAP1: Concrete Generic-Struct Receiver Dispatch ───────────────────────
+
+    fn gap1_collect_call_names(fns: &[MirFunction]) -> Vec<&str> {
+        let mut names = Vec::new();
+        for f in fns {
+            for b in &f.blocks {
+                if let Terminator::Call { func, .. } = &b.terminator {
+                    if let Operand::Constant(_, Constant::String(n)) = func {
+                        names.push(n.as_str());
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn test_gap1_concrete_receiver_dispatch_and_identity() {
+        // GAP1 gate: `قائمة<عدد>.م()` dispatches to the generic-struct method.
+        // The call-site identity MUST equal the Phase-5 instance identity, and the
+        // identity must encode the concrete type arg (number `ad`), not just the
+        // struct base name.
+        let source = r#"
+            هيكل قائمة<ت> {
+                عنصر: ت
+                دالة م(ذات) -> عدد { ارجع 7 }
+            }
+            دالة main() {
+                متغير ا = قائمة<عدد> { عنصر: 5 }
+                متغير ن = ا.م()
+            }
+        "#;
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "GAP1: no errors expected, got: {:?}", errors);
+
+        // canonical identity uses the interned (lexer-normalized) struct name
+        let expected_inst = format!(
+            "{}#{}__{}",
+            "قائمه",
+            "م",
+            crate::mangling::shahin_type_encoding(&ShahinType::Number)
+        );
+        // Gate: Phase-5 instance carries the unified identity.
+        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
+        assert!(fn_names.iter().any(|n| n == &expected_inst),
+            "GAP1: Phase-5 instance '{}' missing from {:?}", expected_inst, fn_names);
+        
+        // Gate: the call-site operand uses the SAME string (identity consistency).
+        let call_names = gap1_collect_call_names(&fns);
+        assert!(call_names.iter().any(|n| *n == expected_inst.as_str()),
+            "GAP1: call-site identity '{}' absent; calls: {:?}", expected_inst, call_names);
+    }
+
+    #[test]
+    fn test_gap1_distinct_instantiations_no_collision() {
+        // GAP1 gate: `قائمة<عدد>` and `قائمة<نص>` are DIFFERENT instances even
+        // though the struct base name is identical. Identity depends on the
+        // concrete type args — this is the collision boundary guarded here.
+        let source = r#"
+            هيكل قائمة<ت> {
+                عنصر: ت
+                دالة م(ذات) -> عدد { ارجع 7 }
+            }
+            دالة main() {
+                متغير ا = قائمة<عدد> { عنصر: 5 }
+                متغير ب = قائمة<نص> { عنصر: "س" }
+                متغير ن1 = ا.م()
+                متغير ن2 = ب.م()
+            }
+        "#;
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "GAP1: no errors expected, got: {:?}", errors);
+
+        let inst_ad = format!(
+            "{}#{}__{}",
+            "قائمه",
+            "م",
+            crate::mangling::shahin_type_encoding(&ShahinType::Number)
+        );
+        let inst_ns = format!(
+            "{}#{}__{}",
+            "قائمه",
+            "م",
+            crate::mangling::shahin_type_encoding(&ShahinType::Str)
+        );
+        assert_ne!(inst_ad, inst_ns);
+
+        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
+        assert!(fn_names.iter().any(|n| n == &inst_ad),
+            "GAP1: '{}' missing from {:?}", inst_ad, fn_names);
+        assert!(fn_names.iter().any(|n| n == &inst_ns),
+            "GAP1: '{}' missing from {:?}", inst_ns, fn_names);
+
+        let calls = gap1_collect_call_names(&fns);
+        assert!(calls.contains(&inst_ad.as_str()), "call '{}' missing in {:?}", inst_ad, calls);
+        assert!(calls.contains(&inst_ns.as_str()), "call '{}' missing in {:?}", inst_ns, calls);
+    }
+
+    #[test]
+    fn test_gap1_body_uses_typevar_no_ice() {
+        // GAP1 gate: a struct-generic method whose BODY mentions `ت` must lower
+        // through the instantiation mapping (receiver args → declared params).
+        // Before the fix this raced the E0.3.1 boundary (empty mapping → ICE).
+        let source = r#"
+            هيكل صندوق<ت> {
+                القيمة: ت
+                دالة احصل(ذات) -> ت { ارجع ذات.القيمة }
+            }
+            دالة main() {
+                متغير ص = صندوق<عدد> { القيمة: 42 }
+                متغير ن = ص.احصل()
+            }
+        "#;
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        // No panic (E0.3.1) may occur during lowering.
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "GAP1: no errors expected, got: {:?}", errors);
+
+        let expected_inst = format!(
+            "{}#{}__{}",
+            "صندوق",
+            "احصل",
+            crate::mangling::shahin_type_encoding(&ShahinType::Number)
+        );
+        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
+        assert!(fn_names.iter().any(|n| n == &expected_inst),
+            "GAP1: body-with-'ت' instance '{}' missing from {:?}", expected_inst, fn_names);
+    }
+
+    #[test]
+    #[ignore = "P1 escalation locked by director: 'قائمة<قائمة<عدد>> {...}' parses as InfixExpression (probe: value_node=InfixExpression, typed Boolean), NOT a StructLiteral. Nested generic struct literals need a P1 parser fix; this gate opens when P1 lands."]
+    fn test_gap1_nested_parameterized_e2e() {
+        // GAP1 verification appendix: `قائمة<قائمة<عدد>>` — the Phase-3 recursion
+        // must carry the nested type through to a distinct instance.
+        let source = r#"
+            هيكل قائمة<ت> {
+                عنصر: ت
+                دالة م(ذات) -> عدد { ارجع 7 }
+            }
+            دالة main() {
+                متغير ا = قائمة<قائمة<عدد>> { عنصر: قائمة<عدد> { عنصر: 1 } }
+                متغير ن = ا.م()
+            }
+        "#;
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "GAP1 nested: no errors expected, got: {:?}", errors);
+
+        let nested_ty = ShahinType::Generic(
+            "قائمه".to_string(),
+            vec![ShahinType::Generic("قائمه".to_string(), vec![ShahinType::Number])],
+        );
+        let expected_inst = format!(
+            "{}#{}__{}",
+            "قائمه",
+            "م",
+            crate::mangling::shahin_type_encoding(&nested_ty)
+        );
+        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
+        assert!(fn_names.iter().any(|n| n == &expected_inst),
+            "GAP1: nested instance '{}' missing from {:?}", expected_inst, fn_names);
+    }
+
+    #[test]
+    fn test_gap1_invalid_receiver_rejected_no_placeholder() {
+        // GAP1 negative gate: an invalid generic-struct receiver call is REJECTED
+        // with a diagnostic — never an E0.3.1 ICE, and never a `@` placeholder.
+        let source = r#"
+            هيكل قائمة<ت> {
+                عنصر: ت
+                دالة م(ذات) -> عدد { ارجع 7 }
+            }
+            دالة main() {
+                متغير ا = قائمة<عدد> { عنصر: 5 }
+                متغير ن = ا.غير_موجودة()
+            }
+        "#;
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+
+        assert!(!errors.is_empty(),
+            "GAP1 negative: an unknown method must be diagnosed, got zero errors");
+        for f in &fns {
+            for b in &f.blocks {
+                if let Terminator::Call { func, .. } = &b.terminator {
+                    if let Operand::Constant(_, Constant::String(n)) = func {
+                        assert!(!n.contains('@'),
+                            "GAP1 negative: '@' placeholder leaked in {:?}", n);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_gap1_p1b_semantic_propagation() {
+        // GAP1 / P1-B: `قائمة<عدد> { ... }` must propagate through the semantic
+        // layer: literal node typed (not Unknown), struct_type_args == [عدد],
+        // and an instantiation request  ت → عدد.
+        let source = r#"
+            هيكل قائمة<ت> {
+                عنصر: ت
+                دالة م(ذات) -> ت { ارجع ذات.عنصر }
+            }
+            دالة main() {
+                متغير ا = قائمة<عدد> { عنصر: 5 }
+                متغير ن = ا.م()
+            }
+        "#;
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+
+        let has_number_args = semantic.struct_type_args.values()
+            .any(|args| *args == vec!["عدد".to_string()]);
+        assert!(has_number_args,
+            "GAP1/P1-B: struct_type_args must contain ['عدد'], got {:?}", semantic.struct_type_args);
+
+        let has_request = semantic.instantiation_requests.iter()
+            .any(|(_, m)| m.iter().any(|(p, c)| p == "ت" && c == "عدد"));
+        assert!(has_request,
+            "GAP1/P1-B: expected instantiation request ت→عدد, got {:?}", semantic.instantiation_requests);
+
+        let mut queue: Vec<crate::intern::NodeId> = vec![root];
+        let mut literal_seen = false;
+        while let Some(id) = queue.pop() {
+            match arena.get(id) {
+                crate::ast_arena::Node::Program { statements, .. } => {
+                    queue.extend(statements.iter().copied());
+                }
+                crate::ast_arena::Node::FunctionDeclaration { body, .. } => queue.push(*body),
+                crate::ast_arena::Node::BlockStatement { statements, .. } => {
+                    queue.extend(statements.iter().copied());
+                }
+                crate::ast_arena::Node::LetStatement { value, .. } => {
+                    if let crate::ast_arena::Node::StructLiteral { generic_args, .. } = arena.get(*value) {
+                        literal_seen = true;
+                        assert_eq!(generic_args, &vec!["عدد".to_string()],
+                            "GAP1/P1-B: literal generic_args must be ['عدد']");
+                        let kind = semantic.node_kind(*value);
+                        assert!(kind.is_some(), "GAP1/P1-B: literal node must be typed");
+                        assert!(!matches!(kind, Some(crate::semantic_arena::ArenaTypeKind::Unknown)),
+                            "GAP1/P1-B: literal node type must not be Unknown, got {:?}", kind);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(literal_seen, "GAP1/P1-B: no StructLiteral node found in test source");
+    }
+
+    #[test]
+    fn test_gap1_arena_contract_impl_generics_and_canonical() {
+        // GAP1 acceptance (items 0-1): a generic struct with inline methods
+        // must lower to an ImplDeclaration whose `generics` carries the struct's
+        // type param `[ت]` (G1 output), and the inline method's canonical
+        // identity `قائمه#م` must exist in the CanonicalSymbolTable (so
+        // call-site Path B can resolve function_id AND T1 can register its
+        // template) — both regardless of statement order.
+        let source = r#"
+            هيكل قائمة<ت> {
+                عنصر: ت
+                دالة م(ذات) -> عدد { ارجع 7 }
+            }
+            دالة main() {
+                متغير ا = قائمة<عدد> { عنصر: 5 }
+                متغير ن = ا.م()
+            }
+        "#;
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        let mut a2m = ArenaToMir::new(&semantic);
+
+        // G1 arena contract: the ImplDeclaration for the inline methods carries
+        // the struct generic params.
+        let mut impl_generics_ok = false;
+        if let crate::ast_arena::Node::Program { statements, .. } = arena.get(root) {
+            for s in statements {
+                if let crate::ast_arena::Node::ImplDeclaration { type_name, trait_name, generics, methods, .. } =
+                    arena.get(*s)
+                {
+                    if trait_name.is_none() {
+                        assert_eq!(methods.len(), 1,
+                            "GAP1 contract: inline struct must carry its methods in the ImplDeclaration");
+                        if let crate::ast_arena::Node::Identifier { name: struct_sym, .. } = arena.get(*type_name) {
+                            assert_eq!(a2m.sym_str(*struct_sym), "قائمه",
+                                "GAP1 contract: impl target must be the generic struct (interned ه-form)");
+                        }
+                        let param_names: Vec<String> = generics.iter().map(|g| {
+                            match arena.get(*g) {
+                                crate::ast_arena::Node::GenericParam { name, .. } =>
+                                    a2m.sym_str(*name),
+                                _ => String::new(),
+                            }
+                        }).collect();
+                        assert_eq!(param_names, vec!["ت".to_string()],
+                            "GAP1 contract (G1): ImplDeclaration.generics must be [ت], got {:?}", param_names);
+                        impl_generics_ok = true;
+                    }
+                }
+            }
+        }
+        assert!(impl_generics_ok, "GAP1 contract: no trait-less ImplDeclaration found for the generic struct");
+
+        // G2 canonical identity: resolves for call-site Path B.
+        let fid = semantic.symbols.lookup(
+            "قائمه#م",
+            crate::symbol_identity::SymbolKind::Function,
+            None,
+        );
+        assert!(fid.is_some(), "GAP1 contract (G2): canonical 'قائمه#م' must resolve, got {:?}", fid);
+
+        // The full chain stays green end-to-end.
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "GAP1 contract: no errors expected, got: {:?}", errors);
+        assert!(a2m.generic_method_templates.contains_key("قائمه#م"),
+            "GAP1 contract (T1): template 'قائمه#م' must be registered, got {:?}",
+            a2m.generic_method_templates.keys().collect::<Vec<_>>());
+        let expected_inst = format!(
+            "{}#{}__{}",
+            "قائمه",
+            "م",
+            crate::mangling::shahin_type_encoding(&ShahinType::Number)
+        );
+        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
+        assert!(fn_names.iter().any(|n| n == &expected_inst),
+            "GAP1 contract: Phase-5 instance '{}' missing from {:?}", expected_inst, fn_names);
     }
 }

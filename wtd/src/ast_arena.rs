@@ -230,6 +230,7 @@ pub enum Node {
     },
     StructLiteral {
         name: SymbolId,
+        generic_args: Vec<String>,
         fields: Vec<NodeId>,
         span: SpanId,
     },
