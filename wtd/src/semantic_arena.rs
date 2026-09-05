@@ -3211,6 +3211,21 @@ generic_functions: HashMap::new(),
     /// dedups to the same TypeId the inner literal already registered.
     fn resolve_type_arg_string(&mut self, ts: &str) -> ArenaTypeKind {
         let ts = ts.trim();
+        // G4-B (substitution-aware arg resolution): a BARE generic argument that
+        // names a type param bound in the current scope resolves to that binding
+        // — inside a canonical-bound inline method, `ت` → TypeVar(0), the struct's
+        // canonical id — never to a fresh alias and never to Unknown.
+        if !ts.contains('<') {
+            if let Some(scope) = self.type_param_stack.last() {
+                for (sym, tid) in scope {
+                    if self.pool_str(*sym) == ts {
+                        if let Some(kind) = self.types.get(tid.0) {
+                            return kind.clone();
+                        }
+                    }
+                }
+            }
+        }
         if ts.contains('<') {
             if let Some((base, args)) = Self::split_generic_annotation(ts) {
                 let base_struct = self.named_types.values().find(|tid| {
@@ -3249,10 +3264,24 @@ generic_functions: HashMap::new(),
                     }
                 }
             }
-            ArenaTypeKind::Unknown
+            self.unresolved_type_arg(ts)
         } else {
-            Self::type_name_to_kind(ts)
+            let kind = Self::type_name_to_kind(ts);
+            if kind == ArenaTypeKind::Unknown {
+                self.unresolved_type_arg(ts)
+            } else {
+                kind
+            }
         }
+    }
+
+    /// G4-B Rule B: a generic argument that resolves to no binding, no primitive,
+    /// and no registered type MUST NOT degrade silently to a valid Unknown. Emit
+    /// an explicit semantic diagnostic and return a fresh TypeVar marker so any
+    /// later consumption is loud at the E0.3.1 boundary — never a silent pass.
+    fn unresolved_type_arg(&mut self, ts: &str) -> ArenaTypeKind {
+        self.error(format!("تعذر حل معامل النوع العام '{}'", ts), None);
+        self.new_type_var()
     }
 
     /// Look up a named type in the registry. Falls back to type_name_to_kind.
@@ -4096,8 +4125,48 @@ impl ArenaVisitor for SemanticArena {
         let mut impl_type_params: HashMap<SymbolId, TypeId> = HashMap::new();
         let mut declared_param_names = Vec::new();
         let mut param_bounds: Vec<(String, Vec<String>)> = Vec::new();
+        // GAP4 (G4-A) — canonical identity restore for inline struct impls. The
+        // converter re-submits the struct's OWN type params on the inline impl
+        // node (convert.rs second pass), so re-extracting them here would burn
+        // FRESH TypeVar ids while the structure + receiver instantiation key on
+        // the canonical ids (generic_structs) → method-body annotations diverge →
+        // E0.3.1 [M-1] ICE. Bind names present in the struct's canonical registry
+        // to the CANONICAL TypeVar id (same TypeId via intern dedup); only genuine
+        // method-local generics keep the fresh-extraction path (INV-G4-1).
+        let canonical_struct_params: Option<HashMap<SymbolId, usize>> = if trait_name.is_none() {
+            match arena.get(type_name) {
+                Node::Identifier { name, .. } => {
+                    let struct_name_str = self.pool_str(*name).to_string();
+                    self.generic_structs.get(&struct_name_str).map(|infos| {
+                        infos
+                            .iter()
+                            .map(|i| (self.pool.intern(&i.name), i.type_var))
+                            .collect()
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         for &g in generics {
             self.visit_node(arena, g);
+            let tp_name = match arena.get(g) {
+                Node::GenericParam { name, .. } => *name,
+                _ => continue,
+            };
+            if let Some(canon_var) = canonical_struct_params
+                .as_ref()
+                .and_then(|m| m.get(&tp_name).copied())
+            {
+                let tid = self.intern_type(ArenaTypeKind::TypeVar(canon_var));
+                impl_type_params.insert(tp_name, tid);
+                let tp_name_str = self.pool_str(tp_name).to_string();
+                declared_param_names.push(tp_name_str.clone());
+                let bound_strs = self.type_bounds.get(&canon_var).cloned().unwrap_or_default();
+                param_bounds.push((tp_name_str, bound_strs));
+                continue;
+            }
             if let Some((tp_name, _var_id, bound_strs, type_var_kind, _const_type)) = self.extract_generic_param(arena, g) {
                 let tid = self.intern_type(type_var_kind);
                 impl_type_params.insert(tp_name, tid);

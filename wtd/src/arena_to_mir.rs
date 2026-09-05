@@ -321,7 +321,64 @@ impl ArenaToMir {
                 return self.substitute_array_type(&ty);
             }
         }
+        // B-VAR-01 (structural generic substitution, Phase-5): a composite kind
+        // (Struct/Generic/Enum — plus any composite nested inside them) whose
+        // fields/args still carry TypeVar positions must be instantiated through
+        // the active `current_type_mapping` BEFORE it reaches MIR. Without this,
+        // a canonical per-instance Struct (e.g. `علبه<ت>` → Struct(علبه,[TypeVar(0)]))
+        // would survive into locals/StructConstruct and hit the E0.3.1 boundary
+        // (ICE). Reuses the existing canonical recursive operation
+        // `semantic::mod::substitute_type_vars_in_type` (covers Struct/Generic/Enum/
+        // Array/Ref/Optional/Pointer/Future/Region — no new abstraction).
+        if let Some(ty) = self.shahin_type_of(sem_tid) {
+            if matches!(
+                ty,
+                ShahinType::Struct(..) | ShahinType::Generic(..) | ShahinType::Enum(..)
+            ) {
+                return self.substitute_composite_typevar_for_instance(&ty);
+            }
+        }
         sem_tid
+    }
+
+    /// B-VAR-01 (structural generic substitution): instantiate a composite kind
+    /// (Struct/Generic/Enum) through the active per-instance mapping. Applies the
+    /// existing recursive operation `substitute_type_vars_in_type` first, then
+    /// verifies BEFORE interning that NO TypeVar remains (pre-check — never a
+    /// partial intern, never a silent Unknown, never a late boundary catch). An
+    /// unresolvable TypeVar is an E0.3.1 [M-1] violation and fails loudly at this
+    /// known check point (mirrors `substitute_array_type`). When no mapping is
+    /// active the type is returned unchanged (Phase-2 template collection: TypeVars
+    /// are legal in that context).
+    fn substitute_composite_typevar_for_instance(&self, ty: &ShahinType) -> TypeId {
+        if self.current_type_mapping.is_empty() {
+            // Phase-2 template collection: no instance mapping active; composite
+            // TypeVars are legal here and resolved per-instance at Phase-5.
+            return self.intern_shahin_type(ty.clone());
+        }
+        let substituted =
+            crate::semantic::substitute_type_vars_in_type(ty, &self.current_type_mapping);
+        // Pre-check gate (B-VAR-01 §6.3 Option 1): the substituted composite must
+        // be fully concrete BEFORE interning/propagation. A residual TypeVar here
+        // is a substitution bug (mapping keys diverge from the arena's typevar ids)
+        // — never a legal state to intern.
+        let residual = crate::typevar_audit::collect_typevar_ids(&substituted);
+        if !residual.is_empty() {
+            let mut keys: Vec<usize> = self.current_type_mapping.keys().copied().collect();
+            keys.sort_unstable();
+            let mut ids = residual.clone();
+            ids.sort_unstable();
+            ids.dedup();
+            panic!(
+                "E0.3.1 [M-1]: TypeVar(s) {:?} unresolved in composite after substitution \
+                 during monomorphization (current_type_mapping has {} entries, keys: {:?}). \
+                 Substitution keys must match the arena TypeVar ids used by annotations.",
+                ids,
+                keys.len(),
+                keys
+            );
+        }
+        self.intern_shahin_type(substituted)
     }
 
     /// A4 (MFC-A4): substitute the instance mapping into an Array's element type
