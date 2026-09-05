@@ -1063,6 +1063,10 @@ impl ArenaToMir {
 
             let mut typevar_map: HashMap<usize, ShahinType> = HashMap::new();
             let mut all_resolved = true;
+            // G4-05 Chain A: optimistic until a resolution failure is classified.
+            // True ⇔ every failed arg (if any) is the receiver's own declared
+            // canonical param name — a template-level request, not an error.
+            let mut template_request = true;
 
             for (param_name, type_name) in param_pairs {
                 // Resolve the concrete ShahinType
@@ -1103,8 +1107,19 @@ other if other.contains('<') => {
                                 }
                                 _ => ShahinType::Struct(other.to_string(), vec![]),
                             }
+                        } else if Self::is_generic_struct_param_ref(other, &fn_name, semantic) {
+                            // G4-05 Chain A: an unresolved arg string that IS the
+                            // receiver's own declared canonical param name (e.g.
+                            // `"ت"` for `علبه<ت>`) is a template-level reference —
+                            // only the Phase-5 instance context (active mapping)
+                            // makes it concrete, via the call-site derivation
+                            // (Chain B). Defer this request: semantic-context
+                            // proven (registered param list), never a heuristic.
+                            // Genuine unresolved/undeclared args still error loudly.
+                            continue;
                         } else {
                             all_resolved = false;
+                            template_request = false;
                             break;
                         }
                     }
@@ -1180,7 +1195,16 @@ other if other.contains('<') => {
                 // falls into NEITHER branch below: the request is fully resolved,
                 // so the "Could not resolve concrete types" error must NOT fire.
             } else if !param_pairs.is_empty() {
-                errors.push(format!("Could not resolve concrete types for generic call: {}", fn_name));
+                // G4-05 Chain A: a request whose ONLY unresolved arg strings are the
+                // receiver's own declared canonical param names (template-level) is
+                // deferred silently — the Phase-5 call-site re-derives the concrete
+                // instance under the active mapping (Chain B). Any genuine
+                // unresolved/undeclared arg keeps today's loud error (N01/N03, the
+                // E20018 incomplete-param gate at the covers_all_declared check
+                // above is untouched). No Unknown-as-success is produced anywhere.
+                if !template_request {
+                    errors.push(format!("Could not resolve concrete types for generic call: {}", fn_name));
+                }
             }
         }
 
@@ -1500,6 +1524,24 @@ other if other.contains('<') => {
             parts.push(current.trim().to_string());
         }
         parts
+    }
+
+    /// G4-05 Chain A: true when `arg_str` is the receiver's OWN declared canonical
+    /// generic param name (e.g. `"ت"` for `علبه<ت>`). Proven from the semantic
+    /// registry (`generic_structs`), never a heuristic on arbitrary strings: an
+    /// undeclared/garbage arg (N01/N03) is never classified as a template ref.
+    fn is_generic_struct_param_ref(
+        arg_str: &str,
+        fn_name: &str,
+        semantic: &crate::semantic_arena::SemanticArena,
+    ) -> bool {
+        if let Some(hash_pos) = fn_name.find('#') {
+            let struct_name = &fn_name[..hash_pos];
+            if let Some(params) = semantic.lookup_generic_struct_legacy(struct_name) {
+                return params.iter().any(|p| p.name.as_str() == arg_str);
+            }
+        }
+        false
     }
 
     /// GAP1-P1: the receiver-side mapping value for one struct type argument.
@@ -3738,10 +3780,25 @@ other if other.contains('<') => {
                                     // (`قائمه<قائمه<عدد>>`), matching the gate's
                                     // mangled encoding. Primitive args resolve to a
                                     // leaf (`عدد`) exactly as before.
-                                    receiver_map.insert(
-                                        info.type_var,
-                                        Self::receiver_typevar_for_arg(arg_name, semantic),
-                                    );
+                                    let mut value = Self::receiver_typevar_for_arg(arg_name, semantic);
+                                    // G4-05 Chain B: while an INSTANCE body is being
+                                    // lowered (active `current_type_mapping`), an arg
+                                    // string that IS the receiver's own declared param
+                                    // name (`ت` == declared `ت`, canonical id) refers to
+                                    // that canonical TypeVar. Substitute it through the
+                                    // ACTIVE mapping so the derived receiver_map equals
+                                    // the enclosing instance's concrete args — the call
+                                    // then uses the SAME canonical seam + mangling as an
+                                    // external call, never a new fallback (the bogus
+                                    // `Struct("ت",[])` instance must not form). Concrete
+                                    // args keep the GAP1-P1 path verbatim above; with no
+                                    // active mapping this branch is inert (template phase).
+                                    if arg_name.as_str() == info.name.as_str() && !self.current_type_mapping.is_empty() {
+                                        if let Some(mapped) = self.current_type_mapping.get(&info.type_var) {
+                                            value = mapped.clone();
+                                        }
+                                    }
+                                    receiver_map.insert(info.type_var, value);
                                 }
                             }
                         }

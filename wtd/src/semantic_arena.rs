@@ -5305,6 +5305,11 @@ impl ArenaVisitor for SemanticArena {
         for &a in arguments { self.visit_node(arena, a); }
 
         let method_name = self.pool_str(method).to_string();
+        // G4-05 Chain C — pending node identity for a RELATIVE return call
+        // (`-> ت` returning the struct's OWN type param). Recorded during Path B,
+        // APPLIED at the end of this visitor (after the generic `Unknown`
+        // fallback below, which would otherwise clobber it).
+        let mut g405_identity: Option<(usize, String)> = None;
 
         // Path A: Generic function registered as a standalone function
         if self.has_generic_function_legacy(&method_name) {
@@ -5342,6 +5347,9 @@ impl ArenaVisitor for SemanticArena {
                         
                         // Zip concrete types with generic param names
                         if let Some(params) = self.generic_structs.get(&struct_name) {
+                            let declared_rtvars: Vec<(usize, String)> = params.iter()
+                                .map(|p| (p.type_var, p.name.clone()))
+                                .collect();
                             let param_map: Vec<(String, String)> = params.iter()
                                 .zip(concrete_type_args.iter())
                                 .map(|(p, ct)| (p.name.clone(), ct.clone()))
@@ -5352,6 +5360,39 @@ impl ArenaVisitor for SemanticArena {
                                     self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
                                 } else {
                                     self.error(format!("تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي", method_key), Some(id));
+                                }
+                            }
+// G4-05 Chain C — node identity for a RELATIVE return
+                            // (`-> ت` returning the struct's OWN type param). The
+                            // callee's registered return type being the receiver
+                            // struct's canonical type-var is semantic-context
+                            // proof: the call resolves to the struct's param, so
+                            // the call node may carry that canonical identity.
+                            // The type is only applied when the param is bound in
+                            // the CURRENT type-param context (i.e. the impl scope
+                            // being visited — the instance body Phase-5 resolves);
+                            // at main/external call sites the param is unbound and
+                            // the node keeps Unknown (the fallback below), keeping
+                            // the external MIR byte-identical to today. Genuine
+                            // non-param returns (concrete `-> عدد`, `-> Void`) are
+                            // untouched — same Unknown as today, no behavior change.
+                            // (Recording now; applied after the Unknown fallback.)
+                            let callee_receiver_param = self.function_registry
+                                .iter()
+                                .find(|(sym, _)| self.pool.get(**sym) == method_name.as_str())
+                                .and_then(|(_, sig)| match self.types.get(sig.return_type.0) {
+                                    Some(ArenaTypeKind::TypeVar(vid)) => Some(*vid),
+                                    _ => None,
+                                })
+                                .and_then(|rt_var| declared_rtvars.iter().find(|(tv, _)| *tv == rt_var))
+                                .map(|(tv, name)| (*tv, name.clone()));
+                            if let Some((ty_var, name)) = callee_receiver_param {
+                                let bound_key = self.pool.intern(&name);
+                                let bound_in_ctx = self.type_param_stack
+                                    .last()
+                                    .map_or(false, |m| m.contains_key(&bound_key));
+                                if bound_in_ctx {
+                                    g405_identity = Some((ty_var, name));
                                 }
                             }
                         }
@@ -5418,6 +5459,13 @@ impl ArenaVisitor for SemanticArena {
         }
 
         self.set_node_type(id, ArenaTypeKind::Unknown);
+        // G4-05 Chain C: re-apply the recorded relative-return identity AFTER the
+        // generic Unknown fallback so the canonical TypeVar survives in the
+        // instance context (Phase-5 resolves it concrete under the active
+        // mapping). External calls (unbound context) record nothing → Unknown.
+        if let Some((ty_var, _)) = g405_identity {
+            self.set_node_type(id, ArenaTypeKind::TypeVar(ty_var));
+        }
         ((), WalkControl::Continue)
     }
 
