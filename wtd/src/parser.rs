@@ -2519,6 +2519,23 @@ impl<'a> Parser<'a> {
                 }))
             } else {
                 // This is a regular index: [index]
+                if self.peek_token_is(Token::Comma) {
+                    // PARSER-DIAG-01: a comma after a single index expression is invalid
+                    // grammar (an array literal must start with `[`). Emit exactly ONE
+                    // targeted diagnostic, then consume through the closing `]` so the
+                    // statement-level recovery produces no follow-up cascade.
+                    self.push_error(format!(
+                        "خطأ: الفهرسة تقبل تعبيرًا واحدًا فقط؛ استخدم [العناصر، ...] للمصفوفة الحرفية (pos:{})",
+                        self.token_pos
+                    ));
+                    while !self.peek_token_is(Token::RBracket) && self.peek_token != Token::EOF {
+                        self.next_token();
+                    }
+                    if self.peek_token_is(Token::RBracket) {
+                        self.next_token();
+                    }
+                    return None;
+                }
                 if !self.expect_peek(Token::RBracket) {
                     return None;
                 }
