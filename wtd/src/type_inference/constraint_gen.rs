@@ -416,6 +416,25 @@ impl<'a> ArenaVisitor for ConstraintGen<'a> {
         ((), WalkControl::Continue)
     }
 
+    fn visit_c_style_for_statement(&mut self, arena: &Arena<Node>, _id: NodeId, init: Option<NodeId>, condition: Option<NodeId>, update: Option<NodeId>, body: NodeId) -> ((), WalkControl) {
+        // C4.4: constraints for init/condition/update belong to the enclosing
+        // scope (the loop variable is declared there); the body gets its own
+        // scope, mirroring visit_for_statement.
+        if let Some(i) = init {
+            self.visit_node(arena, i);
+        }
+        if let Some(c) = condition {
+            self.visit_node(arena, c);
+        }
+        if let Some(u) = update {
+            self.visit_node(arena, u);
+        }
+        self.push_scope();
+        self.visit_node(arena, body);
+        self.pop_scope();
+        ((), WalkControl::Continue)
+    }
+
     fn visit_expression_statement(&mut self, arena: &Arena<Node>, id: NodeId, expression: NodeId) -> ((), WalkControl) {
         self.visit_node(arena, expression);
         self.set_type(id, self.get_type(expression));

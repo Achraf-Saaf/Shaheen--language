@@ -338,12 +338,16 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
     } else if let Some(s) = any.downcast_ref::<UnsafeBlockStatement>() {
         convert_stmt(&s.body, arena, pool, spans, resolver)
     } else if let Some(s) = any.downcast_ref::<CForStatement>() {
+        // C4.4: produce the canonical Node::CStyleForStatement instead of the
+        // old silent flattening to ForStatement("", 0..0) (E4-FINDING-04).
+        // semantic_arena.visit_c_style_for_statement + arena_to_mir lowering
+        // already exist and consume this node; visitors #4/#5 complete it.
         let span = real_span(spans, s.span, resolver);
-        let variable = arena.alloc(Node::Identifier { name: pool.intern(""), span });
-        let iterable = arena.alloc(Node::NumberLiteral { value: 0, span });
-        let end = arena.alloc(Node::NumberLiteral { value: 0, span });
+        let init = s.init.as_ref().map(|i| convert_stmt(i.as_ref(), arena, pool, spans, resolver));
+        let condition = s.condition.as_ref().map(|c| convert_expr(c.as_ref(), arena, pool, spans, resolver));
+        let update = s.update.as_ref().map(|u| convert_expr(u.as_ref(), arena, pool, spans, resolver));
         let body = convert_stmt(&s.body, arena, pool, spans, resolver);
-        arena.alloc(Node::ForStatement { variable, iterable, end, body, span })
+        arena.alloc(Node::CStyleForStatement { init, condition, update, body, span })
     } else if let Some(s) = any.downcast_ref::<SwitchStatement>() {
         let span = real_span(spans, s.span, resolver);
         let value = convert_expr(s.discriminant.as_ref(), arena, pool, spans, resolver);

@@ -581,6 +581,28 @@ impl ArenaVisitor for OwnershipPass {
         ((), WalkControl::Continue)
     }
 
+    fn visit_c_style_for_statement(
+        &mut self, arena: &Arena<Node>, _id: NodeId, init: Option<NodeId>,
+        condition: Option<NodeId>, update: Option<NodeId>, body: NodeId,
+    ) -> ((), WalkControl) {
+        // C4.4: mirror semantic_arena.visit_c_style_for_statement — init,
+        // condition and update live in the enclosing scope; only the loop
+        // body gets its own scope (like while/for).
+        if let Some(i) = init {
+            self.visit_node(arena, i);
+        }
+        if let Some(c) = condition {
+            self.visit_node(arena, c);
+        }
+        if let Some(u) = update {
+            self.visit_node(arena, u);
+        }
+        self.enter_scope();
+        self.visit_node(arena, body);
+        self.exit_scope();
+        ((), WalkControl::Continue)
+    }
+
     fn visit_if_expression(
         &mut self, arena: &Arena<Node>, _id: NodeId, condition: NodeId,
         consequence: NodeId, alternative: Option<NodeId>,
