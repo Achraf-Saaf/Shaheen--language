@@ -10,8 +10,8 @@
 use std::collections::{HashMap, HashSet};
 use crate::arena_visitor::{ArenaVisitor, WalkControl};
 use crate::ast_arena::{Node, ConditionalBranch, ConditionalBranchKind, LoopKind};
-use crate::intern::{Arena, InternPool, NodeId, SymbolId};
-use crate::type_properties::{TypeProperties, TypePropertyMap};
+use crate::intern::{Arena, InternPool, NodeId, SpanId, SymbolId};
+use crate::type_properties::{PropertyClass, TypeProperties, TypePropertyMap};
 use crate::const_eval::{ConstBinaryOp, ConstEnvironment, ConstError, ConstExpr, ConstValue};
 use crate::semantic::{EnumVariantInfo, GenericParamInfo, TraitInfo, ShahinType};
 use crate::symbol_identity::{ConstantId, TypeId as CanonicalTypeId, FunctionId as CanonicalFunctionId};
@@ -25,6 +25,15 @@ pub struct ScopeId(pub usize);
 /// A declaration ID — index into a declaration table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DeclId(pub usize);
+
+/// M5 (RES-5): a canonical borrow-fact ID — index into
+/// `SemanticArena::borrow_facts`.
+///
+/// Identity semantics: the fact's identity is the arena `NodeId` of the
+/// structural borrow source (`BorrowFact::source`). No new Node/Decl
+/// identity is invented here; `FactId` only names a canonical fact record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FactId(pub usize);
 
 // ── Diagnostics ───────────────────────────────────────────────────
 
@@ -180,6 +189,129 @@ pub struct ArenaTraitImplMethod {
     pub return_type: TypeId,
 }
 
+// ══════════════════════════════════════════════════════════════════════
+// BLK-1 Canonical Optional / Result Representation
+// Single Source of Truth — only these definitions are authoritative.
+// Canonical struct: { data, tag:i1 }
+//   field 0 = data
+//   field 1 = tag (always i1)
+// mir_to_ir.rs MUST consume this for every alloca / constructor /
+// store / load / GEP / FieldAccess path. User-defined enums are
+// explicitly OUT OF SCOPE and NOT covered by this canonical
+// representation.
+// ══════════════════════════════════════════════════════════════════════
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CanonicalOptResKind {
+    Optional,
+    Result,
+}
+
+#[derive(Debug, Clone)]
+pub enum CanonicalOptResInfo {
+    /// Canonical Optional<T>:
+    ///   LLVM StructType = { <payload_ir>, i1 }
+    ///   field 0 = data (single payload)
+    ///   field 1 = tag  (i1)
+    Optional {
+        payload_ty: crate::semantic::ShahinType,
+    },
+    /// Canonical Result<T, E>:
+    ///   LLVM StructType = { { <ok_ir>, <err_ir> }, i1 }
+    ///   field 0   = data aggregate (anonymous 2-slot struct)
+    ///     field 0.0 = Ok(T)  slot
+    ///     field 0.1 = Err(E) slot
+    ///   field 1   = tag (i1)
+    Result {
+        ok_ty:  crate::semantic::ShahinType,
+        err_ty: crate::semantic::ShahinType,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct CanonicalFieldProjection {
+    /// Full GEP index chain after the mandatory leading `i32 0`.
+    ///   tag (Optional/Result)   -> [1]
+    ///   data / data0 (Optional)  -> [0]
+    ///   data / data0 (Result Ok) -> [0, 0]
+    ///   data1 (Result Err)       -> [0, 1]
+    pub gep_indices: Vec<u32>,
+    /// Semantic field type. MirToIr renders this via the normal
+    /// shahin_type_to_ir path and MUST NOT locally guess a type.
+    pub field_shahin_ty: crate::semantic::ShahinType,
+    /// True for the tag field (IR type is always `i1`).
+    pub is_tag: bool,
+}
+
+impl CanonicalOptResInfo {
+    /// BLK-1 Invariant 1. Build the canonical LLVM StructType string.
+    /// MirToIr provides leaf rendering; semantic_arena owns composition.
+    pub fn build_llvm_struct_type<F>(&self, render_inner: F) -> String
+    where
+        F: Fn(&crate::semantic::ShahinType) -> String,
+    {
+        match self {
+            CanonicalOptResInfo::Optional { payload_ty } => {
+                let data_ir = render_inner(payload_ty);
+                format!("{{ {}, i1 }}", data_ir)
+            }
+            CanonicalOptResInfo::Result { ok_ty, err_ty } => {
+                let ok_ir = render_inner(ok_ty);
+                let err_ir = render_inner(err_ty);
+                format!("{{ {{ {}, {} }}, i1 }}", ok_ir, err_ir)
+            }
+        }
+    }
+
+    /// BLK-1 Invariant 2/3. Canonical GEP projection for a field name.
+    /// Returns None for any field name not part of the canonical contract
+    /// (including user-enum field accesses — those must follow their
+    /// own separate layout and are OUT OF SCOPE for BLK-1).
+    pub fn project_field(&self, field_name: &str) -> Option<CanonicalFieldProjection> {
+        use crate::semantic::ShahinType;
+        match self {
+            CanonicalOptResInfo::Optional { payload_ty } => match field_name {
+                "tag" => Some(CanonicalFieldProjection {
+                    gep_indices: vec![1],
+                    field_shahin_ty: ShahinType::Boolean,
+                    is_tag: true,
+                }),
+                "data" | "payload" | "data0" => Some(CanonicalFieldProjection {
+                    gep_indices: vec![0],
+                    field_shahin_ty: payload_ty.clone(),
+                    is_tag: false,
+                }),
+                _ => None,
+            },
+            CanonicalOptResInfo::Result { ok_ty, err_ty } => match field_name {
+                "tag" => Some(CanonicalFieldProjection {
+                    gep_indices: vec![1],
+                    field_shahin_ty: ShahinType::Boolean,
+                    is_tag: true,
+                }),
+                "data" | "payload" | "data0" => Some(CanonicalFieldProjection {
+                    gep_indices: vec![0, 0],
+                    field_shahin_ty: ok_ty.clone(),
+                    is_tag: false,
+                }),
+                "data1" => Some(CanonicalFieldProjection {
+                    gep_indices: vec![0, 1],
+                    field_shahin_ty: err_ty.clone(),
+                    is_tag: false,
+                }),
+                _ => None,
+            },
+        }
+    }
+
+    pub fn kind(&self) -> CanonicalOptResKind {
+        match self {
+            CanonicalOptResInfo::Optional { .. } => CanonicalOptResKind::Optional,
+            CanonicalOptResInfo::Result { .. } => CanonicalOptResKind::Result,
+        }
+    }
+}
+
 /// I11.0.5 Phase 4.3: Instantiation target enum for generic instantiation tracking.
 /// Explicitly represents the canonical identity being instantiated (Type or Function).
 /// This avoids ambiguous Option<TypeId>/Option<FunctionId> unions and enables future expansion.
@@ -215,6 +347,55 @@ pub struct GenericImplCandidate {
 
 // ── SemanticArena ──────────────────────────────────────────────────
 
+/// M5 (RES-5): one canonical structural borrow fact, owned by
+/// `SemanticArena` (the ownership/type-property authority).
+///
+/// `FactId` (its index in `SemanticArena::borrow_facts`) is the provenance a
+/// `BorrowData` carries into `mir.borrows`. `ArenaToMir` only looks facts up
+/// through `borrow_fact_for_node` — it never creates them.
+#[derive(Debug, Clone)]
+pub struct BorrowFact {
+    /// The `ReferenceExpression` arena node that is the structural source of
+    /// the borrow (existing arena identity — no new identity invented).
+    pub source: NodeId,
+    /// The borrowed variable's `Identifier` arena node (existing identity).
+    pub target: NodeId,
+    /// Borrow kind, mirroring `mir::BorrowKind` (Shared / Mutable).
+    pub kind: crate::mir::BorrowKind,
+    /// Structural provenance: source span of the reference expression.
+    pub span: SpanId,
+    /// The Ref type (`ArenaTypeKind::Ref`) that the emitted
+    /// `Rvalue::Borrow` carries.
+    pub ty: TypeId,
+}
+
+/// UAM (AC-UAM-2/3): one canonical ownership-move fact, owned by
+/// `SemanticArena` (the ownership/type-property authority).
+///
+/// `FactId` (its index in `SemanticArena::move_facts`) is the provenance a
+/// `MirMoveRecord` carries into `mir.move_records`. `ArenaToMir` only looks
+/// facts up through `move_fact_for_node` — it never creates them.
+#[derive(Debug, Clone)]
+pub struct MoveFact {
+    /// The generated-Facts class: which transfer host produced this move
+    /// (Bind/Assign/StructField/Return — matches `ast_to_mir` transfer class S).
+    pub kind: crate::ownership_gate::MoveTransferClass,
+    /// The `Identifier` arena node whose place value is being moved out
+    /// (existing arena identity — no new identity invented). This is the
+    /// node used for transport-identity C3 I0: `SymbolId + projections →`
+    /// the MIR `LocalId + projections` fixed by the single lowering.
+    pub source: NodeId,
+    /// The transfer-host arena node (LetStatement / assignment / struct
+    /// literal / return statement) that consumes the value.
+    pub host: NodeId,
+    /// The type of the moved value (a registered, non-Copy type by C2 probe).
+    pub ty: TypeId,
+    /// Structural provenance: source span of the `Identifier`.
+    pub span: SpanId,
+    /// The semantic place: name of the underlying root variable being moved.
+    pub root: SymbolId,
+}
+
 pub struct SemanticArena {
     /// All scopes in the program.
     pub scopes: Vec<Scope>,
@@ -232,6 +413,23 @@ pub struct SemanticArena {
     pub registration_states: Vec<RegistrationState>,
     /// Maps NodeId → resolved TypeId (Phase 2: Type Resolution).
     pub node_type_ids: HashMap<NodeId, TypeId>,
+    /// M5 (RES-5): canonical borrow-fact storage — the authority.
+    /// `FactId` → `BorrowFact`. Populated during `analyze()` from
+    /// `visit_reference_expression`; consumed by `ArenaToMir` when it
+    /// materializes `BorrowData` provenance.
+    pub borrow_facts: Vec<BorrowFact>,
+    /// M5 (RES-5): ReferenceExpression NodeId → canonical FactId, for
+    /// transport lookup (ArenaToMir).
+    pub borrow_fact_ids: HashMap<NodeId, FactId>,
+    /// UAM (AC-UAM-2/3): canonical move-fact storage — the golden authority.
+    /// `FactId` → `MoveFact`. Populated at the end of `analyze()` by the
+    /// move-fact materializer (mirrors the carrier's genuine transfer sites);
+    /// consumed by `ArenaToMir` when it materializes `MirMoveRecord`
+    /// provenance. Immutable after analysis.
+    pub move_facts: Vec<MoveFact>,
+    /// UAM: `Identifier` NodeId → canonical FactId, for transport lookup
+    /// (ArenaToMir). One entry per moved-out variable site.
+    pub move_fact_ids: HashMap<NodeId, FactId>,
     /// Maps NodeId → ArenaTypeKind (direct type caching).
     pub node_types: HashMap<NodeId, ArenaTypeKind>,
     /// Errors and warnings.
@@ -346,9 +544,17 @@ pub struct SemanticArena {
     pub canonical_generic_enums: HashMap<TypeId, Vec<GenericParamInfo>>,
     /// Generic function parameters keyed by canonical FunctionId (Phase 4.3).
     pub canonical_generic_functions: HashMap<crate::symbol_identity::FunctionId, Vec<GenericParamInfo>>,
+    /// I11.0.5 Phase 4.4A.2: Struct methods keyed by canonical TypeId and FunctionId
+    /// Maps struct TypeId → method FunctionId → FunctionSignature
+    pub canonical_struct_methods: HashMap<TypeId, HashMap<crate::symbol_identity::FunctionId, FunctionSignature>>,
     /// TypeVar ID → canonical trait bounds (Phase 4.3).
     /// Parallel to type_bounds but using TraitId instead of String.
     pub canonical_type_bounds: HashMap<usize, Vec<crate::symbol_identity::TraitId>>,
+
+    // E17: inferred-generic equality constraints and return TypeVar per inferred function.
+    // Keyed by function name string (pool_str) to avoid SymbolId type confusion.
+    pub(crate) inferred_equalities: HashMap<String, Vec<(usize, usize)>>,
+    pub(crate) inferred_return_typevar: HashMap<String, usize>,
 
     // Internal state during traversal
     scope_stack: Vec<ScopeId>,
@@ -375,6 +581,10 @@ impl SemanticArena {
             symbol_decls: HashMap::new(),
             node_types: HashMap::new(),
             node_type_ids: HashMap::new(),
+            borrow_facts: Vec::new(),
+            borrow_fact_ids: HashMap::new(),
+            move_facts: Vec::new(),
+            move_fact_ids: HashMap::new(),
             types: Vec::new(),
             registration_states: Vec::new(),
             type_prop_map: TypePropertyMap::new(),
@@ -414,7 +624,11 @@ generic_functions: HashMap::new(),
             canonical_generic_structs: HashMap::new(),
             canonical_generic_enums: HashMap::new(),
             canonical_generic_functions: HashMap::new(),
+            // I11.0.5 Phase 4.4A.2: Canonical struct methods
+            canonical_struct_methods: HashMap::new(),
             canonical_type_bounds: HashMap::new(),
+            inferred_equalities: HashMap::new(),
+            inferred_return_typevar: HashMap::new(),
             scope_stack: vec![global_scope],
             current_scope: global_scope,
             next_type_var: 0,
@@ -795,6 +1009,77 @@ generic_functions: HashMap::new(),
         id
     }
 
+    // ════════════════════════════════════════════════════════════════
+    // BLK-1: Canonical Optional / Result Representation Queries
+    // Single Source of Truth — consumers MUST NOT re-derive a layout.
+    // ════════════════════════════════════════════════════════════════
+
+    /// BLK-1: Canonical info by TypeId.
+    /// Returns `None` for any type that is NOT a built-in Optional or
+    /// built-in Result (user-defined enums and everything else are
+    /// OUT OF SCOPE for the canonical representation contract).
+    pub fn canonical_opt_res_by_type_id(&self, ty: TypeId) -> Option<CanonicalOptResInfo> {
+        let kind = self.lookup_type_by_id(ty)?;
+        match kind {
+            ArenaTypeKind::Optional(inner_tid) => {
+                let payload_ty = self.type_id_to_shahin_type(*inner_tid);
+                Some(CanonicalOptResInfo::Optional { payload_ty })
+            }
+            ArenaTypeKind::Result(ok_tid, err_tid) => {
+                let ok_ty = self.type_id_to_shahin_type(*ok_tid);
+                let err_ty = self.type_id_to_shahin_type(*err_tid);
+                Some(CanonicalOptResInfo::Result { ok_ty, err_ty })
+            }
+            _ => None,
+        }
+    }
+
+    /// BLK-1: Canonical info by ShahinType reference.
+    /// Distinguishes built-in Optional and built-in Result (via the
+    /// Generic wrapper around "نتيجة"/"result") from user enums and
+    /// other types (all return None and follow their own layouts).
+    pub fn canonical_opt_res_by_shahin_type(
+        &self,
+        ty: &crate::semantic::ShahinType,
+    ) -> Option<CanonicalOptResInfo> {
+        use crate::semantic::ShahinType;
+        match ty {
+            ShahinType::Optional(inner) => Some(CanonicalOptResInfo::Optional {
+                payload_ty: *inner.clone(),
+            }),
+            ShahinType::Generic(name, params) => {
+                let base = crate::trait_checker::normalize_arabic_name(name);
+                let is_builtin = matches!(
+                    base.as_str(),
+                    "نتيجه" | "نتيجة" | "result" | "Result"
+                );
+                if !is_builtin || params.len() < 2 {
+                    return None;
+                }
+                Some(CanonicalOptResInfo::Result {
+                    ok_ty:  params[0].clone(),
+                    err_ty: params[1].clone(),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// BLK-1: Canonical tag IR type.
+    pub const fn canonical_opt_res_tag_ir_type() -> &'static str {
+        "i1"
+    }
+
+    /// BLK-1: Canonical flat data field index (field 0 = data).
+    pub const fn canonical_data_field_idx() -> u32 {
+        0
+    }
+
+    /// BLK-1: Canonical flat tag field index (field 1 = tag).
+    pub const fn canonical_tag_field_idx() -> u32 {
+        1
+    }
+
     /// ShahinType → ArenaTypeKind conversion (for E2 dynamic types)
     pub fn shahin_type_to_kind(&mut self, ty: &ShahinType) -> ArenaTypeKind {
         match ty {
@@ -983,6 +1268,9 @@ generic_functions: HashMap::new(),
         // analysis walk (Pass 2) can resolve forward calls.
         self.pre_register_functions(arena, root);
         self.visit_node(arena, root);
+        // UAM (AC-UAM-2/3): the move-fact materializer runs AFTER the full
+        // analysis walk so every Identifier has a resolved TypeId.
+        self.materialize_move_facts(arena, root);
     }
 
     /// Intern a ShahinType into the arena using read-only pool.
@@ -1428,6 +1716,38 @@ generic_functions: HashMap::new(),
         result
     }
 
+    /// I11.0.5 Phase 4.4A.2: Canonical iterator returning CanonicalFunctionId
+    /// Maps SymbolId to CanonicalFunctionId via CanonicalSymbolTable
+    pub fn iter_function_registry_by_id(
+        &self,
+    ) -> Vec<(crate::symbol_identity::FunctionId, Vec<ShahinType>, ShahinType)> {
+        let mut result = Vec::new();
+        for (sym, sig) in &self.function_registry {
+            let name = self.pool.get(*sym).to_string();
+            // Use lookup since items in function_registry should already be registered
+            let func_id = self.symbols.lookup_function(&name)
+                .unwrap_or_else(|| self.symbols.get_or_create_function_id(&name));
+            let params: Vec<ShahinType> = sig.param_types
+                .iter()
+                .map(|tid| self.type_id_to_shahin_type(*tid))
+                .collect();
+            let ret = self.type_id_to_shahin_type(sig.return_type);
+            result.push((func_id, params, ret));
+        }
+        result
+    }
+
+    /// I11.0.5 Phase 4.4A.2: Check if function exists by CanonicalFunctionId
+    pub fn has_function_by_id(&mut self, func_id: crate::symbol_identity::FunctionId) -> bool {
+        // Resolve FunctionId back to name and check in registry
+        if let Some(name) = self.symbols.get_name_for_function_id(func_id) {
+            let symbol = self.pool.intern(&name);
+            self.function_registry.contains_key(&symbol)
+        } else {
+            false
+        }
+    }
+
     // ── Unified Type API (modern path) ─────────────────────────────
 
     /// Register any type in the types table. Returns its TypeId.
@@ -1523,6 +1843,30 @@ generic_functions: HashMap::new(),
                     })
                     .collect();
                 result.push((name, shahin_fields));
+            }
+        }
+        result
+    }
+
+    /// I11.0.5 Phase 4.4A.2: Canonical iterator for structs by TypeId
+    pub fn iter_structs_by_id(
+        &self,
+    ) -> Vec<(crate::symbol_identity::TypeId, Vec<(String, ShahinType)>)> {
+        let mut result = Vec::new();
+        for ty in &self.types {
+            if let ArenaTypeKind::Struct(sym, fields) = ty {
+                let name = self.pool.get(*sym).to_string();
+                // Use lookup since items in types should already be registered
+                let type_id = self.symbols.lookup_type(&name)
+                    .unwrap_or_else(|| self.symbols.get_or_create_type_id(&name));
+                let shahin_fields: Vec<(String, ShahinType)> = fields
+                    .iter()
+                    .map(|(fsym, ftid)| {
+                        (self.pool.get(*fsym).to_string(),
+                         self.type_id_to_shahin_type(*ftid))
+                    })
+                    .collect();
+                result.push((type_id, shahin_fields));
             }
         }
         result
@@ -1630,6 +1974,42 @@ generic_functions: HashMap::new(),
         result
     }
 
+    /// I11.0.5 Phase 4.4A.2: Canonical iterator for enums by TypeId
+    pub fn iter_enums_by_id(
+        &self,
+    ) -> Vec<(crate::symbol_identity::TypeId, Vec<EnumVariantInfo>)> {
+        let mut result = Vec::new();
+        for ty in &self.types {
+            if let ArenaTypeKind::Enum(sym, variants) = ty {
+                let name = self.pool.get(*sym).to_string();
+                // Use lookup since items in types should already be registered
+                let type_id = self.symbols.lookup_type(&name)
+                    .unwrap_or_else(|| self.symbols.get_or_create_type_id(&name));
+                let shahin_variants: Vec<EnumVariantInfo> = variants
+                    .iter()
+                    .map(|v| {
+                        let vname = self.pool.get(v.name).to_string();
+                        let fields: Vec<(Option<String>, ShahinType)> = v
+                            .fields
+                            .iter()
+                            .map(|(oname, ftid)| {
+                                let sname = oname.map(|s| self.pool.get(s).to_string());
+                                (sname, self.type_id_to_shahin_type(*ftid))
+                            })
+                            .collect();
+                        EnumVariantInfo {
+                            name: vname,
+                            fields,
+                            discriminant: v.discriminant,
+                        }
+                    })
+                    .collect();
+                result.push((type_id, shahin_variants));
+            }
+        }
+        result
+    }
+
     // ── Legacy interop: Struct Methods API ──────────────────────────
 
     /// Legacy: register a struct method (single). Converts ShahinType → TypeId internally.
@@ -1713,6 +2093,35 @@ generic_functions: HashMap::new(),
                 (name, converted)
             })
             .collect()
+    }
+
+    // ── I11.0.5 Phase 4.4A.2: Canonical Struct Methods API ────────────
+
+    /// Register struct methods by TypeId (canonical path)
+    pub fn register_struct_methods_by_id(
+        &mut self,
+        struct_type_id: TypeId,
+        methods: HashMap<crate::symbol_identity::FunctionId, FunctionSignature>,
+    ) {
+        self.canonical_struct_methods.insert(struct_type_id, methods);
+    }
+
+    /// Lookup struct method by TypeId and FunctionId (canonical path)
+    pub fn lookup_struct_method_by_id(
+        &self,
+        struct_type_id: TypeId,
+        func_id: crate::symbol_identity::FunctionId,
+    ) -> Option<&FunctionSignature> {
+        self.canonical_struct_methods
+            .get(&struct_type_id)?
+            .get(&func_id)
+    }
+
+    /// Iterate canonical struct methods
+    pub fn iter_canonical_struct_methods(
+        &self,
+    ) -> impl Iterator<Item = (TypeId, &HashMap<crate::symbol_identity::FunctionId, FunctionSignature>)> {
+        self.canonical_struct_methods.iter().map(|(k, v)| (*k, v))
     }
 
     // ── Custom Destructors API ──────────────────────────────────────
@@ -2155,6 +2564,11 @@ generic_functions: HashMap::new(),
         self.generic_functions.contains_key(name)
     }
 
+    /// E17: return inferred equalities for a function by its string name, if any.
+    pub fn inferred_equalities_for(&self, fn_name: &str) -> Option<&Vec<(usize, usize)>> {
+        self.inferred_equalities.get(fn_name)
+    }
+
     /// C2.6-A: Iterate all generic struct entries for canonical fact extraction.
     pub fn iter_generic_structs(&self) -> impl Iterator<Item = (&str, &[GenericParamInfo])> {
         self.generic_structs.iter().map(|(k, v)| (k.as_str(), v.as_slice()))
@@ -2213,6 +2627,82 @@ generic_functions: HashMap::new(),
     pub fn has_generic_enum_legacy(&self, name: &str) -> bool {
         self.generic_enums.contains_key(name)
     }
+
+    // ── I11.0.5 Phase 4.4A.2: Canonical Generic Registration API ───────
+
+    /// Register generic struct by TypeId (canonical path)
+    pub fn register_generic_struct_by_id(
+        &mut self,
+        type_id: TypeId,
+        params: Vec<GenericParamInfo>,
+    ) {
+        self.canonical_generic_structs.insert(type_id, params);
+    }
+
+    /// Lookup generic struct by TypeId (canonical path)
+    pub fn lookup_generic_struct_by_id(&self, type_id: TypeId) -> Option<&[GenericParamInfo]> {
+        self.canonical_generic_structs.get(&type_id).map(|v| v.as_slice())
+    }
+
+    /// Register generic function by FunctionId (canonical path)
+    pub fn register_generic_function_by_id(
+        &mut self,
+        func_id: crate::symbol_identity::FunctionId,
+        params: Vec<GenericParamInfo>,
+    ) {
+        self.canonical_generic_functions.insert(func_id, params);
+    }
+
+    /// Lookup generic function by FunctionId (canonical path)
+    pub fn lookup_generic_function_by_id(
+        &self,
+        func_id: crate::symbol_identity::FunctionId,
+    ) -> Option<&[GenericParamInfo]> {
+        self.canonical_generic_functions.get(&func_id).map(|v| v.as_slice())
+    }
+
+    /// Register generic enum by TypeId (canonical path)
+    pub fn register_generic_enum_by_id(
+        &mut self,
+        type_id: TypeId,
+        params: Vec<GenericParamInfo>,
+    ) {
+        self.canonical_generic_enums.insert(type_id, params);
+    }
+
+    /// Lookup generic enum by TypeId (canonical path)
+    pub fn lookup_generic_enum_by_id(&self, type_id: TypeId) -> Option<&[GenericParamInfo]> {
+        self.canonical_generic_enums.get(&type_id).map(|v| v.as_slice())
+    }
+
+    /// Iterate canonical generic structs by TypeId
+    pub fn iter_canonical_generic_structs(
+        &self,
+    ) -> impl Iterator<Item = (TypeId, &[GenericParamInfo])> {
+        self.canonical_generic_structs
+            .iter()
+            .map(|(k, v)| (*k, v.as_slice()))
+    }
+
+    /// Iterate canonical generic functions by FunctionId
+    pub fn iter_canonical_generic_functions(
+        &self,
+    ) -> impl Iterator<Item = (crate::symbol_identity::FunctionId, &[GenericParamInfo])> {
+        self.canonical_generic_functions
+            .iter()
+            .map(|(k, v)| (*k, v.as_slice()))
+    }
+
+    /// Iterate canonical generic enums by TypeId
+    pub fn iter_canonical_generic_enums(
+        &self,
+    ) -> impl Iterator<Item = (TypeId, &[GenericParamInfo])> {
+        self.canonical_generic_enums
+            .iter()
+            .map(|(k, v)| (*k, v.as_slice()))
+    }
+
+    // ── Trait Impl Canonical API (I11.0.5 Phase 4.4A.2) ────────────────
 
     fn pool_str(&self, sym: SymbolId) -> &str {
         self.pool.get(sym)
@@ -2954,6 +3444,437 @@ generic_functions: HashMap::new(),
         self.type_prop_map.get(id.0)
     }
 
+    /// M5 (RES-5): record one canonical structural borrow fact.
+    /// Returns the new `FactId`. The ONLY writer is the authority
+    /// (SemanticArena), invoked from `visit_reference_expression` during
+    /// `analyze()`. `ArenaToMir` must never call this.
+    fn record_borrow_fact(
+        &mut self,
+        source: NodeId,
+        target: NodeId,
+        kind: crate::mir::BorrowKind,
+        span: SpanId,
+        ty: TypeId,
+    ) -> FactId {
+        let fact_id = FactId(self.borrow_facts.len());
+        self.borrow_facts.push(BorrowFact { source, target, kind, span, ty });
+        self.borrow_fact_ids.insert(source, fact_id);
+        fact_id
+    }
+
+    /// M5 (RES-5): look up the canonical `FactId` for a structural
+    /// reference-expression node. This is the intended door through which
+    /// `ArenaToMir` resolves the provenance it attaches to every emitted
+    /// `Rvalue::Borrow`'s `BorrowData`.
+    ///
+    /// Returns `None` when no canonical fact exists for the node — the
+    /// transport carries that absence through (`BorrowData.fact = None`);
+    /// it never fabricates a verdict for missing provenance.
+    pub fn borrow_fact_for_node(&self, node: NodeId) -> Option<FactId> {
+        self.borrow_fact_ids.get(&node).copied()
+    }
+
+    /// UAM (AC-UAM-2/3): record one canonical move fact — the ONLY writer of
+    /// `move_facts`. Invoked by the move-fact materializer at the end of
+    /// `analyze()`. `ArenaToMir` only looks facts up through
+    /// `move_fact_for_node`; it never creates them.
+    fn record_move_fact(
+        &mut self,
+        kind: crate::ownership_gate::MoveTransferClass,
+        source: NodeId,
+        host: NodeId,
+        ty: TypeId,
+        span: SpanId,
+        root: SymbolId,
+    ) -> FactId {
+        let fact_id = FactId(self.move_facts.len());
+        self.move_facts.push(MoveFact { kind, source, host, ty, span, root });
+        self.move_fact_ids.insert(source, fact_id);
+        fact_id
+    }
+
+    /// UAM (AC-UAM-2/3): look up the canonical `FactId` for an `Identifier`
+    /// node moved at a transfer host. This is the intended door through which
+    /// `ArenaToMir` decides whether to emit `Operand::Move`. Returns `None`
+    /// when no canonical fact exists — the carrier keeps `Operand::Copy`
+    /// (the absence is carried, never replaced by a fabricated default).
+    pub fn move_fact_for_node(&self, node: NodeId) -> Option<FactId> {
+        self.move_fact_ids.get(&node).copied()
+    }
+
+    /// UAM (AC-UAM-2/3): enumerate the arena children of a node — the single
+    /// traversal authority for the move-fact materializer. It mirrors the
+    /// subtree that `ArenaToMir::generate_mir` lowers (including `FunctionLiteral`
+    /// closure bodies, which the carrier lowers into `closure_functions`).
+    /// `TraitMethod` default bodies are intentionally excluded: the carrier
+    /// never lowers an un-instantiated default body, so no genuine transfer
+    /// site exists there.
+    fn arena_node_children(&self, arena: &Arena<Node>, node: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        match arena.get(node) {
+            Node::Program { statements, .. } => out.extend_from_slice(statements),
+            Node::ExpressionStatement { expression, .. } => out.push(*expression),
+            Node::LetStatement { value, type_annotation, .. } => {
+                out.push(*value);
+                if let Some(ta) = type_annotation {
+                    out.push(*ta);
+                }
+            }
+            Node::ConstStatement { value, .. } => out.push(*value),
+            Node::ReturnStatement { value, .. } => {
+                if let Some(v) = value {
+                    out.push(*v);
+                }
+            }
+            Node::BlockStatement { statements, .. } => out.extend_from_slice(statements),
+            Node::IfStatement { condition, consequence, alternative, .. } => {
+                out.push(*condition);
+                out.push(*consequence);
+                if let Some(a) = alternative {
+                    out.push(*a);
+                }
+            }
+            Node::WhileStatement { condition, body, .. } => {
+                out.push(*condition);
+                out.push(*body);
+            }
+            Node::ForStatement { variable, iterable, end, body, .. } => {
+                out.push(*variable);
+                out.push(*iterable);
+                out.push(*end);
+                out.push(*body);
+            }
+            Node::CStyleForStatement { init, condition, update, body, .. } => {
+                if let Some(i) = init {
+                    out.push(*i);
+                }
+                if let Some(c) = condition {
+                    out.push(*c);
+                }
+                if let Some(u) = update {
+                    out.push(*u);
+                }
+                out.push(*body);
+            }
+            Node::SwitchStatement { discriminant, arms, default, .. } => {
+                out.push(*discriminant);
+                out.extend_from_slice(arms);
+                if let Some(d) = default {
+                    out.push(*d);
+                }
+            }
+            Node::SwitchArm { value, body, .. } => {
+                out.push(*value);
+                out.push(*body);
+            }
+            Node::BreakStatement { .. } => {}
+            Node::ContinueStatement { .. } => {}
+            Node::ImportStatement { .. } => {}
+            Node::ExternStatement { params, return_type, .. } => {
+                out.extend_from_slice(params);
+                if let Some(r) = return_type {
+                    out.push(*r);
+                }
+            }
+            Node::Identifier { .. } => {}
+            Node::NumberLiteral { .. } => {}
+            Node::FloatLiteral { .. } => {}
+            Node::StringLiteral { .. } => {}
+            Node::CharLiteral { .. } => {}
+            Node::BoolLiteral { .. } => {}
+            Node::PrefixExpression { right, .. } => out.push(*right),
+            Node::InfixExpression { left, right, .. } => {
+                out.push(*left);
+                out.push(*right);
+            }
+            Node::CallExpression { function, arguments, generic_args, .. } => {
+                out.push(*function);
+                out.extend_from_slice(arguments);
+                out.extend_from_slice(generic_args);
+            }
+            Node::IndexExpression { left, index, .. } => {
+                out.push(*left);
+                out.push(*index);
+            }
+            Node::ArrayLiteral { elements, .. } => out.extend_from_slice(elements),
+            Node::MapLiteral { pairs, .. } => {
+                for (k, v) in pairs {
+                    out.push(*k);
+                    out.push(*v);
+                }
+            }
+            Node::FunctionLiteral { params, body, return_type, .. } => {
+                out.extend_from_slice(params);
+                out.push(*body);
+                if let Some(r) = return_type {
+                    out.push(*r);
+                }
+            }
+            Node::IfExpression { condition, consequence, alternative, .. } => {
+                out.push(*condition);
+                out.push(*consequence);
+                if let Some(a) = alternative {
+                    out.push(*a);
+                }
+            }
+            Node::MatchExpression { value, arms, .. } => {
+                out.push(*value);
+                out.extend_from_slice(arms);
+            }
+            Node::ConditionalExpression { discriminant, branches, default, .. } => {
+                if let Some(d) = discriminant {
+                    out.push(*d);
+                }
+                for br in branches {
+                    match &br.kind {
+                        ConditionalBranchKind::Condition(c) => out.push(*c),
+                        ConditionalBranchKind::IfLet(_, v) => out.push(*v),
+                        ConditionalBranchKind::Pattern(p) => out.push(*p),
+                        ConditionalBranchKind::SwitchValue(v) => out.push(*v),
+                        ConditionalBranchKind::Default => {}
+                    }
+                    out.push(br.consequence);
+                }
+                if let Some(d) = default {
+                    out.push(*d);
+                }
+            }
+            Node::LoopExpression { body, .. } => out.push(*body),
+            Node::StructLiteral { fields, .. } => out.extend_from_slice(fields),
+            Node::FieldAccess { object, .. } => out.push(*object),
+            Node::MethodCall { object, arguments, .. } => {
+                out.push(*object);
+                out.extend_from_slice(arguments);
+            }
+            Node::ReferenceExpression { target, .. } => out.push(*target),
+            Node::DereferenceExpression { target, .. } => out.push(*target),
+            Node::OptionalValue { inner, .. } => {
+                if let Some(i) = inner {
+                    out.push(*i);
+                }
+            }
+            Node::PatternIdentifier { .. } => {}
+            Node::PatternLiteral { value, .. } => out.push(*value),
+            Node::PatternWildcard { .. } => {}
+            Node::PatternStruct { fields, .. } => {
+                for (_, f) in fields {
+                    out.push(*f);
+                }
+            }
+            Node::PatternEnum { args, .. } => out.extend_from_slice(args),
+            Node::PatternOr { patterns, .. } => out.extend_from_slice(patterns),
+            Node::PatternRange { low, high, .. } => {
+                out.push(*low);
+                out.push(*high);
+            }
+            Node::FunctionDeclaration { params, return_type, body, generics, .. } => {
+                out.extend_from_slice(params);
+                if let Some(r) = return_type {
+                    out.push(*r);
+                }
+                out.push(*body);
+                out.extend_from_slice(generics);
+            }
+            Node::StructDeclaration { fields, generics, .. } => {
+                out.extend_from_slice(fields);
+                out.extend_from_slice(generics);
+            }
+            Node::EnumDeclaration { variants, generics, .. } => {
+                out.extend_from_slice(variants);
+                out.extend_from_slice(generics);
+            }
+            Node::TraitDeclaration { methods, associated_types, bounds, .. } => {
+                out.extend_from_slice(methods);
+                out.extend_from_slice(associated_types);
+                out.extend_from_slice(bounds);
+            }
+            Node::ImplDeclaration { type_name, trait_name, generics, methods, associated_types, .. } => {
+                out.push(*type_name);
+                if let Some(t) = trait_name {
+                    out.push(*t);
+                }
+                out.extend_from_slice(generics);
+                out.extend_from_slice(methods);
+                out.extend_from_slice(associated_types);
+            }
+            Node::TypeAliasDeclaration { underlying, .. } => out.push(*underlying),
+            Node::FunctionParameter { type_annotation, .. } => {
+                if let Some(ta) = type_annotation {
+                    out.push(*ta);
+                }
+            }
+            Node::StructField { type_annotation, .. } => out.push(*type_annotation),
+            Node::EnumVariant { fields, discriminant, .. } => {
+                out.extend_from_slice(fields);
+                if let Some(d) = discriminant {
+                    out.push(*d);
+                }
+            }
+            Node::TraitMethod { params, return_type, .. } => {
+                out.extend_from_slice(params);
+                if let Some(r) = return_type {
+                    out.push(*r);
+                }
+                // default_body: never lowered by the carrier — do not descend.
+            }
+            Node::TraitAssociatedType { bounds, underlying_type, .. } => {
+                out.extend_from_slice(bounds);
+                if let Some(u) = underlying_type {
+                    out.push(*u);
+                }
+            }
+            Node::MatchArm { pattern, guard, body, .. } => {
+                out.push(*pattern);
+                if let Some(g) = guard {
+                    out.push(*g);
+                }
+                out.push(*body);
+            }
+            Node::TypeAnnotation { params, .. } => out.extend_from_slice(params),
+            Node::WhereClause { bounds, .. } => out.extend_from_slice(bounds),
+            Node::WhereBound { type_param, .. } => out.push(*type_param),
+            Node::GenericParam { bounds, const_type, where_clause, .. } => {
+                out.extend_from_slice(bounds);
+                if let Some(c) = const_type {
+                    out.push(*c);
+                }
+                if let Some(w) = where_clause {
+                    out.push(*w);
+                }
+            }
+            Node::StructFieldValue { value, .. } => out.push(*value),
+        }
+        out
+    }
+
+    /// C2 probe: present in the authority's Copy/Move table. Absence (an
+    /// unregistered TypeId) is a presence gap — the carrier must NOT assume
+    /// Move, so the materializer records nothing for it.
+    fn is_type_registered(&self, tid: TypeId) -> bool {
+        self.type_prop_map.iter().any(|(id, _)| id == tid.0)
+    }
+
+    fn root_symbol_of_place(arena: &Arena<Node>, node: NodeId) -> Option<(SymbolId, SpanId)> {
+        match arena.get(node) {
+            Node::Identifier { name, span, .. } => Some((*name, *span)),
+            Node::FieldAccess { object, .. } => Self::root_symbol_of_place(arena, *object),
+            Node::IndexExpression { left, .. } => Self::root_symbol_of_place(arena, *left),
+            _ => None,
+        }
+    }
+
+    /// UAM (AC-UAM-2/3): record a canonical move fact for a direct identifier
+    /// read consumed by a transfer host, if (and only if) the carrier emits
+    /// an `Operand::Move` for it there (AC-PROD-2/3/4 alignment — the fact
+    /// mirrors the carrier's flip predicate exactly).
+    fn maybe_record_move_fact(
+        &mut self,
+        arena: &Arena<Node>,
+        kind: crate::ownership_gate::MoveTransferClass,
+        source: NodeId,
+        host: NodeId,
+    ) {
+        if self.move_fact_ids.contains_key(&source) {
+            return;
+        }
+        let Some((root_name, root_span)) = Self::root_symbol_of_place(arena, source) else {
+            return; // only places (identifiers/projections) are transfer candidates
+        };
+        let Some(tid) = self.type_of(source) else {
+            return;
+        };
+        // P0-C (C4): use the authoritative tri-state `classify()` instead of
+        // the producer-side `is_type_registered() + is_copy()` binary check.
+        // Copy → no move fact (correct).
+        // Move → record fact (correct).
+        // Unresolved → ALSO record fact so the Gate's `evaluate_move` can see
+        // `PropertyClass::Unresolved` and report an evidence gap (`Unavailable`)
+        // instead of the event silently disappearing and defaulting to Copy.
+        match self.type_prop_map.classify(tid.0) {
+            PropertyClass::Copy => return,
+            PropertyClass::Move | PropertyClass::Unresolved => {}
+        }
+        self.record_move_fact(kind, source, host, tid, root_span, root_name);
+    }
+
+    /// UAM (AC-UAM-2/3): walk the arena subtree, recording a golden `MoveFact`
+    /// for every genuine transfer site the carrier lowers. Host predicates are
+    /// mirrored from the carrier, so a fact exists for a host iff the carrier
+    /// flips there.
+    fn collect_move_facts_at(
+        &mut self,
+        arena: &Arena<Node>,
+        node: NodeId,
+        visited: &mut HashSet<NodeId>,
+    ) {
+        if !visited.insert(node) {
+            return;
+        }
+        match arena.get(node) {
+            Node::LetStatement { value, .. } => {
+                self.maybe_record_move_fact(arena, crate::ownership_gate::MoveTransferClass::Bind, *value, node);
+            }
+            Node::InfixExpression { left, operator, right, .. }
+                if self.pool.get(*operator) == "=" =>
+            {
+                // Assignment transfers the RHS identifier to the LHS. The
+                // carrier lowers the RHS only when the LHS is a field store
+                // or a bound identifier of a registered type; mirror that.
+                let is_field = matches!(arena.get(*left), Node::FieldAccess { .. });
+                let is_bound = matches!(arena.get(*left), Node::Identifier { .. })
+                    && self
+                        .type_of(*left)
+                        .map(|tid| self.is_type_registered(tid))
+                        .unwrap_or(false);
+                if is_field || is_bound {
+                    self.maybe_record_move_fact(
+                        arena,
+                        crate::ownership_gate::MoveTransferClass::Assign,
+                        *right,
+                        node,
+                    );
+                }
+            }
+            Node::StructLiteral { fields, .. } => {
+                for field_id in fields {
+                    if let Node::StructFieldValue { value, .. } = arena.get(*field_id) {
+                        self.maybe_record_move_fact(
+                            arena,
+                            crate::ownership_gate::MoveTransferClass::StructField,
+                            *value,
+                            node,
+                        );
+                    }
+                }
+            }
+            Node::ReturnStatement { value, .. } => {
+                if let Some(v) = value {
+                    self.maybe_record_move_fact(
+                        arena,
+                        crate::ownership_gate::MoveTransferClass::Return,
+                        *v,
+                        node,
+                    );
+                }
+            }
+            _ => {}
+        }
+        for child in self.arena_node_children(arena, node) {
+            self.collect_move_facts_at(arena, child, visited);
+        }
+    }
+
+    /// UAM (AC-UAM-2/3): materialize the golden `move_facts` table at the end
+    /// of `analyze()` over the exact arena subtree the carrier lowers.
+    /// Idempotent — a second `analyze()` never re-records.
+    pub fn materialize_move_facts(&mut self, arena: &Arena<Node>, root: NodeId) {
+        if !self.move_facts.is_empty() {
+            return;
+        }
+        let mut visited = HashSet::new();
+        self.collect_move_facts_at(arena, root, &mut visited);
+    }
+
     /// Look up a symbol in the current scope chain.
     pub fn resolve(&self, name: SymbolId) -> Option<&Declaration> {
         let mut scope = Some(self.current_scope);
@@ -3254,6 +4175,7 @@ impl ArenaTypeKind {
                 } else if self.is_numeric() && other.is_numeric() {
                     // Promote to the wider type
                     if *self == ArenaTypeKind::Float || *other == ArenaTypeKind::Float
+                        || *self == ArenaTypeKind::Float32 || *other == ArenaTypeKind::Float32
                         || *self == ArenaTypeKind::Float64 || *other == ArenaTypeKind::Float64 {
                         ArenaTypeKind::Float
                     } else {
@@ -3267,6 +4189,7 @@ impl ArenaTypeKind {
                 if self.is_numeric() && other.is_numeric() {
                     // Promote to the wider type
                     if *self == ArenaTypeKind::Float || *other == ArenaTypeKind::Float
+                        || *self == ArenaTypeKind::Float32 || *other == ArenaTypeKind::Float32
                         || *self == ArenaTypeKind::Float64 || *other == ArenaTypeKind::Float64 {
                         ArenaTypeKind::Float
                     } else {
@@ -3278,6 +4201,24 @@ impl ArenaTypeKind {
             }
             "==" | "!=" | "<" | ">" | "<=" | ">=" => ArenaTypeKind::Boolean,
             "و" | "&&" | "أو" | "||" => ArenaTypeKind::Boolean,
+            "&" | "|" | "^" | "<<" | ">>" => {
+                // Bitwise and shift: integral numeric operands only (exclude floats)
+                let self_integral = matches!(
+                    self,
+                    ArenaTypeKind::Number | ArenaTypeKind::Int32 | ArenaTypeKind::Int64
+                        | ArenaTypeKind::Byte | ArenaTypeKind::Char
+                );
+                let other_integral = matches!(
+                    other,
+                    ArenaTypeKind::Number | ArenaTypeKind::Int32 | ArenaTypeKind::Int64
+                        | ArenaTypeKind::Byte | ArenaTypeKind::Char
+                );
+                if self_integral && other_integral {
+                    ArenaTypeKind::Number
+                } else {
+                    ArenaTypeKind::Unknown
+                }
+            }
             _ => ArenaTypeKind::Unknown,
         }
     }
@@ -3374,13 +4315,41 @@ impl ArenaVisitor for SemanticArena {
             self.intern_type(ArenaTypeKind::Void)
         };
 
-        // Register function signature (only for non-generic functions)
+        // E17 P1: is-inferable — value-param carrying TypeVar => inferable template
         if !is_generic {
-            let sig = FunctionSignature {
-                param_types: param_type_ids.clone(),
-                return_type: ret_tid,
-            };
-            self.function_registry.insert(name, sig);
+            let fn_name_str = self.pool_str(name).to_string();
+            let mut inferred_param_infos: Vec<crate::semantic::GenericParamInfo> = Vec::new();
+            for &p in params {
+                if let Some(ArenaTypeKind::TypeVar(vid)) = self.node_types.get(&p).cloned() {
+                    let pname = if let Node::FunctionParameter { name: pname, .. } = arena.get(p) {
+                        self.pool_str(*pname).to_string()
+                    } else {
+                        format!("p{}", inferred_param_infos.len())
+                    };
+                    inferred_param_infos.push(crate::semantic::GenericParamInfo {
+                        name: pname,
+                        type_var: vid,
+                        bounds: Vec::new(),
+                        kind: crate::trait_checker::GenericParamKind::Type,
+                    });
+                }
+            }
+            if !inferred_param_infos.is_empty() {
+                self.register_generic_function_legacy(&fn_name_str, inferred_param_infos);
+                self.generic_function_value_arity.insert(fn_name_str, params.len());
+            }
+        }
+
+        // Register function signature (only for plain non-generic, non-inferred functions)
+        if !is_generic {
+            let fn_key = self.pool_str(name).to_string();
+            if !self.has_generic_function_legacy(&fn_key) {
+                let sig = FunctionSignature {
+                    param_types: param_type_ids.clone(),
+                    return_type: ret_tid,
+                };
+                self.function_registry.insert(name, sig);
+            }
         }
 
         // Save and set current function return type
@@ -3402,6 +4371,111 @@ impl ArenaVisitor for SemanticArena {
             self.visit_node(arena, p);
         }
         self.visit_node(arena, body);
+        // E17 P4: collect body equalities and return TypeVar for inferred templates
+        if !is_generic {
+            let fn_key = self.pool_str(name).to_string();
+            if self.has_generic_function_legacy(&fn_key) {
+                let mut param_map: HashMap<SymbolId, usize> = HashMap::new();
+                for &p in params {
+                    if let Some(ArenaTypeKind::TypeVar(vid)) = self.node_types.get(&p).cloned() {
+                        if let Node::FunctionParameter { name: pname, .. } = arena.get(p) {
+                            param_map.insert(*pname, vid);
+                        }
+                    }
+                }
+                // Walk body subtree to find `+` equalities and return type
+                let mut equalities: Vec<(usize, usize)> = Vec::new();
+                let mut return_vid: Option<usize> = None;
+                let mut stack: Vec<NodeId> = vec![body];
+                let mut visited: HashSet<NodeId> = HashSet::new();
+                while let Some(nid) = stack.pop() {
+                    if !visited.insert(nid) {
+                        continue;
+                    }
+                    match arena.get(nid) {
+                        Node::BlockStatement { statements, .. } => {
+                            for &s in statements.iter().rev() {
+                                stack.push(s);
+                            }
+                        }
+                        Node::ReturnStatement { value: Some(v), .. } => {
+                            // Check return value for TypeVar or Infix
+                            if let Node::Identifier { name, .. } = arena.get(*v) {
+                                if let Some(&vid) = param_map.get(name) {
+                                    return_vid = Some(vid);
+                                }
+                            } else if let Node::InfixExpression { left, right, operator, .. } = arena.get(*v) {
+                                let op = self.pool_str(*operator);
+                                if op == "+" || op == "-" || op == "*" || op == "/" {
+                                    if let Node::Identifier { name: ln, .. } = arena.get(*left) {
+                                        if let Some(&lvid) = param_map.get(ln) {
+                                            if return_vid.is_none() {
+                                                return_vid = Some(lvid);
+                                            }
+                                            if let Node::Identifier { name: rn, .. } = arena.get(*right) {
+                                                if let Some(&rvid) = param_map.get(rn) {
+                                                    if lvid != rvid {
+                                                        let mut pair = (lvid, rvid);
+                                                        if pair.0 > pair.1 { pair = (pair.1, pair.0); }
+                                                        if !equalities.contains(&pair) {
+                                                            equalities.push(pair);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            stack.push(*v);
+                        }
+                        Node::InfixExpression { left, right, operator, .. } => {
+                            let op = self.pool_str(*operator);
+                            if op == "+" || op == "-" || op == "*" || op == "/" {
+                                if let Node::Identifier { name: ln, .. } = arena.get(*left) {
+                                    if let Node::Identifier { name: rn, .. } = arena.get(*right) {
+                                        if let (Some(&lvid), Some(&rvid)) = (param_map.get(ln), param_map.get(rn)) {
+                                            if lvid != rvid {
+                                                let mut pair = (lvid, rvid);
+                                                if pair.0 > pair.1 { pair = (pair.1, pair.0); }
+                                                if !equalities.contains(&pair) {
+                                                    equalities.push(pair);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            stack.push(*left);
+                            stack.push(*right);
+                        }
+                        Node::LetStatement { value, .. } => { stack.push(*value); }
+                        Node::IfStatement { condition, consequence, alternative, .. } => {
+                            stack.push(*condition);
+                            stack.push(*consequence);
+                            if let Some(alt) = alternative { stack.push(*alt); }
+                        }
+                        Node::CallExpression { function, arguments, .. } => {
+                            stack.push(*function);
+                            for &a in arguments { stack.push(a); }
+                        }
+                        Node::ExpressionStatement { expression, .. } => { stack.push(*expression); }
+                        _ => {}
+                    }
+                }
+                if !equalities.is_empty() {
+                    self.inferred_equalities.insert(self.pool_str(name).to_string(), equalities);
+                }
+                if let Some(rv) = return_vid {
+                    self.inferred_return_typevar.insert(self.pool_str(name).to_string(), rv);
+                } else if let Some(&first_vid) = param_map.values().next() {
+                    // Fallback: for single-param identity `الهوية(س) { ارجع س }` the return is that param
+                    if param_map.len() == 1 {
+                        self.inferred_return_typevar.insert(self.pool_str(name).to_string(), first_vid);
+                    }
+                }
+            }
+        }
         self.pop_scope();
 
         // P0-B: a function with a DECLARED non-Void return type whose body
@@ -3454,6 +4528,22 @@ impl ArenaVisitor for SemanticArena {
             self.set_node_type(id, vt.clone());
         } else {
             self.set_node_type(id, ArenaTypeKind::Unknown);
+        }
+
+        // F2 (F01-2): a bare لا_شيء initializer with no annotation cannot pin
+        // its payload type — diagnose instead of silently defaulting to
+        // Optional(Unknown), so context-free لا_شيء is an error not a no-op.
+        if annotation_kind.is_none() {
+            if let Some(ArenaTypeKind::Optional(inner)) = &value_kind {
+                let inner_kind = self.types.get(inner.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                if matches!(inner_kind, ArenaTypeKind::Unknown) {
+                    self.error(
+                        "تعذر استنتاج نوع 'لا_شيء': لا يوجد سياق يحدد نوع المحتوى (أضف تعليق نوع مثل \
+                         خيار<عدد> أو ضع لا_شيء في موضع يُستنتج نوعه منه)".to_string(),
+                        Some(id),
+                    );
+                }
+            }
         }
 
         // Type-check: if annotation and value type conflict, emit diagnostic
@@ -3833,6 +4923,14 @@ impl ArenaVisitor for SemanticArena {
         &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
         type_annotation: Option<NodeId>, _mutable: bool,
     ) -> ((), WalkControl) {
+        // E17 F1: idempotent — second visit (body scope) reuses existing TypeVar
+        if type_annotation.is_none() {
+            if let Some(existing) = self.node_types.get(&id).cloned() {
+                self.register_declaration(DeclarationKind::Parameter, name, id);
+                self.set_node_type(id, existing);
+                return ((), WalkControl::Continue);
+            }
+        }
         self.register_declaration(DeclarationKind::Parameter, name, id);
         if let Some(t) = type_annotation {
             self.visit_node(arena, t);
@@ -4772,14 +5870,67 @@ impl ArenaVisitor for SemanticArena {
                             );
                             self.emit_generic_inference_error(msg, Some(id));
                         } else if !param_map.is_empty() {
-                            self.push_generic_instantiation(&fn_name_str, function_id, param_map, id);
+                            // E17 P4 / F4: body-constraint validation for inferred templates.
+                            // A mapping like {0:Number, 1:Str} that violates `س + ص` (α0=α1)
+                            // must be diagnosed as تعارض and must NOT be instantiated — no
+                            // instance, no MIR. This is the hard F4 gate.
+                            let mut violates_constraint = false;
+                            if let Some(eqs) = self.inferred_equalities.get(&fn_name_str) {
+                                if !eqs.is_empty() {
+                                    if let Some(infos) = self.generic_functions.get(&fn_name_str) {
+                                        for (a_vid, b_vid) in eqs {
+                                            let a_name = infos.iter().find(|i| &i.type_var == a_vid).map(|i| i.name.as_str());
+                                            let b_name = infos.iter().find(|i| &i.type_var == b_vid).map(|i| i.name.as_str());
+                                            if let (Some(an), Some(bn)) = (a_name, b_name) {
+                                                let a_ty = param_map.iter().find(|(n, _)| n == an).map(|(_, ty)| ty.as_str());
+                                                let b_ty = param_map.iter().find(|(n, _)| n == bn).map(|(_, ty)| ty.as_str());
+                                                if let (Some(at), Some(bt)) = (a_ty, b_ty) {
+                                                    if at != bt {
+                                                        let msg = format!(
+                                                            "تعارض أنواع لاستدعاء '{}': المعامل '{}' حل إلى {} بينما '{}' حل إلى {} — القيد في الجسم يتطلب تساويهما",
+                                                            fn_name_str, an, at, bn, bt
+                                                        );
+                                                        self.error(msg, Some(id));
+                                                        violates_constraint = true;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if !violates_constraint {
+                                self.push_generic_instantiation(&fn_name_str, function_id, param_map.clone(), id);
+                                // E17 P5/AC-5: propagate solved return type to the call node
+                                // so `متغير ن: نص = جمع(10,20)` can be diagnosed.
+                                if let Some(&ret_vid) = self.inferred_return_typevar.get(&fn_name_str) {
+                                    if let Some(infos) = self.generic_functions.get(&fn_name_str) {
+                                        if let Some(ret_info) = infos.iter().find(|i| i.type_var == ret_vid) {
+                                            if let Some((_, ret_ty_name)) = param_map.iter().find(|(n, _)| n == &ret_info.name) {
+                                                let ret_kind = match ret_ty_name.as_str() {
+                                                    "عدد" | "Number" => ArenaTypeKind::Number,
+                                                    "نص" | "Str" | "String" => ArenaTypeKind::Str,
+                                                    "عائم" | "Float" => ArenaTypeKind::Float,
+                                                    "منطق" | "Bool" | "Boolean" => ArenaTypeKind::Boolean,
+                                                    _ => ArenaTypeKind::Unknown,
+                                                };
+                                                if !matches!(ret_kind, ArenaTypeKind::Unknown) {
+                                                    self.set_node_type(id, ret_kind);
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Try to resolve function return type
+        // Try to resolve function return type (fallback for non-inferred / already-typed calls)
+        // For E17 inferred calls we already set the node type above; keep this as fallback.
         let func_type = self.node_types.get(&function).cloned().unwrap_or(ArenaTypeKind::Unknown);
 
         let return_type = match func_type {
@@ -4820,7 +5971,19 @@ impl ArenaVisitor for SemanticArena {
             }
         };
 
-        self.set_node_type(id, return_type);
+        // E17: if we already set a concrete inferred return type above (e.g. Number for
+        // `جمع(10,20)`), keep it — the fallback for inferred templates is Unknown/Void
+        // (no plain signature) and must not overwrite the solved concrete type.
+        let already = self.node_types.get(&id).cloned();
+        if let Some(existing) = already {
+            if !matches!(existing, ArenaTypeKind::Unknown) {
+                // keep inferred concrete type (Number/Str etc.), don't overwrite with Void/Unknown
+            } else {
+                self.set_node_type(id, return_type);
+            }
+        } else {
+            self.set_node_type(id, return_type);
+        }
         ((), WalkControl::Continue)
     }
 
@@ -5090,6 +6253,18 @@ impl ArenaVisitor for SemanticArena {
         let tt = self.node_types.get(&target).cloned().unwrap_or(ArenaTypeKind::Unknown);
         let tid = self.intern_type(tt);
         self.set_node_type(id, ArenaTypeKind::Ref(tid, _mutable));
+        // M5 (RES-5): record the canonical structural borrow fact for the
+        // borrow this node will produce in ArenaToMir. Matching is
+        // STRUCTURAL, not guessed: arena_to_mir's production lowering emits
+        // `Rvalue::Borrow` exactly for `ReferenceExpression`s whose target
+        // is an `Identifier` (a borrowable place). Any other target lowers
+        // to a constant, so no fact is recorded for it.
+        if matches!(arena.get(target), Node::Identifier { .. }) {
+            let kind = if _mutable { crate::mir::BorrowKind::Mutable } else { crate::mir::BorrowKind::Shared };
+            let ref_tid = self.node_type_ids.get(&id).copied().unwrap_or(tid);
+            let span = crate::ast_arena::get_node_span(arena.get(id));
+            self.record_borrow_fact(id, target, kind, span, ref_tid);
+        }
         ((), WalkControl::Continue)
     }
 
