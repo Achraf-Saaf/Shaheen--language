@@ -292,15 +292,6 @@ pub struct SemanticArena {
     /// (type/const) parameters, so a separate map is needed to diagnose
     /// value-argument arity overflow on generic call sites (P0-B s06).
     generic_function_value_arity: HashMap<String, usize>,
-    /// E17-P1: is-inferable registry (broad rule). A function is inferable iff
-    /// it has >= 1 value-parameter carrying a TypeVar (i.e. an untyped value
-    /// parameter, which the analyzer seeds with a fresh inference var). This is
-    /// the E17 contract's broad is-inferable rule; it is a pure classification
-    /// signal consumed by the E17 P2+ call-site inference seam and does NOT
-    /// alter E0.3.1 generic registration (generic_functions) nor function
-    /// signatures (function_registry): functions with no TypeVar value-param
-    /// are never present here, so normal-function behavior is unchanged.
-    inferable_functions: HashSet<String>,
     /// Generic enum parameter registry: enum name → params.
     generic_enums: HashMap<String, Vec<GenericParamInfo>>,
     /// I9.3: Generic impl registry (Vec storage-only, D8 Pure Selection).
@@ -404,7 +395,6 @@ impl SemanticArena {
             generic_structs: HashMap::new(),
 generic_functions: HashMap::new(),
         generic_function_value_arity: HashMap::new(),
-            inferable_functions: HashSet::new(),
             generic_enums: HashMap::new(),
             generic_impls: Vec::new(),
             type_bounds: HashMap::new(),
@@ -572,30 +562,6 @@ generic_functions: HashMap::new(),
                 if let Node::FunctionDeclaration { name, params, return_type, generics, .. } = arena.get(stmt) {
                     if generics.is_empty() {
                         self.pre_register_function_signature(arena, *name, params, *return_type);
-                    }
-                }
-            }
-            // G2-prepass: inline struct methods (`هيكل قائمة<ت> { دالة م ... }`
-            // lowers to an ImplDeclaration with `trait_name == None`) must
-            // register their canonical identity `struct#method` BEFORE any
-            // function body is analyzed. Body-first visit order would otherwise
-            // make call-site Path B see function_id == None at the very first
-            // (and only) opportunity. register() is idempotent (INV-MD9).
-            for &stmt in statements {
-                if let Node::ImplDeclaration { type_name, trait_name: None, methods, .. } = arena.get(stmt) {
-                    if let Node::Identifier { name: struct_sym, .. } = arena.get(*type_name) {
-                        let struct_name_str = self.pool_str(*struct_sym).to_string();
-                        for &m in methods {
-                            if let Node::FunctionDeclaration { name: method_sym, .. } = arena.get(m) {
-                                let method_name_str = self.pool_str(*method_sym).to_string();
-                                let method_key = format!("{}#{}", struct_name_str, method_name_str);
-                                self.symbols.register(
-                                    method_key,
-                                    crate::symbol_identity::SymbolKind::Function,
-                                    None,
-                                );
-                            }
-                        }
                     }
                 }
             }
@@ -1836,14 +1802,24 @@ generic_functions: HashMap::new(),
         typevar_id: usize,
         method_name: &str,
     ) -> Option<MethodResolution> {
-        // F-C (Path C production gap): canonical TraitId-based resolver is the sole
-        // production path. `visit_trait_declaration` now records a canonical TraitId
-        // (via `self.symbols.register_trait`) in each TraitInfo, so `register_trait_legacy`
-        // writes through to `symbol_trait_info_registry`. The legacy string-based
-        // resolver stays test-only and is NOT wired into production.
-        let resolved = crate::trait_resolution::resolve_typevar_method_canonical_with_lookup(
-            typevar_id, method_name, &self.type_bounds, &self.symbol_trait_info_registry, &self.symbols,
-        )?;
+        // Use canonical path when available, fallback to legacy for tests
+        let resolved = if !self.symbol_trait_info_registry.is_empty() {
+            crate::trait_resolution::resolve_typevar_method_canonical_with_lookup(
+                typevar_id, method_name, &self.type_bounds, &self.symbol_trait_info_registry, &self.symbols,
+            )
+        } else {
+            // Legacy resolution when canonical registry is empty (test fallback)
+            #[cfg(test)]
+            {
+                crate::trait_resolution::resolve_typevar_method(
+                    typevar_id, method_name, &self.type_bounds, &self.trait_registry,
+                )
+            }
+            #[cfg(not(test))]
+            {
+                None
+            }
+        }?;
         
         let param_types: Vec<ArenaTypeKind> = resolved.param_types.iter()
             .map(|p| self.shahin_type_to_arena_kind(p))
@@ -1855,112 +1831,6 @@ generic_functions: HashMap::new(),
             method_name: resolved.method_name,
             param_types,
             return_type,
-        })
-    }
-
-    /// I4 (Path E): Resolve a method on a CONCRETE (non-TypeVar) receiver whose
-    /// method comes from a trait impl (`impl Trait for ConcreteStruct`), reusing
-    /// the existing candidate machinery
-    /// (`ConcreteCandidateProvider` → `rank_candidates` → `select_winner`).
-    ///
-    /// Returns `TraitImplSpecialization` when a unique winner is selected, or
-    /// `None` (having emitted the existing E20012 ambiguity diagnostic) when
-    /// multiple candidates tie at the best rank — never "first trait found".
-    ///
-    /// Scope note: this deliberately does NOT model method origin (inherent vs
-    /// trait). The `struct_methods` table conflates both under the same `S#m`
-    /// symbol (see `visit_impl_declaration` registering trait methods there), and
-    /// I4 does not invent an origin model; that is an architectural backlog item.
-    fn lookup_concrete_trait_impl_method(
-        &mut self,
-        struct_name: &str,
-        method_name: &str,
-        node: Option<NodeId>,
-    ) -> Option<MethodResolution> {
-        use crate::arena_to_mir::{
-            Candidate, CandidateProvider, ConcreteCandidateProvider, rank_candidates, select_winner,
-        };
-        use crate::trait_checker::normalize_arabic_name as norm;
-        let (signature, (candidates, trait_names)) = {
-            let norm_struct = norm(struct_name);
-            let norm_method = norm(method_name);
-
-            // COLLECTION PHASE (read-only, scoped): For each trait whose concrete
-            // impl for `struct_name` provides `method_name`, record the candidate
-            // (via the existing ConcreteCandidateProvider), the impl signature, and
-            // the trait's name. All concrete candidates keep their canonical shape:
-            // rank = ExactConcrete, declared_at = 0, mir_name = `S#method` — so any
-            // two candidates from different traits tie under the selection key and
-            // `select_winner` reports Ambiguous (never "first trait wins").
-            let registry = self.get_trait_impls();
-            let resolver = ConcreteCandidateProvider::new(registry);
-            let mut candidates: Vec<Candidate> = Vec::new();
-            let mut trait_names: Vec<String> = Vec::new();
-            let mut signature: Option<(Vec<ShahinType>, ShahinType)> = None;
-            for (trait_name, impls_for_trait) in registry {
-                let Some((_origin, methods)) = impls_for_trait.get(&norm_struct) else { continue };
-                let sig = methods.get(method_name).or_else(|| methods.get(&norm_method));
-                let Some(sig) = sig else { continue };
-                if resolver
-                    .collect_candidates(trait_name, struct_name, method_name)
-                    .is_empty()
-                {
-                    continue;
-                }
-                if signature.is_none() {
-                    signature = Some(sig.clone());
-                }
-                trait_names.push(trait_name.clone());
-                candidates.push(Candidate {
-                    rank: crate::arena_to_mir::CandidateRank::ExactConcrete,
-                    mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
-                        &format!("{}#{}", norm_struct, method_name),
-                    ),
-                    source: crate::arena_to_mir::CandidateSource::ConcreteImpl,
-                    declared_at: 0,
-                });
-            }
-            (signature, (candidates, trait_names))
-        }; // registry + resolver DROPPED here — `&mut self` is now allowed.
-
-        if candidates.is_empty() {
-            return None;
-        }
-
-        // SELECTION PHASE (existing machinery). A tie at the best rank is
-        // Ambiguous (E20012) — never "first trait found".
-        let ranked = rank_candidates(candidates);
-        let winner = match select_winner(ranked) {
-            Ok(winner) => winner,
-            Err(crate::arena_to_mir::SelectionError::NoCandidates) => return None,
-            Err(crate::arena_to_mir::SelectionError::Ambiguous { best_rank, .. }) => {
-                let td = crate::trait_diagnostics::TraitDiagnostic::ambiguous_method_call(
-                    struct_name.to_string(),
-                    struct_name.to_string(),
-                    method_name.to_string(),
-                    crate::arena_to_mir::rank_number(best_rank),
-                    trait_names,
-                );
-                self.emit_trait_diagnostic(td, node);
-                return None;
-            }
-        };
-
-        let (param_types, return_type) =
-            signature.expect("a selected candidate implies a signature");
-        let param_kinds: Vec<ArenaTypeKind> = param_types
-            .iter()
-            .map(|p| self.shahin_type_to_arena_kind(p))
-            .collect();
-        let ret_kind = self.shahin_type_to_arena_kind(&return_type);
-        let _ = winner; // mir_name is `S#method`; MIR lowering rebuilds it from concrete_type.
-        Some(MethodResolution::TraitImplSpecialization {
-            trait_name: String::new(), // concrete receiver has no single borrow-owning trait namespace
-            concrete_type: struct_name.to_string(),
-            method_name: method_name.to_string(),
-            substitution: HashMap::new(),
-            param_types: param_kinds,
-            return_type: ret_kind,
         })
     }
 
@@ -2283,18 +2153,6 @@ generic_functions: HashMap::new(),
 
     pub fn has_generic_function_legacy(&self, name: &str) -> bool {
         self.generic_functions.contains_key(name)
-    }
-
-    /// E17-P1: is-inferable (broad rule). Returns true iff `name` was classified
-    /// as an inferable function, i.e. it has >= 1 value-parameter carrying a
-    /// TypeVar (an untyped value parameter). This is the E17 contract's broad
-    /// is-inferable rule, recorded at declaration time in
-    /// `visit_function_declaration`. It is a classification signal for the E17
-    /// P2+ call-site inference seam and is independent of E0.3.1 generic
-    /// registration (`has_generic_function_legacy`). Functions with no TypeVar
-    /// value-parameter are never listed here.
-    pub fn is_inferable_function(&self, name: &str) -> bool {
-        self.inferable_functions.contains(name)
     }
 
     /// C2.6-A: Iterate all generic struct entries for canonical fact extraction.
@@ -3040,16 +2898,6 @@ generic_functions: HashMap::new(),
         self.types.get(id.0)
     }
 
-    /// INV-08: public accessor for a node's resolved `ArenaTypeKind`.
-    /// Routes through the public TypeId API (`type_of` + `lookup_type_by_id`) so
-    /// consumers never touch the `node_types`/`node_type_ids` storage directly.
-    /// Equivalent to `node_types.get(node)` (the two maps are kept in sync by
-    /// `set_node_type`), so this is behavior-preserving for existing readers.
-    pub fn node_kind(&self, node: NodeId) -> Option<&ArenaTypeKind> {
-        self.type_of(node)
-            .and_then(|tid| self.lookup_type_by_id(tid))
-    }
-
     /// Look up a TypeId by type name (e.g. "Point", "عدد", etc.).
     /// Searches named_types via SymbolId, then falls back to string comparison.
     pub fn lookup_type_id_by_name(&self, name: &str) -> Option<TypeId> {
@@ -3189,12 +3037,12 @@ generic_functions: HashMap::new(),
 
     fn type_name_to_kind(name: &str) -> ArenaTypeKind {
         match name {
-            "عدد" | "رقم" | "Number" => ArenaTypeKind::Number,
-            "Int32" | "i32" | "عدد32" | "صحيح32" => ArenaTypeKind::Int32,
-            "صحيح64" | "Int64" | "i64" | "عدد64" => ArenaTypeKind::Int64,
-            "عدد_عشري" | "عشري" | "عائم" | "Float" => ArenaTypeKind::Float,
-            "Float32" | "f32" | "عشري32" | "عائم32" => ArenaTypeKind::Float32,
-            "عشري64" | "عائم64" | "Float64" | "f64" => ArenaTypeKind::Float64,
+            "عدد" | "رقم" | "Number" | "Int64" | "i64" => ArenaTypeKind::Number,
+            "Int32" | "i32" | "عدد32" => ArenaTypeKind::Int32,
+            "عدد64" => ArenaTypeKind::Number,
+            "عدد_عشري" | "عشري" | "عائم" | "Float" | "Float64" | "f64" => ArenaTypeKind::Float,
+            "Float32" | "f32" | "عشري32" => ArenaTypeKind::Float32,
+            "عشري64" => ArenaTypeKind::Float64,
             "منطق" | "منطقي" | "بوليان" | "Bool" | "Boolean" => ArenaTypeKind::Boolean,
             "نص" | "Str" | "String" => ArenaTypeKind::Str,
             "حرف" | "Char" => ArenaTypeKind::Char,
@@ -3202,86 +3050,6 @@ generic_functions: HashMap::new(),
             "فارغ" | "Void" | "()" => ArenaTypeKind::Void,
             _ => ArenaTypeKind::Unknown,
         }
-    }
-
-    /// GAP1-P1: resolve an explicit type-argument STRING (single or nested, e.g.
-    /// `"عدد"` or `"قائمه<عدد>"`) to a concrete ArenaTypeKind. Nested generic
-    /// names re-enter this resolver recursively so `قائمه<قائمه<عدد>>` builds
-    /// the substituted Struct kind of the INNER instance — interned, so it
-    /// dedups to the same TypeId the inner literal already registered.
-    fn resolve_type_arg_string(&mut self, ts: &str) -> ArenaTypeKind {
-        let ts = ts.trim();
-        // G4-B (substitution-aware arg resolution): a BARE generic argument that
-        // names a type param bound in the current scope resolves to that binding
-        // — inside a canonical-bound inline method, `ت` → TypeVar(0), the struct's
-        // canonical id — never to a fresh alias and never to Unknown.
-        if !ts.contains('<') {
-            if let Some(scope) = self.type_param_stack.last() {
-                for (sym, tid) in scope {
-                    if self.pool_str(*sym) == ts {
-                        if let Some(kind) = self.types.get(tid.0) {
-                            return kind.clone();
-                        }
-                    }
-                }
-            }
-        }
-        if ts.contains('<') {
-            if let Some((base, args)) = Self::split_generic_annotation(ts) {
-                let base_struct = self.named_types.values().find(|tid| {
-                    if let ArenaTypeKind::Struct(sname, _) = &self.types[(*tid).0] {
-                        self.pool_str(*sname) == base
-                    } else if let ArenaTypeKind::Generic(sname, _) = &self.types[(*tid).0] {
-                        self.pool_str(*sname) == base
-                    } else {
-                        false
-                    }
-                }).copied();
-                if let Some(base_tid) = base_struct {
-                    if let ArenaTypeKind::Struct(sname, base_fields) = self.types[base_tid.0].clone() {
-                        let generic_infos = self.generic_structs.get(&base).cloned();
-                        if let Some(infos) = &generic_infos {
-                            let name_to_arg: HashMap<String, String> = infos.iter()
-                                .zip(args.iter())
-                                .map(|(p, a)| (p.name.clone(), a.clone()))
-                                .collect();
-                            let mut substituted = Vec::new();
-                            for (f, f_tid) in &base_fields {
-                                let mut new_tid = *f_tid;
-                                for info in infos.iter() {
-                                    let is_tv = self.types[(*f_tid).0] == ArenaTypeKind::TypeVar(info.type_var);
-                                    if is_tv {
-                                        if let Some(arg) = name_to_arg.get(&info.name) {
-                                            let arg_kind = self.resolve_type_arg_string(arg);
-                                            new_tid = self.intern_type(arg_kind);
-                                        }
-                                    }
-                                }
-                                substituted.push((*f, new_tid));
-                            }
-                            return ArenaTypeKind::Struct(sname, substituted);
-                        }
-                    }
-                }
-            }
-            self.unresolved_type_arg(ts)
-        } else {
-            let kind = Self::type_name_to_kind(ts);
-            if kind == ArenaTypeKind::Unknown {
-                self.unresolved_type_arg(ts)
-            } else {
-                kind
-            }
-        }
-    }
-
-    /// G4-B Rule B: a generic argument that resolves to no binding, no primitive,
-    /// and no registered type MUST NOT degrade silently to a valid Unknown. Emit
-    /// an explicit semantic diagnostic and return a fresh TypeVar marker so any
-    /// later consumption is loud at the E0.3.1 boundary — never a silent pass.
-    fn unresolved_type_arg(&mut self, ts: &str) -> ArenaTypeKind {
-        self.error(format!("تعذر حل معامل النوع العام '{}'", ts), None);
-        self.new_type_var()
     }
 
     /// Look up a named type in the registry. Falls back to type_name_to_kind.
@@ -3594,29 +3362,6 @@ impl ArenaVisitor for SemanticArena {
                     let tid = self.intern_type(pt.clone());
                     param_type_ids.push(tid);
                 }
-            }
-        }
-
-        // E17-P1 barrier: broaden is-inferable to the contract's broad rule.
-        // A function is inferable iff it has >= 1 value-parameter whose node
-        // type is a TypeVar (an untyped value parameter, seeded by
-        // `visit_function_parameter` with a fresh inference var). This is a
-        // pure classification signal (E17 contract item 1): it is recorded in
-        // `inferable_functions` for the E17 P2+ call-site inference seam and
-        // does NOT retarget E0.3.1 (`generic_functions`/`is_generic`) and does
-        // NOT touch `function_registry`, so functions with no TypeVar in a
-        // value-parameter (all-annotated or no params) keep EXACTLY their
-        // present behavior. No instantiation happens here (P2 is Frozen).
-        {
-            let fn_name_str = self.pool_str(name).to_string();
-            let has_typevar_value_param = params.iter().any(|&p| {
-                matches!(
-                    self.node_types.get(&p),
-                    Some(ArenaTypeKind::TypeVar(_))
-                )
-            });
-            if has_typevar_value_param {
-                self.inferable_functions.insert(fn_name_str);
             }
         }
 
@@ -4057,12 +3802,8 @@ impl ArenaVisitor for SemanticArena {
             }
         }
         let trait_has_default = trait_methods.iter().any(|m| m.has_default_impl);
-        // F-C: record the canonical TraitId (idempotent register) so the write-through
-        // in register_trait_legacy populates symbol_trait_info_registry, enabling the
-        // canonical TypeVar trait-bound resolver in production.
-        let trait_canonical_id = self.symbols.register_trait(trait_name.clone());
         self.register_trait_legacy(&trait_name, TraitInfo {
-            trait_id: Some(trait_canonical_id),
+            trait_id: None,
             name: trait_name.clone(),
             methods: trait_methods,
             has_default_impl: trait_has_default,
@@ -4125,48 +3866,8 @@ impl ArenaVisitor for SemanticArena {
         let mut impl_type_params: HashMap<SymbolId, TypeId> = HashMap::new();
         let mut declared_param_names = Vec::new();
         let mut param_bounds: Vec<(String, Vec<String>)> = Vec::new();
-        // GAP4 (G4-A) — canonical identity restore for inline struct impls. The
-        // converter re-submits the struct's OWN type params on the inline impl
-        // node (convert.rs second pass), so re-extracting them here would burn
-        // FRESH TypeVar ids while the structure + receiver instantiation key on
-        // the canonical ids (generic_structs) → method-body annotations diverge →
-        // E0.3.1 [M-1] ICE. Bind names present in the struct's canonical registry
-        // to the CANONICAL TypeVar id (same TypeId via intern dedup); only genuine
-        // method-local generics keep the fresh-extraction path (INV-G4-1).
-        let canonical_struct_params: Option<HashMap<SymbolId, usize>> = if trait_name.is_none() {
-            match arena.get(type_name) {
-                Node::Identifier { name, .. } => {
-                    let struct_name_str = self.pool_str(*name).to_string();
-                    self.generic_structs.get(&struct_name_str).map(|infos| {
-                        infos
-                            .iter()
-                            .map(|i| (self.pool.intern(&i.name), i.type_var))
-                            .collect()
-                    })
-                }
-                _ => None,
-            }
-        } else {
-            None
-        };
         for &g in generics {
             self.visit_node(arena, g);
-            let tp_name = match arena.get(g) {
-                Node::GenericParam { name, .. } => *name,
-                _ => continue,
-            };
-            if let Some(canon_var) = canonical_struct_params
-                .as_ref()
-                .and_then(|m| m.get(&tp_name).copied())
-            {
-                let tid = self.intern_type(ArenaTypeKind::TypeVar(canon_var));
-                impl_type_params.insert(tp_name, tid);
-                let tp_name_str = self.pool_str(tp_name).to_string();
-                declared_param_names.push(tp_name_str.clone());
-                let bound_strs = self.type_bounds.get(&canon_var).cloned().unwrap_or_default();
-                param_bounds.push((tp_name_str, bound_strs));
-                continue;
-            }
             if let Some((tp_name, _var_id, bound_strs, type_var_kind, _const_type)) = self.extract_generic_param(arena, g) {
                 let tid = self.intern_type(type_var_kind);
                 impl_type_params.insert(tp_name, tid);
@@ -4279,27 +3980,11 @@ impl ArenaVisitor for SemanticArena {
             }
         }
 
-        // G2: inline struct methods (impl with no trait) must register their
-        // canonical identity `struct#method` (raw pool name — same authority the
-        // call-site Path B and T1 template registry use) so `function_id` resolves
-        // and instantiation_requests drive generic dispatch. register() is
-        // idempotent (INV-MD9).
-        if trait_name.is_none() {
-            if let Node::Identifier { name: struct_sym, .. } = arena.get(type_name) {
-                let struct_name_str = self.pool_str(*struct_sym).to_string();
-                for &m in methods {
-                    if let Node::FunctionDeclaration { name: method_sym, .. } = arena.get(m) {
-                        let method_name_str = self.pool_str(*method_sym).to_string();
-                        let method_key = format!("{}#{}", struct_name_str, method_name_str);
-                        self.symbols.register(method_key, crate::symbol_identity::SymbolKind::Function, None);
-                    }
-                }
-            }
-        }
-
         self.pop_scope();
         ((), WalkControl::Continue)
     }
+
+    // ── Expression nodes ──────────────────────────────────────────
 
     fn visit_identifier(&mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
@@ -5230,15 +4915,8 @@ impl ArenaVisitor for SemanticArena {
                 self.set_node_type(id, ArenaTypeKind::Boolean);
             },
             "-" => {
-                // C2: Never write a live TypeVar into the node type. An unresolved operand
-                // (TypeVar / Unknown) resolves to Unknown; a numeric operand keeps its own
-                // numeric kind (Number->Number, Float->Float); a non-numeric operand is a
-                // diagnostic error. Semantically the unary `-` result mirrors the operand's
-                // numeric type without binary-promotion assumptions.
-                if rt.is_numeric() {
+                if rt.is_numeric() || matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
                     self.set_node_type(id, rt);
-                } else if matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
-                    self.set_node_type(id, ArenaTypeKind::Unknown);
                 } else {
                     self.error(format!("عامل السالب (-) يتطلب رقماً وليس {:?}", rt), Some(right));
                     self.set_node_type(id, ArenaTypeKind::Unknown);
@@ -5305,11 +4983,6 @@ impl ArenaVisitor for SemanticArena {
         for &a in arguments { self.visit_node(arena, a); }
 
         let method_name = self.pool_str(method).to_string();
-        // G4-05 Chain C — pending node identity for a RELATIVE return call
-        // (`-> ت` returning the struct's OWN type param). Recorded during Path B,
-        // APPLIED at the end of this visitor (after the generic `Unknown`
-        // fallback below, which would otherwise clobber it).
-        let mut g405_identity: Option<(usize, String)> = None;
 
         // Path A: Generic function registered as a standalone function
         if self.has_generic_function_legacy(&method_name) {
@@ -5347,9 +5020,6 @@ impl ArenaVisitor for SemanticArena {
                         
                         // Zip concrete types with generic param names
                         if let Some(params) = self.generic_structs.get(&struct_name) {
-                            let declared_rtvars: Vec<(usize, String)> = params.iter()
-                                .map(|p| (p.type_var, p.name.clone()))
-                                .collect();
                             let param_map: Vec<(String, String)> = params.iter()
                                 .zip(concrete_type_args.iter())
                                 .map(|(p, ct)| (p.name.clone(), ct.clone()))
@@ -5360,39 +5030,6 @@ impl ArenaVisitor for SemanticArena {
                                     self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
                                 } else {
                                     self.error(format!("تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي", method_key), Some(id));
-                                }
-                            }
-// G4-05 Chain C — node identity for a RELATIVE return
-                            // (`-> ت` returning the struct's OWN type param). The
-                            // callee's registered return type being the receiver
-                            // struct's canonical type-var is semantic-context
-                            // proof: the call resolves to the struct's param, so
-                            // the call node may carry that canonical identity.
-                            // The type is only applied when the param is bound in
-                            // the CURRENT type-param context (i.e. the impl scope
-                            // being visited — the instance body Phase-5 resolves);
-                            // at main/external call sites the param is unbound and
-                            // the node keeps Unknown (the fallback below), keeping
-                            // the external MIR byte-identical to today. Genuine
-                            // non-param returns (concrete `-> عدد`, `-> Void`) are
-                            // untouched — same Unknown as today, no behavior change.
-                            // (Recording now; applied after the Unknown fallback.)
-                            let callee_receiver_param = self.function_registry
-                                .iter()
-                                .find(|(sym, _)| self.pool.get(**sym) == method_name.as_str())
-                                .and_then(|(_, sig)| match self.types.get(sig.return_type.0) {
-                                    Some(ArenaTypeKind::TypeVar(vid)) => Some(*vid),
-                                    _ => None,
-                                })
-                                .and_then(|rt_var| declared_rtvars.iter().find(|(tv, _)| *tv == rt_var))
-                                .map(|(tv, name)| (*tv, name.clone()));
-                            if let Some((ty_var, name)) = callee_receiver_param {
-                                let bound_key = self.pool.intern(&name);
-                                let bound_in_ctx = self.type_param_stack
-                                    .last()
-                                    .map_or(false, |m| m.contains_key(&bound_key));
-                                if bound_in_ctx {
-                                    g405_identity = Some((ty_var, name));
                                 }
                             }
                         }
@@ -5431,41 +5068,7 @@ impl ArenaVisitor for SemanticArena {
             }
         }
 
-        // Path E: Concrete receiver — resolve a method that comes from a trait
-        // impl (`impl Trait for ConcreteStruct`). Fired only when the receiver is
-        // a concrete (non-TypeVar) struct and no inherent/generic/TypeVar path
-        // above produced a resolution. Uses the existing candidate machinery
-        // (ConcreteCandidateProvider → rank → select_winner); a unique winner
-        // yields `TraitImplSpecialization`, a tie surfaces E20012.
-        if let Some(obj_kind) = self.node_types.get(&object) {
-            if let ArenaTypeKind::Struct(sym, _) = obj_kind {
-                let struct_name = self.pool_str(*sym).to_string();
-                if !struct_name.is_empty() {
-                    if let Some(resolution) =
-                        self.lookup_concrete_trait_impl_method(&struct_name, &method_name, Some(id))
-                    {
-                        let return_type = match &resolution {
-                            MethodResolution::TraitImplSpecialization { return_type, .. } => {
-                                return_type.clone()
-                            }
-                            _ => ArenaTypeKind::Unknown,
-                        };
-                        self.node_method_resolutions.insert(id, resolution);
-                        self.set_node_type(id, return_type);
-                        return ((), WalkControl::Continue);
-                    }
-                }
-            }
-        }
-
         self.set_node_type(id, ArenaTypeKind::Unknown);
-        // G4-05 Chain C: re-apply the recorded relative-return identity AFTER the
-        // generic Unknown fallback so the canonical TypeVar survives in the
-        // instance context (Phase-5 resolves it concrete under the active
-        // mapping). External calls (unbound context) record nothing → Unknown.
-        if let Some((ty_var, _)) = g405_identity {
-            self.set_node_type(id, ArenaTypeKind::TypeVar(ty_var));
-        }
         ((), WalkControl::Continue)
     }
 
@@ -5584,24 +5187,12 @@ impl ArenaVisitor for SemanticArena {
                 (fname, fval, ftype)
             }).collect();
 
-        // Check for generic struct instantiation. Explicit type arguments now
-        // arrive on the AST node (GAP1/P1-A): `قائمة<عدد> { ... }` is classified
-        // as a StructLiteral by the parser, so prefer them over the legacy
-        // angle-bracket-embedded name path (kept for fully-qualified callers).
-        let node_generic_args: Vec<String> = match arena.get(id) {
-            crate::ast_arena::Node::StructLiteral { generic_args, .. } => generic_args.clone(),
-            _ => Vec::new(),
-        };
+        // Check for generic struct instantiation
         let name_str = self.pool_str(name);
-        let concrete_type_names: Vec<String> = if !node_generic_args.is_empty() {
-            node_generic_args
-        } else if name_str.contains('<') && name_str.contains('>') {
-            self.extract_generic_params(name_str)
-        } else {
-            Vec::new()
-        };
-        if !concrete_type_names.is_empty() {
-            let base_name = name_str.split('<').next().unwrap_or("").to_string();
+        if name_str.contains('<') && name_str.contains('>') {
+            let concrete_type_names: Vec<String> = self.extract_generic_params(name_str);
+            if !concrete_type_names.is_empty() {
+                let base_name = name_str.split('<').next().unwrap_or("").to_string();
                 // I11.0.5 Phase 4.4B.1: Use TypeId instead of TypeName
                 let type_id = self.symbols.lookup(&base_name, crate::symbol_identity::SymbolKind::Type, None);
                 
@@ -5613,13 +5204,9 @@ impl ArenaVisitor for SemanticArena {
                         .collect();
                     // E1-INST-3: canonical-only. type_id must resolve now that
                     // structs/enums register in the CanonicalSymbolTable.
-                    // G2: a Type-target request is NOT emitted — struct
-                    // instances are built in-line below (named_types), and the
-                    // only Phase-3 consumer would mis-handle it as a function
-                    // call and raise a spurious "Could not resolve concrete
-                    // types for generic call: <struct>" error. Instantiation of
-                    // generic METHODS flows through Path B's Function request.
-                    if type_id.is_none() {
+                    if let Some(sym_id) = type_id {
+                        self.instantiation_requests.push((InstantiationTarget::Type(CanonicalTypeId::from_symbol_id(sym_id)), param_map));
+                    } else {
                         self.error(format!("تعذر حل النوع العام '{}' في جدول الرموز الداخلي", base_name), Some(id));
                     }
                 }
@@ -5652,7 +5239,7 @@ impl ArenaVisitor for SemanticArena {
                                     let vid = info.type_var;
                                     if self.types[f_tid.0] == ArenaTypeKind::TypeVar(vid) {
                                         if let Some(ref type_name) = name_to_type.get(&info.name) {
-                                            let concrete_kind = self.resolve_type_arg_string(type_name);
+                                            let concrete_kind = Self::type_name_to_kind(type_name);
                                             new_tid = self.intern_type(concrete_kind);
                                         }
                                     }
@@ -5660,39 +5247,19 @@ impl ArenaVisitor for SemanticArena {
                             }
                             substituted_fields.push((*f_name, new_tid));
                         }
-                        let instantiated = ArenaTypeKind::Struct(sname, substituted_fields.clone());
+                        let instantiated = ArenaTypeKind::Struct(sname, substituted_fields);
                         let inst_tid = self.begin_composite_registration(instantiated);
-                        // INV-17 safety: begin_composite_registration may return a
-                        // pre-existing identical composite that is already Ready;
-                        // only run the full lifecycle for a fresh Declared slot.
-                        if self.registration_state(inst_tid) == RegistrationState::Declared {
-                            self.commit_composite(inst_tid);
-                        }
-                        // G2: the literal node is typed with ITS OWN concrete
-                        // instance (substituted fields), NOT the by-name struct type
-                        // (which is last-writer-wins once multiple `قائمه<...>`
-                        // instances exist). Per-instance identity is what keeps
-                        // call-site Path B's `struct_type_args[obj_tid]` accurate.
-                        self.set_node_type(id, ArenaTypeKind::Struct(sname.clone(), substituted_fields.clone()));
-                        // G2 NOTE: named_types[name] must stay the CANONICAL base
-                        // struct (TypeVar fields). Overwriting it with an instance
-                        // would make the NEXT `قائمه<...>` literal derive from the
-                        // previous instance and collapse distinct instantiations.
+                        self.commit_composite(inst_tid);
+                        self.named_types.insert(name, inst_tid);
+                        // Store concrete type args for generic method dispatch
                         self.struct_type_args.insert(inst_tid, concrete_type_names.clone());
                     }
                 }
             }
+        }
 
-        // Look up the struct type. For a generic instance the literal node
-        // already carries its own per-instance Struct kind (set above), so
-        // validation + node typing must use THAT — never the by-name struct
-        // type, which is last-writer-wins across multiple `قائمه<...>`
-        // instances and would collapse distinct instantiations into one.
-        let struct_type = self
-            .node_types
-            .get(&id)
-            .cloned()
-            .unwrap_or_else(|| self.resolve_named_type(name, Some(&self.pool)));
+        // Look up the struct type
+        let struct_type = self.resolve_named_type(name, Some(&self.pool));
         let mut field_types = Vec::new();
 
         match &struct_type {
@@ -5822,22 +5389,7 @@ impl ArenaVisitor for SemanticArena {
         for &p in params {
             self.visit_node(arena, p);
             if let Some(pt) = self.node_types.get(&p) {
-                // C1 (E0.3.1 closure TypeVar boundary): an UNTYPED closure
-                // parameter gets a fresh unconstrained TypeVar from
-                // `new_type_var`. If that TypeVar is carried into the closure's
-                // `Function([...], ...)` type and then into the enclosing `let`'s
-                // local (via mir_type_of), it survives into MIR and the E0.3.1
-                // monomorphization boundary panics. The closure's own MIR
-                // lowering already defaults untyped params to Number
-                // (arena_to_mir::FunctionLiteral), so mirror that here: default a
-                // TypeVar param contribution to a concrete Number. Typed closure
-                // params are concrete (from annotation) and pass through unchanged.
-                if matches!(pt, ArenaTypeKind::TypeVar(_)) {
-                    let number_tid = self.intern_type(ArenaTypeKind::Number);
-                    param_types.push(number_tid);
-                } else {
-                    param_types.push(self.intern_type(pt.clone()));
-                }
+                param_types.push(self.intern_type(pt.clone()));
             }
         }
         let _outer_scope = self.current_scope;
@@ -6279,11 +5831,9 @@ mod tests {
     #[test]
     fn test_lookup_typevar_method_direct() {
         let mut sa = SemanticArena::new();
-        // Manually register a trait (F-C: register a canonical TraitId so the
-        // write-through populates symbol_trait_info_registry, matching production)
-        let trait_id = sa.symbols.register_trait("قابل_للطباعة".to_string());
+        // Manually register a trait
         sa.register_trait_legacy("قابل_للطباعة", TraitInfo {
-            trait_id: Some(trait_id),
+            trait_id: None,
             name: "قابل_للطباعة".to_string(),
             methods: vec![crate::semantic::TraitMethodInfo {
                 name: "طابق".to_string(),
@@ -6316,9 +5866,8 @@ mod tests {
     #[test]
     fn test_lookup_typevar_method_not_found() {
         let mut sa = SemanticArena::new();
-        let trait_id = sa.symbols.register_trait("قابل_للطباعة".to_string());
         sa.register_trait_legacy("قابل_للطباعة", TraitInfo {
-            trait_id: Some(trait_id),
+            trait_id: None,
             name: "قابل_للطباعة".to_string(),
             methods: vec![],
             has_default_impl: false,
@@ -8217,45 +7766,5 @@ mod tests {
         sa.sync_to_trait_registry(&mut registry);
         let result2 = sa.verify_registry_equivalence(&registry);
         assert_eq!(result2.unwrap(), 1, "double-sync must be idempotent");
-    }
-
-    // ── E17-P1: is-inferable (broad rule) ──────────────────────────
-    // The E17 contract item 1: a function is inferable iff it has >= 1
-    // value-parameter carrying a TypeVar (an untyped value parameter).
-    // P1 records this classification as a pure signal (inferable_functions)
-    // and must NOT change behavior of functions without a TypeVar value-param.
-
-    #[test]
-    fn e17_p1_untyped_value_param_is_inferable() {
-        // `جمع` has untyped value-params (س, ص) -> each is a TypeVar -> inferable.
-        let sa = analyze("دالة جمع(س, ص) { ارجع 1 }");
-        assert!(
-            sa.is_inferable_function("جمع"),
-            "untyped value-params must make a function is-inferable"
-        );
-    }
-
-    #[test]
-    fn e17_p1_annotated_and_no_param_functions_are_not_inferable() {
-        // All value-params annotated -> no TypeVar in a value-param -> NOT inferable.
-        let sa = analyze("دالة محسوبة(س: عدد, ص: نص) { ارجع س } دالة مجردة() { ارجع 1 }");
-        assert!(
-            !sa.is_inferable_function("محسوبة"),
-            "fully-annotated function must NOT be is-inferable"
-        );
-        assert!(
-            !sa.is_inferable_function("مجردة"),
-            "no-param function must NOT be is-inferable"
-        );
-    }
-
-    #[test]
-    fn e17_p1_single_untyped_param_is_inferable() {
-        // One untyped value-param alone is enough per the broad rule.
-        let sa = analyze("دالة معرف(س) { ارجع س }");
-        assert!(
-            sa.is_inferable_function("معرف"),
-            "a single untyped value-param must make a function is-inferable"
-        );
     }
 }

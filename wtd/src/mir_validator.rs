@@ -558,92 +558,16 @@ pub(crate) fn terminator_reads(term: &Terminator) -> Vec<LocalId> {
     }
 }
 
-/// P-MIR-VALIDATOR-A: Bit-vector set over LocalId.
-///
-/// Contract: LocalId i is represented by EXACTLY bit i (no re-numbering of
-/// locals, no declaration-order remapping, no dropping, no merging of
-/// LocalIds). The mathematical set is identical to the previous
-/// HashSet<LocalId>; only the representation changed (O(L/64) word ops
-/// instead of O(L) hash ops). Param semantics, Assign destination semantics,
-/// and Call destination semantics are unchanged (LocalId i still maps to bit i).
-///
-/// Ops required by check_values_defined_before_use: insert, contains,
-/// union_into, eq. No further abstraction.
-///
-/// STATUS (P-MIR-VALIDATOR-A): this bitset representation is the shipped
-/// local-set representation. B (propagation redesign: SCC-aware ordering /
-/// full sweep over back-edges only) is officially DEFERRED to a future
-/// Performance Track with a post-A baseline; it is NOT part of this change.
-/// Known residual: for shapes where locals grow with blocks (e.g. switch-
-/// heavy chains), word-cost still factors blocks^2 × words;
-#[derive(Clone)]
-struct LocalBitSet {
-    words: Vec<u64>,
-}
-
-impl LocalBitSet {
-    /// Allocate an empty bitset with room for `locals` locals (bit i == LocalId i).
-    fn new(locals: usize) -> Self {
-        Self { words: vec![0u64; (locals + 63) / 64] }
-    }
-
-    fn insert(&mut self, i: LocalId) {
-        let w = i >> 6;
-        if let Some(word) = self.words.get_mut(w) {
-            *word |= 1u64 << (i & 63);
-        }
-    }
-
-    fn contains(&self, i: LocalId) -> bool {
-        self.words
-            .get(i >> 6)
-            .map_or(false, |w| w & (1u64 << (i & 63)) != 0)
-    }
-
-    fn union_into(&mut self, other: &Self) {
-        let len = self.words.len().min(other.words.len());
-        for (a, b) in self.words.iter_mut().zip(other.words.iter()).take(len) {
-            *a |= *b;
-        }
-    }
-
-    fn eq(&self, other: &Self) -> bool {
-        self.words == other.words
-    }
-}
-
 /// فحص أن كل قيمة تُستخدم بعد تعريفها (Assign)
 /// تحليل أمامي على CFG: نتابع التعريفات لكل مسار
-///
-/// P-MIR-VALIDATOR-A: def_in/def_out/الحالة تمثيلها bit-vector
-/// (LocalBitSet) بدل HashSet<LocalId>. الخوارزمية نفسها تمامًا: نفس
-/// الـworklist، نفس ترتيب الزيارات، نفس ℓfp — فقط عمليات المجموعة أصبحت
-/// O(L/64). انظر LocalBitSet للـcontract.
 fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockId>) -> Vec<MirValidationError> {
     let mut errors = Vec::new();
 
     let n = mir.blocks.len();
 
     // لكل كتلة: مجموعة المتغيرات المعرفة عند الدخول
-    let mut def_in: Vec<LocalBitSet> = vec![LocalBitSet::new(mir.locals.len()); n];
-    let mut def_out: Vec<LocalBitSet> = vec![LocalBitSet::new(mir.locals.len()); n];
-
-    // C3: build the predecessor adjacency ONCE (O(n + edges)) instead of
-    // re-scanning all n blocks for every block on every fixpoint iteration
-    // (which was O(n^2) per iteration -> O(n^3) total on straight-line
-    // if-chains). Semantics are identical: each block unions exactly the
-    // def_out of its true predecessors.
-    let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (block_id, block) in mir.blocks.iter().enumerate() {
-        let targets = terminator_targets(&block.terminator);
-        for &target in &targets {
-            if target < n {
-                predecessors[target].push(block_id);
-                successors[block_id].push(target);
-            }
-        }
-    }
+    let mut def_in: Vec<HashSet<LocalId>> = vec![HashSet::new(); n];
+    let mut def_out: Vec<HashSet<LocalId>> = vec![HashSet::new(); n];
 
     // Parameters are defined at entry
     if mir.entry < n {
@@ -654,70 +578,52 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
 
     // Converge the dataflow fixpoint BEFORE checking reads, so loop-back edges
     // and later-ordered predecessors have propagated their definitions.
-    // C3: worklist-driven fixpoint. Instead of sweeping every block until no
-    // change (O(iterations x blocks)), only revisit a block when one of its
-    // predecessors' def_out changes. For a straight-line/deeply-nested chain
-    // this collapses from O(n^2)-O(n^3) sweeps to one pass over each changed
-    // edge. The converged def_in/def_out sets are identical to the full sweep.
-    let mut worklist: Vec<usize> = (0..n).filter(|&b| reachable.contains(&b)).collect();
-    let mut in_work: Vec<bool> = vec![false; n];
-    for &b in &worklist { in_work[b] = true; }
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (block_id, block) in mir.blocks.iter().enumerate() {
+            if !reachable.contains(&block_id) { continue; }
 
-    while let Some(block_id) = worklist.pop() {
-        in_work[block_id] = false;
-
-        // Union of predecessors' def_out (walk ONLY true predecessors)
-        let mut new_def_in = LocalBitSet::new(mir.locals.len());
-        for p in &predecessors[block_id] {
-            if reachable.contains(p) {
-                new_def_in.union_into(&def_out[*p]);
-            }
-        }
-        if block_id == mir.entry {
-            for p in 0..mir.param_count {
-                new_def_in.insert(p);
-            }
-        }
-
-        if !new_def_in.eq(&def_in[block_id]) {
-            def_in[block_id] = new_def_in;
-            // def_in changed -> successors may need recomputation; the
-            // def_out recheck below also covers this, but guard explicitly.
-            for &s in &successors[block_id] {
-                if reachable.contains(&s) && !in_work[s] {
-                    in_work[s] = true;
-                    worklist.push(s);
+            // Union of predecessors' def_out
+            let mut new_def_in = HashSet::new();
+            for p in 0..n {
+                let targets = terminator_targets(&mir.blocks[p].terminator);
+                if targets.contains(&block_id) && reachable.contains(&p) {
+                    new_def_in.extend(&def_out[p]);
                 }
             }
-        }
-
-        // Compute def_out by processing instructions
-        let block = &mir.blocks[block_id];
-        let mut state = def_in[block_id].clone();
-        for instr in &block.instructions {
-            // Definitions
-            match instr {
-                Instruction::Assign(Place::Local { local, .. }, _) => { state.insert(*local); }
-                _ => {}
-            }
-        }
-
-        // Call destination is a definition
-        if let Terminator::Call { destination, .. } = &block.terminator {
-            if let Some((place, _)) = destination {
-                let Place::Local { local, .. } = place;
-                state.insert(*local);
-            }
-        }
-
-        if !state.eq(&def_out[block_id]) {
-            def_out[block_id] = state;
-            // def_out changed -> successors may need recomputation of def_in
-            for &s in &successors[block_id] {
-                if reachable.contains(&s) && !in_work[s] {
-                    in_work[s] = true;
-                    worklist.push(s);
+            if block_id == mir.entry {
+                for p in 0..mir.param_count {
+                    new_def_in.insert(p);
                 }
+            }
+
+            if new_def_in != def_in[block_id] {
+                def_in[block_id] = new_def_in;
+                changed = true;
+            }
+
+            // Compute def_out by processing instructions
+            let mut state = def_in[block_id].clone();
+            for instr in &block.instructions {
+                // Definitions
+                match instr {
+                    Instruction::Assign(Place::Local { local, .. }, _) => { state.insert(*local); }
+                    _ => {}
+                }
+            }
+
+            // Call destination is a definition
+            if let Terminator::Call { destination, .. } = &block.terminator {
+                if let Some((place, _)) = destination {
+                    let Place::Local { local, .. } = place;
+                    state.insert(*local);
+                }
+            }
+
+            if def_out[block_id] != state {
+                def_out[block_id] = state;
+                changed = true;
             }
         }
     }
@@ -731,7 +637,7 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
             // Check reads — each read local must be defined
             for &l in &instruction_uses(instr) {
                 if l >= mir.locals.len() { continue; }
-                if !state.contains(l) && l >= mir.param_count {
+                if !state.contains(&l) && l >= mir.param_count {
                     errors.push(MirValidationError {
                         message: format!("Local {} read before being assigned at b{}:{}", l, block_id, j),
                         block: Some(block_id),
@@ -750,7 +656,7 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
         // Check terminator reads
         for &l in &terminator_reads(&block.terminator) {
             if l >= mir.locals.len() { continue; }
-            if !state.contains(l) && l >= mir.param_count {
+            if !state.contains(&l) && l >= mir.param_count {
                 let err_idx = block.instructions.len();
                 errors.push(MirValidationError {
                     message: format!("Local {} read before being assigned in b{} terminator", l, block_id),
@@ -1799,361 +1705,5 @@ mod tests {
         }
         let result = validate_mir_function(&mir);
         assert!(result.valid, "Valid multi-block must pass: {:?}", result.errors);
-    }
-
-    // =====================================================================
-    // P-MIR-VALIDATOR-A permanent gates
-    //
-    // 1. test_bitset_differential_hashset  — pure LocalBitSet vs HashSet
-    //    at the set-representation level (random ops).
-    // 2. test_a2_differential_oracle       — CFG-level: real validator vs
-    //    a fresh HashSet replica on two synthetic graphs (branch-chain
-    //    and loop). Error SETS must match exactly.
-    // 3. test_a2_complexity_gate           — structural/instructional:
-    //    builds n=128/256 diamond-chains in-memory (no parser), runs
-    //    the HashSets replica with counters, asserts deterministic
-    //    bounds: pops ∝ blocks², total_ops ∝ blocks²×words.
-    // =====================================================================
-
-    /// Pure representation-level differential: LocalBitSet vs HashSet<usize>.
-    #[test]
-    fn test_bitset_differential_hashset() {
-        use std::collections::HashSet;
-        let mut rng_state: u64 = 12345;
-        let mut rng = || {
-            rng_state ^= rng_state << 13;
-            rng_state ^= rng_state >> 7;
-            rng_state ^= rng_state << 17;
-            rng_state
-        };
-        let n_locals = 200usize;
-        let mut bs = LocalBitSet::new(n_locals);
-        let mut hs: HashSet<usize> = HashSet::new();
-        for step in 0..2000 {
-            let op = rng() % 3;
-            let i = (rng() as usize) % n_locals;
-            match op {
-                0 => { bs.insert(i); hs.insert(i); }
-                1 => assert_eq!(bs.contains(i), hs.contains(&i), "contains({}) diverged at step {}", i, step),
-                _ => {
-                    let mut bs2 = LocalBitSet::new(n_locals);
-                    let mut hs2: HashSet<usize> = HashSet::new();
-                    for _ in 0..20 {
-                        let j = (rng() as usize) % n_locals;
-                        bs2.insert(j);
-                        hs2.insert(j);
-                    }
-                    bs.union_into(&bs2);
-                    hs.extend(&hs2);
-                }
-            }
-            if step % 50 == 0 {
-                for k in 0..n_locals {
-                    assert_eq!(bs.contains(k), hs.contains(&k), "equiv check failed at local {} step {}", k, step);
-                }
-            }
-        }
-        for k in 0..n_locals {
-            assert_eq!(bs.contains(k), hs.contains(&k), "final equiv at local {}", k);
-        }
-    }
-
-    // --- Helpers for CFG-level permanent gates ---
-
-    /// Diamond-chain CFG: per step k: SwitchInt cond → then_k | else_k →
-    /// merge_k → next cond. Each arm Assigns local k. Params=0, no reads,
-    /// so zero read-before-assigned errors. Blocks = 4n.
-    fn build_diamond_chain(n: usize) -> MirFunction {
-        let mut mir = MirFunction::new();
-        for _ in 0..n { mir.add_local(TypeId(1), Mutability::Immutable, None); }
-        let entry = mir.add_block();
-        mir.entry = entry;
-        let mut last_merge: Option<usize> = None;
-        for k in 0..n {
-            let cond = if k == 0 { entry } else { mir.add_block() };
-            let then_b = mir.add_block();
-            let else_b = mir.add_block();
-            let merge = mir.add_block();
-            if let Some(b) = mir.blocks.get_mut(then_b) {
-                b.push_instruction(Instruction::Assign(
-                    Place::local_only(k),
-                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
-                ));
-                b.terminator = Terminator::Goto(merge);
-            }
-            if let Some(b) = mir.blocks.get_mut(else_b) {
-                b.push_instruction(Instruction::Assign(
-                    Place::local_only(k),
-                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(99))),
-                ));
-                b.terminator = Terminator::Goto(merge);
-            }
-            if let Some(b) = mir.blocks.get_mut(merge) {
-                b.terminator = Terminator::Return { value: None };
-            }
-            if let Some(b) = mir.blocks.get_mut(cond) {
-                b.terminator = Terminator::SwitchInt {
-                    discr: Operand::Constant(TypeId(0), Constant::Int(1)),
-                    targets: vec![(1, then_b)],
-                    otherwise: else_b,
-                };
-            }
-            if let Some(pm) = last_merge {
-                if let Some(b) = mir.blocks.get_mut(pm) {
-                    b.terminator = Terminator::Goto(cond);
-                }
-            }
-            last_merge = Some(merge);
-        }
-        mir
-    }
-
-    /// Loop CFG: entry → header; header SwitchInt (const) → body chain →
-    /// header back-edge | exit → Return. Each body_k Assigns local k.
-    /// Back-edge + fresh defs exercise the loop fixpoint.
-    fn build_loop_graph(n: usize) -> MirFunction {
-        let mut mir = MirFunction::new();
-        for _ in 0..n { mir.add_local(TypeId(1), Mutability::Immutable, None); }
-        let entry = mir.add_block();
-        let header = mir.add_block();
-        let exit = mir.add_block();
-        mir.entry = entry;
-        if let Some(b) = mir.blocks.get_mut(entry) {
-            b.terminator = Terminator::Goto(header);
-        }
-        if let Some(b) = mir.blocks.get_mut(exit) {
-            b.terminator = Terminator::Return { value: None };
-        }
-        if let Some(b) = mir.blocks.get_mut(header) {
-            b.terminator = Terminator::SwitchInt {
-                discr: Operand::Constant(TypeId(0), Constant::Int(1)),
-                targets: vec![],
-                otherwise: exit,
-            };
-        }
-        let mut prev: Option<usize> = None;
-        for k in 0..n {
-            let blk = mir.add_block();
-            if k == 0 {
-                if let Some(b) = mir.blocks.get_mut(header) {
-                    b.terminator = Terminator::SwitchInt {
-                        discr: Operand::Constant(TypeId(0), Constant::Int(1)),
-                        targets: vec![(1, blk)],
-                        otherwise: exit,
-                    };
-                }
-            }
-            if let Some(b) = mir.blocks.get_mut(blk) {
-                b.push_instruction(Instruction::Assign(
-                    Place::local_only(k),
-                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(k as i64))),
-                ));
-            }
-            if let Some(p) = prev {
-                if let Some(b) = mir.blocks.get_mut(p) {
-                    b.terminator = Terminator::Goto(blk);
-                }
-            }
-            prev = Some(blk);
-        }
-        if let Some(p) = prev {
-            if let Some(b) = mir.blocks.get_mut(p) {
-                b.terminator = Terminator::Goto(header);
-            }
-        }
-        mir
-    }
-
-    /// Exactly replicate check_values_defined_before_use semantics using
-    /// HashSet<usize> (NOT LocalBitSet). Returns sorted error messages.
-    fn replica_check(mir: &MirFunction) -> Vec<String> {
-        use std::collections::HashSet;
-        let n = mir.blocks.len();
-        let mut def_in: Vec<HashSet<usize>> = vec![HashSet::new(); n];
-        let mut def_out: Vec<HashSet<usize>> = vec![HashSet::new(); n];
-        let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); n];
-        let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
-        for (bid, blk) in mir.blocks.iter().enumerate() {
-            for &t in &terminator_targets(&blk.terminator) {
-                if t < n { predecessors[t].push(bid); successors[bid].push(t); }
-            }
-        }
-        let reachable = compute_reachable_blocks(mir);
-        if mir.entry < n {
-            for p in 0..mir.param_count { def_in[mir.entry].insert(p); }
-        }
-        let mut worklist: Vec<usize> = (0..n).filter(|&b| reachable.contains(&b)).collect();
-        let mut in_work: Vec<bool> = vec![false; n];
-        for &b in &worklist { in_work[b] = true; }
-        while let Some(bid) = worklist.pop() {
-            in_work[bid] = false;
-            let mut new_def_in = HashSet::new();
-            for p in &predecessors[bid] {
-                if reachable.contains(p) { new_def_in.extend(&def_out[*p]); }
-            }
-            if bid == mir.entry {
-                for p in 0..mir.param_count { new_def_in.insert(p); }
-            }
-            if new_def_in != def_in[bid] {
-                def_in[bid] = new_def_in;
-                for &s in &successors[bid] {
-                    if reachable.contains(&s) && !in_work[s] { in_work[s] = true; worklist.push(s); }
-                }
-            }
-            let blk = &mir.blocks[bid];
-            let mut state = def_in[bid].clone();
-            for instr in &blk.instructions {
-                if let Instruction::Assign(Place::Local { local, .. }, _) = instr { state.insert(*local); }
-            }
-            if let Terminator::Call { destination, .. } = &blk.terminator {
-                if let Some((Place::Local { local, .. }, _)) = destination { state.insert(*local); }
-            }
-            if def_out[bid] != state {
-                def_out[bid] = state;
-                for &s in &successors[bid] {
-                    if reachable.contains(&s) && !in_work[s] { in_work[s] = true; worklist.push(s); }
-                }
-            }
-        }
-        let mut errors: Vec<String> = Vec::new();
-        for (bid, blk) in mir.blocks.iter().enumerate() {
-            if !reachable.contains(&bid) { continue; }
-            let mut state = def_in[bid].clone();
-            for (j, instr) in blk.instructions.iter().enumerate() {
-                for &l in &instruction_uses(instr) {
-                    if l >= mir.locals.len() { continue; }
-                    if !state.contains(&l) && l >= mir.param_count {
-                        errors.push(format!("Local {} read before being assigned at b{}:{}", l, bid, j));
-                    }
-                }
-                if let Instruction::Assign(Place::Local { local, .. }, _) = instr { state.insert(*local); }
-            }
-            for &l in &terminator_reads(&blk.terminator) {
-                if l >= mir.locals.len() { continue; }
-                if !state.contains(&l) && l >= mir.param_count {
-                    errors.push(format!("Local {} read before being assigned in b{} terminator", l, bid));
-                }
-            }
-        }
-        errors.sort();
-        errors
-    }
-
-    // --- CFG-level differential oracle: real bitset vs HashSet replica ---
-    #[test]
-    fn test_a2_differential_oracle() {
-        let cases = vec![
-            ("diamond4", build_diamond_chain(4)),
-            ("diamond16", build_diamond_chain(16)),
-            ("loop4", build_loop_graph(4)),
-            ("loop8", build_loop_graph(8)),
-        ];
-        for (tag, mir) in cases {
-            let reachable = compute_reachable_blocks(&mir);
-            let mut real: Vec<String> = check_values_defined_before_use(&mir, &reachable)
-                .into_iter().map(|e| e.message).collect();
-            real.sort();
-            let replica = replica_check(&mir);
-            assert_eq!(real, replica, "{}: real vs replica diverge", tag);
-        }
-    }
-
-    // --- Structural complexity gate (deterministic, no wall-clock) ---
-    #[test]
-    fn test_a2_complexity_gate() {
-        #[derive(Default)]
-        struct C { pops: u64, union: u64, eq_w: u64, clone_w: u64, ins: u64 }
-        fn count_ops(mir: &MirFunction) -> C {
-            use std::collections::HashSet;
-            let n = mir.blocks.len();
-            let w = if mir.locals.len() == 0 { 1 } else { (mir.locals.len() + 63) / 64 };
-            let mut def_in: Vec<Vec<u64>> = vec![vec![0; w]; n];
-            let mut def_out: Vec<Vec<u64>> = vec![vec![0; w]; n];
-            let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); n];
-            let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
-            let mut reachable: HashSet<usize> = HashSet::new();
-            let mut stack = vec![mir.entry];
-            while let Some(b) = stack.pop() {
-                if reachable.contains(&b) { continue; }
-                reachable.insert(b);
-                if let Some(blk) = mir.blocks.get(b) {
-                    for &t in &terminator_targets(&blk.terminator) {
-                        if t < n && !reachable.contains(&t) { stack.push(t); }
-                    }
-                }
-            }
-            for (bid, blk) in mir.blocks.iter().enumerate() {
-                for &t in &terminator_targets(&blk.terminator) {
-                    if t < n { predecessors[t].push(bid); successors[bid].push(t); }
-                }
-            }
-            let mut c = C::default();
-            let ins_bit = |set: &mut Vec<u64>, i: usize| { set[i >> 6] |= 1u64 << (i & 63); };
-            if mir.entry < n { for p in 0..mir.param_count { ins_bit(&mut def_in[mir.entry], p); c.ins += 1; } }
-            let mut worklist: Vec<usize> = (0..n).filter(|&b| reachable.contains(&b)).collect();
-            let mut in_work = vec![false; n];
-            for &b in &worklist { in_work[b] = true; }
-            while let Some(bid) = worklist.pop() {
-                in_work[bid] = false; c.pops += 1;
-                let mut new_def_in = vec![0u64; w];
-                for p in &predecessors[bid] {
-                    if reachable.contains(p) {
-                        let len = new_def_in.len().min(def_out[*p].len());
-                        for (a, b) in new_def_in.iter_mut().zip(def_out[*p].iter()).take(len) { *a |= *b; }
-                        c.union += len as u64;
-                    }
-                }
-                if bid == mir.entry { for p in 0..mir.param_count { ins_bit(&mut new_def_in, p); c.ins += 1; } }
-                c.eq_w += new_def_in.len() as u64;
-                if new_def_in != def_in[bid] {
-                    def_in[bid] = new_def_in;
-                    for &s in &successors[bid] {
-                        if reachable.contains(&s) && !in_work[s] { in_work[s] = true; worklist.push(s); }
-                    }
-                }
-                c.clone_w += def_in[bid].len() as u64;
-                let mut state = def_in[bid].clone();
-                let blk = &mir.blocks[bid];
-                for instr in &blk.instructions {
-                    if let Instruction::Assign(Place::Local { local, .. }, _) = instr { ins_bit(&mut state, *local); c.ins += 1; }
-                }
-                if let Terminator::Call { destination, .. } = &blk.terminator {
-                    if let Some((Place::Local { local, .. }, _)) = destination { ins_bit(&mut state, *local); c.ins += 1; }
-                }
-                c.eq_w += state.len() as u64;
-                if def_out[bid] != state {
-                    def_out[bid] = state;
-                    for &s in &successors[bid] {
-                        if reachable.contains(&s) && !in_work[s] { in_work[s] = true; worklist.push(s); }
-                    }
-                }
-            }
-            c
-        }
-
-        let mir128 = build_diamond_chain(128);
-        let mir256 = build_diamond_chain(256);
-        let reachable128 = compute_reachable_blocks(&mir128);
-        let mut real_errs: Vec<String> = check_values_defined_before_use(&mir128, &reachable128)
-            .into_iter().map(|e| e.message).collect();
-        real_errs.sort();
-        let mut rep_errs = replica_check(&mir128);
-        rep_errs.sort();
-        assert_eq!(real_errs, rep_errs, "gate parity at 128");
-
-        let c128 = count_ops(&mir128);
-        let c256 = count_ops(&mir256);
-        let b128 = mir128.blocks.len();
-        let b256 = mir256.blocks.len();
-        let total128 = c128.union + c128.eq_w + c128.clone_w + c128.ins;
-        let total256 = c256.union + c256.eq_w + c256.clone_w + c256.ins;
-        let br = b256 as f64 / b128 as f64;
-        let pr = c256.pops as f64 / c128.pops as f64;
-        let tr = total256 as f64 / total128 as f64;
-        assert!(br > 1.9 && br < 2.1, "block doubling: {}", br);
-        assert!(pr <= 4.5, "pops grew {:.2}× (want ≤4.5≈blocks²)", pr);
-        assert!(tr <= 9.0, "ops grew {:.2}× (want ≤9.0≈blocks²×words)", tr);
-        assert!(c128.pops <= (b128 as f64 * b128 as f64 * 0.30) as u64,
-            "pops {} > 0.30·blocks² {}", c128.pops, (b128 as f64 * b128 as f64 * 0.30) as u64);
     }
 }

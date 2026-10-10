@@ -232,10 +232,10 @@ const C3_LOOP: &[Probe] = &[
         note: "Shahin-style for loop = allowed",
     },
     Probe {
-        name: "c3_4b_cfor_loop_analyzed",
+        name: "c3_4b_cfor_loop_no_semantic",
         src: "دالة main() -> عدد { لكل (س = 0; س < 5; س = س + 1) { اطبع(س) }; ارجع 0 }",
         expect_ok: true,
-        note: "E4-FINDING-04 CLOSED (C4.4): C-style for = Node::CStyleForStatement, converted + analyzed by keep arena visitors",
+        note: "E4-FINDING-04: C-style for loop parsed but NOT analyzed by arena visitor",
     },
     Probe {
         name: "c3_5_while_num_condition",

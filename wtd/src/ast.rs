@@ -1183,7 +1183,6 @@ impl Statement for StructStatement {
 pub struct StructLiteral {
     pub token: Token,
     pub struct_type: Identifier,
-    pub generic_args: Vec<String>,
     pub fields: Vec<StructFieldValue>,
     pub span: SourceSpan,
 }

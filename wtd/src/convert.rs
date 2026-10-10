@@ -44,14 +44,12 @@ pub fn convert_program_with_resolver(
     for stmt in &program.statements {
         if let Some(s) = stmt.as_any().downcast_ref::<StructStatement>() {
             if !s.methods.is_empty() {
-                let struct_span = real_span(spans, s.span, resolver);
                 let type_name = arena.alloc(Node::Identifier { name: pool.intern(&s.name.value), span: real_span(spans, s.name.span, resolver) });
-                let generics = convert_type_params(&s.type_params, &mut arena, pool, spans, resolver, struct_span);
                 let mut methods = Vec::new();
                 for m in &s.methods {
                     methods.push(convert_stmt(m.as_ref(), &mut arena, pool, spans, resolver));
                 }
-                stmt_ids.push(arena.alloc(Node::ImplDeclaration { type_name, trait_name: None, generics, target_pattern: None, methods, associated_types: Vec::new(), is_public: true, span: struct_span }));
+                stmt_ids.push(arena.alloc(Node::ImplDeclaration { type_name, trait_name: None, generics: Vec::new(), target_pattern: None, methods, associated_types: Vec::new(), is_public: true, span: real_span(spans, s.span, resolver) }));
             }
         }
     }
@@ -72,34 +70,6 @@ fn real_span(spans: &mut crate::intern::SpanTable, src: SourceSpan, resolver: &d
         Some((sl, sc, el, ec)) => spans.alloc(Span::new(sl, sc, el, ec, crate::intern::FileId(src.file.as_u32() as usize))),
         None => spans.alloc(Span::dummy()),
     }
-}
-
-/// G1: single conversion of a struct's type params into arena `Node::GenericParam`
-/// nodes, shared by `StructDeclaration` and the inline `ImplDeclaration` pass so the
-/// struct generic context is preserved for the impl methods.
-fn convert_type_params(
-    type_params: &[crate::ast::TypeParameter],
-    arena: &mut Arena<Node>,
-    pool: &mut InternPool,
-    spans: &mut crate::intern::SpanTable,
-    resolver: &dyn SourceSpanResolver,
-    span: SpanId,
-) -> Vec<NodeId> {
-    type_params
-        .iter()
-        .map(|tp| {
-            let bounds: Vec<NodeId> = tp.bounds.iter().map(|b| {
-                arena.alloc(Node::TypeAnnotation { name: pool.intern(&b.value), params: Vec::new(), span })
-            }).collect();
-            let const_type = match &tp.kind {
-                crate::ast::TypeParameterKind::Const { ty } => ty.as_ref().map(|t| {
-                    arena.alloc(Node::TypeAnnotation { name: pool.intern(&t.value), params: Vec::new(), span })
-                }),
-                _ => None,
-            };
-            arena.alloc(Node::GenericParam { name: pool.intern(&tp.name.value), bounds, const_type, where_clause: None, variance: Variance::Invariant, span })
-        })
-        .collect()
 }
 
 fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut InternPool, spans: &mut crate::intern::SpanTable, resolver: &dyn SourceSpanResolver) -> NodeId {
@@ -217,7 +187,18 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
             let type_annotation = arena.alloc(Node::TypeAnnotation { name: pool.intern(&f.field_type.value), params: Vec::new(), span });
             fields.push(arena.alloc(Node::StructField { name: fname, type_annotation, is_public: false, span }));
         }
-        let generics = convert_type_params(&s.type_params, arena, pool, spans, resolver, span);
+        let generics: Vec<NodeId> = s.type_params.iter().map(|tp| {
+            let bounds: Vec<NodeId> = tp.bounds.iter().map(|b| {
+                arena.alloc(Node::TypeAnnotation { name: pool.intern(&b.value), params: Vec::new(), span })
+            }).collect();
+            let const_type = match &tp.kind {
+                crate::ast::TypeParameterKind::Const { ty } => ty.as_ref().map(|t| {
+                    arena.alloc(Node::TypeAnnotation { name: pool.intern(&t.value), params: Vec::new(), span })
+                }),
+                _ => None,
+            };
+            arena.alloc(Node::GenericParam { name: pool.intern(&tp.name.value), bounds, const_type, where_clause: None, variance: Variance::Invariant, span })
+        }).collect();
         arena.alloc(Node::StructDeclaration { name, fields, is_public: s.is_public, span, generics })
     } else if let Some(s) = any.downcast_ref::<EnumStatement>() {
         let span = real_span(spans, s.span, resolver);
@@ -338,16 +319,12 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
     } else if let Some(s) = any.downcast_ref::<UnsafeBlockStatement>() {
         convert_stmt(&s.body, arena, pool, spans, resolver)
     } else if let Some(s) = any.downcast_ref::<CForStatement>() {
-        // C4.4: produce the canonical Node::CStyleForStatement instead of the
-        // old silent flattening to ForStatement("", 0..0) (E4-FINDING-04).
-        // semantic_arena.visit_c_style_for_statement + arena_to_mir lowering
-        // already exist and consume this node; visitors #4/#5 complete it.
         let span = real_span(spans, s.span, resolver);
-        let init = s.init.as_ref().map(|i| convert_stmt(i.as_ref(), arena, pool, spans, resolver));
-        let condition = s.condition.as_ref().map(|c| convert_expr(c.as_ref(), arena, pool, spans, resolver));
-        let update = s.update.as_ref().map(|u| convert_expr(u.as_ref(), arena, pool, spans, resolver));
+        let variable = arena.alloc(Node::Identifier { name: pool.intern(""), span });
+        let iterable = arena.alloc(Node::NumberLiteral { value: 0, span });
+        let end = arena.alloc(Node::NumberLiteral { value: 0, span });
         let body = convert_stmt(&s.body, arena, pool, spans, resolver);
-        arena.alloc(Node::CStyleForStatement { init, condition, update, body, span })
+        arena.alloc(Node::ForStatement { variable, iterable, end, body, span })
     } else if let Some(s) = any.downcast_ref::<SwitchStatement>() {
         let span = real_span(spans, s.span, resolver);
         let value = convert_expr(s.discriminant.as_ref(), arena, pool, spans, resolver);
@@ -485,7 +462,7 @@ fn convert_expr(expr: &dyn Expression, arena: &mut Arena<Node>, pool: &mut Inter
             let value = convert_expr(f.value.as_ref(), arena, pool, spans, resolver);
             fields.push(arena.alloc(Node::StructFieldValue { name: fname, value, span }));
         }
-        arena.alloc(Node::StructLiteral { name, generic_args: e.generic_args.clone(), fields, span })
+        arena.alloc(Node::StructLiteral { name, fields, span })
     } else if let Some(e) = any.downcast_ref::<FieldAccess>() {
         let span = real_span(spans, e.span, resolver);
         let field = pool.intern(&e.field.value);

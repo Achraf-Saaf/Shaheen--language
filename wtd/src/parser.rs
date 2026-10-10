@@ -392,50 +392,6 @@ impl<'a> Parser<'a> {
         false
     }
 
-    // Non-consuming probe: `Identifier < type_args > {` must hold for the
-    // generic struct literal path. Reads ahead on a cloned lexer so the real
-    // cursor state (cur_token/peek_token/token_pos) is never disturbed. The
-    // accepted type-argument tokens are exactly the ones parse_type_name /
-    // parse_turbofish_call already accept — no new whitelist.
-    fn probe_matches_generic_struct_literal(&self) -> bool {
-        if !matches!(self.peek_token, Token::Lt) {
-            return false;
-        }
-        // `Shr` lexes `>>` (two adjacent `>`), so nested-generic closers arrive
-        // fused. Mirror parse_type_name: every `Shr` half closes one `<` level.
-        // Whenever a closing half brings depth to 0, the argument list is sealed —
-        // the token after it must be `{`.
-        let mut probe = self.l.clone();
-        let mut depth: i32 = 0;
-        let mut seen_type = false;
-        loop {
-            let t = probe.next_token();
-            match t {
-                Token::Identifier(_) | Token::Type(_) | Token::Number(_) => seen_type = true,
-                Token::Comma => {
-                    if depth == 0 {
-                        if !seen_type { return false; }
-                        seen_type = false;
-                    }
-                }
-                Token::Lt | Token::Shl => {
-                    depth += if matches!(t, Token::Shl) { 2 } else { 1 };
-                }
-                Token::Gt | Token::Shr => {
-                    for _ in 0..if matches!(t, Token::Shr) { 2 } else { 1 } {
-                        if depth == 0 {
-                            if !seen_type { return false; }
-                            return matches!(probe.next_token(), Token::LBrace);
-                        }
-                        depth -= 1;
-                    }
-                }
-                Token::EOF => return false,
-                _ => return false,
-            }
-        }
-    }
-
     fn parse_type_params_list(&mut self) -> Vec<TypeParameter> {
         if self.peek_token_is(Token::Lt) {
             self.next_token(); // consume <
@@ -1365,97 +1321,11 @@ impl<'a> Parser<'a> {
                 } else { false }
             } else { false };
 
-            let is_generic_struct_literal: bool = if !self.in_condition && matches!(self.peek_token, Token::Lt) {
-                if let Some(ref left) = left_exp {
-                    if let Some(id) = left.as_any().downcast_ref::<Identifier>() {
-                        !self.is_keyword(&id.value) && self.probe_matches_generic_struct_literal()
-                    } else { false }
-                } else { false }
-            } else { false };
-
-            if is_struct_literal || is_generic_struct_literal {
-                // This is a struct literal like "Type { ... }" or "Type<Args> { ... }"
+            if is_struct_literal {
+                // This is a struct literal like "Type { ... }"
                 
                 // Extract the type name
                 let struct_type = left_exp.as_ref().expect("[ICE-023] INV-P1 violated: struct literal without left expression").as_any().downcast_ref::<Identifier>().expect("[ICE-023] INV-P1 violated: struct literal type is not an Identifier").clone();
-                
-                // For generic struct literals the current token is '<'; consume the
-                // explicit type arguments first (same model as CallExpression.generic_args).
-                let mut generic_args = Vec::new();
-                if is_generic_struct_literal {
-                    self.next_token(); // consume '<' (cur_token is '<')
-                    self.next_token(); // now at first type argument
-                    // GAP1-P1: explicit type args may themselves be NESTED generic
-                    // type names — `قائمة<قائمة<عدد>>`. This scanner collects each
-                    // arg as its canonical string (e.g. "قائمه<عدد>"), tracking `<`
-                    // depth so only top-level `,`/`>` split/terminate the arg list.
-                    let mut current = String::new();
-                    let mut depth: i32 = 0;
-                    loop {
-                        match &self.cur_token {
-                            Token::Identifier(_) | Token::Type(_) => {
-                                current.push_str(&Parser::identifier_value_from_token(&self.cur_token));
-                            }
-                            Token::Number(ref n) => current.push_str(&n.to_string()),
-                            Token::Lt => {
-                                current.push('<');
-                                depth += 1;
-                            }
-                            Token::Shl => {
-                                // `<<` = two adjacent `<` — both open nesting levels.
-                                current.push_str("<<");
-                                depth += 2;
-                            }
-                            Token::Gt => {
-                                if depth == 0 {
-                                    // Top-level close — leave cur ON '>' so the
-                                    // caller's two next_token() calls land on '{'
-                                    // then the first field (same contract as before).
-                                    break;
-                                }
-                                current.push('>');
-                                depth -= 1;
-                            }
-                            Token::Shr => {
-                                // `>>` = two adjacent '>', each closing one level.
-                                // For `قائمة<قائمة<عدد>>` the first half closes the
-                                // nested arg; the second half IS this list's own
-                                // close (break, leave cur ON Shr for the caller).
-                                let mut half = 0;
-                                while half < 2 && depth > 0 {
-                                    current.push('>');
-                                    depth -= 1;
-                                    half += 1;
-                                }
-                                if half < 2 {
-                                    if !current.is_empty() {
-                                        generic_args.push(std::mem::take(&mut current));
-                                    }
-                                    break;
-                                }
-                            }
-                            Token::Comma => {
-                                if depth > 0 {
-                                    current.push(',');
-                                } else {
-                                    if current.is_empty() {
-                                        self.push_error(format!("خطأ: معامل نوع فارغ في البنية العامة {:?}", self.cur_token));
-                                        return left_exp;
-                                    }
-                                    generic_args.push(std::mem::take(&mut current));
-                                }
-                            }
-                            _ => {
-                                self.push_error(format!("خطأ: نتوقع اسم نوع في معاملات البنية العامة، لكن وجدنا {:?}", self.cur_token));
-                                return left_exp;
-                            }
-                        }
-                        self.next_token();
-                    }
-                    if !current.is_empty() {
-                        generic_args.push(current);
-                    }
-                }
                 
                 // Advance past the identifier and the {
                 self.next_token(); // now at {
@@ -1516,7 +1386,6 @@ impl<'a> Parser<'a> {
     span: SourceSpan::default(),
                     token: Token::Struct,
                     struct_type: struct_type,
-                    generic_args,
                     fields,
                 }));
                 continue;
@@ -2519,23 +2388,6 @@ impl<'a> Parser<'a> {
                 }))
             } else {
                 // This is a regular index: [index]
-                if self.peek_token_is(Token::Comma) {
-                    // PARSER-DIAG-01: a comma after a single index expression is invalid
-                    // grammar (an array literal must start with `[`). Emit exactly ONE
-                    // targeted diagnostic, then consume through the closing `]` so the
-                    // statement-level recovery produces no follow-up cascade.
-                    self.push_error(format!(
-                        "خطأ: الفهرسة تقبل تعبيرًا واحدًا فقط؛ استخدم [العناصر، ...] للمصفوفة الحرفية (pos:{})",
-                        self.token_pos
-                    ));
-                    while !self.peek_token_is(Token::RBracket) && self.peek_token != Token::EOF {
-                        self.next_token();
-                    }
-                    if self.peek_token_is(Token::RBracket) {
-                        self.next_token();
-                    }
-                    return None;
-                }
                 if !self.expect_peek(Token::RBracket) {
                     return None;
                 }
@@ -4213,60 +4065,5 @@ use crate::source_manager::FileId;
         // Unclosed nested blocks
         assert_parsing_terminates("دالة اختبار() { إذا (صحيح) {");
         assert_parsing_terminates("هيكل نقطة { دالة () {");
-    }
-
-    // ── GAP1 / P1-A: Parser AST contract ─────────────────────────────
-    // `قائمة<عدد> { ... }` must classify as Node::StructLiteral with explicit
-    // generic_args, NOT as InfixExpression. Negative: `<` comparisons remain
-    // infix.
-
-    fn parse_first_expr_gap1(input: &str) -> Box<dyn Expression> {
-        let l = Lexer::new(input);
-        let mut _session = CompilerSession::default();
-        let mut p = Parser::new(l, &mut _session, FileId::new());
-        let program = p.parse_program();
-        check_parser_errors(&p);
-        let expr_stmt = program.statements[0]
-            .as_any()
-            .downcast_ref::<ExpressionStatement>()
-            .expect("expected ExpressionStatement");
-        expr_stmt.expression.as_ref().expect("non-empty expression").clone_box()
-    }
-
-    #[test]
-    fn gap1_p1a_generic_struct_literal_single_arg() {
-        let e = parse_first_expr_gap1("قائمة<عدد> { عنصر: 5 }");
-        let lit = e.as_any().downcast_ref::<StructLiteral>()
-            .expect("GAP1/P1-A: قائمة<عدد> { ... } must be a StructLiteral, got InfixExpression");
-        assert_eq!(lit.struct_type.value, "قائمه", "lexer-canonical struct type name");
-        assert_eq!(lit.generic_args, vec!["عدد".to_string()]);
-        assert_eq!(lit.fields.len(), 1);
-        assert_eq!(lit.fields[0].name.value, "عنصر");
-    }
-
-    #[test]
-    fn gap1_p1a_generic_struct_literal_text_arg() {
-        let e = parse_first_expr_gap1("قائمة<نص> { عنصر: 5 }");
-        let lit = e.as_any().downcast_ref::<StructLiteral>()
-            .expect("GAP1/P1-A: قائمة<نص> { ... } must be a StructLiteral");
-        assert_eq!(lit.generic_args, vec!["نص".to_string()]);
-    }
-
-    #[test]
-    fn gap1_p1a_generic_struct_literal_two_args() {
-        let e = parse_first_expr_gap1("جزء<عدد، نص> { }");
-        let lit = e.as_any().downcast_ref::<StructLiteral>()
-            .expect("GAP1/P1-A: multi-arg generic struct literal must be a StructLiteral");
-        assert_eq!(lit.generic_args, vec!["عدد".to_string(), "نص".to_string()]);
-    }
-
-    #[test]
-    fn gap1_p1a_lt_stays_infix() {
-        for input in ["ا < 5", "ا < ب", "ا < ب { }"] {
-            let e = parse_first_expr_gap1(input);
-            let inf = e.as_any().downcast_ref::<InfixExpression>()
-                .expect(&format!("GAP1/P1-A: '{input}' must stay an InfixExpression"));
-            assert_eq!(inf.operator, "<", "operator for '{input}'");
-        }
     }
 }

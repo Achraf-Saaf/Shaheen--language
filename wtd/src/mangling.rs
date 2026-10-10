@@ -3,7 +3,6 @@
 // Both arena_to_mir.rs and ast_to_mir.rs should delegate to this module.
 
 use crate::const_eval::{ConstBinaryOp, ConstExpr, ConstValue};
-use crate::name_sanitizer::NameSanitizer;
 use crate::semantic::ShahinType;
 use std::collections::HashMap;
 
@@ -29,37 +28,7 @@ pub fn shahin_type_encoding(t: &ShahinType) -> String {
                 None => format!("arr_{}_d", inner_enc), // 'd' for dynamic-sized
             }
         }
-        // Composite/non-primitive types MUST yield DISTINCT deterministic
-        // encodings. Previously the catch-all collapsed every composite to "unk",
-        // causing SHAMELESS collisions: two different structs instantiating the
-        // same generic both mangled to `fn__unk` (duplicate MIR fn names, broken
-        // E16 "distinct types -> distinct instances"). M-H hardening fix.
-        ShahinType::TypeVar(_) | ShahinType::Unknown => "unk".to_string(),
-        ShahinType::Struct(name, _) => format!("s_{}", NameSanitizer::sanitize(name)),
-        ShahinType::Enum(name, _) => format!("e_{}", NameSanitizer::sanitize(name)),
-        ShahinType::EnumVariant(type_name, variant) => format!(
-            "ev_{}_{}",
-            NameSanitizer::sanitize(type_name),
-            NameSanitizer::sanitize(variant)
-        ),
-        ShahinType::Generic(name, args) => {
-            let args_suffix: Vec<String> = args.iter().map(shahin_type_encoding).collect();
-            format!("g_{}{}", NameSanitizer::sanitize(name), args_suffix.join("_"))
-        }
-        ShahinType::TraitObject(name) => format!("dyn_{}", NameSanitizer::sanitize(name)),
-        ShahinType::Function(params, ret) => {
-            let p: Vec<String> = params.iter().map(shahin_type_encoding).collect();
-            format!("fn_{}_{}", p.join("_"), shahin_type_encoding(ret))
-        }
-        ShahinType::Future(inner) => format!("fut_{}", shahin_type_encoding(inner)),
-        ShahinType::Pointer(inner) => format!("ptr_{}", shahin_type_encoding(inner)),
-        ShahinType::Region(inner) => format!("reg_{}", shahin_type_encoding(inner)),
-        ShahinType::Ref(inner, is_mut) => {
-            format!("ref_{}{}", shahin_type_encoding(inner), if *is_mut { "m" } else { "" })
-        }
-        ShahinType::Optional(inner) => format!("opt_{}", shahin_type_encoding(inner)),
-        ShahinType::Send => "snd".to_string(),
-        ShahinType::Sync => "sync".to_string(),
+        _ => "unk".to_string(),
     }
 }
 
@@ -151,31 +120,6 @@ mod tests {
     fn test_shahin_type_encoding_unknown_fallback() {
         assert_eq!(shahin_type_encoding(&ShahinType::TypeVar(0)), "unk");
         assert_eq!(shahin_type_encoding(&ShahinType::Unknown), "unk");
-    }
-
-    #[test]
-    fn test_shahin_type_encoding_composites_are_distinct() {
-        // M-H hardening: composite types must NOT collapse to a shared "unk"
-        // suffix. Two distinct structs instantiating the same generic previously
-        // both mangled to `fn__unk` -> duplicate MIR fn names. Regression pin.
-        let struct_a = ShahinType::Struct("نقطة".to_string(), vec![]);
-        let struct_b = ShahinType::Struct("خط".to_string(), vec![]);
-        let enc_struct_a = shahin_type_encoding(&struct_a);
-        let enc_struct_b = shahin_type_encoding(&struct_b);
-        assert_ne!(enc_struct_a, enc_struct_b, "distinct structs must mangle distinctly");
-        assert!(!enc_struct_a.contains("unk") && !enc_struct_b.contains("unk"),
-            "structs must not fall back to 'unk': {enc_struct_a} / {enc_struct_b}");
-
-        // Wrapper types stay recursive + distinct from the inner primitive code.
-        let ref_num = ShahinType::Ref(Box::new(ShahinType::Number), false);
-        assert_eq!(shahin_type_encoding(&ref_num), "ref_ad");
-        let optional_str = ShahinType::Optional(Box::new(ShahinType::Str));
-        assert_eq!(shahin_type_encoding(&optional_str), "opt_ns");
-
-        // Distinct wrapper / marker codes.
-        assert_eq!(shahin_type_encoding(&ShahinType::Send), "snd");
-        assert_eq!(shahin_type_encoding(&ShahinType::Sync), "sync");
-        assert_ne!(shahin_type_encoding(&ShahinType::Send), shahin_type_encoding(&ShahinType::Sync));
     }
 
     #[test]

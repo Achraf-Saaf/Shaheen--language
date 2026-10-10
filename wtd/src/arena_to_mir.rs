@@ -321,64 +321,7 @@ impl ArenaToMir {
                 return self.substitute_array_type(&ty);
             }
         }
-        // B-VAR-01 (structural generic substitution, Phase-5): a composite kind
-        // (Struct/Generic/Enum — plus any composite nested inside them) whose
-        // fields/args still carry TypeVar positions must be instantiated through
-        // the active `current_type_mapping` BEFORE it reaches MIR. Without this,
-        // a canonical per-instance Struct (e.g. `علبه<ت>` → Struct(علبه,[TypeVar(0)]))
-        // would survive into locals/StructConstruct and hit the E0.3.1 boundary
-        // (ICE). Reuses the existing canonical recursive operation
-        // `semantic::mod::substitute_type_vars_in_type` (covers Struct/Generic/Enum/
-        // Array/Ref/Optional/Pointer/Future/Region — no new abstraction).
-        if let Some(ty) = self.shahin_type_of(sem_tid) {
-            if matches!(
-                ty,
-                ShahinType::Struct(..) | ShahinType::Generic(..) | ShahinType::Enum(..)
-            ) {
-                return self.substitute_composite_typevar_for_instance(&ty);
-            }
-        }
         sem_tid
-    }
-
-    /// B-VAR-01 (structural generic substitution): instantiate a composite kind
-    /// (Struct/Generic/Enum) through the active per-instance mapping. Applies the
-    /// existing recursive operation `substitute_type_vars_in_type` first, then
-    /// verifies BEFORE interning that NO TypeVar remains (pre-check — never a
-    /// partial intern, never a silent Unknown, never a late boundary catch). An
-    /// unresolvable TypeVar is an E0.3.1 [M-1] violation and fails loudly at this
-    /// known check point (mirrors `substitute_array_type`). When no mapping is
-    /// active the type is returned unchanged (Phase-2 template collection: TypeVars
-    /// are legal in that context).
-    fn substitute_composite_typevar_for_instance(&self, ty: &ShahinType) -> TypeId {
-        if self.current_type_mapping.is_empty() {
-            // Phase-2 template collection: no instance mapping active; composite
-            // TypeVars are legal here and resolved per-instance at Phase-5.
-            return self.intern_shahin_type(ty.clone());
-        }
-        let substituted =
-            crate::semantic::substitute_type_vars_in_type(ty, &self.current_type_mapping);
-        // Pre-check gate (B-VAR-01 §6.3 Option 1): the substituted composite must
-        // be fully concrete BEFORE interning/propagation. A residual TypeVar here
-        // is a substitution bug (mapping keys diverge from the arena's typevar ids)
-        // — never a legal state to intern.
-        let residual = crate::typevar_audit::collect_typevar_ids(&substituted);
-        if !residual.is_empty() {
-            let mut keys: Vec<usize> = self.current_type_mapping.keys().copied().collect();
-            keys.sort_unstable();
-            let mut ids = residual.clone();
-            ids.sort_unstable();
-            ids.dedup();
-            panic!(
-                "E0.3.1 [M-1]: TypeVar(s) {:?} unresolved in composite after substitution \
-                 during monomorphization (current_type_mapping has {} entries, keys: {:?}). \
-                 Substitution keys must match the arena TypeVar ids used by annotations.",
-                ids,
-                keys.len(),
-                keys
-            );
-        }
-        self.intern_shahin_type(substituted)
     }
 
     /// A4 (MFC-A4): substitute the instance mapping into an Array's element type
@@ -911,27 +854,9 @@ impl ArenaToMir {
                         }
                     }
                     if generics.is_empty() {
-                        // Plain emission is ALWAYS preserved (E16 p14: an uncalled
-                        // is-inferable fn such as untyped `جمع` still emits under its
-                        // plain name with no specializations). Do not suppress it.
                         match self.lower_function(arena, semantic, *name, params, *body) {
                             Ok(mir_fn) => functions.push(mir_fn),
                             Err(e) => errors.push(e),
-                        }
-                        // E17-P2: make an is-inferable (>=1 untyped value-param) fn
-                        // TEMPLATE-CAPABLE in addition to its plain emission, so a
-                        // positional call can specialize it through the EXISTING A1
-                        // seam (`register_generic_call_instantiation`). This does not
-                        // gate on "is there a call?" (no side-channel): the plain
-                        // definition and any specialized instance coexist. The <T>
-                        // path below is unchanged.
-                        if self.e17_is_fully_untyped(semantic, params) {
-                            self.generic_fn_templates.insert(fn_name, GenericFnTemplate {
-                                params: params.clone(),
-                                body: *body,
-                                type_params: generics.clone(),
-                                original_name: *name,
-                            });
                         }
                     } else {
                         self.generic_fn_templates.insert(fn_name, GenericFnTemplate {
@@ -947,21 +872,7 @@ impl ArenaToMir {
                         Node::Identifier { name, .. } => self.sym_str(*name),
                         _ => continue,
                     };
-                    // The struct name is taken verbatim from the intern pool — the SAME
-                    // string SemanticArena registers under (visit_struct_declaration) and
-                    // the call-site extracts from the receiver TypeId. No ه→ة rewrite
-                    // here: rewriting would desync the template registry/method keys from
-                    // the semantic registry and the call-site identity (GAP1 contract:
-                    // one canonical name everywhere).
-                    let struct_name = raw_struct_name;
-                    // GAP1: methods living on a GENERIC struct (`هيكل قائمة<ت>`) are
-                    // specializable from the receiver's concrete type args. They must
-                    // reach the generic_method_templates registry (keyed `struct#method`)
-                    // so the Phase-3/5 instantiation seam can lower them per-instance.
-                    // Direct lowering here would (a) drop them before Phase 5 can find
-                    // any template and (b) run the body with an EMPTY type mapping,
-                    // racing the E0.3.1 boundary when the body mentions `ت`.
-                    let is_generic_struct = semantic.lookup_generic_struct_legacy(&struct_name).is_some();
+                    let struct_name = raw_struct_name.replace('\u{0647}', "\u{0629}");
                     // Lower each method in the impl block
                     for method_id in methods {
                         if let Node::FunctionDeclaration { name, params, return_type, body, generics, .. } = arena.get(*method_id) {
@@ -974,18 +885,7 @@ impl ArenaToMir {
                                 self.method_return_types.insert(mangled.clone(), ret_tid);
                             }
                             }
-                            if is_generic_struct {
-                                // GAP1: struct-level parameters (via semantic lookup) drive
-                                // specialization; the method-level `generics` list is empty here
-                                // because the struct (not the method) is parameterized.
-                                self.generic_method_templates.insert(mangled.clone(), GenericMethodTemplate {
-                                    struct_name: struct_name.clone(),
-                                    name: *name,
-                                    params: params.clone(),
-                                    body: *body,
-                                    type_params: generics.clone(),
-                                });
-                            } else if generics.is_empty() {
+                            if generics.is_empty() {
                                 match self.lower_method(arena, semantic, &struct_name, *name, params, *body, &mangled) {
                                     Ok(mir_fn) => functions.push(mir_fn),
                                     Err(e) => errors.push(e),
@@ -1063,10 +963,6 @@ impl ArenaToMir {
 
             let mut typevar_map: HashMap<usize, ShahinType> = HashMap::new();
             let mut all_resolved = true;
-            // G4-05 Chain A: optimistic until a resolution failure is classified.
-            // True ⇔ every failed arg (if any) is the receiver's own declared
-            // canonical param name — a template-level request, not an error.
-            let mut template_request = true;
 
             for (param_name, type_name) in param_pairs {
                 // Resolve the concrete ShahinType
@@ -1082,44 +978,11 @@ impl ArenaToMir {
                     "بايت" | "Byte" => ShahinType::Byte,
                     "نص" | "Str" | "String" => ShahinType::Str,
                     "خلاء" | "Void" | "()" => ShahinType::Void,
-other if other.contains('<') => {
-                // GAP1-P1: the name is an embedded generic annotation such as
-                // "قائمه<عدد>" (a nested explicit type argument collected by the
-                // parser). It carries no arena TypeId, so decompose into a base
-                // name + nested args and build the nested Generic ShahinType at
-                // the string level (recursive).
-                Self::resolve_type_name_to_shahin(other, semantic)
-            }
-            other => {
+                    other => {
                         if semantic.has_struct_legacy(other) || semantic.has_generic_struct_legacy(other) {
-                            // F-G-MVP: reconstruct a ShahinType that carries generic type
-                            // arguments so that `concrete_type_name_from_shahin` can produce
-                            // a parameterized string (e.g. "قائمة<عدد>") for unification.
-                            // `struct_type_args` maps the argument's TypeId → ["عدد", ...].
-                            match semantic.lookup_type_id_by_name(other) {
-                                Some(tid) if let Some(type_args) = semantic.struct_type_args.get(&tid) => {
-                                    let arg_shahins: Vec<ShahinType> = type_args.iter()
-                                        .map(|a| Self::resolve_type_name_to_shahin(a, semantic))
-                                        .collect();
-                                    // Use Generic variant — it carries type args as Vec<ShahinType>,
-                                    // which concrete_type_name_from_shahin can serialize to "name<args>".
-                                    ShahinType::Generic(other.to_string(), arg_shahins)
-                                }
-                                _ => ShahinType::Struct(other.to_string(), vec![]),
-                            }
-                        } else if Self::is_generic_struct_param_ref(other, &fn_name, semantic) {
-                            // G4-05 Chain A: an unresolved arg string that IS the
-                            // receiver's own declared canonical param name (e.g.
-                            // `"ت"` for `علبه<ت>`) is a template-level reference —
-                            // only the Phase-5 instance context (active mapping)
-                            // makes it concrete, via the call-site derivation
-                            // (Chain B). Defer this request: semantic-context
-                            // proven (registered param list), never a heuristic.
-                            // Genuine unresolved/undeclared args still error loudly.
-                            continue;
+                            ShahinType::Struct(other.to_string(), vec![])
                         } else {
                             all_resolved = false;
-                            template_request = false;
                             break;
                         }
                     }
@@ -1195,16 +1058,7 @@ other if other.contains('<') => {
                 // falls into NEITHER branch below: the request is fully resolved,
                 // so the "Could not resolve concrete types" error must NOT fire.
             } else if !param_pairs.is_empty() {
-                // G4-05 Chain A: a request whose ONLY unresolved arg strings are the
-                // receiver's own declared canonical param names (template-level) is
-                // deferred silently — the Phase-5 call-site re-derives the concrete
-                // instance under the active mapping (Chain B). Any genuine
-                // unresolved/undeclared arg keeps today's loud error (N01/N03, the
-                // E20018 incomplete-param gate at the covers_all_declared check
-                // above is untouched). No Unknown-as-success is produced anywhere.
-                if !template_request {
-                    errors.push(format!("Could not resolve concrete types for generic call: {}", fn_name));
-                }
+                errors.push(format!("Could not resolve concrete types for generic call: {}", fn_name));
             }
         }
 
@@ -1436,177 +1290,19 @@ other if other.contains('<') => {
         }
     }
 
-    /// Extract the human-readable concrete type name from a ShahinType.
-    ///
-    /// Must produce a string that `generic_matching::parse_type_string` can parse
-    /// back into a `PatternType` for unification with generic impl target patterns.
-    ///
-    /// For `ShahinType::Generic("قائمة", [Number])`, produces "قائمة<عدد>".
-    /// For `ShahinType::Struct("قائمة", [])`, produces "قائمة".
+    /// Extract the concrete type name from a ShahinType (for trait_impls lookup).
+    /// Returns the struct name for Struct types, the type name for primitives,
+    /// or None for TypeVar/Function/Unknown.
     fn concrete_type_name_from_shahin(ty: &ShahinType) -> Option<String> {
         match ty {
-            // Generic with type args: reconstruct "name<arg1, arg2, ...>"
-            // This is the F-G-MVP path: parameterized types are stored as Generic
-            // in the typevar_map after the Phase 3 fix.
-            ShahinType::Generic(name, args) => {
-                let mut parts = Vec::with_capacity(args.len());
-                for arg in args {
-                    parts.push(Self::concrete_type_name_from_shahin(arg)?);
-                }
-                Some(format!("{}<{}>", name, parts.join(", ")))
-            }
-            // Struct: return base name (args are field declarations, not type params)
             ShahinType::Struct(name, _) => Some(name.clone()),
-            // Enum
-            ShahinType::Enum(name, _) => Some(name.clone()),
-            // Array: "مصفوفة<element>" or "مصفوفة<element, size>"
-            ShahinType::Array(inner, size) => {
-                let elem = Self::concrete_type_name_from_shahin(inner)?;
-                match size {
-                    Some(crate::const_eval::ConstExpr::Literal(
-                        crate::const_eval::ConstValue::Int(n),
-                    )) => Some(format!("مصفوفة<{}, {}>", elem, n)),
-                    _ => Some(format!("مصفوفة<{}>", elem)),
-                }
-            }
-            // Wrapper types — unwrap and recurse
-            ShahinType::Ref(inner, _) => Self::concrete_type_name_from_shahin(inner),
-            ShahinType::Optional(inner) => Self::concrete_type_name_from_shahin(inner),
-            ShahinType::Pointer(inner) => Self::concrete_type_name_from_shahin(inner),
-            ShahinType::Future(inner) => Self::concrete_type_name_from_shahin(inner),
-            // Primitives — Arabic canonical names
             ShahinType::Number | ShahinType::Int64 | ShahinType::Int32 => Some("عدد".to_string()),
             ShahinType::Float | ShahinType::Float64 | ShahinType::Float32 => Some("عائم".to_string()),
             ShahinType::Boolean => Some("منطق".to_string()),
             ShahinType::Char => Some("حرف".to_string()),
             ShahinType::Byte => Some("بايت".to_string()),
             ShahinType::Str => Some("نص".to_string()),
-            // Unresolvable
-            ShahinType::Void | ShahinType::Function(_, _)
-            | ShahinType::TypeVar(_) | ShahinType::Unknown
-            | ShahinType::Send | ShahinType::Sync
-            | ShahinType::Region(_) | ShahinType::TraitObject(_)
-            | ShahinType::EnumVariant(_, _) => None,
-        }
-    }
-
-    /// F-G-MVP: Resolve a type name string to a ShahinType, handling primitives
-    /// and struct types (including recursive resolution of struct type arguments
-    /// via `struct_type_args`).
-    /// GAP1-P1: split the inner text of an embedded generic annotation (e.g.
-    /// "عدد, قائمه<عدد>") on TOP-LEVEL commas only, so nested `<...>` groups
-    /// stay intact. Depth is tracked over `<`/`>` — all an explicit
-    /// type-argument string can contain.
-    fn split_top_level_typed_args(inner: &str) -> Vec<String> {
-        let mut parts = Vec::new();
-        let mut current = String::new();
-        let mut depth = 0i32;
-        for c in inner.chars() {
-            match c {
-                '<' => {
-                    depth += 1;
-                    current.push(c);
-                }
-                '>' => {
-                    depth -= 1;
-                    current.push(c);
-                }
-                ',' if depth == 0 => {
-                    if !current.trim().is_empty() {
-                        parts.push(current.trim().to_string());
-                    }
-                    current = String::new();
-                }
-                _ => current.push(c),
-            }
-        }
-        if !current.trim().is_empty() {
-            parts.push(current.trim().to_string());
-        }
-        parts
-    }
-
-    /// G4-05 Chain A: true when `arg_str` is the receiver's OWN declared canonical
-    /// generic param name (e.g. `"ت"` for `علبه<ت>`). Proven from the semantic
-    /// registry (`generic_structs`), never a heuristic on arbitrary strings: an
-    /// undeclared/garbage arg (N01/N03) is never classified as a template ref.
-    fn is_generic_struct_param_ref(
-        arg_str: &str,
-        fn_name: &str,
-        semantic: &crate::semantic_arena::SemanticArena,
-    ) -> bool {
-        if let Some(hash_pos) = fn_name.find('#') {
-            let struct_name = &fn_name[..hash_pos];
-            if let Some(params) = semantic.lookup_generic_struct_legacy(struct_name) {
-                return params.iter().any(|p| p.name.as_str() == arg_str);
-            }
-        }
-        false
-    }
-
-    /// GAP1-P1: the receiver-side mapping value for one struct type argument.
-    /// A primitive arg maps to its leaf ShahinType (`عدد` → Number). A NESTED
-    /// generic arg maps the method's typevar to the FULL composite type — e.g.
-    /// receiver `قائمه<قائمه<عدد>>`'s `ت` resolves to
-    /// `Generic("قائمه", [Generic("قائمه", [Number])])` — per the gate's mangle.
-    fn receiver_typevar_for_arg(arg_name: &str, semantic: &crate::semantic_arena::SemanticArena) -> ShahinType {
-        if arg_name.contains('<') {
-            if let Some(open) = arg_name.find('<') {
-                let base = arg_name[..open].trim().to_string();
-                let composite = Self::resolve_type_name_to_shahin(arg_name, semantic);
-                return ShahinType::Generic(base, vec![composite]);
-            }
-        }
-        Self::resolve_type_name_to_shahin(arg_name, semantic)
-    }
-
-    fn resolve_type_name_to_shahin(
-        name: &str,
-        semantic: &crate::semantic_arena::SemanticArena,
-    ) -> ShahinType {
-        match name {
-            "عدد" | "Number" => ShahinType::Number,
-            "عائم" | "Float" => ShahinType::Float,
-            "صحيح32" | "Int32" => ShahinType::Int32,
-            "صحيح64" | "Int64" => ShahinType::Int64,
-            "عائم32" | "Float32" => ShahinType::Float32,
-            "عائم64" | "Float64" => ShahinType::Float64,
-            "منطق" | "Bool" | "Boolean" => ShahinType::Boolean,
-            "حرف" | "Char" => ShahinType::Char,
-            "بايت" | "Byte" => ShahinType::Byte,
-            "نص" | "Str" | "String" => ShahinType::Str,
-            "خلاء" | "Void" | "()" => ShahinType::Void,
-            other if other.contains('<') => {
-                // GAP1-P1: embedded generic annotation (e.g. "قائمه<عدد>").
-                // Decompose at the string level into base + nested args so
-                // recursion builds `Generic("قائمه", [Generic("قائمه",[Number])])`
-                // — matching the canonical mangled encoding of the typevar_map.
-                if let Some(open) = other.find('<') {
-                    let base = other[..open].trim().to_string();
-                    let inner = other[open + 1..].strip_suffix('>').unwrap_or(&other[open + 1..]);
-                    let sub_args: Vec<ShahinType> = Self::split_top_level_typed_args(inner)
-                        .into_iter()
-                        .map(|a| Self::resolve_type_name_to_shahin(&a, semantic))
-                        .collect();
-                    ShahinType::Generic(base, sub_args)
-                } else {
-                    ShahinType::Struct(other.to_string(), vec![])
-                }
-            }
-            other => {
-                if let Some(tid) = semantic.lookup_type_id_by_name(other) {
-                    if let Some(type_args) = semantic.struct_type_args.get(&tid) {
-                        let arg_shahins: Vec<ShahinType> = type_args.iter()
-                            .map(|a| Self::resolve_type_name_to_shahin(a, semantic))
-                            .collect();
-                        ShahinType::Generic(other.to_string(), arg_shahins)
-                    } else {
-                        ShahinType::Struct(other.to_string(), vec![])
-                    }
-                } else {
-                    ShahinType::Struct(other.to_string(), vec![])
-                }
-            }
+            _ => None,
         }
     }
 
@@ -1871,280 +1567,6 @@ other if other.contains('<') => {
         None
     }
 
-    /// E17-P2: an is-inferable function may enter the A1 bridge ONLY when it is
-    /// FULLY untyped (every value parameter is an inference TypeVar). A partially
-    /// annotated function (some params concrete, e.g. `مزيج(س: عدد، ص)`) must keep its
-    /// legacy non-specializing behavior (E16 p16 pin): the positional adapter only
-    /// applies to fully-untyped fns like the `جمع(س، ص)` golden.
-    fn e17_is_fully_untyped(
-        &self,
-        semantic: &crate::semantic_arena::SemanticArena,
-        params: &[NodeId],
-    ) -> bool {
-        !params.is_empty()
-            && params.iter().all(|p| {
-                matches!(
-                    semantic.node_kind(*p),
-                    Some(crate::semantic_arena::ArenaTypeKind::TypeVar(_))
-                )
-            })
-    }
-
-    /// E17-P2 adapter: turn the POSITIONAL concrete argument types of an
-    /// is-inferable (>=1 untyped value-param) function into the canonical
-    /// `typevar_mapping` used by the SAME A1 `register_generic_call_instantiation`
-    /// seam. The mapping keys are the VALUE-PARAMETER TypeVar ids (the fresh
-    /// inference vars `visit_function_parameter` seeded for untyped params in
-    /// SemanticArena), NOT declared `<T>` type-param ids. This is the conceptual
-    /// boundary fixed by the P2 contract: Declared-Generic-TypeVar goes through
-    /// the existing `<T>` path (`declared_type_param_ids`/`build_typevar_mapping`);
-    /// Value-Parameter-TypeVar enters through this adapter — both feed the same A1.
-    fn e17_value_param_mapping(
-        &self,
-        semantic: &crate::semantic_arena::SemanticArena,
-        fn_key: &str,
-        concrete_types: &[ShahinType],
-    ) -> HashMap<usize, ShahinType> {
-        let mut mapping = HashMap::new();
-        if let Some(t) = self.generic_fn_templates.get(fn_key) {
-            for (i, &param_id) in t.params.iter().enumerate() {
-                if let Some(crate::semantic_arena::ArenaTypeKind::TypeVar(vid)) =
-                    semantic.node_kind(param_id)
-                {
-                    if let Some(ty) = concrete_types.get(i) {
-                        mapping.insert(*vid, ty.clone());
-                    }
-                }
-            }
-        }
-        mapping
-    }
-
-    /// E17-P2: resolve a concrete `ShahinType` (as stored in a specialization's
-    /// `current_type_mapping`) to the Arena/MIR `TypeId` it denotes. The Arena
-    /// TypeId IS the MIR TypeId (see `init_primitive_types`), so we look the
-    /// primitive up by its `ArenaTypeKind`. Only concrete types reach this in the
-    /// E17 path (A1 already gates out Unknown/TypeVar/Void).
-    fn mir_type_id_from_shahin(
-        &self,
-        semantic: &crate::semantic_arena::SemanticArena,
-        ty: &ShahinType,
-    ) -> Option<TypeId> {
-        let kind = match ty {
-            ShahinType::Number => crate::semantic_arena::ArenaTypeKind::Number,
-            ShahinType::Float => crate::semantic_arena::ArenaTypeKind::Float,
-            ShahinType::Int32 => crate::semantic_arena::ArenaTypeKind::Int32,
-            ShahinType::Boolean => crate::semantic_arena::ArenaTypeKind::Boolean,
-            ShahinType::Char => crate::semantic_arena::ArenaTypeKind::Char,
-            ShahinType::Str => crate::semantic_arena::ArenaTypeKind::Str,
-            ShahinType::Void => crate::semantic_arena::ArenaTypeKind::Void,
-            ShahinType::Int64 => crate::semantic_arena::ArenaTypeKind::Int64,
-            ShahinType::Float32 => crate::semantic_arena::ArenaTypeKind::Float32,
-            ShahinType::Float64 => crate::semantic_arena::ArenaTypeKind::Float64,
-            ShahinType::Byte => crate::semantic_arena::ArenaTypeKind::Byte,
-            _ => return None,
-        };
-        semantic.find_type_id_by_kind(&kind)
-    }
-
-    /// E17_04: convert a concrete `ShahinType` (from a specialization mapping) to the
-    /// `ArenaTypeKind` used by the operator-acceptance authorities. Only the primitive
-    /// concrete types in E17_04 scope map; composite/unknown types yield `None`.
-    /// E17_05 Clause 1: mapping is TOTAL over the canonical numeric set
-    /// {Number, Int32, Int64, Float, Float32, Float64, Byte, Char} — the full
-    /// domain of `ArenaTypeKind::is_numeric()` — so a fully-untyped concrete
-    /// specialization never falls through to `None` (silent skip) merely because
-    /// its operand kind is a known primitive numeric. Char is numeric per the
-    /// canonical authority (`visit_infix_expression` via `is_numeric()`).
-    fn e17_04_shahin_kind(ty: &ShahinType) -> Option<crate::semantic_arena::ArenaTypeKind> {
-        Some(match ty {
-            ShahinType::Number => crate::semantic_arena::ArenaTypeKind::Number,
-            ShahinType::Float => crate::semantic_arena::ArenaTypeKind::Float,
-            ShahinType::Int32 => crate::semantic_arena::ArenaTypeKind::Int32,
-            ShahinType::Int64 => crate::semantic_arena::ArenaTypeKind::Int64,
-            ShahinType::Float32 => crate::semantic_arena::ArenaTypeKind::Float32,
-            ShahinType::Float64 => crate::semantic_arena::ArenaTypeKind::Float64,
-            ShahinType::Byte => crate::semantic_arena::ArenaTypeKind::Byte,
-            ShahinType::Boolean => crate::semantic_arena::ArenaTypeKind::Boolean,
-            ShahinType::Char => crate::semantic_arena::ArenaTypeKind::Char,
-            ShahinType::Str => crate::semantic_arena::ArenaTypeKind::Str,
-            ShahinType::Void => crate::semantic_arena::ArenaTypeKind::Void,
-            _ => return None,
-        })
-    }
-
-    /// E17_04: binary-operator acceptance predicate. This mirrors the acceptance rules of
-    /// the existing semantic operator authority (SemanticArena::visit_infix_expression,
-    /// src/semantic_arena.rs L4891-4934) surfaced as a pure predicate so the pre-A1 gate
-    /// can evaluate them against the CONCRETE operand types of a fully-untyped
-    /// specialization (where the sema-time operands are TypeVars). No TypeVar leniency is
-    /// needed because operands are already concrete.
-    fn e17_04_binary_accepts(op: &str, lt: &crate::semantic_arena::ArenaTypeKind, rt: &crate::semantic_arena::ArenaTypeKind) -> bool {
-        use crate::semantic_arena::ArenaTypeKind;
-        match op {
-            "=" => lt == rt || (lt.is_numeric() && rt.is_numeric()),
-            "+" => {
-                (*lt == ArenaTypeKind::Str && *rt == ArenaTypeKind::Str)
-                    || (lt.is_numeric() && rt.is_numeric())
-            }
-            "-" | "*" | "/" | "%" => lt.is_numeric() && rt.is_numeric(),
-            // E17_05 Clause 2 (Decision B, gate-only): `& | ^ << >>` are accepted
-            // by the GATE when both operands are numeric. This is the concrete
-            // acceptance predicate ONLY; it does NOT touch the semantic authority
-            // (`visit_infix_expression`) or the bitwise lowering itself — those are
-            // a separate recorded Contract. Non-numeric operand pairs fall through
-            // to `_ => false` and are rejected inside the gate.
-            "&" | "|" | "^" | "<<" | ">>" => lt.is_numeric() && rt.is_numeric(),
-            "==" | "!=" | "<" | ">" | "<=" | ">=" => lt == rt || (lt.is_numeric() && rt.is_numeric()),
-            "و" | "&&" | "أو" | "||" => {
-                *lt == ArenaTypeKind::Boolean && *rt == ArenaTypeKind::Boolean
-            }
-            _ => false,
-        }
-    }
-
-    /// E17_05 Clause 3: prefix-operator acceptance predicate. Mirrors the canonical
-    /// prefix authority (`SemanticArena::visit_prefix_expression`, src/semantic_arena.rs
-    /// L4947-4988): `!` accepts only a Boolean operand; unary `-` accepts a numeric
-    /// operand. Any prefix operator OUTSIDE E17_05 scope (`*` deref, `~`, ...) returns
-    /// `true` — it is not gated here (conservative, never blocks on an out-of-scope op).
-    fn e17_04_prefix_accepts(op: &str, rt: &crate::semantic_arena::ArenaTypeKind) -> bool {
-        match op {
-            "!" => *rt == crate::semantic_arena::ArenaTypeKind::Boolean,
-            "-" => rt.is_numeric(),
-            _ => true,
-        }
-    }
-
-    /// E17_04: resolve a single operand of a binary expression inside a template body to
-    /// its CONCRETE kind, given the call's value-param type mapping. A parameter reference
-    /// resolves through its declared TypeVar -> concrete mapping; literals resolve directly.
-    fn e17_04_operand_kind(
-        &self,
-        arena: &Arena<Node>,
-        semantic: &crate::semantic_arena::SemanticArena,
-        fn_params: &[NodeId],
-        type_mapping: &HashMap<usize, ShahinType>,
-        id: NodeId,
-    ) -> Option<crate::semantic_arena::ArenaTypeKind> {
-        use crate::semantic_arena::ArenaTypeKind;
-        match arena.get(id) {
-            Node::NumberLiteral { .. } => Some(ArenaTypeKind::Number),
-            Node::FloatLiteral { .. } => Some(ArenaTypeKind::Float),
-            Node::StringLiteral { .. } => Some(ArenaTypeKind::Str),
-            Node::CharLiteral { .. } => Some(ArenaTypeKind::Char),
-            Node::BoolLiteral { .. } => Some(ArenaTypeKind::Boolean),
-            Node::Identifier { name, .. } => {
-                let nm = self.sym_str(*name);
-                for &p in fn_params {
-                    if let Node::FunctionParameter { name: pn, .. } = arena.get(p) {
-                        if self.sym_str(*pn) == nm {
-                            if let Some(ArenaTypeKind::TypeVar(vid)) = semantic.node_kind(p) {
-                                if let Some(concrete) = type_mapping.get(vid) {
-                                    return Self::e17_04_shahin_kind(concrete);
-                                }
-                            }
-                        }
-                    }
-                }
-                None
-            }
-            _ => None,
-        }
-    }
-
-    /// E17_04 / E17_05: recursively walk a template body looking for binary or prefix
-    /// expressions whose concrete operand the shared operator authority rejects. Returns
-    /// the first Arabic diagnostic, or `None` when the body is operator-accepting (or
-    /// un-resolvable operands are conservatively skipped, i.e. never blocked on a false
-    /// positive). E17_05 adds prefix `!`/unary `-` coverage per the canonical prefix
-    /// authority.
-    fn e17_04_walk(
-        &self,
-        arena: &Arena<Node>,
-        semantic: &crate::semantic_arena::SemanticArena,
-        fn_params: &[NodeId],
-        type_mapping: &HashMap<usize, ShahinType>,
-        id: NodeId,
-    ) -> Option<String> {
-        match arena.get(id) {
-            Node::InfixExpression { left, operator, right, .. } => {
-                let op_key = self.sym_str(*operator);
-                let lt = self.e17_04_operand_kind(arena, semantic, fn_params, type_mapping, *left);
-                let rt = self.e17_04_operand_kind(arena, semantic, fn_params, type_mapping, *right);
-                if let (Some(ltk), Some(rtk)) = (lt, rt) {
-                    if !Self::e17_04_binary_accepts(&op_key, &ltk, &rtk) {
-                        return Some(format!(
-                            "تضارب الأنواع في التخصيص: العملية '{}' لا تقبل {:?} و {:?}",
-                            op_key, ltk, rtk
-                        ));
-                    }
-                }
-                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *left)
-                    .or_else(|| self.e17_04_walk(arena, semantic, fn_params, type_mapping, *right))
-            }
-            // E17_05 Clause 3: prefix operators `!` and unary `-` are now gated per the
-            // canonical prefix authority. Un-resolvable operands are conservatively
-            // skipped (never a false-positive block).
-            Node::PrefixExpression { operator, right, .. } => {
-                let op_key = self.sym_str(*operator);
-                let rk = self.e17_04_operand_kind(arena, semantic, fn_params, type_mapping, *right);
-                if let Some(rtk) = rk {
-                    if !Self::e17_04_prefix_accepts(&op_key, &rtk) {
-                        return Some(format!(
-                            "تضارب الأنواع في التخصيص: العملية البادئة '{}' لا تقبل النوع {:?}",
-                            op_key, rtk
-                        ));
-                    }
-                }
-                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *right)
-            }
-            Node::ExpressionStatement { expression, .. } => {
-                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *expression)
-            }
-            Node::ReturnStatement { value: Some(v), .. } => {
-                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *v)
-            }
-            Node::LetStatement { value, .. } => {
-                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *value)
-            }
-            Node::BlockStatement { statements, .. } => {
-                for s in statements {
-                    if let Some(d) = self.e17_04_walk(arena, semantic, fn_params, type_mapping, *s) {
-                        return Some(d);
-                    }
-                }
-                None
-            }
-            Node::IfStatement { condition, consequence, alternative, .. } => {
-                self.e17_04_walk(arena, semantic, fn_params, type_mapping, *condition)
-                    .or_else(|| self.e17_04_walk(arena, semantic, fn_params, type_mapping, *consequence))
-                    .or_else(|| {
-                        alternative
-                            .map(|a| self.e17_04_walk(arena, semantic, fn_params, type_mapping, a))
-                            .flatten()
-                    })
-            }
-            _ => None,
-        }
-    }
-
-    /// E17_04: pre-A1 admission gate for a fully-untyped concrete specialization. Walks the
-    /// template body; if any binary operator rejects its concrete operand pair, returns an
-    /// Arabic diagnostic so the candidate is NOT admitted to A1 (no instance, no mangled
-    /// `__ad_ns`). `<T>` and other paths are untouched (non-full-untyped -> empty mapping
-    /// -> gate is a no-op).
-    fn e17_04_specialization_conflict(
-        &self,
-        arena: &Arena<Node>,
-        semantic: &crate::semantic_arena::SemanticArena,
-        fn_key: &str,
-        type_mapping: &HashMap<usize, ShahinType>,
-    ) -> Option<String> {
-        let t = self.generic_fn_templates.get(fn_key)?;
-        self.e17_04_walk(arena, semantic, &t.params, type_mapping, t.body)
-    }
-
     /// A2 [M-2]: unique-instantiation ceiling gate. Returns `true` when a NEW
     /// cache-miss instance may be created; `false` once the run has already
     /// created `MAX_MONOMORPHIZATION_INSTANCES` unique instances and no
@@ -2258,6 +1680,16 @@ other if other.contains('<') => {
             self.instance_graph.add_dependency(caller_key, &cache_key);
             #[cfg(debug_assertions)] { self.stats.dep_graph_edges += 1; }
         }
+    }
+
+    /// Short encoding of a ShahinType for mangling.
+    /// Delegates to crate::mangling — see there for SST.
+    fn shahin_type_encoding(&self, t: &ShahinType) -> String {
+        crate::mangling::shahin_type_encoding(t)
+    }
+
+    fn type_name_to_encoding(&self, name: &str) -> String {
+        crate::mangling::type_name_to_encoding(name)
     }
 
     /// Register a struct type by reference from SemanticArena.
@@ -2427,7 +1859,10 @@ other if other.contains('<') => {
         semantic: &crate::semantic_arena::SemanticArena, type_name: NodeId, methods: &[NodeId]) {
         // Resolve the struct name from the type_name node
         let struct_name = match arena.get(type_name) {
-            Node::Identifier { name, .. } => self.sym_str(*name).to_string(),
+            Node::Identifier { name, .. } => {
+                let raw = self.sym_str(*name);
+                raw.replace('\u{0647}', "\u{0629}")
+            }
             _ => return,
         };
 
@@ -2549,30 +1984,7 @@ other if other.contains('<') => {
                                 .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
                                 .unwrap_or_else(|| self.number_type())
                         } else {
-                            // E17-P2: inside a template specialization, an untyped
-                            // value-param must take its type from the specialization's
-                            // `current_type_mapping` keyed on the value-param TypeVar --
-                            // NO Number backdoor: a missing mapping is a fail. Plain
-                            // (non-specialized) emission keeps the Number default, so
-                            // E16 p14 / e033 / differential stay green.
-                            let vid = match semantic.node_kind(*param_id) {
-                                Some(crate::semantic_arena::ArenaTypeKind::TypeVar(v)) => Some(*v),
-                                _ => None,
-                            };
-                            match (vid, self.current_instantiation_key.is_some() || !self.current_type_mapping.is_empty()) {
-                                (Some(v), true) => match self.current_type_mapping.get(&v) {
-                                    Some(concrete) => self
-                                        .mir_type_id_from_shahin(semantic, concrete)
-                                        .unwrap_or_else(|| self.number_type()),
-                                    None => {
-                                        return Err(format!(
-                                            "الدالة '{}' معاملها '{}' بلا نوع: لا يوجد معرّف تخصيص ({}) في خريطة التخصيص",
-                                            self.sym_str(name), pname_str, v
-                                        ));
-                                    }
-                                },
-                                _ => self.number_type(),
-                            }
+                            self.number_type()
                         };
                         let id = self.fresh_local_typed(&mut mir, param_type);
                         self.var_type_map.insert(*pname, param_type);
@@ -2633,42 +2045,10 @@ other if other.contains('<') => {
                 Node::FunctionParameter { name: pname, type_annotation, .. } => {
                     let pname_str = self.sym_str(*pname);
                         let local_id = if (pname_str == "ذات" || pname_str == "هذا") && i == 0 {
-                        // Get struct TypeId from SemanticArena (or default for tests).
-                        // GAP1 (authorized T2/Phase-F): while monomorphizing, the
-                        // receiver must reflect THIS instance's concrete field types.
-                        // By-name resolution returns the CANONICAL generic struct
-                        // (TypeVar fields); substituting those fields through
-                        // current_type_mapping keeps TypeVars out of MIR (E0.3.1).
-                        let struct_tid = if self.current_type_mapping.is_empty() {
-                            semantic.lookup_type_id_by_name(struct_name)
-                                .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-                                .unwrap_or(TypeId(0)) // Fallback to Void
-                        } else {
-                            match semantic.lookup_type_id_by_name(struct_name) {
-                                Some(base_tid) => {
-                                    if let Some(crate::semantic_arena::ArenaTypeKind::Struct(sname, ref fields)) =
-                                        semantic.types.get(base_tid.0)
-                                    {
-                                        let sub_fields: Vec<(SymbolId, TypeId)> = fields
-                                            .iter()
-                                            .map(|(fn_, ft)| (*fn_, self.mir_type_id_of(semantic, *ft)))
-                                            .collect();
-                                        let kind = crate::semantic_arena::ArenaTypeKind::Struct(*sname, sub_fields);
-                                        if let Some(t) = semantic.find_type_id_by_kind(&kind) {
-                                            t
-                                        } else {
-                                            unsafe {
-                                                &mut *(self.semantic as *mut crate::semantic_arena::SemanticArena)
-                                            }
-                                            .intern_type(kind)
-                                        }
-                                    } else {
-                                        self.mir_type_id_of(semantic, base_tid)
-                                    }
-                                }
-                                None => TypeId(0),
-                            }
-                        };
+                        // Get struct TypeId from SemanticArena (or default for tests)
+                        let struct_tid = semantic.lookup_type_id_by_name(struct_name)
+                            .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
+                            .unwrap_or(TypeId(0)); // Fallback to Void
 
                         let is_mut = receiver_kind == Some(crate::ast::Receiver::SelfMutRef);
                         let is_ref = is_mut || receiver_kind == Some(crate::ast::Receiver::SelfRef);
@@ -3341,12 +2721,6 @@ other if other.contains('<') => {
                     }
                 }
                 // Phase F: handle generic struct instantiations
-                // GAP1 (authorized T2/Phase-F): for `قائمه<عدد>{...}` literals the
-                // semantic pass records a concrete per-instance type on the node;
-                // prefer it over by-name resolution so distinct instantiations get
-                // distinct StructConstructs. By-name lookup returns the CANONICAL
-                // generic struct (TypeVar fields) and would leak those TypeVars into
-                // MIR (E0.3.1 boundary). Kept as fallback for plain literals.
                 let struct_type_id = if struct_name.contains('<') {
                     if let Some(sem_tid) = semantic.lookup_type_id_by_name(&struct_name) {
                         self.mir_type_id_of(semantic, sem_tid)
@@ -3354,9 +2728,7 @@ other if other.contains('<') => {
                         self.number_type()
                     }
                 } else {
-                    semantic.type_of(expr_id)
-                        .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-                        .or_else(|| self.semantic().lookup_type_id_by_name(&struct_name))
+                    self.semantic().lookup_type_id_by_name(&struct_name)
                         .unwrap_or_else(|| self.number_type())
                 };
                 let local_id = self.fresh_local_typed(mir, struct_type_id);
@@ -3511,7 +2883,6 @@ other if other.contains('<') => {
                                     }
                                 })
                                 .collect();
-                            let has_explicit_type_args = !explicit_type_names.is_empty();
                             let concrete_types: Vec<ShahinType> = if !explicit_type_names.is_empty() {
                                 explicit_type_names
                             } else {
@@ -3522,74 +2893,18 @@ other if other.contains('<') => {
                                     })
                                     .collect()
                             };
-                            // C3-branch I4 (Path-B contract): `build_typevar_mapping`
-                            // is POSITIONAL over DECLARED GENERIC params (params[i]),
-                            // so its `concrete_types` must be in canonical
-                            // `<T,U,...>` order (guaranteed ONLY by explicit `<>`,
-                            // i.e. `explicit_type_names`). The no-`<>` fallback
-                            // builds the vector from VALUE arguments — whose index
-                            // space diverges from generic-param order whenever
-                            // #value_args != #generic_params. We therefore ONLY feed
-                            // `build_typevar_mapping` the explicit-`<>` vector; for
-                            // the no-`<>` case we leave it empty and let the
-                            // alignment-safe value-param adapter (or the semantic
-                            // canonical path) supply the substitution.
-                            let type_mapping = if has_explicit_type_args {
-                                self.build_typevar_mapping(semantic, &fn_str, &concrete_types)
+                            let type_mapping = self.build_typevar_mapping(semantic, &fn_str, &concrete_types);
+                            // A1: The substitution computed here must not be lost.
+                            // Enqueue the instantiation (dedup by cache key) and
+                            // register the dependency edge when inside an instance.
+                            self.register_generic_call_instantiation(semantic, &fn_str, &type_mapping);
+                            let mangled = if type_mapping.is_empty() {
+                                // Fallback to runtime name if no type mapping
+                                crate::ast_to_mir::get_c_runtime_name(&fn_str)
                             } else {
-                                HashMap::new()
+                                crate::mangling::mangle_name_from_map(&fn_str, &type_mapping)
                             };
-                            // E17-P2 adapter: a non-<T> is-inferable fn (e.g. untyped
-                            // `جمع`) has NO declared generic params, so
-                            // build_typevar_mapping (declared-ids) yields empty. Map its
-                            // VALUE-PARAMETER TypeVars positionally to the concrete
-                            // argument types, then feed the SAME A1 seam below. The <T>
-                            // path is untouched: when declared ids resolve, this is a
-                            // no-op.
-                            let fully_untyped_spec = self
-                                .generic_fn_templates
-                                .get(&fn_str)
-                                .map(|t| self.e17_is_fully_untyped(semantic, &t.params))
-                                .unwrap_or(false);
-                            let type_mapping = if type_mapping.is_empty() {
-                                if fully_untyped_spec {
-                                    self.e17_value_param_mapping(semantic, &fn_str, &concrete_types)
-                                } else {
-                                    type_mapping
-                                }
-                            } else {
-                                type_mapping
-                            };
-                            // E17_04: operator-acceptance gate BEFORE A1 admission. A
-                            // FULLY-UNTYPED concrete specialization is admitted to A1 only
-                            // if every binary operator in its body accepts its concrete
-                            // operand pair (per the shared semantic operator authority). A
-                            // conflict yields an Arabic diagnostic and NO A1 registration /
-                            // NO instance. The gate is a NO-OP unless the value-param
-                            // adapter produced the mapping, so <T> and all other paths are
-                            // strictly untouched.
-                            let e17_04_conflict = if !fully_untyped_spec {
-                                None
-                            } else {
-                                self.e17_04_specialization_conflict(arena, semantic, &fn_str, &type_mapping)
-                            };
-                            if let Some(diag) = e17_04_conflict {
-                                self.lowering_errors.push(diag);
-                                let runtime_name = crate::ast_to_mir::get_c_runtime_name(&fn_str);
-                                Operand::Constant(self.number_type(), Constant::String(runtime_name))
-                            } else {
-                                // A1: The substitution computed here must not be lost.
-                                // Enqueue the instantiation (dedup by cache key) and
-                                // register the dependency edge when inside an instance.
-                                self.register_generic_call_instantiation(semantic, &fn_str, &type_mapping);
-                                let mangled = if type_mapping.is_empty() {
-                                    // Fallback to runtime name if no type mapping
-                                    crate::ast_to_mir::get_c_runtime_name(&fn_str)
-                                } else {
-                                    crate::mangling::mangle_name_from_map(&fn_str, &type_mapping)
-                                };
-                                Operand::Constant(self.number_type(), Constant::String(mangled))
-                            }
+                            Operand::Constant(self.number_type(), Constant::String(mangled))
                         } else {
                             let runtime_name = crate::ast_to_mir::get_c_runtime_name(&fn_str);
                             Operand::Constant(self.number_type(), Constant::String(runtime_name))
@@ -3754,64 +3069,25 @@ other if other.contains('<') => {
                 // Uses semantic_arena::TypeId directly — no identity recreation.
                 let struct_name = semantic.type_of(*object)
                     .and_then(|sem_tid| self.extract_struct_name_from_type_id(semantic, sem_tid));
-                // 3. Build the unified mangled function identity (GAP1).
-                // The call-site identity MUST equal the Phase-5 identity:
-                //   * template registry key  = `struct#method` (same as Phase 2 registration)
-                //   * instantiation request = the SAME A1 seam (`register_generic_call_instantiation`)
-                //   * mangled name          = `mangle_name_from_map` (same call as Phase 5)
-                // The receiver's concrete type args are zipped onto the struct's
-                // declared generic params (`ت → عدد` for `قائمة<عدد>`) BEFORE lowering,
-                // so a `ت`-using body lowers without hitting the E0.3.1 boundary.
+                // 3. Build the mangled function name: StructName#methodName[__types]
                 let method_str = self.sym_str(*method);
-                let raw_fn_key = if let Some(ref sn) = struct_name {
+                let mut raw_func_name = if let Some(ref sn) = struct_name {
                     format!("{}#{}", sn, method_str)
                 } else {
                     method_str.clone()
                 };
-                let mut receiver_map: HashMap<usize, ShahinType> = HashMap::new();
-                if let (Some(sn), Some(obj_tid)) = (&struct_name, semantic.type_of(*object)) {
-                    if let Some(declared) = semantic.lookup_generic_struct_legacy(sn) {
-                        if let Some(concrete_args) = semantic.struct_type_args.get(&obj_tid) {
-                            if declared.len() == concrete_args.len() {
-                                for (info, arg_name) in declared.iter().zip(concrete_args.iter()) {
-                                    // GAP1-P1: an explicit arg that is ITSELF a
-                                    // nested generic (e.g. "قائمه<عدد>") maps the
-                                    // receiver's typevar to the FULL composite type
-                                    // (`قائمه<قائمه<عدد>>`), matching the gate's
-                                    // mangled encoding. Primitive args resolve to a
-                                    // leaf (`عدد`) exactly as before.
-                                    let mut value = Self::receiver_typevar_for_arg(arg_name, semantic);
-                                    // G4-05 Chain B: while an INSTANCE body is being
-                                    // lowered (active `current_type_mapping`), an arg
-                                    // string that IS the receiver's own declared param
-                                    // name (`ت` == declared `ت`, canonical id) refers to
-                                    // that canonical TypeVar. Substitute it through the
-                                    // ACTIVE mapping so the derived receiver_map equals
-                                    // the enclosing instance's concrete args — the call
-                                    // then uses the SAME canonical seam + mangling as an
-                                    // external call, never a new fallback (the bogus
-                                    // `Struct("ت",[])` instance must not form). Concrete
-                                    // args keep the GAP1-P1 path verbatim above; with no
-                                    // active mapping this branch is inert (template phase).
-                                    if arg_name.as_str() == info.name.as_str() && !self.current_type_mapping.is_empty() {
-                                        if let Some(mapped) = self.current_type_mapping.get(&info.type_var) {
-                                            value = mapped.clone();
-                                        }
-                                    }
-                                    receiver_map.insert(info.type_var, value);
-                                }
+                // For generic methods, append type argument suffixes
+                if let Some(obj_tid) = semantic.type_of(*object) {
+                    if let Some(concrete_type_args) = semantic.struct_type_args.get(&obj_tid) {
+                        if !concrete_type_args.is_empty() {
+                            for type_arg_name in concrete_type_args {
+                                let encoding = crate::mangling::type_name_to_encoding(type_arg_name);
+                                raw_func_name.push_str(&format!("__{}", encoding));
                             }
                         }
                     }
                 }
-                let func_name = if !receiver_map.is_empty() {
-                    // GAP1: generic-struct receiver — same seam + same mangle as Phase 5.
-                    self.register_generic_call_instantiation(semantic, &raw_fn_key, &receiver_map);
-                    crate::mangling::mangle_name_from_map(&raw_fn_key, &receiver_map)
-                } else {
-                    // Legacy concrete/non-generic receiver — unchanged behavior.
-                    crate::name_sanitizer::NameSanitizer::sanitize(&raw_fn_key)
-                };
+                let func_name = crate::name_sanitizer::NameSanitizer::sanitize(&raw_func_name);
                 let func_op = Operand::Constant(self.number_type(), Constant::String(func_name));
 
                 // 4. Receiver is the first argument (matching legacy pipeline)
@@ -7113,378 +6389,6 @@ use crate::source_manager::FileId;
             fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
     }
 
-    // ═══════════════════════════════════════════════════════════════
-    // F-G-MVP — E2E Generic Trait Impl → TypeVar Dispatch
-    // ═══════════════════════════════════════════════════════════════
-
-    #[test]
-    fn test_fg_mvp_e2e_generic_trait_impl_typevar_dispatch() {
-        // F-G-MVP: Proves the full chain:
-        //   1. Generic trait impl registration (GenericImplCandidate)
-        //   2. Generic function body → TypeVar receiver → Path C
-        //   3. Typevar dispatch → GenericCandidateProvider
-        //   4. concrete_type_name_from_shahin produces "قائمة<عدد>" (parameterized)
-        //   5. Unify("قائمة<ت>", "قائمة<عدد>") succeeds
-        //   6. patch_trait_bound_calls resolves to concrete "قائمه#وصف"
-        //   7. No '@' placeholder remains in any MIR call
-        //
-        // Unlike test_i9_3_e2e_concrete_precedence_unaffected, this test
-        // has ONLY a generic impl — no concrete impl — forcing the candidate
-        // provider through the GenericCandidateProvider path.
-        let source = r#"
-            صفة قابل_للوصف {
-                دالة وصف() كـ نص { ارجع "وصف افتراضي" }
-            }
-            هيكل قائمة {
-                متغير عنصر: عددي
-            }
-            تطبيق<ت: قابل_للوصف> قابل_للوصف لـ قائمة {
-                دالة وصف() كـ نص { ارجع "وصف عام" }
-            }
-            دالة process<ت: قابل_للوصف>(x: ت) -> نص {
-                ارجع x.وصف()
-            }
-            دالة main() {
-                متغير ق = قائمة { عنصر: 1 }
-                متغير س = process(ق)
-            }
-        "#;
-
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-
-        // Gate 1: Generic impl registered.
-        let all_generic_impls = semantic.iter_generic_impls_legacy();
-        let generic_impls: Vec<_> = all_generic_impls.iter()
-            .filter(|c| c.trait_name == "قابل_للوصف")
-            .collect();
-        assert_eq!(generic_impls.len(), 1,
-            "Should have exactly 1 generic impl for 'قابل_للوصف'");
-
-        // Gate 2: No concrete impl — this test exercises the pure Generic path.
-        assert!(semantic.get_trait_impls().get("قابل_للوصف").map_or(true, |v| v.is_empty()),
-            "Should have no concrete impl for 'قابل_للوصف' (pure generic test)");
-
-        // Gate 3: Instantiate MIR.
-        let mut a2m = ArenaToMir::new(&semantic);
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-
-        // Gate 4: No compilation error.
-        assert!(errors.is_empty(), "No errors expected, got: {:?}", errors);
-
-        // Gate 5: No Trait@method placeholder may remain in any call.
-        for mir_fn in &fns {
-            for block in &mir_fn.blocks {
-                if let Terminator::Call { func, .. } = &block.terminator {
-                    if let Operand::Constant(_, Constant::String(name)) = func {
-                        assert!(!name.contains('@'),
-                            "Unpatched placeholder found: '{}' in {:?}",
-                            name, mir_fn.name);
-                    }
-                }
-            }
-        }
-
-        // Gate 6: The generic function's trait-bound call was patched.
-        // Verify: (a) no Trait@placeholder remains, (b) the process body contains
-        // a call whose mangled name encodes "struct_name#method" (the "x23" is '#').
-        for mir_fn in &fns {
-            for block in &mir_fn.blocks {
-                if let Terminator::Call { func, .. } = &block.terminator {
-                    if let Operand::Constant(_, Constant::String(name)) = func {
-                        assert!(!name.contains('@'),
-                            "Unpatched placeholder '{}' in {:?}", name, mir_fn.name);
-                    }
-                }
-            }
-        }
-        // The monomorphized process body must contain a call to Struct#method.
-        // We check for the mangled '#' (x23) followed by the method name encoding.
-        let patched = fns.iter().any(|f| {
-            f.blocks.iter().any(|b| {
-                if let Terminator::Call { func, .. } = &b.terminator {
-                    if let Operand::Constant(_, Constant::String(name)) = func {
-                        // x23 = '#'; x648x635x641 = وصف
-                        return name.contains("x23x648x635x641");
-                    }
-                }
-                false
-            })
-        });
-        assert!(patched,
-            "Trait-bound call should be patched to Struct#method. Functions: {:?}",
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn test_fg_mvp_e2e_generic_only_no_concrete() {
-        // F-G-MVP: Variant with a second generic impl for a different trait,
-        // confirming the right generic impl is selected (trait name disambiguation).
-        let source = r#"
-            صفة قابل_للوصف {
-                دالة وصف() كـ نص { ارجع "افتراضي" }
-            }
-            صفة عرض {
-                دالة اعرض() {}
-            }
-            هيكل قائمة {
-                متغير عنصر: عددي
-            }
-            تطبيق<ت: عرض> قابل_للوصف لـ قائمة {
-                دالة وصف() كـ نص { ارجع "قائمة عرض" }
-            }
-            دالة process<ت: قابل_للوصف>(x: ت) -> نص {
-                ارجع x.وصف()
-            }
-            دالة main() {
-                متغير ق = قائمة { عنصر: 1 }
-                متغير س = process(ق)
-            }
-        "#;
-
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-
-        // The generic impl trait is "قابل_للوصف".
-        let all_generic_impls2 = semantic.iter_generic_impls_legacy();
-        let generic_impls: Vec<_> = all_generic_impls2.iter()
-            .filter(|c| c.trait_name == "قابل_للوصف")
-            .collect();
-        assert!(!generic_impls.is_empty(),
-            "Should have a generic impl for 'قابل_للوصف'");
-
-        let mut a2m = ArenaToMir::new(&semantic);
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-
-        assert!(errors.is_empty(), "No errors: {:?}", errors);
-
-        // No placeholder
-        for mir_fn in &fns {
-            for block in &mir_fn.blocks {
-                if let Terminator::Call { func, .. } = &block.terminator {
-                    if let Operand::Constant(_, Constant::String(name)) = func {
-                        assert!(!name.contains('@'),
-                            "Placeholder: '{}' in {:?}", name, mir_fn.name);
-                    }
-                }
-            }
-        }
-
-        // Must patch to the right method: call encodes Struct#method (x23 = "#", x648x635x641 = "وص")
-        let patched = fns.iter().any(|f| {
-            f.blocks.iter().any(|b| {
-                if let Terminator::Call { func, .. } = &b.terminator {
-                    if let Operand::Constant(_, Constant::String(name)) = func {
-                        // x23 = '#'; x648x635x641 = وصف
-                        return name.contains("x23x648x635x641");
-                    }
-                }
-                false
-            })
-        });
-        assert!(patched, "Should be patched to Struct#method call");
-    }
-
-    // ═══════════════════════════════════════════════════════════════
-    // F-G.4 — Negative + Ambiguity Regression Tests
-    // ═══════════════════════════════════════════════════════════════
-
-    #[test]
-    fn test_fg_negative_no_impl_for_trait() {
-        // F-G.4: When a generic function requires a trait that has NO impl at all,
-        // the call should remain as-is (no patch, no crash). The compiler may
-        // produce an error but must not panic.
-        let source = r#"
-            صفة قابل_للوصف {
-                دالة وصف() {}
-            }
-            هيكل نقطة {
-                متغير س: عددي
-            }
-            دالة process<ت: قابل_للوصف>(x: ت) {
-                x.وصف()
-            }
-            دالة main() {
-                متغير ن = نقطة { س: 1 }
-                process(ن)
-            }
-        "#;
-
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-        let mut a2m = ArenaToMir::new(&semantic);
-        let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-
-        // Negative proof: `نقطة` has NO impl of `قابل_للوصف` at all, so the
-        // instantiation must be rejected by the I8.3 bound gate. Critically, the
-        // compiler must NOT fabricate a dispatch (silently patch) — it must report
-        // an explicit bound error. Assert both: errors present AND a bound error.
-        assert!(!errors.is_empty(),
-            "Expected a bound error for process<نقطة> (no impl of قابل_للوصف), got none");
-        assert!(errors.iter().any(|e| e.contains("I8.3") || e.contains("لا يحقق")),
-            "Expected an I8.3 ('لا يحقق') bound error, got: {:?}", errors);
-    }
-
-    #[test]
-    fn test_fg_negative_trait_not_implemented() {
-        // F-G.4: Trait exists but no impl for the concrete type.
-        // The generic function is called with a concrete type that doesn't
-        // implement the required trait. Should produce an error, not a panic.
-        let source = r#"
-            صفة قابل_للوصف {
-                دالة وصف() كـ نص { ارجع "افتراضي" }
-            }
-            هيكل نقطة {
-                متغير س: عددي
-            }
-            هيكل قائمة {
-                متغير عنصر: عددي
-            }
-            تطبيق قابل_للوصف لـ قائمة {
-                دالة وصف() كـ نص { ارجع "قائمة" }
-            }
-            دالة process<ت: قابل_للوصف>(x: ت) -> نص {
-                ارجع x.وصف()
-            }
-            دالة main() {
-                متغير ن = نقطة { س: 1 }
-                متغير س = process(ن)
-            }
-        "#;
-
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-        let mut a2m = ArenaToMir::new(&semantic);
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-
-        // Negative proof: the concrete type `نقطة` does NOT implement `قابل_للوصف`.
-        // Therefore the instantiation of `process<نقطة>` must be rejected by the
-        // I8.3 bound gate (verify_trait_bounds_for_instantiation) — an explicit
-        // error, NOT a fabricated dispatch and NOT a silent placeholder.
-        assert!(!errors.is_empty(),
-            "Expected a bound-satisfaction error for process<نقطة>, got none");
-        assert!(errors.iter().any(|e| e.contains("I8.3") || e.contains("لا يحقق")),
-            "Expected an I8.3 ('لا يحقق') bound error, got: {:?}", errors);
-
-        // No Trait@method placeholder may be left dangling in any emitted MIR.
-        for mir_fn in &fns {
-            for block in &mir_fn.blocks {
-                if let Terminator::Call { func, .. } = &block.terminator {
-                    if let Operand::Constant(_, Constant::String(name)) = func {
-                        assert!(!name.contains('@'),
-                            "Placeholder '{}' in {:?}", name, mir_fn.name);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn test_fg_negative_no_method_in_trait() {
-        // F-G.4: The trait has the method, but the concrete type only has a
-        // default impl. Generic dispatch must find the generic impl.
-        let source = r#"
-            صفة قابل_للوصف {
-                دالة وصف() {}
-            }
-            هيكل قائمة {
-                متغير عنصر: عددي
-            }
-            تطبيق<ت> قابل_للوصف لـ قائمة {
-                دالة وصف() {}
-            }
-            دالة process<ت: قابل_للوصف>(x: ت) {
-                x.وصف()
-            }
-            دالة main() {
-                متغير ق = قائمة { عنصر: 1 }
-                process(ق)
-            }
-        "#;
-
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-        let mut a2m = ArenaToMir::new(&semantic);
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-
-        // No error from this specific scenario (unbound generic with no constraint
-        // is different from missing impl).
-        assert!(errors.is_empty() || !errors.iter().any(|e| e.contains("panic")),
-            "Should not produce panic errors: {:?}", errors);
-
-        // No '@' placeholder should remain
-        for mir_fn in &fns {
-            for block in &mir_fn.blocks {
-                if let Terminator::Call { func, .. } = &block.terminator {
-                    if let Operand::Constant(_, Constant::String(name)) = func {
-                        assert!(!name.contains('@'),
-                            "Placeholder '{}' in {:?}", name, mir_fn.name);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn test_fg_ambiguity_conflicting_generic_candidates_yields_e20012() {
-        // F-G.4: Two generic impls of the SAME trait for the SAME target pattern
-        // `قائمة<ت>` but with DIFFERENT bound sets (قابل_للوصف vs قابل_للعرض).
-        // For a concrete `قائمة<عدد>` whose element satisfies both bounds, the
-        // patterns are structurally Equal and neither bound-set is a strict subset
-        // of the other (a_extra && b_extra) — so D7 yields two Rank-3 maximal
-        // candidates, `select_winner` reports `SelectionError::Ambiguous`, and the
-        // call is its OWN formal error (AmbiguousMethodCall = [E20012]). It must
-        // NEVER be resolved silently by picking one.
-        //
-        // (E2E source form can't be used here: the semantic layer de-duplicates
-        // two identical `لـ قائمة<ت>` impl headings at registration time and keeps
-        // one, so the ambiguity must be exercised through the provider/selection
-        // pipeline with the real bound semantics — same code path `patch_trait_
-        // bound_calls` walks, minus re-parsing the source.)
-        use crate::generic_matching::{check_bounds, parse_impl_bounds, parse_type_string, unify};
-
-        let impls = vec![
-            make_generic_impl("قابل_للوصف", "قائمة<ت>", vec!["ت: قابل_للوصف"]),
-            make_generic_impl("قابل_للوصف", "قائمة<ت>", vec!["ت: قابل_للعرض"]),
-        ];
-
-        // Sanity: both survive unification + bound checking → 2 matching candidates.
-        let provider = GenericCandidateProvider::new(&impls, |_, _| true);
-        let cands = provider.collect_candidates("قابل_للوصف", "قائمة<عدد>", "وصف");
-        assert_eq!(cands.len(), 2,
-            "expect exactly 2 surviving candidates, got {}: {:?}", cands.len(), cands);
-
-        // Both tie at Rank 3 (maximal, incomparable bound sets).
-        for c in &cands {
-            assert_eq!(c.rank, CandidateRank::MoreSpecializedGeneric,
-                "incomparable candidates must tie at Rank 3, got: {:?}", c);
-        }
-
-        // Gate 1: selection is AMBIGUOUS, never a silent pick.
-        let rated = rank_candidates(cands);
-        let outcome = select_winner(rated);
-        let err = match outcome {
-            Err(e) => e,
-            Ok(winner) => panic!("expected Ambiguous, silently picked: {:?}", winner),
-        };
-        assert!(matches!(err, SelectionError::Ambiguous { best_rank: CandidateRank::MoreSpecializedGeneric, count: 2, .. }));
-
-        // Gate 2: the ambiguous call maps deterministically to coded [E20012].
-        let td = ambiguous_call_diagnostic("قابل_للوصف", "وصف", "قائمة<عدد>", err)
-            .expect("Ambiguous SelectionError always builds a diagnostic");
-        let msg = coded_trait_message(&td);
-        assert!(msg.contains("[E20012]"),
-            "coded message must carry E20012: {msg}");
-
-        // Gate 3 (mirror of verify_trait_bounds_for_instantiation): the bound
-        // sets really are incomparable — satisfiable simultaneously.
-        let concrete_pattern = parse_type_string("قائمة<عدد>").expect("concrete parses");
-        let pattern = parse_type_string("قائمة<ت>").expect("pattern parses");
-        let sub = unify(&pattern, &concrete_pattern).expect("unify succeeds");
-        let _ = &sub; // keep substitution alive for bound checks below.
-        for (i, bound_src) in ["ت: قابل_للوصف", "ت: قابل_للعرض"].iter().enumerate() {
-            let b = parse_impl_bounds(&[bound_src.to_string()]);
-            assert_eq!(check_bounds(&sub, &b, |_: &str, _: &str| true),
-                crate::generic_matching::BoundCheckResult::Satisfied,
-                "bound {i} must be satisfiable for قائمة<عدد>");
-        }
-    }
-
     #[test]
     fn test_i8_1_turbofish_syntax_parse() {
         // I8.1: Verify the parser accepts foo::<type>(args) syntax.
@@ -8364,426 +7268,5 @@ use crate::source_manager::FileId;
             f.name.as_deref().map_or(false, |n| n.contains("pick__"))
         });
         assert!(pick_fn.is_some(), "Monomorphized pick should exist");
-    }
-
-    // =========================================================================
-    // E17_05 — AUTHORITY-ONLY layer (Clause 1/2/3). These assert the gate's pure
-    // predicates directly (no source round-trip), covering the cells that the
-    // current source/type-propagation surface cannot surface as concrete call-arg
-    // kinds (Int32/Int64/Float32/Float64/Char) or that are not source-constructible
-    // (`|`). The REQUIRED/MUST-PASS end-to-end layer lives in tests/e17_05_probe.rs.
-    // =========================================================================
-
-    /// Clause 1 — `e17_04_shahin_kind` is TOTAL over the canonical numeric set
-    /// {Number, Int32, Int64, Float, Float32, Float64, Byte, Char}. This is the
-    /// authority claim: no numeric operand kind falls through to `None` (silent
-    /// gate skip). Authority-only (the specific kinds are not source-observable
-    /// end-to-end; see probe header).
-    #[test]
-    fn e17_05_authority_shahin_kind_total_over_numeric_set() {
-        use crate::semantic_arena::ArenaTypeKind as K;
-        use crate::semantic::ShahinType as T;
-        let cases = [
-            (T::Number, K::Number),
-            (T::Int32, K::Int32),
-            (T::Int64, K::Int64),
-            (T::Float, K::Float),
-            (T::Float32, K::Float32),
-            (T::Float64, K::Float64),
-            (T::Byte, K::Byte),
-            (T::Char, K::Char),
-        ];
-        for (ref shahin, ref expect) in cases {
-            assert_eq!(
-                ArenaToMir::e17_04_shahin_kind(shahin),
-                Some(expect.clone()),
-                "e17_04_shahin_kind must map {shahin:?} -> {expect:?}"
-            );
-        }
-        // Non-numeric primitives still map (Str/Boolean/Void) — regression guard.
-        assert_eq!(ArenaToMir::e17_04_shahin_kind(&T::Str), Some(K::Str));
-        assert_eq!(ArenaToMir::e17_04_shahin_kind(&T::Boolean), Some(K::Boolean));
-        assert_eq!(ArenaToMir::e17_04_shahin_kind(&T::Void), Some(K::Void));
-        // Unknown is the only sentinel that falls through (it is never a concrete
-        // primitive operand) — this keeps the numeric-set guarantee total.
-        assert_eq!(ArenaToMir::e17_04_shahin_kind(&T::Unknown), None);
-    }
-
-    /// Clause 2 — the gate-only `& | ^ << >>` cells are ACCEPT iff both operands
-    /// are numeric. `|` is covered here at the authority level because it shares
-    /// `Token::Pipe` with closure syntax and is not source-constructible as infix.
-    #[test]
-    fn e17_05_authority_bitwise_cells() {
-        use crate::semantic_arena::ArenaTypeKind as K;
-        for op in ["&", "|", "^", "<<", ">>"] {
-            // both numeric -> accept
-            for (l, r) in [(K::Number, K::Int64), (K::Float, K::Byte), (K::Int32, K::Float64)] {
-                assert!(
-                    ArenaToMir::e17_04_binary_accepts(op, &l, &r),
-                    "`{op}` on ({l:?},{r:?}) must ACCEPT"
-                );
-            }
-            // any non-numeric -> reject
-            for (l, r) in [(K::Number, K::Str), (K::Str, K::Number), (K::Boolean, K::Number), (K::Str, K::Str)] {
-                assert!(
-                    !ArenaToMir::e17_04_binary_accepts(op, &l, &r),
-                    "`{op}` on ({l:?},{r:?}) must REJECT"
-                );
-            }
-        }
-    }
-
-    /// Clause 3 — `!` accepts only Boolean; unary `-` accepts only numeric;
-    /// out-of-scope prefix ops are conservatively accepted (never gated).
-    #[test]
-    fn e17_05_authority_prefix_cells() {
-        use crate::semantic_arena::ArenaTypeKind as K;
-        // `!` Boolean-only.
-        assert!(ArenaToMir::e17_04_prefix_accepts("!", &K::Boolean));
-        for k in [K::Number, K::Int64, K::Float, K::Byte, K::Str, K::Char] {
-            assert!(!ArenaToMir::e17_04_prefix_accepts("!", &k), "`!` must reject {k:?}");
-        }
-        // unary `-` numeric-only.
-        for k in [K::Number, K::Int32, K::Int64, K::Float, K::Float32, K::Float64, K::Byte, K::Char] {
-            assert!(ArenaToMir::e17_04_prefix_accepts("-", &k), "`-` must accept {k:?}");
-        }
-        for k in [K::Boolean, K::Str] {
-            assert!(!ArenaToMir::e17_04_prefix_accepts("-", &k), "`-` must reject {k:?}");
-        }
-        // out-of-scope prefix ops are never blocked.
-        assert!(ArenaToMir::e17_04_prefix_accepts("*", &K::Number));
-        assert!(ArenaToMir::e17_04_prefix_accepts("~", &K::Str));
-    }
-
-    // ── GAP1: Concrete Generic-Struct Receiver Dispatch ───────────────────────
-
-    fn gap1_collect_call_names(fns: &[MirFunction]) -> Vec<&str> {
-        let mut names = Vec::new();
-        for f in fns {
-            for b in &f.blocks {
-                if let Terminator::Call { func, .. } = &b.terminator {
-                    if let Operand::Constant(_, Constant::String(n)) = func {
-                        names.push(n.as_str());
-                    }
-                }
-            }
-        }
-        names
-    }
-
-    #[test]
-    fn test_gap1_concrete_receiver_dispatch_and_identity() {
-        // GAP1 gate: `قائمة<عدد>.م()` dispatches to the generic-struct method.
-        // The call-site identity MUST equal the Phase-5 instance identity, and the
-        // identity must encode the concrete type arg (number `ad`), not just the
-        // struct base name.
-        let source = r#"
-            هيكل قائمة<ت> {
-                عنصر: ت
-                دالة م(ذات) -> عدد { ارجع 7 }
-            }
-            دالة main() {
-                متغير ا = قائمة<عدد> { عنصر: 5 }
-                متغير ن = ا.م()
-            }
-        "#;
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-        let mut a2m = ArenaToMir::new(&semantic);
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-        assert!(errors.is_empty(), "GAP1: no errors expected, got: {:?}", errors);
-
-        // canonical identity uses the interned (lexer-normalized) struct name
-        let expected_inst = format!(
-            "{}#{}__{}",
-            "قائمه",
-            "م",
-            crate::mangling::shahin_type_encoding(&ShahinType::Number)
-        );
-        // Gate: Phase-5 instance carries the unified identity.
-        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
-        assert!(fn_names.iter().any(|n| n == &expected_inst),
-            "GAP1: Phase-5 instance '{}' missing from {:?}", expected_inst, fn_names);
-        
-        // Gate: the call-site operand uses the SAME string (identity consistency).
-        let call_names = gap1_collect_call_names(&fns);
-        assert!(call_names.iter().any(|n| *n == expected_inst.as_str()),
-            "GAP1: call-site identity '{}' absent; calls: {:?}", expected_inst, call_names);
-    }
-
-    #[test]
-    fn test_gap1_distinct_instantiations_no_collision() {
-        // GAP1 gate: `قائمة<عدد>` and `قائمة<نص>` are DIFFERENT instances even
-        // though the struct base name is identical. Identity depends on the
-        // concrete type args — this is the collision boundary guarded here.
-        let source = r#"
-            هيكل قائمة<ت> {
-                عنصر: ت
-                دالة م(ذات) -> عدد { ارجع 7 }
-            }
-            دالة main() {
-                متغير ا = قائمة<عدد> { عنصر: 5 }
-                متغير ب = قائمة<نص> { عنصر: "س" }
-                متغير ن1 = ا.م()
-                متغير ن2 = ب.م()
-            }
-        "#;
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-        let mut a2m = ArenaToMir::new(&semantic);
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-        assert!(errors.is_empty(), "GAP1: no errors expected, got: {:?}", errors);
-
-        let inst_ad = format!(
-            "{}#{}__{}",
-            "قائمه",
-            "م",
-            crate::mangling::shahin_type_encoding(&ShahinType::Number)
-        );
-        let inst_ns = format!(
-            "{}#{}__{}",
-            "قائمه",
-            "م",
-            crate::mangling::shahin_type_encoding(&ShahinType::Str)
-        );
-        assert_ne!(inst_ad, inst_ns);
-
-        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
-        assert!(fn_names.iter().any(|n| n == &inst_ad),
-            "GAP1: '{}' missing from {:?}", inst_ad, fn_names);
-        assert!(fn_names.iter().any(|n| n == &inst_ns),
-            "GAP1: '{}' missing from {:?}", inst_ns, fn_names);
-
-        let calls = gap1_collect_call_names(&fns);
-        assert!(calls.contains(&inst_ad.as_str()), "call '{}' missing in {:?}", inst_ad, calls);
-        assert!(calls.contains(&inst_ns.as_str()), "call '{}' missing in {:?}", inst_ns, calls);
-    }
-
-    #[test]
-    fn test_gap1_body_uses_typevar_no_ice() {
-        // GAP1 gate: a struct-generic method whose BODY mentions `ت` must lower
-        // through the instantiation mapping (receiver args → declared params).
-        // Before the fix this raced the E0.3.1 boundary (empty mapping → ICE).
-        let source = r#"
-            هيكل صندوق<ت> {
-                القيمة: ت
-                دالة احصل(ذات) -> ت { ارجع ذات.القيمة }
-            }
-            دالة main() {
-                متغير ص = صندوق<عدد> { القيمة: 42 }
-                متغير ن = ص.احصل()
-            }
-        "#;
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-        let mut a2m = ArenaToMir::new(&semantic);
-        // No panic (E0.3.1) may occur during lowering.
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-        assert!(errors.is_empty(), "GAP1: no errors expected, got: {:?}", errors);
-
-        let expected_inst = format!(
-            "{}#{}__{}",
-            "صندوق",
-            "احصل",
-            crate::mangling::shahin_type_encoding(&ShahinType::Number)
-        );
-        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
-        assert!(fn_names.iter().any(|n| n == &expected_inst),
-            "GAP1: body-with-'ت' instance '{}' missing from {:?}", expected_inst, fn_names);
-    }
-
-    #[test]
-    fn test_gap1_nested_parameterized_e2e() {
-        // GAP1 verification appendix: `قائمة<قائمة<عدد>>` — the Phase-3 recursion
-        // must carry the nested type through to a distinct instance.
-        let source = r#"
-            هيكل قائمة<ت> {
-                عنصر: ت
-                دالة م(ذات) -> عدد { ارجع 7 }
-            }
-            دالة main() {
-                متغير ا = قائمة<قائمة<عدد>> { عنصر: قائمة<عدد> { عنصر: 1 } }
-                متغير ن = ا.م()
-            }
-        "#;
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-        let mut a2m = ArenaToMir::new(&semantic);
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-        assert!(errors.is_empty(), "GAP1 nested: no errors expected, got: {:?}", errors);
-
-        let nested_ty = ShahinType::Generic(
-            "قائمه".to_string(),
-            vec![ShahinType::Generic("قائمه".to_string(), vec![ShahinType::Number])],
-        );
-        let expected_inst = format!(
-            "{}#{}__{}",
-            "قائمه",
-            "م",
-            crate::mangling::shahin_type_encoding(&nested_ty)
-        );
-        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
-        assert!(fn_names.iter().any(|n| n == &expected_inst),
-            "GAP1: nested instance '{}' missing from {:?}", expected_inst, fn_names);
-    }
-
-    #[test]
-    fn test_gap1_invalid_receiver_rejected_no_placeholder() {
-        // GAP1 negative gate: an invalid generic-struct receiver call is REJECTED
-        // with a diagnostic — never an E0.3.1 ICE, and never a `@` placeholder.
-        let source = r#"
-            هيكل قائمة<ت> {
-                عنصر: ت
-                دالة م(ذات) -> عدد { ارجع 7 }
-            }
-            دالة main() {
-                متغير ا = قائمة<عدد> { عنصر: 5 }
-                متغير ن = ا.غير_موجودة()
-            }
-        "#;
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-        let mut a2m = ArenaToMir::new(&semantic);
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-
-        assert!(!errors.is_empty(),
-            "GAP1 negative: an unknown method must be diagnosed, got zero errors");
-        for f in &fns {
-            for b in &f.blocks {
-                if let Terminator::Call { func, .. } = &b.terminator {
-                    if let Operand::Constant(_, Constant::String(n)) = func {
-                        assert!(!n.contains('@'),
-                            "GAP1 negative: '@' placeholder leaked in {:?}", n);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn test_gap1_p1b_semantic_propagation() {
-        // GAP1 / P1-B: `قائمة<عدد> { ... }` must propagate through the semantic
-        // layer: literal node typed (not Unknown), struct_type_args == [عدد],
-        // and an instantiation request  ت → عدد.
-        let source = r#"
-            هيكل قائمة<ت> {
-                عنصر: ت
-                دالة م(ذات) -> ت { ارجع ذات.عنصر }
-            }
-            دالة main() {
-                متغير ا = قائمة<عدد> { عنصر: 5 }
-                متغير ن = ا.م()
-            }
-        "#;
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-
-        let has_number_args = semantic.struct_type_args.values()
-            .any(|args| *args == vec!["عدد".to_string()]);
-        assert!(has_number_args,
-            "GAP1/P1-B: struct_type_args must contain ['عدد'], got {:?}", semantic.struct_type_args);
-
-        let has_request = semantic.instantiation_requests.iter()
-            .any(|(_, m)| m.iter().any(|(p, c)| p == "ت" && c == "عدد"));
-        assert!(has_request,
-            "GAP1/P1-B: expected instantiation request ت→عدد, got {:?}", semantic.instantiation_requests);
-
-        let mut queue: Vec<crate::intern::NodeId> = vec![root];
-        let mut literal_seen = false;
-        while let Some(id) = queue.pop() {
-            match arena.get(id) {
-                crate::ast_arena::Node::Program { statements, .. } => {
-                    queue.extend(statements.iter().copied());
-                }
-                crate::ast_arena::Node::FunctionDeclaration { body, .. } => queue.push(*body),
-                crate::ast_arena::Node::BlockStatement { statements, .. } => {
-                    queue.extend(statements.iter().copied());
-                }
-                crate::ast_arena::Node::LetStatement { value, .. } => {
-                    if let crate::ast_arena::Node::StructLiteral { generic_args, .. } = arena.get(*value) {
-                        literal_seen = true;
-                        assert_eq!(generic_args, &vec!["عدد".to_string()],
-                            "GAP1/P1-B: literal generic_args must be ['عدد']");
-                        let kind = semantic.node_kind(*value);
-                        assert!(kind.is_some(), "GAP1/P1-B: literal node must be typed");
-                        assert!(!matches!(kind, Some(crate::semantic_arena::ArenaTypeKind::Unknown)),
-                            "GAP1/P1-B: literal node type must not be Unknown, got {:?}", kind);
-                    }
-                }
-                _ => {}
-            }
-        }
-        assert!(literal_seen, "GAP1/P1-B: no StructLiteral node found in test source");
-    }
-
-    #[test]
-    fn test_gap1_arena_contract_impl_generics_and_canonical() {
-        // GAP1 acceptance (items 0-1): a generic struct with inline methods
-        // must lower to an ImplDeclaration whose `generics` carries the struct's
-        // type param `[ت]` (G1 output), and the inline method's canonical
-        // identity `قائمه#م` must exist in the CanonicalSymbolTable (so
-        // call-site Path B can resolve function_id AND T1 can register its
-        // template) — both regardless of statement order.
-        let source = r#"
-            هيكل قائمة<ت> {
-                عنصر: ت
-                دالة م(ذات) -> عدد { ارجع 7 }
-            }
-            دالة main() {
-                متغير ا = قائمة<عدد> { عنصر: 5 }
-                متغير ن = ا.م()
-            }
-        "#;
-        let (arena, root, semantic) = convert_source_and_analyze(source);
-        let mut a2m = ArenaToMir::new(&semantic);
-
-        // G1 arena contract: the ImplDeclaration for the inline methods carries
-        // the struct generic params.
-        let mut impl_generics_ok = false;
-        if let crate::ast_arena::Node::Program { statements, .. } = arena.get(root) {
-            for s in statements {
-                if let crate::ast_arena::Node::ImplDeclaration { type_name, trait_name, generics, methods, .. } =
-                    arena.get(*s)
-                {
-                    if trait_name.is_none() {
-                        assert_eq!(methods.len(), 1,
-                            "GAP1 contract: inline struct must carry its methods in the ImplDeclaration");
-                        if let crate::ast_arena::Node::Identifier { name: struct_sym, .. } = arena.get(*type_name) {
-                            assert_eq!(a2m.sym_str(*struct_sym), "قائمه",
-                                "GAP1 contract: impl target must be the generic struct (interned ه-form)");
-                        }
-                        let param_names: Vec<String> = generics.iter().map(|g| {
-                            match arena.get(*g) {
-                                crate::ast_arena::Node::GenericParam { name, .. } =>
-                                    a2m.sym_str(*name),
-                                _ => String::new(),
-                            }
-                        }).collect();
-                        assert_eq!(param_names, vec!["ت".to_string()],
-                            "GAP1 contract (G1): ImplDeclaration.generics must be [ت], got {:?}", param_names);
-                        impl_generics_ok = true;
-                    }
-                }
-            }
-        }
-        assert!(impl_generics_ok, "GAP1 contract: no trait-less ImplDeclaration found for the generic struct");
-
-        // G2 canonical identity: resolves for call-site Path B.
-        let fid = semantic.symbols.lookup(
-            "قائمه#م",
-            crate::symbol_identity::SymbolKind::Function,
-            None,
-        );
-        assert!(fid.is_some(), "GAP1 contract (G2): canonical 'قائمه#م' must resolve, got {:?}", fid);
-
-        // The full chain stays green end-to-end.
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-        assert!(errors.is_empty(), "GAP1 contract: no errors expected, got: {:?}", errors);
-        assert!(a2m.generic_method_templates.contains_key("قائمه#م"),
-            "GAP1 contract (T1): template 'قائمه#م' must be registered, got {:?}",
-            a2m.generic_method_templates.keys().collect::<Vec<_>>());
-        let expected_inst = format!(
-            "{}#{}__{}",
-            "قائمه",
-            "م",
-            crate::mangling::shahin_type_encoding(&ShahinType::Number)
-        );
-        let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
-        assert!(fn_names.iter().any(|n| n == &expected_inst),
-            "GAP1 contract: Phase-5 instance '{}' missing from {:?}", expected_inst, fn_names);
     }
 }

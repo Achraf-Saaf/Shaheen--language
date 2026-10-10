@@ -490,7 +490,6 @@ fn normalize_expression(expr: &dyn Expression) -> Box<dyn Expression> {
         Box::new(StructLiteral {
     span: struct_lit.span,
             struct_type: struct_lit.struct_type.clone(),
-            generic_args: struct_lit.generic_args.clone(),
             fields: normalized_fields,
             token: struct_lit.token.clone(),
         })
