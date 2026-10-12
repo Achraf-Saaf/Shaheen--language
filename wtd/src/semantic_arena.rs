@@ -430,6 +430,14 @@ pub struct SemanticArena {
     /// UAM: `Identifier` NodeId → canonical FactId, for transport lookup
     /// (ArenaToMir). One entry per moved-out variable site.
     pub move_fact_ids: HashMap<NodeId, FactId>,
+    /// UAM (Blocker C): whether `materialize_move_facts` actually RAN on this
+    /// arena. `analyze()` (arena/shipping path) materializes the carrier; the
+    /// legacy `analyze_with_arena` path (`ast_to_mir`) does NOT — it has no
+    /// `Arena<Node>` to walk. The carrier is authority-GRADE only when it was
+    /// materialized: an UNMATERIALIZED carrier is ABSENT and the Gate must
+    /// resolve `Unavailable`, never consume the empty table as a vacuous
+    /// `Satisfied` (UAM-R0 §0/§3/§8: "absent/near-empty carrier ⇒ Unavailable").
+    pub move_facts_materialized: bool,
     /// Maps NodeId → ArenaTypeKind (direct type caching).
     pub node_types: HashMap<NodeId, ArenaTypeKind>,
     /// Errors and warnings.
@@ -585,6 +593,7 @@ impl SemanticArena {
             borrow_fact_ids: HashMap::new(),
             move_facts: Vec::new(),
             move_fact_ids: HashMap::new(),
+            move_facts_materialized: false,
             types: Vec::new(),
             registration_states: Vec::new(),
             type_prop_map: TypePropertyMap::new(),
@@ -3868,6 +3877,10 @@ generic_functions: HashMap::new(),
     /// of `analyze()` over the exact arena subtree the carrier lowers.
     /// Idempotent — a second `analyze()` never re-records.
     pub fn materialize_move_facts(&mut self, arena: &Arena<Node>, root: NodeId) {
+        // Blocker C: mark the carrier materialized BEFORE the idempotence
+        // short-circuit — reaching this method at all means the arena walk has
+        // run, so the (possibly empty) table is authority-grade.
+        self.move_facts_materialized = true;
         if !self.move_facts.is_empty() {
             return;
         }

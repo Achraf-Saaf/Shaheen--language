@@ -404,19 +404,22 @@ impl<'a> Lexer<'a> {
         keywords.insert("some", Token::Some);
         keywords.insert("فارغ", Token::Null);
         keywords.insert("لا_شئ", Token::None);
+        keywords.insert("لا_شيء", Token::None);
+        keywords.insert("لا_شىء", Token::None);
         keywords.insert("none", Token::None);
         // Type names
         keywords.insert("فراغ", Token::Type("فراغ".to_string()));
         keywords.insert("عدد", Token::Type("عدد".to_string()));
         keywords.insert("نص", Token::Type("نص".to_string()));
         keywords.insert("منطقي", Token::Type("منطقي".to_string()));
-        keywords.insert("فارغ_نوع", Token::Type("فارغ".to_string()));
+        keywords.insert("فارغ_نوع", Token::Type("فراغ".to_string()));
         keywords.insert("عدد_صحيح", Token::Type("عدد".to_string()));
         keywords.insert("رقم", Token::Type("رقم".to_string()));
         keywords.insert("حرف", Token::Type("حرف".to_string()));
         keywords.insert("بايت", Token::Type("بايت".to_string()));
         // Option/Result types for generics
         keywords.insert("نتيجة", Token::Type("نتيجة".to_string()));
+        keywords.insert("نتيجه", Token::Type("نتيجه".to_string()));
 
         Self {
             input: chars,

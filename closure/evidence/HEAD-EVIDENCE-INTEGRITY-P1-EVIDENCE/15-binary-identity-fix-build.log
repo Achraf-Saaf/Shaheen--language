@@ -1,0 +1,130 @@
+warning: shahin@0.1.0: Building for GNU target - skipping LLVM toolchain setup
+   Compiling shahin v0.1.0 (A:\wtd.worktrees\p1_exec\wtd)
+src\symbol_trait_registry.rs:11:49: warning: unused import: `SymbolKind`
+src\symbol_type_registry.rs:11:40: warning: unused import: `SymbolKind`
+src\symbol_function_registry.rs:11:40: warning: unused import: `SymbolKind`
+src\type_inference\integration_tests.rs:9:5: warning: unused imports: `ConstraintGenerator`, `ConstraintOrigin`, `ConstraintSolver`, `TraitAwareSolver`, `TypeConstraint`, `TypeResolver`, `build_std_trait_registry`, and `constraint_generator::shahin_type_to_term`
+src\type_inference\integration_tests.rs:14:5: warning: unused import: `crate::semantic::ShahinType`
+src\type_inference\integration_tests.rs:15:5: warning: unused import: `crate::semantic_arena::SemanticArena`
+src\type_inference\probe_tests.rs:5:5: warning: unused import: `crate::semantic_arena::SemanticArena`
+src\type_inference\constraint_gen.rs:2:82: warning: unused import: `Variance`
+src\type_inference\constraint_gen.rs:8:94: warning: unused import: `TraitResolution`
+src\type_inference\constraint_gen.rs:9:5: warning: unused import: `crate::type_inference::trait_aware_solver::TraitAwareSolver`
+src\type_inference\integration_gates.rs:14:48: warning: unused import: `SpanId`
+src\type_inference\integration_gates.rs:17:5: warning: unused imports: `CanonicalFact`, `ComparisonReport`, `CompoundType`, `ConstraintSolver`, `DiffClassification`, `PrimitiveType`, `TraitAwareSolver`, `TypeTerm`, `TypeVarKind`, `build_std_trait_registry`, `compare_facts`, `constraint_generator::shahin_type_to_term`, `extract_new_facts`, `normalize_type_str`, `resolve_gen_result`, `resolve_with_solution`, and `term_to_shahin_type`
+src\type_inference\diagnostics.rs:16:37: warning: unused imports: `DiagnosticCategory` and `error_codes`
+src\type_inference\c333_tests.rs:8:5: warning: unused import: `crate::type_inference::constraint_gen::ConstraintGen`
+src\type_inference\c333_tests.rs:9:45: warning: unused imports: `TraitRegistry` and `TraitResolution`
+src\type_inference\c333_tests.rs:10:5: warning: unused import: `crate::intern::InternPool`
+src\shadow_mode.rs:16:44: warning: unused import: `ArenaTypeKind`
+src\shadow_mode.rs:18:48: warning: unused import: `ConstraintSolver`
+src\shadow_mode.rs:24:5: warning: unused import: `crate::type_inference::trait_registry::build_std_trait_registry`
+src\shadow_mode.rs:25:5: warning: unused import: `crate::type_inference::trait_aware_solver::TraitAwareSolver`
+src\trait_solver\obligation_solver.rs:5:55: warning: unused import: `ObligationOrigin`
+src\trait_solver\candidate_selection.rs:5:32: warning: unused imports: `CandidateRelation` and `compare_candidates`
+src\trait_solver\integration_tests.rs:5:5: warning: unused imports: `AssociatedType`, `CandidateSelector`, `Candidate`, `Normalizer`, `ObligationOrigin`, `ObligationSolver`, `TraitGoal`, `TraitImplRegistry`, `TraitObligation`, `TraitProjection`, and `TraitRef`
+src\trait_solver\integration_tests.rs:9:5: warning: unused import: `crate::semantic_arena::SemanticArena`
+src\associated_types\definitions.rs:5:5: warning: unused import: `crate::type_id::CompilerTypeId`
+src\associated_types\definitions.rs:6:5: warning: unused import: `std::collections::HashMap`
+src\associated_types\registry.rs:5:45: warning: unused import: `TraitBound`
+src\associated_types\resolver.rs:5:5: warning: unused imports: `AssociatedTypeDecl` and `AssociatedTypeImpl`
+src\associated_types\bounds.rs:5:5: warning: unused imports: `AssociatedTypeDecl` and `AssociatedTypeImpl`
+src\security_validator.rs:8:5: warning: unused import: `std::collections::HashMap`
+src\metrics_dashboard.rs:4:5: warning: unused import: `std::collections::HashMap`
+src\trait_resolution.rs:2:35: warning: unused import: `TraitInfo`
+src\mangling.rs:5:25: warning: unused import: `ConstBinaryOp`
+src\vtable.rs:14:29: warning: unused imports: `SemanticArena` and `TypeId`
+src\semantic_arena.rs:3736:21: warning: unused variable: `ann_name`: help: if this is intentional, prefix it with an underscore: `_ann_name`
+src\semantic_arena.rs:5628:25: warning: unused variable: `param_map`: help: if this is intentional, prefix it with an underscore: `_param_map`
+src\trait_checker.rs:281:35: warning: unused variable: `type_name`: help: if this is intentional, prefix it with an underscore: `_type_name`
+src\trait_checker.rs:281:52: warning: unused variable: `trait_id`: help: if this is intentional, prefix it with an underscore: `_trait_id`
+src\trait_checker.rs:467:10: warning: unused variable: `trait_name`: help: if this is intentional, prefix it with an underscore: `_trait_name`
+src\trait_checker.rs:468:14: warning: unused variable: `type_name`: help: if this is intentional, prefix it with an underscore: `_type_name`
+src\convert.rs:84:5: warning: unused variable: `spans`: help: if this is intentional, prefix it with an underscore: `_spans`
+src\convert.rs:85:5: warning: unused variable: `resolver`: help: if this is intentional, prefix it with an underscore: `_resolver`
+src\typevar_audit.rs:191:25: warning: unreachable pattern: no value can reach this
+src\typevar_audit.rs:199:24: warning: irrefutable `if let` pattern
+src\typevar_audit.rs:205:28: warning: irrefutable `if let` pattern
+src\match_checker.rs:114:5: warning: unused variable: `pool`: help: if this is intentional, prefix it with an underscore: `_pool`
+src\type_inference\trait_registry.rs:462:18: warning: unused variable: `method_name`: help: if this is intentional, prefix it with an underscore: `_method_name`
+src\type_inference\type_resolver.rs:95:38: warning: unused variable: `fields`: help: if this is intentional, prefix it with an underscore: `_fields`
+src\type_inference\type_resolver.rs:100:36: warning: unused variable: `variants`: help: if this is intentional, prefix it with an underscore: `_variants`
+src\type_inference\constraint_gen.rs:997:40: warning: unused variable: `arena`: help: if this is intentional, prefix it with an underscore: `_arena`
+src\type_inference\constraint_gen.rs:1025:65: warning: unused variable: `id`: help: if this is intentional, prefix it with an underscore: `_id`
+src\type_inference\diagnostics.rs:405:13: warning: variable does not need to be mutable
+src\runtime_abi.rs:274:28: warning: unused variable: `ret`: help: if this is intentional, prefix it with an underscore: `_ret`
+src\shadow_mode.rs:137:13: warning: unused variable: `name`: help: if this is intentional, prefix it with an underscore: `_name`
+src\associated_types\bounds.rs:117:9: warning: unused variable: `impl_type`: help: if this is intentional, prefix it with an underscore: `_impl_type`
+src\metrics_dashboard.rs:78:13: warning: variable does not need to be mutable
+src\ast_to_mir.rs:3824:51: warning: unused variable: `struct_name`: help: if this is intentional, prefix it with an underscore: `_struct_name`
+src\ast_to_mir.rs:5521:29: warning: unused variable: `param_name`: help: if this is intentional, prefix it with an underscore: `_param_name`
+src\mir_optimize.rs:761:13: warning: unused variable: `loop_block_ids`: help: if this is intentional, prefix it with an underscore: `_loop_block_ids`
+src\mir_optimize.rs:1264:108: warning: unused variable: `ty`: help: if this is intentional, prefix it with an underscore: `_ty`
+src\mir_to_ir.rs:134:13: warning: variable does not need to be mutable
+src\mir_to_ir.rs:136:17: warning: unused variable: `local`: help: if this is intentional, prefix it with an underscore: `_local`
+src\mir_to_ir.rs:2548:56: warning: unused variable: `vtable`: help: try ignoring the field: `vtable: _`
+src\mir_validator.rs:257:20: warning: irrefutable `if let` pattern
+src\parser.rs:1999:17: warning: variable does not need to be mutable
+src\parser.rs:2730:13: warning: variable does not need to be mutable
+src\parser.rs:2730:13: warning: unused variable: `guard`: help: if this is intentional, prefix it with an underscore: `_guard`
+src\semantic\mod.rs:2816:76: warning: unnecessary `unsafe` block: unnecessary `unsafe` block
+src\semantic\mod.rs:2956:13: warning: unused variable: `sig_count`: help: if this is intentional, prefix it with an underscore: `_sig_count`
+src\semantic\mod.rs:2957:13: warning: unused variable: `discovered`: help: if this is intentional, prefix it with an underscore: `_discovered`
+src\arena_to_mir.rs:3669:29: warning: unused variable: `trait_name`: help: try ignoring the field: `trait_name: _`
+src\arena_to_mir.rs:3672:29: warning: unused variable: `substitution`: help: try ignoring the field: `substitution: _`
+src\arena_to_mir.rs:3716:46: warning: unused variable: `method_name`: help: try ignoring the field: `method_name: _`
+src\arena_to_mir.rs:4157:32: warning: unused variable: `pairs`: help: try ignoring the field: `pairs: _`
+src\lsp\symbols.rs:679:5: warning: unused variable: `file_id`: help: if this is intentional, prefix it with an underscore: `_file_id`
+src\lsp\symbols.rs:1160:9: warning: unused variable: `id`: help: if this is intentional, prefix it with an underscore: `_id`
+src\certification_engine.rs:942:22: warning: unused variable: `ctx`: help: if this is intentional, prefix it with an underscore: `_ctx`
+src\certification_engine.rs:966:22: warning: unused variable: `ctx`: help: if this is intentional, prefix it with an underscore: `_ctx`
+src\certification_engine.rs:984:19: warning: unused variable: `ctx`: help: if this is intentional, prefix it with an underscore: `_ctx`
+src\certification_engine.rs:1002:17: warning: unused variable: `ctx`: help: if this is intentional, prefix it with an underscore: `_ctx`
+src\certification_engine.rs:2362:23: warning: unused variable: `err`: help: if this is intentional, prefix it with an underscore: `_err`
+src\lib.rs:3393:4: warning: function `e021_compile_to_ir` is never used
+src\semantic_arena.rs:3321:8: warning: associated function `string_to_shahin_type` is never used
+src\type_inference\integration_tests.rs:17:4: warning: function `num` is never used
+src\type_inference\integration_tests.rs:21:4: warning: function `string` is never used
+src\type_inference\integration_tests.rs:25:4: warning: function `var` is never used
+src\type_inference\integration_gates.rs:31:8: warning: struct `TestHarness` is never constructed
+src\type_inference\integration_gates.rs:37:4: warning: function `parse_source` is never used
+src\type_inference\integration_gates.rs:56:4: warning: function `run_engine` is never used
+src\type_inference\integration_gates.rs:64:4: warning: function `run_engine_no_panic` is never used
+src\trait_solver\trait_projection.rs:13:5: warning: field `arena` is never read
+src\trait_solver\normalization.rs:11:5: warning: field `arena` is never read
+src\associated_types\resolver.rs:17:5: warning: field `arena` is never read
+src\associated_types\bounds.rs:16:5: warning: field `constraint_generator` is never read
+src\interaction_tests.rs:9:4: warning: function `record_interaction` is never used
+src\parser.rs:373:8: warning: methods `peek_nth_is` and `parse_struct_fields` are never used
+src\semantic\mod.rs:813:5: warning: field `arena` is never read
+warning: `shahin` (lib) generated 97 warnings (run `cargo fix --lib -p shahin` to apply 76 suggestions)
+src\main.rs:66:5: warning: unused import: `semantic::SemanticAnalyzer`
+src\bin\xtask.rs:24:5: warning: field `context` is never read
+src\main.rs:567:9: warning: variable does not need to be mutable
+src\main.rs:429:9: warning: unused variable: `use_shadow`: help: if this is intentional, prefix it with an underscore: `_use_shadow`
+src\main.rs:430:9: warning: unused variable: `no_shadow`: help: if this is intentional, prefix it with an underscore: `_no_shadow`
+src\main.rs:564:9: warning: unused variable: `stdlib_header`: help: if this is intentional, prefix it with an underscore: `_stdlib_header`
+src\main.rs:788:39: warning: value assigned to `pass_mgr_run_count` is never read: this value is reassigned later and never used
+src\main.rs:789:34: warning: value assigned to `pm_last_pass` is never read: this value is reassigned later and never used
+warning: `shahin` (bin "xtask") generated 1 warning
+warning: `shahin` (bin "shahin") generated 7 warnings (run `cargo fix --bin "shahin" -p shahin` to apply 5 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 26.28s
+     Running tests\p1_evidence_controls.rs (target\debug\deps\p1_evidence_controls-735a678685ccbb89.exe)
+
+running 14 tests
+test n4_three_stages_are_distinguishable ... ok
+test n2_authority_is_derived_not_declared ... ok
+test v5_lowering_entry_points_are_distinct ... ok
+test v4_classification_ignores_any_label ... ok
+test n6_sentinels_and_missing_binary_identity_refused ... ok
+test binary_identity_is_streamed_and_memoized ... ok
+test n3_vacuous_manifest_is_invalid ... ok
+test order4_absent_stage_is_explicit_not_substituted ... ok
+test n1_ast_to_mir_artifact_fails_arena_only_authority_check ... ok
+test nc8_arena_divergence_is_observable_on_head_faithful_paths ... ok
+test order8_pre_and_post_optimizer_llvm_are_separate ... ok
+test n5_wrong_stage_body_is_rejected ... ok
+test positive_control_canonical_production_path_passes ... ok
+test nc7_forged_authority_must_be_rejected ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.20s

@@ -1,0 +1,6 @@
+// Probe: whole-place borrow (should be a clean Accept target)
+دالة foo() -> عدد {
+    متغير قيمة = 100
+    متغير مرجع = &قيمة
+    رجع *مرجع
+}

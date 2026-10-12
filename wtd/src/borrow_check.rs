@@ -2551,6 +2551,7 @@ mod tests {
                 block: 0,
                 statement: 1,
             },
+            fact: None,
         });
         mir.add_borrow(BorrowData {
             place: Place::local_only(0),
@@ -2560,6 +2561,7 @@ mod tests {
                 block: 0,
                 statement: 2,
             },
+            fact: None,
         });
 
         let result = borrow_check(&mut mir, &sa, TypeId(0));
@@ -2682,6 +2684,7 @@ mod tests {
                 block: 0,
                 statement: 0,
             },
+            fact: None,
         });
 
         let result = borrow_check(&mut mir, &sa, TypeId(0));

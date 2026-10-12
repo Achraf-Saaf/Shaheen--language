@@ -1,0 +1,9 @@
+﻿ wtd/src/arena_to_mir.rs      |   3 +
+ wtd/src/ast_to_mir.rs        |   3 +
+ wtd/src/build_fingerprint.rs | 135 +++++++++++++++++++++++--------
+ wtd/src/certification.rs     | 129 ++++++++++++++++++++++++------
+ wtd/src/determinism.rs       | 185 ++++++++++++++++++++++++++++++++++++++++++-
+ wtd/src/lib.rs               |   2 +
+ wtd/src/main.rs              | 139 +++++++++++++++++++++++++++++---
+ wtd/src/semantic_arena.rs    |  18 +++++
+ 8 files changed, 542 insertions(+), 72 deletions(-)

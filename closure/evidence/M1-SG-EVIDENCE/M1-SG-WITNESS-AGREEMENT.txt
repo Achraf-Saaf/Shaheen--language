@@ -1,0 +1,50 @@
+﻿*** DATA -- NOT ACCEPTED AS FULL-PIPELINE EVIDENCE ***
+This file records measured observation only. Per M1-SG-EVIDENCE-INTEGRITY-AMENDMENT.md,
+a successful manifest proves the evidence layer can emit a file, NOT that the fixture
+compiled. --build-fingerprint publishes a 4-anchor manifest for all 118 sources
+including the 88 that never reached the lowering stage.
+Do not cite any figure in this file as a compilation result.
+
+==============================================================================
+M1-SG -- WITNESS AGREEMENT (AC-7)
+==============================================================================
+
+baseline HEAD : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+baseline tree : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+generated      : 2026-10-01 16:02:06
+source         : cargo test --test m1_sg_evidence -- --ignored --nocapture --test-threads=1
+               with M1_SG_FULL=1 (all 118 distinct fixtures)
+
+AC-7, two parts, both asserted for every derivable fixture:
+
+------------------------------------------------------------------------------
+  (a) end-to-end: evidence_witness::verify under ArenaPolicy::Canonical
+      returns Verdict::Pass for each independently derived witness body;
+  (b) cross-layer: the artifact_hash the shipping command recorded equals
+      the body_hash an independent Canonical re-derivation produces.
+          If arena policy leaked into the artifact body, (b) would break.
+
+A fixture is DERIVABLE when the strict path produces witnesses. The
+strict path REFUSES for sources that do not compile; for those there is
+no artifact to agree about, and the refusal is counted, not hidden.
+
+------------------------------------------------------------------------------
+swept 118 fixtures | OBS-1 diverged (detect-only): 118 | 4/4 distinct: 10
+derivable (AC-7 exercised)      : 30
+NOT derivable (strict refusal)  : 88
+derivable with EMPTY MIR body   : 13
+LLVM pre/post content collisions: 20 of 30 derivable
+------------------------------------------------------------------------------
+
+------------------------------------------------------------------------------
+OBS-1 (detect-only, NOT repaired): every shipping-command manifest records
+a lowering/codegen arena divergence. The obs1 column in the sweep table
+above is the finding count per fixture. It is reported, never fixed.
+
+------------------------------------------------------------------------------
+AC-12: the LLVM-IR stage is compared by content hash, pre- and
+post-PassManager separately. Contrast the legacy golden path, which
+compared nothing -- see M1-SG-LLVM-VACUITY-AUDIT.txt.
+AC-12: LLVM-IR compared by content hash on G-008.sha — pre=f80f28198a1b8fb1 post=d12af896c2a55b9f shared_body=false
+
+==============================================================================

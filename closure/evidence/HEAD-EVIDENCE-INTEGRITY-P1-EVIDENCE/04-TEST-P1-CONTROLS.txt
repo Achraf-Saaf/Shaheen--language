@@ -1,0 +1,21 @@
+﻿COMMAND : cargo test --offline --locked --test p1_evidence_controls -- --test-threads=1
+--- RUN 1 (default threading) ---
+test n2_authority_is_derived_not_declared ... ok
+test v5_lowering_entry_points_are_distinct ... ok
+test n4_three_stages_are_distinguishable ... ok
+test v4_classification_ignores_any_label ... ok
+test n1_ast_to_mir_artifact_fails_arena_only_authority_check ... ok
+test n6_sentinels_and_missing_binary_identity_refused ... ok
+test order4_absent_stage_is_explicit_not_substituted ... ok
+test nc7_forged_authority_must_be_rejected ... ok
+test n3_vacuous_manifest_is_invalid ... ok
+test n5_wrong_stage_body_is_rejected ... ok
+test order8_pre_and_post_optimizer_llvm_are_separate ... ok
+test positive_control_canonical_production_path_passes ... ok
+test nc8_arena_divergence_is_observable_on_head_faithful_paths ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.22s
+--- RUN 2 (--test-threads=1 : proves the derive lock is not masking results) ---
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 77.45s
+--- RUN 3 (repeat: verdict determinism) ---
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.91s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.10s

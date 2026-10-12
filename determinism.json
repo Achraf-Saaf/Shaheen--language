@@ -1,0 +1,63 @@
+{
+  "timestamp": "2026-09-28T07:54:59Z",
+  "pipeline": "full",
+  "version": "0.1.0",
+  "status": {
+    "overall": "PASS",
+    "determinism": "PASS",
+    "certification_matrix": "PASS",
+    "coverage_by_spec": "PASS",
+    "stability_index": "STABLE",
+    "encoding_health": "HEALTHY",
+    "technical_debt_score": "3.2"
+  },
+  "sections": {
+    "fingerprint": {
+      "optimization": "debug",
+      "compiler_version": "0.1.0",
+      "build_time": "2026-09-28T07:54:59Z",
+      "specification_version": "1.0",
+      "llvm_version": "unknown",
+      "git_commit": "7d0ac19f06b64c7a2d0da6d438fcfb022169f189",
+      "hash_algorithm": "MD5",
+      "grammar_version": "1.0",
+      "target_triple": "x86_64-windows"
+    },
+    "determinism": {
+      "input_hash": "526dde892552574752e9a11953e0abce",
+      "ast_hash": "6f1d24414911b3af93ce4874309ab557",
+      "normalized_ast_hash": "6f1d24414911b3af93ce4874309ab557",
+      "semantic_hash": "d4daf6a95ebbca5414fc5211f7a49b69",
+      "mir_hash": "9f462bd611c051535255914b2912111b",
+      "mir_opt_hash": "e2003e00a575668177b4dec84601fe2c",
+      "llvm_ir_hash": "e3bf980eea30f4fb225b0deea41452fa",
+      "all_equal": true,
+      "iterations": 25
+    },
+    "certification": {
+      "matrix_entries": 26,
+      "certified_count": 15,
+      "partial_count": 6,
+      "planned_count": 5
+    },
+    "coverage": {
+      "total_specs": 26,
+      "fully_covered": 0,
+      "partially_covered": 0,
+      "uncovered": 0,
+      "spec_list": []
+    },
+    "stability": {
+      "stable_count": 0,
+      "experimental_count": 0,
+      "planned_count": 0,
+      "deprecated_count": 0
+    },
+    "regression": {
+      "total_tests": 0,
+      "passed": 0,
+      "failed": 0,
+      "last_regression": null
+    }
+  }
+}

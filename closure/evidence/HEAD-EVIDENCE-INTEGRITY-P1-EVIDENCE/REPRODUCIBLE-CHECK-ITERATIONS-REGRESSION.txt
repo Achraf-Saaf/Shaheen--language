@@ -1,0 +1,54 @@
+================================================================================
+HEAD-EVIDENCE-INTEGRITY-P1 -- A4/A5 REMEDIATION
+RECORD: REPRODUCIBLE-CHECK-ITERATIONS-REGRESSION
+================================================================================
+
+binary    : wtd\target\debug\shahin.exe
+cwd       : pinned to a scratch directory (the worktree is never written to)
+
+TITLE     : The triggering form: --iterations' value must not become the fixture path (order 7)
+ARGV      : --reproducible-check --iterations 2 C:\Users\user\AppData\Local\Temp\opencode\ev\valid.sha
+
+--------------------------------------------------------------------------------
+OBSERVED
+--------------------------------------------------------------------------------
+exit code                    : 0
+exit code is zero            : True
+compiler_build.json persisted: True
+  size (bytes)               : 5788
+evidence.fixture_identity   : 5ed4a2c58dcdbafdcf8f26be2db3ba8d
+
+FORBIDDEN VALUE (rule V3, MD5 of the empty string):
+  d41d8cd98f00b204e9800998ecf8427e
+observed equals forbidden    : False
+
+VERDICT: persisted (exit 0)
+
+--------------------------------------------------------------------------------
+FULL COMBINED stdout+stderr
+--------------------------------------------------------------------------------
+    ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+  🔍 بدء التحليل الدلالي (على AST)...
+  ❌ تم العثور على 1 أخطاء:
+    - المتغير 'let' غير معرّف
+    ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+  🔍 بدء التحليل الدلالي (على AST)...
+  ❌ تم العثور على 1 أخطاء:
+    - المتغير 'let' غير معرّف
+  System.Management.Automation.RemoteException
+  🔍 Reproducibility check: 2/2
+  ✅ ALL 2 RUNS REPRODUCIBLE — جميع الحسابات متماثلة
+  
+  📋 Environment snapshot for reproducibility:
+     PATH = <50 entries>
+     TMP = C:\Users\user\AppData\Local\Temp
+     TEMP = C:\Users\user\AppData\Local\Temp
+     USERPROFILE = C:\Users\user
+     HOMEDRIVE = C:
+     HOMEPATH = \Users\user
+  ⚠️  OBS-1 — تم رصد انفصال هوية الساحة (لم يُصلَح، رصد فقط):
+     - OBS-1 stage=MIR lowering_arena=2 codegen_arena=Some(3)
+     - OBS-1 stage=MIR-OPT lowering_arena=2 codegen_arena=Some(3)
+     - OBS-1 stage=LLVM-IR lowering_arena=2 codegen_arena=Some(3)
+     - OBS-1 stage=LLVM-IR lowering_arena=2 codegen_arena=Some(4)
+  ✅ تم حفظ بصمة البناء في compiler_build.json

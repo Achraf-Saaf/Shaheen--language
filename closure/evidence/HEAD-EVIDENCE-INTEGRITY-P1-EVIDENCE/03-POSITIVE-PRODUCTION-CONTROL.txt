@@ -1,0 +1,24 @@
+==============================================================================
+P1 CONTROL RECORD : POSITIVE PRODUCTION CONTROL (order 12)
+==============================================================================
+captured : 2026-10-01
+worktree : A:\wtd.worktrees\p1_exec  (detached, clean at start)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+fixture  : tests/reproducers/nested_struct_literal.sha
+source   : verbatim extraction from 00-p1_control_ledger.log (observed, not retyped)
+
+All values below are OBSERVED. Transcribed verbatim from the run, not retyped.
+
+  [positive control] per-anchor verification
+    stage=MIR      opt=not-applicable   authority=ArenaToMir arena_diverged=false artifact_hash==witness_hash=true verdict=Pass { observed: ArenaToMir, stage: Mir, hash: "27b9acfd90b0b066b862ff72bec4b793e1aa1abefd733ab62bb18e393b3d4958" }
+    stage=MIR-OPT  opt=not-applicable   authority=ArenaToMir arena_diverged=false artifact_hash==witness_hash=true verdict=Pass { observed: ArenaToMir, stage: MirOpt, hash: "09512474677733a8a753cc65f0b0f1f0b63ef454169699e5f80312a1119c3fd9" }
+    stage=LLVM-IR  opt=pre-passmanager  authority=ArenaToMir arena_diverged=false artifact_hash==witness_hash=true verdict=Pass { observed: ArenaToMir, stage: LlvmIr, hash: "b643aa0a95b896aeea5eba74f5eaab8fc23692341d44533d49d4f3400941905a" }
+    stage=LLVM-IR  opt=post-passmanager authority=ArenaToMir arena_diverged=false artifact_hash==witness_hash=true verdict=Pass { observed: ArenaToMir, stage: LlvmIr, hash: "2cdca92a17cbf1a66bcf9c14183623ff443582ac4079fb0accdc512b328e0437" }
+
+CONTROL      : POSITIVE (order §12)
+  purpose    : the canonical production path must verify end to end, on hashes rather than labels
+  mutation   : none — unmutated production scenario: authority=ArenaToMir, ArenaPolicy::Canonical, optimizer run
+  expected   : Pass for every anchor, and artifact_hash == witness_hash for each
+  actual     : Pass for every anchor, and artifact_hash == witness_hash for each
+  class      : Pass — established by content-hash re-derivation, NOT by the "ArenaToMir" label; the label is cross-checked only after the hash agrees

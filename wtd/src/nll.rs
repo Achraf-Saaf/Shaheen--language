@@ -1883,6 +1883,7 @@ mod tests {
                 block: 0,
                 statement: 0,
             },
+            fact: None,
         };
         mir.add_borrow(borrow_data);
 
@@ -2021,6 +2022,7 @@ mod tests {
                 block: 0,
                 statement: 0,
             },
+            fact: None,
         });
 
         let errors = validate_borrows(&mir);

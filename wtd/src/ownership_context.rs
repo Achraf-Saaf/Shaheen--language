@@ -363,15 +363,9 @@ impl OwnershipContext {
     /// if the variable was never used. Returns the dummy (0, 0) location when
     /// no real spans are configured.
     pub fn last_use_of(&self, var_id: VariableId) -> Option<Location> {
-        self.variables.get(var_id).and_then(|i| {
-            self.system.get_last_use(i.local_id).copied().map(|loc| {
-                if loc.line == 0 && loc.column == 0 {
-                    Location::dummy()
-                } else {
-                    loc
-                }
-            })
-        })
+        self.variables
+            .get(var_id)
+            .and_then(|i| self.system.get_last_use(i.local_id).copied())
     }
 }
 

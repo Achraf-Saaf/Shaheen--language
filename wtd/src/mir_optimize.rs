@@ -568,6 +568,11 @@ fn fold_binary_op(op: &BinaryOp, lhs: &Constant, rhs: &Constant, result_type: Ty
         (BinaryOp::Ne, Constant::Bool(a), Constant::Bool(b)) => Constant::Bool(a != b),
 
         // ── Bitwise integer ops ──
+        // AO-POST-AUDIT-02 O-1/O-2: `>>` folds as an arithmetic (sign-
+        // preserving) right shift, and shift amounts outside [0, 63] are never
+        // folded so the runtime guard/trap stays the single source of truth.
+        // This must stay identical to `mir_canonicalize::eval_binary_op` and to
+        // the LLVM `ashr`/`shl` emitted by `mir_to_ir`.
         (BinaryOp::Xor, Constant::Int(a), Constant::Int(b)) => Constant::Int(a ^ b),
         (BinaryOp::Shl, Constant::Int(a), Constant::Int(b)) if *b >= 0 && *b < 64 => Constant::Int(a << b),
         (BinaryOp::Shr, Constant::Int(a), Constant::Int(b)) if *b >= 0 && *b < 64 => Constant::Int(a >> b),

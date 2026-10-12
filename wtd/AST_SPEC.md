@@ -240,14 +240,20 @@ The `برنامج` is the root node. Top-level statements include function decla
     الجسم: [جملة],
 }
 
+// جملة_لكل (range for) — الصيغة المعتمدة: لكل IDENT من expr إلى expr block
 هيكل جملة_لكل {
-    // Two variants: range for and C-style for
     المتغير: نص,                          // loop variable name
-    البداية: تعبير,                        // from expr
-    النهاية: تعبير,                        // to expr
+    البداية: تعبير,                        // start: expr after من (lower bound)
+    النهاية: تعبير,                        // end: expr after إلى (upper bound, inclusive)
     الجسم: [جملة],
-    // For C-style: if البداية is null, treat as C-style
-    التحديث: تعبير,                        // optional update expr
+}
+
+// جملة_لكل_نمط_سي (C-style for) — لكل ( init ; cond ; update ) block
+هيكل جملة_لكل_نمط_سي {
+    التهيئة: تعبير?,                       // optional init statement
+    الشرط: تعبير?,                         // optional condition
+    التحديث: تعبير?,                       // optional update expression
+    الجسم: [جملة],
 }
 
 هيكل جملة_كرر {

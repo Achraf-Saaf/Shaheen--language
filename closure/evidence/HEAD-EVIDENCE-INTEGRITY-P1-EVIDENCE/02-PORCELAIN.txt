@@ -1,0 +1,13 @@
+﻿ M wtd/src/arena_to_mir.rs
+ M wtd/src/ast_to_mir.rs
+ M wtd/src/build_fingerprint.rs
+ M wtd/src/certification.rs
+ M wtd/src/determinism.rs
+ M wtd/src/lib.rs
+ M wtd/src/main.rs
+ M wtd/src/semantic_arena.rs
+?? wtd/src/evidence_provenance.rs
+?? wtd/src/evidence_witness.rs
+?? wtd/tests/p1_evidence_controls.rs
+?? wtd/tests/p1_nc7_named_control.rs
+?? wtd/tests/p1_provenance_assertions.rs

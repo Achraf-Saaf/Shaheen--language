@@ -1,0 +1,45 @@
+﻿PARSE OK
+anchors             : 4
+schema_version      : p1-evidence-1
+fixture_identity    : 3cecac45fe37bf7ab250838b3f5c01c0
+not EMPTY_MD5       : True
+pipeline (derived)  : ast_to_mir
+optimization        : passmanager:run_count=6
+llvm_version        : ''  <- None = honest absence, not the guessed 18.1.0
+git_commit          : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+working_tree_clean  : False
+timestamp           : 2026-10-01T10:37:47Z
+
+--- stage anchors ---
+  Mir      opt=-                auth=AstToMir   passes=0 arena=2/3 bytes=4501
+  MirOpt   opt=-                auth=AstToMir   passes=6 arena=2/3 bytes=4386
+  LlvmIr   opt=PrePassManager   auth=AstToMir   passes=6 arena=2/3 bytes=5777
+  LlvmIr   opt=PostPassManager  auth=AstToMir   passes=6 arena=2/4 bytes=5726
+
+distinct artifact hashes : 4 / 4
+
+sentinel scan over the whole document:
+  contains "unknown" : False
+  contains "18.1.0" : False
+  contains "arena" : True
+  contains "O0" : False
+
+NOTE ON THE `"arena"` TOKEN:
+  The scan matches `"arena": {` — the JSON KEY of the arena-identity object
+  (`lowering_id` / `codegen_id`), in all 4 anchors. It is NOT the eliminated
+  hardcoded pipeline value: `"pipeline"` is now `"ast_to_mir"`, derived from the
+  run's own authority. The original defect was the literal `"pipeline": "arena"`.
+  Corrected reading of that scan line; recorded rather than left misleading.
+
+NON-VACUITY OF THE ANCHORS:
+  4 anchors, 4 DISTINCT sha256 digests, 4 distinct byte lengths
+  (4501 / 4386 / 5777 / 5726). If the stages were conflated, digests would
+  collapse and the byte counts would match. They do not.
+  Note MIR (4501) > MIR-OPT (4386): the six passes removed 115 bytes on this
+  fixture, so here pre- and post-optimizer LLVM genuinely differ (5777 vs 5726).
+  On the smaller fixture used in the unit controls the passes are a measured
+  no-op and the two LLVM digests coincide — recorded in
+  05-TEST-P1-PROVENANCE (determinism_optimizer_is_a_measured_noop_on_this_fixture).
+
+OBS-1 ON THIS PATH: all 4 anchors diverge (lowering arena 2 vs codegen 3, and 4
+  for the post state). Reported, not repaired.

@@ -1,0 +1,17 @@
+﻿P1 EXECUTION ENVIRONMENT (IMP-0)
+worktree            : A:\wtd.worktrees\p1_exec
+detached HEAD       : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+expected HEAD       : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+HEAD matches        : True
+tree                : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+expected tree       : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+tree matches        : True
+rustc               : rustc 1.97.1 (8bab26f4f 2026-07-14)
+cargo               : cargo 1.97.1 (c980f4866 2026-06-30)
+cargo offline       : CARGO_NET_OFFLINE=true
+PATH prepend        : C:\msys64\mingw64\bin  (supplies gcc.exe / dlltool.exe;
+                     the default toolchain is x86_64-pc-windows-gnu and these
+                     were absent from PATH, which is why bare cargo failed)
+package root        : A:\wtd.worktrees\p1_exec\wtd  (no Cargo.toml at the worktree root)
+core.autocrlf       : true  (worktree bytes are CRLF-normalized on disk;
+                     verify extractions with hash-object --no-filters)

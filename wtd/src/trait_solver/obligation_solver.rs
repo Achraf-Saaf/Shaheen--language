@@ -58,16 +58,16 @@ impl ObligationSolver {
     pub fn solve(&mut self) -> Result<Vec<Solution>, TraitError> {
         let mut solutions = Vec::new();
         
-        // Clone obligations to avoid borrow conflict
-        let obligations = self.obligations.clone();
-        
-        for obligation in &obligations {
-            let goal = TraitGoal::new(
+        // Collect goals first to avoid borrow checker issues
+        let goals: Vec<TraitGoal> = self.obligations.iter()
+            .map(|obligation| TraitGoal::new(
                 obligation.trait_name.clone(),
                 obligation.self_type.clone(),
-            );
-            
-            let solution = self.solve_goal(&goal)?;
+            ))
+            .collect();
+        
+        for goal in &goals {
+            let solution = self.solve_goal(goal)?;
             solutions.push(solution);
         }
         
@@ -94,8 +94,8 @@ impl ObligationSolver {
         }
         
         // Trait not implemented
-        let solution = Solution::unsatisfied();
-        self.cache.insert(key, solution.clone());
+        let solutionSolution = Solution::unsatisfied();
+        self.cache.insert(key, solutionSolution.clone());
         
         Err(TraitError::TraitNotImplemented {
             type_name: goal.self_type.clone(),

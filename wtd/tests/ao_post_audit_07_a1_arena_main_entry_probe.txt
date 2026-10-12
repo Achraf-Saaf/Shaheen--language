@@ -1,0 +1,13 @@
+#[test]
+fn a1_probe_func_names() {
+    let source = r#"
+        دالة رئيسيه() -> عدد {
+            ارجع 2
+        }
+    "#;
+    let (functions, mir_errors) = lower_arena_mir(source);
+    eprintln!("MIR_ERRORS={:?}", mir_errors);
+    for f in &functions {
+        eprintln!("FN: name={:?} is_entry={}", f.name, f.is_entry);
+    }
+}

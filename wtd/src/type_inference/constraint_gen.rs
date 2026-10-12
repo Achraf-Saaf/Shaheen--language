@@ -20,7 +20,7 @@ pub struct FunctionSig {
 #[derive(Debug, Clone)]
 pub struct GenResult {
     pub constraints: Vec<TypeConstraint>,
-    pub type_terms: HashMap<NodeId, TypeTerm>,
+    pub node_types: HashMap<NodeId, TypeTerm>,
     pub function_sigs: HashMap<String, FunctionSig>,
     pub struct_fields: HashMap<String, Vec<(String, TypeTerm)>>,
     pub enum_variants: HashMap<String, Vec<(String, Vec<TypeTerm>)>>,
@@ -35,7 +35,7 @@ pub struct ConstraintGen<'a> {
     gen: super::constraint_generator::ConstraintGenerator,
     pool: &'a InternPool,
     scopes: Vec<Scope>,
-    type_terms: HashMap<NodeId, TypeTerm>,
+    node_types: HashMap<NodeId, TypeTerm>,
     function_sigs: HashMap<String, FunctionSig>,
     struct_fields: HashMap<String, Vec<(String, TypeTerm)>>,
     enum_variants: HashMap<String, Vec<(String, Vec<TypeTerm>)>>,
@@ -56,7 +56,7 @@ impl<'a> ConstraintGen<'a> {
             gen: super::constraint_generator::ConstraintGenerator::new(),
             pool,
             scopes: vec![Scope::new()],
-            type_terms: HashMap::new(),
+            node_types: HashMap::new(),
             function_sigs: HashMap::new(),
             struct_fields: HashMap::new(),
             enum_variants: HashMap::new(),
@@ -112,7 +112,7 @@ impl<'a> ConstraintGen<'a> {
         self.visit_node(arena, root);
         GenResult {
             constraints: self.gen.get_constraints().to_vec(),
-            type_terms: self.type_terms.clone(),
+            node_types: self.node_types.clone(),
             function_sigs: self.function_sigs.clone(),
             struct_fields: self.struct_fields.clone(),
             enum_variants: self.enum_variants.clone(),
@@ -157,27 +157,27 @@ impl<'a> ConstraintGen<'a> {
                 other => eq_constraints.push(other.clone()),
             }
         }
-        
-        // C3.3.4: Use unified solver with optional trait registry
-        let active = self.active_registry();
-        let mut owned_registry;
-        let registry = if active.trait_count() == 0 {
-            owned_registry = active.clone();
-            owned_registry.populate_std_traits();
-            &owned_registry
+        if trait_constraints.is_empty() {
+            let mut solver = ConstraintSolver::new(eq_constraints);
+            solver.solve()
         } else {
-            active
-        };
-        
-        let mut solver = ConstraintSolver::new(eq_constraints);
-        solver.set_trait_registry(registry);
-        
-        // Add trait constraints to the solver
-        for (var, name) in &trait_constraints {
-            solver.add_trait_constraint(var.clone(), name.clone());
+            // C3.3.3: Use the active registry (authoritative or internal).
+            let active = self.active_registry();
+            let mut owned_registry;
+            let registry = if active.trait_count() == 0 {
+                owned_registry = active.clone();
+                owned_registry.populate_std_traits();
+                &owned_registry
+            } else {
+                active
+            };
+            let mut solver = ConstraintSolver::new(eq_constraints);
+            let mut trait_solver = TraitAwareSolver::new(solver, registry);
+            for (var, name) in &trait_constraints {
+                trait_solver.add_trait_constraint(var.clone(), name);
+            }
+            trait_solver.solve()
         }
-        
-        solver.solve()
     }
 
     /// Backward-compatible static solve using built-in registry only.
@@ -194,18 +194,18 @@ impl<'a> ConstraintGen<'a> {
                 other => eq_constraints.push(other.clone()),
             }
         }
-        
-        // C3.3.4: Use unified solver with optional trait registry
-        let registry = build_std_trait_registry();
-        let mut solver = ConstraintSolver::new(eq_constraints);
-        solver.set_trait_registry(&registry);
-        
-        // Add trait constraints to the solver
-        for (var, name) in &trait_constraints {
-            solver.add_trait_constraint(var.clone(), name.clone());
+        if trait_constraints.is_empty() {
+            let mut solver = ConstraintSolver::new(eq_constraints);
+            solver.solve()
+        } else {
+            let registry = build_std_trait_registry();
+            let mut solver = ConstraintSolver::new(eq_constraints);
+            let mut trait_solver = TraitAwareSolver::new(solver, &registry);
+            for (var, name) in &trait_constraints {
+                trait_solver.add_trait_constraint(var.clone(), name);
+            }
+            trait_solver.solve()
         }
-        
-        solver.solve()
     }
 
     fn push_scope(&mut self) {
@@ -246,11 +246,11 @@ impl<'a> ConstraintGen<'a> {
     }
 
     fn set_type(&mut self, id: NodeId, ty: TypeTerm) {
-        self.type_terms.insert(id, ty);
+        self.node_types.insert(id, ty);
     }
 
     fn get_type(&self, id: NodeId) -> TypeTerm {
-        self.type_terms.get(&id).cloned().unwrap_or(TypeTerm::Unknown)
+        self.node_types.get(&id).cloned().unwrap_or(TypeTerm::Unknown)
     }
 
     fn type_annotation_to_term(&self, id: NodeId, arena: &Arena<Node>) -> TypeTerm {
@@ -1082,7 +1082,7 @@ mod tests {
         let mut gen = ConstraintGen::new(&pool);
         let result = gen.generate(&arena, root);
 
-        assert_eq!(result.type_terms.get(&num), Some(&TypeTerm::Primitive(PrimitiveType::Number)));
+        assert_eq!(result.node_types.get(&num), Some(&TypeTerm::Primitive(PrimitiveType::Number)));
     }
 
     #[test]
@@ -1101,7 +1101,7 @@ mod tests {
         let result = gen.generate(&arena, root);
 
         assert!(!result.constraints.is_empty());
-        assert_eq!(result.type_terms.get(&num), Some(&TypeTerm::Primitive(PrimitiveType::Number)));
+        assert_eq!(result.node_types.get(&num), Some(&TypeTerm::Primitive(PrimitiveType::Number)));
     }
 
     #[test]
@@ -1195,7 +1195,7 @@ mod tests {
         let result = gen.generate(&arena, root);
 
         assert_eq!(
-            result.type_terms.get(&arr),
+            result.node_types.get(&arr),
             Some(&TypeTerm::Compound(CompoundType::Array {
                 element: Box::new(TypeTerm::Primitive(PrimitiveType::Number)),
                 len: Some(3),
@@ -1239,8 +1239,8 @@ mod tests {
         let mut gen = ConstraintGen::new(&pool);
         let result = gen.generate(&arena, root);
 
-        assert!(result.type_terms.get(&ref_expr).is_some());
-        assert!(result.type_terms.get(&deref).is_some());
+        assert!(result.node_types.get(&ref_expr).is_some());
+        assert!(result.node_types.get(&deref).is_some());
     }
 
     #[test]
@@ -1257,7 +1257,7 @@ mod tests {
         let result = gen.generate(&arena, root);
 
         assert_eq!(
-            result.type_terms.get(&slit),
+            result.node_types.get(&slit),
             Some(&TypeTerm::Compound(CompoundType::Named { name: "Point".to_string(), args: vec![] }))
         );
     }
@@ -1278,7 +1278,7 @@ mod tests {
         let mut gen = ConstraintGen::new(&pool);
         let result = gen.generate(&arena, root);
 
-        assert_eq!(result.type_terms.get(&block), Some(&TypeTerm::Primitive(PrimitiveType::Boolean)));
+        assert_eq!(result.node_types.get(&block), Some(&TypeTerm::Primitive(PrimitiveType::Boolean)));
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -1303,14 +1303,14 @@ mod tests {
         }
 
         assert_eq!(
-            a.type_terms.len(),
-            b.type_terms.len(),
+            a.node_types.len(),
+            b.node_types.len(),
             "[{}] node_types count differs",
             label
         );
-        for (k, v) in &a.type_terms {
+        for (k, v) in &a.node_types {
             assert_eq!(
-                b.type_terms.get(k),
+                b.node_types.get(k),
                 Some(v),
                 "[{}] node_types[{:?}] differs",
                 label,
@@ -1561,7 +1561,7 @@ mod tests {
         let r2 = gen2.generate(&arena, root);
 
         assert_eq!(r1.constraints.len(), r2.constraints.len());
-        assert_eq!(r1.type_terms.len(), r2.type_terms.len());
+        assert_eq!(r1.node_types.len(), r2.node_types.len());
         assert_eq!(r1.function_sigs.len(), r2.function_sigs.len());
         assert_eq!(r1.struct_fields.len(), r2.struct_fields.len());
         assert_eq!(r1.enum_variants.len(), r2.enum_variants.len());
@@ -1588,7 +1588,7 @@ mod tests {
         let mut gen = ConstraintGen::new(&pool);
         let result = gen.generate(&arena, root);
 
-        let ty = result.type_terms.get(&ident).expect("undefined var must still get a type");
+        let ty = result.node_types.get(&ident).expect("undefined var must still get a type");
         assert!(
             ty.is_inference_var(),
             "undefined var should get a fresh inference var, not a concrete type: {:?}",
@@ -1666,7 +1666,7 @@ mod tests {
         let result = gen.generate(&arena, root);
 
         assert_eq!(
-            result.type_terms.get(&block),
+            result.node_types.get(&block),
             Some(&TypeTerm::Primitive(PrimitiveType::Void))
         );
     }
@@ -1685,7 +1685,7 @@ mod tests {
         let result = gen.generate(&arena, root);
 
         assert_eq!(
-            result.type_terms.get(&match_expr),
+            result.node_types.get(&match_expr),
             Some(&TypeTerm::Unknown)
         );
     }
@@ -1702,7 +1702,7 @@ mod tests {
 
         let mut gen = ConstraintGen::new(&pool);
         let result = gen.generate(&arena, root);
-        let ty = result.type_terms.get(&ident).unwrap();
+        let ty = result.node_types.get(&ident).unwrap();
 
         assert!(
             !matches!(ty, TypeTerm::Primitive(_)),
@@ -1740,7 +1740,7 @@ mod tests {
             let root_fresh = arena.alloc(Node::Program { statements: vec![stmt_fresh], span: sp });
             let mut gen2 = ConstraintGen::new(&pool);
             let r2 = gen2.generate(&arena, root_fresh);
-            let ty = r2.type_terms.get(&fresh).unwrap();
+            let ty = r2.node_types.get(&fresh).unwrap();
             assert!(
                 ty.is_inference_var(),
                 "undefined name {:?} must get inference var, got {:?}",
@@ -1763,7 +1763,7 @@ mod tests {
         let mut gen = ConstraintGen::new(&pool);
         let result = gen.generate(&arena, root);
         assert!(
-            result.type_terms.get(&slit).is_some(),
+            result.node_types.get(&slit).is_some(),
             "struct literal with unknown name must still assign a type"
         );
     }
@@ -1797,7 +1797,7 @@ mod tests {
         let mut gen = ConstraintGen::new(&pool);
         let result = gen.generate(&arena, root);
 
-        let ty_y = result.type_terms.get(&ident_y);
+        let ty_y = result.node_types.get(&ident_y);
         assert!(
             ty_y.is_some(),
             "after a bad expression, generator must still produce types for later statements"
@@ -1860,7 +1860,7 @@ mod tests {
         let result = gen.generate(&arena, root);
 
         // The generic param must have a GenericParam type assigned.
-        let gp_ty = result.type_terms.get(&gparam)
+        let gp_ty = result.node_types.get(&gparam)
             .expect("generic param must have a type assigned");
         assert!(
             matches!(gp_ty, TypeTerm::Var(TypeVarKind::GenericParam(_))),
@@ -1926,7 +1926,7 @@ mod tests {
         let result = gen.generate(&arena, root);
 
         // Generic param must have a GenericParam type.
-        let gp_ty = result.type_terms.get(&gparam)
+        let gp_ty = result.node_types.get(&gparam)
             .expect("generic param must have a type assigned");
         assert!(
             matches!(gp_ty, TypeTerm::Var(TypeVarKind::GenericParam(_))),
@@ -2064,7 +2064,7 @@ mod tests {
         let result = gen.generate(&arena, root);
 
         // The call node must have a type.
-        let call_ty = result.type_terms.get(&call)
+        let call_ty = result.node_types.get(&call)
             .expect("call must have a type");
         assert!(
             matches!(call_ty, TypeTerm::Var(TypeVarKind::InferenceVar(_))),
@@ -2182,7 +2182,7 @@ mod tests {
         let result = gen.generate(&arena, root);
 
         // The generic param must still get a GenericParam type.
-        let gp_ty = result.type_terms.get(&gparam)
+        let gp_ty = result.node_types.get(&gparam)
             .expect("generic param must have a type assigned");
         assert!(
             matches!(gp_ty, TypeTerm::Var(TypeVarKind::GenericParam(_))),
@@ -2432,7 +2432,7 @@ mod tests {
             "G14: function return type must be identical across runs");
 
         // Both runs must produce the same number of node types.
-        assert_eq!(r1.type_terms.len(), r2.type_terms.len());
+        assert_eq!(r1.node_types.len(), r2.node_types.len());
     }
 
     // ─── G15: C2.1 regression — TypeTerm::Var still works ──────────────
@@ -2504,7 +2504,7 @@ mod tests {
         // Registry is empty — solve_with_registry should auto-populate.
         let result = gen.solve_with_registry(&GenResult {
             constraints,
-            type_terms: HashMap::new(),
+            node_types: HashMap::new(),
             function_sigs: HashMap::new(),
             struct_fields: HashMap::new(),
             enum_variants: HashMap::new(),
@@ -2535,7 +2535,7 @@ mod tests {
         gen.populate_std_traits();
         let result = gen.solve_with_registry(&GenResult {
             constraints,
-            type_terms: HashMap::new(),
+            node_types: HashMap::new(),
             function_sigs: HashMap::new(),
             struct_fields: HashMap::new(),
             enum_variants: HashMap::new(),
@@ -2570,7 +2570,7 @@ mod tests {
         // The solver should report Unsatisfied for unknown trait.
         let result = gen.solve_with_registry(&GenResult {
             constraints,
-            type_terms: HashMap::new(),
+            node_types: HashMap::new(),
             function_sigs: HashMap::new(),
             struct_fields: HashMap::new(),
             enum_variants: HashMap::new(),

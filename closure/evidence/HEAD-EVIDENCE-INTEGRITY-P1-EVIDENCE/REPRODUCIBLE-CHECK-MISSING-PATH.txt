@@ -1,0 +1,29 @@
+================================================================================
+HEAD-EVIDENCE-INTEGRITY-P1 -- A4/A5 REMEDIATION
+RECORD: REPRODUCIBLE-CHECK-MISSING-PATH
+================================================================================
+
+binary    : wtd\target\debug\shahin.exe
+cwd       : pinned to a scratch directory (the worktree is never written to)
+
+TITLE     : Unreadable fixture must be refused and must persist nothing (order 6)
+ARGV      : --reproducible-check C:\Users\user\AppData\Local\Temp\opencode\ev\nonexistent.sha
+
+--------------------------------------------------------------------------------
+OBSERVED
+--------------------------------------------------------------------------------
+exit code                    : 1
+exit code is zero            : False
+compiler_build.json persisted: False
+evidence.fixture_identity   : (no manifest persisted)
+
+FORBIDDEN VALUE (rule V3, MD5 of the empty string):
+  d41d8cd98f00b204e9800998ecf8427e
+observed equals forbidden    : False
+
+VERDICT: REFUSED (non-zero exit, nothing persisted)
+
+--------------------------------------------------------------------------------
+FULL COMBINED stdout+stderr
+--------------------------------------------------------------------------------
+  ❌ تعذّرت قراءة الملف 'C:\Users\user\AppData\Local\Temp\opencode\ev\nonexistent.sha': Le fichier spécifié est introuvable. (os error 2)

@@ -279,6 +279,8 @@ impl<'a> Parser<'a> {
                 | Token::Number(_)
                 | Token::Float(_)
                 | Token::StringLiteral(_)
+                | Token::Some
+                | Token::None
                 | Token::True
                 | Token::False
                 | Token::Bang
@@ -1306,7 +1308,7 @@ impl<'a> Parser<'a> {
         while self.peek_token != Token::EOF && (precedence < self.peek_precedence() || can_be_struct_literal) {
             let next_is_infix = matches!(
                 self.peek_token,
-                Token::Plus | Token::Minus | Token::Slash | Token::Asterisk | Token::Modulo | Token::Ampersand | Token::Caret | Token::Shl | Token::Shr | Token::Eq | Token::NotEq | Token::Lt | Token::Gt | Token::LtEq | Token::GtEq | Token::Assign | Token::And | Token::Or | Token::LBracket | Token::Dot | Token::DoubleColon | Token::As | Token::AsUnsafe
+                Token::Plus | Token::Minus | Token::Slash | Token::Asterisk | Token::Modulo | Token::Ampersand | Token::Pipe | Token::Caret | Token::Shl | Token::Shr | Token::Eq | Token::NotEq | Token::Lt | Token::Gt | Token::LtEq | Token::GtEq | Token::Assign | Token::And | Token::Or | Token::LBracket | Token::Dot | Token::DoubleColon | Token::As | Token::AsUnsafe
             );
             
             let next_is_call = self.peek_token_is(Token::LParen);
@@ -3333,12 +3335,9 @@ impl<'a> Parser<'a> {
                 if s == "_" {
                     Some(Pattern::Wildcard)
                 } else if self.peek_token_is(Token::DoubleColon) || self.peek_token_is(Token::Dot) {
-                    // Enum pattern: Enum::Variant or Enum::Variant(a, b).
-                    // We consume up to (and including) the last token of the pattern so
-                    // the caller's `=>` logic in parse_match_expression keeps working.
                     let enum_name = s.clone();
-                    self.next_token(); // skip `::` or `.`
-                    self.next_token(); // advance to the variant identifier
+                    self.next_token();
+                    self.next_token();
                     let variant_name = match &self.cur_token {
                         Token::Identifier(v) => v.clone(),
                         _ => {
@@ -3350,8 +3349,8 @@ impl<'a> Parser<'a> {
                         }
                     };
                     if self.peek_token_is(Token::LParen) {
-                        self.next_token(); // advance to (
-                        self.next_token(); // advance past ( to first binding
+                        self.next_token();
+                        self.next_token();
                         let mut bindings = Vec::new();
                         while !self.current_token_is(Token::RParen)
                             && !self.current_token_is(Token::EOF)
@@ -3381,6 +3380,38 @@ impl<'a> Parser<'a> {
                             variant: variant_name,
                         })
                     }
+                } else if self.peek_token_is(Token::LParen) {
+                    let variant_name = s.clone();
+                    let enum_name = if variant_name == "نجاح" || variant_name == "فشل" {
+                        "نتيجه".to_string()
+                    } else if variant_name == "بعض" {
+                        "خيار".to_string()
+                    } else {
+                        variant_name.clone()
+                    };
+                    self.next_token();
+                    self.next_token();
+                    let mut bindings = Vec::new();
+                    while !self.current_token_is(Token::RParen) && !self.current_token_is(Token::EOF) {
+                        if let Some(sub) = self.parse_match_pattern() {
+                            bindings.push(sub.string());
+                        } else {
+                            self.push_error(format!(
+                                "خطأ: رابط غير صالح داخل نمط التعداد {:?}: {:?}",
+                                variant_name, self.cur_token
+                            ));
+                            return None;
+                        }
+                        if self.peek_token_is(Token::Comma) {
+                            self.next_token();
+                        }
+                        self.next_token();
+                    }
+                    Some(Pattern::EnumTuple {
+                        enum_name,
+                        variant: variant_name,
+                        bindings,
+                    })
                 } else {
                     Some(Pattern::Binding(s.clone()))
                 }

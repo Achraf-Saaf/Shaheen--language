@@ -1,0 +1,31 @@
+﻿RESIDUAL GAP - MEASURED, NOT CLOSED
+===================================
+Case: a file containing ONLY a UTF-8 BOM (3 bytes EF BB BF).
+
+Result: EXIT 0
+
+Why it slips through: source.trim().is_empty() in main.rs does not remove
+U+FEFF, so the guard passes and a manifest is issued whose
+
+    fixture_identity  = ecaa88f7fa0bf610a5a26cf545dcd3aa
+    content_digest     = f1945cd6c19e56b3c1c78943ef5bc18116907a4ca1efc40a57d48ab1db7adfc5
+
+are the MD5/SHA-256 of the three BOM bytes -- vacuous evidence for a program
+with no source text. It escapes V3 because EMPTY_MD5 (d41d8cd9...) is the
+digest of the EMPTY string, and these bytes are not the empty string.
+
+Full digests, independently confirmed:
+    md5(EF BB BF)    = ecaa88f7fa0bf610a5a26cf545dcd3aa
+    sha256(EF BB BF) = f1945cd6c19e56b3c1c78943ef5bc18116907a4ca1efc40a57d48ab1db7adfc5
+
+Scope decision: NOT closed in P1. V3 as contracted is defined against the
+empty-string MD5; generalizing it to "no lexical content after BOM/zero-width
+stripping" is a change to the validation contract, and order S6 forbids
+redefining the rules to make evidence pass. Recorded here as an OPEN item for
+Closure Review rather than silently patched.
+
+Guards that ARE closed and measured:
+  - 0-byte file                -> EXIT 1, refused (V3)
+  - unreadable/missing path    -> EXIT 1, refused (no unwrap_or_default)
+  - literal MD5 d41d8cd9...    -> refused by validate() EmptyFixture (unit-tested)
+  - empty string fixture field -> refused by validate() EmptyFixture (unit-tested)

@@ -1,0 +1,76 @@
+﻿STAGE-TOKEN EMISSION (order S4: machine tokens, not prose headings)
+COMMAND : shahin.exe <fixture>
+
+--- every EVIDENCE_* line, in emission order ---
+  EVIDENCE_STAGE=LLVM-IR
+  EVIDENCE_STAGE_ABSENT=false
+  EVIDENCE_LLVM_OPTIMIZER_STATE=post-passmanager
+  EVIDENCE_AUTHORITY=ArenaToMir
+  EVIDENCE_PASSMANAGER_ENTRY=RunPass
+  EVIDENCE_PASSMANAGER_RUNS=8
+  EVIDENCE_ARTIFACT_SHA256=35ae931bbe6df020c7520863c80079f0418fa9c79f151a8df80aa3b58124fd90
+  EVIDENCE_BEGIN
+  EVIDENCE_END
+  EVIDENCE_STAGE=LLVM-IR
+  EVIDENCE_AUTHORITY=ArenaToMir
+  EVIDENCE_STAGE_ABSENT=true
+  EVIDENCE_STAGE_ABSENT_REASON=pre-PassManager LLVM not generated on this path; production emits only the post-PassManager artifact
+  EVIDENCE_STAGE=MIR-OPT
+  EVIDENCE_STAGE_ABSENT=false
+  EVIDENCE_LLVM_OPTIMIZER_STATE=not-applicable
+  EVIDENCE_AUTHORITY=ArenaToMir
+  EVIDENCE_PASSMANAGER_ENTRY=RunPass
+  EVIDENCE_PASSMANAGER_RUNS=8
+  EVIDENCE_ARTIFACT_SHA256=ffa265b23e4f50cdbd54828fd138d6679a26f3b23ab41e9edcf2b9ac6636900c
+  EVIDENCE_BEGIN
+  EVIDENCE_END
+  EVIDENCE_STAGE=MIR
+  EVIDENCE_AUTHORITY=ArenaToMir
+  EVIDENCE_STAGE_ABSENT=true
+  EVIDENCE_STAGE_ABSENT_REASON=MIR (pre-optimizer) is not emitted separately on this path; PassContext holds &mut mir_functions and overwrites it in place
+
+--- (1) the two FALSE / DUPLICATE banners, removed at HEAD ---
+  banners matching '^---.*(MIR IR|LLVM IR).*---$' : 0   (HEAD emitted 2)
+    - the MIR IR one was factually WRONG: it wrapped generate_ir_from_mir
+      output, i.e. LLVM bytes, so a consumer inferring stage from prose would
+      have recorded MIR evidence holding LLVM content.
+    - the LLVM IR one caused DUPLICATE emission of the same ir_code.
+
+--- (2) remaining prose mentions (NOT banners; retained progress text) ---
+  lines mentioning 'LLVM IR' that are not '---' banners : 2
+    >>> 4c´©ÅÔâú Ï¼ÏºÏ▒┘è Ï¬Ï¡┘ê┘è┘ä MIR ÏÑ┘ä┘ë LLVM IR...
+    >>> 5´©ÅÔâú  Ï¼ÏºÏ▒┘è Ï¬┘ê┘ä┘èÏ» ┘â┘êÏ» LLVM IR (Ï¿ÏºÏ│Ï¬Ï«Ï»Ïº┘à MIR)...
+  These are numbered progress steps, not stage declarations. They carry no
+  EVIDENCE_* token, so a parser keying on tokens cannot mistake them for
+  evidence. Disclosed rather than removed: rewriting unrelated Arabic
+  progress strings is outside the evidence/provenance scope lock.
+
+--- (3) EVIDENCE_BEGIN / EVIDENCE_END balance ---
+  BEGIN=2  END=2  balanced=True
+
+--- (4) stage tokens ---
+  EVIDENCE_STAGE=MIR : 1
+  EVIDENCE_STAGE=MIR-OPT : 1
+  EVIDENCE_STAGE=LLVM-IR : 2
+
+--- (5) not-applicable optimizer state on non-LLVM stages ---
+  EVIDENCE_LLVM_OPTIMIZER_STATE=not-applicable : 1  (MIR, MIR-OPT)
+
+--- (6) explicit absence declarations (order S4: never substitute) ---
+  EVIDENCE_STAGE_ABSENT=true
+  EVIDENCE_STAGE_ABSENT_REASON=pre-PassManager LLVM not generated on this path; production emits only the post-PassManager artifact
+  EVIDENCE_STAGE_ABSENT=true
+  EVIDENCE_STAGE_ABSENT_REASON=MIR (pre-optimizer) is not emitted separately on this path; PassContext holds &mut mir_functions and overwrites it in place
+
+--- (7) production PassManager observation ---
+  EVIDENCE_PASSMANAGER_RUNS=8 on this path.
+  HEAD's production main.rs calls run_pass 8 times here: canonicalize,
+  mir-validate, constant-fold, dce, copy-propagation, gvn, licm, mir-validate.
+  That is a real read of PassManager::run_count(), not a declared constant.
+  (determinism.rs uses 6 - it has no mir-validate step - and records 6.)
+
+--- (8) arena agreement on the production path ---
+  Not diverged: production passes the SAME &mut sema to ArenaToMir::new,
+  generate_mir and generate_ir_from_mir, so lowering_id == codegen_id and no
+  OBS-1 warning is printed here. Contrast determinism.rs and both
+  certification.rs pipelines, which each build a second arena (OBS-1).

@@ -1,0 +1,8 @@
+// Probe: borrow of a function parameter (potential NLL marker-less target)
+دالة أخذ_مرجع(ر: &عدد) -> عدد {
+    رجع *ر
+}
+دالة الرئيسية() -> عدد {
+    متغير قيمة = 7
+    رجع أخذ_مرجع(&قيمة)
+}

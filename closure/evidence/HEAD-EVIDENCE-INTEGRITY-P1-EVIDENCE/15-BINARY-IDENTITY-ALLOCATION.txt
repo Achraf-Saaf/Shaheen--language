@@ -1,0 +1,158 @@
+﻿P1 FINDING 5 — NONDETERMINISTIC TEST-BINARY ABORT (root cause + fix)
+=========================================================================
+captured : 2026-10-01
+worktree : A:\wtd.worktrees\p1_exec  (detached)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+SEVERITY : was blocking — the order §2 DECISIVE COMMAND aborted
+
+STATUS   : FIXED. 8/8 consecutive clean runs of the decisive command.
+
+-------------------------------------------------------------------------
+1. WHAT ACTUALLY HAPPENED
+-------------------------------------------------------------------------
+The decisive command
+
+    cargo test --offline --locked --test p1_evidence_controls --message-format short
+
+terminated after 4 of 13 tests with:
+
+    L117  memory allocation of 265704516 bytes failed
+    L118  note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    L119  error: test failed, to rerun pass `--test p1_evidence_controls`
+    L122    process didn't exit successfully:
+            `...\p1_evidence_controls-735a678685ccbb89.exe`
+            (exit code: 0xc0000409, STATUS_STACK_BUFFER_OVERRUN)
+
+Recorded exit status: -1073740791
+
+This is NOT a test assertion failure. No control returned a wrong verdict;
+the process aborted mid-run and the remaining tests never executed.
+
+-------------------------------------------------------------------------
+2. A PRIOR CHARACTERIZATION WAS WRONG — CORRECTED HERE
+-------------------------------------------------------------------------
+This abort was previously reported as "a cargo/Windows process-handling
+quirk, not a test failure", on the grounds that each suite passed
+individually. That explanation was wrong on its own terms: a process-killing
+allocation failure is a real defect, and "it passes one at a time" is exactly
+what a load-dependent memory bug also looks like. It was not characterized
+until the decisive command itself reproduced it.
+
+-------------------------------------------------------------------------
+3. ROOT CAUSE (exact, arithmetic)
+-------------------------------------------------------------------------
+`evidence_provenance::binary_identity()` digests the RUNNING EXECUTABLE.
+Under `cargo test` that image is the test binary.
+
+    p1_evidence_controls-735a678685ccbb89.exe   132,852,258 bytes
+
+The original implementation read the whole image and then hashed it:
+
+    let data = std::fs::read(&exe)?;      // +132,852,258
+    Ok(sha256_hex(&data))                 // to_vec() padding copy: +~132,852,258
+
+  2 x 132,852,258 = 265,704,516   == the failed allocation, EXACTLY.
+
+So each call peaked at ~265 MB. `build_manifest` calls `binary_identity()`
+once per manifest, and the suite builds several manifests per test. With the
+default test-threads setting those calls run concurrently, so two live
+full-size buffers exhausted the commit limit and the allocator aborted.
+
+Note the message says "memory allocation of 265704516 bytes failed" — the
+SIZE of the failed request is itself the two-image figure, which is what
+identified the site. That single number is the whole diagnosis.
+
+-------------------------------------------------------------------------
+4. FIX (in P1 harness code only)
+-------------------------------------------------------------------------
+File: wtd/src/evidence_provenance.rs
+
+(a) Added an incremental `Sha256` (update/finalize) and a
+    `compress()` block function. `sha256_hex` is now exactly
+    `update` + `finalize`, so the DIGEST IS UNCHANGED by the refactor.
+
+(b) `binary_identity()` now STREAMS the image in 1 MiB chunks. Peak memory
+    is ~1 MiB instead of ~265 MB.
+
+(c) `binary_identity()` MEMOIZES its result in a `OnceLock`. The running
+    image cannot change while the process is alive, so re-digesting per
+    manifest was pure waste; N manifests now cost one read.
+
+-------------------------------------------------------------------------
+5. THE FIX IS PINNED BY A CONTROL, NOT BY ASSERTION ALONE
+-------------------------------------------------------------------------
+New control in wtd/tests/p1_evidence_controls.rs:
+
+    binary_identity_is_streamed_and_memoized
+
+  1. asserts `binary_identity_matches_streaming_digest()` — which
+     re-derives the digest with an INDEPENDENT whole-file `fs::read` +
+     one-shot `sha256_hex`, never calling `binary_identity`. Equality proves
+     no emitted digest changed.
+  2. loops `binary_identity()` 64 times. A regressed slurp-per-call
+     implementation would attempt a ~265 MB allocation on the first
+     iteration and abort the binary — the failure mode returns as a
+     control failure instead of a mystery CI abort.
+  3. asserts the digest is 64 hex chars and is neither `EMPTY_MD5`,
+     "unknown", nor empty (rules V1/V6).
+
+Also added `sha256_streaming_selftest()`, which pins the streaming hasher
+to the FIPS-180-4 vectors AND cross-checks streaming vs one-shot across
+lengths 0,1,55,56,57,63,64,65,119,120,128,1000 — every block- and
+padding-boundary case — fed in ragged 7-byte chunks so the internal
+buffer is genuinely exercised.
+
+-------------------------------------------------------------------------
+6. VERIFICATION
+-------------------------------------------------------------------------
+Before fix:  exit -1073740791 (0xc0000409), 4/13 tests, abort.
+After fix:   exit 0, 14/14 tests, 0 failed.
+
+Repeated decisive command, default test-threads (the configuration that
+aborted), 8 consecutive runs:
+
+    run 1: exit=0  test result: ok. 14 passed; 0 failed; ... 9.97s
+    run 2: exit=0  test result: ok. 14 passed; 0 failed; ... 9.82s
+    run 3: exit=0  test result: ok. 14 passed; 0 failed; ... 9.93s
+    run 4: exit=0  test result: ok. 14 passed; 0 failed; ... 10.15s
+    run 5: exit=0  test result: ok. 14 passed; 0 failed; ... 10.35s
+    run 6: exit=0  test result: ok. 14 passed; 0 failed; ... 9.64s
+    run 7: exit=0  test result: ok. 14 passed; 0 failed; ... 9.87s
+    run 8: exit=0  test result: ok. 14 passed; 0 failed; ... 7.83s
+
+    exit-0 runs   : 8 / 8
+    non-zero runs : 0 / 8
+
+Full build+test log for the decisive command:
+    15-binary-identity-fix-build.log
+
+-------------------------------------------------------------------------
+7. SCOPE COMPLIANCE
+-------------------------------------------------------------------------
+  * Fixed ONLY P1 harness code (evidence_provenance.rs) — the thing that
+    was actually broken.
+  * NO compiler semantics changed. NO control weakened, reordered, or
+    removed. The control suite GREW from 13 to 14 tests.
+  * OBS-1 still reported, not repaired.
+  * ArenaToMir / TypeId identity untouched.
+  * M1 remains PERMANENTLY UNAVAILABLE.
+  * The digest value produced by binary_identity() is provably unchanged
+    (control 5.1), so no previously emitted evidence is invalidated.
+
+-------------------------------------------------------------------------
+8. HONEST RESIDUAL NOTE
+-------------------------------------------------------------------------
+The allocation failure was load-dependent, so the earlier evidence runs
+that DID complete (13/13) were genuine results, not fabricated ones — the
+same code passed when memory allowed. But it does mean those earlier runs
+were not exercising the abort path, and a reader comparing this file to a
+pre-fix log will see 13 tests instead of 14. That difference is the new
+control, not a lost one.
+
+`determinism.rs:194` calls `binary_identity().unwrap_or_default()`. On the
+streaming implementation this cannot return an error for an existing exe,
+but the `unwrap_or_default` shape is a latent hole: an error would yield ""
+and be caught by rule V1 as MissingBinaryIdentity rather than crashing.
+Recorded as an observation for Closure Review, NOT repaired here —
+changing it would touch production wiring beyond this finding.

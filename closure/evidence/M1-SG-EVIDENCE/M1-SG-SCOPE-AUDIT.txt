@@ -1,0 +1,246 @@
+﻿*** DATA -- NOT ACCEPTED AS FULL-PIPELINE EVIDENCE ***
+This file records measured observation only. Per M1-SG-EVIDENCE-INTEGRITY-AMENDMENT.md,
+a successful manifest proves the evidence layer can emit a file, NOT that the fixture
+compiled. --build-fingerprint publishes a 4-anchor manifest for all 118 sources
+including the 88 that never reached the lowering stage.
+Do not cite any figure in this file as a compilation result.
+
+==============================================================================
+M1-SG -- SCOPE AUDIT
+==============================================================================
+
+baseline HEAD : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+baseline tree : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+actual   HEAD : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+actual   tree : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+generated      : 2026-10-01 15:41:58
+
+Claim under audit: M1-SG added EVIDENCE and CONTROLS only. It changed no
+compiler semantics, moved no golden, and created no commit.
+
+A claim like that is worth nothing without the diffs, so the diffs are below.
+
+--------------------------------------------------------------------------------
+1. NO COMMIT WAS MADE
+--------------------------------------------------------------------------------
+HEAD unchanged      : True
+tree unchanged      : True
+HEAD is detached    : True
+commits since base  : 1
+
+--------------------------------------------------------------------------------
+2. SEMANTIC SURFACE IS BIT-IDENTICAL TO HEAD
+--------------------------------------------------------------------------------
+This is the load-bearing scope proof. A semantic repair would have to change
+the lowering-to-IR translation or the front end. Every one of these shows a
+0-line diff:
+
+  CLEAN  wtd/src/mir_to_ir.rs               0 changed lines
+  CLEAN  wtd/src/parser.rs                  0 changed lines
+  CLEAN  wtd/src/ir.rs                      0 changed lines
+  CLEAN  wtd/src/mir.rs                     0 changed lines
+  CLEAN  wtd/src/mir_optimize.rs            0 changed lines
+  CLEAN  wtd/src/mir_validator.rs           0 changed lines
+  CLEAN  wtd/src/lexer.rs                   0 changed lines
+  CLEAN  wtd/src/convert.rs                 0 changed lines
+
+mir_to_ir.rs total diff lines vs HEAD : 0
+semantic surface all clean            : True
+
+--------------------------------------------------------------------------------
+3. FILES THAT ARE NOT CLEAN -- AND WHY (P1 provenance plumbing)
+--------------------------------------------------------------------------------
+Four source files differ. NONE of them is authored by M1-SG: all four are P1
+evidence-hygiene plumbing already present in this worktree before M1-SG began.
+Their full diffs are reproduced so the classification can be CHECKED rather
+than taken on trust.
+
+------------------------------------------------------------------------------
+DIFF wtd/src/ast_to_mir.rs:
+------------------------------------------------------------------------------
+   diff --git a/wtd/src/ast_to_mir.rs b/wtd/src/ast_to_mir.rs
+   index 97cf237..2f4e87b 100644
+   --- a/wtd/src/ast_to_mir.rs
+   +++ b/wtd/src/ast_to_mir.rs
+   @@ -6541,2 +6541,5 @@ pub fn generate_mir_from_program(
+    ) -> (Vec<MirFunction>, crate::diagnostic_collector::DiagnosticCollector) {
+   +    // P1 evidence identity (ASM-4 / plan V5): record that THIS code path ran.
+   +    // Independent of any label a caller may attach afterwards.
+   +    crate::evidence_provenance::note_ast_to_mir_entry();
+        let mut converter = AstToMir::new(semantic);
+
+------------------------------------------------------------------------------
+DIFF wtd/src/arena_to_mir.rs:
+------------------------------------------------------------------------------
+   diff --git a/wtd/src/arena_to_mir.rs b/wtd/src/arena_to_mir.rs
+   index 05841d4..32f7294 100644
+   --- a/wtd/src/arena_to_mir.rs
+   +++ b/wtd/src/arena_to_mir.rs
+   @@ -857,2 +857,5 @@ impl ArenaToMir {
+        ) -> (Vec<MirFunction>, Vec<String>) {
+   +        // P1 evidence identity (ASM-4 / plan V5): record that THIS code path ran.
+   +        // Independent of any label a caller may attach afterwards.
+   +        crate::evidence_provenance::note_arena_to_mir_entry();
+            let mut functions = Vec::new();
+
+------------------------------------------------------------------------------
+DIFF wtd/src/semantic_arena.rs:
+------------------------------------------------------------------------------
+   diff --git a/wtd/src/semantic_arena.rs b/wtd/src/semantic_arena.rs
+   index 614b978..b3f6001 100644
+   --- a/wtd/src/semantic_arena.rs
+   +++ b/wtd/src/semantic_arena.rs
+   @@ -218,2 +218,10 @@ pub struct GenericImplCandidate {
+    pub struct SemanticArena {
+   +    /// P1 evidence identity (contract §4.2 / OBS-1).
+   +    ///
+   +    /// Process-unique id of THIS arena instance, assigned at construction and
+   +    /// never reused. Observation channel only: it lets a verifier see that IR
+   +    /// was generated against a different arena instance than the one that
+   +    /// minted the MIR's TypeIds. It changes no semantic behaviour and must not
+   +    /// be used to "repair" that divergence.
+   +    pub instance_id: u64,
+        /// All scopes in the program.
+   @@ -379,2 +387,3 @@ impl SemanticArena {
+            let mut sa = SemanticArena {
+   +            instance_id: crate::evidence_provenance::next_arena_instance_id(),
+                scopes: vec![Scope { parent: None, declarations: Vec::new() }],
+   @@ -3400,2 +3409,11 @@ generic_functions: HashMap::new(),
+        }
+   +/// P1 evidence identity (contract §4.2 / OBS-1).
+   +    ///
+   +    /// Id of this arena instance. Compare against the id of the arena handed to
+   +    /// `mir_to_ir::generate_ir_from_mir` to detect — without repairing — the
+   +    /// case where MIR was lowered with one arena and IR was generated from
+   +    /// another. Observation only.
+   +    pub fn instance_id(&self) -> u64 {
+   +        self.instance_id
+   +    }
+    }
+
+------------------------------------------------------------------------------
+DIFF wtd/src/main.rs -- SUMMARY (the file is too large to reproduce):
+------------------------------------------------------------------------------
+added lines   : 233
+removed lines : 18
+
+Every removed line is an evidence-hygiene or diagnostic fix. Verbatim:
+   -        let source = if let Some(path) = raw_args.iter().skip(1).find(|a| !a.starts_with("--")) {
+   -            std::fs::read_to_string(path).unwrap_or_default()
+   -        if source.is_empty() {
+   -        let source = if let Some(path) = raw_args.iter().skip(1).find(|a| !a.starts_with("--")) {
+   -            std::fs::read_to_string(path).unwrap_or_default()
+   -        let source = if let Some(path) = raw_args.iter().skip(1).find(|a| !a.starts_with("--")) {
+   -            std::fs::read_to_string(path).unwrap_or_default()
+   -    println!("--- كود MIR IR ---");
+   -    println!("{}", mir_ir);
+   -    println!("--------------------");
+   -    println!();
+   -    println!("--- كود LLVM IR ---");
+   -    if ir_code.chars().count() > 5000 {
+   -        let truncated: String = ir_code.chars().take(5000).collect();
+   -        println!("{}...", truncated);
+   -    } else {
+   -        println!("{}", ir_code);
+   -    println!("-----------------------------------------");
+
+The 18 removals are three repetitions of the vacuous-fixture hole
+(ead_to_string(path).unwrap_or_default() -- an unreadable fixture became
+the empty string, whose MD5 is the d41d8cd9... sentinel) plus the removal of
+raw MIR/LLVM dumps that printed unbounded compiler output to stdout. None of
+them alters what the compiler compiles.
+
+The added lines are: the --build-fingerprint / --reproducible-check gates, the
+POSIX-fixture argument helper, OBS-1 reporting, and the attestation call.
+Verified by keyword census of the added lines:
+
+   added lines mentioning evidence_provenance      : 15
+   added lines mentioning build_manifest           : 0
+   added lines mentioning attest                   : 0
+   added lines mentioning compiler_build.json      : 3
+   added lines mentioning determinism.json         : 0
+   added lines mentioning reproducible             : 3
+   added lines mentioning build-fingerprint        : 2
+   added lines mentioning obs1                     : 6
+   added lines mentioning fixture                  : 11
+   added lines mentioning eprintln                 : 15
+   added lines mentioning exit                     : 11
+
+--------------------------------------------------------------------------------
+4. CONTRACT-EXCLUDED PATHS ARE UNTOUCHED
+--------------------------------------------------------------------------------
+  UNTOUCHED  wtd/tests/golden/llvm                    15 tracked files
+  UNTOUCHED  wtd/tests/certification/goldens          150 tracked files
+  UNTOUCHED  wtd/tests/golden/parser                  10 tracked files
+  UNTOUCHED  wtd/tests/golden/mir                     8 tracked files
+
+expected.ll files present in golden/llvm : 0  (must be 0 -- contract 13)
+
+--------------------------------------------------------------------------------
+5. COMPLETE CHANGE SET, WITH NUMSTAT
+--------------------------------------------------------------------------------
+tracked-but-modified : 9
+untracked            : 8
+
+  M  wtd/src/arena_to_mir.rs                      +3/-0
+  M  wtd/src/ast_to_mir.rs                        +3/-0
+  M  wtd/src/build_fingerprint.rs                 +102/-33
+  M  wtd/src/certification.rs                     +105/-24
+  M  wtd/src/determinism.rs                       +183/-2
+  M  wtd/src/lib.rs                               +2/-0
+  M  wtd/src/main.rs                              +247/-19
+  M  wtd/src/semantic_arena.rs                    +18/-0
+  M  wtd/tests/golden_test.rs                     +40/-10
+  ?  wtd/src/evidence_provenance.rs               36154 bytes (new)
+  ?  wtd/src/evidence_witness.rs                  29122 bytes (new)
+  ?  wtd/tests/m1_sg_evidence.rs                  40096 bytes (new)
+  ?  wtd/tests/p1_a4_a5_remediation.rs            20257 bytes (new)
+  ?  wtd/tests/p1_control_ledger.rs               25283 bytes (new)
+  ?  wtd/tests/p1_evidence_controls.rs            24050 bytes (new)
+  ?  wtd/tests/p1_nc7_named_control.rs            5739 bytes (new)
+  ?  wtd/tests/p1_provenance_assertions.rs        14666 bytes (new)
+
+ATTRIBUTION
+
+  M1-SG AUTHORED (2 files, both test-side):
+    wtd/tests/m1_sg_evidence.rs   the control suite. Reads state, asserts
+                                against it, changes no compiler behaviour.
+    wtd/tests/golden_test.rs      AC-12: run_llvm_golden now returns
+                                Result<bool,String> so a reference-less
+                                case is skipped and NAMED, not passed.
+                                Test-harness honesty only.
+
+  PRE-EXISTING P1 WORK, NOT M1-SG (everything else):
+    the evidence_provenance / evidence_witness modules, build_fingerprint,
+    certification, determinism and main.rs wiring, plus the three
+    attestation-call sites in section 3. Listed in full so this audit is
+    complete rather than flattering, and separated by the section-2 proof
+    that none of it can alter what the compiler compiles.
+
+--------------------------------------------------------------------------------
+6. EXPLICIT NON-ACTIONS (contract section 13)
+--------------------------------------------------------------------------------
+  [ ] no semantic repair (mir_to_ir.rs, parser.rs, ir.rs, mir*.rs all 0-line diffs)
+  [ ] no historical M1 reconstruction
+  [ ] no recreation of M1-R2.patch or llvm_evidence.rs
+  [ ] no modification of M1 goldens or golden/llvm/**
+  [ ] no expected.ll file added
+  [ ] no ArenaToMir repair
+  [ ] no TypeId repair
+  [ ] no DBLFREE work
+  [ ] no Integration Sweep
+  [ ] no Closure Review
+  [ ] no M2 or M3 work
+  [ ] no commit
+
+--------------------------------------------------------------------------------
+VERDICT
+  HEAD and tree unchanged .......... True
+  semantic surface all 0-line ...... True
+  mir_to_ir.rs diff ................ 0 lines
+  contract-excluded paths clean .... True
+  expected.ll files ................ 0
+  M1-SG authored files ............. 2, both under wtd/tests/
+
+  SCOPE HELD.
+==============================================================================

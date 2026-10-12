@@ -1,0 +1,211 @@
+﻿*** DATA -- NOT ACCEPTED AS FULL-PIPELINE EVIDENCE ***
+This file records measured observation only. Per M1-SG-EVIDENCE-INTEGRITY-AMENDMENT.md,
+a successful manifest proves the evidence layer can emit a file, NOT that the fixture
+compiled. --build-fingerprint publishes a 4-anchor manifest for all 118 sources
+including the 88 that never reached the lowering stage.
+Do not cite any figure in this file as a compilation result.
+
+==============================================================================
+M1-SG -- FIXTURE SELECTION AUTHORITY (AC-1)
+==============================================================================
+
+baseline HEAD : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+baseline tree : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+generated     : 2026-10-01 15:17:13
+
+AUTHORITY BASIS (contract section 6): the corpus is authoritative because it is
+TRACKED AT HEAD, BYTE-IDENTICAL TO HEAD, and GOVERNED BY THE REGRESSION
+SUITE -- not because historical M1 used it.
+
+--------------------------------------------------------------------------------
+1. TRACKING
+--------------------------------------------------------------------------------
+files on disk (.sha)      : 150
+files tracked by git      : 150
+all on-disk files tracked : True
+
+--------------------------------------------------------------------------------
+2. BYTE CLEANLINESS vs HEAD
+--------------------------------------------------------------------------------
+git status --porcelain    : EMPTY -- every fixture byte-identical to HEAD
+
+--------------------------------------------------------------------------------
+3. DISTINCTNESS (stated, not inflated)
+--------------------------------------------------------------------------------
+files                     : 150
+DISTINCT programs         : 118
+duplicate-content files   : 32
+
+NOTE: the contract requires the DISTINCT count to be stated. Claiming
+      150 distinct fixtures would be false -- the corpus holds
+      118 programs across 150 files.
+
+duplicate pairs (same SHA-256 content, different filenames):
+   G-083.sha  ==  G-021.sha
+   G-087.sha  ==  G-025.sha
+   G-088.sha  ==  G-027.sha
+   G-089.sha  ==  G-026.sha
+   G-097.sha  ==  G-032.sha
+   G-098.sha  ==  G-033.sha
+   G-100.sha  ==  G-035.sha
+   G-101.sha  ==  G-036.sha
+   G-102.sha  ==  G-037.sha
+   G-103.sha  ==  G-038.sha
+   G-107.sha  ==  G-040.sha
+   G-108.sha  ==  G-041.sha
+   G-109.sha  ==  G-042.sha
+   G-110.sha  ==  G-043.sha
+   G-111.sha  ==  G-044.sha
+   G-112.sha  ==  G-045.sha
+   G-115.sha  ==  G-046.sha
+   G-116.sha  ==  G-047.sha
+   G-120.sha  ==  G-048.sha
+   G-121.sha  ==  G-049.sha
+   G-125.sha  ==  G-050.sha
+   G-126.sha  ==  G-051.sha
+   G-127.sha  ==  G-052.sha
+   G-128.sha  ==  G-053.sha
+   G-130.sha  ==  G-054.sha
+   G-131.sha  ==  G-055.sha
+   G-133.sha  ==  G-056.sha
+   G-134.sha  ==  G-057.sha
+   G-136.sha  ==  G-058.sha
+   G-138.sha  ==  G-059.sha
+   G-141.sha  ==  G-061.sha
+   G-142.sha  ==  G-062.sha
+
+--------------------------------------------------------------------------------
+4. REGRESSION GOVERNANCE
+--------------------------------------------------------------------------------
+loader   : golden_programs::load_golden_programs()  (wtd/tests/golden_programs.rs)
+control  : certification_golden_programs_no_ice    (certification_tests.rs:13)
+           asserts zero ICEs across the whole corpus.
+
+--------------------------------------------------------------------------------
+5. THE 118 DISTINCT REPRESENTATIVES SWEPT BY AC-2
+--------------------------------------------------------------------------------
+one representative per distinct content, in filename order:
+   G-001.sha
+   G-002.sha
+   G-003.sha
+   G-004.sha
+   G-005.sha
+   G-006.sha
+   G-007.sha
+   G-008.sha
+   G-009.sha
+   G-010.sha
+   G-011.sha
+   G-012.sha
+   G-013.sha
+   G-014.sha
+   G-015.sha
+   G-016.sha
+   G-017.sha
+   G-018.sha
+   G-019.sha
+   G-020.sha
+   G-021.sha
+   G-022.sha
+   G-023.sha
+   G-024.sha
+   G-025.sha
+   G-026.sha
+   G-027.sha
+   G-028.sha
+   G-029.sha
+   G-030.sha
+   G-031.sha
+   G-032.sha
+   G-033.sha
+   G-034.sha
+   G-035.sha
+   G-036.sha
+   G-037.sha
+   G-038.sha
+   G-039.sha
+   G-040.sha
+   G-041.sha
+   G-042.sha
+   G-043.sha
+   G-044.sha
+   G-045.sha
+   G-046.sha
+   G-047.sha
+   G-048.sha
+   G-049.sha
+   G-050.sha
+   G-051.sha
+   G-052.sha
+   G-053.sha
+   G-054.sha
+   G-055.sha
+   G-056.sha
+   G-057.sha
+   G-058.sha
+   G-059.sha
+   G-060.sha
+   G-061.sha
+   G-062.sha
+   G-063.sha
+   G-064.sha
+   G-065.sha
+   G-066.sha
+   G-067.sha
+   G-068.sha
+   G-069.sha
+   G-070.sha
+   G-071.sha
+   G-072.sha
+   G-073.sha
+   G-074.sha
+   G-075.sha
+   G-076.sha
+   G-077.sha
+   G-078.sha
+   G-079.sha
+   G-080.sha
+   G-081.sha
+   G-082.sha
+   G-084.sha
+   G-085.sha
+   G-086.sha
+   G-090.sha
+   G-091.sha
+   G-092.sha
+   G-093.sha
+   G-094.sha
+   G-095.sha
+   G-096.sha
+   G-099.sha
+   G-104.sha
+   G-105.sha
+   G-106.sha
+   G-113.sha
+   G-114.sha
+   G-117.sha
+   G-118.sha
+   G-119.sha
+   G-122.sha
+   G-123.sha
+   G-124.sha
+   G-129.sha
+   G-132.sha
+   G-135.sha
+   G-137.sha
+   G-139.sha
+   G-140.sha
+   G-143.sha
+   G-144.sha
+   G-145.sha
+   G-146.sha
+   G-147.sha
+   G-148.sha
+   G-149.sha
+   G-150.sha
+
+--------------------------------------------------------------------------------
+VERDICT: fixture authority ESTABLISHED. 150 tracked files, 0 dirty,
+         118 distinct programs, regression-governed.
+         AC-1 is satisfiable from current HEAD with no historical input.
+==============================================================================

@@ -65,9 +65,16 @@ impl_item        ::= function_decl
 ```
 if_stmt          ::= 'إذا' '(' expr ')' block ( 'وإلا' if_stmt | 'وإلا' block )?
 while_stmt       ::= 'طالما' '(' expr ')' block
-for_stmt         ::= 'لكل' IDENTIFIER 'في' expr block
+for_stmt         ::= 'لكل' IDENTIFIER 'من' expr 'إلى' expr block    // numeric range (canonical)
+c_for_stmt       ::= 'لكل' '(' [ init_stmt ] ';' [ expr ] ';' [ expr ] ')' block
 return_stmt      ::= 'ارجع' expr?
 ```
+
+> **AO-POST-AUDIT-01 — قرار عقد `for`:** الصيغة المعتمدة هي النطاق العددي
+> `لكل IDENT من expr إلى expr block` (تصاعدي، الحد الأعلى **شامل / inclusive**)،
+> مع صيغة C-style. الصيغة الجمعية التاريخية `لكل IDENTIFIER 'في' expr block`
+> كانت **مسودة تصميم غير مدعومة**: لا يوجد لها توكن في الـlexer ولا تنفيذ في
+> الـparser. تُوثَّق هنا كمؤجلة / غير مدعومة، ولا تُحذف من تاريخ التصميم بصمت.
 
 ## 2.8 Expressions
 

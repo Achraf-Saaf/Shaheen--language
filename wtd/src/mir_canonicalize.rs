@@ -559,8 +559,11 @@ fn eval_binary_op(op: BinaryOp, lhs: i64, rhs: i64) -> Option<Constant> {
         BinaryOp::And => Some(Constant::Int(lhs & rhs)),
         BinaryOp::Or => Some(Constant::Int(lhs | rhs)),
         BinaryOp::Xor => Some(Constant::Int(lhs ^ rhs)),
-        BinaryOp::Shl => Some(Constant::Int(lhs.wrapping_shl(rhs as u32))),
-        BinaryOp::Shr => Some(Constant::Int(lhs.wrapping_shr(rhs as u32))),
+        // AO-POST-AUDIT-02 O-2: only evaluate shifts with a statically valid
+        // amount in [0, 63]. Out-of-range amounts are left unevaluated so the
+        // runtime guard/trap is the single source of behavior.
+        BinaryOp::Shl if (0..64).contains(&rhs) => Some(Constant::Int(lhs.wrapping_shl(rhs as u32))),
+        BinaryOp::Shr if (0..64).contains(&rhs) => Some(Constant::Int(lhs.wrapping_shr(rhs as u32))),
         BinaryOp::Eq => Some(Constant::Int(if lhs == rhs { 1 } else { 0 })),
         BinaryOp::Ne => Some(Constant::Int(if lhs != rhs { 1 } else { 0 })),
         BinaryOp::Lt => Some(Constant::Int(if lhs < rhs { 1 } else { 0 })),
@@ -584,7 +587,10 @@ mod tests {
             entry: 0,
             return_block: None,
             borrows: vec![],
+            move_records: vec![],
+            drop_records: vec![],
             returns_struct: false,
+            return_type: None,
             is_entry: false,
             entry_priority: 0,
             opaque_types: vec![],

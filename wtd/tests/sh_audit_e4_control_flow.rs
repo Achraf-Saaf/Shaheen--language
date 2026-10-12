@@ -10,6 +10,7 @@ use shahin::parser::Parser;
 use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::FileId;
 use shahin::type_inference::trait_registry::build_std_trait_registry;
+use shahin::mir::{Instruction, MirFunction, Terminator};
 
 struct Probe {
     name: &'static str,
@@ -51,6 +52,41 @@ fn full_pipeline(src: &str) -> Vec<String> {
         errs.push(d.message.clone());
     }
     errs
+}
+
+fn full_pipeline_with_mir(src: &str) -> (Vec<String>, Vec<MirFunction>) {
+    let lexer = Lexer::new(src);
+    let mut session = CompilerSession::default();
+    let mut parser = Parser::new(lexer, &mut session, FileId::new());
+    let program = parser.parse_program();
+    let normalized = normalize_program(&program);
+    let mut pool = InternPool::new();
+    let mut spans = SpanTable::new();
+    let (arena, root) = convert_program(&normalized, &mut pool, &mut spans);
+    let mut sema = SemanticArena::new();
+    sema.set_pool(pool);
+    sema.analyze(&arena, root);
+    let mut ownership = OwnershipPass::new();
+    ownership.set_type_props(sema.type_prop_map.clone());
+    let node_type_ids: HashMap<_, _> = sema.iter_node_type_ids().map(|(n, tid)| (n, tid.0)).collect();
+    ownership.set_node_type_ids(node_type_ids);
+    let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
+    for i in 0..sema.pool().len() {
+        let sym = SymbolId(i);
+        symbol_strings.insert(sym, sema.pool().get(sym).to_string());
+    }
+    ownership.set_spans(spans);
+    ownership.run(&arena, root, symbol_strings);
+    let mut a2m = ArenaToMir::new(&sema);
+    a2m.set_authoritative_registry(&build_std_trait_registry());
+    let (fns, mut errs) = a2m.generate_mir(&arena, &sema, root);
+    for d in &sema.diagnostics {
+        errs.push(d.message.clone());
+    }
+    for d in ownership.diagnostics() {
+        errs.push(d.message.clone());
+    }
+    (errs, fns)
 }
 
 macro_rules! probe {
@@ -113,9 +149,14 @@ const C1_IF: &[Probe] = &[
 
 // ────────────────────────────────────────────────────────────────
 // C2: Match — Exhaustiveness + Type Consistency
-// Authority: Arena semantic_arena.rs:4547 (NO exhaustiveness)
-//            Legacy semantic/mod.rs:6260 (HAS exhaustiveness)
-// FINDING: Arena pass has NO exhaustiveness check
+// Authority: Arena semantic_arena.rs:3999 visit_match_expression (visits value+arms only —
+//            NO check for raw MatchExpression nodes; unreachable in real pipeline).
+//            Real authority: normalizer.rs:92 turns MatchExpression → ConditionalExpression,
+//            then semantic_arena.rs:4169-4207 visit_conditional_expression → match_checker.rs:77
+//            check_match_conditional (exhaustiveness + redundant patterns + arm type consistency).
+//            Legacy parity: semantic/mod.rs:6265-6309.
+// VERIFIED 2026-08-28: all enforcement present — non-exhaustive / duplicate / mismatched-typed
+//            matches ARE rejected with correct Arabic diagnostics via the normalized path.
 // ────────────────────────────────────────────────────────────────
 
 const C2_MATCH: &[Probe] = &[
@@ -129,7 +170,7 @@ const C2_MATCH: &[Probe] = &[
         name: "c2_2_match_bool_incomplete",
         src: "دالة main() -> عدد { طابق صحيح { صحيح => 1 } ارجع 0 }",
         expect_ok: false,
-        note: "E4-FINDING-01: bool match missing false arm (arena may accept — NO exhaustiveness)",
+        note: "E4-FINDING-01 (RESOLVED): bool match missing false arm — ENFORCED (تعبير 'طابق' للقيمة المنطقية غير شامل. يفتقد: خطأ); original 'arena may accept' hypothesis DISPROVEN — normalized conditional path checks it",
     },
     Probe {
         name: "c2_3_match_with_wildcard",
@@ -141,13 +182,13 @@ const C2_MATCH: &[Probe] = &[
         name: "c2_4_match_duplicate_pattern",
         src: "دالة main() -> عدد { طابق 1 { 1 => \"أ\", 1 => \"ب\" } ارجع 0 }",
         expect_ok: false,
-        note: "E4-FINDING-02: duplicate pattern (arena may accept — no unreachable check)",
+        note: "E4-FINDING-02 (RESOLVED): duplicate pattern — ENFORCED (redundant pattern + wildcard coverage both diagnosed); original 'may accept' hypothesis DISPROVEN",
     },
     Probe {
         name: "c2_5_match_arm_type_mismatch",
         src: "دالة main() -> عدد { طابق صحيح { صحيح => 1, خطأ => \"نص\" } ارجع 0 }",
         expect_ok: false,
-        note: "E4-FINDING-05: match arm type mismatch ACCEPTED — num vs str not caught by arena",
+        note: "E4-FINDING-05 (RESOLVED): match arm type mismatch — ENFORCED ('Str' vs 'Number' diagnosed); original 'not caught by arena' hypothesis DISPROVEN",
     },
     Probe {
         name: "c2_6_match_exhaustive_optional",
@@ -232,10 +273,10 @@ const C3_LOOP: &[Probe] = &[
         note: "Shahin-style for loop = allowed",
     },
     Probe {
-        name: "c3_4b_cfor_loop_no_semantic",
-        src: "دالة main() -> عدد { لكل (س = 0; س < 5; س = س + 1) { اطبع(س) }; ارجع 0 }",
+        name: "c3_4b_cfor_loop_semantic",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; س < 5; س = س + 1) { اطبع(س) }; ارجع 0 }",
         expect_ok: true,
-        note: "E4-FINDING-04: C-style for loop parsed but NOT analyzed by arena visitor",
+        note: "E4-FINDING-04 (FIXED): C-style for header preserved (convert.rs -> Node::CStyleForStatement, init/condition/update kept); declarative init في header; full arena+ownership+MIR end-to-end. Bare assignment to undeclared var in init correctly stays an error",
     },
     Probe {
         name: "c3_5_while_num_condition",
@@ -394,6 +435,158 @@ const C7_PHASE: &[Probe] = &[
     },
 ];
 
+// ────────────────────────────────────────────────────────────────
+// C8: C-style For (E4-FINDING-04) — Team 2 adversarial siblings
+// Authority: convert.rs CForStatement -> Node::CStyleForStatement (header kept)
+//            semantic_arena.rs:4281 visit_c_style_for_statement
+//            ownership_pass.rs visit_c_style_for_statement
+//            arena_to_mir.rs:2107 CStyleForStatement lowering
+//            (continue_target = update_block, break_target = exit_block)
+// Submitted 2026-08-28 for lead evaluation/classification BEFORE E4 close.
+// Extended matrix, not new language features — proof phase only.
+// ────────────────────────────────────────────────────────────────
+
+const C8_CFOR: &[Probe] = &[
+    Probe {
+        name: "c8_1_init_declaration",
+        src: "دالة main() -> عدد { لكل (متغير س = 5; س < 10; س = س + 1) { اطبع(س) }; ارجع 0 }",
+        expect_ok: true,
+        note: "declarative init (متغير س = 5) in header — loop var declared in header scope",
+    },
+    Probe {
+        name: "c8_2_init_inferred_var",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; س < 5; س = س + 1) { اطبع(س) }; ارجع 0 }",
+        expect_ok: true,
+        note: "inferred type from init literal (عدد) — body can read س",
+    },
+    Probe {
+        name: "c8_3_init_explicit_type",
+        src: "دالة main() -> عدد { لكل (متغير س: عدد = 0; س < 3; س = س + 1) { اطبع(س) }; ارجع 0 }",
+        expect_ok: true,
+        note: "explicit type annotation (متغير س: عدد = 0) accepted in init",
+    },
+    Probe {
+        name: "c8_4_condition_boolean_enforced",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; س; س = س + 1) { اطبع(س) }; ارجع 0 }",
+        expect_ok: false,
+        note: "non-boolean condition (س is عدد) = REJECTED via check_condition_boolean",
+    },
+    Probe {
+        name: "c8_5_update_mutates_loop_var",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; س < 3; س = س + 2) { اطبع(س) }; ارجع 0 }",
+        expect_ok: true,
+        note: "update expression mutates the loop var (س = س + 2) and re-enters condition",
+    },
+    Probe {
+        name: "c8_6_nested_cfor_independent_scopes",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; س < 2; س = س + 1) { لكل (متغير ص = 0; ص < 2; ص = ص + 1) { اطبع(س + ص) } }; ارجع 0 }",
+        expect_ok: true,
+        note: "nested C-style for — inner (ص) and outer (س) scopes independent",
+    },
+    Probe {
+        name: "c8_7_cfor_inside_if",
+        src: "دالة main() -> عدد { اذا (صحيح) { لكل (متغير س = 0; س < 3; س = س + 1) { اطبع(س) } }; ارجع 0 }",
+        expect_ok: true,
+        note: "C-style for inside if-block — standard nesting",
+    },
+    Probe {
+        name: "c8_8_break_exits_loop",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; س < 100; س = س + 1) { اذا (س > 2) { اكسر } اطبع(س) }; ارجع 0 }",
+        expect_ok: true,
+        note: "break jumps to loop exit (break_target = exit_block), NOT update",
+    },
+    Probe {
+        name: "c8_9_continue_runs_update",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; س < 3; س = س + 1) { أكمل } ارجع 0 }",
+        expect_ok: true,
+        note: "E4-FINDING-04 (sibling): أكمل → update_block → condition (continue_target = update_block); MIR structure asserted by sh_audit_cfor_continue_semantics",
+    },
+    Probe {
+        name: "c8_10_own_move_body_use_after",
+        src: "دالة main() -> عدد { متغير س = \"نص\"; لكل (متغير ع = 0; ع < 3; ع = ع + 1) { متغير ي = س; } اطبع(س); ارجع 0 }",
+        expect_ok: false,
+        note: "ownership: move س inside loop body then use after = REJECTED",
+    },
+    Probe {
+        name: "c8_11_own_move_update_use_after",
+        src: "دالة main() -> عدد { متغير س = \"نص\"; متغير ص = \"أ\"; لكل (متغير ع = 0; ع < 3; ص = س) { } اطبع(س); ارجع 0 }",
+        expect_ok: false,
+        note: "ownership: move in update expression (ص = س) then use س after = REJECTED",
+    },
+    Probe {
+        name: "c8_12_own_move_init_use_after",
+        src: "دالة main() -> عدد { متغير س = \"نص\"; لكل (متغير ص = س; ; ) { } اطبع(س); ارجع 0 }",
+        expect_ok: false,
+        note: "ownership: move in init declaration (متغير ص = س) then use س after = REJECTED",
+    },
+    Probe {
+        name: "c8_13_own_borrow_live_through_loop",
+        src: "دالة main() -> عدد { متغير س = \"نص\"; متغير ر = &س; لكل (متغير ع = 0; ع < 3; ع = ع + 1) { } ارجع 0 }",
+        expect_ok: true,
+        note: "ownership: borrow live across loop (loop does not touch س) = ALLOWED",
+    },
+    Probe {
+        name: "c8_14_scope_no_leak",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; س < 3; س = س + 1) { اطبع(س) }; اطبع(س); ارجع 0 }",
+        expect_ok: false,
+        note: "scope leak: س declared in header, referenced after loop = REJECTED (متغير غير معرّف)",
+    },
+    Probe {
+        name: "c8_15_init_undeclared_assignment",
+        src: "دالة main() -> عدد { لكل (س = 0; س < 3; س = س + 1) { اطبع(س) }; ارجع 0 }",
+        expect_ok: false,
+        note: "malformed: bare assignment to undeclared س in init = REJECTED (no silent header drop)",
+    },
+    Probe {
+        name: "c8_16_update_type_mismatch",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; س < 3; س = س + \"نص\") { } ارجع 0 }",
+        expect_ok: false,
+        note: "malformed: update type mismatch عدد + نص = REJECTED",
+    },
+    Probe {
+        name: "c8_17_empty_update_valid",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; س < 3; ) { اطبع(س) }; ارجع 0 }",
+        expect_ok: true,
+        note: "empty update clause is valid — fall to condition after body",
+    },
+    Probe {
+        name: "c8_18_no_condition_break",
+        src: "دالة main() -> عدد { لكل (متغير س = 0; ; ) { اكسر } ارجع 0 }",
+        expect_ok: true,
+        note: "no condition = infinite loop, break exits — valid control flow",
+    },
+    Probe {
+        name: "c8_19_inv_flat_copy_then_use",
+        src: "دالة main() -> عدد { متغير س = \"نص\"; متغير ص = \"أ\"; ص = س; اطبع(س); ارجع 0 }",
+        expect_ok: true,
+        note: "INVESTIGATION c8_11: flat `ص = س` is COPY (lhs write, rhs read) → use after is valid; decides whether assignment-copy is global semantics",
+    },
+    Probe {
+        name: "c8_20_inv_body_copy_then_use",
+        src: "دالة main() -> عدد { متغير س = \"نص\"; متغير ص = \"أ\"; لكل (متغير ع = 0; ع < 3; ع = ع + 1) { ص = س } اطبع(س); ارجع 0 }",
+        expect_ok: true,
+        note: "INVESTIGATION c8_11: identical copy-assign inside the BODY then use after — if accepted, update clause is NOT special",
+    },
+    Probe {
+        name: "c8_21_inv_body_mixed_concat_assign",
+        src: "دالة main() -> عدد { متغير س = 0; لكل (متغير ع = 0; ع < 3; ع = ع + 1) { س = س + \"نص\" } ارجع 0 }",
+        expect_ok: false,
+        note: "INVESTIGATION c8_16: mixed عدد+نص concat assigned to عدد var INSIDE BODY — if accepted, gap is position-independent (not the update clause)",
+    },
+    Probe {
+        name: "c8_22_inv_flat_mixed_concat_assign",
+        src: "دالة main() -> عدد { متغير س = 0; س = س + \"نص\"; ارجع 0 }",
+        expect_ok: false,
+        note: "INVESTIGATION c8_16: same mixed-concat assignment FLAT (no loop) — decides whether Unknown-concat masking is global",
+    },
+    Probe {
+        name: "c8_23_inv_update_plain_type_mismatch",
+        src: "دالة main() -> عدد { متغير نص = \"أ\"; لكل (متغير س = 0; س < 3; س = نص) { } ارجع 0 }",
+        expect_ok: false,
+        note: "INVESTIGATION c8_16: PLAIN Str (not Unknown) RHS in update — if rejected, the update clause IS semantically type-checked",
+    },
+];
+
 fn run_audit() {
     let sections: &[(&str, &[Probe])] = &[
         ("C1_IF", C1_IF),
@@ -403,6 +596,7 @@ fn run_audit() {
         ("C5_CF_OWN", C5_CF_OWN),
         ("C6_RETURN", C6_RETURN),
         ("C7_PHASE", C7_PHASE),
+        ("C8_CFOR", C8_CFOR),
     ];
     let mut total = 0;
     let mut green = 0;
@@ -449,5 +643,85 @@ fn run_audit() {
 #[test]
 fn sh_audit_e4_control_flow() {
     run_audit();
+}
+
+/// CRITICAL E4-FINDING-04 sibling proof — make sure `اكمل` inside a C-style for
+/// jumps to the UPDATE block (which then re-enters the condition), NOT directly
+/// to the condition block. A naive continue→condition implementation would skip
+/// the increment and loop forever. We prove the MIR shape: body block B has
+/// terminator Goto(u); u (the update block) contains at least one Assign (the
+/// increment runs) and terminates Goto(c); c is a SwitchInt whose targets lead
+/// back to B (loop edge) and whose otherwise is the loop exit e. u != c is the
+/// discriminating assertion (continue must not point straight at the condition).
+#[test]
+fn sh_audit_cfor_continue_semantics() {
+    let src = "دالة main() -> عدد { لكل (متغير س = 0; س < 3; س = س + 1) { أكمل } ارجع 0 }";
+    let (errs, fns) = full_pipeline_with_mir(src);
+    assert!(
+        errs.is_empty(),
+        "c-for continue program must be clean, got errors: {:?}",
+        errs
+    );
+    let main = fns
+        .iter()
+        .find(|f| f.name.as_deref() == Some("main"))
+        .or_else(|| fns.first())
+        .expect("expected a generated MirFunction");
+    let blocks = &main.blocks;
+    let mut found = false;
+    let mut detail = String::new();
+    for (bid, b) in blocks.iter().enumerate() {
+        let Terminator::Goto(u) = &b.terminator else { continue };
+        if *u == bid {
+            continue;
+        }
+        let Some(ub) = blocks.get(*u) else { continue };
+        let Terminator::Goto(c) = &ub.terminator else { continue };
+        let Some(cb) = blocks.get(*c) else { continue };
+        let Terminator::SwitchInt {
+            otherwise: e,
+            targets,
+            ..
+        } = &cb.terminator
+        else {
+            continue;
+        };
+        let loops_back_to_body = targets.iter().any(|(_, t)| *t == bid);
+        if loops_back_to_body && *c != *u {
+            let update_runs_instr = ub
+                .instructions
+                .iter()
+                .any(|i| matches!(i, Instruction::Assign(..)));
+            if update_runs_instr {
+                found = true;
+                detail = format!(
+                    "continue(Goto {bid}->{u}); update(Goto {u}->{c}, hasAssign=true); cond(SwitchInt target->{bid}, otherwise={e}); continue->update({u}) != condition({c})"
+                );
+                break;
+            }
+        }
+    }
+    assert!(
+        found,
+        "C-style-for continue semantics NOT proven.\nExpected body->Goto(update)->Goto(cond)->\
+         SwitchInt(back-to-body, otherwise=exit) with update != condition.\nMIR:\n{}",
+        format_blocks(blocks)
+    );
+    eprintln!("[sh_audit_cfor_continue_semantics] {detail}");
+}
+
+fn format_blocks(blocks: &[shahin::mir::BasicBlock]) -> String {
+    blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            format!(
+                "  b{i}: instr={} terminator={:?}",
+                b.instructions.len(),
+                b.terminator
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 

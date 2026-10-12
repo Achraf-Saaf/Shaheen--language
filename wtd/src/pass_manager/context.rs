@@ -1,5 +1,6 @@
 use crate::metrics::CompilerMetrics;
 use crate::mir::MirFunction;
+use crate::ownership_gate::GateReport;
 
 /// Debug flags for controlling pass dumping and stopping
 #[derive(Debug, Clone, Default)]
@@ -29,6 +30,10 @@ pub struct PassContext<'a> {
     pub current_pass: String,
     /// Phase or pipeline name for grouping
     pub pipeline_stage: String,
+    /// The M6 Ownership Gate tri-state authority channel (contract §1.1 / AC-2):
+    /// published by `OwnershipForward::run_pass`; the driver consumes
+    /// `verdict` here — NOT `PassResult.success`.
+    pub ownership_gate_report: Option<GateReport>,
 }
 
 impl<'a> PassContext<'a> {
@@ -45,6 +50,7 @@ impl<'a> PassContext<'a> {
             debug_flags,
             current_pass: String::new(),
             pipeline_stage: String::new(),
+            ownership_gate_report: None,
         }
     }
 

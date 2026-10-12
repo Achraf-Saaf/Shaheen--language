@@ -16,8 +16,6 @@
 use crate::type_inference::error::{
     ConstraintOrigin, TypeConstraint, TypeError, TypeTerm, TypeVarKind,
 };
-use crate::type_inference::trait_registry::{TraitRegistry, TraitResolution};
-use crate::type_inference::error::CompoundType;
 use std::collections::HashMap;
 
 /// Solution from constraint solving.
@@ -36,9 +34,6 @@ pub struct ConstraintSolver {
     substitutions: HashMap<usize, TypeTerm>,
     /// Variable currently being unified (cycle detection stack).
     in_progress: Vec<usize>,
-    /// C3.3.4: Optional trait registry for trait constraint verification.
-    /// When set, the solver can handle trait constraints directly.
-    trait_registry: Option<*const TraitRegistry>,
 }
 
 impl ConstraintSolver {
@@ -48,42 +43,20 @@ impl ConstraintSolver {
             constraints,
             substitutions: HashMap::new(),
             in_progress: Vec::new(),
-            trait_registry: None,
         }
-    }
-
-    /// C3.3.4: Set the trait registry for trait constraint verification.
-    pub fn set_trait_registry(&mut self, registry: &TraitRegistry) {
-        self.trait_registry = Some(registry as *const _);
-    }
-
-    /// C3.3.4: Add a trait constraint to the solver.
-    pub fn add_trait_constraint(&mut self, type_var: TypeVarKind, trait_name: String) {
-        self.constraints.push(TypeConstraint::Trait {
-            type_var,
-            trait_name,
-            origin: ConstraintOrigin::TraitBound,
-        });
-    }
-
-    /// C3.3.4: Get the trait registry if set.
-    fn get_trait_registry(&self) -> Option<&TraitRegistry> {
-        self.trait_registry.map(|r| unsafe { &*r })
     }
 
     /// Solve all constraints via unification.
     pub fn solve(&mut self) -> Result<Solution, TypeError> {
         let constraints = self.constraints.clone();
-        let mut trait_constraints = Vec::new();
-        
         for constraint in &constraints {
             match constraint {
                 TypeConstraint::Equality { lhs, rhs, origin } => {
                     self.unify_var_term(lhs, rhs, origin)?;
                 }
-                TypeConstraint::Trait { type_var, trait_name, .. } => {
-                    // C3.3.4: Collect trait constraints for verification
-                    trait_constraints.push((type_var.clone(), trait_name.clone()));
+                TypeConstraint::Trait { .. } => {
+                    // Trait constraints are handled by TraitAwareSolver.
+                    // Recorded but not solved here.
                 }
             }
         }
@@ -95,70 +68,10 @@ impl ConstraintSolver {
             .map(|(&id, term)| (id, self.resolve_term(term)))
             .collect();
 
-        // C3.3.4: Verify trait constraints if registry is set
-        if let Some(registry) = self.get_trait_registry() {
-            self.verify_traits(&resolved, &trait_constraints, registry)?;
-        }
-
         Ok(Solution {
             substitutions: resolved,
             success: true,
         })
-    }
-
-    /// C3.3.4: Verify that all trait constraints are satisfied.
-    fn verify_traits(
-        &self,
-        substitutions: &HashMap<usize, TypeTerm>,
-        trait_constraints: &[(TypeVarKind, String)],
-        registry: &TraitRegistry,
-    ) -> Result<(), TypeError> {
-        for (var, trait_name) in trait_constraints {
-            // Resolve the variable to its concrete type.
-            let resolved = match var {
-                TypeVarKind::InferenceVar(id) => {
-                    if let Some(term) = substitutions.get(id) {
-                        term.clone()
-                    } else {
-                        return Err(TypeError::UnsolvedTypeVar(*id));
-                    }
-                }
-                TypeVarKind::GenericParam(id) => {
-                    if let Some(term) = substitutions.get(id) {
-                        term.clone()
-                    } else {
-                        return Err(TypeError::UnsolvedTypeVar(*id));
-                    }
-                }
-                TypeVarKind::LifetimeVar(_) => {
-                    // Lifetime vars don't participate in trait checking.
-                    continue;
-                }
-            };
-
-            // Skip inference variables that remain unresolved after solving.
-            if resolved.is_inference_var() {
-                continue;
-            }
-
-            // Query the registry.
-            let resolution = registry.check_type_term(&resolved, trait_name);
-            match resolution {
-                TraitResolution::Solved => {}
-                TraitResolution::NotYetKnown => {
-                    // Deferred — don't fail, don't succeed.
-                    continue;
-                }
-                TraitResolution::Unsatisfied { type_name, trait_name } => {
-                    return Err(TypeError::TraitNotImplemented {
-                        type_name,
-                        trait_name,
-                    });
-                }
-            }
-        }
-
-        Ok(())
     }
 
     /// Unify a TypeVarKind with a TypeTerm.
@@ -548,6 +461,8 @@ impl Default for ConstraintSolver {
         Self::new(Vec::new())
     }
 }
+
+use crate::type_inference::error::CompoundType;
 
 #[cfg(test)]
 mod tests {

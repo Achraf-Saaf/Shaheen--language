@@ -1,0 +1,57 @@
+==============================================================================
+P1 CONTROL RECORD : N1-N6 NEGATIVE CONTROLS (= NC-1..NC-6)
+==============================================================================
+captured : 2026-10-01
+worktree : A:\wtd.worktrees\p1_exec  (detached, clean at start)
+HEAD     : 7d0ac19f06b64c7a2d0da6d438fcfb022169f189
+TREE     : 85ea4dc27eb15c824a8ca1b4329916087672bb1b
+fixture  : tests/reproducers/nested_struct_literal.sha
+source   : verbatim extraction from 00-p1_control_ledger.log (observed, not retyped)
+
+All values below are OBSERVED. Transcribed verbatim from the run, not retyped.
+
+CONTROL      : N1 = NC-1
+  purpose    : an ast_to_mir artifact must not satisfy an ArenaToMir-only authority check
+  mutation   : present a genuine ast_to_mir MIR body against a manifest whose authority is ArenaToMir
+  expected   : rejection
+  actual     : RejectBodyDigestMismatch { claimed: "27b9acfd90b0b066b862ff72bec4b793e1aa1abefd733ab62bb18e393b3d4958", actual: "74285d1b62a2a24f6441f65ae1593765e18c2ee0158f1b0250ddee25d1a7ac49" }
+  class      : RejectBodyDigestMismatch
+
+  [N2] per-authority lowering entry counter
+    authority=ast_to_mir  entry_count 12 -> 13 (delta 1)
+    authority=ArenaToMir  entry_count 14 -> 15 (delta 1)
+
+CONTROL      : N2 = NC-2
+  purpose    : authority must originate at the lowering call site, never be a supplied string
+  mutation   : none — the counters are incremented inside ast_to_mir::generate_mir_from_program and ArenaToMir::generate_mir themselves
+  expected   : each authority's entry counter advances by >= 1 for its own path only
+  actual     : each authority's entry counter advances by >= 1 for its own path only
+  class      : Pass — observed counter advance, so the label is backed by a path that actually ran
+
+  [N3] EMPTY_MD5 = d41d8cd98f00b204e9800998ecf8427e
+  [N3] validate() on fixture_identity = EMPTY_MD5 -> [EmptyFixture]
+  [N3] validate() on fixture_identity = ""        -> [EmptyFixture]
+
+CONTROL      : N3 = NC-3
+  purpose    : the vacuous-manifest hole (MD5 of the empty string) must be rejected
+  mutation   : manifest.fixture_identity := d41d8cd98f00b204e9800998ecf8427e ; and separately := ""
+  expected   : validate() rejects both
+  actual     : validate() rejects both
+  class      : EmptyFixture (in both cases) — so a vacuous manifest cannot be valid merely because it is syntactically well formed
+
+CONTROL      : N5 = NC-5
+  purpose    : a body of the wrong stage must not satisfy another stage's anchor
+  mutation   : present the genuine LLVM-IR body against the MIR anchor (right authority, wrong stage)
+  expected   : rejection
+  actual     : RejectBodyDigestMismatch { claimed: "74285d1b62a2a24f6441f65ae1593765e18c2ee0158f1b0250ddee25d1a7ac49", actual: "781169e7d79521b342507d917fc1c3512add3cfcf320143177e778b72625bd3a" }
+  class      : RejectBodyDigestMismatch
+
+  [N6] compiler_binary_identity := "unknown" -> [SentinelValue("compiler_binary_identity")]
+  [N6] compiler_binary_identity := ""        -> [MissingBinaryIdentity]
+
+CONTROL      : N6 = NC-6
+  purpose    : guessed/defaulted provenance must be refused, not tolerated because the JSON parses
+  mutation   : compiler_binary_identity := "unknown" ; and separately := ""
+  expected   : validate() rejects both
+  actual     : validate() rejects both
+  class      : SentinelValue for "unknown"; MissingBinaryIdentity for "" — so "unknown" cannot become a successful provenance value merely by being syntactically valid

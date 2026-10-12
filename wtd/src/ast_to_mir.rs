@@ -372,6 +372,7 @@ impl<'a> AstToMir<'a> {
                 block,
                 statement: stmt_idx,
             },
+            fact: None,
         })
     }
 
@@ -863,7 +864,11 @@ impl<'a> AstToMir<'a> {
         let return_type = self.specialize_type(return_type, &std::collections::HashMap::new());
         // Set returns_struct flag for sret (struct return pointer) convention
         mir.returns_struct = matches!(return_type, ShahinType::Struct(_, _));
-        let _return_type_id = self.intern_type(return_type);
+        // M1-ABI-AUTHORITY / A.2: the resolved canonical return type must be
+        // materialised on the MirFunction. This used to be interned into a
+        // throwaway binding, leaving closure/method definitions with no
+        // canonical return type for mir_to_ir.
+        mir.return_type = Some(self.intern_type(return_type));
 
         // Lower the method body statements
         let (_, _) = self.lower_block_statement(&method.body, &mut mir, entry);
@@ -1571,9 +1576,16 @@ impl<'a> AstToMir<'a> {
         mir.param_count = 0;
         mir.returns_struct = false;
 
-        // Return type is Number (i64)
+        // The implicit main is a compiler-synthesised ABI shim, not an
+        // unannotated user function: the entry sequence
+        // `define i32 @main() { %result = call i64 @shahin_main() }`
+        // is part of the established entry contract. So the i64 return is a
+        // declared contract here, and it must be materialised on the
+        // MirFunction (M1-ABI-AUTHORITY / A.2) rather than left for codegen
+        // to guess.
         self.function_return_types
             .insert(ir_name.clone(), ShahinType::Number);
+        mir.return_type = Some(self.intern_type(ShahinType::Number));
 
         let entry = mir.add_block();
         mir.entry = entry;
@@ -1695,10 +1707,15 @@ impl<'a> AstToMir<'a> {
 
         // Store function return type for later use in call expressions
         // Use the IR name (ir_name) as the key, not the Arabic name (func_name)
+        //
+        // M1-ABI-AUTHORITY / A.2: an unannotated function is canonically Void.
+        // The previous `ShahinType::Number` default was a fabricated fallback:
+        // it invented an `i64` return for functions that return nothing, which
+        // is what made void definitions/calls disagree in LLVM IR.
         let return_type = if let Some(ref ret_id) = func.return_type {
             self.resolve_type_identifier(ret_id)
         } else {
-            ShahinType::Number // Default return type
+            ShahinType::Void
         };
         let return_type = self.specialize_type(return_type, &std::collections::HashMap::new());
         self.function_return_types
@@ -1706,6 +1723,10 @@ impl<'a> AstToMir<'a> {
 
         // Set returns_struct flag for return-in-registers handling
         mir.returns_struct = matches!(return_type, ShahinType::Struct(_, _));
+
+        // M1-ABI-AUTHORITY / A.2: materialise the same canonical fact on the
+        // MirFunction so mir_to_ir never has to guess a return type.
+        mir.return_type = Some(self.intern_type(return_type.clone()));
 
         // Set parameter count
         mir.param_count = func.parameters.len();
@@ -3517,6 +3538,24 @@ impl<'a> AstToMir<'a> {
             }
         }
 
+        // M1-ABI-AUTHORITY / A.2: a closure's canonical return type is the type
+        // of the value its body actually yields, and Void when it yields
+        // nothing. Without this, closure definitions carried no canonical
+        // return type and mir_to_ir refused to emit them.
+        let closure_return_tid = match closure_mir.blocks.get(end_block) {
+            Some(b) => match &b.terminator {
+                Terminator::Return { value: Some(op) } => Some(match op {
+                    Operand::Copy(t, _) | Operand::Move(t, _) | Operand::Constant(t, _) => *t,
+                }),
+                _ => None,
+            },
+            None => None,
+        };
+        closure_mir.return_type = Some(match closure_return_tid {
+            Some(tid) => tid,
+            None => self.intern_type(ShahinType::Void),
+        });
+
         // التحقق من الـ captures عبر تحليل MIR
         {
             let captures = closure.captures.borrow();
@@ -5127,7 +5166,30 @@ impl<'a> AstToMir<'a> {
 
         let local_id = self.next_local_id;
         self.next_local_id += 1;
-        let var_type = self.semantic.number_type();
+        // AO-POST-AUDIT-05 (D1): the infix result carries the operator's own
+        // semantic result type. Comparisons produce منطقي (Boolean → i1);
+        // arithmetic, bitwise and shift operators produce عدد (Number → i64).
+        // Before this, every operator was hardcoded to Number, so a comparison
+        // result was an i64 that then had to be widened back to i1 at a Boolean
+        // sink (an illegal `zext i1 -> i64` immediately followed by `ret i1`).
+        let var_type = match op {
+            BinaryOp::Eq
+            | BinaryOp::Ne
+            | BinaryOp::Lt
+            | BinaryOp::Le
+            | BinaryOp::Gt
+            | BinaryOp::Ge => self.semantic.boolean_type(),
+            BinaryOp::Add
+            | BinaryOp::Sub
+            | BinaryOp::Mul
+            | BinaryOp::Div
+            | BinaryOp::Mod
+            | BinaryOp::And
+            | BinaryOp::Or
+            | BinaryOp::Xor
+            | BinaryOp::Shl
+            | BinaryOp::Shr => self.semantic.number_type(),
+        };
         mir.add_local(var_type, Mutability::Immutable, None);
 
         let place = Place::local_only(local_id);
@@ -5753,12 +5815,61 @@ impl<'a> AstToMir<'a> {
                     ShahinType::Number
                 }
             } else {
-                // Fallback - this shouldn't happen for valid code
-                eprintln!(
-                    "WARNING: Could not find return type for function '{}', falling back to Number",
-                    func_name
-                );
-                ShahinType::Number
+                // M1-ABI-AUTHORITY / A.2: before reaching for any fallback, ask
+                // the single canonical authority — the SemanticArena function
+                // registry. Builtins such as `اطبع_عدد` are never declared in
+                // the AST, so they are absent from `function_return_types`, yet
+                // the registry knows their real signature. Without this the
+                // call site guessed Number and disagreed with the void
+                // definition, producing `call i64` against `define void`.
+                // The symbol must come from the SemanticArena's own pool: the
+                // AST lowering pool is a different symbol space, so looking the
+                // name up there would always miss. The registry may hold the
+                // function under the source name or a sanitised alias, so try
+                // the name forms this lowering already tracks.
+                let mut registry_ret = None;
+                for candidate in [original_name.as_str(), sanitized_name.as_str(), func_name.as_str()] {
+                    if let Some(ret) = self
+                        .semantic
+                        .pool()
+                        .lookup(candidate)
+                        .and_then(|sym| {
+                            self.semantic
+                                .lookup_function_id(sym)
+                                .map(|sig| sig.return_type)
+                        })
+                        .and_then(|tid| self.semantic.type_id_to_shahin_type_opt(tid))
+                    {
+                        registry_ret = Some(ret);
+                        break;
+                    }
+                }
+                match registry_ret {
+                    Some(rt) => rt,
+                    None => {
+                        // M1-ABI-AUTHORITY / A.2: builtin signatures are declared
+                        // in the builtin registry, which is the existing
+                        // authority for them. Builtins never appear as AST
+                        // declarations, so they are absent from
+                        // `function_return_types`; guessing Number here made
+                        // `call i64` disagree with `define void`.
+                        match crate::builtin_registry::builtin_return_type_name(&original_name) {
+                            "void" => ShahinType::Void,
+                            "number" => ShahinType::Number,
+                            "float" => ShahinType::Float,
+                            "boolean" => ShahinType::Boolean,
+                            "string" => ShahinType::Str,
+                            "char" => ShahinType::Char,
+                            _ => {
+                                eprintln!(
+                                    "WARNING: Could not find return type for function '{}', falling back to Number",
+                                    func_name
+                                );
+                                ShahinType::Number
+                            }
+                        }
+                    }
+                }
             }
         };
 

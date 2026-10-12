@@ -78,7 +78,10 @@ fn test_arena_empty_function() {
 fn test_arena_let_number() {
     let source = "دالة foo() { متغير س = 42; }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("define i64 @w_foo"));
+    // M1-ABI-AUTHORITY: an unannotated function with no return statement is
+    // canonically Void. The old `define i64` expectation encoded the
+    // fabricated-i64 fallback that A.2 removed.
+    assert!(ir.contains("define void @w_foo"));
     assert!(ir.contains("alloca i64"));
 }
 
@@ -86,7 +89,10 @@ fn test_arena_let_number() {
 fn test_arena_binary_op() {
     let source = "دالة foo() { متغير س = 1 + 2; }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("define i64 @w_foo"));
+    // M1-ABI-AUTHORITY: an unannotated function with no return statement is
+    // canonically Void. The old `define i64` expectation encoded the
+    // fabricated-i64 fallback that A.2 removed.
+    assert!(ir.contains("define void @w_foo"));
 }
 
 #[test]
@@ -171,9 +177,11 @@ fn test_arena_main_function() {
     متغير س = 42;
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("define i64 @shahin_main"));
+    // M1-ABI-AUTHORITY: the unannotated `الرئيسية` function is canonically
+    // Void, so both its definition and the call site agree on `void`.
+    assert!(ir.contains("define void @shahin_main"));
     assert!(ir.contains("define i32 @main"));
-    assert!(ir.contains("call i64 @shahin_main"));
+    assert!(ir.contains("call void @shahin_main"));
 }
 
 #[test]
@@ -185,7 +193,10 @@ fn test_arena_multiple_locals() {
     متغير ج = 3;
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("define i64 @w_foo"));
+    // M1-ABI-AUTHORITY: an unannotated function with no return statement is
+    // canonically Void. The old `define i64` expectation encoded the
+    // fabricated-i64 fallback that A.2 removed.
+    assert!(ir.contains("define void @w_foo"));
     for i in 0..3 {
         assert!(ir.contains(format!("%{0} = alloca i64", i).as_str()));
     }

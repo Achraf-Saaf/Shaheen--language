@@ -1,0 +1,7 @@
+﻿COMMAND : --build-fingerprint on a genuinely EMPTY (0-byte) fixture
+EXIT    : 1
+--- output ---
+ÔØî Ïº┘ä┘àÏÁÏ»Ï▒ ┘üÏºÏ▒Ï║ ÔÇö ┘äÏº ┘è┘à┘â┘å ÏÑÏÁÏ»ÏºÏ▒ Ï»┘ä┘è┘ä ┘å┘ÉÏ│┘ÄÏ¿ (V3: fixture ┘üÏºÏ▒Ï║ ┘àÏ▒┘ü┘êÏÂ)
+===== also: a path that does not exist (the old unwrap_or_default hole) =====
+EXIT    : 1
+ÔØî Ï¬Ï╣Ï░┘æÏ▒Ï¬ ┘éÏ▒ÏºÏíÏ® Ïº┘ä┘à┘ä┘ü 'A:\definitely\not\here.sha': Le chemin dÔÇÖacc├¿s sp├®cifi├® est introuvable. (os error 3)

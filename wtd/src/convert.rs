@@ -320,11 +320,11 @@ fn convert_stmt(stmt: &dyn Statement, arena: &mut Arena<Node>, pool: &mut Intern
         convert_stmt(&s.body, arena, pool, spans, resolver)
     } else if let Some(s) = any.downcast_ref::<CForStatement>() {
         let span = real_span(spans, s.span, resolver);
-        let variable = arena.alloc(Node::Identifier { name: pool.intern(""), span });
-        let iterable = arena.alloc(Node::NumberLiteral { value: 0, span });
-        let end = arena.alloc(Node::NumberLiteral { value: 0, span });
+        let init = s.init.as_ref().map(|i| convert_stmt(i.as_ref(), arena, pool, spans, resolver));
+        let condition = s.condition.as_ref().map(|c| convert_expr(c.as_ref(), arena, pool, spans, resolver));
+        let update = s.update.as_ref().map(|u| convert_expr(u.as_ref(), arena, pool, spans, resolver));
         let body = convert_stmt(&s.body, arena, pool, spans, resolver);
-        arena.alloc(Node::ForStatement { variable, iterable, end, body, span })
+        arena.alloc(Node::CStyleForStatement { init, condition, update, body, span })
     } else if let Some(s) = any.downcast_ref::<SwitchStatement>() {
         let span = real_span(spans, s.span, resolver);
         let value = convert_expr(s.discriminant.as_ref(), arena, pool, spans, resolver);
@@ -784,19 +784,20 @@ fn convert_pattern(pattern: &Pattern, arena: &mut Arena<Node>, pool: &mut Intern
             arena.alloc(Node::PatternLiteral { value, span })
         }
         Pattern::Binding(name) => arena.alloc(Node::PatternIdentifier { name: pool.intern(name), span }),
-        Pattern::EnumUnit { enum_name: _, variant } => {
-            arena.alloc(Node::PatternEnum { name: pool.intern(variant), variant: pool.intern(""), args: Vec::new(), span })
+        Pattern::EnumUnit { enum_name, variant } => {
+            arena.alloc(Node::PatternEnum { name: pool.intern(enum_name), variant: pool.intern(variant), args: Vec::new(), span })
         }
-        Pattern::EnumTuple { enum_name: _, variant, bindings } => {
-            let name = pool.intern(variant);
+        Pattern::EnumTuple { enum_name, variant, bindings } => {
+            let name = pool.intern(enum_name);
+            let variant_name = pool.intern(variant);
             let mut args = Vec::new();
             for b in bindings { args.push(arena.alloc(Node::PatternIdentifier { name: pool.intern(b), span })); }
-            arena.alloc(Node::PatternEnum { name, variant: pool.intern(""), args, span })
+            arena.alloc(Node::PatternEnum { name, variant: variant_name, args, span })
         }
-        Pattern::Struct { struct_name: _, fields } => {
+        Pattern::Struct { struct_name, fields } => {
             let mut f = Vec::new();
             for pf in fields { f.push((pool.intern(&pf.name), convert_pattern(&pf.pattern, arena, pool, spans, resolver))); }
-            arena.alloc(Node::PatternStruct { name: pool.intern(""), fields: f, rest: false, span })
+            arena.alloc(Node::PatternStruct { name: pool.intern(struct_name), fields: f, rest: false, span })
         }
         Pattern::Array { patterns, rest: _ } => {
             let mut ids = Vec::new();

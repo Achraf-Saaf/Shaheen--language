@@ -166,7 +166,7 @@ fn i5_enum_variant_inference() {
     let (result, solution) = run_engine(&mut h);
     // Enum variants may be populated if parser produces EnumDeclaration nodes.
     // Either way, the engine must not panic and must produce a valid result.
-    assert!(solution.success || solution.substitutions.len() > 0 || !result.type_terms.is_empty(),
+    assert!(solution.success || solution.substitutions.len() > 0 || !result.node_types.is_empty(),
         "I5: engine must produce results for enum program");
 }
 
@@ -227,7 +227,7 @@ fn i8_nested_compound_types() {
     // Function signatures should be present for جلب_المحتوى.
     let has_fn = result.function_sigs.contains_key("جلب_المحتوى")
         || resolved.function_sigs.contains_key("جلب_المحتوى");
-    assert!(has_fn || !result.type_terms.is_empty(),
+    assert!(has_fn || !result.node_types.is_empty(),
         "I8: engine must handle nested compound types");
 }
 

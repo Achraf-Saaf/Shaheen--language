@@ -16,9 +16,8 @@ pub struct TypeVarMethodResolution {
     pub return_type: ShahinType,
 }
 
-/// Resolve a trait method, searching through super traits recursively.
-/// Returns the method info if found in the trait or any of its super traits.
 /// I11.0.5 Phase 4.4A.1: Legacy function - only used in tests
+/// String-based trait method resolution through super traits.
 #[cfg(test)]
 fn resolve_super_trait_method<'a>(
     trait_registry: &'a HashMap<String, TraitInfo>,
@@ -44,8 +43,8 @@ fn resolve_super_trait_method<'a>(
     None
 }
 
-/// Resolve a trait method by name, searching through super traits.
 /// I11.0.5 Phase 4.4A.1: Legacy function - only used in tests
+/// String-based trait method resolution.
 #[cfg(test)]
 pub fn resolve_trait_method<'a>(
     trait_registry: &'a HashMap<String, TraitInfo>,
@@ -56,8 +55,8 @@ pub fn resolve_trait_method<'a>(
     resolve_super_trait_method(trait_registry, trait_name, method_name, &mut visited)
 }
 
-/// I11.0.5 Phase 4.4B.2.1: Canonical version using SymbolTraitInfoRegistry.
-/// This is the preferred method for trait resolution.
+/// Canonical trait method resolution using SymbolTraitInfoRegistry and CanonicalSymbolTable.
+/// This is the primary API for trait resolution (I11.0.5 Phase 4.4A.1).
 pub fn resolve_trait_method_canonical_with_lookup<'a>(
     trait_registry: &'a SymbolTraitInfoRegistry,
     trait_name: &str,
@@ -70,9 +69,8 @@ pub fn resolve_trait_method_canonical_with_lookup<'a>(
     resolve_super_trait_method_canonical(trait_registry, trait_id, method_name, &mut visited, Some(symbol_table))
 }
 
-/// Resolve a method for a TypeVar by searching through its trait bounds.
-/// Returns None if no bound trait defines the method.
 /// I11.0.5 Phase 4.4A.1: Legacy function - only used in tests
+/// String-based TypeVar method resolution.
 #[cfg(test)]
 pub fn resolve_typevar_method(
     typevar_id: usize,
@@ -80,13 +78,10 @@ pub fn resolve_typevar_method(
     type_bounds: &HashMap<usize, Vec<String>>,
     trait_registry: &HashMap<String, TraitInfo>,
 ) -> Option<TypeVarMethodResolution> {
-    // I11.0.5 Phase 4.4A: This is a test-only legacy function.
-    // Production code should use resolve_typevar_method_canonical_with_lookup instead.
     let bounds = type_bounds.get(&typevar_id)?;
     for bound in bounds {
         let normalized = normalize_arabic_name(bound);
         if let Some(method_info) = resolve_trait_method(trait_registry, &normalized, method_name) {
-            // Get trait_id from TraitInfo if available
             let trait_id = trait_registry.get(&normalized)
                 .and_then(|info| info.trait_id);
             return Some(TypeVarMethodResolution {
@@ -94,7 +89,7 @@ pub fn resolve_typevar_method(
                 trait_name: normalized.clone(),
                 trait_id,
                 method_name: method_name.to_string(),
-                method_id: None, // Will be populated when FunctionId is available
+                method_id: None,
                 param_types: method_info.parameters.clone(),
                 return_type: method_info.return_type.clone(),
             });
@@ -103,8 +98,8 @@ pub fn resolve_typevar_method(
     None
 }
 
-/// I11.0.5 Phase 4.4B.2.1: Canonical version using SymbolTraitInfoRegistry.
-/// This is the preferred method for TypeVar method resolution.
+/// Canonical TypeVar method resolution using canonical_type_bounds.
+/// This is the primary API for TypeVar method resolution (I11.0.5 Phase 4.4A.1).
 pub fn resolve_typevar_method_canonical_with_lookup(
     typevar_id: usize,
     method_name: &str,
@@ -122,7 +117,7 @@ pub fn resolve_typevar_method_canonical_with_lookup(
                 trait_name: normalized.clone(),
                 trait_id,
                 method_name: method_name.to_string(),
-                method_id: None, // Will be populated when FunctionId is available
+                method_id: None,
                 param_types: method_info.parameters.clone(),
                 return_type: method_info.return_type.clone(),
             });
@@ -131,8 +126,8 @@ pub fn resolve_typevar_method_canonical_with_lookup(
     None
 }
 
-/// Resolve an associated type name from a trait or any of its super traits.
 /// I11.0.5 Phase 4.4A.1: Legacy function - only used in tests
+/// String-based associated type resolution through super traits.
 #[cfg(test)]
 fn resolve_super_trait_associated_type_name(
     trait_registry: &HashMap<String, TraitInfo>,
@@ -158,8 +153,8 @@ fn resolve_super_trait_associated_type_name(
     None
 }
 
-/// Resolve an associated type name from a trait by searching trait bounds.
 /// I11.0.5 Phase 4.4A.1: Legacy function - only used in tests
+/// String-based TypeVar associated type resolution.
 #[cfg(test)]
 pub fn resolve_typevar_associated_type_name(
     typevar_id: usize,
@@ -180,6 +175,58 @@ pub fn resolve_typevar_associated_type_name(
     None
 }
 
+/// Canonical associated type resolution using SymbolTraitInfoRegistry and CanonicalSymbolTable.
+/// This is the primary API for associated type resolution (I11.0.5 Phase 4.4B.2.1).
+pub fn resolve_typevar_associated_type_name_canonical(
+    typevar_id: usize,
+    associated_name: &str,
+    canonical_type_bounds: &HashMap<usize, Vec<TraitId>>,
+    trait_registry: &SymbolTraitInfoRegistry,
+    symbol_table: &crate::symbol_identity::CanonicalSymbolTable,
+) -> Option<String> {
+    let bounds = canonical_type_bounds.get(&typevar_id)?;
+    for trait_id in bounds {
+        let mut visited = HashSet::new();
+        if let Some(found) = resolve_super_trait_associated_type_name_canonical(
+            trait_registry, *trait_id, associated_name, &mut visited, symbol_table,
+        ) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Canonical super trait associated type resolution using TraitId.
+fn resolve_super_trait_associated_type_name_canonical(
+    trait_registry: &SymbolTraitInfoRegistry,
+    trait_id: TraitId,
+    associated_name: &str,
+    visited: &mut HashSet<TraitId>,
+    symbol_table: &crate::symbol_identity::CanonicalSymbolTable,
+) -> Option<String> {
+    if !visited.insert(trait_id) {
+        return None;
+    }
+    let trait_info = trait_registry.get(&trait_id)?;
+    if trait_info.associated_types.iter().any(|at| at.name == associated_name) {
+        if let Some(entry) = symbol_table.get(trait_id.to_symbol_id()) {
+            return Some(entry.name.clone());
+        }
+        return Some(String::new());
+    }
+    for bound in &trait_info.bounds {
+        let bound_trait_id = symbol_table.lookup_trait_by_name(&bound.trait_name);
+        if let Some(bound_id) = bound_trait_id {
+            if let Some(found) = resolve_super_trait_associated_type_name_canonical(
+                trait_registry, bound_id, associated_name, visited, symbol_table,
+            ) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,7 +235,7 @@ mod tests {
     fn make_trait_info(name: &str, methods: Vec<&str>, super_traits: Vec<&str>) -> TraitInfo {
         TraitInfo {
             name: name.to_string(),
-            trait_id: None, // I11.0.5 Phase 4.1: will be populated later
+            trait_id: None,
             methods: methods.into_iter().map(|m| TraitMethodInfo {
                 name: m.to_string(),
                 parameters: vec![],
@@ -256,9 +303,7 @@ mod tests {
         registry.insert("ب".to_string(), make_trait_info("ب", vec!["صوت"], vec![]));
         registry.insert("أ".to_string(), make_trait_info("أ", vec![], vec!["ب"]));
         let result = resolve_typevar_method(0, "صوت", &HashMap::new(), &registry);
-        // No type_bounds for typevar 0, so should return None
         assert!(result.is_none());
-        // With bounds it should work
         let mut type_bounds = HashMap::new();
         type_bounds.insert(0, vec!["أ".to_string()]);
         let result = resolve_typevar_method(0, "صوت", &type_bounds, &registry);
@@ -290,8 +335,9 @@ mod tests {
     }
 }
 
-/// Resolve a concrete trait implementation for a given (trait, struct, method) triple.
-/// Returns the parameter and return types of the implementation.
+/// I11.0.5 Phase 4.4A.1: Legacy version using string names.
+/// DEPRECATED: Use resolve_trait_impl_canonical instead for I11 compliance.
+#[deprecated(note = "Use resolve_trait_impl_canonical for I11 compliance")]
 pub fn resolve_trait_impl<'a>(
     trait_impls: &'a crate::trait_checker::TraitImplRegistry,
     trait_name: &str,
@@ -304,8 +350,21 @@ pub fn resolve_trait_impl<'a>(
     methods.get(method_name)
 }
 
-/// I11.0.5 CRITICAL: Canonical identity-based trait method resolution.
+/// Canonical trait implementation resolution using TraitId and TypeId.
+/// This is the primary API for trait impl resolution (I11.0.5 Phase 4.4A.1).
+pub fn resolve_trait_impl_canonical<'a>(
+    trait_impls: &'a crate::symbol_trait_registry::SymbolTraitImplRegistry,
+    trait_id: crate::symbol_identity::TraitId,
+    type_id: crate::symbol_identity::SymbolId,
+    method_id: crate::symbol_identity::SymbolId,
+) -> Option<&'a crate::symbol_trait_registry::MethodImpl> {
+    let trait_impl = trait_impls.lookup_impl(trait_id, type_id)?;
+    trait_impl.methods.get(&method_id)
+}
+
+/// Canonical identity-based trait method resolution.
 /// Uses TraitId instead of string names (AP-02 compliance).
+/// This is the primary API for trait method resolution (I11.0.5 Phase 4.4A.1).
 pub fn resolve_trait_method_canonical<'a>(
     trait_registry: &'a crate::trait_checker::SymbolTraitInfoRegistry,
     trait_id: TraitId,
@@ -315,7 +374,7 @@ pub fn resolve_trait_method_canonical<'a>(
     resolve_super_trait_method_canonical(trait_registry, trait_id, method_name, &mut visited, None)
 }
 
-/// I11.0.5 Phase 4.4B.2.1: Canonical super trait method resolution using TraitId.
+/// Canonical super trait method resolution using TraitId.
 /// Recursively searches through super traits using TraitId instead of string names.
 fn resolve_super_trait_method_canonical<'a>(
     trait_registry: &'a crate::trait_checker::SymbolTraitInfoRegistry,
@@ -352,8 +411,9 @@ fn resolve_super_trait_method_canonical<'a>(
     None
 }
 
-/// I11.0.5 CRITICAL: Canonical identity-based TypeVar method resolution.
+/// Canonical identity-based TypeVar method resolution.
 /// Uses TraitId from canonical_type_bounds instead of String bounds (INV-MD36).
+/// This is the primary API for TypeVar method resolution (I11.0.5 Phase 4.4A.1).
 pub fn resolve_typevar_method_canonical(
     typevar_id: usize,
     method_name: &str,
@@ -365,10 +425,10 @@ pub fn resolve_typevar_method_canonical(
         if let Some(method_info) = resolve_trait_method_canonical(trait_registry, *trait_id, method_name) {
             return Some(TypeVarMethodResolution {
                 typevar_id,
-                trait_name: String::new(), // Will be populated from trait_info if needed
+                trait_name: String::new(),
                 trait_id: Some(*trait_id),
                 method_name: method_name.to_string(),
-                method_id: None, // Will be populated when FunctionId is available
+                method_id: None,
                 param_types: method_info.parameters.clone(),
                 return_type: method_info.return_type.clone(),
             });

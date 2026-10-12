@@ -1,0 +1,85 @@
+================================================================================
+HEAD-EVIDENCE-INTEGRITY-P1 -- A4/A5 REMEDIATION
+RECORD: CONTROL-SUITE-POST-REMEDIATION
+================================================================================
+
+Order 10 requires every existing control to be re-run without changing its
+semantics: NC-1..NC-6, NC-7, NC-8, plus the positive production control and
+the anti-vacuity checks. None was removed, reordered, weakened or renamed.
+
+Order 9 additionally requires NC-7 to be neither weakened nor modified. NC-7
+lives in Layer 2 (witness re-derivation) and touches no code modified by the
+A4/A5 remediation, which is confined to wtd/src/main.rs -- argument parsing
+and the persistence gate. It is re-run here anyway, because "unaffected by
+construction" is an argument, not evidence. Its verbatim verdict is recorded
+separately in NC7-POST-REMEDIATION.txt:
+
+    NC-7 GATE: REJECTED -- claimed=ArenaToMir observed=AstToMir
+
+--------------------------------------------------------------------------------
+A. NEW A4/A5 REMEDIATION CONTROLS  (wtd/tests/p1_a4_a5_remediation.rs, 6 tests)
+--------------------------------------------------------------------------------
+
+test a4_missing_path_exits_nonzero_and_persists_nothing ... ok
+test a4_invalid_manifest_is_rejected_and_never_persisted ... ok
+test a4_no_emission_path_persists_without_the_gate ... ok
+test a4_positive_path_still_persists_a_real_manifest ... ok
+test bom_only_gap_is_unchanged_and_is_not_an_invalid_persistence ... ok
+test a5_iterations_value_is_not_used_as_the_fixture_path ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.67s
+
+--------------------------------------------------------------------------------
+B. PRE-EXISTING P1 CONTROLS (unchanged, re-run)
+--------------------------------------------------------------------------------
+
+test control_ledger ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.94s
+test n4_three_stages_are_distinguishable ... ok
+test n2_authority_is_derived_not_declared ... ok
+test v5_lowering_entry_points_are_distinct ... ok
+test v4_classification_ignores_any_label ... ok
+test binary_identity_is_streamed_and_memoized ... ok
+test n1_ast_to_mir_artifact_fails_arena_only_authority_check ... ok
+test order4_absent_stage_is_explicit_not_substituted ... ok
+test nc8_arena_divergence_is_observable_on_head_faithful_paths ... ok
+test n3_vacuous_manifest_is_invalid ... ok
+test n6_sentinels_and_missing_binary_identity_refused ... ok
+test order8_pre_and_post_optimizer_llvm_are_separate ... ok
+test n5_wrong_stage_body_is_rejected ... ok
+test positive_control_canonical_production_path_passes ... ok
+test nc7_forged_authority_must_be_rejected ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.70s
+test nc7_gate_is_not_satisfied_by_a_merely_invalid_manifest ... ok
+test nc7_gate_forged_authority_is_rejected ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.01s
+test certification_src_fixture_is_rejected_by_both_pipelines ... ok
+test certification_pipelines_carry_distinct_authorities ... ok
+test certification_obs1_arena_divergence_is_recorded ... ok
+test determinism_llvm_pre_and_post_are_separate_anchors ... ok
+test determinism_authority_is_ast_to_mir_and_minted_at_the_call ... ok
+test determinism_manifest_validates_with_real_provenance ... ok
+test determinism_obs1_arena_divergence_is_recorded_not_repaired ... ok
+test determinism_optimizer_is_a_measured_noop_on_this_fixture ... ok
+test fingerprint_carries_no_guessed_provenance ... ok
+test fingerprint_embeds_validated_evidence ... ok
+test fingerprint_timestamp_is_real_utc ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.20s
+
+--------------------------------------------------------------------------------
+SUMMARY
+--------------------------------------------------------------------------------
+  new A4/A5 controls        : 6 passed, 0 failed
+  pre-existing P1 controls  : 28 passed, 0 failed (14 + 2 + 11 + 1 across 4 targets)
+  NC-7 decisive gate        : REJECTED -- claimed=ArenaToMir observed=AstToMir
+  full regression           : 121 suites, 3226 passed, 0 failed, exit 0
+
+Controls asserting that the REMEDIATION ITSELF is absent (would fail if the fix
+were reverted):
+  a4_missing_path_exits_nonzero_and_persists_nothing
+  a4_invalid_manifest_is_rejected_and_never_persisted
+  a5_iterations_value_is_not_used_as_the_fixture_path
+  a4_no_emission_path_persists_without_the_gate
+
+Controls asserting the OPEN BOM-only limitation is still open (would fail if the
+gap were silently 'fixed' or silently redefined as closed):
+  bom_only_gap_is_unchanged_and_is_not_an_invalid_persistence

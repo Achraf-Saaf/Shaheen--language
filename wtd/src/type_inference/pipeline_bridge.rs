@@ -140,7 +140,7 @@ pub fn resolve_gen_result(
     result: &GenResult,
     solution: &Solution,
 ) -> ResolvedResult {
-    let type_terms: HashMap<crate::intern::NodeId, TypeTerm> = result.type_terms.iter()
+    let type_terms: HashMap<crate::intern::NodeId, TypeTerm> = result.node_types.iter()
         .map(|(&id, ty)| (id, resolve_with_solution(ty, solution)))
         .collect();
 

@@ -285,6 +285,76 @@ pub struct BorrowData {
     pub kind: BorrowKind,
     pub region: RegionId,
     pub location: Location,
+    /// M5 (RES-5): canonical provenance — the golden `FactId` recorded by
+    /// `SemanticArena` for this structural borrow.
+    ///
+    /// `Some(fact)` = this borrow is anchored to the golden authority.
+    /// `None` = no canonical fact (legacy/oracle lowering, or a borrow that
+    /// intentionally has its provenance stripped for M6 OGA-07 testing).
+    ///
+    /// `mir.borrows` remains an execution record (INV-OWN-A5), never an
+    /// authority: the fact it references is owned by SemanticArena.
+    pub fact: Option<crate::semantic_arena::FactId>,
+}
+
+/// Information about a guaranteed ownership move
+///
+/// Recorded by the Arena-to-MIR carrier whenever it emits `Operand::Move`
+/// at a genuine transfer host (binding, assignment, struct-field value,
+/// return value). The `fact` field is the golden `FactId` recorded by
+/// `SemanticArena` for the same move site — the canonical provenance.
+///
+/// `mir.move_records` is an execution record (INV-OWN-A5), never an
+/// authority: the fact it references is owned by SemanticArena.
+#[derive(Debug, Clone)]
+pub struct MirMoveRecord {
+    /// The place whose value is being moved out of
+    pub place: Place,
+    /// The type of the moved value
+    pub ty: CompilerTypeId,
+    /// The MIR location where the move occurs (the consuming statement).
+    /// For a `terminal` move this is a provisional index: the consuming
+    /// statement is the block's terminator, whose exact index is
+    /// `block.instructions.len()` once the function is fully lowered.
+    pub location: Location,
+    /// True when the move lands in the block terminator (`Return` host).
+    /// The detector re-anchors these to the final instruction count.
+    pub terminal: bool,
+    /// Canonical provenance: the golden `FactId` for this move site.
+    /// `Some(fact)` = anchored to the golden authority.
+    /// `None` = legacy/oracle lowering without canonical provenance.
+    pub fact: Option<crate::semantic_arena::FactId>,
+}
+
+/// Information about a scheduled scope-exit drop event (OGA-DROP-I, E-2 /
+/// OAD-D-2, INV-D-I-1).
+///
+/// Recorded by the Arena-to-MIR carrier (`drop_all_active_locals`) at the
+/// exact point it pushes an `Instruction::Drop` at a drop-issuance site — a
+/// carrier-only append: the LIFO sweep, its order and every emitted `Drop`
+/// instruction are byte-unchanged. The record mirrors `MirMoveRecord` and is
+/// the canonical *scheduling* evidence for OGA-DROP (guardrail G2: it is never
+/// double-free / exactly-once-at-CFG-level evidence, that belongs to DBLFREE).
+///
+/// `mir.drop_records` is an execution record (INV-OWN-A5), never an authority:
+/// the class of the dropped type is owned by `TypePropertyMap`.
+#[derive(Debug, Clone)]
+pub struct MirDropRecord {
+    /// The place whose value is dropped at the scope-exit sweep.
+    pub place: Place,
+    /// The type of the dropped value (the classifier key is `ty.0`).
+    pub ty: CompilerTypeId,
+    /// The MIR location of the emitted `Instruction::Drop`. For a `terminal`
+    /// record the statement is provisional: the drop occupies index
+    /// `block.instructions.len()` once the function is fully lowered.
+    pub location: Location,
+    /// True when the drop lands in the block terminator. The detector
+    /// re-anchors these to the final instruction count, mirroring the
+    /// `MirMoveRecord` re-anchor rule.
+    pub terminal: bool,
+    /// Reserved handle for a future drop-fact binding. `None` is an honest gap
+    /// — never a fabricated binding (E-3).
+    pub fact: Option<crate::semantic_arena::FactId>,
 }
 
 // ============================================================================
@@ -520,8 +590,27 @@ pub struct MirFunction {
     pub return_block: Option<BlockId>,
     /// All borrows in this function
     pub borrows: Vec<BorrowData>,
+    /// UAM: all guaranteed ownership moves in this function (execution record,
+    /// never an authority — provenance facts are owned by SemanticArena)
+    pub move_records: Vec<MirMoveRecord>,
+    /// OGA-DROP-I: all scheduled scope-exit drop events, carried 1:1 with the
+    /// emitted `Instruction::Drop`s (MIR scheduling evidence for OGA-DROP only;
+    /// never DBLFREE evidence — guardrail G2).
+    pub drop_records: Vec<MirDropRecord>,
     /// Whether this function returns a struct (for return-in-registers ABI)
     pub returns_struct: bool,
+    /// M1-ABI-AUTHORITY / A.2: the canonical semantic return type of this
+    /// function, recorded once at MIR construction from the SemanticArena
+    /// `function_registry` (the documented SSOT for return types).
+    ///
+    /// This is the ONLY authority codegen may consult. It must never be
+    /// re-derived from `blocks`/terminators: a `Return { value: None }`
+    /// terminator says how the function returns, it does not decide the
+    /// semantic return type.
+    ///
+    /// `None` means the fact was never materialised; codegen must report that
+    /// as a hard error rather than guessing a type.
+    pub return_type: Option<TypeId>,
     /// Whether this function is the entry point (main)
     pub is_entry: bool,
     /// Priority for entry point selection (lower = higher priority)
@@ -612,7 +701,10 @@ impl MirFunction {
             entry: 0,
             return_block: None,
             borrows: Vec::new(),
+            move_records: Vec::new(),
+            drop_records: Vec::new(),
             returns_struct: false,
+            return_type: None,
             is_entry: false,
             entry_priority: u32::MAX,
             opaque_types: Vec::new(),
@@ -675,6 +767,13 @@ impl MirFunction {
     pub fn add_borrow(&mut self, data: BorrowData) -> BorrowId {
         let id = self.borrows.len();
         self.borrows.push(data);
+        id
+    }
+
+    /// Add a guaranteed ownership move
+    pub fn add_move_record(&mut self, data: MirMoveRecord) -> usize {
+        let id = self.move_records.len();
+        self.move_records.push(data);
         id
     }
 
@@ -951,6 +1050,10 @@ pub trait DataflowAnalysis {
     /// Transfer function - apply an instruction to update state
     fn transfer(&self, state: &mut Self::State, instr: &Instruction);
 
+    /// Transfer function applied to the block terminator (per program point).
+    /// Defaults to no effect so analyses only interested in instructions are unaffected.
+    fn transfer_terminator(&self, _state: &mut Self::State, _term: &Terminator) {}
+
     /// Join two states together (for merge points)
     fn join(&self, state1: &Self::State, state2: &Self::State) -> Self::State;
 }
@@ -986,6 +1089,7 @@ impl<Analysis: DataflowAnalysis> DataflowSolver<Analysis> {
             for instr in &mir.blocks[block_id].instructions {
                 self.analysis.transfer(&mut new_state, instr);
             }
+            self.analysis.transfer_terminator(&mut new_state, &mir.blocks[block_id].terminator);
 
             // Propagate to successors
             for &succ in cfg.successors(block_id) {
@@ -1210,6 +1314,7 @@ mod tests {
                 block: 0,
                 statement: 0,
             },
+            fact: None,
         });
 
         assert_eq!(borrow_id, 0);

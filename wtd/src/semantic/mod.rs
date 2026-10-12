@@ -710,9 +710,14 @@ struct Variable {
 
 /// نطاق (Scope) مع دعم التداخل الهرمي
 /// ملاحظة: تتبع نقل الملكية يتم عبر OwnershipSystem في SemanticAnalyzer
+/// I11.0.5 Phase 4.4A.2: Canonical identity-based tracking using LocalId
 #[derive(Clone)]
 pub struct Scope {
+    // Legacy: String-based lookup (kept for diagnostics and transitional code)
     variables: HashMap<String, Variable>,
+    // Canonical: LocalId-based tracking (INV-MD36: no semantic decision on raw String)
+    variables_by_id: HashMap<LocalId, Variable>,
+    next_local_id: usize,  // Counter for generating LocalIds
     parent: Option<Box<Scope>>,
 }
 
@@ -720,6 +725,8 @@ impl Scope {
     fn new() -> Self {
         Self {
             variables: HashMap::new(),
+            variables_by_id: HashMap::new(),
+            next_local_id: 0,
             parent: None,
         }
     }
@@ -727,25 +734,66 @@ impl Scope {
     fn new_child(parent: Box<Scope>) -> Self {
         Self {
             variables: HashMap::new(),
+            variables_by_id: HashMap::new(),
+            next_local_id: 0,
             parent: Some(parent),
         }
     }
 
-    fn define(&mut self, name: String, var_type: ShahinType) -> Result<(), String> {
+    /// Define a variable and return its LocalId
+    /// I11.0.5 Phase 4.4A.2: Returns LocalId for canonical identity tracking
+    fn define(&mut self, name: String, var_type: ShahinType) -> Result<LocalId, String> {
         if self.variables.contains_key(&name) {
             return Err(format!("المتغير '{}' معرّف مسبقاً", name));
         }
-        self.variables.insert(
-            name.clone(),
-            Variable {
-                name,
-                var_type,
-                allocation_mode: AllocationMode::default(),
-                lifetime: Lifetime::default(),
-                escape_status: EscapeStatus::default(),
-            },
-        );
+        let local_id = self.next_local_id;
+        self.next_local_id += 1;
+
+        let variable = Variable {
+            name: name.clone(),
+            var_type,
+            allocation_mode: AllocationMode::default(),
+            lifetime: Lifetime::default(),
+            escape_status: EscapeStatus::default(),
+        };
+
+        self.variables.insert(name.clone(), variable.clone());
+        self.variables_by_id.insert(local_id, variable);
+        Ok(local_id)
+    }
+
+    /// Define a variable by LocalId (canonical path)
+    /// I11.0.5 Phase 4.4A.2: Canonical identity-based definition
+    fn define_by_id(&mut self, local_id: LocalId, var_type: ShahinType) -> Result<(), String> {
+        if self.variables_by_id.contains_key(&local_id) {
+            return Err(format!("LocalId {} already defined", local_id));
+        }
+        let variable = Variable {
+            name: format!("var_{}", local_id),
+            var_type,
+            allocation_mode: AllocationMode::default(),
+            lifetime: Lifetime::default(),
+            escape_status: EscapeStatus::default(),
+        };
+        self.variables_by_id.insert(local_id, variable);
         Ok(())
+    }
+
+    /// Get variable type by LocalId (canonical path)
+    /// I11.0.5 Phase 4.4A.2: Canonical identity-based lookup
+    fn get_by_id(&self, local_id: LocalId) -> Option<ShahinType> {
+        self.variables_by_id
+            .get(&local_id)
+            .map(|v| v.var_type.clone())
+            .or_else(|| self.parent.as_ref().and_then(|p| p.get_by_id(local_id)))
+    }
+
+    /// Get variable name by LocalId (canonical path)
+    fn get_name_by_id(&self, local_id: LocalId) -> Option<String> {
+        self.variables_by_id
+            .get(&local_id)
+            .map(|v| v.name.clone())
+            .or_else(|| self.parent.as_ref().and_then(|p| p.get_name_by_id(local_id)))
     }
 
     /// Replace an existing variable's type (or insert if absent).
@@ -765,17 +813,36 @@ impl Scope {
             .or_else(|| self.parent.as_ref().and_then(|p| p.get(name)))
     }
 
-    /// تحقق إذا كان المتغير في هذا النطاق فقط (بدون النطاقات الأب)
+    /// Get variable by LocalId from this scope only (no parent traversal)
+    fn get_immediate_by_id(&self, local_id: LocalId) -> Option<ShahinType> {
+        self.variables_by_id.get(&local_id).map(|v| v.var_type.clone())
+    }
+
+    /// Check if variable exists in this scope only (legacy String-based)
     fn contains_immediate(&self, name: &str) -> bool {
         self.variables.contains_key(name)
     }
 
-    /// تعيين حالة الهروب لمتغير
+    /// Check if variable exists by LocalId in this scope only
+    fn contains_immediate_by_id(&self, local_id: LocalId) -> bool {
+        self.variables_by_id.contains_key(&local_id)
+    }
+
+    /// Set escape status for a variable (legacy String-based)
     fn set_escape_status(&mut self, name: &str, status: EscapeStatus) {
         if let Some(v) = self.variables.get_mut(name) {
             v.escape_status = status;
         } else if let Some(parent) = self.parent.as_mut() {
             parent.set_escape_status(name, status);
+        }
+    }
+
+    /// Set escape status by LocalId (canonical path)
+    fn set_escape_status_by_id(&mut self, local_id: LocalId, status: EscapeStatus) {
+        if let Some(v) = self.variables_by_id.get_mut(&local_id) {
+            v.escape_status = status;
+        } else if let Some(parent) = self.parent.as_mut() {
+            parent.set_escape_status_by_id(local_id, status);
         }
     }
 
@@ -785,6 +852,16 @@ impl Scope {
                 .parent
                 .as_ref()
                 .map(|p| p.contains(name))
+                .unwrap_or(false)
+    }
+
+    /// Check if variable exists by LocalId (canonical path)
+    fn contains_by_id(&self, local_id: LocalId) -> bool {
+        self.variables_by_id.contains_key(&local_id)
+            || self
+                .parent
+                .as_ref()
+                .map(|p| p.contains_by_id(local_id))
                 .unwrap_or(false)
     }
 }
@@ -811,16 +888,22 @@ pub struct SemanticAnalyzer {
     in_loop: bool,
     in_async: bool,
     arena: crate::semantic_arena::SemanticArena,
-    // Store instantiated generic types for MIR generation
+    // Store instantiated generic types for MIR generation (legacy String-based)
     instantiated_struct_types: HashMap<String, ShahinType>,
-    // Store function return types for MIR-to-IR conversion (especially for extern functions)
+    // I11.0.5 Phase 4.4A.2: Canonical identity-based instantiated struct types
+    instantiated_struct_types_by_id: HashMap<crate::symbol_identity::TypeId, ShahinType>,
+    // Store function return types for MIR-to-IR conversion (legacy String-based)
     function_return_types: HashMap<String, ShahinType>,
+    // I11.0.5 Phase 4.4A.2: Canonical identity-based function return types
+    function_return_types_by_id: HashMap<crate::symbol_identity::FunctionId, ShahinType>,
 
     // ==================== Type Inference Engine ====================
     next_type_var: usize,
     type_subst: HashMap<usize, ShahinType>,
-    /// Override types for variables (for type coercion like int -> &int)
+    /// Override types for variables (for type coercion like int -> &int) - legacy String-based
     var_type_overrides: HashMap<String, ShahinType>,
+    /// I11.0.5 Phase 4.4A.2: Canonical identity-based type overrides
+    var_type_overrides_by_id: HashMap<LocalId, ShahinType>,
 
     // ==================== نظام السمات (Traits) ====================
     /// جدول القيود البرمجية للأنواع العامة: TypeVar ID -> قائمة أسماء السمات (Bounds)
@@ -857,9 +940,10 @@ pub struct SemanticAnalyzer {
     var_local_ids: HashMap<String, LocalId>,
     // Counter for generating new LocalIds
     next_local_id: usize,
-    // Track reference targets: ref_var_name -> borrowed_var_name
-    // This enables dangling reference detection when scopes exit
+    // Track reference targets: ref_var_name -> borrowed_var_name (legacy String-based)
     ref_targets: HashMap<String, String>,
+    // I11.0.5 Phase 4.4A.2: Canonical identity-based reference targets
+    ref_targets_by_id: HashMap<LocalId, LocalId>,
 
     // Track extern function names for special ownership handling
     extern_functions: HashSet<String>,
@@ -1078,6 +1162,8 @@ impl SemanticAnalyzer {
             next_type_var: 0,
             type_subst: HashMap::new(),
             var_type_overrides: HashMap::new(),
+            // I11.0.5 Phase 4.4A.2: Canonical identity-based type overrides
+            var_type_overrides_by_id: HashMap::new(),
             // دعم الأنواع العامة (pending buffers)
             pending_generic_functions: Vec::new(),
             pending_generic_structs: Vec::new(),
@@ -1086,10 +1172,14 @@ impl SemanticAnalyzer {
             required_instantiations: HashMap::new(),
             type_bounds: HashMap::new(),
             canonical_type_bounds: HashMap::new(),
-            // Store instantiated generic struct types for MIR generation
+            // Store instantiated generic struct types for MIR generation (legacy String-based)
             instantiated_struct_types: HashMap::new(),
-            // Store function return types for extern function handling
+            // I11.0.5 Phase 4.4A.2: Canonical identity-based instantiated struct types
+            instantiated_struct_types_by_id: HashMap::new(),
+            // Store function return types for extern function handling (legacy String-based)
             function_return_types: HashMap::new(),
+            // I11.0.5 Phase 4.4A.2: Canonical identity-based function return types
+            function_return_types_by_id: HashMap::new(),
             current_line: 1,
             analysis_stack: Vec::new(),
             recursion_guard: crate::recursion_guard::RecursionGuard::new(200),
@@ -1098,8 +1188,10 @@ impl SemanticAnalyzer {
             // Track LocalIds for variables
             var_local_ids: HashMap::new(),
             next_local_id: 0,
-            // Track reference targets for dangling reference detection
+            // Track reference targets for dangling reference detection (legacy String-based)
             ref_targets: HashMap::new(),
+            // I11.0.5 Phase 4.4A.2: Canonical identity-based reference targets
+            ref_targets_by_id: HashMap::new(),
             // Track extern function names
             extern_functions: HashSet::new(),
             // Runtime ABI verification registry
@@ -2140,6 +2232,38 @@ impl SemanticAnalyzer {
         id
     }
 
+    /// I11.0.5 Phase 4.4A.2: Get or create FunctionId for a function name
+    /// Uses CanonicalSymbolTable for canonical identity resolution
+    fn get_or_create_function_id(&mut self, name: &str) -> crate::symbol_identity::FunctionId {
+        if let Some(arena) = self.arena_for_analysis {
+            unsafe { (*arena).symbols.get_or_create_function_id(name) }
+        } else {
+            // Fallback: use the local arena
+            self.arena.symbols.get_or_create_function_id(name)
+        }
+    }
+
+    /// I11.0.5 Phase 4.4A.2: Get or create TypeId for an instantiated struct name
+    /// Uses CanonicalSymbolTable for canonical identity resolution
+    fn get_or_create_type_id_for_instantiated_struct(&mut self, name: &str) -> crate::symbol_identity::TypeId {
+        if let Some(arena) = self.arena_for_analysis {
+            unsafe { (*arena).symbols.get_or_create_type_id(name) }
+        } else {
+            // Fallback: use the local arena
+            self.arena.symbols.get_or_create_type_id(name)
+        }
+    }
+
+    /// I11.0.5 Phase 4.4A.2: Get or create TraitId for a trait name
+    fn get_or_create_trait_id(&mut self, name: &str) -> crate::symbol_identity::TraitId {
+        if let Some(arena) = self.arena_for_analysis {
+            unsafe { (*arena).symbols.get_or_create_trait_id(name) }
+        } else {
+            // Fallback: use the local arena
+            self.arena.symbols.get_or_create_trait_id(name)
+        }
+    }
+
     /// التحقق من إمكانية القراءة
     pub fn check_read(&mut self, name: &str) -> Result<(), String> {
         // استخدام نظام الملكية الرسمي
@@ -2284,11 +2408,20 @@ impl SemanticAnalyzer {
     // ── Function return type helpers (transitional) ────────────────
     // SSOT: function_registry in Arena. This helper provides read access
     // to the Arena when available, falling back to self.function_return_types.
+    // I11.0.5 Phase 4.4A.2: Canonical identity-based access via FunctionId
 
     fn add_function_return_type(&mut self, name: String, ret_type: ShahinType) {
         // Always write to the legacy fallback (needed by ast_to_mir's @name lookups)
         self.function_return_types.insert(name.clone(), ret_type.clone());
         self.function_return_types.insert(format!("@{}", name), ret_type);
+        // I11.0.5 Phase 4.4A.2: Also register in canonical map if FunctionId available
+        // Note: FunctionId must be obtained from CanonicalSymbolTable via name resolution
+    }
+
+    /// Canonical path: add function return type by FunctionId
+    /// I11.0.5 Phase 4.4A.2: Primary canonical API for function return type registration
+    fn add_function_return_type_by_id(&mut self, func_id: crate::symbol_identity::FunctionId, ret_type: ShahinType) {
+        self.function_return_types_by_id.insert(func_id, ret_type);
     }
 
     fn has_function_return_type(&self, name: &str) -> bool {
@@ -2301,6 +2434,17 @@ impl SemanticAnalyzer {
             self.function_return_types.contains_key(name)
                 || self.function_return_types.contains_key(&format!("@{}", name))
         }
+    }
+
+    /// Canonical path: check function return type by FunctionId
+    /// I11.0.5 Phase 4.4A.2: Primary canonical API for function return type existence check
+    fn has_function_return_type_by_id(&self, func_id: crate::symbol_identity::FunctionId) -> bool {
+        if let Some(arena) = self.arena_for_analysis {
+            if unsafe { (*arena).has_function_by_id(func_id) } {
+                return true;
+            }
+        }
+        self.function_return_types_by_id.contains_key(&func_id)
     }
 
     // ── Struct helpers (transitional, mirror defined_functions pattern) ──
@@ -2372,9 +2516,30 @@ impl SemanticAnalyzer {
         map
     }
 
-    /// Build a snapshot HashMap from all instantiated struct types.
+    /// Canonical snapshot: function return types by FunctionId
+    /// I11.0.5 Phase 4.4A.2: Primary canonical API for MIR generation
+    pub fn get_function_return_types_snapshot_by_id(&self) -> HashMap<crate::symbol_identity::FunctionId, ShahinType> {
+        let mut map = HashMap::new();
+        if let Some(arena) = self.arena_for_analysis {
+            let items = unsafe { (*arena).iter_function_registry_by_id() };
+            for (func_id, _params, ret_type) in items {
+                map.insert(func_id, ret_type);
+            }
+        } else {
+            map = self.function_return_types_by_id.clone();
+        }
+        map
+    }
+
+    /// Build a snapshot HashMap from all instantiated struct types (legacy String-based).
     pub fn get_instantiated_struct_types_snapshot(&self) -> HashMap<String, ShahinType> {
         self.instantiated_struct_types.clone()
+    }
+
+    /// Canonical snapshot: instantiated struct types by TypeId
+    /// I11.0.5 Phase 4.4A.2: Primary canonical API for MIR generation
+    pub fn get_instantiated_struct_types_snapshot_by_id(&self) -> HashMap<crate::symbol_identity::TypeId, ShahinType> {
+        self.instantiated_struct_types_by_id.clone()
     }
 
     /// Build a snapshot HashMap from all required instantiations.
@@ -4657,6 +4822,16 @@ impl SemanticAnalyzer {
                 return override_type;
             }
 
+            // Canonical path: check type override by LocalId
+            let local_id = self.get_or_create_local_id(var_name);
+            if let Some(override_type) = self.var_type_overrides_by_id.get(&local_id).cloned() {
+                println!(
+                    "      [Identifier] Using override type by LocalId {:?} for '{}'",
+                    override_type, var_name
+                );
+                return override_type;
+            }
+
             // ثانياً: تحقق إذا كان المتغير معرّفاً في النطاق
             if let Some(var_type) = self.current_scope().get(var_name) {
                 // ثالثاً: إذا كان موجوداً، تحقق من حالة الملكية
@@ -5039,6 +5214,9 @@ impl SemanticAnalyzer {
                 if self.current_scope().contains(var_name) {
                     self.var_type_overrides
                         .insert(var_name.clone(), right_type.clone());
+                    // I11.0.5 Phase 4.4A.2: Also update canonical map by LocalId
+                    let local_id = self.get_or_create_local_id(var_name);
+                    self.var_type_overrides_by_id.insert(local_id, right_type.clone());
                     for scope in self.scopes.iter_mut().rev() {
                         if let Some(var) = scope.variables.get_mut(var_name) {
                             var.var_type = right_type.clone();
@@ -5079,6 +5257,8 @@ impl SemanticAnalyzer {
 
                             self.ref_targets
                                 .insert(left_var.clone(), borrowed_var.clone());
+                            // I11.0.5 Phase 4.4A.2: Also register in canonical map by LocalId
+                            self.ref_targets_by_id.insert(left_local, right_local);
                         }
                     }
                 }
@@ -5917,6 +6097,10 @@ impl SemanticAnalyzer {
             if name.contains('<') {
                 self.instantiated_struct_types
                     .insert(name.clone(), resolved_type.clone());
+                // I11.0.5 Phase 4.4A.2: Also store in canonical map by TypeId
+                // Get or create TypeId for this instantiated struct
+                let type_id = self.get_or_create_type_id_for_instantiated_struct(name);
+                self.instantiated_struct_types_by_id.insert(type_id, resolved_type.clone());
 
                 // TypeVar Flow Audit: Instantiation
                 let instantiation_audit = typevar_audit::TypeVarAuditResult::new(

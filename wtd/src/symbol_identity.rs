@@ -10,6 +10,7 @@
 // - INV-MD9: Every semantic entity has one canonical identity
 // - INV-MD10: Registries never own identity
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// Canonical symbol identifier - unique within a compilation session.
@@ -171,20 +172,23 @@ struct SymbolKey {
 /// - Maintain parent-child relationships (Package → Module → Symbol)
 pub struct CanonicalSymbolTable {
     /// All symbol entries
-    symbols: Vec<SymbolEntry>,
+    /// Wrapped in RefCell to allow mutation through &self
+    symbols: RefCell<Vec<SymbolEntry>>,
     /// Lookup map for fast resolution
-    lookup: HashMap<SymbolKey, SymbolId>,
+    /// Wrapped in RefCell to allow mutation through &self
+    lookup: RefCell<HashMap<SymbolKey, SymbolId>>,
     /// Next available SymbolId
-    next_id: u32,
+    /// Wrapped in RefCell to allow mutation through &self
+    next_id: RefCell<u32>,
 }
 
 impl CanonicalSymbolTable {
     /// Create a new empty canonical symbol table.
     pub fn new() -> Self {
         Self {
-            symbols: Vec::new(),
-            lookup: HashMap::new(),
-            next_id: 0,
+            symbols: RefCell::new(Vec::new()),
+            lookup: RefCell::new(HashMap::new()),
+            next_id: RefCell::new(0),
         }
     }
 
@@ -201,7 +205,7 @@ impl CanonicalSymbolTable {
     ///
     /// # Returns
     /// The canonical SymbolId for this symbol
-    pub fn register(&mut self, name: String, kind: SymbolKind, parent: Option<SymbolId>) -> SymbolId {
+    pub fn register(&self, name: String, kind: SymbolKind, parent: Option<SymbolId>) -> SymbolId {
         let key = SymbolKey {
             parent,
             name: name.clone(),
@@ -209,13 +213,14 @@ impl CanonicalSymbolTable {
         };
 
         // Return existing ID if already registered (INV-MD9)
-        if let Some(&existing_id) = self.lookup.get(&key) {
+        if let Some(&existing_id) = self.lookup.borrow().get(&key) {
             return existing_id;
         }
 
         // Allocate new SymbolId
-        let id = SymbolId(self.next_id);
-        self.next_id += 1;
+        let mut next_id = self.next_id.borrow_mut();
+        let id = SymbolId(*next_id);
+        *next_id += 1;
 
         // Create symbol entry
         let entry = SymbolEntry {
@@ -226,8 +231,8 @@ impl CanonicalSymbolTable {
         };
 
         // Store in table and lookup map
-        self.symbols.push(entry);
-        self.lookup.insert(key, id);
+        self.symbols.borrow_mut().push(entry);
+        self.lookup.borrow_mut().insert(key, id);
 
         id
     }
@@ -237,7 +242,7 @@ impl CanonicalSymbolTable {
     /// TODO: Remove this once arena_to_mir uses TypeId directly.
     pub fn get_type_name(&self, type_id: TypeId) -> Option<String> {
         let symbol_id = type_id.to_symbol_id();
-        if let Some(entry) = self.symbols.get(symbol_id.0 as usize) {
+        if let Some(entry) = self.symbols.borrow().get(symbol_id.0 as usize) {
             if entry.kind == SymbolKind::Type {
                 Some(entry.name.clone())
             } else {
@@ -253,7 +258,7 @@ impl CanonicalSymbolTable {
     /// TODO: Remove this once arena_to_mir uses FunctionId directly.
     pub fn get_function_name(&self, function_id: FunctionId) -> Option<String> {
         let symbol_id = function_id.to_symbol_id();
-        if let Some(entry) = self.symbols.get(symbol_id.0 as usize) {
+        if let Some(entry) = self.symbols.borrow().get(symbol_id.0 as usize) {
             if entry.kind == SymbolKind::Function {
                 Some(entry.name.clone())
             } else {
@@ -273,7 +278,7 @@ impl CanonicalSymbolTable {
             name: name.to_string(),
             kind: SymbolKind::Trait,
         };
-        if let Some(symbol_id) = self.lookup.get(&key) {
+        if let Some(symbol_id) = self.lookup.borrow().get(&key) {
             Some(TraitId::from_symbol_id(*symbol_id))
         } else {
             None
@@ -294,7 +299,7 @@ impl CanonicalSymbolTable {
     ///
     /// # Returns
     /// The canonical TraitId for this trait (view over SymbolId)
-    pub fn register_trait(&mut self, name: String) -> TraitId {
+    pub fn register_trait(&self, name: String) -> TraitId {
         let key = SymbolKey {
             parent: None,
             name: name.clone(),
@@ -302,7 +307,7 @@ impl CanonicalSymbolTable {
         };
 
         // Return existing ID if already registered
-        if let Some(&existing_symbol_id) = self.lookup.get(&key) {
+        if let Some(&existing_symbol_id) = self.lookup.borrow().get(&key) {
             return TraitId::from_symbol_id(existing_symbol_id);
         }
 
@@ -322,7 +327,7 @@ impl CanonicalSymbolTable {
             name: name.to_string(),
             kind: SymbolKind::Trait,
         };
-        self.lookup.get(&key).map(|&symbol_id| TraitId::from_symbol_id(symbol_id))
+        self.lookup.borrow().get(&key).map(|&symbol_id| TraitId::from_symbol_id(symbol_id))
     }
 
     /// Register a function in the canonical table.
@@ -337,7 +342,7 @@ impl CanonicalSymbolTable {
     ///
     /// # Returns
     /// The canonical FunctionId for this function (view over SymbolId)
-    pub fn register_function(&mut self, name: String) -> FunctionId {
+    pub fn register_function(&self, name: String) -> FunctionId {
         let key = SymbolKey {
             parent: None,
             name: name.clone(),
@@ -345,7 +350,7 @@ impl CanonicalSymbolTable {
         };
 
         // Return existing ID if already registered
-        if let Some(&existing_symbol_id) = self.lookup.get(&key) {
+        if let Some(&existing_symbol_id) = self.lookup.borrow().get(&key) {
             return FunctionId::from_symbol_id(existing_symbol_id);
         }
 
@@ -365,7 +370,19 @@ impl CanonicalSymbolTable {
             name: name.to_string(),
             kind: SymbolKind::Function,
         };
-        self.lookup.get(&key).map(|&symbol_id| FunctionId::from_symbol_id(symbol_id))
+        self.lookup.borrow().get(&key).map(|&symbol_id| FunctionId::from_symbol_id(symbol_id))
+    }
+
+    /// Look up a type by name.
+    ///
+    /// Returns None if the type is not registered.
+    pub fn lookup_type(&self, name: &str) -> Option<TypeId> {
+        let key = SymbolKey {
+            parent: None,
+            name: name.to_string(),
+            kind: SymbolKind::Type,
+        };
+        self.lookup.borrow().get(&key).map(|&symbol_id| TypeId::from_symbol_id(symbol_id))
     }
 
     /// Register a constant in the canonical table.
@@ -379,7 +396,7 @@ impl CanonicalSymbolTable {
     /// statement producer (Node::ConstStatement is dead code in the parser);
     /// this API is forward plumbing for identity-based constants, mirroring
     /// register_trait/lookup_trait.
-    pub fn register_constant(&mut self, name: String) -> ConstantId {
+    pub fn register_constant(&self, name: String) -> ConstantId {
         let key = SymbolKey {
             parent: None,
             name: name.clone(),
@@ -387,7 +404,7 @@ impl CanonicalSymbolTable {
         };
 
         // Return existing ID if already registered
-        if let Some(&existing_symbol_id) = self.lookup.get(&key) {
+        if let Some(&existing_symbol_id) = self.lookup.borrow().get(&key) {
             return ConstantId::from_symbol_id(existing_symbol_id);
         }
 
@@ -405,7 +422,7 @@ impl CanonicalSymbolTable {
             name: name.to_string(),
             kind: SymbolKind::Constant,
         };
-        self.lookup.get(&key).map(|&symbol_id| ConstantId::from_symbol_id(symbol_id))
+        self.lookup.borrow().get(&key).map(|&symbol_id| ConstantId::from_symbol_id(symbol_id))
     }
 
     /// Look up a symbol by (parent, name, kind).
@@ -417,14 +434,14 @@ impl CanonicalSymbolTable {
             name: name.to_string(),
             kind,
         };
-        self.lookup.get(&key).copied()
+        self.lookup.borrow().get(&key).copied()
     }
 
     /// Get a symbol entry by its SymbolId.
     ///
     /// Returns None if the SymbolId is invalid.
-    pub fn get(&self, id: SymbolId) -> Option<&SymbolEntry> {
-        self.symbols.get(id.0 as usize)
+    pub fn get(&self, id: SymbolId) -> Option<SymbolEntry> {
+        self.symbols.borrow().get(id.0 as usize).cloned()
     }
 
     /// Get the kind of a symbol by its SymbolId.
@@ -434,14 +451,56 @@ impl CanonicalSymbolTable {
         self.get(id).map(|entry| entry.kind)
     }
 
+    /// I11.0.5 Phase 4.4A.2: Get or create FunctionId by name (canonical path)
+    /// Alias for register_function for clarity in canonical migration
+    pub fn get_or_create_function_id(&self, name: &str) -> FunctionId {
+        self.register_function(name.to_string())
+    }
+
+    /// I11.0.5 Phase 4.4A.2: Get function name by FunctionId
+    pub fn get_name_for_function_id(&self, function_id: FunctionId) -> Option<String> {
+        self.get_function_name(function_id)
+    }
+
+    /// I11.0.5 Phase 4.4A.2: Get or create TypeId by name (canonical path)
+    pub fn get_or_create_type_id(&self, name: &str) -> TypeId {
+        let key = SymbolKey {
+            parent: None,
+            name: name.to_string(),
+            kind: SymbolKind::Type,
+        };
+
+        // Return existing ID if already registered
+        if let Some(&existing_symbol_id) = self.lookup.borrow().get(&key) {
+            return TypeId::from_symbol_id(existing_symbol_id);
+        }
+
+        // Register as a symbol (SymbolId is the sole owner)
+        let symbol_id = self.register(name.to_string(), SymbolKind::Type, None);
+
+        // Return TypeId as a view over SymbolId
+        TypeId::from_symbol_id(symbol_id)
+    }
+
+    /// I11.0.5 Phase 4.4A.2: Get type name by TypeId
+    pub fn get_name_for_type_id(&self, type_id: TypeId) -> Option<String> {
+        self.get_type_name(type_id)
+    }
+
+    /// I11.0.5 Phase 4.4A.2: Get or create TraitId by name (canonical path)
+    /// Alias for register_trait for clarity in canonical migration
+    pub fn get_or_create_trait_id(&self, name: &str) -> TraitId {
+        self.register_trait(name.to_string())
+    }
+
     /// Get the total number of registered symbols.
     pub fn len(&self) -> usize {
-        self.symbols.len()
+        self.symbols.borrow().len()
     }
 
     /// Check if the symbol table is empty.
     pub fn is_empty(&self) -> bool {
-        self.symbols.is_empty()
+        self.symbols.borrow().is_empty()
     }
 }
 

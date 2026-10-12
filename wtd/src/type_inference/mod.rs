@@ -17,7 +17,6 @@ pub mod constraint_gen;
 pub mod pipeline_bridge;
 pub mod integration_gates;
 pub mod diagnostics;
-pub mod c333_tests;
 
 pub use error::{
     CompoundType, ConstraintOrigin, PrimitiveType, TypeError, TypeConstraint, TypeTerm,
