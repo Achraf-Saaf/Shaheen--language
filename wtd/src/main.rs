@@ -2109,6 +2109,9 @@ fn real_main() {
 
         all_programs.push(&program);
 
+        // Materialize the canonical move carrier from the analyzed AST (Path B, no Arena<Node>)
+        let _ = sema_arena.materialize_move_facts_ast(&all_programs[..]);
+
         generate_mir_from_program(
 
             &all_programs[..],

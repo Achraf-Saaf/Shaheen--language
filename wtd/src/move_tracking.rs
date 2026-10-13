@@ -169,12 +169,18 @@ impl MoveData {
                         }
                     }
                     Instruction::StorageDead(local) => {
-                        // نهاية عمر المتغير — عينه كأنه غير مُهيّأ
+                        // AO-DROP-SCHEDULE-FIX-01 (S1): `StorageDead` is a
+                        // storage-liveness marker, NOT a move. It ends the
+                        // validity of the local's storage from this point on,
+                        // but it must not mark the value as moved.
+                        //
+                        // Previously this arm set `is_moved = true`, which made
+                        // `drop_elaboration` prune a *required* `Drop` that
+                        // precedes the `StorageDead` (or lives on a cleanup
+                        // block). Keep the path registered so `find_path` still
+                        // resolves the local, but leave `is_moved` untouched.
                         let place = crate::mir::Place::local_only(*local);
-                        let path = data.get_or_create_path(place.clone());
-                        if let Some(p) = data.paths.get_mut(path) {
-                            p.is_moved = true;
-                        }
+                        let _ = data.get_or_create_path(place);
                     }
                     _ => {}
                 }
@@ -628,8 +634,12 @@ mod tests {
         let data = MoveData::build_from_mir(&mir);
         let path = data.find_path(&Place::local_only(0)).unwrap();
 
-        // After StorageDead, the path should be marked as moved
-        assert!(data.is_moved(path), "StorageDead should mark path as moved");
+        // AO-DROP-SCHEDULE-FIX-01 (S1): StorageDead is a storage-liveness
+        // marker, NOT a move. It must NOT mark the path as moved.
+        assert!(
+            !data.is_moved(path),
+            "StorageDead must not mark a path as moved (it is a liveness marker)"
+        );
     }
 
     #[test]
@@ -786,8 +796,12 @@ mod tests {
         let data = MoveData::build_from_mir(&mir);
         let path = data.find_path(&Place::local_only(0)).unwrap();
 
-        // StorageDead should mark as moved (uninitialized)
-        assert!(data.is_moved(path));
+        // AO-DROP-SCHEDULE-FIX-01 (S1): StorageDead must NOT mark as moved
+        // (uninitialized). It only ends storage liveness.
+        assert!(
+            !data.is_moved(path),
+            "StorageDead must not mark a path as moved"
+        );
     }
 
     #[test]

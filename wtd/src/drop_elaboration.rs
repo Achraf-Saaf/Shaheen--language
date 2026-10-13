@@ -71,6 +71,42 @@ pub enum InitState {
     MaybeInit,
 }
 
+/// AO-DROP-SCHEDULE-FIX-01 (S2): whole-local initialization state at a single
+/// program point, produced by a forward CFG dataflow.
+///
+/// Only *whole-local* availability is tracked per point. Partial (field-level)
+/// moves keep their existing final-state treatment — see the Open disposition
+/// in the closure report; per-point partial-move soundness is NOT claimed.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct PointState {
+    /// Whole-local initialization state. Seeded for every local at entry.
+    locals: HashMap<LocalId, InitState>,
+}
+
+/// Lattice join: equal states stay, differing states become `MaybeInit`.
+fn join_init_state(a: InitState, b: InitState) -> InitState {
+    if a == b {
+        a
+    } else {
+        InitState::MaybeInit
+    }
+}
+
+/// Pointwise join of two program-point states. A local missing from one side is
+/// treated as `Init` (conservative: keep, never silently prune).
+fn join_point_state(a: &PointState, b: &PointState) -> PointState {
+    let mut locals: HashMap<LocalId, InitState> = HashMap::new();
+    let mut keys: Vec<LocalId> = a.locals.keys().chain(b.locals.keys()).copied().collect();
+    keys.sort_unstable();
+    keys.dedup();
+    for k in keys {
+        let av = a.locals.get(&k).copied().unwrap_or(InitState::Init);
+        let bv = b.locals.get(&k).copied().unwrap_or(InitState::Init);
+        locals.insert(k, join_init_state(av, bv));
+    }
+    PointState { locals }
+}
+
 /// Drop elaboration context
 pub struct DropElaboration<'tcx> {
     /// Map from LocalId to its initialization state
@@ -95,6 +131,14 @@ pub struct DropElaboration<'tcx> {
     bool_type: TypeId,
     /// Dataflow-based move tracking (built from MIR for supplementary analysis)
     move_data: Option<crate::move_tracking::MoveData>,
+    /// AO-DROP-SCHEDULE-FIX-01 (S2): per-program-point whole-local
+    /// initialization state, computed by a forward CFG dataflow. The key is the
+    /// point *before* the instruction at `(block, statement)`. A location
+    /// absent from the map is unreachable/unknown and is handled conservatively
+    /// (no pruning). This is the authoritative input to the drop-pruning
+    /// decision; `init_states` remains a summary for the manual/unit surface
+    /// and as a fallback.
+    point_states: HashMap<Location, PointState>,
 }
 
 impl<'tcx> DropElaboration<'tcx> {
@@ -112,6 +156,7 @@ impl<'tcx> DropElaboration<'tcx> {
             semantic,
             bool_type,
             move_data: None,
+            point_states: HashMap::new(),
         }
     }
 
@@ -138,6 +183,202 @@ impl<'tcx> DropElaboration<'tcx> {
                 // This is safe because dropping an already-dropped value
                 // with our null check is a no-op
                 DropStyle::Static
+            }
+        }
+    }
+
+    /// AO-DROP-SCHEDULE-FIX-01 (S2): drop style based on the state at the
+    /// *actual* drop point, not a single global final state.
+    ///
+    /// Partial moves keep their existing treatment (`partially_moved_locals` →
+    /// `Open`); the per-point refinement applies to whole-local state only. An
+    /// unknown/unreachable point falls back to the conservative `drop_style`,
+    /// which never prunes.
+    pub fn drop_style_at(&self, local_id: LocalId, location: Location) -> DropStyle {
+        if self.partially_moved_locals.contains(&local_id) {
+            return DropStyle::Open;
+        }
+        if let Some(state) = self.point_states.get(&location) {
+            if let Some(st) = state.locals.get(&local_id) {
+                return match st {
+                    InitState::Init => DropStyle::Static,
+                    InitState::Uninit => DropStyle::Dead,
+                    InitState::MaybeInit => DropStyle::Conditional,
+                };
+            }
+        }
+        self.drop_style(local_id)
+    }
+
+    /// AO-DROP-SCHEDULE-FIX-01 (S2): the state of `local_id` at `location`, if
+    /// the point is reachable. Exposed for regression tests.
+    pub fn state_at(&self, location: Location, local_id: LocalId) -> Option<InitState> {
+        self.point_states
+            .get(&location)
+            .and_then(|s| s.locals.get(&local_id).copied())
+    }
+
+    // ========================================================================
+    // AO-DROP-SCHEDULE-FIX-01 (S2): control-flow-correct per-point analysis
+    // ========================================================================
+
+    /// Entry state: parameters are initialized; every other local is not, until
+    /// an `Assign` initializes it on the path.
+    fn entry_state(&self, mir: &MirFunction) -> PointState {
+        let mut locals = HashMap::new();
+        for id in 0..mir.locals.len() {
+            let st = if id < mir.param_count {
+                InitState::Init
+            } else {
+                InitState::Uninit
+            };
+            locals.insert(id, st);
+        }
+        PointState { locals }
+    }
+
+    /// Apply the transfer function for one instruction (in program order).
+    fn transfer_instr(st: &mut PointState, instr: &Instruction) {
+        match instr {
+            // I1: storage markers are liveness only — no value change.
+            Instruction::StorageLive(_) | Instruction::StorageDead(_) => {}
+            Instruction::Assign(place, rvalue) => {
+                // I2: a move uninitializes exactly its place.
+                Self::apply_rvalue_moves(st, rvalue);
+                // I2: an assignment (re)initializes its destination.
+                if place.is_simple() {
+                    st.locals.insert(place.local(), InitState::Init);
+                }
+            }
+            Instruction::Drop(place) => {
+                // I3: destruction consumes its place.
+                if place.is_simple() {
+                    st.locals.insert(place.local(), InitState::Uninit);
+                }
+            }
+        }
+    }
+
+    /// Mark every whole-local source moved by `rvalue` as `Uninit`.
+    fn apply_rvalue_moves(st: &mut PointState, rvalue: &Rvalue) {
+        let mut mark = |place: &Place| {
+            if place.is_simple() {
+                st.locals.insert(place.local(), InitState::Uninit);
+            }
+        };
+        match rvalue {
+            Rvalue::Use(_, Operand::Move(_, p)) => mark(p),
+            Rvalue::Use(_, _) => {}
+            Rvalue::FieldAccess { object, .. } => {
+                if let Operand::Move(_, p) = object {
+                    mark(p);
+                }
+            }
+            Rvalue::StructConstruct { fields, .. } => {
+                for (_, op) in fields {
+                    if let Operand::Move(_, p) = op {
+                        mark(p);
+                    }
+                }
+            }
+            Rvalue::BinaryOp(_, _, a, b) => {
+                if let Operand::Move(_, p) = a {
+                    mark(p);
+                }
+                if let Operand::Move(_, p) = b {
+                    mark(p);
+                }
+            }
+            Rvalue::UnaryOp(_, _, a) => {
+                if let Operand::Move(_, p) = a {
+                    mark(p);
+                }
+            }
+            Rvalue::Cast(_, op, _) => {
+                if let Operand::Move(_, p) = op {
+                    mark(p);
+                }
+            }
+            Rvalue::VirtualCall { args, .. } => {
+                for op in args {
+                    if let Operand::Move(_, p) = op {
+                        mark(p);
+                    }
+                }
+            }
+            Rvalue::Borrow(_, _, _) | Rvalue::Dereference(_, _) => {}
+        }
+    }
+
+    /// Run the transfer function over a whole block.
+    fn transfer_block(&self, in_state: &PointState, block: &BasicBlock) -> PointState {
+        let mut st = in_state.clone();
+        for instr in &block.instructions {
+            Self::transfer_instr(&mut st, instr);
+        }
+        st
+    }
+
+    /// Forward CFG dataflow (worklist to fixpoint) computing the whole-local
+    /// initialization state at every instruction point.
+    fn compute_point_states(&mut self, mir: &MirFunction) {
+        self.point_states.clear();
+        let n = mir.blocks.len();
+        if n == 0 {
+            return;
+        }
+
+        let cfg = mir.build_cfg();
+        let mut block_in: Vec<Option<PointState>> = vec![None; n];
+        let mut block_out: Vec<Option<PointState>> = vec![None; n];
+
+        if mir.entry < n {
+            block_in[mir.entry] = Some(self.entry_state(mir));
+        }
+
+        let mut work: Vec<BlockId> = Vec::new();
+        if mir.entry < n {
+            work.push(mir.entry);
+        }
+
+        while let Some(b) = work.pop() {
+            let in_state = match &block_in[b] {
+                Some(s) => s.clone(),
+                None => continue,
+            };
+            let out_state = self.transfer_block(&in_state, &mir.blocks[b]);
+            if block_out[b].as_ref() != Some(&out_state) {
+                block_out[b] = Some(out_state.clone());
+                for &s in cfg.successors(b) {
+                    if s >= n {
+                        continue;
+                    }
+                    let merged = match &block_in[s] {
+                        None => out_state.clone(),
+                        Some(prev) => join_point_state(prev, &out_state),
+                    };
+                    if block_in[s].as_ref() != Some(&merged) {
+                        block_in[s] = Some(merged);
+                        work.push(s);
+                    }
+                }
+            }
+        }
+
+        // Record the "before" state at each instruction point.
+        for block in &mir.blocks {
+            if let Some(in_state) = block_in.get(block.id).and_then(|s| s.as_ref()) {
+                let mut cur = in_state.clone();
+                for (k, instr) in block.instructions.iter().enumerate() {
+                    self.point_states.insert(
+                        Location {
+                            block: block.id,
+                            statement: k,
+                        },
+                        cur.clone(),
+                    );
+                    Self::transfer_instr(&mut cur, instr);
+                }
             }
         }
     }
@@ -327,7 +568,13 @@ impl<'tcx> DropElaboration<'tcx> {
     /// This is the main entry point — equivalent to Rust's ElaborateDrops pass
     pub fn elaborate_function(&mut self, mir: &mut MirFunction) {
         // Phase 1: Collect initialization states from the MIR
+        // (field/partial-move tracking; the whole-local `init_states` summary is
+        // retained for the manual/unit surface and as a conservative fallback).
         self.collect_init_states(mir);
+
+        // Phase 1b (AO-DROP-SCHEDULE-FIX-01 S2): control-flow-correct
+        // per-program-point whole-local initialization state.
+        self.compute_point_states(mir);
 
         // Phase 2: Elaborate each Drop instruction
         self.elaborate_drops_in_mir(mir);
@@ -403,15 +650,13 @@ impl<'tcx> DropElaboration<'tcx> {
                     Instruction::StorageLive(_) => {
                         // Variable just came into scope — initialized by Assign
                     }
-                    Instruction::StorageDead(local) => {
-                        // Variable going out of scope — use MoveData for consistency
-                        let should_uninit = self.move_data.as_ref().map_or(false, |md| {
-                            let place = Place::local_only(*local);
-                            md.find_path(&place).map_or(false, |id| md.is_moved(id))
-                        });
-                        if should_uninit {
-                            self.mark_uninitialized(*local);
-                        }
+                    Instruction::StorageDead(_) => {
+                        // AO-DROP-SCHEDULE-FIX-01 (S1): the end of a storage
+                        // lifetime is NOT a move and must not change
+                        // value-availability. (Previously this arm consulted the
+                        // final `MoveData::is_moved` snapshot and called
+                        // `mark_uninitialized`, which globally pruned a
+                        // required drop.)
                     }
                     Instruction::Drop(place) => {
                         let local = place.local();
@@ -431,7 +676,12 @@ impl<'tcx> DropElaboration<'tcx> {
         }
     }
 
-    /// Mark a variable as uninitialized
+    /// Mark a variable as uninitialized.
+    ///
+    /// AO-DROP-SCHEDULE-FIX-01: retained for the manual/unit surface and for a
+    /// future per-point partial-move extension; the production pruning decision
+    /// now uses `point_states` instead.
+    #[allow(dead_code)]
     fn mark_uninitialized(&mut self, local: LocalId) {
         self.init_states.insert(local, InitState::Uninit);
         self.moved_locals.insert(local);
@@ -479,10 +729,18 @@ impl<'tcx> DropElaboration<'tcx> {
         for block in &mut mir.blocks {
             let mut new_instructions = Vec::new();
 
-            for instr in &block.instructions {
+            for (stmt_idx, instr) in block.instructions.iter().enumerate() {
                 if let Instruction::Drop(place) = instr {
                     let local = place.local();
-                    let style = self.drop_style(local);
+                    // AO-DROP-SCHEDULE-FIX-01 (S2): decide from the state at
+                    // THIS drop point, not a global final snapshot.
+                    let style = self.drop_style_at(
+                        local,
+                        Location {
+                            block: block.id,
+                            statement: stmt_idx,
+                        },
+                    );
 
                     match style {
                         DropStyle::Dead => {
