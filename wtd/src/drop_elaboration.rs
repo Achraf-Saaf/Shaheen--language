@@ -1078,4 +1078,94 @@ mod tests {
         ];
         assert!(de.type_needs_drop(&ShahinType::Struct("Mixed".to_string(), ptr_fields)));
     }
+
+    /// AO-DROP-SCHEDULE-AUDIT-01 — deterministic reproduction of the Path B
+    /// drop-schedule defect (CONTRACT/EVIDENCE ONLY; no fix, no gate change).
+    ///
+    /// `ast_to_mir::lower_block_statement` emits the scope-exit
+    /// `StorageDead(local)` on the *body* block, while the scheduled
+    /// `Drop(local)` is swept on the *cleanup* block. `elaborate_drops` then:
+    ///   1. `MoveData::build_from_mir` marks ANY `StorageDead(local)` path as
+    ///      `is_moved = true` — a FINAL snapshot, not location-ordered;
+    ///   2. `collect_init_states` reads that snapshot at the `StorageDead` and
+    ///      calls `mark_uninitialized`, so the local's single FINAL init state
+    ///      becomes `Uninit`;
+    ///   3. phase 2 `drop_style(local)` therefore returns `Dead` for EVERY
+    ///      Drop of that local and deletes them all — including the Drop that
+    ///      PRECEDES the `StorageDead` on the body block.
+    ///
+    /// The control case (identical schedule, NO `StorageDead`) keeps the Drop,
+    /// isolating the `StorageDead` marker as the trigger.
+    #[test]
+    fn storage_dead_marks_path_moved_and_prunes_scheduled_drop() {
+        let sa = SemanticArena::new();
+        let str_ty = sa.string_type();
+        let bool_ty = sa.boolean_type();
+
+        fn count_drops(m: &MirFunction) -> usize {
+            m.blocks
+                .iter()
+                .flat_map(|b| b.instructions.iter())
+                .filter(|i| matches!(i, Instruction::Drop(_)))
+                .count()
+        }
+
+        // ---- Defect case: body-block StorageDead + cleanup-block Drop ----
+        let mut mir = MirFunction::new();
+        mir.name = Some("storage_dead_defect".to_string());
+        mir.add_local(str_ty, Mutability::Immutable, Some("s".to_string()));
+        let body = mir.add_block();
+        let cleanup = mir.add_block();
+        mir.entry = body;
+        mir.blocks[body].push_instruction(Instruction::StorageLive(0));
+        mir.blocks[body].push_instruction(Instruction::Assign(
+            Place::local_only(0),
+            Rvalue::Use(str_ty, Operand::Constant(str_ty, Constant::String("بيكل".to_string()))),
+        ));
+        // `lower_block_statement` scope exit emits StorageDead on the body block:
+        mir.blocks[body].push_instruction(Instruction::StorageDead(0));
+        mir.blocks[body].terminator = Terminator::Goto(cleanup);
+        // `drop_all_active_locals` cleanup sweep emits the scheduled Drop:
+        mir.blocks[cleanup].push_instruction(Instruction::Drop(Place::local_only(0)));
+        mir.blocks[cleanup].push_instruction(Instruction::StorageDead(0));
+        mir.blocks[cleanup].terminator = Terminator::Return { value: None };
+
+        assert!(
+            count_drops(&mir) >= 1,
+            "the schedule must carry a Drop before elaboration"
+        );
+
+        crate::nll::insert_automatic_drops(&mut mir, &sa);
+        elaborate_drops(&mut mir, &sa, bool_ty);
+
+        assert_eq!(
+            count_drops(&mir),
+            0,
+            "DEFECT: the scheduled Drop is pruned because a StorageDead marked the path moved"
+        );
+
+        // ---- Control case: identical schedule, NO StorageDead anywhere ----
+        let mut ctl = MirFunction::new();
+        ctl.name = Some("storage_dead_control".to_string());
+        ctl.add_local(str_ty, Mutability::Immutable, Some("s".to_string()));
+        let cb = ctl.add_block();
+        let cc = ctl.add_block();
+        ctl.entry = cb;
+        ctl.blocks[cb].push_instruction(Instruction::StorageLive(0));
+        ctl.blocks[cb].push_instruction(Instruction::Assign(
+            Place::local_only(0),
+            Rvalue::Use(str_ty, Operand::Constant(str_ty, Constant::String("بيكل".to_string()))),
+        ));
+        ctl.blocks[cb].terminator = Terminator::Goto(cc);
+        ctl.blocks[cc].push_instruction(Instruction::Drop(Place::local_only(0)));
+        ctl.blocks[cc].terminator = Terminator::Return { value: None };
+
+        elaborate_drops(&mut ctl, &sa, bool_ty);
+
+        assert_eq!(
+            count_drops(&ctl),
+            1,
+            "CONTROL: without a StorageDead the scheduled Drop survives — isolating the marker"
+        );
+    }
 }

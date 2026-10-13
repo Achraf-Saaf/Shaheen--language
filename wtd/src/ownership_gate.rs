@@ -7143,4 +7143,369 @@ mod tests {
         );
     }
 
+    // ========================================================================
+    // AO-OWNERSHIP-SECURITY (Path B): AST move-carrier materialization.
+    //
+    // These tests drive the SHIPPING legacy pipeline end-to-end (parse →
+    // normalize → `analyze_with_arena` → `materialize_move_facts_ast` →
+    // `generate_mir_from_program` → Gate) — the EXACT wiring `main.rs` runs on
+    // Path B. They prove the carrier is now MATERIALIZED from the real analysed
+    // AST (no `Arena<Node>`), and that the Gate judges the shipping MIR against
+    // it: a genuine transfer the MIR does not execute is caught (never a vacuous
+    // `Satisfied`), a real represented transfer is accepted, and any fabrication
+    // (un-anchored fact, record without authority) fails closed.
+    // ========================================================================
+
+    /// The shipping Path B pipeline (no `Arena<Node>`): parse → normalize →
+    /// `analyze_with_arena` → `materialize_move_facts_ast` →
+    /// `generate_mir_from_program` → Gate transport. Returns the transport, the
+    /// shipping MIR, and the materialization result.
+    fn path_b_drive(source: &str) -> (OwnershipInput, Vec<MirFunction>, bool) {
+        let id = FileId::new();
+        let lexer = crate::lexer::Lexer::new(source);
+        let mut session = crate::compiler_session::CompilerSession::default();
+        let mut parser = crate::parser::Parser::new(lexer, &mut session, id);
+        let program = parser.parse_program();
+        let normalized = crate::normalizer::normalize_program(&program);
+
+        let stdlib = crate::stdlib_loader::get_stdlib_header(None);
+        let mut analyzer = crate::semantic::SemanticAnalyzer::with_stdlib(stdlib);
+        let mut arena = crate::semantic_arena::SemanticArena::new();
+        arena.set_pool(std::mem::replace(&mut session.interner, InternPool::new()));
+        analyzer.analyze_with_arena(&normalized, &mut arena);
+
+        // Production materialization step (main.rs Path B): build the canonical
+        // move carrier directly from the analysed AST.
+        let programs: Vec<&crate::ast::Program> = vec![&normalized];
+        let materialized = arena.materialize_move_facts_ast(&programs[..]);
+
+        let structs_view: HashMap<String, Vec<(String, crate::semantic::ShahinType)>> =
+            arena.iter_structs_legacy().into_iter().collect();
+        let enums_view: HashMap<String, Vec<crate::semantic::EnumVariantInfo>> =
+            arena.iter_enums_legacy().into_iter().collect();
+        let (mir_functions, _diags) = crate::ast_to_mir::generate_mir_from_program(
+            &programs[..],
+            &structs_view,
+            &enums_view,
+            &analyzer.get_required_instantiations_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
+            &mut arena,
+        );
+
+        // Build the Gate transport exactly as main.rs Path B does.
+        let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
+        for i in 0..arena.pool().len() {
+            let sym = SymbolId(i);
+            symbol_strings.insert(sym, arena.pool().get(sym).to_string());
+        }
+        let node_type_ids: HashMap<_, _> =
+            arena.iter_node_type_ids().map(|(n, tid)| (n, tid.0)).collect();
+        let input = OwnershipInput {
+            type_props: arena.type_prop_map.clone(),
+            receiver_kinds: HashMap::new(),
+            arena: None,
+            root: None,
+            symbol_strings: Some(symbol_strings),
+            node_type_ids: Some(node_type_ids),
+            spans: None,
+            canonical: Some(CanonicalBorrowTable {
+                borrow_facts: arena.borrow_facts.clone(),
+                borrow_fact_ids: arena.borrow_fact_ids.clone(),
+            }),
+            canonical_move: Some(CanonicalMoveTable {
+                move_facts: arena.move_facts.clone(),
+                move_fact_ids: arena.move_fact_ids.clone(),
+                materialized,
+            }),
+        };
+        (input, mir_functions, materialized)
+    }
+
+    #[test]
+    fn path_b_ast_materializes_real_struct_field_move_and_rejects_unrepresented_transfer() {
+        // NEGATIVE — a GENUINE Move-class transfer (`شخص { اسم: س }` consumes the
+        // Str local `س` into the struct field) that the legacy MIR does NOT
+        // execute as a Move. The carrier materialized from the analysed AST
+        // records the StructField fact; the Gate must then see the un-executed
+        // promise and REJECT — never a vacuous `Satisfied`.
+        let source = "هيكل شخص { اسم: نص } \
+                      دالة الرئيسيه() { \
+                          متغير س = \"بيكل\" \
+                          متغير ش = شخص { اسم: س } \
+                      }";
+        let (input, mir, materialized) = path_b_drive(source);
+        assert!(
+            materialized,
+            "Path B must materialize the carrier from the analysed AST"
+        );
+
+        let table = input.canonical_move.as_ref().expect("carrier present");
+        assert!(
+            table
+                .move_facts
+                .iter()
+                .any(|f| f.kind == MoveTransferClass::StructField),
+            "the real StructField transfer of `س` must be recorded in the carrier, got {:?}",
+            table.move_facts.iter().map(|f| f.kind).collect::<Vec<_>>()
+        );
+
+        let report = OwnershipForward::new(input).evaluate(&mir);
+        let mov = report.obligations.iter().find(|o| o.code == OGA_MOVE).unwrap();
+        assert_ne!(
+            mov.status,
+            ObligationStatus::Satisfied,
+            "an un-executed Move-class StructField promise must never be Satisfied: {}",
+            mov.reason
+        );
+        assert_eq!(
+            report.verdict,
+            GateVerdict::Reject,
+            "the genuine un-represented transfer must Reject, got {:?}",
+            report.verdict
+        );
+    }
+
+    #[test]
+    fn path_b_positive_no_transfer_program_accepts() {
+        // POSITIVE — a numbers-only program has NO canonical transfer (Number is
+        // Copy-class). The materialized (possibly empty) carrier is
+        // authority-grade, so the Gate may ACCEPT: the flag is materialization,
+        // never emptiness, and no fact/record is fabricated.
+        let source = "دالة الرئيسيه() -> عدد { أرجع 7 }";
+        let (input, mir, materialized) = path_b_drive(source);
+        assert!(materialized, "Path B must materialize even an empty carrier");
+
+        let table = input.canonical_move.as_ref().unwrap();
+        assert!(
+            table.move_facts.is_empty(),
+            "a numbers-only program records no Move-class fact, got {}",
+            table.move_facts.len()
+        );
+
+        let report = OwnershipForward::new(input).evaluate(&mir);
+        let mov = report.obligations.iter().find(|o| o.code == OGA_MOVE).unwrap();
+        assert_eq!(
+            mov.status,
+            ObligationStatus::Satisfied,
+            "a materialized carrier with no genuine move must be Satisfied: {}",
+            mov.reason
+        );
+        assert_eq!(
+            report.verdict,
+            GateVerdict::Accept,
+            "a benign Path B program must reach Accept, got {:?} ({:?})",
+            report.verdict,
+            report
+                .obligations
+                .iter()
+                .map(|o| (o.code, o.status))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn path_b_positive_represented_transfer_accepts() {
+        // POSITIVE — a genuine Move-class transfer (`أرجع أ` consumes the Str
+        // local `أ`) IS represented in the legacy MIR: the fact-gated carrier
+        // flips the read to `Operand::Move` AND records the move, anchored to the
+        // same fact. The MIR executes exactly that move, so the Gate accepts.
+        let source = "دالة الرئيسيه() -> نص { \
+                          متغير أ = \"بيكل\" \
+                          أرجع أ \
+                      }";
+        let (input, mir, materialized) = path_b_drive(source);
+        assert!(materialized, "Path B must materialize the carrier");
+
+        let table = input.canonical_move.as_ref().unwrap();
+        assert!(
+            table
+                .move_facts
+                .iter()
+                .any(|f| f.kind == MoveTransferClass::Return),
+            "the `أرجع أ` Return transfer must be recorded, got {:?}",
+            table.move_facts.iter().map(|f| f.kind).collect::<Vec<_>>()
+        );
+
+        // The fact-gated flip is proven by the carrier's own move record: a
+        // record is pushed ONLY on the flip path, anchored to the same fact.
+        // (A dead assignment may be eliminated by MIR optimization afterwards —
+        // the authority record is the provenance, and the fact stays served.)
+        let recorded_flips = mir
+            .iter()
+            .flat_map(|f| &f.move_records)
+            .filter(|r| r.fact.is_some())
+            .count();
+        assert!(
+            recorded_flips >= 1,
+            "the represented transfer must push a fact-anchored move record, got {recorded_flips}"
+        );
+
+        let report = OwnershipForward::new(input).evaluate(&mir);
+        let mov = report.obligations.iter().find(|o| o.code == OGA_MOVE).unwrap();
+        assert_eq!(
+            mov.status,
+            ObligationStatus::Satisfied,
+            "a represented transfer must be Satisfied: {}",
+            mov.reason
+        );
+        assert_eq!(
+            report.verdict,
+            GateVerdict::Accept,
+            "a benign represented Path B program must reach Accept, got {:?} ({:?})",
+            report.verdict,
+            report
+                .obligations
+                .iter()
+                .map(|o| (o.code, o.status))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn path_b_struct_bind_transfer_materializes_but_surfaces_preexisting_drop_defect() {
+        // OBSERVATIONAL — the exact program named by the increment brief:
+        //   هيكل شخص { اسم: نص }
+        //   متغير ش1 = شخص { اسم: "بيكل" }
+        //   متغير ش2 = ش1
+        // The move carrier materializes and the fact-gated flip records the
+        // `ش2 = ش1` Bind transfer, so OGA-UAM/OGA-MOVE reach Satisfied — the
+        // increment's deliverable. The OVERALL verdict is Reject, but NOT because
+        // of the move carrier: OGA-DROP independently fails. Root cause is a
+        // PRE-EXISTING, orthogonal defect in the drop schedule: `ast_to_mir`'s
+        // `lower_block_statement` emits `StorageDead(ش2)` on the body block while
+        // the actual `Drop(ش2)` lands on the dedicated cleanup block, so
+        // `drop_elaboration` (which marks a path moved on `StorageDead`) prunes
+        // the needed drop and the Gate correctly flags a missing drop. This pins
+        // the finding so the move-carrier increment is neither silently credited
+        // with nor blamed for the drop defect.
+        let source = "هيكل شخص { اسم: نص } \
+                      دالة الرئيسيه() { \
+                          متغير ش1 = شخص { اسم: \"بيكل\" } \
+                          متغير ش2 = ش1 \
+                      }";
+        let (input, mir, materialized) = path_b_drive(source);
+        assert!(materialized, "Path B must materialize the carrier");
+
+        let table = input.canonical_move.as_ref().unwrap();
+        assert!(
+            table
+                .move_facts
+                .iter()
+                .any(|f| f.kind == MoveTransferClass::Bind),
+            "the `ش2 = ش1` Bind transfer must be recorded, got {:?}",
+            table.move_facts.iter().map(|f| f.kind).collect::<Vec<_>>()
+        );
+
+        let recorded_flips = mir
+            .iter()
+            .flat_map(|f| &f.move_records)
+            .filter(|r| r.fact.is_some())
+            .count();
+        assert!(
+            recorded_flips >= 1,
+            "the represented Bind transfer must push a fact-anchored move record, got {recorded_flips}"
+        );
+
+        let report = OwnershipForward::new(input).evaluate(&mir);
+        let mov = report.obligations.iter().find(|o| o.code == OGA_MOVE).unwrap();
+        assert_eq!(
+            mov.status,
+            ObligationStatus::Satisfied,
+            "the materialized+served Bind transfer must be Satisfied: {}",
+            mov.reason
+        );
+        let uam = report.obligations.iter().find(|o| o.code == OGA_UAM).unwrap();
+        assert_eq!(
+            uam.status,
+            ObligationStatus::Satisfied,
+            "UAM must be Satisfied: {}",
+            uam.reason
+        );
+
+        // The orthogonal, pre-existing drop defect — surfaced, not fixed here.
+        let drop = report.obligations.iter().find(|o| o.code == OGA_DROP).unwrap();
+        assert_eq!(
+            drop.status,
+            ObligationStatus::Failed,
+            "the pre-existing drop-elaboration defect must surface as OGA-DROP Failed: {}",
+            drop.reason
+        );
+        assert_eq!(report.verdict, GateVerdict::Reject);
+    }
+
+    #[test]
+    fn path_b_move_carrier_fails_closed_never_accepts_fabrication() {
+        // FAIL-CLOSED — three hand-built fabrication shapes may never Accept.
+        let str_ty = crate::semantic_arena::TypeId(0);
+
+        // (a) An executed Move with NO carrier record: executed outside the
+        // semantic authority ⇒ false Move ⇒ Reject.
+        let mut b0 = BasicBlock::new(0);
+        b0.instructions.push(Instruction::Assign(
+            Place::local_only(1),
+            Rvalue::Use(str_ty, Operand::Move(str_ty, Place::local_only(0))),
+        ));
+        b0.terminator = Terminator::Return { value: None };
+        let mir_no_record = hand_fn(vec![b0.clone()], Vec::new(), Vec::new());
+        let empty_materialized = CanonicalMoveTable {
+            materialized: true,
+            ..Default::default()
+        };
+        let report_a = OwnershipForward::new(hand_input(empty_materialized, move_class_props()))
+            .evaluate(&[mir_no_record]);
+        let mov_a = report_a.obligations.iter().find(|o| o.code == OGA_MOVE).unwrap();
+        assert_eq!(
+            mov_a.status,
+            ObligationStatus::Failed,
+            "(a) an unrecorded executed move is a false Move (Failed)"
+        );
+        assert_eq!(report_a.verdict, GateVerdict::Reject, "(a) must Reject");
+
+        // (b) A record anchored to an UN-ANCHORED FactId (present in move_facts
+        // but not indexed by move_fact_ids) ⇒ false Move ⇒ Reject.
+        let mut unanchored_table = one_move_event();
+        unanchored_table.move_fact_ids.clear();
+        let rec_b = MirMoveRecord {
+            place: Place::local_only(0),
+            ty: str_ty,
+            location: crate::mir::Location { block: 0, statement: 0 },
+            terminal: false,
+            fact: Some(FactId(0)),
+        };
+        let mir_record = hand_fn(vec![b0.clone()], Vec::new(), vec![rec_b]);
+        let report_b =
+            OwnershipForward::new(hand_input(unanchored_table, move_class_props())).evaluate(&[mir_record]);
+        let mov_b = report_b.obligations.iter().find(|o| o.code == OGA_MOVE).unwrap();
+        assert_eq!(
+            mov_b.status,
+            ObligationStatus::Failed,
+            "(b) an un-anchored FactId is a false Move (Failed)"
+        );
+        assert_eq!(report_b.verdict, GateVerdict::Reject, "(b) must Reject");
+
+        // (c) A record that lost its FactId with NO unique class-Move event to
+        // derive it from ⇒ genuine channel silence ⇒ Unavailable (never Accept).
+        let rec_c = MirMoveRecord {
+            place: Place::local_only(0),
+            ty: str_ty,
+            location: crate::mir::Location { block: 0, statement: 0 },
+            terminal: false,
+            fact: None,
+        };
+        let mir_c = hand_fn(vec![b0], Vec::new(), vec![rec_c]);
+        let empty_materialized_c = CanonicalMoveTable {
+            materialized: true,
+            ..Default::default()
+        };
+        let report_c = OwnershipForward::new(hand_input(empty_materialized_c, move_class_props()))
+            .evaluate(&[mir_c]);
+        let mov_c = report_c.obligations.iter().find(|o| o.code == OGA_MOVE).unwrap();
+        assert_eq!(
+            mov_c.status,
+            ObligationStatus::Unavailable,
+            "(c) a silent record with no derivable event is an evidence gap (Unavailable)"
+        );
+        assert_ne!(report_c.verdict, GateVerdict::Accept, "(c) must not Accept");
+    }
+
 }

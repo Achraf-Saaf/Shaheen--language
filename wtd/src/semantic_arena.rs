@@ -430,6 +430,20 @@ pub struct SemanticArena {
     /// UAM: `Identifier` NodeId → canonical FactId, for transport lookup
     /// (ArenaToMir). One entry per moved-out variable site.
     pub move_fact_ids: HashMap<NodeId, FactId>,
+    /// AO-OWNERSHIP-SECURITY (Path B): the move carrier materialized directly
+    /// from the analysed AST (no `Arena<Node>`). The AST has no node identities,
+    /// so the single lowering joins a moved source expression to its fact by
+    /// its `SourceSpan` — the same structural identity the AST already carries.
+    /// `ArenaToMir` keeps using `move_fact_ids`; the legacy `ast_to_mir` carrier
+    /// looks up through `move_fact_for_span`.
+    pub move_fact_by_span: HashMap<crate::source_manager::SourceSpan, FactId>,
+    /// AO-OWNERSHIP-SECURITY (Path B): the span table backing `MoveFact.span`
+    /// values produced by `materialize_move_facts_ast`. The legacy path has no
+    /// pre-existing span table (`convert` builds one for the arena path); this
+    /// keeps every `SpanId` a VALID index so the Gate can never read a
+    /// fabricated/out-of-range span. Byte positions are not mapped to
+    /// line/column here (the Gate's `spans` input stays `None` on Path B).
+    pub source_spans: crate::intern::SpanTable,
     /// UAM (Blocker C): whether `materialize_move_facts` actually RAN on this
     /// arena. `analyze()` (arena/shipping path) materializes the carrier; the
     /// legacy `analyze_with_arena` path (`ast_to_mir`) does NOT — it has no
@@ -593,6 +607,8 @@ impl SemanticArena {
             borrow_fact_ids: HashMap::new(),
             move_facts: Vec::new(),
             move_fact_ids: HashMap::new(),
+            move_fact_by_span: HashMap::new(),
+            source_spans: crate::intern::SpanTable::new(),
             move_facts_materialized: false,
             types: Vec::new(),
             registration_states: Vec::new(),
@@ -3886,6 +3902,437 @@ generic_functions: HashMap::new(),
         }
         let mut visited = HashSet::new();
         self.collect_move_facts_at(arena, root, &mut visited);
+    }
+
+    // ── AO-OWNERSHIP-SECURITY (Path B): AST move-fact materialization ───────
+    //
+    // The production legacy path (`analyze_with_arena` → `generate_mir_from_program`)
+    // has no `Arena<Node>` (Blocker C), so `materialize_move_facts` above cannot
+    // run. This materializer records the SAME canonical `MoveFact`s directly
+    // from the analysed AST — the exact data the AST→MIR carrier consumes — with
+    // no arena and no fabricated `materialized` flag. Host predicates mirror
+    // `collect_move_facts_at` host-for-host, and classification uses the same
+    // authoritative `type_prop_map.classify()`, so a fact exists for a host iff
+    // the carrier flips there.
+    //
+    // Identity: the AST has no `NodeId`s, so this path joins a moved source
+    // expression to its fact by its `SourceSpan` (`move_fact_for_span`) — the
+    // single structural identity carried unchanged from parse to lowering.
+    // `source`/`host` `NodeId`s are synthetic private indices in `move_facts`
+    // (never consulted by `ArenaToMir`, which runs only on Path A).
+    //
+    // Type resolution is a self-contained walk over the analysed AST: it reads
+    // the authority's own type/struct/function registries (populated by
+    // `analyze_with_arena`) plus a local scope chain built at the same
+    // definition points the analyzer uses (VarStatement, function parameters,
+    // for-bindings). A source whose type cannot be resolved is left without a
+    // fact (mirroring `type_of` → `None` on Path A) — never a fabricated type.
+    //
+    // Returns `true` iff collection + verification completed (the carrier is
+    // authority-grade, possibly empty). On `false` the flag stays unset and the
+    // Gate resolves `Unavailable` — never a vacuous `Satisfied`.
+    pub fn materialize_move_facts_ast(&mut self, programs: &[&crate::ast::Program]) -> bool {
+        if self.move_facts_materialized {
+            return true;
+        }
+        let mut scopes: Vec<HashMap<String, TypeId>> = vec![HashMap::new()];
+        let mut next_id = 0usize;
+        for program in programs {
+            for stmt in &program.statements {
+                self.walk_ast_statement(stmt.as_ref(), &mut scopes, &mut next_id);
+            }
+        }
+        // Verification: every recorded fact must be anchored in `move_fact_ids`
+        // and classified non-Copy. The walk only records through the single
+        // recording door, so a failure is an internal invariant break — a false
+        // result keeps the whole carrier ABSENT (fail-closed), never partial.
+        let anchored: HashSet<usize> = self.move_fact_ids.values().map(|f| f.0).collect();
+        let mut ok = true;
+        for (i, fact) in self.move_facts.iter().enumerate() {
+            if self.type_prop_map.classify(fact.ty.0) == PropertyClass::Copy {
+                ok = false;
+            }
+            if !anchored.contains(&i) {
+                ok = false;
+            }
+        }
+        self.move_facts_materialized = ok;
+        ok
+    }
+
+    /// Path B: canonical `FactId` for a transfer-host source expression, looked
+    /// up by source span. This is the Path B mirror of `move_fact_for_node` —
+    /// the single lowering uses it to anchor its `MirMoveRecord`s.
+    pub fn move_fact_for_span(
+        &self,
+        span: &crate::source_manager::SourceSpan,
+    ) -> Option<FactId> {
+        self.move_fact_by_span.get(span).copied()
+    }
+
+    fn walk_ast_statement(
+        &mut self,
+        stmt: &dyn crate::ast::Statement,
+        scopes: &mut Vec<HashMap<String, TypeId>>,
+        next_id: &mut usize,
+    ) {
+        let any = stmt.as_any();
+
+        if let Some(v) = any.downcast_ref::<crate::ast::VarStatement>() {
+            if let Some(value) = &v.value {
+                self.maybe_record_move_fact_ast(
+                    crate::ownership_gate::MoveTransferClass::Bind,
+                    value.as_ref(),
+                    scopes,
+                    next_id,
+                );
+                self.walk_ast_expression(value.as_ref(), scopes, next_id);
+            }
+            let declared = v
+                .var_type
+                .as_ref()
+                .and_then(|t| self.lookup_type_id_by_name(&t.value));
+            let tid = declared.or_else(|| {
+                self.resolve_value_type_ast(v.value.as_deref(), scopes.as_slice())
+            });
+            if let (Some(tid), Some(scope)) = (tid, scopes.last_mut()) {
+                scope.insert(v.name.value.clone(), tid);
+            }
+            return;
+        }
+        if let Some(b) = any.downcast_ref::<crate::ast::BlockStatement>() {
+            scopes.push(HashMap::new());
+            for s in &b.statements {
+                self.walk_ast_statement(s.as_ref(), scopes, next_id);
+            }
+            scopes.pop();
+            return;
+        }
+        if let Some(f) = any.downcast_ref::<crate::ast::FunctionStatement>() {
+            scopes.push(HashMap::new());
+            for p in &f.parameters {
+                if let Some(pt) = &p.param_type {
+                    if let Some(tid) = self.lookup_type_id_by_name(&pt.value) {
+                        if let Some(scope) = scopes.last_mut() {
+                            scope.insert(p.name.value.clone(), tid);
+                        }
+                    }
+                }
+            }
+            self.walk_ast_statement(&f.body, scopes, next_id);
+            scopes.pop();
+            return;
+        }
+        if let Some(r) = any.downcast_ref::<crate::ast::ReturnStatement>() {
+            if let Some(value) = &r.return_value {
+                self.maybe_record_move_fact_ast(
+                    crate::ownership_gate::MoveTransferClass::Return,
+                    value.as_ref(),
+                    scopes,
+                    next_id,
+                );
+                self.walk_ast_expression(value.as_ref(), scopes, next_id);
+            }
+            return;
+        }
+        if let Some(e) = any.downcast_ref::<crate::ast::ExpressionStatement>() {
+            if let Some(expr) = &e.expression {
+                self.walk_ast_expression(expr.as_ref(), scopes, next_id);
+            }
+            return;
+        }
+        if let Some(fs) = any.downcast_ref::<crate::ast::ForStatement>() {
+            self.walk_ast_expression(fs.start.as_ref(), scopes, next_id);
+            self.walk_ast_expression(fs.end.as_ref(), scopes, next_id);
+            scopes.push(HashMap::new());
+            if let Some(tid) = self.primitive_type_id(ArenaTypeKind::Number) {
+                if let Some(scope) = scopes.last_mut() {
+                    scope.insert(fs.variable.value.clone(), tid);
+                }
+            }
+            self.walk_ast_statement(&fs.body, scopes, next_id);
+            scopes.pop();
+            return;
+        }
+        if let Some(p) = any.downcast_ref::<crate::ast::PrintStatement>() {
+            self.walk_ast_expression(p.expression.as_ref(), scopes, next_id);
+            return;
+        }
+        // Other statement shapes (struct/enum/impl/trait/unsafe/match
+        // statements) are skipped: the carrier lowers no canonical transfer
+        // host there.
+    }
+
+    fn walk_ast_expression(
+        &mut self,
+        expr: &dyn crate::ast::Expression,
+        scopes: &mut Vec<HashMap<String, TypeId>>,
+        next_id: &mut usize,
+    ) {
+        let any = expr.as_any();
+
+        if let Some(inf) = any.downcast_ref::<crate::ast::InfixExpression>() {
+            if inf.operator == "=" {
+                // Assignment transfers the RHS place to the LHS. The carrier
+                // lowers the RHS only when the LHS is a field store or a bound
+                // identifier of a registered type; mirror that exactly.
+                let left = inf.left.as_ref();
+                let is_field = left
+                    .as_any()
+                    .downcast_ref::<crate::ast::FieldAccess>()
+                    .is_some();
+                let is_bound = left
+                    .as_any()
+                    .downcast_ref::<crate::ast::Identifier>()
+                    .map(|id| {
+                        self.resolve_identifier_type_id(scopes, &id.value)
+                            .map(|tid| self.is_type_registered(tid))
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if is_field || is_bound {
+                    self.maybe_record_move_fact_ast(
+                        crate::ownership_gate::MoveTransferClass::Assign,
+                        inf.right.as_ref(),
+                        scopes,
+                        next_id,
+                    );
+                }
+            }
+            self.walk_ast_expression(inf.left.as_ref(), scopes, next_id);
+            self.walk_ast_expression(inf.right.as_ref(), scopes, next_id);
+            return;
+        }
+        if let Some(sl) = any.downcast_ref::<crate::ast::StructLiteral>() {
+            for f in &sl.fields {
+                self.maybe_record_move_fact_ast(
+                    crate::ownership_gate::MoveTransferClass::StructField,
+                    f.value.as_ref(),
+                    scopes,
+                    next_id,
+                );
+                self.walk_ast_expression(f.value.as_ref(), scopes, next_id);
+            }
+            return;
+        }
+        if let Some(ce) = any.downcast_ref::<crate::ast::CallExpression>() {
+            self.walk_ast_expression(ce.function.as_ref(), scopes, next_id);
+            for a in &ce.arguments {
+                self.walk_ast_expression(a.as_ref(), scopes, next_id);
+            }
+            return;
+        }
+        if let Some(fa) = any.downcast_ref::<crate::ast::FieldAccess>() {
+            self.walk_ast_expression(fa.object.as_ref(), scopes, next_id);
+            return;
+        }
+        if let Some(ix) = any.downcast_ref::<crate::ast::IndexExpression>() {
+            self.walk_ast_expression(ix.left.as_ref(), scopes, next_id);
+            self.walk_ast_expression(ix.index.as_ref(), scopes, next_id);
+            return;
+        }
+        if let Some(ie) = any.downcast_ref::<crate::ast::IfExpression>() {
+            self.walk_ast_expression(ie.condition.as_ref(), scopes, next_id);
+            self.walk_ast_statement(&ie.consequence, scopes, next_id);
+            if let Some(alt) = &ie.alternative {
+                self.walk_ast_statement(alt.as_ref(), scopes, next_id);
+            }
+            return;
+        }
+        if let Some(we) = any.downcast_ref::<crate::ast::WhileExpression>() {
+            self.walk_ast_expression(we.condition.as_ref(), scopes, next_id);
+            self.walk_ast_statement(&we.body, scopes, next_id);
+            return;
+        }
+        if let Some(lp) = any.downcast_ref::<crate::ast::LoopExpression>() {
+            self.walk_ast_statement(&lp.body, scopes, next_id);
+            return;
+        }
+        // Literals / identifiers / other expression shapes carry no host.
+    }
+
+    fn maybe_record_move_fact_ast(
+        &mut self,
+        kind: crate::ownership_gate::MoveTransferClass,
+        source: &dyn crate::ast::Expression,
+        scopes: &[HashMap<String, TypeId>],
+        next_id: &mut usize,
+    ) {
+        let Some((root_name, _root_span)) = Self::root_symbol_of_place_ast(source) else {
+            return; // only places (identifiers/projections) are transfer candidates
+        };
+        let Some(source_span) = Self::place_ast_span(source) else {
+            return;
+        };
+        if self.move_fact_by_span.contains_key(&source_span) {
+            return;
+        }
+        let Some(tid) = self.resolve_place_type_id_ast(source, scopes) else {
+            return; // unresolvable type → no fact (mirrors `type_of` → None)
+        };
+        match self.type_prop_map.classify(tid.0) {
+            PropertyClass::Copy => return,
+            PropertyClass::Move | PropertyClass::Unresolved => {}
+        }
+        let source_id = NodeId(*next_id);
+        *next_id += 1;
+        let host_id = NodeId(*next_id);
+        *next_id += 1;
+        let span_id = self.source_spans.alloc(crate::intern::Span::dummy());
+        let root_sym = self.pool.intern(&root_name);
+        let fact_id = self.record_move_fact(kind, source_id, host_id, tid, span_id, root_sym);
+        self.move_fact_by_span.insert(source_span, fact_id);
+    }
+
+    /// Path B: root symbol name + span of a place expression, mirroring
+    /// `root_symbol_of_place` (arena twin).
+    fn root_symbol_of_place_ast(
+        expr: &dyn crate::ast::Expression,
+    ) -> Option<(String, crate::source_manager::SourceSpan)> {
+        let any = expr.as_any();
+        if let Some(id) = any.downcast_ref::<crate::ast::Identifier>() {
+            Some((id.value.clone(), id.span))
+        } else if let Some(fa) = any.downcast_ref::<crate::ast::FieldAccess>() {
+            Self::root_symbol_of_place_ast(fa.object.as_ref())
+        } else if let Some(ix) = any.downcast_ref::<crate::ast::IndexExpression>() {
+            Self::root_symbol_of_place_ast(ix.left.as_ref())
+        } else {
+            None
+        }
+    }
+
+    /// Path B: the source span of a place expression. This is the join key into
+    /// `move_fact_by_span`; it is the SAME `SourceSpan` the AST→MIR carrier sees
+    /// when it lowers the source expression (parse and lowering share one AST).
+    fn place_ast_span(
+        expr: &dyn crate::ast::Expression,
+    ) -> Option<crate::source_manager::SourceSpan> {
+        let any = expr.as_any();
+        if let Some(id) = any.downcast_ref::<crate::ast::Identifier>() {
+            Some(id.span)
+        } else if let Some(fa) = any.downcast_ref::<crate::ast::FieldAccess>() {
+            Some(fa.span)
+        } else if let Some(ix) = any.downcast_ref::<crate::ast::IndexExpression>() {
+            Some(ix.span)
+        } else {
+            None
+        }
+    }
+
+    fn resolve_identifier_type_id(
+        &self,
+        scopes: &[HashMap<String, TypeId>],
+        name: &str,
+    ) -> Option<TypeId> {
+        for scope in scopes.iter().rev() {
+            if let Some(tid) = scope.get(name) {
+                return Some(*tid);
+            }
+        }
+        self.lookup_type_id_by_name(name)
+    }
+
+    fn resolve_place_type_id_ast(
+        &self,
+        expr: &dyn crate::ast::Expression,
+        scopes: &[HashMap<String, TypeId>],
+    ) -> Option<TypeId> {
+        let any = expr.as_any();
+        if let Some(id) = any.downcast_ref::<crate::ast::Identifier>() {
+            return self.resolve_identifier_type_id(scopes, &id.value);
+        }
+        if let Some(fa) = any.downcast_ref::<crate::ast::FieldAccess>() {
+            let obj = self.resolve_place_type_id_ast(fa.object.as_ref(), scopes)?;
+            return match self.types.get(obj.0) {
+                Some(ArenaTypeKind::Struct(_, fields)) => fields
+                    .iter()
+                    .find(|(sym, _)| self.pool.get(*sym) == fa.field.value)
+                    .map(|(_, ft)| *ft),
+                Some(ArenaTypeKind::Pointer(inner)) | Some(ArenaTypeKind::Ref(inner, _)) => {
+                    match self.types.get(inner.0) {
+                        Some(ArenaTypeKind::Struct(_, fields)) => fields
+                            .iter()
+                            .find(|(sym, _)| self.pool.get(*sym) == fa.field.value)
+                            .map(|(_, ft)| *ft),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+        }
+        if let Some(ix) = any.downcast_ref::<crate::ast::IndexExpression>() {
+            let arr = self.resolve_place_type_id_ast(ix.left.as_ref(), scopes)?;
+            return match self.types.get(arr.0) {
+                Some(ArenaTypeKind::Array(elem, _)) => Some(*elem),
+                _ => None,
+            };
+        }
+        None
+    }
+
+    fn resolve_value_type_ast(
+        &self,
+        value: Option<&dyn crate::ast::Expression>,
+        scopes: &[HashMap<String, TypeId>],
+    ) -> Option<TypeId> {
+        let v = value?;
+        let any = v.as_any();
+        if any.downcast_ref::<crate::ast::Identifier>().is_some()
+            || any.downcast_ref::<crate::ast::FieldAccess>().is_some()
+            || any.downcast_ref::<crate::ast::IndexExpression>().is_some()
+        {
+            return self.resolve_place_type_id_ast(v, scopes);
+        }
+        if any.downcast_ref::<crate::ast::IntegerLiteral>().is_some() {
+            return self
+                .primitive_type_id(ArenaTypeKind::Number)
+                .or_else(|| self.primitive_type_id(ArenaTypeKind::Int64));
+        }
+        if any.downcast_ref::<crate::ast::FloatLiteral>().is_some() {
+            return self
+                .primitive_type_id(ArenaTypeKind::Float)
+                .or_else(|| self.primitive_type_id(ArenaTypeKind::Float64));
+        }
+        if any.downcast_ref::<crate::ast::StringLiteral>().is_some() {
+            return self.primitive_type_id(ArenaTypeKind::Str);
+        }
+        if any.downcast_ref::<crate::ast::BooleanLiteral>().is_some() {
+            return self.primitive_type_id(ArenaTypeKind::Boolean);
+        }
+        if let Some(sl) = any.downcast_ref::<crate::ast::StructLiteral>() {
+            return self.lookup_type_id_by_name(&sl.struct_type.value);
+        }
+        if let Some(ce) = any.downcast_ref::<crate::ast::CallExpression>() {
+            if let Some(id) = ce.function.as_any().downcast_ref::<crate::ast::Identifier>() {
+                return self.lookup_function_return_type_ast(&id.value);
+            }
+            return None;
+        }
+        if let Some(inf) = any.downcast_ref::<crate::ast::InfixExpression>() {
+            if inf.operator == "=" {
+                return self.resolve_value_type_ast(Some(inf.right.as_ref()), scopes);
+            }
+            let l = self.resolve_value_type_ast(Some(inf.left.as_ref()), scopes);
+            let r = self.resolve_value_type_ast(Some(inf.right.as_ref()), scopes);
+            if let (Some(l), Some(r)) = (l, r) {
+                if l == r {
+                    return Some(l);
+                }
+            }
+            return None;
+        }
+        None
+    }
+
+    fn lookup_function_return_type_ast(&self, name: &str) -> Option<TypeId> {
+        self.function_registry
+            .iter()
+            .find(|(sym, _)| self.pool.get(**sym) == name)
+            .map(|(_, sig)| sig.return_type)
+    }
+
+    fn primitive_type_id(&self, kind: ArenaTypeKind) -> Option<TypeId> {
+        self.types.iter().position(|t| *t == kind).map(TypeId)
     }
 
     /// Look up a symbol in the current scope chain.

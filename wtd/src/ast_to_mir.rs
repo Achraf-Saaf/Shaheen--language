@@ -586,6 +586,36 @@ impl<'a> AstToMir<'a> {
             // Drop Elaboration — convert drops to conditional based on init state
             drop_elaboration::elaborate_drops(func, self.semantic, bool_type);
 
+            // AO-OWNERSHIP-SECURITY (Path B): the drop *schedule* is now final
+            // (the two passes above rewrite/remove/insert `Instruction::Drop`).
+            // Snapshot the shipping emissions as `MirDropRecord`s — the OGA-DROP
+            // schedule↔emission authority (INV-D-I-3). Carrier-only: this never
+            // changes codegen, and it is taken AFTER elaboration precisely so the
+            // records describe what the shipping MIR actually executes.
+            func.drop_records.clear();
+            for block in &func.blocks {
+                for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+                    if let Instruction::Drop(place) = instr {
+                        let ty = func
+                            .locals
+                            .get(place.local())
+                            .map(|l| l.ty)
+                            .unwrap_or_else(|| self.semantic.number_type());
+                        func.drop_records.push(MirDropRecord {
+                            place: place.clone(),
+                            ty,
+                            location: Location {
+                                block: block.id,
+                                statement: stmt_idx,
+                            },
+                            terminal: false,
+                            fact: None,
+                        });
+                    }
+                }
+            }
+
+
             // MIR Type Check — validate types on MIR
             let type_errors = mir_type_check::type_check_mir(func);
             for error in type_errors {
@@ -1923,11 +1953,23 @@ impl<'a> AstToMir<'a> {
         }
     }
 
+    /// Lower a variable read consumed by a transfer host (binding, assignment,
+    /// struct-field value, return value).
+    ///
+    /// AO-OWNERSHIP-SECURITY (Path B): the flip to `Operand::Move` is gated on
+    /// the canonical move carrier — it fires ONLY when the materializer recorded
+    /// a `MoveFact` for this exact source expression (`move_fact_for_span`),
+    /// mirroring `ArenaToMir`'s fact-gated flip. No fact = no canonical transfer
+    /// evidence here, so the read stays `Copy` (the previous `needs_drop`
+    /// heuristic is retired: it flipped for non-canonical hosts like call
+    /// arguments, producing moves with no provenance). Every flip is recorded in
+    /// `mir.move_records` anchored to the fact so the Gate can verify it.
     fn lower_consuming_expression(
         &mut self,
         expr: &dyn crate::ast::Expression,
         mir: &mut MirFunction,
         block: BlockId,
+        terminal: bool,
     ) -> (Operand, BlockId) {
         let (operand, next_block) = self.lower_expression(expr, mir, block);
 
@@ -1935,14 +1977,32 @@ impl<'a> AstToMir<'a> {
             self.moved_locals.insert(place.local());
         }
 
-        if expr.as_any().downcast_ref::<crate::ast::Identifier>().is_some() {
+        if let Some(ident) = expr.as_any().downcast_ref::<crate::ast::Identifier>() {
             if let Operand::Copy(_, place) = &operand {
-                if self.needs_drop(place.local(), mir) {
-                    // If this local was already moved (e.g. used as a prior argument),
-                    // keep it as Copy to avoid a double-move error.
+                // Canonical provenance gate: flip to Move ONLY when a fact
+                // exists for this exact source expression. Also skip if this
+                // local was already moved here (e.g. reused as a prior
+                // argument) to avoid a double-move.
+                if let Some(fact) = self.semantic.move_fact_for_span(&ident.span) {
                     if !self.moved_locals.contains(&place.local()) {
                         self.moved_locals.insert(place.local());
-                        let ty = if place.local() < mir.locals.len() { mir.locals[place.local()].ty } else { self.semantic.number_type() };
+                        let ty = if place.local() < mir.locals.len() {
+                            mir.locals[place.local()].ty
+                        } else {
+                            self.semantic.number_type()
+                        };
+                        let statement = mir
+                            .blocks
+                            .get(next_block)
+                            .map(|b| b.instructions.len())
+                            .unwrap_or(0);
+                        mir.add_move_record(MirMoveRecord {
+                            place: place.clone(),
+                            ty,
+                            location: Location { block: next_block, statement },
+                            terminal,
+                            fact: Some(fact),
+                        });
                         return (Operand::Move(ty, place.clone()), next_block);
                     }
                 }
@@ -2106,7 +2166,7 @@ impl<'a> AstToMir<'a> {
                             Some(target_place.clone()),
                         )
                     } else {
-                        self.lower_consuming_expression(value.as_ref(), mir, current_block)
+                        self.lower_consuming_expression(value.as_ref(), mir, current_block, false)
                     };
                 current_block = new_block;
 
@@ -3251,8 +3311,10 @@ impl<'a> AstToMir<'a> {
                 b.terminator = Terminator::Goto(merge_block);
             }
 
-            // Return from merge block with the unwrapped value
-            let result_operand = Operand::Move(value_type, Place::local_only(value_local_id));
+            // Return from merge block with the unwrapped value. A fresh temp
+            // (single-use) — Copy, not Move: there is no canonical transfer
+            // here (AO-OWNERSHIP-SECURITY, Path B false-Move elimination).
+            let result_operand = Operand::Copy(value_type, Place::local_only(value_local_id));
             (result_operand, merge_block)
         } else {
             // Not an enum or couldn't determine type - pass through
@@ -4149,7 +4211,7 @@ impl<'a> AstToMir<'a> {
         block: BlockId,
     ) -> BlockId {
         let (value, return_block) = if let Some(v) = &ret.return_value {
-            let (op, b) = self.lower_consuming_expression(v.as_ref(), mir, block);
+            let (op, b) = self.lower_consuming_expression(v.as_ref(), mir, block, true);
             (Some(op), b)
         } else {
             (None, block)
@@ -4474,7 +4536,10 @@ impl<'a> AstToMir<'a> {
                         }
                     }
 
-                    let tag_op = Operand::Move(self.semantic.number_type(), tag_place);
+                    // Enum tag read: a fresh discriminant temp (Copy-class); the
+                    // value is only read (SwitchInt), never consumed by a
+                    // canonical transfer host. Copy, not Move.
+                    let tag_op = Operand::Copy(self.semantic.number_type(), tag_place);
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.terminator = Terminator::SwitchInt {
                             discr: tag_op,
@@ -4568,7 +4633,10 @@ impl<'a> AstToMir<'a> {
                         }
                     }
 
-                    let tag_op = Operand::Move(self.semantic.number_type(), tag_place);
+                    // Enum tag read: a fresh discriminant temp (Copy-class); the
+                    // value is only read (SwitchInt), never consumed by a
+                    // canonical transfer host. Copy, not Move.
+                    let tag_op = Operand::Copy(self.semantic.number_type(), tag_place);
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.terminator = Terminator::SwitchInt {
                             discr: tag_op,
@@ -4892,7 +4960,7 @@ impl<'a> AstToMir<'a> {
         // Lower update expression (if any)
         if let Some(upd) = &cfor_stmt.update {
             // Lower the update as a consuming expression (discard result)
-            let (_, _) = self.lower_consuming_expression(upd.as_ref(), mir, update_block);
+            let (_, _) = self.lower_consuming_expression(upd.as_ref(), mir, update_block, false);
         }
 
         // Jump from update back to condition
@@ -5356,7 +5424,7 @@ impl<'a> AstToMir<'a> {
             let mut args = Vec::new();
             let mut cb = current_block;
             for arg_expr in &call.arguments {
-                let (arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, cb);
+                let (arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, cb, false);
                 args.push(arg_op);
                 cb = next_block;
             }
@@ -5401,7 +5469,7 @@ impl<'a> AstToMir<'a> {
             let mut args = Vec::new();
             let mut cb = current_block;
             for arg_expr in &call.arguments {
-                let (arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, cb);
+                let (arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, cb, false);
                 args.push(arg_op);
                 cb = next_block;
             }
@@ -5881,7 +5949,7 @@ impl<'a> AstToMir<'a> {
         if is_extern_call || original_name.contains("مقارن") {
         }
         for arg_expr in &call.arguments {
-            let (mut arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, current_block);
+            let (mut arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, current_block, false);
             // For extern (FFI) functions, borrow all non-primitive arguments instead of moving them.
             // The C runtime reads but does not own the data.
             if is_extern_call {
@@ -6079,7 +6147,9 @@ impl<'a> AstToMir<'a> {
                             Rvalue::Dereference(type_id, p.clone()),
                         ));
                     }
-                    receiver_op = Operand::Move(type_id, deref_place);
+                    // Fresh auto-deref temp (Ref-copy value): read-only reuse,
+                    // never a canonical transfer. Copy, not Move.
+                    receiver_op = Operand::Copy(type_id, deref_place);
                 } else {
                     break;
                 }
@@ -6148,7 +6218,9 @@ impl<'a> AstToMir<'a> {
                         stmt_idx,
                     );
                 }
-                receiver_op = Operand::Move(ref_ty, borrow_place);
+                // Fresh borrow temp holding a `&T` value (Copy-class): read-only
+                // reuse, never a canonical transfer. Copy, not Move.
+                receiver_op = Operand::Copy(ref_ty, borrow_place);
             } else if let Operand::Constant(_, _) = &receiver_op {
                 // Move constant to local then borrow
                 let temp_local = self.next_local_id;
@@ -6175,7 +6247,9 @@ impl<'a> AstToMir<'a> {
                         stmt_idx,
                     );
                 }
-                receiver_op = Operand::Move(ref_ty, borrow_place);
+                // Fresh borrow temp holding a `&T` value (Copy-class): read-only
+                // reuse, never a canonical transfer. Copy, not Move.
+                receiver_op = Operand::Copy(ref_ty, borrow_place);
             }
         }
 
@@ -6333,7 +6407,9 @@ impl<'a> AstToMir<'a> {
                     }
                 }
 
-                Operand::Move(addr_type_id, addr_place)
+                // Fresh address temp holding a pointer value (Copy-class):
+                // read-only reuse, never a canonical transfer. Copy, not Move.
+                Operand::Copy(addr_type_id, addr_place)
             }
         } else {
             receiver_op
@@ -6342,7 +6418,7 @@ impl<'a> AstToMir<'a> {
         // Lower the arguments (including receiver as first arg)
         let mut args = vec![receiver_arg]; // Add receiver as first argument
         for arg_expr in &call.arguments {
-            let (arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, current_block);
+            let (arg_op, next_block) = self.lower_consuming_expression(arg_expr.as_ref(), mir, current_block, false);
                 args.push(arg_op);
                 current_block = next_block;
         }
@@ -6568,7 +6644,12 @@ impl<'a> AstToMir<'a> {
             })
             .collect();
 
-        // Then emit the instructions
+        // Emit the drop instructions (the LIFO sweep). AO-OWNERSHIP-SECURITY
+        // (Path B): the drop *records* are NOT captured here — the MIR drop
+        // schedule is subsequently rewritten by `nll::insert_automatic_drops`
+        // and `drop_elaboration::elaborate_drops`, so a record captured at this
+        // point would desync from the shipping emission. The post-elaboration
+        // snapshot in `generate_mir` is the authoritative source instead.
         if let Some(b) = mir.blocks.get_mut(block) {
             for local_id in (0..self.next_local_id).rev() {
                 if locals_to_drop.contains(&local_id) {
