@@ -65,3 +65,8 @@ wtd/.tmp/*
 .shahin_tmp/pre_suite65_manifest.csv
 .shahin_tmp/suite2/
 .shahin_tmp/corpus.out
+# Vendored tool binaries stay out of history (SH-015)
+/wtd/7z*
+/wtd/7-*
+wtd/og.diff
+.shahin_tmp/b4_loop_gate.log
