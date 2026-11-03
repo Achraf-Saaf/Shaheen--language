@@ -6,11 +6,13 @@ Scope: the ownership / borrow / lifetime / drop / MIR-record / gate subsystem.
 
 ## 0. Latest verified continuation — 2026-11-03
 
-- Current branch: `milestone/i9.3`; current base HEAD for this continuation: `1ed3e1bb`.
-- Async/await fail-closed boundary implemented and recorded in `AO-ASYNC-FAIL-CLOSED-IMPLEMENTATION-01.md`: E20025 is emitted for unsupported `await`, async functions, async struct methods, async implementation methods, and async trait methods across the tested semantic paths. AST-to-Arena conversion preserves an explicit internal await marker instead of erasing the operation.
-- Verification after this continuation: `cargo test --lib --target x86_64-pc-windows-gnu` = **1989 passed / 0 failed / 7 ignored**; `cargo test --bin shahin --target x86_64-pc-windows-gnu` = **27 passed / 0 failed**; `cargo build --bin shahin --target x86_64-pc-windows-gnu` passed. Real CLI probes on Legacy and `--arena` exit 1 with E20025 for await, async function, struct-method, implementation-method, and trait-method fixtures before the requested MIR stop stage.
-- This closes only the tested silent-erasure / unsupported-async acceptance gap. Async execution remains unsupported; no runtime, cancellation, suspension-frame, or async-drop safety claim is made. Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**.
-- Do not confuse this continuation with the older historical repository snapshots below; use live Git status and the addendum's evidence for current claims.
+- Current branch: `milestone/i9.3`; latest local HEAD: `0cb8ee9a`.
+- Local commit `9f904cee` implements the async/await fail-closed boundary, recorded in `AO-ASYNC-FAIL-CLOSED-IMPLEMENTATION-01.md`: E20025 rejects unsupported `await`, async functions, async struct methods, async implementation methods, and async trait methods. AST-to-Arena conversion preserves an internal await marker instead of erasing the operation.
+- Local commit `0cb8ee9a` restates the projected loop-return regression in `tests/arena_loop_scope_drop.rs`; `AO-ARENA-LOOP-PROJ-RETURN-01.md` records the evidence. The tested two-owned-field projection is accepted by both Legacy and Arena, the sibling field is dropped, and the escaping field survives 4,000 allocator-churn calls.
+- Verification: `cargo test --lib --target x86_64-pc-windows-gnu` = **1989 passed / 0 failed / 7 ignored**; `cargo test --bin shahin --target x86_64-pc-windows-gnu` = **27 passed / 0 failed**; `cargo test --test arena_loop_scope_drop --target x86_64-pc-windows-gnu` = **11 passed / 0 failed**. Manual Legacy and Arena runtime probes both printed `escape` and exited 0.
+- Remaining tooling discrepancy: `--stop-after mir` was not honored by the Arena CLI probe and continued into LLVM generation; track separately. Projected-return coverage is still limited to the tested struct-field projection and does not close nested/dynamic/downcast/dereference/unwind cases.
+- No push was performed. The four pre-existing HFL/KPI modifications remain untouched and uncommitted.
+- Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**. Do not confuse this continuation with the older historical repository snapshots below; use live Git status and the execution addenda for current claims.
 
 ---
 
