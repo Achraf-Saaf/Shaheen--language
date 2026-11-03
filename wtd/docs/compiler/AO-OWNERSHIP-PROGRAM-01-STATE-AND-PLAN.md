@@ -6,11 +6,12 @@ Scope: the ownership / borrow / lifetime / drop / MIR-record / gate subsystem.
 
 ## 0. Latest verified continuation — 2026-11-03
 
-- Current branch: `milestone/i9.3`; latest local HEAD: `0cb8ee9a`.
+- Current branch: `milestone/i9.3`; latest local HEAD: `d53a3a39`.
 - Local commit `9f904cee` implements the async/await fail-closed boundary, recorded in `AO-ASYNC-FAIL-CLOSED-IMPLEMENTATION-01.md`: E20025 rejects unsupported `await`, async functions, async struct methods, async implementation methods, and async trait methods. AST-to-Arena conversion preserves an internal await marker instead of erasing the operation.
 - Local commit `0cb8ee9a` restates the projected loop-return regression in `tests/arena_loop_scope_drop.rs`; `AO-ARENA-LOOP-PROJ-RETURN-01.md` records the evidence. The tested two-owned-field projection is accepted by both Legacy and Arena, the sibling field is dropped, and the escaping field survives 4,000 allocator-churn calls.
-- Verification: `cargo test --lib --target x86_64-pc-windows-gnu` = **1989 passed / 0 failed / 7 ignored**; `cargo test --bin shahin --target x86_64-pc-windows-gnu` = **27 passed / 0 failed**; `cargo test --test arena_loop_scope_drop --target x86_64-pc-windows-gnu` = **12 passed / 0 failed**. Manual Legacy and Arena runtime probes both printed `escape` and exited 0.
-- Remaining tooling discrepancy: `--stop-after mir` was not honored by the Arena CLI probe and continued into LLVM generation; track separately. Single-level projected return is runtime-verified; depth-2 nested projection is explicitly rejected on both paths and pinned by a negative test. Dynamic index/slice, downcast, dereference, and unwind cases remain open.
+- Local commit `d53a3a39` adds a negative regression for depth-2 nested projected returns: Legacy rejects with `OGA-UAM-FALSE-COPY`; Arena rejects with an explicit unsupported nested-field-move diagnostic. Neither emits an executable.
+- Verification: `cargo test --lib --target x86_64-pc-windows-gnu` = **1989 passed / 0 failed / 7 ignored**; `cargo test --bin shahin --target x86_64-pc-windows-gnu` = **27 passed / 0 failed**; `cargo test --test arena_loop_scope_drop --target x86_64-pc-windows-gnu` = **12 passed / 0 failed**. Manual Legacy and Arena runtime probes for the single-level projected return both printed `escape` and exited 0.
+- Remaining tooling discrepancy: `--stop-after mir` was not honored by the Arena CLI probe and continued into LLVM generation; track separately. Dynamic index/slice, downcast, dereference, and unwind projection cases remain open.
 - No push was performed. The four pre-existing HFL/KPI modifications remain untouched and uncommitted.
 - Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**. Do not confuse this continuation with the older historical repository snapshots below; use live Git status and the execution addenda for current claims.
 
