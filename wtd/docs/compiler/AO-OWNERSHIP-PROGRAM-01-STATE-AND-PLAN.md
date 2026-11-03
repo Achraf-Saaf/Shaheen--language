@@ -9,8 +9,8 @@ Scope: the ownership / borrow / lifetime / drop / MIR-record / gate subsystem.
 - Current branch: `milestone/i9.3`; latest local HEAD: `0cb8ee9a`.
 - Local commit `9f904cee` implements the async/await fail-closed boundary, recorded in `AO-ASYNC-FAIL-CLOSED-IMPLEMENTATION-01.md`: E20025 rejects unsupported `await`, async functions, async struct methods, async implementation methods, and async trait methods. AST-to-Arena conversion preserves an internal await marker instead of erasing the operation.
 - Local commit `0cb8ee9a` restates the projected loop-return regression in `tests/arena_loop_scope_drop.rs`; `AO-ARENA-LOOP-PROJ-RETURN-01.md` records the evidence. The tested two-owned-field projection is accepted by both Legacy and Arena, the sibling field is dropped, and the escaping field survives 4,000 allocator-churn calls.
-- Verification: `cargo test --lib --target x86_64-pc-windows-gnu` = **1989 passed / 0 failed / 7 ignored**; `cargo test --bin shahin --target x86_64-pc-windows-gnu` = **27 passed / 0 failed**; `cargo test --test arena_loop_scope_drop --target x86_64-pc-windows-gnu` = **11 passed / 0 failed**. Manual Legacy and Arena runtime probes both printed `escape` and exited 0.
-- Remaining tooling discrepancy: `--stop-after mir` was not honored by the Arena CLI probe and continued into LLVM generation; track separately. Projected-return coverage is still limited to the tested struct-field projection and does not close nested/dynamic/downcast/dereference/unwind cases.
+- Verification: `cargo test --lib --target x86_64-pc-windows-gnu` = **1989 passed / 0 failed / 7 ignored**; `cargo test --bin shahin --target x86_64-pc-windows-gnu` = **27 passed / 0 failed**; `cargo test --test arena_loop_scope_drop --target x86_64-pc-windows-gnu` = **12 passed / 0 failed**. Manual Legacy and Arena runtime probes both printed `escape` and exited 0.
+- Remaining tooling discrepancy: `--stop-after mir` was not honored by the Arena CLI probe and continued into LLVM generation; track separately. Single-level projected return is runtime-verified; depth-2 nested projection is explicitly rejected on both paths and pinned by a negative test. Dynamic index/slice, downcast, dereference, and unwind cases remain open.
 - No push was performed. The four pre-existing HFL/KPI modifications remain untouched and uncommitted.
 - Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**. Do not confuse this continuation with the older historical repository snapshots below; use live Git status and the execution addenda for current claims.
 
@@ -7602,5 +7602,23 @@ Automated target result: `cargo test --test arena_loop_scope_drop --target x86_6
 This closes the tested single-struct-field projection through a loop-body return. It does **not** prove nested projections, dynamic indexes/slices, enum downcasts, dereference projections, panic/unwind cleanup, or every early-exit combination. The planner must continue to fail closed when it cannot derive a safe sibling plan.
 
 Separate tooling observation: `--stop-after mir` was not honored by the Arena CLI probe and continued into LLVM generation. Track this independently from the projected-drop result.
+
+Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**.
+
+
+## Continuation 66 — 2026-11-03 — nested projected return remains fail-closed
+
+A second, deeper projection was probed: a loop-body local outer aggregate owns an inner aggregate, and the returned place is `outer.عنصر.س` (projection depth 2), with both inner and outer sibling fields owning strings.
+
+Observed behavior:
+- Legacy exits 1 with `[GATE-REPORT] verdict=Reject` and `OGA-UAM-FALSE-COPY`; no executable is emitted.
+- Arena exits 1 during Arena AST-to-MIR conversion with the explicit diagnostic `نقل من حقل متداخل (عمق 2) غير مدعوم`; no executable is emitted.
+- The test `nested_projected_owner_return_remains_fail_closed_on_both_paths` now pins both rejections.
+
+The positive single-level projection case remains accepted and runtime-verified after 4,000 allocator-churn calls. The full loop-scope integration target now reports **12 passed / 0 failed / 0 ignored**.
+
+Decision: do not force nested projections through the current lowering. They remain unsupported until the ownership fact model, projected place representation, sibling-drop ordering, and MIR drop records can represent multi-level paths without false Copy or over-release. Keep this boundary fail-closed.
+
+Next safety slice: inspect dynamic-index and dereference projections for the same explicit fail-closed behavior, then design nested-projection support separately. The Arena `--stop-after mir` discrepancy remains a separate CLI contract task.
 
 Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**.

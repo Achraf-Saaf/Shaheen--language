@@ -237,3 +237,56 @@ fn projected_owner_return_is_gate_clean() {
         assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "escape");
     }
 }
+
+#[test]
+fn nested_projected_owner_return_remains_fail_closed_on_both_paths() {
+    let root = tempfile::tempdir().expect("create isolated nested-projection workspace");
+    let source = "هيكل فرعي { س: نص, ص: نص }\nهيكل حاوية { عنصر: فرعي, شقيق: نص }\nدالة رئيسي() -> عدد {\n    متغير ن = اصنع()\n    اطبع_نص(ن)\n    ارجع 0\n}\nدالة اصنع() -> نص {\n    متغير ج = 0\n    بينما ج < 1 {\n        متغير فرع = فرعي { س: \"escape\", ص: \"inner sibling\" }\n        متغير ه = حاوية { عنصر: فرع, شقيق: \"outer sibling\" }\n        ارجع ه.عنصر.س\n    }\n    ارجع \"fallback\"\n}\n";
+
+    for (mode, use_arena) in [("legacy", false), ("arena", true)] {
+        let dir = root.path().join(mode);
+        fs::create_dir_all(&dir).expect("create isolated compiler workspace");
+        let source_path = dir.join("nested_projected_return.sha");
+        fs::write(&source_path, source).expect("write nested projected-return source");
+
+        let mut command = Command::new(env!("CARGO_BIN_EXE_shahin"));
+        command.arg("--dump-gate-report");
+        if use_arena {
+            command.arg("--arena");
+        }
+        let compile = command
+            .arg(&source_path)
+            .current_dir(&dir)
+            .env("TEMP", &dir)
+            .env("TMP", &dir)
+            .output()
+            .expect("spawn Shahin compiler");
+
+        let diagnostics = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&compile.stdout),
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        assert!(
+            !compile.status.success(),
+            "{mode} must reject the unsupported nested projected move: {diagnostics}"
+        );
+        assert!(
+            !dir.join("output.exe").exists(),
+            "{mode} must not emit an executable for the unsupported projection"
+        );
+
+        if use_arena {
+            assert!(
+                diagnostics.contains("نقل من حقل متداخل"),
+                "Arena must explain that nested projected moves are unsupported: {diagnostics}"
+            );
+        } else {
+            assert!(
+                diagnostics.contains("[GATE-REPORT] verdict=Reject")
+                    && diagnostics.contains("OGA-UAM-FALSE-COPY"),
+                "Legacy must fail closed with its move-provenance witness: {diagnostics}"
+            );
+        }
+    }
+}

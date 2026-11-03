@@ -43,12 +43,12 @@ The generated Arena LLVM IR was inspected: it releases the temporary field-acces
 
 Automated verification:
 - `cargo test --test arena_loop_scope_drop --target x86_64-pc-windows-gnu`
-- **11 passed / 0 failed / 0 ignored**
+- **12 passed / 0 failed / 0 ignored**
+- Added `nested_projected_owner_return_remains_fail_closed_on_both_paths`: the current Arena converter rejects a depth-2 field move explicitly, and Legacy rejects it with `OGA-UAM-FALSE-COPY`; neither path emits an executable.
 
 ## 4. Scope and exclusions
 
-This closes only the tested struct-field projection case through a loop-body return. It does not prove all projection forms:
-- nested multi-level projections,
+This closes only the tested single-level struct-field projection through a loop-body return. Nested multi-level projection is currently **unsupported and explicitly rejected** by Arena (depth-2 nested field move) and Legacy (false-copy provenance); the negative regression test pins that fail-closed boundary. It does not prove all projection forms:
 - dynamic index or slice projections,
 - enum downcasts,
 - dereference/reference projections,
