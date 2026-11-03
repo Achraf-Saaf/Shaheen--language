@@ -810,15 +810,10 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
         details: vec![],
     });
 
-    // Overall: only strict sections determine pass/fail
-    let critical_sections = ["Parser", "Declarations", "Semantic"];
-    let overall_match = critical_sections.iter().all(|&name| {
-        sections
-            .iter()
-            .find(|s| s.label == name)
-            .map(|s| s.matched)
-            .unwrap_or(false)
-    });
+    // Every section printed to the user is part of the verdict. In
+    // particular, MIR/LLVM IR drift must never be hidden by green front-end
+    // sections.
+    let overall_match = all_sections_match(&sections);
 
     ComparisonReport {
         source: source.to_string(),
@@ -826,6 +821,10 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
         sections,
         diffs,
     }
+}
+
+fn all_sections_match(sections: &[ComparisonSection]) -> bool {
+    !sections.is_empty() && sections.iter().all(|section| section.matched)
 }
 
 fn mir_functions_match(old: &[MirFunctionSummary], new: &[MirFunctionSummary]) -> bool {
@@ -903,6 +902,50 @@ impl ComparisonReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_printed_section_mismatch_fails_the_overall_verdict() {
+        let sections = vec![
+            ComparisonSection {
+                label: "Parser".to_string(),
+                matched: true,
+                old_value: "same".to_string(),
+                new_value: "same".to_string(),
+                details: vec![],
+            },
+            ComparisonSection {
+                label: "Declarations".to_string(),
+                matched: true,
+                old_value: "same".to_string(),
+                new_value: "same".to_string(),
+                details: vec![],
+            },
+            ComparisonSection {
+                label: "Semantic".to_string(),
+                matched: true,
+                old_value: "same".to_string(),
+                new_value: "same".to_string(),
+                details: vec![],
+            },
+            ComparisonSection {
+                label: "MIR".to_string(),
+                matched: false,
+                old_value: "3 blocks".to_string(),
+                new_value: "2 blocks".to_string(),
+                details: vec!["injected MIR drift".to_string()],
+            },
+            ComparisonSection {
+                label: "LLVM IR".to_string(),
+                matched: false,
+                old_value: "old".to_string(),
+                new_value: "new".to_string(),
+                details: vec![],
+            },
+        ];
+
+        assert!(!all_sections_match(&sections));
+        assert!(!all_sections_match(&[]));
+    }
 
     /// Run comparison and print report even on success for visibility
     fn check_report(source: &str) -> ComparisonReport {

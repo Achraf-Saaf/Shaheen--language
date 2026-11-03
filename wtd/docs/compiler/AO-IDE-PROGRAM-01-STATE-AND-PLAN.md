@@ -490,3 +490,70 @@ This plan does **not** claim that:
 
 The only measured green results are the rows in §1.2, and only under the
 commands and environment stated there.
+
+---
+
+## 11. Execution update — 2026-11-03 (direct workstation verification)
+
+This update supersedes the stale statements above that D3/D4 remain unfixed.
+It does not claim the LSP is yet reachable from the IDE; no standalone sidecar
+binary or Tauri process integration was added in this slice.
+
+### Implemented in the current working tree
+
+* Fixed the `ArenaToMir::siblings_around_escape` call site to match the current
+  method signature. This removed a real Rust compile error that blocked test
+  compilation on the active tree.
+* Kept formatting unadvertised and its handler inert; no unsafe text rewrite is
+  exposed as a supported LSP capability.
+* JSON-RPC notifications now return no response frame. The stdio loop skips
+  null notification results rather than emitting an invalid response.
+* Added an outbound notification queue to `LspServer`. `didOpen` and `didChange`
+  publish `textDocument/publishDiagnostics`; empty diagnostics are sent to clear
+  stale markers. `didClose` publishes an empty diagnostics list.
+* Rename URI parsing now fails closed instead of silently redirecting invalid
+  document URIs to `file:///input.sha`.
+* Added a lifecycle test covering notification response suppression and
+  diagnostic publication/clearing for open, change, and close.
+* Extracted a generic async transport loop and added an in-memory stdio framing
+  test. A real `Content-Length`-framed `didOpen` now proves that exactly one
+  server-originated `publishDiagnostics` notification is written, with no
+  JSON-RPC response frame for the notification.
+* IDE execution now defaults to Legacy; Arena remains an explicit opt-in until
+  semantic parity is established. The UI state and Tauri fallback agree.
+* Removed ineffective standard-library copying into each run scratch directory;
+  the compiler now resolves stdlib from an explicit override, packaged binary
+  layout, or compile-time manifest root.
+
+### Verification performed on the connected Windows workstation
+
+| Gate | Result |
+| --- | ---: |
+| `lsp_server::tests` | 4/4 passed |
+| `dx2_lsp_gates` | 12/12 passed |
+| `dx3_completion_gates` | 13/13 passed |
+| `dx4_hover_probes` | 12/12 passed |
+| `stdlib_loader::tests` | 1/1 passed |
+| `cargo check` for Tauri (Windows GNU target) | passed |
+| `npm test` | 45/45 passed |
+| `npm run build` | passed; 593 KB JS chunk warning |
+| Full library tests | 1981 passed, 0 failed, 7 ignored |
+| Full `shahin` binary tests | 27 passed, 0 failed |
+| CLI argument tests | 5/5 passed |
+
+The full-file `rustfmt --check` on `arena_to_mir.rs` still reports pre-existing
+formatting drift elsewhere in that large file; it was not reformatted wholesale
+to avoid unrelated churn. The modified call site was aligned manually.
+
+### Remaining hard gates
+
+* Build and exercise a standalone `shahin-lsp` process over real stdin/stdout;
+  current transport tests prove framing and notification emission, not a complete
+  editor initialize/open/change/shutdown handshake.
+* Add a direct negative test for invalid rename URIs.
+* Finish CLI `--check --json`, tooling agreement, and Tauri sidecar wiring.
+* Run the full integration-test and ownership regression suites after this slice.
+* Complete the canonical lexicon decision and its compiler/IDE parity tests.
+
+No commit, reset, cleanup, or deletion was performed. The pre-existing working
+ tree and other active jobs were preserved.

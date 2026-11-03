@@ -1143,8 +1143,7 @@ impl ArenaToMir {
                 if !projection.is_empty() {
                     if let Some(decl) = mir.locals.get(*local) {
                         let root_ty = decl.ty;
-                        if let Some(plan) =
-                            self.siblings_around_escape(root_ty, *local, projection)
+                        if let Some(plan) = self.siblings_around_escape(root_ty, *local, projection)
                         {
                             escape_plan = Some((*local, plan));
                         }

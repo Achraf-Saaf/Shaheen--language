@@ -359,7 +359,7 @@ function App() {
   const [cursor, setCursor] = useState({ line: 1, column: 1 });
   const [report, setReport] = useState<RunReport | null>(null);
   const [activePane, setActivePane] = useState<"program" | "compiler" | "problems">("compiler");
-  const [arena, setArena] = useState(true);
+  const [arena, setArena] = useState(false);
   const [compilerInfo, setCompilerInfo] = useState<CompilerStatus | null>(null);
   const [isBuilding, setIsBuilding] = useState(false);
   const savedCode = useRef(starterCode);

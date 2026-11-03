@@ -7,7 +7,7 @@ use lsp_types::*;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 // ═══════════════════════════════════════════════════════════════════════
 // LSP Server State
@@ -17,6 +17,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 pub struct LspServer {
     workspace: Arc<Mutex<crate::lsp::workspace::ShahinWorkspace>>,
     client_capabilities: Arc<Mutex<Option<ClientCapabilities>>>,
+    outbound_notifications: Arc<Mutex<Vec<Value>>>,
 }
 
 impl LspServer {
@@ -24,7 +25,12 @@ impl LspServer {
         Self {
             workspace: Arc::new(Mutex::new(crate::lsp::workspace::ShahinWorkspace::new())),
             client_capabilities: Arc::new(Mutex::new(None)),
+            outbound_notifications: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    fn take_outbound_notifications(&self) -> Vec<Value> {
+        std::mem::take(&mut *self.outbound_notifications.lock().unwrap())
     }
 
     /// Handle LSP initialize request
@@ -78,8 +84,7 @@ impl LspServer {
             .unwrap()
             .document_opened(uri.clone(), text);
 
-        // Trigger diagnostics
-        let _ = self.publish_diagnostics(uri).await;
+        self.queue_diagnostics(uri).await;
     }
 
     /// Handle text document did change
@@ -92,8 +97,7 @@ impl LspServer {
                 .unwrap()
                 .document_changed(uri.clone(), change.text.clone());
 
-            // Trigger diagnostics
-            let _ = self.publish_diagnostics(uri).await;
+            self.queue_diagnostics(uri).await;
         }
     }
 
@@ -101,6 +105,14 @@ impl LspServer {
     pub async fn handle_did_close(&self, params: DidCloseTextDocumentParams) {
         let uri = params.text_document.uri.to_string();
         self.workspace.lock().unwrap().document_closed(&uri);
+        self.outbound_notifications
+            .lock()
+            .unwrap()
+            .push(serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/publishDiagnostics",
+                "params": { "uri": uri, "diagnostics": [] }
+            }));
     }
 
     /// Handle completion request
@@ -347,12 +359,22 @@ impl LspServer {
     // Helper Methods
     // ═══════════════════════════════════════════════════════════════════════
 
+    /// Queue the current diagnostics as a server-to-client LSP notification.
+    /// Empty lists are sent too, so stale editor markers are cleared.
+    async fn queue_diagnostics(&self, uri: String) {
+        let diagnostics = self.publish_diagnostics(uri.clone()).await;
+        self.outbound_notifications
+            .lock()
+            .unwrap()
+            .push(serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/publishDiagnostics",
+                "params": { "uri": uri, "diagnostics": diagnostics }
+            }));
+    }
+
     /// DX-2.4: build the full set of LSP diagnostics for a document.
-    ///
-    /// Empty list ⇒ the source is valid; the client MUST receive the empty
-    /// `publishDiagnostics` payload so previously shown (stale) errors clear.
-    /// In a real transport this payload is sent as a `textDocument/publishDiagnostics`
-    /// notification; for now it is returned so handlers/tests can assert on it.
+    /// Empty lists represent valid source and are published to clear stale errors.
     async fn publish_diagnostics(&self, uri: String) -> Vec<lsp_types::Diagnostic> {
         let workspace = self.workspace.lock().unwrap();
         let doc = workspace
@@ -484,8 +506,15 @@ impl LspTransport {
     }
 
     pub async fn run_stdio(&self) -> Result<(), Box<dyn std::error::Error>> {
-        let mut stdout = tokio::io::stdout();
-        let mut reader = tokio::io::BufReader::new(tokio::io::stdin());
+        self.run_io(tokio::io::stdin(), tokio::io::stdout()).await
+    }
+
+    async fn run_io<R, W>(&self, input: R, mut stdout: W) -> Result<(), Box<dyn std::error::Error>>
+    where
+        R: AsyncRead + Unpin,
+        W: AsyncWrite + Unpin,
+    {
+        let mut reader = tokio::io::BufReader::new(input);
 
         loop {
             // Read Content-Length header
@@ -513,7 +542,6 @@ impl LspTransport {
 
             // Read JSON body
             let mut buffer = vec![0u8; length];
-            use tokio::io::AsyncReadExt;
             reader.read_exact(&mut buffer).await?;
 
             let json = String::from_utf8(buffer)?;
@@ -523,6 +551,21 @@ impl LspTransport {
             // `handle_request` returns JSON null for notification methods; skip
             // framing it onto stdout so strict LSP clients see a clean stream.
             let response = self.handle_request(request).await;
+
+            // Publish server-originated diagnostics before replying to a request.
+            // This also runs for didOpen/didChange/didClose notifications, whose
+            // JSON-RPC response is intentionally absent.
+            for notification in self.server.take_outbound_notifications() {
+                let notification_json = serde_json::to_string(&notification)?;
+                stdout.write_all(b"Content-Length: ").await?;
+                stdout
+                    .write_all(notification_json.len().to_string().as_bytes())
+                    .await?;
+                stdout.write_all(b"\r\n\r\n").await?;
+                stdout.write_all(notification_json.as_bytes()).await?;
+                stdout.flush().await?;
+            }
+
             if response.is_null() {
                 continue;
             }
@@ -889,13 +932,15 @@ mod tests {
     }
 
     #[test]
-    fn did_open_notification_produces_no_jsonrpc_response() {
-        let transport = LspTransport::new(LspServer::new());
+    fn did_open_change_and_close_publish_diagnostics_without_notification_responses() {
+        let server = LspServer::new();
+        let transport = LspTransport::new(server.clone());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("test runtime");
-        let request = serde_json::json!({
+
+        let opened = serde_json::json!({
             "jsonrpc": "2.0",
             "method": "textDocument/didOpen",
             "params": {
@@ -903,13 +948,139 @@ mod tests {
                     "uri": "file:///notification-test.sha",
                     "languageId": "shahin",
                     "version": 1,
-                    "text": "متغير س = 1"
+                    "text": "متغير اسم = abc"
                 }
             }
         });
+        let response = runtime.block_on(transport.handle_request(opened));
+        assert!(response.is_null(), "didOpen is a notification: {response}");
+        let published = server.take_outbound_notifications();
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0]["method"], "textDocument/publishDiagnostics");
+        assert!(
+            published[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .len()
+                > 0
+        );
 
-        let response = runtime.block_on(transport.handle_request(request));
-        assert!(response.is_null(), "notifications must not get a response: {response}");
+        let changed = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didChange",
+            "params": {
+                "textDocument": { "uri": "file:///notification-test.sha", "version": 2 },
+                "contentChanges": [{ "text": "متغير س = 1" }]
+            }
+        });
+        let response = runtime.block_on(transport.handle_request(changed));
+        assert!(
+            response.is_null(),
+            "didChange is a notification: {response}"
+        );
+        let cleared = server.take_outbound_notifications();
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(
+            cleared[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+
+        let closed = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didClose",
+            "params": {
+                "textDocument": { "uri": "file:///notification-test.sha" }
+            }
+        });
+        let response = runtime.block_on(transport.handle_request(closed));
+        assert!(response.is_null(), "didClose is a notification: {response}");
+        let closed_diagnostics = server.take_outbound_notifications();
+        assert_eq!(closed_diagnostics.len(), 1);
+        assert_eq!(
+            closed_diagnostics[0]["params"]["diagnostics"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
     }
 
+    #[test]
+    fn stdio_transport_frames_diagnostics_and_sends_no_did_open_response() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime");
+
+        runtime.block_on(async {
+            let transport = LspTransport::new(LspServer::new());
+            let (client, server_stream) = tokio::io::duplex(16 * 1024);
+            let (mut client_reader, mut client_writer) = tokio::io::split(client);
+            let (server_reader, server_writer) = tokio::io::split(server_stream);
+
+            let request = serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": "file:///stdio-notification-test.sha",
+                        "languageId": "shahin",
+                        "version": 1,
+                        "text": "متغير اسم = abc"
+                    }
+                }
+            });
+            let body = serde_json::to_string(&request).unwrap();
+            let frame = format!("Content-Length: {}\r\n\r\n{}", body.len(), body);
+
+            let server_future = transport.run_io(server_reader, server_writer);
+            let client_future = async {
+                client_writer.write_all(frame.as_bytes()).await.unwrap();
+                client_writer.shutdown().await.unwrap();
+                let mut output = Vec::new();
+                client_reader.read_to_end(&mut output).await.unwrap();
+                output
+            };
+
+            let (server_result, output) = tokio::join!(server_future, client_future);
+            assert!(server_result.is_ok(), "transport failed: {server_result:?}");
+
+            let separator = output
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .expect("one framed LSP message");
+            let header = std::str::from_utf8(&output[..separator]).unwrap();
+            let content_length = header
+                .strip_prefix("Content-Length:")
+                .unwrap()
+                .trim()
+                .parse::<usize>()
+                .unwrap();
+            let body_start = separator + 4;
+            assert_eq!(
+                output.len(),
+                body_start + content_length,
+                "exactly one frame is expected"
+            );
+
+            let notification: Value = serde_json::from_slice(&output[body_start..]).unwrap();
+            assert_eq!(notification["method"], "textDocument/publishDiagnostics");
+            assert!(
+                notification.get("id").is_none(),
+                "server notification must not carry an id"
+            );
+            assert!(
+                notification["params"]["diagnostics"]
+                    .as_array()
+                    .unwrap()
+                    .len()
+                    > 0
+            );
+        });
+    }
 }

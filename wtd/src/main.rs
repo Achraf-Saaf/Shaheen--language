@@ -158,8 +158,184 @@ fn main() {
     }
 }
 
+fn print_cli_help() {
+    println!(r#"شاهين — مترجم لغة البرمجة
+
+الاستخدام:
+  shahin [OPTIONS] <file.sha>
+  shahin --compare <file.sha>
+  shahin --explain <E-CODE>
+
+المسارات:
+  (افتراضي)              Legacy compiler pipeline
+  --arena                تشغيل مسار Arena التجريبي صراحةً
+  --compare              مقارنة المسارين وإرجاع فشل عند أي اختلاف
+  --force                متابعة التشخيص حتى بوابة الملكية فقط؛ يمنع توليد/تشغيل البرنامج
+
+التحقق والتشخيص:
+  --verify <LEVEL>       structural|ownership|ssa|optimization|backend|all|default
+  --stop-after <STAGE>   mir|ir|llvm|exe|link
+  --dump-before <PATH>   حفظ MIR قبل التمريرات
+  --dump-after <PATH>    حفظ MIR بعد التمريرات والبوابة
+  --dump-gate-report     طباعة تقرير بوابة الملكية
+  --dump-gate-records    طباعة سجلات بوابة الملكية
+  --explain <E-CODE>     شرح رمز خطأ
+  --list-errors          عرض رموز الأخطاء المتاحة
+
+أدوات الجودة:
+  --fuzz                 تشغيل مولّد الاختبارات
+  --corpus <COUNT>       توليد corpus بعدد محدد (مع --fuzz)
+  --crash-dir <PATH>     مجلد حالات الفشل
+  --iterations <COUNT>  عدد التكرارات
+  --determinism          فحص حتمية المترجم
+  --reproducible-check   فحص قابلية إعادة الإنتاج
+  --quality [DIR]        تقرير جودة المصدر (الافتراضي src)
+  --panic-audit [DIR]    تدقيق panic
+  --dead-code-audit [DIR] تدقيق الكود الميت
+  --unsafe-audit [DIR]   تدقيق unsafe
+  --health-dashboard     إنشاء لوحة صحة
+  --build-fingerprint    طباعة بصمة البناء
+  --metrics-json         إخراج المقاييس بصيغة JSON
+
+عام:
+  --verbose              تفاصيل إضافية
+  --profile              قياس الأداء
+  --phase2               تشغيل Phase 2
+  --help                 عرض هذه المساعدة
+
+أي خيار أو قيمة مرحلة/تحقق غير معروفة تُرفض برمز خروج غير صفري."#);
+}
+
+fn required_cli_value<'a>(
+    args: &'a [String],
+    index: usize,
+    flag: &str,
+) -> Result<&'a str, String> {
+    args.get(index + 1)
+        .filter(|value| !value.starts_with("--") && !value.is_empty())
+        .map(String::as_str)
+        .ok_or_else(|| format!("{flag} requires a value"))
+}
+
+fn validate_cli_args(args: &[String]) -> Result<(), String> {
+    const BOOLEAN_FLAGS: &[&str] = &[
+        "--list-errors",
+        "--determinism",
+        "--build-fingerprint",
+        "--reproducible-check",
+        "--health-dashboard",
+        "--arena",
+        "--force",
+        "--compare",
+        "--verbose",
+        "--profile",
+        "--metrics-json",
+        "--phase2",
+        "--fuzz",
+        "--dump-gate-report",
+        "--dump-gate-records",
+    ];
+    const OPTIONAL_PATH_FLAGS: &[&str] = &[
+        "--quality",
+        "--panic-audit",
+        "--dead-code-audit",
+        "--unsafe-audit",
+    ];
+
+    let mut index = 1;
+    while index < args.len() {
+        let flag = args[index].as_str();
+        if !flag.starts_with("--") {
+            index += 1;
+            continue;
+        }
+
+        if BOOLEAN_FLAGS.contains(&flag) {
+            index += 1;
+            continue;
+        }
+        if OPTIONAL_PATH_FLAGS.contains(&flag) {
+            if args
+                .get(index + 1)
+                .is_some_and(|next| !next.starts_with("--"))
+            {
+                index += 2;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+
+        match flag {
+            "--explain" => {
+                let _ = required_cli_value(args, index, flag)?;
+                index += 2;
+            }
+            "--verify" => {
+                let raw = required_cli_value(args, index, flag)?;
+                if shahin::verifier::VerifierLevel::from_str(raw).is_none() {
+                    return Err(format!(
+                        "unknown --verify level '{raw}' (expected structural|ownership|ssa|optimization|backend|all|default)"
+                    ));
+                }
+                index += 2;
+            }
+            "--stop-after" => {
+                let raw = required_cli_value(args, index, flag)?.to_ascii_lowercase();
+                if !["mir", "ir", "llvm", "exe", "link"].contains(&raw.as_str()) {
+                    return Err(format!(
+                        "unknown --stop-after stage '{raw}' (expected mir|ir|llvm|exe|link)"
+                    ));
+                }
+                index += 2;
+            }
+            "--dump-before" | "--dump-after" | "--crash-dir" => {
+                let _ = required_cli_value(args, index, flag)?;
+                index += 2;
+            }
+            "--iterations" | "--corpus" => {
+                let raw = required_cli_value(args, index, flag)?;
+                let count = raw.parse::<usize>().map_err(|_| {
+                    format!("{flag} expects a positive integer, got '{raw}'")
+                })?;
+                if count == 0 {
+                    return Err(format!("{flag} must be greater than zero"));
+                }
+                index += 2;
+            }
+            _ => return Err(format!("unknown option '{flag}'")),
+        }
+    }
+
+    let has = |name: &str| args.iter().any(|arg| arg == name);
+    if (has("--corpus") || has("--crash-dir")) && !has("--fuzz") {
+        return Err("--corpus and --crash-dir require --fuzz".to_string());
+    }
+    if has("--iterations")
+        && !has("--fuzz")
+        && !has("--determinism")
+        && !has("--reproducible-check")
+    {
+        return Err(
+            "--iterations requires --fuzz, --determinism, or --reproducible-check".to_string(),
+        );
+    }
+
+    Ok(())
+}
+
 fn real_main() {
     let raw_args: Vec<String> = std::env::args().collect();
+
+    if raw_args.iter().any(|arg| arg == "--help") {
+        print_cli_help();
+        return;
+    }
+    if let Err(error) = validate_cli_args(&raw_args) {
+        eprintln!("error: {error}");
+        eprintln!("Try 'shahin --help' for usage.");
+        std::process::exit(2);
+    }
 
     // Handle --explain flag
 
@@ -835,10 +1011,11 @@ fn real_main() {
     }
 
     if !stdlib_result.missing_files.is_empty() {
-        println!(
-            "   âš ï¸  ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯Ø©: {}",
-            stdlib_result.missing_files.join("ØŒ ")
+        eprintln!(
+            "error: required standard-library files are missing; refusing to compile: {}",
+            stdlib_result.missing_files.join(", ")
         );
+        std::process::exit(2);
     }
 
     let input = stdlib_result.combined_source;
@@ -1752,6 +1929,16 @@ fn real_main() {
             }
         }
 
+        // `--force` is diagnostic-only. It may let earlier diagnostics reach
+        // the ownership gate for inspection, but it can never authorize backend
+        // generation or execution, even when the gate itself accepts.
+        if use_force {
+            eprintln!(
+                "[FORCE-DIAGNOSTIC-ONLY] ownership gate evaluated; backend generation is disabled."
+            );
+            std::process::exit(1);
+        }
+
         println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
 
         let mir_to_ir_sw = Stopwatch::start();
@@ -2361,6 +2548,15 @@ fn real_main() {
         }
     }
 
+    // `--force` is a diagnostic continuation switch, never a safety bypass.
+    // The complete gate has run at this point; do not generate IR or an executable.
+    if use_force {
+        eprintln!(
+            "[FORCE-DIAGNOSTIC-ONLY] ownership gate evaluated; backend generation is disabled."
+        );
+        std::process::exit(1);
+    }
+
     // --dump-after: the SHIPPING MIR (after the pass pipeline and the gate).
     if let Some(path) = debug_flags.dump_after.as_deref() {
         match write_mir_dump(
@@ -2679,4 +2875,59 @@ fn write_mir_dump(
     }
     std::fs::write(path, out)?;
     Ok(funcs.len())
+}
+
+#[cfg(test)]
+mod cli_argument_tests {
+    use super::validate_cli_args;
+
+    fn argv(values: &[&str]) -> Vec<String> {
+        std::iter::once("shahin".to_string())
+            .chain(values.iter().map(|value| value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn unknown_options_fail_closed() {
+        let error = validate_cli_args(&argv(&["--not-a-real-option"]))
+            .expect_err("unknown option must be rejected");
+        assert!(error.contains("unknown option"));
+    }
+
+    #[test]
+    fn unknown_verify_level_fails_closed() {
+        let error = validate_cli_args(&argv(&["--verify", "banana"]))
+            .expect_err("unknown verify level must be rejected");
+        assert!(error.contains("unknown --verify level"));
+    }
+
+    #[test]
+    fn unknown_stop_after_stage_fails_closed() {
+        let error = validate_cli_args(&argv(&["--stop-after", "banana"]))
+            .expect_err("unknown stop stage must be rejected");
+        assert!(error.contains("unknown --stop-after stage"));
+    }
+
+    #[test]
+    fn missing_values_and_zero_iterations_fail_closed() {
+        assert!(validate_cli_args(&argv(&["--verify"]))
+            .expect_err("missing verify value").contains("requires a value"));
+        assert!(validate_cli_args(&argv(&["--stop-after"]))
+            .expect_err("missing stop-after value").contains("requires a value"));
+        assert!(validate_cli_args(&argv(&["--iterations", "0"]))
+            .expect_err("zero iterations").contains("greater than zero"));
+        assert!(validate_cli_args(&argv(&["--iterations", "5"]))
+            .expect_err("iterations without a mode").contains("requires --fuzz"));
+        assert!(validate_cli_args(&argv(&["--corpus", "10"]))
+            .expect_err("corpus without fuzz").contains("require --fuzz"));
+    }
+
+    #[test]
+    fn supported_options_and_optional_audit_paths_are_accepted() {
+        validate_cli_args(&argv(&[
+            "--verify", "ownership", "--stop-after", "ir", "--determinism", "--iterations", "3",
+            "--quality", "src", "--dump-before", "before.mir", "program.sha",
+        ]))
+        .expect("supported arguments should pass");
+    }
 }

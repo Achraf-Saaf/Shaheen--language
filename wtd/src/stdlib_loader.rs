@@ -11,7 +11,7 @@
 //! يسبب أخطاء تحليل دلالية كاذبة (مثل تضارب أنواع مصفوفات التعداد الداخلية).
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// قائمة ملفات المكتبة القياسية التي تُحمَّل تلقائياً
 /// مرتّبة حسب التبعية (dependencies first)
@@ -37,31 +37,28 @@ pub struct StdlibResult {
     pub missing_files: Vec<String>,
 }
 
-/// إيجاد مجلد المكتبة القياسية بجانب ملف المصدر أو المترجم
-pub fn find_stdlib_dir(source_file: Option<&str>) -> PathBuf {
-    // 1. البحث بجانب ملف المصدر
-    if let Some(src) = source_file {
-        let src_path = Path::new(src);
-        if let Some(parent) = src_path.parent() {
-            let candidate = parent.join("stdlib");
-            if candidate.is_dir() {
-                return candidate;
-            }
-        }
+/// إيجاد مجلد المكتبة القياسية بمسار ثابت لا يعتمد على cwd أو ملف المصدر.
+pub fn find_stdlib_dir(_source_file: Option<&str>) -> PathBuf {
+    // التجاوز الصريح مرجعي؛ إذا كان غير صالح فسيفشل التحميل بدل اختيار نسخة أخرى.
+    if let Some(override_dir) = std::env::var_os("SHAHIN_STDLIB_DIR") {
+        return PathBuf::from(override_dir);
     }
 
-    // 2. البحث بجانب المترجم (exe path)
+    // في الحزم المنشورة: بجانب المترجم أو في share/shahin/stdlib.
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
-            let candidate = exe_dir.join("stdlib");
-            if candidate.is_dir() {
+            let candidates = [
+                exe_dir.join("stdlib"),
+                exe_dir.join("../share/shahin/stdlib"),
+            ];
+            if let Some(candidate) = candidates.into_iter().find(|path| path.is_dir()) {
                 return candidate;
             }
         }
     }
 
-    // 3. البحث في المسار الحالي
-    PathBuf::from("src/stdlib")
+    // في بناء التطوير: جذر المشروع المثبت وقت البناء، لا مجلد العمل الحالي.
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src").join("stdlib")
 }
 
 /// تحميل ملفات المكتبة القياسية والتحقق من وجودها
@@ -115,4 +112,24 @@ pub fn get_stdlib_header(source_file: Option<&str>) -> String {
 
     header.push_str("// === نهاية المكتبة القياسية ===\n\n");
     header
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_stdlib_dir, load_stdlib};
+
+    #[test]
+    fn stdlib_resolution_does_not_depend_on_source_directory_or_cwd() {
+        let source = "Z:/definitely-missing-project/src/main.sha";
+        let directory = find_stdlib_dir(Some(source));
+        assert!(directory.is_absolute(), "stdlib path must be absolute: {directory:?}");
+        assert!(directory.is_dir(), "stdlib directory must exist: {directory:?}");
+
+        let result = load_stdlib("", Some(source));
+        assert!(
+            result.missing_files.is_empty(),
+            "required stdlib files missing from {directory:?}: {:?}",
+            result.missing_files
+        );
+    }
 }
