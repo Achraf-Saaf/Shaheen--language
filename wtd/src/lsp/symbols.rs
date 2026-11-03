@@ -1368,6 +1368,7 @@ impl ArenaVisitor for SymbolCollector<'_> {
         params: &[NodeId],
         return_type: Option<NodeId>,
         default_body: Option<NodeId>,
+        _is_async: bool,
     ) -> (Self::Output, WalkControl) {
         let name_str = self.pool.get(name).to_string();
         let detail = self.function_detail(params, return_type);

@@ -4,6 +4,14 @@ Status: **living program document** (Phase 0 + Phase 1 + Phase 2 of the
 SHAHIN Ownership & Language Security Completion Mandate).
 Scope: the ownership / borrow / lifetime / drop / MIR-record / gate subsystem.
 
+## 0. Latest verified continuation — 2026-11-03
+
+- Current branch: `milestone/i9.3`; current base HEAD for this continuation: `1ed3e1bb`.
+- Async/await fail-closed boundary implemented and recorded in `AO-ASYNC-FAIL-CLOSED-IMPLEMENTATION-01.md`: E20025 is emitted for unsupported `await`, async functions, async struct methods, async implementation methods, and async trait methods across the tested semantic paths. AST-to-Arena conversion preserves an explicit internal await marker instead of erasing the operation.
+- Verification after this continuation: `cargo test --lib --target x86_64-pc-windows-gnu` = **1989 passed / 0 failed / 7 ignored**; `cargo test --bin shahin --target x86_64-pc-windows-gnu` = **27 passed / 0 failed**; `cargo build --bin shahin --target x86_64-pc-windows-gnu` passed. Real CLI probes on Legacy and `--arena` exit 1 with E20025 for await, async function, struct-method, implementation-method, and trait-method fixtures before the requested MIR stop stage.
+- This closes only the tested silent-erasure / unsupported-async acceptance gap. Async execution remains unsupported; no runtime, cancellation, suspension-frame, or async-drop safety claim is made. Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**.
+- Do not confuse this continuation with the older historical repository snapshots below; use live Git status and the addendum's evidence for current claims.
+
 ---
 
 ## 1. Phase 0 — Current truth (evidence-linked)

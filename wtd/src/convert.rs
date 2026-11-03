@@ -635,6 +635,7 @@ fn convert_stmt(
                 params,
                 return_type,
                 default_body,
+                is_async: m.is_async,
                 span,
             }));
         }
@@ -1073,7 +1074,11 @@ fn convert_expr(
     } else if let Some(e) = any.downcast_ref::<DereferenceExpression>() {
         convert_expr(e.expression.as_ref(), arena, pool, spans, resolver)
     } else if let Some(e) = any.downcast_ref::<AwaitExpression>() {
-        convert_expr(e.value.as_ref(), arena, pool, spans, resolver)
+        // Do not erase await into its operand. The arena semantic pass recognizes
+        // this private marker and rejects the unsupported construct before MIR.
+        let span = real_span(spans, e.span, resolver);
+        let marker = pool.intern("\0SHAHIN_INTERNAL_UNSUPPORTED_AWAIT");
+        arena.alloc(Node::Identifier { name: marker, span })
     } else if let Some(e) = any.downcast_ref::<TryCatchExpression>() {
         let span = real_span(spans, e.span, resolver);
         let fname = pool.intern("جرب");

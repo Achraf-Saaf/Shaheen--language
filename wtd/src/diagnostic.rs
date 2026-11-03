@@ -470,6 +470,10 @@ pub mod error_codes {
     /// 1-14,18,20-23; type_error 1-17,100-164).
     pub const SEM_UNSUPPORTED_STDLIB: ErrorCode = ErrorCode::semantic(24);
 
+    /// Async functions and await are parsed but not yet lowered with sound
+    /// suspension, ownership, and drop semantics. Reject them in every pipeline.
+    pub const SEM_UNSUPPORTED_ASYNC: ErrorCode = ErrorCode::semantic(25);
+
     // Object safety errors (E2000-E2999)
     pub const OBJECT_SAFETY_GENERIC_METHOD: ErrorCode = ErrorCode::semantic(20);
     pub const OBJECT_SAFETY_SELF_BY_VALUE: ErrorCode = ErrorCode::semantic(21);

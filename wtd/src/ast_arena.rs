@@ -381,6 +381,7 @@ pub enum Node {
         params: Vec<NodeId>,
         return_type: Option<NodeId>,
         default_body: Option<NodeId>,
+        is_async: bool,
         span: SpanId,
     },
     /// Associated type declaration: `type Item;` (in trait) or `type Item = u32;` (in impl)

@@ -7455,9 +7455,16 @@ impl ArenaVisitor for SemanticArena {
         return_type: Option<NodeId>,
         body: NodeId,
         _is_public: bool,
-        _is_async: bool,
+        is_async: bool,
         generics: &[NodeId],
     ) -> ((), WalkControl) {
+        if is_async {
+            self.error_coded(
+                "async functions are not supported until suspension, ownership, and drop semantics are implemented".to_string(),
+                Some(id),
+                crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC,
+            );
+        }
         // E1-INST-3: register function in CanonicalSymbolTable so production
         // generic instantiation can resolve function_id (mirrors structs/enums).
         // register() is idempotent (INV-MD9): duplicate calls return the same id.
@@ -8163,6 +8170,15 @@ impl ArenaVisitor for SemanticArena {
         _is_public: bool,
     ) -> ((), WalkControl) {
         self.register_declaration(DeclarationKind::Trait, name, id);
+        for &m in methods {
+            if let Node::TraitMethod { is_async: true, .. } = arena.get(m) {
+                self.error_coded(
+                    "async trait methods are not supported until async trait dispatch and suspension semantics are implemented".to_string(),
+                    Some(m),
+                    crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC,
+                );
+            }
+        }
         self.push_scope();
         for &m in methods {
             self.visit_node(arena, m);
@@ -8519,6 +8535,18 @@ impl ArenaVisitor for SemanticArena {
         name: SymbolId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
+
+        // Reject the converter's private await marker before it can be mistaken
+        // for an ordinary identifier or the awaited operand's value.
+        if self.pool.get(name) == "\0SHAHIN_INTERNAL_UNSUPPORTED_AWAIT" {
+            self.error_coded(
+                "await is not supported until future/task typing and suspension-safe ownership are implemented".to_string(),
+                Some(id),
+                crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC,
+            );
+            self.set_node_type(id, ArenaTypeKind::Unknown);
+            return ((), WalkControl::Continue);
+        }
 
         // E0.3.6 gap fixes: magic identifiers that conversion lowers to plain
         // Identifier nodes (convert.rs NullExpression/NoneExpression) and the
@@ -10990,6 +11018,62 @@ mod tests {
         sa.set_pool(pool);
         sa.analyze(&arena, root);
         sa
+    }
+
+    #[test]
+    fn unsupported_await_is_rejected_before_mir() {
+        let sa = analyze("انتظر جلب_بيانات()");
+        assert!(
+            !sa.valid,
+            "unsupported await must invalidate semantic analysis"
+        );
+        assert!(
+            sa.diagnostics.iter().any(|d| {
+                d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC)
+            }),
+            "await must produce E20025 instead of being erased: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    #[test]
+    fn unsupported_async_function_is_rejected() {
+        let sa = analyze("تزامني دالة جلب_بيانات() { }");
+        assert!(
+            !sa.valid,
+            "unsupported async function must invalidate semantic analysis"
+        );
+        assert!(
+            sa.diagnostics.iter().any(|d| {
+                d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC)
+            }),
+            "async function must produce E20025 until suspension lowering exists: {:#?}",
+            sa.diagnostics
+        );
+    }
+
+    #[test]
+    fn unsupported_async_trait_method_is_rejected() {
+        let sa = analyze("عام تزامني صفة شبكة { تزامني دالة جلب() كـ نص }");
+        assert!(
+            !sa.valid,
+            "async trait methods must invalidate semantic analysis"
+        );
+        assert!(sa.diagnostics.iter().any(|d| {
+            d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC)
+        }));
+    }
+
+    #[test]
+    fn unsupported_async_struct_method_is_rejected() {
+        let sa = analyze("هيكل بيانات { تزامني دالة جلب(ذات) { } }");
+        assert!(
+            !sa.valid,
+            "async struct methods must invalidate semantic analysis"
+        );
+        assert!(sa.diagnostics.iter().any(|d| {
+            d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC)
+        }));
     }
 
     #[test]

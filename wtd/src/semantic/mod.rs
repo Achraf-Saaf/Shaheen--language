@@ -3738,6 +3738,13 @@ impl SemanticAnalyzer {
         println!("  ✓ تعريف سمة: {}", trait_name);
 
         for method in &stmt.methods {
+            if method.is_async {
+                self.add_ownership_error(
+                    "async trait methods are not supported until async trait dispatch and suspension semantics are implemented".to_string(),
+                    error_codes::SEM_UNSUPPORTED_ASYNC,
+                    None,
+                );
+            }
             let method_name = method.name.value.clone();
             println!("    - دالة السمة: {}", method_name);
 
@@ -4561,6 +4568,13 @@ impl SemanticAnalyzer {
     /// receiver and is bound under the normalized name `ذات`; every parameter
     /// is caller memory, never a transfer source.
     fn analyze_impl_method_body(&mut self, stmt: &FunctionStatement, struct_name: &str) {
+        if stmt.is_async {
+            self.add_ownership_error(
+                "async methods are not supported until suspension, ownership, and drop semantics are implemented".to_string(),
+                error_codes::SEM_UNSUPPORTED_ASYNC,
+                None,
+            );
+        }
         self.push_scope();
         self.var_local_id_scopes.push(HashMap::new());
 
@@ -4810,6 +4824,13 @@ impl SemanticAnalyzer {
             for method_any in &stmt.methods {
                 if let Some(method) = (**method_any).as_any().downcast_ref::<StructMethod>() {
                     let method_name = method.name.value.clone();
+                    if method.is_async {
+                        self.add_ownership_error(
+                            "async struct methods are not supported until suspension, ownership, and drop semantics are implemented".to_string(),
+                            error_codes::SEM_UNSUPPORTED_ASYNC,
+                            None,
+                        );
+                    }
 
                     // Build parameter types list (including receiver)
                     let mut param_types = Vec::new();
@@ -5551,6 +5572,13 @@ impl SemanticAnalyzer {
     }
 
     fn analyze_function_statement(&mut self, stmt: &FunctionStatement) {
+        if stmt.is_async {
+            self.add_ownership_error(
+                "async functions are not supported until suspension, ownership, and drop semantics are implemented".to_string(),
+                error_codes::SEM_UNSUPPORTED_ASYNC,
+                None,
+            );
+        }
         let func_name = stmt.name.value.clone();
 
         if stmt.is_public {
@@ -8689,23 +8717,16 @@ impl SemanticAnalyzer {
     }
 
     fn analyze_await_expression(&mut self, expr: &AwaitExpression) -> ShahinType {
-        if !self.in_async {
-            self.add_error(
-                "لا يمكن استخدام 'انتظر' إلا داخل دالة 'تزامني'".to_string(),
-                None,
-                SemanticErrorType::InvalidOperation,
-            );
-        }
-
-        println!("    ✓ تحليل تعبير انتظر (await)");
-
-        // Analyze the value being awaited
-        let awaited_type = self.analyze_expression(expr.value.as_ref());
-
-        // In a real implementation, we would check if awaited_type is a Future/Task
-        // and its inner type would be the result type.
-        // For now, we'll just return the type itself.
-        awaited_type
+        // Await has no Future/Task typing or suspension-aware MIR lowering yet.
+        // Reject it even inside an async declaration; returning the operand type
+        // would silently erase the operation's semantics.
+        self.add_ownership_error(
+            "await is not supported until future/task typing and suspension-safe ownership are implemented".to_string(),
+            error_codes::SEM_UNSUPPORTED_ASYNC,
+            None,
+        );
+        let _ = self.analyze_expression(expr.value.as_ref());
+        ShahinType::Unknown
     }
 
     fn analyze_try_catch_expression(&mut self, expr: &TryCatchExpression) -> ShahinType {
@@ -9420,8 +9441,20 @@ impl SemanticAnalyzer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source_manager::SourceSpan;
+    use crate::compiler_session::CompilerSession;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+    use crate::source_manager::{FileId, SourceSpan};
     use crate::token::Token;
+
+    fn analyze_source_for_async_gate(source: &str) -> SemanticAnalyzer {
+        let mut session = CompilerSession::default();
+        let mut parser = Parser::new(Lexer::new(source), &mut session, FileId::new());
+        let program = parser.parse_program();
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer.analyze(&program);
+        analyzer
+    }
 
     fn raw_pointer_deref_statement() -> Box<dyn Statement> {
         let pointer = Box::new(Identifier {
@@ -10797,5 +10830,38 @@ mod tests {
         assert_eq!(captures[0].mode, CaptureMode::Borrow, "قراءة فقط ← Borrow");
 
         println!("✓ اختبار شامل end-to-end: الالتقاط يعمل بشكل صحيح عبر التحليل الدلالي");
+    }
+
+    #[test]
+    fn legacy_pipeline_rejects_await_with_canonical_code() {
+        let analyzer = analyze_source_for_async_gate("انتظر جلب_بيانات()");
+        assert!(analyzer.diagnostics().diagnostics().iter().any(|d| {
+            d.code == error_codes::SEM_UNSUPPORTED_ASYNC
+        }));
+    }
+
+    #[test]
+    fn legacy_pipeline_rejects_async_function_with_canonical_code() {
+        let analyzer = analyze_source_for_async_gate("تزامني دالة جلب_بيانات() { }");
+        assert!(analyzer.diagnostics().diagnostics().iter().any(|d| {
+            d.code == error_codes::SEM_UNSUPPORTED_ASYNC
+        }));
+    }
+
+    #[test]
+    fn legacy_pipeline_rejects_async_trait_method_with_canonical_code() {
+        let source = "عام تزامني صفة شبكة { تزامني دالة جلب() كـ نص }";
+        let analyzer = analyze_source_for_async_gate(source);
+        assert!(analyzer.diagnostics().diagnostics().iter().any(|d| {
+            d.code == error_codes::SEM_UNSUPPORTED_ASYNC
+        }));
+    }
+
+    #[test]
+    fn legacy_pipeline_rejects_async_struct_method_with_canonical_code() {
+        let analyzer = analyze_source_for_async_gate("هيكل بيانات { تزامني دالة جلب(ذات) { } }");
+        assert!(analyzer.diagnostics().diagnostics().iter().any(|d| {
+            d.code == error_codes::SEM_UNSUPPORTED_ASYNC
+        }));
     }
 }

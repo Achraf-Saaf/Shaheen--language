@@ -1624,6 +1624,7 @@ impl<'a> ArenaVisitor for ConstraintGen<'a> {
         params: &[NodeId],
         _return_type: Option<NodeId>,
         default_body: Option<NodeId>,
+        _is_async: bool,
     ) -> ((), WalkControl) {
         for &p in params {
             self.visit_node(arena, p);

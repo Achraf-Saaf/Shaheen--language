@@ -295,8 +295,17 @@ pub trait ArenaVisitor {
                 params,
                 return_type,
                 default_body,
+                is_async,
                 ..
-            } => self.visit_trait_method(arena, id, *name, params, *return_type, *default_body),
+            } => self.visit_trait_method(
+                arena,
+                id,
+                *name,
+                params,
+                *return_type,
+                *default_body,
+                *is_async,
+            ),
             Node::TraitAssociatedType {
                 name,
                 bounds,
@@ -1060,6 +1069,7 @@ pub trait ArenaVisitor {
         params: &[NodeId],
         _return_type: Option<NodeId>,
         default_body: Option<NodeId>,
+        _is_async: bool,
     ) -> (Self::Output, WalkControl) {
         for &p in params {
             self.visit_node(arena, p);
