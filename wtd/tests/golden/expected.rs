@@ -49,7 +49,12 @@ impl<'de> Deserialize<'de> for ExpectedErrorCode {
             1 => DiagnosticCategory::Parser,
             2 => DiagnosticCategory::Semantic,
             3 => DiagnosticCategory::Ownership,
-            _ => return Err(serde::de::Error::custom(format!("unknown error code prefix: E{}", full))),
+            _ => {
+                return Err(serde::de::Error::custom(format!(
+                    "unknown error code prefix: E{}",
+                    full
+                )))
+            }
         };
         Ok(Self { category, inner })
     }

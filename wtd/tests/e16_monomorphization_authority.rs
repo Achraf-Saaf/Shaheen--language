@@ -172,8 +172,16 @@ fn e16_01_explicit_and_inferred_produce_identical_instance() {
         دالة main() { متغير ن = الهوية(42) }
     "#,
     );
-    assert!(explicit.errors.is_empty(), "explicit errors: {:?}", explicit.errors);
-    assert!(inferred.errors.is_empty(), "inferred errors: {:?}", inferred.errors);
+    assert!(
+        explicit.errors.is_empty(),
+        "explicit errors: {:?}",
+        explicit.errors
+    );
+    assert!(
+        inferred.errors.is_empty(),
+        "inferred errors: {:?}",
+        inferred.errors
+    );
     assert_eq!(count_specializations(&explicit.mir_names, "الهوية"), 1);
     assert_eq!(count_specializations(&inferred.mir_names, "الهوية"), 1);
     assert_eq!(
@@ -245,10 +253,25 @@ fn e16_04_distinct_types_distinct_instances_no_cross_leak() {
     "#,
     );
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
-    let ad = out.mir_names.iter().any(|n| normalize_name(n).ends_with("__ad"));
-    let ns = out.mir_names.iter().any(|n| normalize_name(n).ends_with("__ns"));
-    assert!(ad && ns, "must have distinct عدد/نص instances: {:?}", out.mir_names);
-    assert_eq!(count_specializations(&out.mir_names, "أول"), 2, "{:?}", out.mir_names);
+    let ad = out
+        .mir_names
+        .iter()
+        .any(|n| normalize_name(n).ends_with("__ad"));
+    let ns = out
+        .mir_names
+        .iter()
+        .any(|n| normalize_name(n).ends_with("__ns"));
+    assert!(
+        ad && ns,
+        "must have distinct عدد/نص instances: {:?}",
+        out.mir_names
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "أول"),
+        2,
+        "{:?}",
+        out.mir_names
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -265,7 +288,12 @@ fn e16_08_no_unk_in_core_valid_programs() {
     ];
     for (i, src) in programs.iter().enumerate() {
         let out = compile(src);
-        assert!(out.errors.is_empty(), "program {} errors: {:?}", i, out.errors);
+        assert!(
+            out.errors.is_empty(),
+            "program {} errors: {:?}",
+            i,
+            out.errors
+        );
         for name in &out.mir_names {
             assert!(
                 !name.contains("__unk"),
@@ -294,7 +322,9 @@ fn e16_09_unresolvable_call_diagnosed_not_instantiated() {
     "#,
     );
     assert!(
-        out.errors.iter().any(|e| e.contains("لا يمكن استنتاج جميع المعاملات العامة")),
+        out.errors
+            .iter()
+            .any(|e| e.contains("لا يمكن استنتاج جميع المعاملات العامة")),
         "unresolvable generic call must produce the inference diagnostic: {:?}",
         out.errors
     );
@@ -447,8 +477,17 @@ fn e16_p16_annotated_param_mismatch_is_diagnosed() {
     "#,
     );
     let mismatch = out.errors.iter().any(|e| e.contains("توقع"));
-    assert!(mismatch, "annotated param mismatch must be diagnosed: {:?}", out.errors);
-    assert_eq!(count_specializations(&out.mir_names, "مزيج"), 0, "{:?}", out.mir_names);
+    assert!(
+        mismatch,
+        "annotated param mismatch must be diagnosed: {:?}",
+        out.errors
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "مزيج"),
+        0,
+        "{:?}",
+        out.mir_names
+    );
 }
 
 #[test]

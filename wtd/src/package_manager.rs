@@ -44,8 +44,8 @@ pub struct BinaryConfig {
 
 impl PackageManifest {
     pub fn from_file(path: &Path) -> Result<Self, PackageError> {
-        let content = fs::read_to_string(path)
-            .map_err(|e| PackageError::ReadError(path.to_path_buf(), e))?;
+        let content =
+            fs::read_to_string(path).map_err(|e| PackageError::ReadError(path.to_path_buf(), e))?;
 
         let manifest: PackageManifest = toml::from_str(&content)
             .map_err(|e| PackageError::ParseError(path.to_path_buf(), e))?;
@@ -54,11 +54,9 @@ impl PackageManifest {
     }
 
     pub fn to_file(&self, path: &Path) -> Result<(), PackageError> {
-        let content = toml::to_string_pretty(self)
-            .map_err(|e| PackageError::SerializeError(e))?;
+        let content = toml::to_string_pretty(self).map_err(|e| PackageError::SerializeError(e))?;
 
-        fs::write(path, content)
-            .map_err(|e| PackageError::WriteError(path.to_path_buf(), e))?;
+        fs::write(path, content).map_err(|e| PackageError::WriteError(path.to_path_buf(), e))?;
 
         Ok(())
     }
@@ -111,8 +109,8 @@ pub enum PackageSource {
 
 impl PackageLock {
     pub fn from_file(path: &Path) -> Result<Self, PackageError> {
-        let content = fs::read_to_string(path)
-            .map_err(|e| PackageError::ReadError(path.to_path_buf(), e))?;
+        let content =
+            fs::read_to_string(path).map_err(|e| PackageError::ReadError(path.to_path_buf(), e))?;
 
         let lock: PackageLock = toml::from_str(&content)
             .map_err(|e| PackageError::ParseError(path.to_path_buf(), e))?;
@@ -121,11 +119,9 @@ impl PackageLock {
     }
 
     pub fn to_file(&self, path: &Path) -> Result<(), PackageError> {
-        let content = toml::to_string_pretty(self)
-            .map_err(|e| PackageError::SerializeError(e))?;
+        let content = toml::to_string_pretty(self).map_err(|e| PackageError::SerializeError(e))?;
 
-        fs::write(path, content)
-            .map_err(|e| PackageError::WriteError(path.to_path_buf(), e))?;
+        fs::write(path, content).map_err(|e| PackageError::WriteError(path.to_path_buf(), e))?;
 
         Ok(())
     }
@@ -259,8 +255,7 @@ impl PackageManager {
 
         // Create basic project structure
         let src_dir = self.project_dir.join("src");
-        fs::create_dir_all(&src_dir)
-            .map_err(|e| PackageError::IoError(src_dir.clone(), e))?;
+        fs::create_dir_all(&src_dir).map_err(|e| PackageError::IoError(src_dir.clone(), e))?;
 
         let main_file = src_dir.join("main.sha");
         fs::write(
@@ -349,8 +344,7 @@ impl PackageManager {
     pub fn clean(&self) -> Result<(), PackageError> {
         let target_dir = self.project_dir.join("target");
         if target_dir.exists() {
-            fs::remove_dir_all(&target_dir)
-                .map_err(|e| PackageError::IoError(target_dir, e))?;
+            fs::remove_dir_all(&target_dir).map_err(|e| PackageError::IoError(target_dir, e))?;
         }
         Ok(())
     }
@@ -486,7 +480,10 @@ mod tests {
     #[test]
     fn test_add_dependency() {
         let mut pm = PackageManager::new(PathBuf::from("."));
-        pm.manifest = Some(PackageManifest::new("test".to_string(), "0.1.0".to_string()));
+        pm.manifest = Some(PackageManifest::new(
+            "test".to_string(),
+            "0.1.0".to_string(),
+        ));
 
         pm.add_dependency("dep1".to_string(), "1.0.0".to_string())
             .unwrap();

@@ -26,7 +26,11 @@ mod tests {
             }
         "#;
         let result = crate::check(code);
-        assert!(result.is_ok(), "Borrow + Ownership reproducer failed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Borrow + Ownership reproducer failed: {:?}",
+            result.err()
+        );
     }
 
     #[test]
@@ -40,7 +44,11 @@ mod tests {
             }
         "#;
         let result = crate::check(code);
-        assert!(result.is_ok(), "Closures + Borrow reproducer failed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Closures + Borrow reproducer failed: {:?}",
+            result.err()
+        );
     }
 
     #[test]
@@ -54,7 +62,11 @@ mod tests {
             }
         "#;
         let result = crate::check(code);
-        assert!(result.is_ok(), "Closures + Ownership reproducer failed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Closures + Ownership reproducer failed: {:?}",
+            result.err()
+        );
     }
 
     #[test]
@@ -74,7 +86,11 @@ mod tests {
             }
         "#;
         let result = crate::check(code);
-        assert!(result.is_ok(), "Generics + Traits reproducer failed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Generics + Traits reproducer failed: {:?}",
+            result.err()
+        );
     }
 
     #[test]
@@ -96,7 +112,11 @@ mod tests {
             }
         "#;
         let result = crate::check(code);
-        assert!(result.is_ok(), "Match + Enums reproducer failed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Match + Enums reproducer failed: {:?}",
+            result.err()
+        );
     }
 
     #[test]
@@ -111,7 +131,11 @@ mod tests {
             }
         "#;
         let result = crate::check(code);
-        assert!(result.is_ok(), "Closures + References reproducer failed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Closures + References reproducer failed: {:?}",
+            result.err()
+        );
     }
 
     #[test]
@@ -128,7 +152,11 @@ mod tests {
             }
         "#;
         let result = crate::check(code);
-        assert!(result.is_ok(), "Match + Structs reproducer failed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Match + Structs reproducer failed: {:?}",
+            result.err()
+        );
     }
 
     #[test]
@@ -136,12 +164,12 @@ mod tests {
         record_interaction(Feature::Traits, Feature::Ownership);
         let code = r#"
             صفة قابل_للوصف {
-                دالة معالجة()
+                دالة معالجة(ذات)
             }
             هيكل بيانات { قيمة: عدد }
             تطبيق قابل_للوصف لـ بيانات {
-                دالة معالجة() {
-                    اطبع(self.قيمة)
+                دالة معالجة(ذات) {
+                    اطبع(ذات.قيمة)
                 }
             }
             دالة main() {
@@ -150,7 +178,11 @@ mod tests {
             }
         "#;
         let result = crate::check(code);
-        assert!(result.is_ok(), "Traits + Ownership reproducer failed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Traits + Ownership reproducer failed: {:?}",
+            result.err()
+        );
     }
 
     #[test]
@@ -163,6 +195,10 @@ mod tests {
             }
         "#;
         let result = crate::check(code);
-        assert!(result.is_ok(), "Arrays + Traits reproducer failed: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "Arrays + Traits reproducer failed: {:?}",
+            result.err()
+        );
     }
 }

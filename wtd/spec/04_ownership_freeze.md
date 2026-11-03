@@ -1,8 +1,8 @@
 # Ownership Specification Freeze
 
-## Version: 1.0
+## Version: 1.1
 ## Status: FROZEN
-## Date: 2026-08-07
+## Date: 2026-08-07 (amended 2026-11-02 — see §10 at the end)
 
 This document defines the ownership model for the Shahin programming language.
 It is a **formal contract**. Any change to these rules requires:
@@ -16,7 +16,7 @@ It is a **formal contract**. Any change to these rules requires:
 ## 1. Core Principles
 
 ### 1.1 Move Semantics
-All values are moved by default when assigned or passed as arguments.
+All values are moved by default when assigned, returned, or stored into a struct field.
 There is no implicit copy unless the type implements `نسخ_مباشر`.
 
 ### 1.2 Borrowing
@@ -112,3 +112,28 @@ Any future changes to ownership semantics MUST:
 - Increment this version
 - Provide migration tooling
 - Maintain backward compatibility or provide clear upgrade path
+
+---
+
+## AMENDMENT 1.1 (2026-11-02) — by-value arguments are reads
+
+**Authority:** `spec/04_ownership.md` is the single ownership contract; this file is the
+frozen snapshot it was extracted from. Where the two differ, `04_ownership.md` governs.
+Carrying both as co-equal contracts was a competing-source-of-truth defect; merging them
+is a reference-file change and awaits owner approval.
+
+**RULE 1 (§1.1) corrected:** the original wording moved values "when assigned **or passed
+as arguments**". Passing by value is **not** a transfer — it is a read of caller memory,
+and the caller keeps ownership. The transfer hosts are assignment, return, and
+struct-literal field.
+
+**Why:** the calling convention hands the callee a copy of the caller's representation —
+for an aggregate with a `نص` field, a copy of the pointer into the caller's allocation. A
+callee that took ownership would have to free caller memory (`0xc0000005` / `0xc0000374`,
+measured in the ownership program continuations 18–19), so the callee must never null or
+drop a parameter; a value the callee cannot release was never transferred.
+
+**Trace:** `docs/compiler/decisions/ADR-OWNERSHIP-ARGUMENT-TRANSFER-01.md` (class C3),
+goldens `tests/golden/ownership/argument_read_is_legal.sha` and
+`tests/golden/ownership/error_function_transfer.sha`.
+

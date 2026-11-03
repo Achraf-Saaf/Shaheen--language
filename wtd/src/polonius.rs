@@ -16,8 +16,8 @@
 //! لتحديد جميع التعارضات بدقة.
 
 use crate::mir::{
-    BorrowId, BorrowKind, Instruction, LocalId, Location, MirFunction, Operand, Place, Rvalue,
-    Terminator,
+    local_subject_ar, BorrowId, BorrowKind, Instruction, LocalId, Location, MirFunction, Operand,
+    Place, Rvalue, Terminator,
 };
 use crate::ownership::{AccessDepth, Overlap, PlaceConflictBias};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -25,6 +25,22 @@ use std::collections::{HashMap, HashSet, VecDeque};
 // ============================================================================
 // Core Facts - الحقائق الأساسية
 // ============================================================================
+
+/// A `Move` rooted in a by-value parameter is a BORROW, not a consumption: the
+/// parameter is caller memory, so the callee never takes it out of the caller's
+/// frame. The move machinery must neither record it, flag a repeat, nor
+/// invalidate borrows of the parameter (continuation 20's contract).
+fn is_parameter_rooted_move(mir: &MirFunction, place: &Place) -> bool {
+    (place.local() as usize) < mir.param_count
+}
+
+/// Arabic rendering of a borrow kind for diagnostics, instead of `Debug`.
+fn borrow_kind_ar(kind: BorrowKind) -> &'static str {
+    match kind {
+        BorrowKind::Shared => "مشتركة (shared)",
+        BorrowKind::Mutable => "متغيرة (mut)",
+    }
+}
 
 /// نقطة في البرنامج (block + statement index)
 pub type Point = Location;
@@ -143,6 +159,14 @@ impl FactDatabase {
     pub fn build_from_mir(mir: &MirFunction) -> Self {
         let mut db = Self::new();
 
+        // Diagnostics name a local by its source name; without this the
+        // fallback labels every subject as a compiler temporary.
+        for (local, decl) in mir.locals.iter().enumerate() {
+            if let Some(name) = &decl.name {
+                db.var_names.insert(local, name.clone());
+            }
+        }
+
         // Collect all points
         for (block_id, block) in mir.blocks.iter().enumerate() {
             for stmt_idx in 0..=block.instructions.len() {
@@ -195,11 +219,12 @@ impl FactDatabase {
                 match instr {
                     crate::mir::Instruction::Assign(place, rvalue) => {
                         // Track inline borrows — skip if already registered in mir.borrows
-                        let is_already_registered_borrow = if let crate::mir::Rvalue::Borrow(_, _, _) = rvalue {
-                            registered_borrow_locations.contains(&point)
-                        } else {
-                            false
-                        };
+                        let is_already_registered_borrow =
+                            if let crate::mir::Rvalue::Borrow(_, _, _) = rvalue {
+                                registered_borrow_locations.contains(&point)
+                            } else {
+                                false
+                            };
 
                         if !is_already_registered_borrow {
                             if let crate::mir::Rvalue::Borrow(_, kind, borrow_place) = rvalue {
@@ -228,17 +253,21 @@ impl FactDatabase {
                             };
                             // Moving invalidates all borrows that conflict with the source place
                             // نضع الإبطال في النقطة التالية (بعد تنفيذ التعليمية)
-                            for (bid, origin) in db.borrow_to_var.iter() {
-                                if places_conflict_mir(
-                                    origin,
-                                    src_place,
-                                    AccessDepth::Deep,
-                                    PlaceConflictBias::Overlap,
-                                ) {
-                                    db.invalidates_at.push(InvalidatesAtFact {
-                                        borrow: *bid,
-                                        point: next_point,
-                                    });
+                            // A parameter-rooted Move is a borrow of caller memory
+                            // and ends nothing.
+                            if !is_parameter_rooted_move(mir, src_place) {
+                                for (bid, origin) in db.borrow_to_var.iter() {
+                                    if places_conflict_mir(
+                                        origin,
+                                        src_place,
+                                        AccessDepth::Deep,
+                                        PlaceConflictBias::Overlap,
+                                    ) {
+                                        db.invalidates_at.push(InvalidatesAtFact {
+                                            borrow: *bid,
+                                            point: next_point,
+                                        });
+                                    }
                                 }
                             }
                         }
@@ -262,7 +291,7 @@ impl FactDatabase {
                             point: next_point,
                         });
                     }
-                    crate::mir::Instruction::Drop(place) => {
+                    crate::mir::Instruction::Drop(place, _) => {
                         let local = place.local();
                         db.live_at.push(VariableLiveAt {
                             variable: local,
@@ -347,38 +376,50 @@ impl FactDatabase {
         // matching NLL behaviour.
         // ------------------------------------------------------------------
         if !db.borrow_to_holder.is_empty() {
-            let holders: Vec<LocalId> = db.borrow_to_holder.values().copied().collect();
-            let mut holder_last_use: HashMap<LocalId, Point> = HashMap::new();
-            let mut holder_last_use_is_term: HashMap<LocalId, bool> = HashMap::new();
+            // Emit invalidates_at for each borrow at the successor(s) of the
+            // last use of that borrow's own holder. The defining assignment
+            // (`م = &mut أ`, destination = holder) is the loan's START, not a
+            // later use: counting it would end the loan immediately, hiding a
+            // second conflicting borrow and a dangling reference (both pinned
+            // by unit tests). Uses before the definition are excluded the same
+            // way; a reassignment of the holder is a later use and does end
+            // the old loan.
+            let borrow_holders: Vec<(BorrowId, LocalId)> = db
+                .borrow_to_holder
+                .iter()
+                .map(|(&bid, &holder)| (bid, holder))
+                .collect();
 
-            for (block_id, block) in mir.blocks.iter().enumerate() {
-                // Scan instructions
-                for (stmt_idx, instr) in block.instructions.iter().enumerate() {
-                    let point = Location { block: block_id, statement: stmt_idx };
-                    for &holder in &holders {
+            for (bid, holder) in borrow_holders {
+                let origin_point = db.borrow_origins.get(bid).map(|f| f.point);
+                let mut last_use: Option<(Point, bool)> = None;
+
+                for (block_id, block) in mir.blocks.iter().enumerate() {
+                    for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+                        let point = Location {
+                            block: block_id,
+                            statement: stmt_idx,
+                        };
+                        if Some(point) == origin_point {
+                            continue;
+                        }
                         if instruction_uses_local(instr, holder) {
-                            holder_last_use.insert(holder, point);
-                            holder_last_use_is_term.insert(holder, false);
+                            last_use = Some((point, false));
                         }
                     }
-                }
 
-                // Scan terminator operands
-                let term_point = Location { block: block_id, statement: block.instructions.len() };
-                for &holder in &holders {
-                    if terminator_uses_local(&block.terminator, holder) {
-                        holder_last_use.insert(holder, term_point);
-                        holder_last_use_is_term.insert(holder, true);
+                    let term_point = Location {
+                        block: block_id,
+                        statement: block.instructions.len(),
+                    };
+                    if Some(term_point) != origin_point
+                        && terminator_uses_local(&block.terminator, holder)
+                    {
+                        last_use = Some((term_point, true));
                     }
                 }
-            }
 
-            // Emit invalidates_at for each borrow at the successor(s) of
-            // the holder's last use
-            for (&bid, &holder) in &db.borrow_to_holder {
-                if let Some(&last_use) = holder_last_use.get(&holder) {
-                    let is_term = holder_last_use_is_term.get(&holder).copied().unwrap_or(false);
-
+                if let Some((last_use, is_term)) = last_use {
                     let invalidation_points: Vec<Point> = if is_term {
                         // For terminators the successor is the next block's point 0
                         get_successor_points(last_use, mir)
@@ -388,11 +429,18 @@ impl FactDatabase {
                             block: last_use.block,
                             statement: last_use.statement + 1,
                         };
-                        if db.all_points.contains(&np) { vec![np] } else { vec![] }
+                        if db.all_points.contains(&np) {
+                            vec![np]
+                        } else {
+                            vec![]
+                        }
                     };
 
                     for inv_point in &invalidation_points {
-                        let already = db.invalidates_at.iter().any(|f| f.borrow == bid && f.point == *inv_point);
+                        let already = db
+                            .invalidates_at
+                            .iter()
+                            .any(|f| f.borrow == bid && f.point == *inv_point);
                         if !already {
                             db.invalidates_at.push(InvalidatesAtFact {
                                 borrow: bid,
@@ -748,12 +796,8 @@ impl<'a> PoloniusEngine<'a> {
                             PlaceConflictBias::Overlap,
                         ) {
                             let root_id = pa.local();
-                            let var_name = self
-                                .db
-                                .var_names
-                                .get(&root_id)
-                                .cloned()
-                                .unwrap_or_else(|| format!("local_{}", root_id));
+                            let var_name =
+                                local_subject_ar(self.db.var_names.get(&root_id), root_id);
 
                             let (first_kind, second_kind) = match (kind_a, kind_b) {
                                 (BorrowKind::Mutable, BorrowKind::Mutable) => {
@@ -793,8 +837,8 @@ impl<'a> PoloniusEngine<'a> {
     fn detect_use_after_move(&mut self, mir: &MirFunction) {
         let mut reported_errors: HashSet<(LocalId, Point, PoloniusErrorKind)> = HashSet::new();
         let record_error = |errors: &mut Vec<PoloniusError>,
-                                reported: &mut HashSet<(LocalId, Point, PoloniusErrorKind)>,
-                                error: PoloniusError| {
+                            reported: &mut HashSet<(LocalId, Point, PoloniusErrorKind)>,
+                            error: PoloniusError| {
             let key = (error.variable, error.location, error.kind.clone());
             if reported.insert(key) {
                 errors.push(error);
@@ -814,9 +858,8 @@ impl<'a> PoloniusEngine<'a> {
             let mut moved_places: Vec<Place> = if preds.is_empty() {
                 Vec::new()
             } else {
-                let mut intersection: Vec<Place> = block_out[preds[0] as usize]
-                    .clone()
-                    .unwrap_or_default();
+                let mut intersection: Vec<Place> =
+                    block_out[preds[0] as usize].clone().unwrap_or_default();
                 for &pred in &preds[1..] {
                     if let Some(ref pred_out) = block_out[pred as usize] {
                         intersection.retain(|p| pred_out.contains(p));
@@ -836,36 +879,94 @@ impl<'a> PoloniusEngine<'a> {
 
                 match instr {
                     crate::mir::Instruction::Assign(place, rvalue) => {
+                        // Read-side use-after-move (WP-L2): reading a place that
+                        // was already (partially) moved is a use of a moved
+                        // value, whether the read copies it, borrows it, or
+                        // re-aggregates it. The transfers this instruction
+                        // performs are graded by the move-side check below;
+                        // they are skipped here so one site yields one error.
+                        let moved_here = crate::mir::rvalue_move_places(rvalue);
+                        for read in crate::mir::rvalue_read_places(mir, rvalue) {
+                            // A parameter-rooted place is caller memory: this
+                            // frame never moved it out, so a read is not a use
+                            // of a moved value.
+                            if is_parameter_rooted_move(mir, &read) {
+                                continue;
+                            }
+                            if moved_here.iter().any(|moved| {
+                                places_conflict_mir(
+                                    moved,
+                                    &read,
+                                    AccessDepth::Deep,
+                                    PlaceConflictBias::Overlap,
+                                )
+                            }) {
+                                continue;
+                            }
+                            if moved_places.iter().any(|moved| {
+                                places_conflict_mir(
+                                    moved,
+                                    &read,
+                                    AccessDepth::Deep,
+                                    PlaceConflictBias::Overlap,
+                                )
+                            }) {
+                                let read_local = read.local();
+                                let var_name = local_subject_ar(
+                                    self.db.var_names.get(&read_local),
+                                    read_local,
+                                );
+                                record_error(
+                                    &mut self.errors,
+                                    &mut reported_errors,
+                                    PoloniusError {
+                                        kind: PoloniusErrorKind::UseAfterMove,
+                                        location: point,
+                                        variable: read_local,
+                                        borrow: 0,
+                                        message: format!(
+                                            "استخدام بعد نقل: {} تم نقله سابقاً ولكنك تقرأ منه في {}",
+                                            var_name, point.describe_ar()
+                                        ),
+                                        suggestions: vec![
+                                            "استخدم .clone() إذا كنت تحتاج النسخة الأصلية".to_string(),
+                                            "تأكد من عدم استخدام المتغير بعد نقله".to_string(),
+                                        ],
+                                    },
+                                );
+                            }
+                        }
+
                         // Check for use of moved values (including partial moves)
                         if let crate::mir::Rvalue::Use(_, crate::mir::Operand::Move(_, src_place)) =
                             rvalue
                         {
                             let src_local = src_place.local();
+                            // A parameter-rooted Move reads caller memory: it is
+                            // not a move event at all.
+                            let borrow_read = is_parameter_rooted_move(mir, src_place);
 
                             // Check if the source place (or a parent) has been moved
-                            let already_moved = moved_places.iter().any(|moved_place| {
-                                // Full move covers everything
-                                if moved_place.local() == src_local
-                                    && moved_place.projection().is_empty()
-                                {
-                                    return true;
-                                }
-                                // Partial move: check if the moved place conflicts with src
-                                places_conflict_mir(
-                                    moved_place,
-                                    src_place,
-                                    AccessDepth::Deep,
-                                    PlaceConflictBias::Overlap,
-                                )
-                            });
+                            let already_moved = !borrow_read
+                                && moved_places.iter().any(|moved_place| {
+                                    // Full move covers everything
+                                    if moved_place.local() == src_local
+                                        && moved_place.projection().is_empty()
+                                    {
+                                        return true;
+                                    }
+                                    // Partial move: check if the moved place conflicts with src
+                                    places_conflict_mir(
+                                        moved_place,
+                                        src_place,
+                                        AccessDepth::Deep,
+                                        PlaceConflictBias::Overlap,
+                                    )
+                                });
 
                             if already_moved {
-                                let var_name = self
-                                    .db
-                                    .var_names
-                                    .get(&src_local)
-                                    .cloned()
-                                    .unwrap_or_else(|| format!("local_{}", src_local));
+                                let var_name =
+                                    local_subject_ar(self.db.var_names.get(&src_local), src_local);
 
                                 record_error(
                                     &mut self.errors,
@@ -876,8 +977,8 @@ impl<'a> PoloniusEngine<'a> {
                                         variable: src_local,
                                         borrow: 0,
                                         message: format!(
-                                            "استخدام بعد نقل: '{}' تم نقله سابقاً ولكنك تحاول نقله مرة أخرى في {:?}",
-                                            var_name, point
+                                            "استخدام بعد نقل: {} تم نقله سابقاً ولكنك تحاول نقله مرة أخرى في {}",
+                                            var_name, point.describe_ar()
                                         ),
                                         suggestions: vec![
                                             "استخدم .clone() إذا كنت تحتاج النسخة الأصلية".to_string(),
@@ -888,7 +989,9 @@ impl<'a> PoloniusEngine<'a> {
                             }
 
                             // Check MoveWhileBorrowed: moving a place that has active borrows
-                            for (borrow_id, origin) in self.db.borrow_to_var.iter() {
+                            for (borrow_id, origin) in
+                                self.db.borrow_to_var.iter().filter(|_| !borrow_read)
+                            {
                                 if places_conflict_mir(
                                     origin,
                                     src_place,
@@ -909,12 +1012,10 @@ impl<'a> PoloniusEngine<'a> {
                                             .copied()
                                             .unwrap_or(BorrowKind::Shared);
 
-                                        let var_name = self
-                                            .db
-                                            .var_names
-                                            .get(&src_local)
-                                            .cloned()
-                                            .unwrap_or_else(|| format!("local_{}", src_local));
+                                        let var_name = local_subject_ar(
+                                            self.db.var_names.get(&src_local),
+                                            src_local,
+                                        );
 
                                         record_error(
                                             &mut self.errors,
@@ -925,8 +1026,10 @@ impl<'a> PoloniusEngine<'a> {
                                                 variable: src_local,
                                                 borrow: *borrow_id,
                                                 message: format!(
-                                                    "نقل أثناء استعارة: '{}' عليه استعارة {:?} نشطة عند النقل في {:?}",
-                                                    var_name, kind, point
+                                                    "نقل أثناء استعارة: {} عليه استعارة {} نشطة عند النقل في {}",
+                                                    var_name,
+                                                    borrow_kind_ar(kind),
+                                                    point.describe_ar()
                                                 ),
                                                 suggestions: vec![
                                                     "انهي الاستعارة قبل النقل".to_string(),
@@ -939,7 +1042,9 @@ impl<'a> PoloniusEngine<'a> {
                             }
 
                             // Mark the source as moved (including partial moves)
-                            moved_places.push(src_place.clone());
+                            if !borrow_read {
+                                moved_places.push(src_place.clone());
+                            }
                         }
 
                         // Assigning to a place "revives" it — clear moves on this place
@@ -957,7 +1062,7 @@ impl<'a> PoloniusEngine<'a> {
                             true
                         });
                     }
-                    crate::mir::Instruction::Drop(_place) => {}
+                    crate::mir::Instruction::Drop(_place, _) => {}
                     _ => {}
                 }
             }
@@ -967,6 +1072,44 @@ impl<'a> PoloniusEngine<'a> {
                 block: block_id,
                 statement: block.instructions.len(),
             };
+
+            // Read-side use-after-move (WP-L2): any operand the terminator
+            // reads — a by-value call argument, a returned value, a switch
+            // discriminant, a thrown or yielded value — that overlaps a moved
+            // place is a use of a moved value. This runs BEFORE the terminator's
+            // own transfers are recorded, because a Return of a partially moved
+            // aggregate is exactly the shape the move-side check cannot see.
+            for read in crate::mir::terminator_read_places(&block.terminator) {
+                if is_parameter_rooted_move(mir, &read) {
+                    continue;
+                }
+                if moved_places.iter().any(|moved| {
+                    places_conflict_mir(moved, &read, AccessDepth::Deep, PlaceConflictBias::Overlap)
+                }) {
+                    let read_local = read.local();
+                    let var_name = local_subject_ar(self.db.var_names.get(&read_local), read_local);
+                    record_error(
+                        &mut self.errors,
+                        &mut reported_errors,
+                        PoloniusError {
+                            kind: PoloniusErrorKind::UseAfterMove,
+                            location: term_point,
+                            variable: read_local,
+                            borrow: 0,
+                            message: format!(
+                                "استخدام بعد نقل: {} تم نقله سابقاً ولكنك تقرأ منه في {}",
+                                var_name,
+                                term_point.describe_ar()
+                            ),
+                            suggestions: vec![
+                                "استخدم .clone() إذا كنت تحتاج النسخة الأصلية".to_string(),
+                                "تأكد من عدم استخدام المتغير بعد نقله".to_string(),
+                            ],
+                        },
+                    );
+                }
+            }
+
             match &block.terminator {
                 crate::mir::Terminator::Return { .. } | crate::mir::Terminator::Unreachable => {
                     // Clear moved_places — execution ends here, subsequent blocks
@@ -978,27 +1121,27 @@ impl<'a> PoloniusEngine<'a> {
                     for arg in args {
                         if let crate::mir::Operand::Move(_, src_place) = arg {
                             let src_local = src_place.local();
-                            let already_moved = moved_places.iter().any(|moved_place| {
-                                if moved_place.local() == src_local
-                                    && moved_place.projection().is_empty()
-                                {
-                                    return true;
-                                }
-                                places_conflict_mir(
-                                    moved_place,
-                                    src_place,
-                                    AccessDepth::Deep,
-                                    PlaceConflictBias::Overlap,
-                                )
-                            });
+                            // Passing a by-value parameter onward reads caller
+                            // memory; it never moves out of this frame.
+                            let borrow_read = is_parameter_rooted_move(mir, src_place);
+                            let already_moved = !borrow_read
+                                && moved_places.iter().any(|moved_place| {
+                                    if moved_place.local() == src_local
+                                        && moved_place.projection().is_empty()
+                                    {
+                                        return true;
+                                    }
+                                    places_conflict_mir(
+                                        moved_place,
+                                        src_place,
+                                        AccessDepth::Deep,
+                                        PlaceConflictBias::Overlap,
+                                    )
+                                });
 
                             if already_moved {
-                                let var_name = self
-                                    .db
-                                    .var_names
-                                    .get(&src_local)
-                                    .cloned()
-                                    .unwrap_or_else(|| format!("local_{}", src_local));
+                                let var_name =
+                                    local_subject_ar(self.db.var_names.get(&src_local), src_local);
 
                                 record_error(
                                     &mut self.errors,
@@ -1009,8 +1152,9 @@ impl<'a> PoloniusEngine<'a> {
                                         variable: src_local,
                                         borrow: 0,
                                         message: format!(
-                                            "استخدام بعد نقل: '{}' تم نقله سابقاً ولكنك يُمرر كمعامل في {:?}",
-                                            var_name, term_point
+                                            "استخدام بعد نقل: {} تم نقله سابقاً ولكنك يُمرر كمعامل في {}",
+                                            var_name,
+                                            term_point.describe_ar()
                                         ),
                                         suggestions: vec![
                                             "استخدم .clone() إذا كنت تحتاج النسخة الأصلية".to_string(),
@@ -1019,7 +1163,9 @@ impl<'a> PoloniusEngine<'a> {
                                 );
                             }
 
-                            for (borrow_id, origin) in self.db.borrow_to_var.iter() {
+                            for (borrow_id, origin) in
+                                self.db.borrow_to_var.iter().filter(|_| !borrow_read)
+                            {
                                 if places_conflict_mir(
                                     origin,
                                     src_place,
@@ -1039,12 +1185,10 @@ impl<'a> PoloniusEngine<'a> {
                                             .copied()
                                             .unwrap_or(BorrowKind::Shared);
 
-                                        let var_name = self
-                                            .db
-                                            .var_names
-                                            .get(&src_local)
-                                            .cloned()
-                                            .unwrap_or_else(|| format!("local_{}", src_local));
+                                        let var_name = local_subject_ar(
+                                            self.db.var_names.get(&src_local),
+                                            src_local,
+                                        );
 
                                         record_error(
                                             &mut self.errors,
@@ -1055,8 +1199,10 @@ impl<'a> PoloniusEngine<'a> {
                                                 variable: src_local,
                                                 borrow: *borrow_id,
                                                 message: format!(
-                                                    "نقل أثناء استعارة: '{}' عليه استعارة {:?} نشطة عند النقل في {:?}",
-                                                    var_name, kind, term_point
+                                                    "نقل أثناء استعارة: {} عليه استعارة {} نشطة عند النقل في {}",
+                                                    var_name,
+                                                    borrow_kind_ar(kind),
+                                                    term_point.describe_ar()
                                                 ),
                                                 suggestions: vec![
                                                     "انهي الاستعارة قبل النقل".to_string(),
@@ -1068,19 +1214,25 @@ impl<'a> PoloniusEngine<'a> {
                                 }
                             }
 
-                            moved_places.push(src_place.clone());
+                            if !borrow_read {
+                                moved_places.push(src_place.clone());
+                            }
                         }
                     }
                 }
                 crate::mir::Terminator::Throw { value, .. } => {
                     if let crate::mir::Operand::Move(_, src_place) = value {
-                        moved_places.push(src_place.clone());
+                        if !is_parameter_rooted_move(mir, src_place) {
+                            moved_places.push(src_place.clone());
+                        }
                     }
                     // Throw has successors (catch/cleanup) — don't clear
                 }
                 crate::mir::Terminator::Yield { value, .. } => {
                     if let crate::mir::Operand::Move(_, src_place) = value {
-                        moved_places.push(src_place.clone());
+                        if !is_parameter_rooted_move(mir, src_place) {
+                            moved_places.push(src_place.clone());
+                        }
                     }
                     // Yield resumes later — don't clear
                 }
@@ -1121,7 +1273,7 @@ impl<'a> PoloniusEngine<'a> {
         for (block_id, block) in mir.blocks.iter().enumerate() {
             for instr in &block.instructions {
                 match instr {
-                    crate::mir::Instruction::Drop(place) => {
+                    crate::mir::Instruction::Drop(place, _) => {
                         dropped_per_block[block_id].insert(place.local());
                     }
                     // Re-assignment revives the variable
@@ -1148,13 +1300,29 @@ impl<'a> PoloniusEngine<'a> {
                     // تطبيق instructionات السلف
                     for instr in &mir.blocks[pred].instructions {
                         match instr {
-                            crate::mir::Instruction::Drop(p) => {
+                            crate::mir::Instruction::Drop(p, _) => {
                                 pred_dropped.insert(p.local());
                             }
                             crate::mir::Instruction::Assign(p, _) => {
                                 pred_dropped.remove(&p.local());
                             }
                             _ => {}
+                        }
+                    }
+                    // D3-A (`AO-OWNERSHIP-DROP-SCHEDULE-D1` section 4): a call
+                    // terminator's DESTINATION is a fresh definition of its place -- the
+                    // callee writes the returned value there. It is not an
+                    // `Instruction::Assign`, so without this the analysis carried the
+                    // predecessor's "dropped" state across a call that re-initialises
+                    // the same local and reported a use-after-drop on the next read (a
+                    // false positive on `متغير س = دالة()` inside a loop).
+                    if let crate::mir::Terminator::Call {
+                        destination: Some((place, _)),
+                        ..
+                    } = &mir.blocks[pred].terminator
+                    {
+                        if place.is_simple() {
+                            pred_dropped.remove(&place.local());
                         }
                     }
                     for l in pred_dropped {
@@ -1179,7 +1347,7 @@ impl<'a> PoloniusEngine<'a> {
                 };
 
                 match instr {
-                    crate::mir::Instruction::Drop(place) => {
+                    crate::mir::Instruction::Drop(place, _) => {
                         dropped.insert(place.local());
                     }
                     crate::mir::Instruction::Assign(place, rvalue) => {
@@ -1187,12 +1355,8 @@ impl<'a> PoloniusEngine<'a> {
                         let used = collect_rvalue_locals_mir(rvalue);
                         for local in used {
                             if dropped.contains(&local) {
-                                let var_name = self
-                                    .db
-                                    .var_names
-                                    .get(&local)
-                                    .cloned()
-                                    .unwrap_or_else(|| format!("local_{}", local));
+                                let var_name =
+                                    local_subject_ar(self.db.var_names.get(&local), local);
 
                                 self.errors.push(PoloniusError {
                                     kind: PoloniusErrorKind::UseAfterDrop,
@@ -1200,8 +1364,9 @@ impl<'a> PoloniusEngine<'a> {
                                     variable: local,
                                     borrow: 0,
                                     message: format!(
-                                        "استخدام بعد حذف: '{}' تم حذفه ولكنك تحاول استخدامه في {:?}",
-                                        var_name, point
+                                        "استخدام بعد حذف: {} تم حذفه ولكنك تحاول استخدامه في {}",
+                                        var_name,
+                                        point.describe_ar()
                                     ),
                                     suggestions: vec![
                                         "لا تستخدم المتغير بعد حذفه".to_string(),
@@ -1215,12 +1380,10 @@ impl<'a> PoloniusEngine<'a> {
                         if let crate::mir::Rvalue::Borrow(_, _, borrowed_place) = rvalue {
                             let borrowed_local = borrowed_place.local();
                             if dropped.contains(&borrowed_local) {
-                                let var_name = self
-                                    .db
-                                    .var_names
-                                    .get(&borrowed_local)
-                                    .cloned()
-                                    .unwrap_or_else(|| format!("local_{}", borrowed_local));
+                                let var_name = local_subject_ar(
+                                    self.db.var_names.get(&borrowed_local),
+                                    borrowed_local,
+                                );
 
                                 self.errors.push(PoloniusError {
                                     kind: PoloniusErrorKind::UseAfterDrop,
@@ -1228,12 +1391,11 @@ impl<'a> PoloniusEngine<'a> {
                                     variable: borrowed_local,
                                     borrow: 0,
                                     message: format!(
-                                        "اقتراض متغير محذوف: '{}' تم حذفه ولكنك تحاول اقتراضه في {:?}",
-                                        var_name, point
+                                        "اقتراض متغير محذوف: {} تم حذفه ولكنك تحاول اقتراضه في {}",
+                                        var_name,
+                                        point.describe_ar()
                                     ),
-                                    suggestions: vec![
-                                        "لا تقتراض متغيراً تم حذفه".to_string(),
-                                    ],
+                                    suggestions: vec!["لا تقتراض متغيراً تم حذفه".to_string()],
                                 });
                             }
                         }
@@ -1279,7 +1441,7 @@ impl<'a> PoloniusEngine<'a> {
                 if let crate::mir::Instruction::StorageDead(local_id) = instr {
                     death_points.entry(*local_id).or_insert(point);
                 }
-                if let crate::mir::Instruction::Drop(place) = instr {
+                if let crate::mir::Instruction::Drop(place, _) = instr {
                     death_points.entry(place.local()).or_insert(point);
                 }
             }
@@ -1290,12 +1452,10 @@ impl<'a> PoloniusEngine<'a> {
             if let Some(origin) = borrow_origin.get(borrow_id) {
                 if let Some(&dead_point) = death_points.get(&origin.local()) {
                     if alive_points.contains(&dead_point) {
-                        let var_name = self
-                            .db
-                            .var_names
-                            .get(&origin.local())
-                            .cloned()
-                            .unwrap_or_else(|| format!("local_{}", origin.local()));
+                        let var_name = local_subject_ar(
+                            self.db.var_names.get(&origin.local()),
+                            origin.local(),
+                        );
 
                         self.errors.push(PoloniusError {
                             kind: PoloniusErrorKind::DanglingReference,
@@ -1303,8 +1463,9 @@ impl<'a> PoloniusEngine<'a> {
                             variable: origin.local(),
                             borrow: *borrow_id,
                             message: format!(
-                                "مرجع معلق: '{}' يُتلف في {:?} ولكن الاستعارة لا تزال حية",
-                                var_name, dead_point
+                                "مرجع معلق: {} يُتلف في {} ولكن الاستعارة لا تزال حية",
+                                var_name,
+                                dead_point.describe_ar()
                             ),
                             suggestions: vec![
                                 "تأكد من أن عمر المتغير المقترض أطول من عمر المرجع".to_string(),
@@ -1404,10 +1565,18 @@ fn collect_rvalue_locals_mir(rvalue: &crate::mir::Rvalue) -> Vec<LocalId> {
         crate::mir::Rvalue::Borrow(_, _, place) => {
             locals.push(place.local());
         }
-        crate::mir::Rvalue::FieldAccess { result_ty: _, object, .. } => {
+        crate::mir::Rvalue::FieldAccess {
+            result_ty: _,
+            object,
+            ..
+        } => {
             collect_operand_locals_mir(object, &mut locals);
         }
-        crate::mir::Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+        crate::mir::Rvalue::StructConstruct {
+            result_ty: _,
+            fields,
+            ..
+        } => {
             for (_, op) in fields {
                 collect_operand_locals_mir(op, &mut locals);
             }
@@ -1436,10 +1605,14 @@ fn collect_operand_locals_mir(op: &crate::mir::Operand, locals: &mut Vec<LocalId
 
 fn instruction_uses_local(instr: &Instruction, local: LocalId) -> bool {
     match instr {
-        Instruction::Assign(_, rvalue) => {
-            collect_rvalue_locals_mir(rvalue).contains(&local)
+        // The destination place is a use of the reference held in it: a store
+        // through `م.حقل` reads `م` to compute where to write. Ignoring it
+        // made a holder that is only ever written through look unused, so the
+        // loan never ended and a later legal move was rejected.
+        Instruction::Assign(place, rvalue) => {
+            place.local() == local || collect_rvalue_locals_mir(rvalue).contains(&local)
         }
-        Instruction::Drop(place) => place.local() == local,
+        Instruction::Drop(place, _) => place.local() == local,
         // StorageDead/StorageLive are NOT uses — they are declarations that the
         // variable's lifetime starts/ends.  Treating them as uses would make the
         // last-use computation return the StorageDead point, defeating the purpose
@@ -1669,7 +1842,7 @@ mod tests {
                     Place::local_only(1),
                     Rvalue::Borrow(TypeId(0), BorrowKind::Shared, Place::local_only(0)),
                 ),
-                Instruction::Drop(Place::local_only(0)),
+                Instruction::Drop(Place::local_only(0), crate::mir::DROP_ID_UNASSIGNED),
             ],
             terminator: Terminator::Return { value: None },
         };
@@ -1951,7 +2124,7 @@ impl BorrowSet {
 fn extract_used_local(instr: &crate::mir::Instruction) -> Option<LocalId> {
     match instr {
         crate::mir::Instruction::Assign(place, _) => Some(place.local()),
-        crate::mir::Instruction::Drop(place) => Some(place.local()),
+        crate::mir::Instruction::Drop(place, _) => Some(place.local()),
         _ => None,
     }
 }
@@ -2579,7 +2752,8 @@ mod borrow_set_tests {
         }));
         assert!(result.is_err(), "[ICE-030] must panic");
         if let Err(payload) = result {
-            let msg = payload.downcast_ref::<&str>()
+            let msg = payload
+                .downcast_ref::<&str>()
                 .expect("panic with literal string produces &str");
             assert!(msg.contains("[ICE-030]"), "Expected [ICE-030] in: {}", msg);
         }

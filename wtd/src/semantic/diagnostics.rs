@@ -23,6 +23,18 @@ pub enum SemanticErrorType {
     InvalidBreak,
     InvalidContinue,
     OwnershipError,
+    /// `AO-E30003-DIAGNOSTIC-CONTRACT-01`: a discovered function has no registered
+    /// ownership signature (compiler-internal registration gap) -> E30010.
+    OwnershipSignatureMissing,
+    /// `AO-E30003-DIAGNOSTIC-CONTRACT-01`: the called name resolves to no function at
+    /// all -> E20014. Never used for a name the analyzer already knows.
+    UnknownFunction,
+    /// `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: the name is declared in the standard
+    /// library prelude but this build registers no ownership signature and no
+    /// runtime backing for it -> E20024. It is neither `UnknownFunction` (the
+    /// declaration exists) nor `OwnershipSignatureMissing` (nothing is
+    /// mis-registered; the feature is absent).
+    UnsupportedStdlibOperation,
     DuplicateImpl,
     CannotDereference,
     InvalidTypeCast,

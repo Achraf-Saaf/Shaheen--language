@@ -9,10 +9,10 @@
 //! - Lifetime edge cases
 //! - Drop order edge cases
 
-use std::collections::HashMap;
 use shahin::intern::{InternPool, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 fn run_ownership_pass(source: &str) -> OwnershipPass {
     let lexer = shahin::lexer::Lexer::new(source);
@@ -31,7 +31,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -52,10 +54,10 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 // holder's last use" (loc > start never holds, so the borrow is reported
 // live forever). Same pattern as ownership_r3b::run_ownership_pass_with_spans.
 fn run_ownership_pass_with_spans(source: &str) -> OwnershipPass {
+    use shahin::ast_arena::Node;
     use shahin::convert::{convert_program_with_resolver, SourceSpanResolver};
     use shahin::intern::{Arena, SpanTable};
     use shahin::source_manager::{SourceManager, SourceSpan};
-    use shahin::ast_arena::Node;
 
     struct ManagerResolver<'a> {
         sm: &'a SourceManager,
@@ -65,13 +67,22 @@ fn run_ownership_pass_with_spans(source: &str) -> OwnershipPass {
             let file = self.sm.get(span.file)?;
             let sl = file.line_col(span.start)?;
             let el = file.line_col(span.end).unwrap_or(sl);
-            Some((sl.line as usize, sl.column as usize, el.line as usize, el.column as usize))
+            Some((
+                sl.line as usize,
+                sl.column as usize,
+                el.line as usize,
+                el.column as usize,
+            ))
         }
     }
 
     let id = FileId::new();
     let mut sm = SourceManager::new();
-    sm.add_file_with_id(id, std::path::PathBuf::from("r3b_edge_span.sha"), source.to_string());
+    sm.add_file_with_id(
+        id,
+        std::path::PathBuf::from("r3b_edge_span.sha"),
+        source.to_string(),
+    );
 
     let lexer = shahin::lexer::Lexer::new(source);
     let mut _session = shahin::compiler_session::CompilerSession::default();
@@ -93,7 +104,9 @@ fn run_ownership_pass_with_spans(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -124,7 +137,7 @@ fn edge_use_after_move_basic() {
         اطبع_نص(س); // ERROR: use after move
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Use-after-move should be caught");
 }
@@ -142,9 +155,12 @@ fn edge_use_after_move_in_function_call() {
         اطبع_نص(ب.قيمة); // ERROR: use after move
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "Use-after-move in function call should be caught");
+    assert!(
+        !pass.valid(),
+        "Use-after-move in function call should be caught"
+    );
 }
 
 #[test]
@@ -159,7 +175,7 @@ fn edge_use_after_move_in_loop() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Use-after-move in loop should be caught");
 }
@@ -187,9 +203,12 @@ fn edge_match_scrutinee_read_valid() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Match reads the scrutinee; a second match is valid");
+    assert!(
+        pass.valid(),
+        "Match reads the scrutinee; a second match is valid"
+    );
 }
 
 #[test]
@@ -204,7 +223,7 @@ fn edge_use_after_partial_move_field() {
         اطبع_نص(ب.حقل1); // ERROR: use of moved field
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Use of moved field should be caught");
 }
@@ -225,7 +244,7 @@ fn edge_double_free_prevention_move() {
         // Only b2 will be dropped - no double-free
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Move should prevent double-free");
 }
@@ -243,7 +262,7 @@ fn edge_double_free_prevention_function_move() {
         // Only function parameter will be dropped - no double-free
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Function move should prevent double-free");
 }
@@ -265,7 +284,7 @@ fn edge_dangling_reference_basic() {
         اطبع_عدد(*ب); // ERROR: dangling reference
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Dangling reference should be caught");
 }
@@ -279,7 +298,7 @@ fn edge_dangling_reference_from_function() {
         ارجع &س; // ERROR: return reference to local
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Return reference to local should be caught");
 }
@@ -299,7 +318,7 @@ fn edge_dangling_reference_in_struct() {
         // ح.مرجع is now dangling
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Storing reference to local should be caught");
 }
@@ -318,7 +337,7 @@ fn edge_borrow_mut_then_mut() {
         متغير ب2 = &م س; // ERROR: two mutable borrows
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Two mutable borrows should conflict");
 }
@@ -333,7 +352,7 @@ fn edge_borrow_mut_then_shared() {
         متغير ب2 = &س; // ERROR: mutable then shared
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Mutable then shared should conflict");
 }
@@ -348,7 +367,7 @@ fn edge_borrow_shared_then_mut() {
         متغير ب2 = &م س; // ERROR: shared then mutable
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Shared then mutable should conflict");
 }
@@ -363,7 +382,7 @@ fn edge_borrow_while_mutable() {
         س = 10; // ERROR: mutate while borrowed
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Mutate while borrowed should conflict");
 }
@@ -378,7 +397,7 @@ fn edge_move_while_borrowed() {
         متغير ص = س; // ERROR: move while borrowed
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Move while borrowed should conflict");
 }
@@ -398,7 +417,7 @@ fn edge_lifetime_nll_basic() {
         س = 10; // OK: borrow ended
     }
     "#;
-    
+
     let pass = run_ownership_pass_with_spans(source);
     assert!(pass.valid(), "NLL should allow mutation after last use");
 }
@@ -414,7 +433,7 @@ fn edge_lifetime_nll_invalid() {
         اطبع_عدد(*ب);
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Mutation before last use should conflict");
 }
@@ -433,9 +452,12 @@ fn edge_lifetime_nested_scopes() {
         اطبع_عدد(*ب);
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "Dangling reference across scopes should be caught");
+    assert!(
+        !pass.valid(),
+        "Dangling reference across scopes should be caught"
+    );
 }
 
 // ============================================================================
@@ -457,7 +479,7 @@ fn edge_drop_order_struct_fields() {
         // Drop order: حقل3, حقل2, حقل1
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Struct drop order should be deterministic");
 }
@@ -476,9 +498,12 @@ fn edge_drop_order_nested_structs() {
         // Drop order: داخلي.قيمة, داخلي, خارجي
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Nested struct drop order should be deterministic");
+    assert!(
+        pass.valid(),
+        "Nested struct drop order should be deterministic"
+    );
 }
 
 // ============================================================================
@@ -497,7 +522,7 @@ fn edge_partial_move_whole_struct_invalid() {
         متغير ب2 = ب; // ERROR: move whole after partial
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Move whole after partial should fail");
 }
@@ -514,9 +539,12 @@ fn edge_partial_move_other_field_valid() {
         اطبع_نص(ب.حقل2); // OK: other field still valid
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Using other fields after partial move should work");
+    assert!(
+        pass.valid(),
+        "Using other fields after partial move should work"
+    );
 }
 
 // ============================================================================
@@ -534,7 +562,7 @@ fn edge_reassign_after_move_valid() {
         اطبع_نص(س); // OK: reinitialized
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Reassign after move should work");
 }
@@ -549,7 +577,7 @@ fn edge_reassign_without_move_valid() {
         اطبع_عدد(س); // OK
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Reassign without move should work");
 }
@@ -568,16 +596,20 @@ fn edge_copy_type_after_move() {
         اطبع_عدد(س); // OK: copy type
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Copy type can be used after assignment");
 }
 
 #[test]
 fn edge_copy_type_in_struct() {
-    // Struct with copy type fields
+    // Struct with copy type fields, opted into `نسخ_مباشر`
+    // (ADR-OWNERSHIP-COPY-AUTHORITY-01, Option C: eligibility from §3.8 fields
+    // plus the §4.1 marker; an unmarked all-Copy struct is Move — see
+    // `tests/test_ownership_regression.rs::all_copy_struct_without_marker_is_move`).
     let source = r#"
     هيكل بيانات { حقل1: عدد حقل2: عدد }
+    تطبيق نسخ_مباشر لـ بيانات { }
     
     دالة foo() {
         متغير ب = بيانات { حقل1: 1 حقل2: 2 };
@@ -585,9 +617,13 @@ fn edge_copy_type_in_struct() {
         اطبع_عدد(ب.حقل1); // OK: copy type
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Struct with copy fields should work");
+    assert!(
+        pass.valid(),
+        "marked struct with copy fields should work: {:?}",
+        pass.diagnostics()
+    );
 }
 
 // ============================================================================
@@ -607,7 +643,7 @@ fn edge_function_param_move() {
         // b is moved - cannot use
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Function parameter move should be valid");
 }
@@ -624,7 +660,7 @@ fn edge_function_param_borrow() {
         اطبع_عدد(س); // OK: still owned
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Function parameter borrow should be valid");
 }
@@ -644,7 +680,7 @@ fn edge_return_move() {
         ارجع ب; // Move out
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Return move should be valid");
 }
@@ -658,7 +694,7 @@ fn edge_return_borrow_invalid() {
         ارجع &س; // ERROR
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Return borrow to local should fail");
 }
@@ -679,7 +715,7 @@ fn edge_closure_capture_by_move() {
         // s is moved - cannot use
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Closure capture by move should be valid");
 }
@@ -696,7 +732,7 @@ fn edge_closure_capture_by_borrow() {
         اطبع_عدد(س); // OK: still owned
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Closure capture by borrow should be valid");
 }

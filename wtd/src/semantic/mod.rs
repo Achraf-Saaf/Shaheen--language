@@ -1,17 +1,19 @@
 // المحلل الدلالي المُحسّن لمترجم لغة شاهين
 // Enhanced Semantic Analyzer for Shahin Compiler
 
-pub mod diagnostics;
 pub mod builtins;
+pub mod diagnostics;
 
-pub use diagnostics::{SemanticError, SemanticErrorType};
 pub use builtins::{builtin_ownership_signatures, builtin_return_type_name, std_trait_metadata};
+pub use diagnostics::{SemanticError, SemanticErrorType};
 
 use crate::ast::*;
 use crate::closure_capture::ClosureCaptureAnalyzer;
-use crate::diagnostic::{error_codes, ErrorCode};
 use crate::const_eval::{ConstExpr, ConstValue};
-use crate::ownership::{BorrowKind, LocalId, OwnershipSystem, ParamOwnership, FunctionOwnershipSignature};
+use crate::diagnostic::{error_codes, ErrorCode};
+use crate::ownership::{
+    BorrowKind, FunctionOwnershipSignature, LocalId, OwnershipSystem, ParamOwnership,
+};
 use std::collections::{HashMap, HashSet};
 
 // ==================== Type Classification for MIR ====================
@@ -118,16 +120,18 @@ pub enum ShahinType {
     Str,                                        // نص
     Void,                                       // فارغ
     Function(Vec<ShahinType>, Box<ShahinType>), // دالة (معاملات، نوع الإرجاع)
-    Future(Box<ShahinType>),                    // نوع مستقبلي (async)
-    Array(Box<ShahinType>, Option<ConstExpr>),  // مصفوفة (مع حجم ثابت اختياري للـ const generic)
-    Pointer(Box<ShahinType>),                   // مؤشر
-    Ref(Box<ShahinType>, bool),                 // استعارة (نوع، mutable)
-    Optional(Box<ShahinType>),                  // نوع اختياري (nullable) - Null Safety
-    Struct(String, Vec<(String, ShahinType)>),  // هيكل (الاسم، قائمة الحقول المرتبة)
-    Enum(String, Vec<EnumVariantInfo>),         // تعداد (اسم، معلومات المتغيرات)
-    EnumVariant(String, String),                // متغير تعداد (اسم النوع، اسم المتغير)
-    TypeVar(usize),                             // متغير نوع للاستدلال (Type Inference)
-    Generic(String, Vec<ShahinType>),           // نوع عام مثل Pair<T, U>
+    /// Function pointer originating from an extern declaration. Calling it is unsafe.
+    UnsafeFunction(Vec<ShahinType>, Box<ShahinType>),
+    Future(Box<ShahinType>),                   // نوع مستقبلي (async)
+    Array(Box<ShahinType>, Option<ConstExpr>), // مصفوفة (مع حجم ثابت اختياري للـ const generic)
+    Pointer(Box<ShahinType>),                  // مؤشر
+    Ref(Box<ShahinType>, bool),                // استعارة (نوع، mutable)
+    Optional(Box<ShahinType>),                 // نوع اختياري (nullable) - Null Safety
+    Struct(String, Vec<(String, ShahinType)>), // هيكل (الاسم، قائمة الحقول المرتبة)
+    Enum(String, Vec<EnumVariantInfo>),        // تعداد (اسم، معلومات المتغيرات)
+    EnumVariant(String, String),               // متغير تعداد (اسم النوع، اسم المتغير)
+    TypeVar(usize),                            // متغير نوع للاستدلال (Type Inference)
+    Generic(String, Vec<ShahinType>),          // نوع عام مثل Pair<T, U>
     // Thread Safety markers (similar to Rust's Send/Sync)
     Send, // نوع آمن للنقل بين الخيوط
     Sync, // نوع آمن للمشاركة بين الخيوط
@@ -135,15 +139,23 @@ pub enum ShahinType {
     Region(Box<ShahinType>), // نوع مُدار بواسطة region
     // Trait object for dynamic dispatch (I10)
     TraitObject(String), // dyn Trait
-    Unknown,                 // غير معروف
+    Unknown,             // غير معروف
 }
 
 /// RC2 (spec/03_operators.md §3.1): الفئة العددية المسموحة لمشغّل `+`.
 /// مطابقة تماماً لتعريف `ArenaTypeKind::is_numeric` في المسار الثاني.
 fn is_numeric_for_add(ty: &ShahinType) -> bool {
-    matches!(ty, ShahinType::Number | ShahinType::Float | ShahinType::Int32
-        | ShahinType::Int64 | ShahinType::Float32 | ShahinType::Float64
-        | ShahinType::Byte | ShahinType::Char)
+    matches!(
+        ty,
+        ShahinType::Number
+            | ShahinType::Float
+            | ShahinType::Int32
+            | ShahinType::Int64
+            | ShahinType::Float32
+            | ShahinType::Float64
+            | ShahinType::Byte
+            | ShahinType::Char
+    )
 }
 
 /// معلومات متغير التعداد
@@ -151,44 +163,70 @@ fn is_numeric_for_add(ty: &ShahinType) -> bool {
 /// This is the canonical TypeVar substitution function for I8.2 (Full Type Substitution).
 /// It walks the entire ShahinType tree and replaces any TypeVar(id) with the
 /// corresponding concrete type from `typevar_map`. Non-TypeVar types are cloned.
-pub fn substitute_type_vars_in_type(ty: &ShahinType, typevar_map: &std::collections::HashMap<usize, ShahinType>) -> ShahinType {
+pub fn substitute_type_vars_in_type(
+    ty: &ShahinType,
+    typevar_map: &std::collections::HashMap<usize, ShahinType>,
+) -> ShahinType {
     match ty {
-        ShahinType::TypeVar(id) => {
-            typevar_map.get(id).cloned().unwrap_or_else(|| ty.clone())
-        }
+        ShahinType::TypeVar(id) => typevar_map.get(id).cloned().unwrap_or_else(|| ty.clone()),
         ShahinType::Function(params, ret) => {
-            let mapped_params: Vec<ShahinType> = params.iter()
+            let mapped_params: Vec<ShahinType> = params
+                .iter()
                 .map(|p| substitute_type_vars_in_type(p, typevar_map))
                 .collect();
             let mapped_ret = substitute_type_vars_in_type(ret, typevar_map);
             ShahinType::Function(mapped_params, Box::new(mapped_ret))
         }
+        ShahinType::UnsafeFunction(params, ret) => {
+            let mapped_params: Vec<ShahinType> = params
+                .iter()
+                .map(|p| substitute_type_vars_in_type(p, typevar_map))
+                .collect();
+            let mapped_ret = substitute_type_vars_in_type(ret, typevar_map);
+            ShahinType::UnsafeFunction(mapped_params, Box::new(mapped_ret))
+        }
         ShahinType::Future(inner) => {
             ShahinType::Future(Box::new(substitute_type_vars_in_type(inner, typevar_map)))
         }
-        ShahinType::Array(inner, const_expr) => {
-            ShahinType::Array(Box::new(substitute_type_vars_in_type(inner, typevar_map)), const_expr.clone())
-        }
+        ShahinType::Array(inner, const_expr) => ShahinType::Array(
+            Box::new(substitute_type_vars_in_type(inner, typevar_map)),
+            const_expr.clone(),
+        ),
         ShahinType::Pointer(inner) => {
             ShahinType::Pointer(Box::new(substitute_type_vars_in_type(inner, typevar_map)))
         }
-        ShahinType::Ref(inner, is_mut) => {
-            ShahinType::Ref(Box::new(substitute_type_vars_in_type(inner, typevar_map)), *is_mut)
-        }
+        ShahinType::Ref(inner, is_mut) => ShahinType::Ref(
+            Box::new(substitute_type_vars_in_type(inner, typevar_map)),
+            *is_mut,
+        ),
         ShahinType::Optional(inner) => {
             ShahinType::Optional(Box::new(substitute_type_vars_in_type(inner, typevar_map)))
         }
         ShahinType::Struct(name, fields) => {
-            let mapped_fields: Vec<(String, ShahinType)> = fields.iter()
-                .map(|(fname, fty)| (fname.clone(), substitute_type_vars_in_type(fty, typevar_map)))
+            let mapped_fields: Vec<(String, ShahinType)> = fields
+                .iter()
+                .map(|(fname, fty)| {
+                    (
+                        fname.clone(),
+                        substitute_type_vars_in_type(fty, typevar_map),
+                    )
+                })
                 .collect();
             ShahinType::Struct(name.clone(), mapped_fields)
         }
         ShahinType::Enum(name, variants) => {
-            let mapped_variants: Vec<EnumVariantInfo> = variants.iter()
+            let mapped_variants: Vec<EnumVariantInfo> = variants
+                .iter()
                 .map(|v| {
-                    let mapped_fields: Vec<(Option<String>, ShahinType)> = v.fields.iter()
-                        .map(|(oname, oty)| (oname.clone(), substitute_type_vars_in_type(oty, typevar_map)))
+                    let mapped_fields: Vec<(Option<String>, ShahinType)> = v
+                        .fields
+                        .iter()
+                        .map(|(oname, oty)| {
+                            (
+                                oname.clone(),
+                                substitute_type_vars_in_type(oty, typevar_map),
+                            )
+                        })
                         .collect();
                     EnumVariantInfo {
                         name: v.name.clone(),
@@ -200,7 +238,8 @@ pub fn substitute_type_vars_in_type(ty: &ShahinType, typevar_map: &std::collecti
             ShahinType::Enum(name.clone(), mapped_variants)
         }
         ShahinType::Generic(name, args) => {
-            let mapped_args: Vec<ShahinType> = args.iter()
+            let mapped_args: Vec<ShahinType> = args
+                .iter()
                 .map(|a| substitute_type_vars_in_type(a, typevar_map))
                 .collect();
             ShahinType::Generic(name.clone(), mapped_args)
@@ -208,9 +247,7 @@ pub fn substitute_type_vars_in_type(ty: &ShahinType, typevar_map: &std::collecti
         ShahinType::Region(inner) => {
             ShahinType::Region(Box::new(substitute_type_vars_in_type(inner, typevar_map)))
         }
-        ShahinType::TraitObject(trait_name) => {
-            ShahinType::TraitObject(trait_name.clone())
-        }
+        ShahinType::TraitObject(trait_name) => ShahinType::TraitObject(trait_name.clone()),
         // All primitive types and others: return as-is
         _ => ty.clone(),
     }
@@ -221,7 +258,7 @@ pub fn substitute_type_vars_in_type(ty: &ShahinType, typevar_map: &std::collecti
 pub struct EnumVariantInfo {
     pub name: String,
     pub fields: Vec<(Option<String>, ShahinType)>, // قائمة الحقول (اسم اختياري، نوع)
-    pub discriminant: i64, // القيمة المميزة (معرف التفرع)
+    pub discriminant: i64,                         // القيمة المميزة (معرف التفرع)
 }
 
 impl PartialEq for EnumVariantInfo {
@@ -255,6 +292,26 @@ pub use crate::trait_checker::GenericParamInfo;
 pub type StructOffsetMap = HashMap<String, u64>;
 
 impl ShahinType {
+    pub fn is_builtin_collection_name(name: &str) -> bool {
+        let normalized = crate::trait_checker::normalize_arabic_name(name).to_lowercase();
+        matches!(normalized.as_str(), "قائمة" | "list" | "خريطة" | "map")
+    }
+
+    pub fn is_builtin_collection_type(name: &str, arity: usize) -> bool {
+        let normalized = crate::trait_checker::normalize_arabic_name(name).to_lowercase();
+        (matches!(normalized.as_str(), "قائمة" | "list") && arity == 1)
+            || (matches!(normalized.as_str(), "خريطة" | "map") && arity == 2)
+    }
+
+    pub fn is_builtin_collection(&self) -> bool {
+        match self {
+            ShahinType::Generic(name, params) => {
+                Self::is_builtin_collection_type(name, params.len())
+            }
+            _ => false,
+        }
+    }
+
     /// حساب حجم النوع بالبايتات
     pub fn get_size(&self) -> u64 {
         match self {
@@ -348,6 +405,16 @@ impl std::fmt::Display for ShahinType {
             ShahinType::Void => write!(f, "فارغ"),
             ShahinType::Function(params, ret) => {
                 write!(f, "دالة(")?;
+                for (i, p) in params.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", p)?;
+                }
+                write!(f, ") -> {}", ret)
+            }
+            ShahinType::UnsafeFunction(params, ret) => {
+                write!(f, "غير_آمن دالة(")?;
                 for (i, p) in params.iter().enumerate() {
                     if i > 0 {
                         write!(f, ", ")?;
@@ -475,7 +542,7 @@ impl ShahinType {
 
             // Functions are Send if they have no captured state
             // (simplified - treat as false for safety)
-            ShahinType::Function(_, _) => false,
+            ShahinType::Function(_, _) | ShahinType::UnsafeFunction(_, _) => false,
 
             // Futures are Send if their output is Send
             ShahinType::Future(inner) => inner.is_send_safe(),
@@ -536,7 +603,7 @@ impl ShahinType {
             | ShahinType::Void => true,
 
             // Functions are not Sync (they have captured state)
-            ShahinType::Function(_, _) => false,
+            ShahinType::Function(_, _) | ShahinType::UnsafeFunction(_, _) => false,
 
             // Futures are Sync if their output is Sync
             ShahinType::Future(inner) => inner.is_sync_safe(),
@@ -615,6 +682,33 @@ impl ShahinType {
         )
     }
 
+    fn needs_drop_for_collection_access(&self) -> bool {
+        match self {
+            // Spec 04_ownership.md §3.6: a raw pointer owns nothing; only heap
+            // owners (strings, arrays, aggregates containing them) need drop.
+            ShahinType::Pointer(..) => false,
+            ShahinType::Str | ShahinType::Array(..) => true,
+            ShahinType::Struct(_, fields) => fields
+                .iter()
+                .any(|(_, field_type)| field_type.needs_drop_for_collection_access()),
+            ShahinType::Enum(_, variants) => variants.iter().any(|variant| {
+                variant
+                    .fields
+                    .iter()
+                    .any(|(_, field_type)| field_type.needs_drop_for_collection_access())
+            }),
+            ShahinType::Optional(inner) => inner.needs_drop_for_collection_access(),
+            ShahinType::Generic(name, params) => {
+                ShahinType::is_builtin_collection_type(name, params.len())
+                    || params
+                        .iter()
+                        .any(ShahinType::needs_drop_for_collection_access)
+            }
+            ShahinType::TypeVar(_) | ShahinType::Unknown => true,
+            _ => false,
+        }
+    }
+
     pub fn string(&self) -> String {
         format!("{}", self)
     }
@@ -658,14 +752,14 @@ impl ShahinType {
             // Arrays - elements determine behavior
             ShahinType::Array(..) => SemanticTypeKind::Move,
 
-            // Pointers - move semantics
-            ShahinType::Pointer(_) => SemanticTypeKind::Move,
+            // Raw pointers - a non-owning address (spec §3.6): Copy, no drop.
+            ShahinType::Pointer(_) => SemanticTypeKind::Copy,
 
             // Optionals - move semantics
             ShahinType::Optional(_) => SemanticTypeKind::Move,
 
             // Functions - move semantics
-            ShahinType::Function(_, _) => SemanticTypeKind::Move,
+            ShahinType::Function(_, _) | ShahinType::UnsafeFunction(_, _) => SemanticTypeKind::Move,
 
             // Futures - move semantics
             ShahinType::Future(_) => SemanticTypeKind::Move,
@@ -717,7 +811,7 @@ pub struct Scope {
     variables: HashMap<String, Variable>,
     // Canonical: LocalId-based tracking (INV-MD36: no semantic decision on raw String)
     variables_by_id: HashMap<LocalId, Variable>,
-    next_local_id: usize,  // Counter for generating LocalIds
+    next_local_id: usize, // Counter for generating LocalIds
     parent: Option<Box<Scope>>,
 }
 
@@ -793,7 +887,11 @@ impl Scope {
         self.variables_by_id
             .get(&local_id)
             .map(|v| v.name.clone())
-            .or_else(|| self.parent.as_ref().and_then(|p| p.get_name_by_id(local_id)))
+            .or_else(|| {
+                self.parent
+                    .as_ref()
+                    .and_then(|p| p.get_name_by_id(local_id))
+            })
     }
 
     /// Replace an existing variable's type (or insert if absent).
@@ -815,7 +913,9 @@ impl Scope {
 
     /// Get variable by LocalId from this scope only (no parent traversal)
     fn get_immediate_by_id(&self, local_id: LocalId) -> Option<ShahinType> {
-        self.variables_by_id.get(&local_id).map(|v| v.var_type.clone())
+        self.variables_by_id
+            .get(&local_id)
+            .map(|v| v.var_type.clone())
     }
 
     /// Check if variable exists in this scope only (legacy String-based)
@@ -887,6 +987,9 @@ pub struct SemanticAnalyzer {
     current_function_return: Option<ShahinType>,
     in_loop: bool,
     in_async: bool,
+    /// Nesting depth for explicit `unsafe { ... }` blocks. Raw-pointer
+    /// dereferences are rejected unless this depth is nonzero.
+    unsafe_depth: usize,
     arena: crate::semantic_arena::SemanticArena,
     // Store instantiated generic types for MIR generation (legacy String-based)
     instantiated_struct_types: HashMap<String, ShahinType>,
@@ -920,6 +1023,11 @@ pub struct SemanticAnalyzer {
     // ==================== نظام الوحدات (Module System) ====================
     /// رأس المكتبة القياسية (يُضاف للملفات المستوردة)
     stdlib_header: String,
+    /// `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: the prelude names this build does
+    /// not implement, computed once from `stdlib_header` on first use. The
+    /// authority is the prelude text plus `builtin_registry::is_builtin`, so the
+    /// supported and unsupported halves cannot drift apart.
+    stdlib_unsupported: Option<HashSet<String>>,
     /// تتبع الاستيرادات للدوائر
     import_stack: Vec<String>,
     /// تخزين برامج الملفات المستوردة لتوليد الكود
@@ -936,14 +1044,21 @@ pub struct SemanticAnalyzer {
 
     // ==================== نظام الملكية والمراجع (Ownership) ====================
     ownership: OwnershipSystem,
-    // Track LocalIds for variables (name -> LocalId)
-    var_local_ids: HashMap<String, LocalId>,
+    // Track LocalIds for variables (name -> LocalId), one map per function body
+    // so a callee name never reuses the caller's binding.
+    var_local_id_scopes: Vec<HashMap<String, LocalId>>,
     // Counter for generating new LocalIds
     next_local_id: usize,
     // Track reference targets: ref_var_name -> borrowed_var_name (legacy String-based)
     ref_targets: HashMap<String, String>,
     // I11.0.5 Phase 4.4A.2: Canonical identity-based reference targets
     ref_targets_by_id: HashMap<LocalId, LocalId>,
+
+    // ADR-OWNERSHIP-ARGUMENT-TRANSFER-01: LocalIds bound to by-value function
+    // parameters. A parameter is caller memory, so it is never consumed: reading
+    // it (assignment, declaration-initializer, return) is a read, and the owning
+    // destination gets its own duplicate.
+    byval_param_local_ids: HashSet<LocalId>,
 
     // Track extern function names for special ownership handling
     extern_functions: HashSet<String>,
@@ -967,7 +1082,11 @@ pub struct SemanticAnalyzer {
     pending_structs: Vec<(String, Vec<(String, ShahinType)>)>,
     pending_enums: Vec<(String, Vec<EnumVariantInfo>)>,
     pending_traits: Vec<(String, TraitInfo)>,
-    pending_trait_impls: Vec<(String, String, HashMap<String, (Vec<ShahinType>, ShahinType)>)>,
+    pending_trait_impls: Vec<(
+        String,
+        String,
+        HashMap<String, (Vec<ShahinType>, ShahinType)>,
+    )>,
     pending_generic_functions: Vec<(String, Vec<GenericParamInfo>)>,
     pending_generic_structs: Vec<(String, Vec<GenericParamInfo>)>,
     pending_generic_enums: Vec<(String, Vec<GenericParamInfo>)>,
@@ -994,7 +1113,7 @@ pub struct TraitInfo {
 #[derive(Debug, Clone)]
 pub struct AssociatedTypeInfo {
     pub name: String,
-    pub bounds: Vec<String>,                                // قيود النوع
+    pub bounds: Vec<String>,                                  // قيود النوع
     pub default_type: Option<crate::type_id::CompilerTypeId>, // النوع الافتراضي (TypeId)
 }
 
@@ -1150,6 +1269,7 @@ impl SemanticAnalyzer {
             current_function_return: None,
             in_loop: false,
             in_async: false,
+            unsafe_depth: 0,
             arena_for_analysis: None,
             pending_functions: Vec::new(),
             pending_struct_methods: HashMap::new(),
@@ -1186,12 +1306,14 @@ impl SemanticAnalyzer {
             // نظام الملكية والمراجع
             ownership: OwnershipSystem::new(),
             // Track LocalIds for variables
-            var_local_ids: HashMap::new(),
+            var_local_id_scopes: vec![HashMap::new()],
             next_local_id: 0,
             // Track reference targets for dangling reference detection (legacy String-based)
             ref_targets: HashMap::new(),
             // I11.0.5 Phase 4.4A.2: Canonical identity-based reference targets
             ref_targets_by_id: HashMap::new(),
+            // ADR-OWNERSHIP-ARGUMENT-TRANSFER-01: by-value parameter LocalIds
+            byval_param_local_ids: HashSet::new(),
             // Track extern function names
             extern_functions: HashSet::new(),
             // Runtime ABI verification registry
@@ -1204,6 +1326,7 @@ impl SemanticAnalyzer {
             // نظام الـ Drop (Destructors) - I11.0.5 Phase 4.4B.2.3: custom_destructors removed
             // نظام الوحدات
             stdlib_header: String::new(),
+            stdlib_unsupported: None,
             import_stack: Vec::new(),
             imported_programs: Vec::new(),
             public_symbols: HashSet::new(),
@@ -1228,37 +1351,94 @@ impl SemanticAnalyzer {
         // Pre-register self-hosted compiler structs so forward references resolve
         // (parser/type_parser.sha uses &محلل before parser/parser.sha defines the struct)
         let tiar_fields = vec![
-            ("الانواع".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
-            ("القيم".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
-            ("نطاق_اسطر".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
-            ("نطاق_اعمده".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
+            (
+                "الانواع".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
+            (
+                "القيم".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
+            (
+                "نطاق_اسطر".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
+            (
+                "نطاق_اعمده".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
             ("الموقع".to_string(), ShahinType::Number),
         ];
-        let _ = result.scopes[0].define("تيار_مفردات".to_string(), ShahinType::Struct("تيار_مفردات".to_string(), tiar_fields.clone()));
-        result.pending_structs.push(("تيار_مفردات".to_string(), tiar_fields.clone()));
+        let _ = result.scopes[0].define(
+            "تيار_مفردات".to_string(),
+            ShahinType::Struct("تيار_مفردات".to_string(), tiar_fields.clone()),
+        );
+        result
+            .pending_structs
+            .push(("تيار_مفردات".to_string(), tiar_fields.clone()));
 
         let majmo3_fields = vec![
-            ("الرموز".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
-            ("الرسائل".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
-            ("الاسطر".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
-            ("الاعمده".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
-            ("المستويات".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
+            (
+                "الرموز".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
+            (
+                "الرسائل".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
+            (
+                "الاسطر".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
+            (
+                "الاعمده".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
+            (
+                "المستويات".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
             ("العدد".to_string(), ShahinType::Number),
         ];
-        let _ = result.scopes[0].define("مجمع_تشخيصات".to_string(), ShahinType::Struct("مجمع_تشخيصات".to_string(), majmo3_fields.clone()));
-        result.pending_structs.push(("مجمع_تشخيصات".to_string(), majmo3_fields.clone()));
+        let _ = result.scopes[0].define(
+            "مجمع_تشخيصات".to_string(),
+            ShahinType::Struct("مجمع_تشخيصات".to_string(), majmo3_fields.clone()),
+        );
+        result
+            .pending_structs
+            .push(("مجمع_تشخيصات".to_string(), majmo3_fields.clone()));
 
         let mohallil_fields = vec![
-            ("التيار".to_string(), ShahinType::Ref(Box::new(ShahinType::Struct("تيار_مفردات".to_string(), tiar_fields.clone())), false)),
-            ("المشخصات".to_string(), ShahinType::Struct("مجمع_تشخيصات".to_string(), majmo3_fields.clone())),
-            ("التعبيرات".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
-            ("البيانات".to_string(), ShahinType::Array(Box::new(ShahinType::Unknown), None)),
+            (
+                "التيار".to_string(),
+                ShahinType::Ref(
+                    Box::new(ShahinType::Struct(
+                        "تيار_مفردات".to_string(),
+                        tiar_fields.clone(),
+                    )),
+                    false,
+                ),
+            ),
+            (
+                "المشخصات".to_string(),
+                ShahinType::Struct("مجمع_تشخيصات".to_string(), majmo3_fields.clone()),
+            ),
+            (
+                "التعبيرات".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
+            (
+                "البيانات".to_string(),
+                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            ),
             ("عدد_التعبيرات".to_string(), ShahinType::Number),
             ("عدد_البيانات".to_string(), ShahinType::Number),
         ];
         let mohallil_type = ShahinType::Struct("محلل".to_string(), mohallil_fields.clone());
         let _ = result.scopes[0].define("محلل".to_string(), mohallil_type);
-        result.pending_structs.push(("محلل".to_string(), mohallil_fields));
+        result
+            .pending_structs
+            .push(("محلل".to_string(), mohallil_fields));
 
         // Pre-register self-host helper functions (for forward references)
         // Only register if not already defined in the scope
@@ -1266,8 +1446,16 @@ impl SemanticAnalyzer {
             ("هل_لاحقه", vec![ShahinType::Number], ShahinType::Boolean),
             ("هل_حرف_رقم", vec![ShahinType::Number], ShahinType::Boolean),
             ("هل_حرف_نص", vec![ShahinType::Number], ShahinType::Boolean),
-            ("هل_حرف_منطقي", vec![ShahinType::Number], ShahinType::Boolean),
-            ("اولويه_المفرده", vec![ShahinType::Number], ShahinType::Number),
+            (
+                "هل_حرف_منطقي",
+                vec![ShahinType::Number],
+                ShahinType::Boolean,
+            ),
+            (
+                "اولويه_المفرده",
+                vec![ShahinType::Number],
+                ShahinType::Number,
+            ),
         ];
         for (name, params, ret) in helper_functions {
             if !result.scopes[0].contains(name) {
@@ -1290,27 +1478,34 @@ impl SemanticAnalyzer {
     // إضافة السمات القياسية (Debug, Clone, Copy)
     fn register_std_traits(&mut self) {
         for meta in crate::semantic::builtins::std_trait_metadata() {
-            let methods = meta.methods.iter().map(|m| TraitMethodInfo {
-                name: m.name.to_string(),
-                parameters: vec![],
-                return_type: match m.return_type {
-                    "void" => ShahinType::Void,
-                    "string" => ShahinType::Str,
-                    "unknown" => ShahinType::Unknown,
-                    _ => ShahinType::Unknown,
+            let methods = meta
+                .methods
+                .iter()
+                .map(|m| TraitMethodInfo {
+                    name: m.name.to_string(),
+                    parameters: vec![],
+                    return_type: match m.return_type {
+                        "void" => ShahinType::Void,
+                        "string" => ShahinType::Str,
+                        "unknown" => ShahinType::Unknown,
+                        _ => ShahinType::Unknown,
+                    },
+                    has_default_impl: m.has_default_impl,
+                })
+                .collect();
+            self.add_trait(
+                meta.name.to_string(),
+                TraitInfo {
+                    name: meta.name.to_string(),
+                    trait_id: None,
+                    methods,
+                    has_default_impl: meta.has_default_impl,
+                    bounds: vec![],
+                    where_clause: None,
+                    is_object_safe: meta.is_object_safe,
+                    associated_types: vec![],
                 },
-                has_default_impl: m.has_default_impl,
-            }).collect();
-            self.add_trait(meta.name.to_string(), TraitInfo {
-                name: meta.name.to_string(),
-                trait_id: None,
-                methods,
-                has_default_impl: meta.has_default_impl,
-                bounds: vec![],
-                where_clause: None,
-                is_object_safe: meta.is_object_safe,
-                associated_types: vec![],
-            });
+            );
         }
 
         println!("  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة");
@@ -1334,7 +1529,9 @@ impl SemanticAnalyzer {
                     ShahinType::TypeVar(id)
                 }
             }
-            ShahinType::Array(inner, size) => ShahinType::Array(Box::new(self.resolve_type(*inner)), size),
+            ShahinType::Array(inner, size) => {
+                ShahinType::Array(Box::new(self.resolve_type(*inner)), size)
+            }
             ShahinType::Pointer(inner) => ShahinType::Pointer(Box::new(self.resolve_type(*inner))),
             ShahinType::Optional(inner) => {
                 ShahinType::Optional(Box::new(self.resolve_type(*inner)))
@@ -1346,6 +1543,11 @@ impl SemanticAnalyzer {
                 let r_params = params.into_iter().map(|p| self.resolve_type(p)).collect();
                 let r_ret = Box::new(self.resolve_type(*ret));
                 ShahinType::Function(r_params, r_ret)
+            }
+            ShahinType::UnsafeFunction(params, ret) => {
+                let r_params = params.into_iter().map(|p| self.resolve_type(p)).collect();
+                let r_ret = Box::new(self.resolve_type(*ret));
+                ShahinType::UnsafeFunction(r_params, r_ret)
             }
             _ => ty,
         }
@@ -1384,6 +1586,14 @@ impl SemanticAnalyzer {
                     .collect();
                 let fresh_ret = self.freshen_type_internal(*ret, mapping);
                 ShahinType::Function(fresh_params, Box::new(fresh_ret))
+            }
+            ShahinType::UnsafeFunction(params, ret) => {
+                let fresh_params = params
+                    .into_iter()
+                    .map(|p| self.freshen_type_internal(p, mapping))
+                    .collect();
+                let fresh_ret = self.freshen_type_internal(*ret, mapping);
+                ShahinType::UnsafeFunction(fresh_params, Box::new(fresh_ret))
             }
             ShahinType::Array(inner, size) => {
                 ShahinType::Array(Box::new(self.freshen_type_internal(*inner, mapping)), size)
@@ -1562,6 +1772,126 @@ impl SemanticAnalyzer {
         false
     }
 
+    /// ADR-OWNERSHIP-COPY-AUTHORITY-01 (Option C), unified by WP-L1: this is the
+    /// ONE Copy/Move predicate for value transfer, and it answers with the same
+    /// rules the canonical carrier uses (`SemanticArena::type_properties_for_kind`):
+    /// Copy iff the value is a true Copy scalar/builtin (`مؤشر` and an استعارة
+    /// included, spec §3.6), or a struct that is BOTH structurally eligible (all
+    /// fields Copy, spec §3.8) AND opted in by implementing `نسخ_مباشر` (spec
+    /// §4.1), or an enum/Option whose payloads are all Copy (spec §3.9).
+    ///
+    /// Everything else is Move — `نص` above all (spec §3.3: a heap string is
+    /// moved by assignment, never copied), plus `Unknown`/`TypeVar`, arrays,
+    /// functions and a struct whose field list cannot be resolved.
+    ///
+    /// Before this package the transfer predicate opened with
+    /// `ShahinType::is_primitive()`, which groups `نص` with the scalars, so the
+    /// front end called a string assignment a Copy while the carrier recorded a
+    /// Move: the same transfer had two authorities and the front-end `E30003`
+    /// for it never existed — the gate alone reported it. One predicate, one
+    /// answer; `is_copy_field_inner` is that predicate and is used verbatim.
+    fn is_copy_for_move(&mut self, ty: &ShahinType) -> bool {
+        let resolved = self.resolve_type(ty.clone());
+        self.is_copy_field_inner(&resolved, 0)
+    }
+
+    /// ADR-OWNERSHIP-ARGUMENT-TRANSFER-01 (spec §4.2, §12): is this identifier a
+    /// by-value parameter of the enclosing function?
+    ///
+    /// A call argument is caller memory: the ABI hands the callee a copy of the
+    /// caller's representation, so the callee never consumes what it received.
+    /// A transfer whose *source* is a parameter is therefore a read plus a
+    /// duplicate into the destination — not a move of the parameter. Without this
+    /// carve-out, `دالة foo(س: نص) { متغير ص = س; اطبع_نص(س) }` was a false
+    /// `E30003`: the declaration path marked `س` moved and the second read
+    /// reported use-after-move. The genuine `تحرير(س)` release stays rejected
+    /// (`DBLFREE-RELEASE-U1`/`-R1`), and the gate already skips parameter-rooted
+    /// places in the R2 state machine and the UAM scan (continuation 20).
+    fn is_byval_param(&self, name: &str) -> bool {
+        self.local_id_for(name)
+            .map(|id| self.byval_param_local_ids.contains(&id))
+            .unwrap_or(false)
+    }
+
+    /// THE Copy/Move predicate (spec §3.3/§3.6/§3.8/§3.9), used for struct-field
+    /// eligibility and for top-level value transfer alike. `نص` is Move here and
+    /// everywhere: it owns heap data (§3.3), while `ShahinType::is_primitive`
+    /// groups it with the scalars only for legacy type-shape questions. A raw
+    /// `مؤشر` IS Copy (§3.6: a non-owning address), so a struct may opt into
+    /// `نسخ_مباشر` with pointer fields without claiming ownership of the pointee.
+    fn is_copy_field_inner(&mut self, ty: &ShahinType, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
+        let resolved = self.resolve_type(ty.clone());
+        match &resolved {
+            ShahinType::Number
+            | ShahinType::Int32
+            | ShahinType::Int64
+            | ShahinType::Float
+            | ShahinType::Float32
+            | ShahinType::Float64
+            | ShahinType::Boolean
+            | ShahinType::Char
+            | ShahinType::Byte
+            | ShahinType::Void
+            | ShahinType::Ref(_, _)
+            | ShahinType::Pointer(_) => true,
+            ShahinType::Struct(name, fields) => {
+                if !self.implements_copy_marker(name) {
+                    return false;
+                }
+                let field_types: Vec<ShahinType> = if fields.is_empty() {
+                    match self.get_struct(name) {
+                        Some(declared) => declared.into_iter().map(|(_, ft)| ft).collect(),
+                        None => return false,
+                    }
+                } else {
+                    fields.iter().map(|(_, ft)| ft.clone()).collect()
+                };
+                field_types
+                    .iter()
+                    .all(|ft| self.is_copy_field_inner(ft, depth + 1))
+            }
+            ShahinType::Optional(inner) => self.is_copy_field_inner(inner, depth + 1),
+            ShahinType::Enum(name, variants) => {
+                let payload_types: Vec<ShahinType> = if variants.is_empty() {
+                    match self.get_enum(name) {
+                        Some(declared) => declared
+                            .into_iter()
+                            .flat_map(|variant| variant.fields.into_iter().map(|(_, ty)| ty))
+                            .collect(),
+                        None => return false,
+                    }
+                } else {
+                    variants
+                        .iter()
+                        .flat_map(|variant| variant.fields.iter().map(|(_, ty)| ty.clone()))
+                        .collect()
+                };
+                payload_types
+                    .iter()
+                    .all(|ty| self.is_copy_field_inner(ty, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// Does `struct_name` implement the opt-in Copy marker `نسخ_مباشر`?
+    /// In the arena-backed path this is the arena's marker registry (which
+    /// records method-less impls); otherwise the pending impl list is used.
+    fn implements_copy_marker(&self, struct_name: &str) -> bool {
+        let normalized = Self::normalize_arabic_name(struct_name);
+        if let Some(arena) = self.arena_for_analysis {
+            unsafe { (*arena).struct_has_copy_marker(&normalized) }
+        } else {
+            self.pending_trait_impls.iter().any(|(t, s, _)| {
+                Self::normalize_arabic_name(t) == "نسخ_مباشر"
+                    && Self::normalize_arabic_name(s) == normalized
+            })
+        }
+    }
+
     /// Check standard (built-in) traits
     fn check_standard_trait(&self, ty: &ShahinType, trait_name: &str) -> bool {
         let type_name = match ty {
@@ -1576,8 +1906,12 @@ impl SemanticAnalyzer {
             ShahinType::Byte => "بايت",
             ShahinType::Str => "نص",
             ShahinType::Void => "فارغ",
-            ShahinType::Struct(name, _) => return crate::trait_checker::check_standard_trait(name, trait_name),
-            ShahinType::Enum(name, _) => return crate::trait_checker::check_standard_trait(name, trait_name),
+            ShahinType::Struct(name, _) => {
+                return crate::trait_checker::check_standard_trait(name, trait_name)
+            }
+            ShahinType::Enum(name, _) => {
+                return crate::trait_checker::check_standard_trait(name, trait_name)
+            }
             _ => return false,
         };
         crate::trait_checker::check_standard_trait(type_name, trait_name)
@@ -1595,18 +1929,20 @@ impl SemanticAnalyzer {
         if !visited.insert(normalized.clone()) {
             return true;
         }
-        
+
         // Use canonical path only
-        let canonical_result = self.with_arena(|arena| {
-            if arena.get_symbol_trait_info_registry().is_empty() {
-                return None;
-            }
-            let symbol_table = &arena.symbols;
-            let trait_id = symbol_table.lookup_trait_by_name(trait_name)?;
-            let trait_registry = arena.get_symbol_trait_info_registry();
-            let trait_info = trait_registry.get(&trait_id)?;
-            Some(trait_info.clone())
-        }).flatten();
+        let canonical_result = self
+            .with_arena(|arena| {
+                if arena.get_symbol_trait_info_registry().is_empty() {
+                    return None;
+                }
+                let symbol_table = &arena.symbols;
+                let trait_id = symbol_table.lookup_trait_by_name(trait_name)?;
+                let trait_registry = arena.get_symbol_trait_info_registry();
+                let trait_info = trait_registry.get(&trait_id)?;
+                Some(trait_info.clone())
+            })
+            .flatten();
 
         let trait_info = match canonical_result {
             Some(info) => info,
@@ -1644,7 +1980,10 @@ impl SemanticAnalyzer {
             let mut visited = std::collections::HashSet::new();
             if !self.check_super_traits_recursive(ty, bound, &mut visited) {
                 self.add_error(
-                    format!("النوع '{}' لا يطبق جميع متطلبات السمات الأم للسمة '{}'", ty, bound),
+                    format!(
+                        "النوع '{}' لا يطبق جميع متطلبات السمات الأم للسمة '{}'",
+                        ty, bound
+                    ),
                     span,
                     SemanticErrorType::TypeMismatch,
                 );
@@ -1724,6 +2063,15 @@ impl SemanticAnalyzer {
                 }
                 self.unify(*r1, *r2, span)
             }
+            (ShahinType::UnsafeFunction(p1, r1), ShahinType::UnsafeFunction(p2, r2)) => {
+                if p1.len() != p2.len() {
+                    return false;
+                }
+                p1.iter()
+                    .zip(p2.iter())
+                    .all(|(a, b)| self.unify(a.clone(), b.clone(), span))
+                    && self.unify(*r1, *r2, span)
+            }
             (ShahinType::Unknown, _) | (_, ShahinType::Unknown) => true,
             // Numeric type coercions: allow implicit conversion between numeric types
             // Number/Int64 can be coerced to Byte, Char, Int32
@@ -1784,6 +2132,10 @@ impl SemanticAnalyzer {
                 params.iter().any(|p| self.occurs_in(type_var_id, p))
                     || self.occurs_in(type_var_id, ret)
             }
+            ShahinType::UnsafeFunction(params, ret) => {
+                params.iter().any(|p| self.occurs_in(type_var_id, p))
+                    || self.occurs_in(type_var_id, ret)
+            }
             ShahinType::Struct(_, fields) => {
                 fields.iter().any(|(_, ft)| self.occurs_in(type_var_id, ft))
             }
@@ -1810,8 +2162,14 @@ impl SemanticAnalyzer {
         let mut depth = 0;
         for c in params_str.chars() {
             match c {
-                '<' => { depth += 1; current.push(c); }
-                '>' => { depth -= 1; current.push(c); }
+                '<' => {
+                    depth += 1;
+                    current.push(c);
+                }
+                '>' => {
+                    depth -= 1;
+                    current.push(c);
+                }
                 ',' if depth == 0 => {
                     parts.push(current.trim().to_string());
                     current = String::new();
@@ -2067,14 +2425,16 @@ impl SemanticAnalyzer {
             "حرف" | "char" | "Character" => ShahinType::Char,
             "بايت" | "byte" | "u8" => ShahinType::Byte,
             "نص" | "string" => ShahinType::Str,
-            "فارغ" | "void" => ShahinType::Void,
+            "فارغ" | "فراغ" | "void" => ShahinType::Void,
             "اختياري" | "option" | "Optional" => {
                 ShahinType::Optional(Box::new(ShahinType::Unknown))
             }
             "مؤشر" | "pointer" | "Pointer" => {
                 ShahinType::Pointer(Box::new(ShahinType::Unknown))
             }
-            "مصفوفة" | "array" | "Array" => ShahinType::Array(Box::new(ShahinType::Unknown), None),
+            "مصفوفة" | "array" | "Array" => {
+                ShahinType::Array(Box::new(ShahinType::Unknown), None)
+            }
             "مستقبل" | "future" | "Future" => {
                 ShahinType::Future(Box::new(ShahinType::Unknown))
             }
@@ -2103,7 +2463,8 @@ impl SemanticAnalyzer {
 
     // Legacy method for backward compatibility during transition
     pub fn errors(&self) -> Vec<String> {
-        self.diagnostics.diagnostics()
+        self.diagnostics
+            .diagnostics()
             .iter()
             .map(|d| d.message.clone())
             .collect()
@@ -2144,6 +2505,9 @@ impl SemanticAnalyzer {
             SemanticErrorType::IndexOutOfBounds => error_codes::OWN_INDEX_OUT_OF_BOUNDS,
             SemanticErrorType::DivisionByZero => error_codes::OWN_DIVISION_BY_ZERO,
             SemanticErrorType::OwnershipError => error_codes::OWN_USE_AFTER_MOVE,
+            SemanticErrorType::OwnershipSignatureMissing => error_codes::OWN_MISSING_SIGNATURE,
+            SemanticErrorType::UnknownFunction => error_codes::SEM_UNKNOWN_FUNCTION,
+            SemanticErrorType::UnsupportedStdlibOperation => error_codes::SEM_UNSUPPORTED_STDLIB,
             SemanticErrorType::Other(_) => error_codes::SEM_INVALID_OPERATION,
         };
 
@@ -2203,10 +2567,7 @@ impl SemanticAnalyzer {
         let span = Span::new(self.current_line, 1);
 
         // Get or create LocalId for the owner
-        let local_id = *self
-            .var_local_ids
-            .get(owner_name)
-            .unwrap_or(&self.next_local_id);
+        let local_id = self.local_id_for(owner_name).unwrap_or(self.next_local_id);
 
         match self
             .ownership
@@ -2219,17 +2580,45 @@ impl SemanticAnalyzer {
 
     /// الحصول على LocalId للمتغير أو إنشاء واحد جديد
     fn get_or_create_local_id(&mut self, name: &str) -> LocalId {
-        // أولاً: تحقق إذا كان المتغير لديه LocalId بالفعل
-        if let Some(&id) = self.var_local_ids.get(name) {
+        // Search innermost-first: a callee body sees its own bindings before any
+        // enclosing function's, so a same-named caller local is not reused here.
+        if let Some(id) = self.local_id_for(name) {
             return id;
         }
+        self.create_local_id(name)
+    }
 
-        // إذا لم يكن المتغير معرّفاً في أي نطاق، أنشئ LocalId مؤقتاً
+    /// Bind a freshly declared name in the current function body, shadowing any
+    /// outer binding of the same name.
+    fn bind_local_id(&mut self, name: &str) -> LocalId {
+        if let Some(id) = self
+            .var_local_id_scopes
+            .last()
+            .and_then(|scope| scope.get(name))
+            .copied()
+        {
+            return id;
+        }
+        self.create_local_id(name)
+    }
+
+    fn create_local_id(&mut self, name: &str) -> LocalId {
+        // إذا لم يكن المتغير معرّفاً في هذا النطاق، أنشئ LocalId مؤقتاً في أضيق نطاق
         // سيتم الإبلاغ عن الخطأ لاحقاً عند التحقق من استخدام المتغير
         let id = self.next_local_id;
         self.next_local_id += 1;
-        self.var_local_ids.insert(name.to_string(), id);
+        if let Some(scope) = self.var_local_id_scopes.last_mut() {
+            scope.insert(name.to_string(), id);
+        }
         id
+    }
+
+    fn local_id_for(&self, name: &str) -> Option<LocalId> {
+        self.var_local_id_scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .copied()
     }
 
     /// I11.0.5 Phase 4.4A.2: Get or create FunctionId for a function name
@@ -2245,7 +2634,10 @@ impl SemanticAnalyzer {
 
     /// I11.0.5 Phase 4.4A.2: Get or create TypeId for an instantiated struct name
     /// Uses CanonicalSymbolTable for canonical identity resolution
-    fn get_or_create_type_id_for_instantiated_struct(&mut self, name: &str) -> crate::symbol_identity::TypeId {
+    fn get_or_create_type_id_for_instantiated_struct(
+        &mut self,
+        name: &str,
+    ) -> crate::symbol_identity::TypeId {
         if let Some(arena) = self.arena_for_analysis {
             unsafe { (*arena).symbols.get_or_create_type_id(name) }
         } else {
@@ -2286,6 +2678,47 @@ impl SemanticAnalyzer {
         }
     }
 
+    /// AO-LOOP-MOVE-01 (legacy pipeline) — a whole-local move inside a loop body
+    /// is a use-after-move on the following iteration.
+    ///
+    /// The mirror of `OwnershipPass::check_loop_body_moves`: the front-end walk
+    /// visits a loop body once, so `دالة main() { متغير س = "نص"; طالما(..) { متغير ص = س } }`
+    /// left the analyzer with no complaint even though the second iteration reads
+    /// an already-moved value. The default CLI path is this pipeline, so leaving
+    /// it silent would keep the fail-open that
+    /// `sh_ownsec_01_adversarial::ownsec_10_move_in_loop_body_rejected` measures on
+    /// the arena path.
+    ///
+    /// Same conservative stance as the arena: locals that only appear inside the
+    /// body own a fresh value every iteration (they are absent from `entry.owners`),
+    /// a re-initialization clears the moved flag before the snapshot is taken, and
+    /// exit reachability (`اكسر`) is not proven, so a body move is reported anyway.
+    /// Call arguments are not transfers here — the front-end duplicates the source
+    /// for a value read (ADR-OWNERSHIP-ARGUMENT-TRANSFER-01) — and `ارجع` does not
+    /// mark a move in this pipeline, so neither needs an exemption set.
+    fn check_loop_body_moves(&mut self, entry: &crate::ownership::OwnershipSnapshot) {
+        let post = self.ownership.take_snapshot();
+        let newly_moved: Vec<crate::ownership::LocalId> = post
+            .moved_variables
+            .difference(&entry.moved_variables)
+            .copied()
+            .filter(|local| entry.owners.contains_key(local))
+            .collect();
+        for local in newly_moved {
+            let name = self
+                .ownership
+                .get_variable_name(local)
+                .unwrap_or_else(|| format!("الموضع {local}"));
+            self.add_ownership_error(
+                format!(
+                    "نقل داخل جسم حلقة: قيمة المتغير '{name}' تُنقل في كل تكرار، فاستعماله في التكرار التالي استعمالٌ لقيمة منقولة"
+                ),
+                error_codes::OWN_USE_AFTER_MOVE,
+                None,
+            );
+        }
+    }
+
     /// نقل المتغير - نستخدم OwnershipSystem الرسمي
     pub fn move_variable(&mut self, name: &str) {
         let span = Span::new(self.current_line, 1);
@@ -2297,12 +2730,16 @@ impl SemanticAnalyzer {
         // are rejected. We pass local_id as both source and destination because
         // move_variable() validates the source state; the destination ownership
         // is transferred to a synthetic target to avoid polluting real variables.
-        let _ = self.ownership.move_variable(local_id, local_id, crate::ownership::Location::from_span(&span));
+        let _ = self.ownership.move_variable(
+            local_id,
+            local_id,
+            crate::ownership::Location::from_span(&span),
+        );
     }
 
     /// التحقق إذا كان المتغير قد تم نقله - نستخدم OwnershipSystem الرسمي
     pub fn is_moved(&self, name: &str) -> bool {
-        if let Some(&local_id) = self.var_local_ids.get(name) {
+        if let Some(local_id) = self.local_id_for(name) {
             self.ownership.is_moved(local_id)
         } else {
             false
@@ -2312,21 +2749,9 @@ impl SemanticAnalyzer {
     // تحليل البرنامج الكامل
     /// Derive ParamOwnership from a raw type annotation string (used in first-pass registration)
     fn derive_param_ownership_from_str(s: &str) -> ParamOwnership {
-        let s = s.trim();
-        if s.starts_with("&mut ") || s.starts_with("&متحرك ") {
-            ParamOwnership::MutBorrow
-        } else if s.starts_with('&') {
-            ParamOwnership::Borrow
-        } else if matches!(s,
-            "عدد" | "صحيح" | "صحيح32" | "صحيح64" | "عشري" | "عشري32" | "عشري64"
-            | "منطقي" | "حرف" | "بايت" | "فارغ" | "نص"
-            | "Number" | "Int32" | "Int64" | "Float" | "Float32" | "Float64" | "Boolean"
-            | "Char" | "Byte" | "Str" | "Void"
-        ) {
-            ParamOwnership::Copy
-        } else {
-            ParamOwnership::Move
-        }
+        // AO-OWNERSHIP-SIGNATURE-AXIS-01: the rule lives once, on
+        // `ParamOwnership`, so the legacy analyzer and the arena cannot drift.
+        ParamOwnership::from_type_annotation(s)
     }
 
     /// First-pass: register ownership signature for a FunctionStatement from raw AST types
@@ -2362,9 +2787,11 @@ impl SemanticAnalyzer {
                 arena.register_function_legacy(&name, params, ret);
             });
         } else {
-            self.pending_functions.push(
-                PendingFunctionRegistration { name, params, return_type: ret }
-            );
+            self.pending_functions.push(PendingFunctionRegistration {
+                name,
+                params,
+                return_type: ret,
+            });
         }
     }
 
@@ -2373,7 +2800,8 @@ impl SemanticAnalyzer {
         if let Some(arena) = self.arena_for_analysis {
             unsafe { (*arena).lookup_function_legacy(name) }
         } else {
-            self.pending_functions.iter()
+            self.pending_functions
+                .iter()
                 .find(|f| f.name == name)
                 .map(|f| (f.params.clone(), f.return_type.clone()))
         }
@@ -2389,10 +2817,7 @@ impl SemanticAnalyzer {
     }
 
     /// Iterate over all functions in the active storage.
-    fn for_each_function(
-        &self,
-        mut f: impl FnMut(&str, &[ShahinType], &ShahinType),
-    ) {
+    fn for_each_function(&self, mut f: impl FnMut(&str, &[ShahinType], &ShahinType)) {
         if let Some(arena) = self.arena_for_analysis {
             let items = unsafe { (*arena).iter_function_registry_legacy() };
             for (name, params, ret) in items {
@@ -2412,15 +2837,21 @@ impl SemanticAnalyzer {
 
     fn add_function_return_type(&mut self, name: String, ret_type: ShahinType) {
         // Always write to the legacy fallback (needed by ast_to_mir's @name lookups)
-        self.function_return_types.insert(name.clone(), ret_type.clone());
-        self.function_return_types.insert(format!("@{}", name), ret_type);
+        self.function_return_types
+            .insert(name.clone(), ret_type.clone());
+        self.function_return_types
+            .insert(format!("@{}", name), ret_type);
         // I11.0.5 Phase 4.4A.2: Also register in canonical map if FunctionId available
         // Note: FunctionId must be obtained from CanonicalSymbolTable via name resolution
     }
 
     /// Canonical path: add function return type by FunctionId
     /// I11.0.5 Phase 4.4A.2: Primary canonical API for function return type registration
-    fn add_function_return_type_by_id(&mut self, func_id: crate::symbol_identity::FunctionId, ret_type: ShahinType) {
+    fn add_function_return_type_by_id(
+        &mut self,
+        func_id: crate::symbol_identity::FunctionId,
+        ret_type: ShahinType,
+    ) {
         self.function_return_types_by_id.insert(func_id, ret_type);
     }
 
@@ -2429,10 +2860,14 @@ impl SemanticAnalyzer {
             let found = unsafe { (*arena).lookup_function_return_type_legacy(name).is_some() };
             found
                 || self.function_return_types.contains_key(name)
-                || self.function_return_types.contains_key(&format!("@{}", name))
+                || self
+                    .function_return_types
+                    .contains_key(&format!("@{}", name))
         } else {
             self.function_return_types.contains_key(name)
-                || self.function_return_types.contains_key(&format!("@{}", name))
+                || self
+                    .function_return_types
+                    .contains_key(&format!("@{}", name))
         }
     }
 
@@ -2467,7 +2902,8 @@ impl SemanticAnalyzer {
         if let Some(arena) = self.arena_for_analysis {
             unsafe { (*arena).lookup_struct_legacy(name) }
         } else {
-            self.pending_structs.iter()
+            self.pending_structs
+                .iter()
                 .find(|(n, _)| n == name)
                 .map(|(_, fields)| fields.clone())
         }
@@ -2518,7 +2954,9 @@ impl SemanticAnalyzer {
 
     /// Canonical snapshot: function return types by FunctionId
     /// I11.0.5 Phase 4.4A.2: Primary canonical API for MIR generation
-    pub fn get_function_return_types_snapshot_by_id(&self) -> HashMap<crate::symbol_identity::FunctionId, ShahinType> {
+    pub fn get_function_return_types_snapshot_by_id(
+        &self,
+    ) -> HashMap<crate::symbol_identity::FunctionId, ShahinType> {
         let mut map = HashMap::new();
         if let Some(arena) = self.arena_for_analysis {
             let items = unsafe { (*arena).iter_function_registry_by_id() };
@@ -2538,12 +2976,16 @@ impl SemanticAnalyzer {
 
     /// Canonical snapshot: instantiated struct types by TypeId
     /// I11.0.5 Phase 4.4A.2: Primary canonical API for MIR generation
-    pub fn get_instantiated_struct_types_snapshot_by_id(&self) -> HashMap<crate::symbol_identity::TypeId, ShahinType> {
+    pub fn get_instantiated_struct_types_snapshot_by_id(
+        &self,
+    ) -> HashMap<crate::symbol_identity::TypeId, ShahinType> {
         self.instantiated_struct_types_by_id.clone()
     }
 
     /// Build a snapshot HashMap from all required instantiations.
-    pub fn get_required_instantiations_snapshot(&self) -> HashMap<String, HashSet<Vec<ShahinType>>> {
+    pub fn get_required_instantiations_snapshot(
+        &self,
+    ) -> HashMap<String, HashSet<Vec<ShahinType>>> {
         self.required_instantiations.clone()
     }
 
@@ -2561,10 +3003,7 @@ impl SemanticAnalyzer {
         }
     }
 
-    fn for_each_struct(
-        &self,
-        mut f: impl FnMut(&str, &[(String, ShahinType)]),
-    ) {
+    fn for_each_struct(&self, mut f: impl FnMut(&str, &[(String, ShahinType)])) {
         if let Some(arena) = self.arena_for_analysis {
             let items = unsafe { (*arena).iter_structs_legacy() };
             for (name, fields) in items {
@@ -2593,7 +3032,8 @@ impl SemanticAnalyzer {
         if let Some(arena) = self.arena_for_analysis {
             unsafe { (*arena).lookup_enum_legacy(name) }
         } else {
-            self.pending_enums.iter()
+            self.pending_enums
+                .iter()
                 .find(|(n, _)| n == name)
                 .map(|(_, v)| v.clone())
         }
@@ -2607,10 +3047,7 @@ impl SemanticAnalyzer {
         }
     }
 
-    fn for_each_enum(
-        &self,
-        mut f: impl FnMut(&str, &[EnumVariantInfo]),
-    ) {
+    fn for_each_enum(&self, mut f: impl FnMut(&str, &[EnumVariantInfo])) {
         if let Some(arena) = self.arena_for_analysis {
             let items = unsafe { (*arena).iter_enums_legacy() };
             for (name, variants) in items {
@@ -2634,7 +3071,12 @@ impl SemanticAnalyzer {
     ) {
         if self.arena_for_analysis.is_some() {
             self.with_arena_mut(|arena| {
-                arena.register_struct_method_legacy(struct_name, method_name, param_types, return_type);
+                arena.register_struct_method_legacy(
+                    struct_name,
+                    method_name,
+                    param_types,
+                    return_type,
+                );
             });
         } else {
             self.pending_struct_methods
@@ -2654,7 +3096,8 @@ impl SemanticAnalyzer {
                 arena.register_struct_methods_bulk_legacy(struct_name, methods);
             });
         } else {
-            self.pending_struct_methods.insert(struct_name.to_string(), methods);
+            self.pending_struct_methods
+                .insert(struct_name.to_string(), methods);
         }
     }
 
@@ -2681,10 +3124,7 @@ impl SemanticAnalyzer {
         }
     }
 
-
-    fn iter_struct_methods(
-        &self,
-    ) -> Vec<(String, HashMap<String, (Vec<ShahinType>, ShahinType)>)> {
+    fn iter_struct_methods(&self) -> Vec<(String, HashMap<String, (Vec<ShahinType>, ShahinType)>)> {
         if let Some(arena) = self.arena_for_analysis {
             unsafe { (*arena).iter_struct_methods_legacy() }
         } else {
@@ -2720,7 +3160,11 @@ impl SemanticAnalyzer {
         if let Some(arena) = self.arena_for_analysis {
             unsafe { (*arena).lookup_trait_legacy(name) }
         } else {
-            self.pending_traits.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v)
+            self.pending_traits
+                .iter()
+                .rev()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v)
         }
     }
 
@@ -2743,7 +3187,10 @@ impl SemanticAnalyzer {
         // Check for duplicate impl
         if self.has_trait_impl(&trait_name, &struct_name) {
             self.add_error(
-                format!("تطبيق مكرر: السمة '{}' مطبقة بالفعل على النوع '{}'", trait_name, struct_name),
+                format!(
+                    "تطبيق مكرر: السمة '{}' مطبقة بالفعل على النوع '{}'",
+                    trait_name, struct_name
+                ),
                 None,
                 SemanticErrorType::DuplicateImpl,
             );
@@ -2754,23 +3201,46 @@ impl SemanticAnalyzer {
                 arena.register_trait_impl_legacy(&trait_name, &struct_name, methods);
             });
         } else {
-            self.pending_trait_impls.push((trait_name, struct_name, methods));
+            self.pending_trait_impls
+                .push((trait_name, struct_name, methods));
         }
     }
 
     fn has_trait_impl(&self, trait_name: &str, struct_name: &str) -> bool {
-        if let Some(arena) = self.arena_for_analysis {
-            unsafe { (*arena).has_trait_impl_legacy(trait_name, struct_name) }
-        } else {
-            self.pending_trait_impls
-                .iter()
-                .any(|(t, s, _)| t == trait_name && s == struct_name)
-        }
+        let trait_names = [
+            trait_name.to_string(),
+            Self::normalize_arabic_name(trait_name),
+        ];
+        let struct_names = [
+            struct_name.to_string(),
+            Self::normalize_arabic_name(struct_name),
+        ];
+        let arena_has_impl = self.arena_for_analysis.map_or(false, |arena| unsafe {
+            trait_names.iter().any(|trait_candidate| {
+                struct_names.iter().any(|struct_candidate| {
+                    (*arena).has_trait_impl_legacy(trait_candidate, struct_candidate)
+                })
+            })
+        });
+        arena_has_impl
+            || self.pending_trait_impls.iter().any(|(t, s, _)| {
+                trait_names.iter().any(|candidate| candidate == t)
+                    && struct_names.iter().any(|candidate| candidate == s)
+            })
     }
 
     fn for_each_trait_impl(
         &self,
-        mut f: impl FnMut(&str, &HashMap<String, (crate::trait_checker::ImplOrigin, HashMap<String, (Vec<ShahinType>, ShahinType)>)>),
+        mut f: impl FnMut(
+            &str,
+            &HashMap<
+                String,
+                (
+                    crate::trait_checker::ImplOrigin,
+                    HashMap<String, (Vec<ShahinType>, ShahinType)>,
+                ),
+            >,
+        ),
     ) {
         if let Some(arena) = self.arena_for_analysis {
             let items = unsafe { (*arena).iter_trait_impls_legacy() };
@@ -2779,15 +3249,35 @@ impl SemanticAnalyzer {
             }
         } else {
             // Group pending entries by trait name
-            let mut grouped: HashMap<&str, HashMap<&str, &HashMap<String, (Vec<ShahinType>, ShahinType)>>> = HashMap::new();
+            let mut grouped: HashMap<
+                &str,
+                HashMap<&str, &HashMap<String, (Vec<ShahinType>, ShahinType)>>,
+            > = HashMap::new();
             for (t, s, m) in &self.pending_trait_impls {
                 grouped.entry(t).or_default().insert(s, m);
             }
             // Convert to expected format (wrap with ImplOrigin::Local for pending impls)
-            let grouped_owned: HashMap<String, HashMap<String, (crate::trait_checker::ImplOrigin, HashMap<String, (Vec<ShahinType>, ShahinType)>)>> = grouped
+            let grouped_owned: HashMap<
+                String,
+                HashMap<
+                    String,
+                    (
+                        crate::trait_checker::ImplOrigin,
+                        HashMap<String, (Vec<ShahinType>, ShahinType)>,
+                    ),
+                >,
+            > = grouped
                 .into_iter()
                 .map(|(t, inner)| {
-                    let inner_owned = inner.into_iter().map(|(s, m)| (s.to_string(), (crate::trait_checker::ImplOrigin::Local, (*m).clone()))).collect();
+                    let inner_owned = inner
+                        .into_iter()
+                        .map(|(s, m)| {
+                            (
+                                s.to_string(),
+                                (crate::trait_checker::ImplOrigin::Local, (*m).clone()),
+                            )
+                        })
+                        .collect();
                     (t.to_string(), inner_owned)
                 })
                 .collect();
@@ -2826,7 +3316,10 @@ impl SemanticAnalyzer {
         if let Some(arena) = self.arena_for_analysis {
             unsafe { (*arena).has_generic_struct_legacy(name) }
         } else {
-            self.pending_generic_structs.iter().rev().any(|(n, _)| n == name)
+            self.pending_generic_structs
+                .iter()
+                .rev()
+                .any(|(n, _)| n == name)
         }
     }
 
@@ -2859,7 +3352,10 @@ impl SemanticAnalyzer {
         if let Some(arena) = self.arena_for_analysis {
             unsafe { (*arena).has_generic_function_legacy(name) }
         } else {
-            self.pending_generic_functions.iter().rev().any(|(n, _)| n == name)
+            self.pending_generic_functions
+                .iter()
+                .rev()
+                .any(|(n, _)| n == name)
         }
     }
 
@@ -2934,7 +3430,10 @@ impl SemanticAnalyzer {
 
         // Flush trait impls (group by trait name)
         let pending_trait_impls = std::mem::take(&mut self.pending_trait_impls);
-        let mut grouped_trait_impls: HashMap<String, HashMap<String, HashMap<String, (Vec<ShahinType>, ShahinType)>>> = HashMap::new();
+        let mut grouped_trait_impls: HashMap<
+            String,
+            HashMap<String, HashMap<String, (Vec<ShahinType>, ShahinType)>>,
+        > = HashMap::new();
         for (trait_name, struct_name, methods) in pending_trait_impls {
             grouped_trait_impls
                 .entry(trait_name)
@@ -2971,6 +3470,11 @@ impl SemanticAnalyzer {
 
         self.arena_for_analysis = Some(arena as *mut _);
         self.analyze_inner(program);
+        // ADR-OWNERSHIP-COPY-AUTHORITY-01 (Option C): re-derive type properties
+        // now that every `نسخ_مباشر` impl has been registered. The legacy path
+        // materializes move facts from this map after analysis returns, so a
+        // stale Copy/Move class here would fabricate or suppress moves.
+        arena.refresh_type_properties();
 
         // Cycle detection for super trait graph
         // I11.0.5 Phase 4.4B.2.1: TODO: Implement canonical cycle detection using SymbolTraitInfoRegistry
@@ -2978,7 +3482,8 @@ impl SemanticAnalyzer {
         // For now, skip cycle detection in production until canonical version is implemented
 
         // Trait coherence validation
-        let coherence_errors = crate::trait_checker::check_trait_coherence(unsafe { (*arena).get_trait_impls() });
+        let coherence_errors =
+            crate::trait_checker::check_trait_coherence(unsafe { (*arena).get_trait_impls() });
         for err in coherence_errors {
             let td: crate::trait_diagnostics::TraitDiagnostic = (&err).into();
             self.add_error(td.message(), None, SemanticErrorType::DuplicateImpl);
@@ -3024,7 +3529,16 @@ impl SemanticAnalyzer {
                     .return_type
                     .as_ref()
                     .map(|t| self.string_to_type(&t.value))
-                    .unwrap_or(ShahinType::Void);
+                    .unwrap_or_else(|| {
+                        if Self::function_returns_a_value(&func_stmt.body) {
+                            // Share this inference variable with calls that
+                            // appear before the function definition. The body
+                            // later unifies it with the concrete return type.
+                            self.new_type_var()
+                        } else {
+                            ShahinType::Void
+                        }
+                    });
                 let func_type = ShahinType::Function(param_types, Box::new(ret_type));
                 self.scopes[0].redefine(func_name.clone(), func_type);
                 self.pre_registered_functions.insert(func_name);
@@ -3041,7 +3555,7 @@ impl SemanticAnalyzer {
                     .as_ref()
                     .map(|t| self.string_to_type(&t.value))
                     .unwrap_or(ShahinType::Void);
-                let func_type = ShahinType::Function(param_types, Box::new(ret_type));
+                let func_type = ShahinType::UnsafeFunction(param_types, Box::new(ret_type));
                 self.scopes[0].redefine(func_name.clone(), func_type);
                 self.pre_registered_functions.insert(func_name);
             }
@@ -3059,7 +3573,8 @@ impl SemanticAnalyzer {
                 self.discovered_functions.push(func_stmt.name.value.clone());
                 self.pre_register_function_signature(func_stmt);
             } else if let Some(extern_stmt) = any.downcast_ref::<ExternStatement>() {
-                self.discovered_functions.push(extern_stmt.name.value.clone());
+                self.discovered_functions
+                    .push(extern_stmt.name.value.clone());
                 self.pre_register_extern_signature(extern_stmt);
             }
         }
@@ -3099,7 +3614,10 @@ impl SemanticAnalyzer {
         self.validate_ownership_signatures();
 
         if self.diagnostics.has_errors() {
-            println!("❌ تم العثور على {} أخطاء:", self.diagnostics.diagnostics().len());
+            println!(
+                "❌ تم العثور على {} أخطاء:",
+                self.diagnostics.diagnostics().len()
+            );
             for error in self.diagnostics.diagnostics() {
                 println!("  - {}", error.message);
             }
@@ -3113,7 +3631,12 @@ impl SemanticAnalyzer {
     pub fn validate_ownership_signatures(&mut self) {
         let mut missing_sigs: Vec<String> = Vec::new();
         for func_name in &self.discovered_functions {
-            if self.ownership.function_signatures().get(func_name).is_none() {
+            if self
+                .ownership
+                .function_signatures()
+                .get(func_name)
+                .is_none()
+            {
                 missing_sigs.push(func_name.clone());
             }
         }
@@ -3131,7 +3654,7 @@ impl SemanticAnalyzer {
                         name
                     ),
                     None,
-                    SemanticErrorType::OwnershipError,
+                    SemanticErrorType::OwnershipSignatureMissing,
                 );
             }
         }
@@ -3273,7 +3796,10 @@ impl SemanticAnalyzer {
         );
 
         if !stmt.associated_types.is_empty() {
-            println!("  ✓ تم تسجيل السمة مع {} نوع مرتبط", stmt.associated_types.len());
+            println!(
+                "  ✓ تم تسجيل السمة مع {} نوع مرتبط",
+                stmt.associated_types.len()
+            );
         }
         println!("  ✓ تم تسجيل السمة بنجاح");
     }
@@ -3319,8 +3845,7 @@ impl SemanticAnalyzer {
 
         // Verify the struct exists - check both original and normalized names
         let normalized_struct = Self::normalize_arabic_name(&struct_name);
-        let struct_exists = self.has_struct(&struct_name)
-            || self.has_struct(&normalized_struct);
+        let struct_exists = self.has_struct(&struct_name) || self.has_struct(&normalized_struct);
         if !struct_exists {
             self.add_error(
                 format!("الهيكل '{}' غير معرَّف", struct_name),
@@ -3484,7 +4009,11 @@ impl SemanticAnalyzer {
 
         // Store the trait implementation (normalize struct name for consistent lookup)
         let normalized_struct_for_impl = Self::normalize_arabic_name(&struct_name);
-        self.add_trait_impl(trait_name.clone(), normalized_struct_for_impl.clone(), impl_methods.clone());
+        self.add_trait_impl(
+            trait_name.clone(),
+            normalized_struct_for_impl.clone(),
+            impl_methods.clone(),
+        );
 
         // Also add trait methods to struct_methods so MIR generator can find them
         // This is needed because trait methods are generated as regular functions
@@ -3495,6 +4024,14 @@ impl SemanticAnalyzer {
                 param_types.clone(),
                 return_type.clone(),
             );
+        }
+
+        // WP-L3: like `تنفيذ`, a `تطبيق` method body is a function body; the
+        // signature checks above do not analyze it.
+        for method in &stmt.methods {
+            if let Some(func_stmt) = method.as_any().downcast_ref::<FunctionStatement>() {
+                self.analyze_impl_method_body(func_stmt, &normalized_struct_for_impl);
+            }
         }
 
         println!("  ✓ تم تطبيق السمة بنجاح");
@@ -3555,9 +4092,15 @@ impl SemanticAnalyzer {
                 // Store imported program for code generation (after analysis)
                 self.imported_programs.push(imported_program);
 
-                // Copy over the types from the imported module — only public symbols
+                // The boundary is the file's own declarations, not the prelude it
+                // was analyzed on top of (`AO-IMPORT-AUTHORITY-SCOPE-01`).
+                let (file_declared, file_externs) = Self::file_declared_names(&imported_source);
+
+                // Copy over the types from the imported module — only symbols the
+                // file itself declares (`AO-IMPORT-AUTHORITY-SCOPE-01`).
                 import_analyzer.for_each_function(|name, params, ret| {
                     if import_analyzer.public_symbols.contains(name)
+                        && file_declared.contains(name)
                         && !self.has_function(name)
                     {
                         self.add_function(name.to_string(), params.to_vec(), ret.clone());
@@ -3565,11 +4108,64 @@ impl SemanticAnalyzer {
                         // Also add to scope so it can be found during call resolution
                         let func_type =
                             ShahinType::Function(params.to_vec(), Box::new(ret.clone()));
+
                         let _ = self.current_scope().define(name.to_string(), func_type);
                     }
                 });
 
-                // Copy function ownership signatures from imported module
+                // AO-EXTERN-AUTHORITY-ACROSS-IMPORTS-01: a function declared
+                // `خارجي` in its own module is still an extern here. Externs are
+                // deliberately absent from the function registry (they have no
+                // body), so `for_each_function` never sees them and this boundary
+                // must be copied explicitly. Without it the module boundary
+                // silently removed the `غير_آمن` requirement — measured exit 0
+                // for an imported extern call in `.temp/probe57/imp/`.
+                //
+                // Only the file's OWN externs cross the boundary: the imported
+                // source is parsed with the stdlib header prepended, so
+                // `import_analyzer.extern_functions` also holds every stdlib
+                // prelude extern. Those are shared safe API of the main unit,
+                // not this module's surface; copying them would make ANY import
+                // silently demand `غير_آمن` for stdlib calls (measured E20004
+                // on `نص_ابحث` in `.temp/probe58/main_after_import.sha`).
+                let (file_declared, file_externs) = Self::file_declared_names(&imported_source);
+                let imported_externs: Vec<String> = import_analyzer
+                    .extern_functions
+                    .iter()
+                    .filter(|name| {
+                        import_analyzer.public_symbols.contains(*name)
+                            && file_externs.contains(*name)
+                    })
+                    .cloned()
+                    .collect();
+                for name in imported_externs {
+                    self.extern_functions.insert(name.clone());
+
+                    // `analyze_extern_statement` keeps the declared signature in
+                    // the global scope; the return type lives in the per-module
+                    // fallback map (the import analyzer has no arena).
+                    let params = match import_analyzer.scopes[0].get(&name) {
+                        Some(ShahinType::UnsafeFunction(params, _)) => params,
+                        _ => Vec::new(),
+                    };
+                    let ret = import_analyzer
+                        .function_return_types
+                        .get(&name)
+                        .cloned()
+                        .unwrap_or(ShahinType::Void);
+
+                    self.add_function_return_type(name.clone(), ret.clone());
+                    let _ = self.current_scope().redefine(
+                        name,
+                        ShahinType::UnsafeFunction(params, Box::new(ret)),
+                    );
+                }
+
+                // Copy function ownership signatures from imported module.
+                // `file_declared` is the scope guard: without it the prepended
+                // prelude's 128 signatures cross the boundary and authorize the
+                // 91 names this build does not implement (AO-IMPORT-AUTHORITY-
+                // SCOPE-01 above).
                 let import_sigs: Vec<(String, FunctionOwnershipSignature)> = import_analyzer
                     .ownership
                     .function_signatures()
@@ -3578,6 +4174,7 @@ impl SemanticAnalyzer {
                     .collect();
                 for (sig_name, sig) in &import_sigs {
                     if import_analyzer.public_symbols.contains(sig_name)
+                        && file_declared.contains(sig_name)
                         && self.ownership.function_signatures().get(sig_name).is_none()
                     {
                         self.ownership.register_function_signature(sig.clone());
@@ -3588,6 +4185,7 @@ impl SemanticAnalyzer {
                 let import_structs = import_analyzer.get_structs_snapshot();
                 for (name, fields) in import_structs {
                     if import_analyzer.public_symbols.contains(&name)
+                        && file_declared.contains(&name)
                         && !self.has_struct(&name)
                     {
                         self.add_struct(name, fields);
@@ -3597,6 +4195,7 @@ impl SemanticAnalyzer {
                 // Copy enums
                 for (name, variants) in &import_analyzer.pending_enums {
                     if import_analyzer.public_symbols.contains(name)
+                        && file_declared.contains(name)
                         && !self.has_enum(name)
                     {
                         self.add_enum(name.clone(), variants.clone());
@@ -3606,6 +4205,7 @@ impl SemanticAnalyzer {
                 // Copy generic functions
                 for (name, params) in &import_analyzer.pending_generic_functions {
                     if import_analyzer.public_symbols.contains(name)
+                        && file_declared.contains(name)
                         && !self.has_generic_function(name)
                     {
                         self.add_generic_function(name.clone(), params.clone());
@@ -3615,24 +4215,27 @@ impl SemanticAnalyzer {
                 // Copy generic structs
                 for (name, params) in &import_analyzer.pending_generic_structs {
                     if import_analyzer.public_symbols.contains(name)
+                        && file_declared.contains(name)
                         && !self.has_generic_struct(name)
                     {
                         self.add_generic_struct(name.clone(), params.clone());
                     }
                 }
 
-                // Copy struct methods (only for public structs)
+                // Copy struct methods (only for public structs declared by the file)
                 for (struct_name, methods) in import_analyzer.iter_struct_methods() {
                     if import_analyzer.public_symbols.contains(&struct_name)
+                        && file_declared.contains(&struct_name)
                         && !self.has_struct_methods_for_struct(&struct_name)
                     {
                         self.set_struct_methods(&struct_name, methods);
                     }
                 }
 
-                // Copy function return types
+                // Copy function return types (only for names the file declares)
                 for (name, ret_type) in import_analyzer.get_function_return_types_snapshot() {
                     if import_analyzer.public_symbols.contains(&name)
+                        && file_declared.contains(&name)
                         && !self.has_function_return_type(&name)
                     {
                         self.add_function_return_type(name, ret_type);
@@ -3655,6 +4258,68 @@ impl SemanticAnalyzer {
                 SemanticErrorType::Other("File not found".to_string()),
             );
         }
+    }
+
+    /// `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: is this name declared by the loaded
+    /// prelude but not implemented by this build?
+    ///
+    /// The set is derived from the prelude text and `builtin_registry`, never
+    /// hardcoded, so registering a function moves it to the supported half in the
+    /// same edit that gives it a lowering and a runtime definition.
+    fn is_unsupported_stdlib_name(&mut self, name: &str) -> bool {
+        if self.stdlib_unsupported.is_none() {
+            self.stdlib_unsupported = Some(crate::stdlib_authority::unsupported_declarations(
+                &self.stdlib_header,
+            ));
+        }
+        self.stdlib_unsupported
+            .as_ref()
+            .map(|set| set.contains(name))
+            .unwrap_or(false)
+    }
+
+    /// AO-IMPORT-AUTHORITY-SCOPE-01: the names the imported file declares
+    /// itself, plus the subset declared `خارجي`.
+    ///
+    /// The imported source is analyzed with the whole stdlib prelude prepended,
+    /// so the sub-analyzer's tables describe the prelude as if it were the
+    /// module's own surface: Phase 1 gives every prelude extern an ownership
+    /// signature (`pre_register_extern_signature`), `analyze_extern_statement`
+    /// marks externs public, and their return types are recorded. Copying those
+    /// tables into the main unit handed it authority it never earned — the 91
+    /// stdlib names this build does not implement suddenly had a signature, the
+    /// missing-signature boundary stopped firing, and the call lowered to a
+    /// symbol with no definition (`.temp/probe59/out_before.txt:189`:
+    /// `call i8* @w_x646x635_x643x631x631(...)`, exit 0).
+    ///
+    /// Only what the file itself declares may cross the boundary, which is the
+    /// same rule the extern-name copy already follows.
+    fn file_declared_names(source: &str) -> (HashSet<String>, HashSet<String>) {
+        let lexer = crate::lexer::Lexer::new(source);
+        let mut session = crate::compiler_session::CompilerSession::default();
+        let mut parser = crate::parser::Parser::new(lexer, &mut session, Default::default());
+        let program = parser.parse_program();
+
+        let mut declared = HashSet::new();
+        let mut externs = HashSet::new();
+        for stmt in &program.statements {
+            let any = stmt.as_any();
+            if let Some(s) = any.downcast_ref::<ExternStatement>() {
+                declared.insert(s.name.value.clone());
+                externs.insert(s.name.value.clone());
+            } else if let Some(s) = any.downcast_ref::<FunctionStatement>() {
+                declared.insert(s.name.value.clone());
+            } else if let Some(s) = any.downcast_ref::<StructStatement>() {
+                declared.insert(s.name.value.clone());
+            } else if let Some(s) = any.downcast_ref::<EnumStatement>() {
+                declared.insert(s.name.value.clone());
+            } else if let Some(s) = any.downcast_ref::<TraitStatement>() {
+                declared.insert(s.name.value.clone());
+            } else if let Some(s) = any.downcast_ref::<TypeAliasStatement>() {
+                declared.insert(s.name.value.clone());
+            }
+        }
+        (declared, externs)
     }
 
     /// Resolve import path to actual file path
@@ -3707,9 +4372,12 @@ impl SemanticAnalyzer {
         // Candidate directories to search
         let candidates = [
             // Relative to CWD
-            std::env::current_dir().ok().map(|cwd| cwd.join("src/stdlib")),
+            std::env::current_dir()
+                .ok()
+                .map(|cwd| cwd.join("src/stdlib")),
             // Relative to exe
-            std::env::current_exe().ok()
+            std::env::current_exe()
+                .ok()
                 .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
                 .map(|exe_dir| exe_dir.join("src/stdlib")),
             // Direct src/stdlib from project root
@@ -3739,15 +4407,34 @@ impl SemanticAnalyzer {
             return ShahinType::Unknown;
         }
 
+        let resolved_left = self.resolve_type(left_type.clone());
+        let resolved_target = self.resolve_type(target_type.clone());
+
+        // A non-owning borrow cannot be rebranded as a raw pointer. `مؤشر` is
+        // an address value (spec 04_ownership.md §3.6), but it carries no
+        // allocator provenance: handing a borrowed address to an ownership API
+        // (allocator/free) would let a borrowed allocation be released through
+        // the wrong owner. `كـ_غير_آمن` permits representation-level casts; it
+        // cannot supply the missing provenance, so this transition stays
+        // rejected even inside an unsafe block.
+        if matches!(resolved_left, ShahinType::Ref(_, _))
+            && matches!(resolved_target, ShahinType::Pointer(_))
+        {
+            self.add_error(
+                "Cannot cast a non-owning reference into a raw pointer: the borrow does not carry allocator provenance"
+                    .to_string(),
+                None,
+                SemanticErrorType::InvalidOperation,
+            );
+            return target_type;
+        }
+
         // Basic safety check for safe casts
         if !expr.is_unsafe {
             // Potential checks:
             // - numeric to numeric is usually okay
             // - pointer to same level pointer is okay
             // - int to pointer should be UNSAFE
-            let resolved_left = self.resolve_type(left_type.clone());
-            let resolved_target = self.resolve_type(target_type.clone());
-
             match (resolved_left, resolved_target) {
                 (ShahinType::Number, ShahinType::Str) => {
                     // Allowed in some languages, but maybe we want it to be a function call?
@@ -3850,6 +4537,16 @@ impl SemanticAnalyzer {
                 }
             }
             self.set_struct_methods(&name, methods_map);
+
+            // WP-L3: an impl method body is a function body too. Registering
+            // the signature alone left the body outside the front end entirely,
+            // so an undefined name or a type error inside it compiled silently
+            // and the parameters never entered the ownership namespace.
+            for method in &stmt.methods {
+                if let Some(func_stmt) = method.as_any().downcast_ref::<FunctionStatement>() {
+                    self.analyze_impl_method_body(func_stmt, &name);
+                }
+            }
         } else {
             self.add_error(
                 format!("الهيكل '{}' غير معرّف", struct_name),
@@ -3857,6 +4554,108 @@ impl SemanticAnalyzer {
                 SemanticErrorType::UndefinedVariable,
             );
         }
+    }
+
+    /// Analyze one `تنفيذ` method body. Mirrors the receiver rule MIR lowering
+    /// applies (`lower_impl_method`): a first parameter named `ذات`/`هذا` is the
+    /// receiver and is bound under the normalized name `ذات`; every parameter
+    /// is caller memory, never a transfer source.
+    fn analyze_impl_method_body(&mut self, stmt: &FunctionStatement, struct_name: &str) {
+        self.push_scope();
+        self.var_local_id_scopes.push(HashMap::new());
+
+        for type_param in &stmt.type_params {
+            let tv = self.new_type_var();
+            let _ = self
+                .current_scope()
+                .define(type_param.name.value.clone(), tv);
+        }
+
+        let param_types: Vec<ShahinType> = stmt
+            .parameters
+            .iter()
+            .map(|p| match &p.param_type {
+                Some(ty) => self.string_to_type(&ty.value),
+                None => self.new_type_var(),
+            })
+            .collect();
+
+        for (i, param) in stmt.parameters.iter().enumerate() {
+            let is_receiver = i == 0 && (param.name.value == "ذات" || param.name.value == "هذا");
+            // The receiver's type is the impl target's canonical struct type.
+            // The parser carries `&ذات` as the bare marker "&", and resolving
+            // that text would bind the receiver to `Ref(Unknown)` — the body
+            // could then not read any field of its own struct.
+            let p_type = if is_receiver {
+                let base = ShahinType::Struct(
+                    Self::normalize_arabic_name(struct_name),
+                    self.get_struct(struct_name).unwrap_or_default(),
+                );
+                let annotation = param
+                    .param_type
+                    .as_ref()
+                    .map(|t| t.value.trim())
+                    .unwrap_or("");
+                if annotation.starts_with("&mut")
+                    || annotation.starts_with("&\u{645}\u{62a}\u{62d}\u{631}\u{643}")
+                {
+                    ShahinType::Ref(Box::new(base), true)
+                } else if annotation.starts_with('&') {
+                    ShahinType::Ref(Box::new(base), false)
+                } else {
+                    base
+                }
+            } else {
+                param_types[i].clone()
+            };
+            let var_name = if is_receiver {
+                "ذات".to_string()
+            } else {
+                param.name.value.clone()
+            };
+            let _ = self
+                .current_scope()
+                .define(var_name.clone(), p_type.clone());
+            let local_id = self.bind_local_id(&var_name);
+            self.byval_param_local_ids.insert(local_id);
+            let span = Span::new(self.current_line, 1);
+            let type_name = if is_receiver {
+                struct_name.to_string()
+            } else {
+                match &p_type {
+                    ShahinType::Struct(name, _) => name.clone(),
+                    ShahinType::Enum(name, _) => name.clone(),
+                    _ => p_type.to_string(),
+                }
+            };
+            self.ownership
+                .declare_variable_with_type(local_id, &var_name, false, &type_name, span);
+            if self.is_copy_for_move(&p_type) {
+                self.ownership.mark_no_drop(local_id);
+            }
+        }
+
+        let ret_type = match &stmt.return_type {
+            Some(ret) => self.string_to_type(&ret.value),
+            None => ShahinType::Unknown,
+        };
+
+        let old_return = self.current_function_return.clone();
+        let old_async = self.in_async;
+        self.current_function_return = Some(ret_type);
+        self.in_async = stmt.is_async;
+
+        let overrides_snapshot = self.var_type_overrides.clone();
+        let enclosing_unsafe_depth = self.unsafe_depth;
+        self.unsafe_depth = 0;
+        self.analyze_block_statement(&stmt.body);
+        self.unsafe_depth = enclosing_unsafe_depth;
+        self.var_type_overrides = overrides_snapshot;
+
+        self.in_async = old_async;
+        self.current_function_return = old_return;
+        self.var_local_id_scopes.pop();
+        self.pop_scope();
     }
 
     fn analyze_struct_statement(&mut self, stmt: &StructStatement) {
@@ -3874,15 +4673,23 @@ impl SemanticAnalyzer {
 
         for tp in &stmt.type_params {
             let tv = self.new_type_var();
-            let var_id = match &tv { ShahinType::TypeVar(id) => *id, _ => 0 };
+            let var_id = match &tv {
+                ShahinType::TypeVar(id) => *id,
+                _ => 0,
+            };
             let tp_name = tp.name.value.clone();
 
             let bounds: Vec<String> = tp.bounds.iter().map(|b| b.value.clone()).collect();
 
             let kind = match &tp.kind {
-                crate::ast::TypeParameterKind::Const { ty } => crate::trait_checker::GenericParamKind::Const {
-                    ty: ty.as_ref().map(|t| t.value.clone()).unwrap_or_else(|| "عدد".to_string()),
-                },
+                crate::ast::TypeParameterKind::Const { ty } => {
+                    crate::trait_checker::GenericParamKind::Const {
+                        ty: ty
+                            .as_ref()
+                            .map(|t| t.value.clone())
+                            .unwrap_or_else(|| "عدد".to_string()),
+                    }
+                }
                 _ => crate::trait_checker::GenericParamKind::Type,
             };
             type_params_info.push(GenericParamInfo {
@@ -3895,11 +4702,14 @@ impl SemanticAnalyzer {
             if let ShahinType::TypeVar(id) = &tv {
                 self.type_bounds.insert(*id, bounds.clone());
                 // I11.0.5 CRITICAL: Write-through to canonical_type_bounds (INV-MD36)
-                let canonical_bounds = self.with_arena(|arena| {
-                    bounds.iter()
-                        .filter_map(|b| arena.symbols.lookup_trait(b))
-                        .collect::<Vec<_>>()
-                }).unwrap_or_default();
+                let canonical_bounds = self
+                    .with_arena(|arena| {
+                        bounds
+                            .iter()
+                            .filter_map(|b| arena.symbols.lookup_trait(b))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
                 self.canonical_type_bounds.insert(*id, canonical_bounds);
             }
 
@@ -3947,21 +4757,21 @@ impl SemanticAnalyzer {
             normalized_struct_name.clone(),
             ShahinType::Struct(normalized_struct_name.clone(), fields.clone()),
         );
-        self.add_struct(normalized_struct_name.clone(), fields);
+        self.add_struct(normalized_struct_name.clone(), fields.clone());
 
         // Check for custom destructor (method named "حذف")
         if !stmt.methods.is_empty() {
             for method_any in &stmt.methods {
                 if let Some(method) = (**method_any).as_any().downcast_ref::<StructMethod>() {
-                let method_name = method.name.value.clone();
-                if method_name == "حذف" || method_name == "drop" {
-                    println!(
-                        "  ✓ Found custom destructor for struct: {}",
-                        normalized_struct_name
-                    );
-                    self.register_destructor(&normalized_struct_name, &method_name);
-                    break;
-                }
+                    let method_name = method.name.value.clone();
+                    if method_name == "حذف" || method_name == "drop" {
+                        println!(
+                            "  ✓ Found custom destructor for struct: {}",
+                            normalized_struct_name
+                        );
+                        self.register_destructor(&normalized_struct_name, &method_name);
+                        break;
+                    }
                 }
             }
         }
@@ -3979,7 +4789,9 @@ impl SemanticAnalyzer {
                 for tp in tp_info {
                     let tp_name = tp.name.clone();
                     let tv = tp.type_var;
-                    let _ = self.current_scope().define(tp_name.clone(), ShahinType::TypeVar(tv));
+                    let _ = self
+                        .current_scope()
+                        .define(tp_name.clone(), ShahinType::TypeVar(tv));
                     println!(
                         "    - أضفت معامل النوع '{}' (TypeVar {:?}) للنطاق للطرق",
                         tp_name, tp.type_var
@@ -3997,162 +4809,214 @@ impl SemanticAnalyzer {
 
             for method_any in &stmt.methods {
                 if let Some(method) = (**method_any).as_any().downcast_ref::<StructMethod>() {
-                let method_name = method.name.value.clone();
+                    let method_name = method.name.value.clone();
 
-                // Build parameter types list (including receiver)
-                let mut param_types = Vec::new();
+                    // Build parameter types list (including receiver)
+                    let mut param_types = Vec::new();
 
-                // Add receiver type
-                if let Some(receiver) = &method.receiver {
-                    let normalized_name = normalized_struct_name_for_methods.clone();
-                    let receiver_type = match receiver {
-                        Receiver::SelfValue => {
-                            ShahinType::Struct(normalized_name.clone(), Vec::new())
-                        }
-                        Receiver::SelfRef => ShahinType::Ref(
-                            Box::new(ShahinType::Struct(normalized_name.clone(), Vec::new())),
-                            false,
-                        ),
-                        Receiver::SelfMutRef => ShahinType::Ref(
-                            Box::new(ShahinType::Struct(normalized_name, Vec::new())),
-                            true,
-                        ),
+                    // Add receiver type
+                    if let Some(receiver) = &method.receiver {
+                        let normalized_name = normalized_struct_name_for_methods.clone();
+                        // The receiver is the struct being analysed, so its type is
+                        // the struct's OWN type with the fields just collected. A
+                        // name-only `Struct(name, [])` interns as a second identity
+                        // of the same struct (empty layout), and the backend then
+                        // receives a `self` slot its callers cannot fill.
+                        let receiver_struct =
+                            ShahinType::Struct(normalized_name.clone(), fields.clone());
+                        let receiver_type = match receiver {
+                            Receiver::SelfValue => receiver_struct,
+                            Receiver::SelfRef => ShahinType::Ref(Box::new(receiver_struct), false),
+                            Receiver::SelfMutRef => {
+                                ShahinType::Ref(Box::new(receiver_struct), true)
+                            }
+                        };
+                        param_types.push(receiver_type);
+                    }
+
+                    // Add other parameter types
+                    for param in &method.parameters {
+                        let param_type = self.string_to_type(
+                            &param
+                                .param_type
+                                .as_ref()
+                                .map(|t| t.value.clone())
+                                .unwrap_or_default(),
+                        );
+                        param_types.push(param_type);
+                    }
+
+                    // Get return type. An omitted annotation is Void, matching the
+                    // free-function pre-registration and `MirFunction`'s committed
+                    // return type. `Unknown` here is not "no annotation": it is a
+                    // fabricated fact that the gate later reads as a droppable
+                    // value, so a void method produced a phantom missing drop.
+                    let return_type = match &method.return_type {
+                        Some(ret) => self.string_to_type(&ret.value),
+                        None => ShahinType::Void,
                     };
-                    param_types.push(receiver_type);
-                }
 
-                // Add other parameter types
-                for param in &method.parameters {
-                    let param_type = self.string_to_type(
-                        &param
-                            .param_type
-                            .as_ref()
-                            .map(|t| t.value.clone())
-                            .unwrap_or_default(),
+                    println!(
+                        "    - طريقة: {} ({} معاملات, نوع الإرجاع: {:?})",
+                        method_name,
+                        param_types.len(),
+                        return_type
                     );
-                    param_types.push(param_type);
-                }
 
-                // Get return type
-                let return_type = match &method.return_type {
-                    Some(ret) => self.string_to_type(&ret.value),
-                    None => ShahinType::Unknown,
-                };
+                    // Register the method (namespaced with struct name)
+                    let method_key =
+                        format!("{}#{}", normalized_struct_name_for_methods, method_name);
+                    let _ = self.current_scope().define(
+                        method_key.clone(),
+                        ShahinType::Function(param_types.clone(), Box::new(return_type.clone())),
+                    );
 
-                println!(
-                    "    - طريقة: {} ({} معاملات, نوع الإرجاع: {:?})",
-                    method_name,
-                    param_types.len(),
-                    return_type
-                );
+                    methods_map.insert(method_name, (param_types.clone(), return_type.clone()));
 
-                // Register the method (namespaced with struct name)
-                let method_key = format!("{}#{}", normalized_struct_name_for_methods, method_name);
-                let _ = self.current_scope().define(
-                    method_key.clone(),
-                    ShahinType::Function(param_types.clone(), Box::new(return_type.clone())),
-                );
+                    // === FIX: Analyze method body with receiver in scope ===
+                    // Push a new scope for the method body
+                    self.push_scope();
+                    // WP-L1a.3: a method body is its own ownership namespace,
+                    // exactly like a free function body (WP-L1a).
+                    self.var_local_id_scopes.push(HashMap::new());
 
-                methods_map.insert(method_name, (param_types.clone(), return_type.clone()));
+                    // Add receiver to scope (either ذات, &ذات, or &mut ذات)
+                    // Support multiple Arabic forms: ذات, هذا, أنا, etc.
+                    let receiver_var_name = "ذات".to_string();
+                    if let Some(receiver) = &method.receiver {
+                        // For generic structs, we need to use the fields with type parameters substituted
+                        let struct_fields = self
+                            .get_struct(&normalized_struct_name_for_methods)
+                            .unwrap_or_default();
 
-                // === FIX: Analyze method body with receiver in scope ===
-                // Push a new scope for the method body
-                self.push_scope();
-
-                // Add receiver to scope (either ذات, &ذات, or &mut ذات)
-                // Support multiple Arabic forms: ذات, هذا, أنا, etc.
-                let receiver_var_name = "ذات".to_string();
-                if let Some(receiver) = &method.receiver {
-                    // For generic structs, we need to use the fields with type parameters substituted
-                    let struct_fields = self
-                        .get_struct(&normalized_struct_name_for_methods)
-                        .unwrap_or_default();
-
-                    // For generic structs, apply type parameter substitution to field types
-                    let mut final_fields = struct_fields;
-                    // Clone the generic struct info to avoid borrow issues
-                    let generic_info = self
-                        .get_generic_struct(&normalized_struct_name_for_methods)
-                        .map(|s| s.to_vec());
-                    if let Some(tp_info) = generic_info {
-                        // Create substitution mapping from type params to their type vars
-                        let mut subst = HashMap::new();
-                        for tp in &tp_info {
-                            {
-                                let id = tp.type_var;
-                                // Check if type param is in scope (was added earlier)
-                                if let Some(in_scope_type) = self.current_scope().get(&tp.name) {
-                                    subst.insert(id, in_scope_type.clone());
+                        // For generic structs, apply type parameter substitution to field types
+                        let mut final_fields = struct_fields;
+                        // Clone the generic struct info to avoid borrow issues
+                        let generic_info = self
+                            .get_generic_struct(&normalized_struct_name_for_methods)
+                            .map(|s| s.to_vec());
+                        if let Some(tp_info) = generic_info {
+                            // Create substitution mapping from type params to their type vars
+                            let mut subst = HashMap::new();
+                            for tp in &tp_info {
+                                {
+                                    let id = tp.type_var;
+                                    // Check if type param is in scope (was added earlier)
+                                    if let Some(in_scope_type) = self.current_scope().get(&tp.name)
+                                    {
+                                        subst.insert(id, in_scope_type.clone());
+                                    }
                                 }
                             }
+                            // Apply substitution to each field
+                            final_fields = final_fields
+                                .into_iter()
+                                .map(|(n, t)| (n, self.apply_subst(t, &subst)))
+                                .collect();
                         }
-                        // Apply substitution to each field
-                        final_fields = final_fields
-                            .into_iter()
-                            .map(|(n, t)| (n, self.apply_subst(t, &subst)))
-                            .collect();
-                    }
 
-                    let receiver_type = match receiver {
-                        Receiver::SelfValue => ShahinType::Struct(
-                            normalized_struct_name_for_methods.clone(),
-                            final_fields.clone(),
-                        ),
-                        Receiver::SelfRef => ShahinType::Ref(
-                            Box::new(ShahinType::Struct(
+                        let receiver_type = match receiver {
+                            Receiver::SelfValue => ShahinType::Struct(
                                 normalized_struct_name_for_methods.clone(),
                                 final_fields.clone(),
-                            )),
+                            ),
+                            Receiver::SelfRef => ShahinType::Ref(
+                                Box::new(ShahinType::Struct(
+                                    normalized_struct_name_for_methods.clone(),
+                                    final_fields.clone(),
+                                )),
+                                false,
+                            ),
+                            Receiver::SelfMutRef => ShahinType::Ref(
+                                Box::new(ShahinType::Struct(
+                                    normalized_struct_name_for_methods.clone(),
+                                    final_fields.clone(),
+                                )),
+                                true,
+                            ),
+                        };
+
+                        // WP-L1a.3: the receiver is a by-value parameter of the
+                        // method body — caller memory, never a transfer source.
+                        // Both receiver aliases name this one binding.
+                        let receiver_local = self.bind_local_id(&receiver_var_name);
+                        self.byval_param_local_ids.insert(receiver_local);
+                        if let Some(scope) = self.var_local_id_scopes.last_mut() {
+                            scope.insert("هذا".to_string(), receiver_local);
+                        }
+                        let receiver_span = Span::new(self.current_line, 1);
+                        self.ownership.declare_variable_with_type(
+                            receiver_local,
+                            &receiver_var_name,
                             false,
-                        ),
-                        Receiver::SelfMutRef => ShahinType::Ref(
-                            Box::new(ShahinType::Struct(
-                                normalized_struct_name_for_methods.clone(),
-                                final_fields.clone(),
-                            )),
-                            true,
-                        ),
-                    };
+                            &normalized_struct_name_for_methods,
+                            receiver_span,
+                        );
+                        if self.is_copy_for_move(&receiver_type) {
+                            self.ownership.mark_no_drop(receiver_local);
+                        }
 
-                    // Also add struct fields to scope so they can be accessed directly in method body
-                    for (field_name, field_type) in &final_fields {
+                        // Also add struct fields to scope so they can be accessed directly in method body
+                        for (field_name, field_type) in &final_fields {
+                            let _ = self
+                                .current_scope()
+                                .define(field_name.clone(), field_type.clone());
+                        }
+
+                        // Define both "ذات" and "هذا" as aliases for the receiver
                         let _ = self
                             .current_scope()
-                            .define(field_name.clone(), field_type.clone());
+                            .define(receiver_var_name.clone(), receiver_type.clone());
+                        let _ = self
+                            .current_scope()
+                            .define("هذا".to_string(), receiver_type);
                     }
 
-                    // Define both "ذات" and "هذا" as aliases for the receiver
-                    let _ = self
-                        .current_scope()
-                        .define(receiver_var_name.clone(), receiver_type.clone());
-                    let _ = self
-                        .current_scope()
-                        .define("هذا".to_string(), receiver_type);
-                }
+                    // Add other parameters to scope
+                    for (_i, param) in method.parameters.iter().enumerate() {
+                        let param_type = if let Some(ty) = &param.param_type {
+                            self.string_to_type(&ty.value)
+                        } else {
+                            self.new_type_var()
+                        };
+                        let _ = self
+                            .current_scope()
+                            .define(param.name.value.clone(), param_type.clone());
+                        // WP-L1a.3: the parameter binds in the method body's
+                        // own namespace and is caller memory
+                        // (ADR-OWNERSHIP-ARGUMENT-TRANSFER-01).
+                        let local_id = self.bind_local_id(&param.name.value);
+                        self.byval_param_local_ids.insert(local_id);
+                        let span = Span::new(self.current_line, 1);
+                        let param_type_name = match &param_type {
+                            ShahinType::Struct(name, _) => name.clone(),
+                            ShahinType::Enum(name, _) => name.clone(),
+                            _ => param_type.to_string(),
+                        };
+                        self.ownership.declare_variable_with_type(
+                            local_id,
+                            &param.name.value,
+                            false,
+                            &param_type_name,
+                            span,
+                        );
+                        if self.is_copy_for_move(&param_type) {
+                            self.ownership.mark_no_drop(local_id);
+                        }
+                    }
 
-                // Add other parameters to scope
-                for (_i, param) in method.parameters.iter().enumerate() {
-                    let param_type = if let Some(ty) = &param.param_type {
-                        self.string_to_type(&ty.value)
-                    } else {
-                        self.new_type_var()
-                    };
-                    let _ = self
-                        .current_scope()
-                        .define(param.name.value.clone(), param_type);
-                }
+                    // Track return type for the method
+                    let old_return = self.current_function_return.clone();
+                    self.current_function_return = Some(return_type.clone());
 
-                // Track return type for the method
-                let old_return = self.current_function_return.clone();
-                self.current_function_return = Some(return_type.clone());
+                    // Analyze the method body
+                    self.analyze_block_statement(&method.body);
 
-                // Analyze the method body
-                self.analyze_block_statement(&method.body);
-
-                // Restore return type and pop scope
-                self.current_function_return = old_return;
-                self.pop_scope();
-                // === END FIX ===
+                    // Restore return type and pop scope
+                    self.current_function_return = old_return;
+                    self.var_local_id_scopes.pop();
+                    self.pop_scope();
+                    // === END FIX ===
                 }
             }
 
@@ -4169,16 +5033,24 @@ impl SemanticAnalyzer {
 
         for tp in &stmt.type_params {
             let tv = self.new_type_var();
-            let var_id = match &tv { ShahinType::TypeVar(id) => *id, _ => 0 };
+            let var_id = match &tv {
+                ShahinType::TypeVar(id) => *id,
+                _ => 0,
+            };
             let tp_name = tp.name.value.clone();
 
             // Extract bounds
             let bounds: Vec<String> = tp.bounds.iter().map(|id| id.value.clone()).collect();
 
             let kind = match &tp.kind {
-                crate::ast::TypeParameterKind::Const { ty } => crate::trait_checker::GenericParamKind::Const {
-                    ty: ty.as_ref().map(|t| t.value.clone()).unwrap_or_else(|| "عدد".to_string()),
-                },
+                crate::ast::TypeParameterKind::Const { ty } => {
+                    crate::trait_checker::GenericParamKind::Const {
+                        ty: ty
+                            .as_ref()
+                            .map(|t| t.value.clone())
+                            .unwrap_or_else(|| "عدد".to_string()),
+                    }
+                }
                 _ => crate::trait_checker::GenericParamKind::Type,
             };
             type_params_info.push(GenericParamInfo {
@@ -4196,7 +5068,8 @@ impl SemanticAnalyzer {
 
         let mut variant_infos = Vec::new();
         let mut next_discriminant: i64 = 0;
-        let mut used_discriminants: std::collections::HashSet<i64> = std::collections::HashSet::new();
+        let mut used_discriminants: std::collections::HashSet<i64> =
+            std::collections::HashSet::new();
 
         for variant in &stmt.variants {
             let variant_name = variant.name.value.clone();
@@ -4209,14 +5082,19 @@ impl SemanticAnalyzer {
             }
 
             let discriminant = if let Some(ref explicit_expr) = variant.discriminant {
-                let explicit: i64 = if let Some(int_lit) = (**explicit_expr).as_any().downcast_ref::<IntegerLiteral>() {
+                let explicit: i64 = if let Some(int_lit) =
+                    (**explicit_expr).as_any().downcast_ref::<IntegerLiteral>()
+                {
                     int_lit.value
                 } else {
                     0
                 };
                 if used_discriminants.contains(&explicit) {
                     self.add_error(
-                        format!("قيمة مكررة '{}' لمتغير التعداد '{}' في تعداد '{}'", explicit, variant_name, enum_name),
+                        format!(
+                            "قيمة مكررة '{}' لمتغير التعداد '{}' في تعداد '{}'",
+                            explicit, variant_name, enum_name
+                        ),
                         Some(Span::new(0, 0)),
                         SemanticErrorType::Other("Duplicate discriminant".to_string()),
                     );
@@ -4274,6 +5152,14 @@ impl SemanticAnalyzer {
 
         // Infer type from value
         let inferred_type = if let Some(value) = &stmt.value {
+            // The front end's map tracks one entry per local, so its transfer
+            // door is a bare identifier. The shared source predicate answers
+            // the value-read half exactly as the canonical carrier does
+            // (WP-L1b): `&x`, an indexed read and an array-field read are
+            // never recorded as transfers here either.
+            let source_is_value_read =
+                crate::transfer_source::classify_value_read_source(value.as_ref(), None, None)
+                    .is_some();
             // Check if value is an identifier (for move semantics)
             if let Some(ident) = value.as_any().downcast_ref::<Identifier>() {
                 let ident_name = &ident.value;
@@ -4281,12 +5167,40 @@ impl SemanticAnalyzer {
                 let value_type = self.analyze_expression(value.as_ref());
                 let resolved = self.resolve_type(value_type.clone());
 
-                // Only move ownership for non-primitive (non-copy) types
-                if !resolved.is_primitive() {
+                // ADR-OWNERSHIP-COPY-AUTHORITY-01 (Option C): Move unless the
+                // type is Copy (primitive, or a marked all-Copy struct).
+                // ADR-OWNERSHIP-ARGUMENT-TRANSFER-01: a parameter source is
+                // caller memory, so the destination gets a duplicate instead.
+                if !source_is_value_read
+                    && !self.is_copy_for_move(&resolved)
+                    && !self.is_byval_param(ident_name)
+                {
                     let span = Span::new(self.current_line, 1);
                     let local_id = self.get_or_create_local_id(ident_name);
                     let moved_id = self.get_or_create_local_id("__assigned__");
-                    let _ = self.ownership.move_variable(local_id, moved_id, crate::ownership::Location::from_span(&span));
+                    // A declaration is the same transfer host as `=`, so it runs
+                    // the same transfer state machine. Move-while-borrowed is
+                    // not surfaced here: the legacy front-end NLL has neither
+                    // real source positions nor the later uses of the holder,
+                    // so it cannot prove a borrow has ended and rejected legal
+                    // `move after last use` (golden ownership/mut_borrow_move).
+                    // The canonical authority is the MIR/NLL channel (E40001).
+                    if let Err(e) = self.ownership.move_variable(
+                        local_id,
+                        moved_id,
+                        crate::ownership::Location::from_span(&span),
+                    ) {
+                        if !matches!(
+                            e,
+                            crate::ownership::OwnershipError::MoveWhileBorrowed { .. }
+                        ) {
+                            self.add_ownership_error(
+                                e.to_string(),
+                                error_codes::OWN_CANNOT_MOVE,
+                                None,
+                            );
+                        }
+                    }
                 }
 
                 value_type
@@ -4298,6 +5212,18 @@ impl SemanticAnalyzer {
         };
 
         // Determine final type
+        if stmt.value.is_some()
+            && matches!(self.resolve_type(inferred_type.clone()), ShahinType::Void)
+        {
+            self.add_error(
+                format!(
+                    "لا يمكن تهيئة المتغير '{}' بنتيجة تعبير لا يُرجع قيمة (فارغ)",
+                    var_name
+                ),
+                None,
+                SemanticErrorType::TypeMismatch,
+            );
+        }
         let var_type = if let Some(explicit) = explicit_type {
             if !self.unify(explicit.clone(), inferred_type.clone(), None) {
                 self.add_error(
@@ -4335,7 +5261,7 @@ impl SemanticAnalyzer {
         // Call ownership system - declare variable with type info
         // All متغير declarations are mutable by default in Shahin
         let span = Span::new(self.current_line, 1);
-        let local_id = self.get_or_create_local_id(&var_name);
+        let local_id = self.bind_local_id(&var_name);
         // Extract simple type name for ownership system (e.g., "نوع_توقيع" instead of "هيكل نوع_توقيع { ... }")
         let type_name = match &var_type {
             ShahinType::Struct(name, _) => name.clone(),
@@ -4344,9 +5270,12 @@ impl SemanticAnalyzer {
         };
         self.ownership
             .declare_variable_with_type(local_id, &var_name, true, &type_name, span);
-        // Mark as no-drop for primitive types that is_primitive() considers Copy
-        // (e.g. Ref types whose string name won't match copy_types set)
-        if var_type.is_primitive() {
+        // A local needs drop tracking exactly when its type is not Copy — the
+        // same rule the canonical type properties use (`is_copy` and `is_drop`
+        // are one derivation, spec §3.3/§3.6). `is_primitive()` was the old test
+        // and it counts `نص` as primitive, which would have freed a heap string
+        // from the ownership bookkeeping.
+        if self.is_copy_for_move(&var_type) {
             self.ownership.mark_no_drop(local_id);
         }
 
@@ -4379,7 +5308,11 @@ impl SemanticAnalyzer {
                     // The function is supposed to return a reference — validate it
                     let return_errors = self.ownership.validate_return_references(&return_span);
                     for err in return_errors {
-                        self.add_ownership_error(err.to_string(), error_codes::OWN_CANNOT_BORROW, None);
+                        self.add_ownership_error(
+                            err.to_string(),
+                            error_codes::OWN_CANNOT_BORROW,
+                            None,
+                        );
                     }
                 }
             }
@@ -4435,7 +5368,10 @@ impl SemanticAnalyzer {
             let arm_type = self.analyze_expression(arm.value.as_ref());
             if disc_type != arm_type {
                 self.add_error(
-                    format!("نوع قيمة الحالة '{}' لا يتطابق مع نوع المحدد '{}'", arm_type, disc_type),
+                    format!(
+                        "نوع قيمة الحالة '{}' لا يتطابق مع نوع المحدد '{}'",
+                        arm_type, disc_type
+                    ),
                     None,
                     SemanticErrorType::TypeMismatch,
                 );
@@ -4480,7 +5416,28 @@ impl SemanticAnalyzer {
     }
 
     fn analyze_print_statement(&mut self, stmt: &PrintStatement) {
-        self.analyze_expression(stmt.expression.as_ref());
+        let printed_type = self.analyze_expression(stmt.expression.as_ref());
+        let printed = self.resolve_type(printed_type);
+        if let ShahinType::Struct(struct_name, _) = &printed {
+            let normalized_struct = Self::normalize_arabic_name(struct_name);
+            if !self.has_trait_impl("قابل_للطباعة", &normalized_struct) {
+                self.add_error(
+                    format!(
+                        "النوع '{}' لا يطبق السمة 'قابل_للطباعة' المطلوبة للطباعة",
+                        struct_name
+                    ),
+                    None,
+                    SemanticErrorType::InvalidOperation,
+                );
+            }
+        }
+        if matches!(printed, ShahinType::Void) {
+            self.add_error(
+                "لا يمكن طباعة تعبير لا يُرجع قيمة (فارغ)".to_string(),
+                None,
+                SemanticErrorType::TypeMismatch,
+            );
+        }
     }
 
     fn analyze_input_statement(&mut self, stmt: &InputStatement) {
@@ -4492,6 +5449,105 @@ impl SemanticAnalyzer {
                 SemanticErrorType::UndefinedVariable,
             );
         }
+    }
+
+    /// True when this function body (at its own level) contains a `رجع <قيمة>`.
+    /// An unannotated function that never returns a value is `فارغ`; treating it
+    /// as a fresh type variable would let a call result masquerade as any type
+    /// (`تأخذ(فراغ())`), so the caller-side Void checks would never fire.
+    fn function_returns_a_value(body: &BlockStatement) -> bool {
+        body.statements
+            .iter()
+            .any(|statement| Self::statement_returns_a_value(statement.as_ref()))
+    }
+
+    fn statement_returns_a_value(statement: &dyn Statement) -> bool {
+        let any = statement.as_any();
+        if let Some(ret) = any.downcast_ref::<ReturnStatement>() {
+            return ret.return_value.is_some();
+        }
+        if let Some(block) = any.downcast_ref::<BlockStatement>() {
+            return Self::function_returns_a_value(block);
+        }
+        if let Some(block) = any.downcast_ref::<UnsafeBlockStatement>() {
+            return Self::function_returns_a_value(&block.body);
+        }
+        if let Some(for_stmt) = any.downcast_ref::<ForStatement>() {
+            return Self::function_returns_a_value(&for_stmt.body);
+        }
+        if let Some(cfor_stmt) = any.downcast_ref::<CForStatement>() {
+            return Self::function_returns_a_value(&cfor_stmt.body);
+        }
+        if let Some(switch_stmt) = any.downcast_ref::<SwitchStatement>() {
+            return switch_stmt
+                .arms
+                .iter()
+                .any(|arm| Self::function_returns_a_value(&arm.body))
+                || switch_stmt
+                    .default
+                    .as_ref()
+                    .is_some_and(Self::function_returns_a_value);
+        }
+        if let Some(expr_stmt) = any.downcast_ref::<ExpressionStatement>() {
+            if let Some(expr) = &expr_stmt.expression {
+                return Self::expression_returns_a_value(expr.as_ref());
+            }
+        }
+        false
+    }
+
+    fn expression_returns_a_value(expression: &dyn Expression) -> bool {
+        let any = expression.as_any();
+        if let Some(if_expr) = any.downcast_ref::<IfExpression>() {
+            return Self::function_returns_a_value(&if_expr.consequence)
+                || if_expr
+                    .alternative
+                    .as_ref()
+                    .is_some_and(|alt| Self::statement_returns_a_value(alt.as_ref()));
+        }
+        if let Some(while_expr) = any.downcast_ref::<WhileExpression>() {
+            return Self::function_returns_a_value(&while_expr.body);
+        }
+        if let Some(repeat_expr) = any.downcast_ref::<RepeatExpression>() {
+            return Self::function_returns_a_value(&repeat_expr.body);
+        }
+        if let Some(loop_expr) = any.downcast_ref::<LoopExpression>() {
+            return Self::function_returns_a_value(&loop_expr.body);
+        }
+        if let Some(iflet) = any.downcast_ref::<IfLetExpression>() {
+            return Self::function_returns_a_value(&iflet.consequence)
+                || iflet
+                    .alternative
+                    .as_ref()
+                    .is_some_and(|alt| Self::statement_returns_a_value(alt.as_ref()));
+        }
+        if let Some(whilelet) = any.downcast_ref::<WhileLetExpression>() {
+            return Self::function_returns_a_value(&whilelet.body);
+        }
+        if let Some(block_expr) = any.downcast_ref::<BlockExpression>() {
+            return Self::function_returns_a_value(&block_expr.block);
+        }
+        if let Some(try_catch) = any.downcast_ref::<TryCatchExpression>() {
+            return Self::function_returns_a_value(&try_catch.try_block)
+                || Self::function_returns_a_value(&try_catch.catch_block);
+        }
+        if let Some(match_expr) = any.downcast_ref::<MatchExpression>() {
+            return match_expr
+                .arms
+                .iter()
+                .any(|arm| Self::expression_returns_a_value(arm.consequence.as_ref()));
+        }
+        if let Some(conditional) = any.downcast_ref::<ConditionalExpression>() {
+            return conditional
+                .branches
+                .iter()
+                .any(|branch| Self::expression_returns_a_value(branch.consequence.as_ref()))
+                || conditional
+                    .default
+                    .as_ref()
+                    .is_some_and(|def| Self::expression_returns_a_value(def.as_ref()));
+        }
+        false
     }
 
     fn analyze_function_statement(&mut self, stmt: &FunctionStatement) {
@@ -4517,23 +5573,34 @@ impl SemanticAnalyzer {
             if let ShahinType::TypeVar(id) = &type_var {
                 self.type_bounds.insert(*id, bounds.clone());
                 // I11.0.5 CRITICAL: Write-through to canonical_type_bounds (INV-MD36)
-                let canonical_bounds = self.with_arena(|arena| {
-                    bounds.iter()
-                        .filter_map(|b| arena.symbols.lookup_trait(b))
-                        .collect::<Vec<_>>()
-                }).unwrap_or_default();
+                let canonical_bounds = self
+                    .with_arena(|arena| {
+                        bounds
+                            .iter()
+                            .filter_map(|b| arena.symbols.lookup_trait(b))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
                 self.canonical_type_bounds.insert(*id, canonical_bounds);
             }
 
             let kind = match &type_param.kind {
-                crate::ast::TypeParameterKind::Const { ty } => crate::trait_checker::GenericParamKind::Const {
-                    ty: ty.as_ref().map(|t| t.value.clone()).unwrap_or_else(|| "عدد".to_string()),
-                },
+                crate::ast::TypeParameterKind::Const { ty } => {
+                    crate::trait_checker::GenericParamKind::Const {
+                        ty: ty
+                            .as_ref()
+                            .map(|t| t.value.clone())
+                            .unwrap_or_else(|| "عدد".to_string()),
+                    }
+                }
                 _ => crate::trait_checker::GenericParamKind::Type,
             };
             type_params_info.push(GenericParamInfo {
                 name: param_name.clone(),
-                type_var: match &type_var { ShahinType::TypeVar(id) => *id, _ => 0 },
+                type_var: match &type_var {
+                    ShahinType::TypeVar(id) => *id,
+                    _ => 0,
+                },
                 bounds,
                 kind,
             });
@@ -4568,10 +5635,34 @@ impl SemanticAnalyzer {
             })
             .collect();
 
+        let parent_scope_index = self.scopes.len().saturating_sub(2);
+        let pre_registered_return_type = self
+            .scopes
+            .get(parent_scope_index)
+            .and_then(|scope| scope.get(&func_name))
+            .and_then(|signature| match signature {
+                ShahinType::Function(_, ret) => Some(*ret),
+                _ => None,
+            });
+
         let ret_type = if let Some(ret_ident) = &stmt.return_type {
             self.string_to_type(&ret_ident.value)
-        } else {
+        } else if self.pre_registered_functions.contains(&func_name) {
+            // Reuse the exact TypeVar installed in pass 0. A fresh TypeVar
+            // here would disconnect forward calls from the function body.
+            pre_registered_return_type.unwrap_or_else(|| {
+                if Self::function_returns_a_value(&stmt.body) {
+                    self.new_type_var()
+                } else {
+                    ShahinType::Void
+                }
+            })
+        } else if Self::function_returns_a_value(&stmt.body) {
+            // Nested/unregistered functions still infer from their own body.
             self.new_type_var()
+        } else {
+            // No annotation and no value return: the function is `فارغ`.
+            ShahinType::Void
         };
 
         let func_type = ShahinType::Function(param_types.clone(), Box::new(ret_type.clone()));
@@ -4610,44 +5701,79 @@ impl SemanticAnalyzer {
             }
         }
 
-        eprintln!("  ✓ تعريف دالة (البيان {}): {} : {}", self.current_line, func_name, func_type);
+        eprintln!(
+            "  ✓ تعريف دالة (البيان {}): {} : {}",
+            self.current_line, func_name, func_type
+        );
 
         // Keep track of expected return type for return statements
         let old_return = self.current_function_return.clone();
         let old_async = self.in_async;
+        // Preserve the inference variable so its unified result can be
+        // committed to the shared function registry after body analysis.
+        let declared_return_type = ret_type.clone();
         self.current_function_return = Some(ret_type);
         self.in_async = stmt.is_async;
 
         // Scope was already pushed above
 
         // Add parameters to scope and register with ownership system
+        // A function body is its own ownership namespace: without it a callee
+        // parameter reuses the caller's moved same-named local (E30003).
+        self.var_local_id_scopes.push(HashMap::new());
         for (i, param) in stmt.parameters.iter().enumerate() {
             let p_type = param_types[i].clone();
             let _ = self
                 .current_scope()
                 .define(param.name.value.clone(), p_type.clone());
-            let local_id = self.get_or_create_local_id(&param.name.value);
+            let local_id = self.bind_local_id(&param.name.value);
+            // ADR-OWNERSHIP-ARGUMENT-TRANSFER-01: this binding is caller memory.
+            self.byval_param_local_ids.insert(local_id);
             let span = Span::new(self.current_line, 1);
             let is_mutable = false; // function parameters are immutable by default
-            // Extract simple type name for ownership system
+                                    // Extract simple type name for ownership system
             let param_type_name = match &p_type {
                 ShahinType::Struct(name, _) => name.clone(),
                 ShahinType::Enum(name, _) => name.clone(),
                 _ => p_type.to_string(),
             };
-            self.ownership
-                .declare_variable_with_type(local_id, &param.name.value, is_mutable, &param_type_name, span);
-            if p_type.is_primitive() {
+            self.ownership.declare_variable_with_type(
+                local_id,
+                &param.name.value,
+                is_mutable,
+                &param_type_name,
+                span,
+            );
+            if self.is_copy_for_move(&p_type) {
                 self.ownership.mark_no_drop(local_id);
             }
         }
 
         // Analyze function body
         let overrides_snapshot = self.var_type_overrides.clone();
+        // Unsafe blocks authorize operations in the current execution body only.
+        // A nested function is invoked later, so it must not inherit the lexical
+        // unsafe permission of the place where it was declared.
+        let enclosing_unsafe_depth = self.unsafe_depth;
+        self.unsafe_depth = 0;
         self.analyze_block_statement(&stmt.body);
+        self.unsafe_depth = enclosing_unsafe_depth;
         self.var_type_overrides = overrides_snapshot;
 
+        // The signature was pre-registered before body analysis so forward
+        // calls could resolve its name. For an inferred return, that first
+        // registration contains a TypeVar; commit its unified concrete type
+        // now so downstream MIR lowering and later calls observe the same ABI.
+        let resolved_return_type = self.resolve_type(declared_return_type);
+        self.add_function(
+            func_name.clone(),
+            param_types.clone(),
+            resolved_return_type.clone(),
+        );
+        self.add_function_return_type(func_name.clone(), resolved_return_type);
+
         self.pop_scope();
+        self.var_local_id_scopes.pop();
         self.current_function_return = old_return;
         self.in_async = old_async;
     }
@@ -4670,10 +5796,12 @@ impl SemanticAnalyzer {
             ShahinType::Void
         };
 
+        self.verify_extern_runtime_abi(&stmt.name.value, &param_types, &ret_type);
+
         // Store the function return type for MIR-to-IR conversion
         self.add_function_return_type(func_name.clone(), ret_type.clone());
 
-        let func_type = ShahinType::Function(param_types, Box::new(ret_type));
+        let func_type = ShahinType::UnsafeFunction(param_types, Box::new(ret_type));
         let func_type_str = format!("{}", func_type); // Clone for printing
 
         // Track extern function name for special ownership handling
@@ -4684,6 +5812,107 @@ impl SemanticAnalyzer {
         self.current_scope().redefine(func_name.clone(), func_type);
 
         println!("  ✓ تعريف دالة خارجية: {} ({})", func_name, func_type_str);
+    }
+
+    /// The LLVM ABI type a declared extern type promises.
+    ///
+    /// `None` means the spelling carries no ABI commitment we can check
+    /// (unresolved or aggregate types), so that position is not validated.
+    fn extern_abi_type(&self, ty: &ShahinType) -> Option<crate::runtime_abi::LlvmType> {
+        use crate::runtime_abi::LlvmType;
+        Some(match ty {
+            ShahinType::Void => LlvmType::Void,
+            ShahinType::Boolean => LlvmType::I1,
+            // Matches `mir_to_ir::shahin_type_to_ir`: Number/Int64/Char are i64,
+            // every float spelling lowers to `double`.
+            ShahinType::Number | ShahinType::Int64 | ShahinType::Char => LlvmType::I64,
+            ShahinType::Int32 => LlvmType::I32,
+            ShahinType::Float | ShahinType::Float64 | ShahinType::Float32 => LlvmType::Double,
+            ShahinType::Str => LlvmType::Ptr,
+            ShahinType::Pointer(_) | ShahinType::Ref(..) => LlvmType::Ptr,
+            // Builtin collections are opaque `i8*` handles (see
+            // `ShahinType::is_builtin_collection` in the IR backend).
+            ShahinType::Array(..) => LlvmType::Ptr,
+            // `بايت` is i8 in the backend and LlvmType has no i8 scalar.
+            _ => return None,
+        })
+    }
+
+    /// Reject an extern declaration that disagrees with the runtime ABI.
+    ///
+    /// The registry is the authority for the C boundary. Left unchecked, a
+    /// declaration like `خارجي دالة ذاكرة_احصل(حجم: عدد) -> عدد` retypes the
+    /// allocator's `i8*` return as an integer and silently turns raw pointer
+    /// bits into a number (spec/04_ownership.md §3.6, INV-FFI-12).
+    fn verify_extern_runtime_abi(&mut self, name: &str, params: &[ShahinType], ret: &ShahinType) {
+        use crate::runtime_abi::{RuntimeAbiSection, RuntimeAbiVerifier};
+
+        let Some(registry) = self.runtime_abi_registry.as_ref() else {
+            return;
+        };
+        let Some(func) = crate::ast_to_mir::builtin_runtime_name(name)
+            .and_then(|c_name| registry.get(c_name))
+            .or_else(|| registry.get(name))
+            .or_else(|| registry.get_by_arabic(name))
+        else {
+            return;
+        };
+
+        // The legacy array entry points are a bit-slot protocol: `void*` slots
+        // carry unboxed scalars, so `عدد` in the source declaration is correct
+        // at the language level while the registry's `i8*` describes the slot.
+        // They are outside the raw-pointer ownership boundary this check
+        // enforces, and the whole array ABI is tracked separately as
+        // E0.3.6 ABI-GOLDEN-DRIFT.
+        if matches!(
+            func.section,
+            RuntimeAbiSection::Array | RuntimeAbiSection::Array2d
+        ) {
+            return;
+        }
+
+        let c_name = func.c_name.to_string();
+        let declared_params: Vec<Option<crate::runtime_abi::LlvmType>> =
+            params.iter().map(|ty| self.extern_abi_type(ty)).collect();
+        let declared_return = self.extern_abi_type(ret);
+        let mismatches = RuntimeAbiVerifier::new(registry).verify_extern_signature(
+            &c_name,
+            &declared_params,
+            declared_return.as_ref(),
+        );
+
+        for mismatch in mismatches {
+            use crate::runtime_abi::AbiSignatureMismatch;
+            let detail = match &mismatch {
+                AbiSignatureMismatch::ParamCount { declared, expected } => format!(
+                    "عدد المعاملات المعلن {} لكن وقت التشغيل يتوقع {}",
+                    declared, expected
+                ),
+                AbiSignatureMismatch::ParamType {
+                    index,
+                    declared,
+                    expected,
+                } => format!(
+                    "المعامل {} معلن '{}' لكن وقت التشغيل يتوقع '{}'",
+                    index + 1,
+                    declared.as_str(),
+                    expected.as_str()
+                ),
+                AbiSignatureMismatch::ReturnType { declared, expected } => format!(
+                    "نوع الإرجاع المعلن '{}' لكن وقت التشغيل يتوقع '{}'",
+                    declared.as_str(),
+                    expected.as_str()
+                ),
+            };
+            self.add_ownership_error(
+                format!(
+                    "توقيع الدالة الخارجية '{}' لا يطابق ABI وقت التشغيل '{}': {}",
+                    name, c_name, detail
+                ),
+                error_codes::OWN_FFI_ABI_MISMATCH,
+                None,
+            );
+        }
     }
 
     fn analyze_for_statement(&mut self, stmt: &ForStatement) {
@@ -4697,7 +5926,10 @@ impl SemanticAnalyzer {
         let _ = self.current_scope().define(var_name, ShahinType::Number);
 
         self.in_loop = true;
+        // AO-LOOP-MOVE-01: see `analyze_while_expression`.
+        let body_entry = self.ownership.take_snapshot();
         self.analyze_block_statement(&stmt.body);
+        self.check_loop_body_moves(&body_entry);
         self.in_loop = false;
 
         self.pop_scope();
@@ -4721,13 +5953,19 @@ impl SemanticAnalyzer {
 
         self.push_scope();
         self.in_loop = true;
+        // AO-LOOP-MOVE-01: see `analyze_while_expression`.
+        let body_entry = self.ownership.take_snapshot();
         self.analyze_block_statement(&stmt.body);
+        self.check_loop_body_moves(&body_entry);
         self.in_loop = false;
         self.pop_scope();
     }
 
     fn analyze_unsafe_block(&mut self, stmt: &UnsafeBlockStatement) {
+        let previous_depth = self.unsafe_depth;
+        self.unsafe_depth = previous_depth.saturating_add(1);
         self.analyze_block_statement(&stmt.body);
+        self.unsafe_depth = previous_depth;
     }
 
     fn analyze_block_statement(&mut self, block: &BlockStatement) {
@@ -4764,7 +6002,10 @@ impl SemanticAnalyzer {
         if let Some(pos) = self.analysis_stack.iter().position(|(a, _)| *a == addr) {
             eprintln!("\n========================================");
             eprintln!("CYCLE DETECTED in semantic traversal!");
-            eprintln!("Node: '{}' (addr: 0x{:x}, current_line: {})", desc_short, addr, self.current_line);
+            eprintln!(
+                "Node: '{}' (addr: 0x{:x}, current_line: {})",
+                desc_short, addr, self.current_line
+            );
             eprintln!("\nFull analysis stack (most recent first):");
             for (i, (a, d)) in self.analysis_stack.iter().rev().enumerate() {
                 let marker = if *a == addr { " <-- RE-ENTRY" } else { "" };
@@ -4838,12 +6079,16 @@ impl SemanticAnalyzer {
                 let local_id = self.get_or_create_local_id(var_name);
                 let is_moved = self.ownership.is_moved(local_id);
                 if var_name == "ح" || var_name == "تي" {
-                    eprintln!("    [TRACE identifier] name='{}' local_id={} is_moved={}", var_name, local_id, is_moved);
+                    eprintln!(
+                        "    [TRACE identifier] name='{}' local_id={} is_moved={}",
+                        var_name, local_id, is_moved
+                    );
                 }
 
                 // NLL: Update last use location for this variable
                 let use_span = Span::new(self.current_line, 1);
-                self.ownership.update_last_use(local_id, crate::ownership::Location::from_span(&use_span));
+                self.ownership
+                    .update_last_use(local_id, crate::ownership::Location::from_span(&use_span));
 
                 if is_moved {
                     let _local_type = format!("{:?}", var_type);
@@ -4862,7 +6107,12 @@ impl SemanticAnalyzer {
                 if self.closure_capture_active.is_some() {
                     // المتغير موجود في السلسلة (بما في ذلك النطاقات الخارجية)
                     // تحقق إذا لم يكن في النطاق المباشر (معاملات closure)
-                    if !self.scopes.last().map(|s| s.contains_immediate(var_name)).unwrap_or(false) {
+                    if !self
+                        .scopes
+                        .last()
+                        .map(|s| s.contains_immediate(var_name))
+                        .unwrap_or(false)
+                    {
                         // هذا متغير من نطاق خارجي → يجب التقاطه
                         if let Some(ref mut captures) = self.closure_capture_active {
                             if !captures.contains(var_name) {
@@ -5064,7 +6314,10 @@ impl SemanticAnalyzer {
         ShahinType::Unknown
     }
 
-    fn analyze_conditional_expression(&mut self, expr: &crate::ast::ConditionalExpression) -> ShahinType {
+    fn analyze_conditional_expression(
+        &mut self,
+        expr: &crate::ast::ConditionalExpression,
+    ) -> ShahinType {
         // First handle the discriminant (if any, i.e., match/switch style)
         let disc_type = if let Some(disc) = &expr.discriminant {
             self.analyze_expression(disc.as_ref())
@@ -5086,16 +6339,19 @@ impl SemanticAnalyzer {
                             SemanticErrorType::TypeMismatch,
                         );
                     }
-                },
+                }
                 crate::ast::ConditionalBranchKind::IfLet(_, init) => {
                     let _ = self.analyze_expression(init.as_ref());
-                },
-                crate::ast::ConditionalBranchKind::Pattern(_) => {},
+                }
+                crate::ast::ConditionalBranchKind::Pattern(_) => {}
                 crate::ast::ConditionalBranchKind::SwitchValue(v) => {
                     let arm_type = self.analyze_expression(v.as_ref());
                     if !self.unify(arm_type.clone(), disc_type.clone(), None) {
                         self.add_error(
-                            format!("نوع قيمة الحالة '{}' لا يتطابق مع نوع المحدد '{}'", arm_type, disc_type),
+                            format!(
+                                "نوع قيمة الحالة '{}' لا يتطابق مع نوع المحدد '{}'",
+                                arm_type, disc_type
+                            ),
                             None,
                             SemanticErrorType::TypeMismatch,
                         );
@@ -5110,8 +6366,8 @@ impl SemanticAnalyzer {
                         }
                         seen_values.push(int_lit.value);
                     }
-                },
-                crate::ast::ConditionalBranchKind::Default => {},
+                }
+                crate::ast::ConditionalBranchKind::Default => {}
             }
 
             // Now analyze the consequence
@@ -5153,8 +6409,320 @@ impl SemanticAnalyzer {
         ShahinType::Unknown // For now, we'll handle type unification later
     }
 
-    fn analyze_loop_expression(&mut self, _expr: &crate::ast::LoopExpression) -> ShahinType {
+    /// AO-LOOP-BODY-BLIND-SPOT-01 — the normalized AST's loop node.
+    ///
+    /// `normalize_program` rewrites `WhileExpression`/`RepeatExpression` into this
+    /// node (normalizer.rs `while_to_loop`/`repeat_to_loop`), and the semantic walk
+    /// receives the NORMALIZED program (`main.rs`:
+    /// `analyzer.analyze_with_arena(&normalized_program, ..)`) while the MIR lowering
+    /// receives the ORIGINAL one. This visitor used to analyse nothing and return
+    /// `Unknown`, so every statement inside a loop body was invisible to type
+    /// checking, scope checking and the ownership engine on the default CLI path —
+    /// measured: `س = "نص" + 5` and `متغير ص = س` (move) inside `طالما (1==1) { .. }`
+    /// both compiled clean without `--arena`.
+    ///
+    /// The return type stays `Unknown` on purpose: `طالما`/`بينما`/`كرر` are used as
+    /// statements here, and changing the lattice value this node contributes would
+    /// alter type inference for unrelated programs. What was missing was the walk.
+    fn analyze_loop_expression(&mut self, expr: &crate::ast::LoopExpression) -> ShahinType {
+        match &expr.kind {
+            crate::ast::LoopKind::While(cond) => {
+                let cond_type = self.analyze_expression(cond.as_ref());
+                if cond_type != ShahinType::Boolean && cond_type != ShahinType::Unknown {
+                    self.add_error(
+                        format!("شرط الحلقة يجب أن يكون منطقي، لكنه {}", cond_type),
+                        None,
+                        SemanticErrorType::TypeMismatch,
+                    );
+                }
+            }
+            crate::ast::LoopKind::Repeat(count) => {
+                self.analyze_expression(count.as_ref());
+            }
+        }
+
+        // Same entry check `analyze_while_expression` runs on the parser AST.
+        let loop_span = Span::new(self.current_line, 1);
+        let loop_errors = self
+            .ownership
+            .validate_loop_borrow(&crate::ownership::Location::from_span(&loop_span));
+        for err in loop_errors {
+            self.add_ownership_error(err.to_string(), error_codes::OWN_CANNOT_BORROW, None);
+        }
+
+        self.in_loop = true;
+        self.push_scope();
+        // AO-LOOP-MOVE-01: see `analyze_while_expression`.
+        let body_entry = self.ownership.take_snapshot();
+        self.analyze_block_statement(&expr.body);
+        self.check_loop_body_moves(&body_entry);
+        self.pop_scope();
+        self.in_loop = false;
+
         ShahinType::Unknown
+    }
+
+    /// P0-b: classify an assignment target as a provable store place.
+    ///
+    /// `None` means the target is a supported place shape. `Some(reason)` means
+    /// the compiler cannot address the store and would silently write it into a
+    /// dead temporary, so the program is rejected instead.
+    ///
+    /// Indexed targets are accepted when every step is a storage location the
+    /// lowerer can address through the runtime: the array base must be stable
+    /// (variable / field path / nested element), and any field written through
+    /// an element must be a field of that element's struct. `local[i] = v`
+    /// lowers to `shahin_array_set`; `local[i].field = v` and `local[i][j] = v`
+    /// lower to the element-lvalue runtime handles.
+    fn unsupported_assignment_target(&mut self, target: &dyn Expression) -> Option<String> {
+        if Self::store_target_has_index(target) {
+            return self.indexed_store_target_issue(target);
+        }
+        let any = target.as_any();
+        if any.downcast_ref::<Identifier>().is_some() {
+            return None;
+        }
+        if let Some(deref) = any.downcast_ref::<DereferenceExpression>() {
+            return self.non_index_place_issue(deref.expression.as_ref());
+        }
+        if let Some(prefix) = any.downcast_ref::<PrefixExpression>() {
+            if prefix.operator == "*" {
+                return self.non_index_place_issue(prefix.right.as_ref());
+            }
+        }
+        if let Some(field) = any.downcast_ref::<FieldAccess>() {
+            return self.non_index_place_issue(field.object.as_ref());
+        }
+        if let Some(index) = any.downcast_ref::<IndexExpression>() {
+            return self.indexed_store_target_issue(index);
+        }
+        Some(
+            "إسناد غير مدعوم: الطرف الأيسر ليس موقع تخزين قابلًا للتحقق (متغير، أو حقل، أو تفريغ مؤشر)"
+                .to_string(),
+        )
+    }
+
+    /// True when an index appears anywhere on the store path.
+    fn store_target_has_index(target: &dyn Expression) -> bool {
+        let any = target.as_any();
+        if any.downcast_ref::<IndexExpression>().is_some() {
+            return true;
+        }
+        if let Some(field) = any.downcast_ref::<FieldAccess>() {
+            return Self::store_target_has_index(field.object.as_ref());
+        }
+        if let Some(prefix) = any.downcast_ref::<PrefixExpression>() {
+            return prefix.operator == "*" && Self::store_target_has_index(prefix.right.as_ref());
+        }
+        if let Some(deref) = any.downcast_ref::<DereferenceExpression>() {
+            return Self::store_target_has_index(deref.expression.as_ref());
+        }
+        false
+    }
+
+    /// Decompose a store path into its outermost index and the field names above
+    /// it (`م[0].س.ص` → root `م[0]`, fields `[س, ص]`).
+    fn store_chain_root<'a>(
+        target: &'a dyn Expression,
+        fields: &mut Vec<String>,
+    ) -> Option<&'a IndexExpression> {
+        let any = target.as_any();
+        if let Some(index) = any.downcast_ref::<IndexExpression>() {
+            return Some(index);
+        }
+        if let Some(field) = any.downcast_ref::<FieldAccess>() {
+            let root = Self::store_chain_root(field.object.as_ref(), fields)?;
+            fields.push(field.field.value.clone());
+            return Some(root);
+        }
+        if let Some(prefix) = any.downcast_ref::<PrefixExpression>() {
+            if prefix.operator == "*" {
+                return Self::store_chain_root(prefix.right.as_ref(), fields);
+            }
+        }
+        if let Some(deref) = any.downcast_ref::<DereferenceExpression>() {
+            return Self::store_chain_root(deref.expression.as_ref(), fields);
+        }
+        None
+    }
+
+    /// Best-effort static type of an expression WITHOUT running analysis. Used
+    /// only for shape decisions, so an unresolvable expression yields `None`
+    /// and the later analysis reports the real error.
+    fn expr_static_type(&mut self, expr: &dyn Expression) -> Option<ShahinType> {
+        let any = expr.as_any();
+        if let Some(ident) = any.downcast_ref::<Identifier>() {
+            let ty = self
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(&ident.value))?;
+            return Some(self.resolve_type(ty));
+        }
+        if let Some(field) = any.downcast_ref::<FieldAccess>() {
+            let mut object = self.expr_static_type(field.object.as_ref())?;
+            loop {
+                match object {
+                    ShahinType::Ref(inner, _) | ShahinType::Pointer(inner) => object = *inner,
+                    other => {
+                        object = other;
+                        break;
+                    }
+                }
+            }
+            let ShahinType::Struct(_, fields) = object else {
+                return None;
+            };
+            let name = &field.field.value;
+            return fields
+                .iter()
+                .find(|(n, _)| n == name || n == &name.replace('\u{0647}', "\u{0629}"))
+                .map(|(_, ty)| ty.clone());
+        }
+        if let Some(index) = any.downcast_ref::<IndexExpression>() {
+            let mut base = self.expr_static_type(index.left.as_ref())?;
+            loop {
+                match base {
+                    ShahinType::Array(inner, _) => return Some(*inner),
+                    ShahinType::Pointer(inner) | ShahinType::Ref(inner, _) => base = *inner,
+                    _ => return None,
+                }
+            }
+        }
+        if let Some(prefix) = any.downcast_ref::<PrefixExpression>() {
+            if prefix.operator == "*" {
+                return self.deref_static_type(prefix.right.as_ref());
+            }
+        }
+        if let Some(deref) = any.downcast_ref::<DereferenceExpression>() {
+            return self.deref_static_type(deref.expression.as_ref());
+        }
+        None
+    }
+
+    fn deref_static_type(&mut self, expr: &dyn Expression) -> Option<ShahinType> {
+        match self.expr_static_type(expr)? {
+            ShahinType::Pointer(inner) | ShahinType::Ref(inner, _) => Some(*inner),
+            _ => None,
+        }
+    }
+
+    /// A field/deref path is a store place only while every step is a storage
+    /// location: no index may appear anywhere in the path, and the root must be
+    /// a variable, another field, or a dereference.
+    fn non_index_place_issue(&mut self, base: &dyn Expression) -> Option<String> {
+        let any = base.as_any();
+        if any.downcast_ref::<Identifier>().is_some() {
+            return None;
+        }
+        if let Some(field) = any.downcast_ref::<FieldAccess>() {
+            return self.non_index_place_issue(field.object.as_ref());
+        }
+        if let Some(deref) = any.downcast_ref::<DereferenceExpression>() {
+            return self.non_index_place_issue(deref.expression.as_ref());
+        }
+        if let Some(prefix) = any.downcast_ref::<PrefixExpression>() {
+            if prefix.operator == "*" {
+                return self.non_index_place_issue(prefix.right.as_ref());
+            }
+        }
+        Some(
+            "إسناد غير مدعوم: أساس المسار ليس موقع تخزين (متغيرًا أو حقلًا أو تفريغ مؤشر)".to_string(),
+        )
+    }
+
+    /// The base of an index must be a stable storage location. A call result or
+    /// literal produces a temporary container, so writing into it is lost when
+    /// the temporary dies; those shapes stay rejected.
+    fn unstable_index_base_issue(base: &dyn Expression) -> Option<String> {
+        let any = base.as_any();
+        if any.downcast_ref::<Identifier>().is_some() {
+            return None;
+        }
+        if let Some(field) = any.downcast_ref::<FieldAccess>() {
+            return Self::unstable_index_base_issue(field.object.as_ref());
+        }
+        if let Some(index) = any.downcast_ref::<IndexExpression>() {
+            return Self::unstable_index_base_issue(index.left.as_ref());
+        }
+        if let Some(prefix) = any.downcast_ref::<PrefixExpression>() {
+            if prefix.operator == "*" {
+                return Self::unstable_index_base_issue(prefix.right.as_ref());
+            }
+        }
+        if let Some(deref) = any.downcast_ref::<DereferenceExpression>() {
+            return Self::unstable_index_base_issue(deref.expression.as_ref());
+        }
+        Some(
+            "إسناد غير مدعوم: أساس الفهرسة يجب أن يكون موقع تخزين مستقرًا (متغيرًا أو حقلًا أو تفريغ مؤشر)، وليس تعبيرًا مؤقتًا"
+                .to_string(),
+        )
+    }
+
+    /// Validate an indexed store path (P0-b). Every indexed step must be an
+    /// array, and the final element must be addressable: a whole element, or a
+    /// field path on an aggregate element.
+    fn indexed_store_target_issue(&mut self, target: &dyn Expression) -> Option<String> {
+        let mut fields = Vec::new();
+        let Some(root) = Self::store_chain_root(target, &mut fields) else {
+            return Some(
+                "إسناد غير مدعوم: مسار الإسناد لا ينتهي إلى عنصر مصفوفة يمكن تخفيضه".to_string(),
+            );
+        };
+
+        let mut cursor = root;
+        loop {
+            if let Some(issue) = Self::unstable_index_base_issue(cursor.left.as_ref()) {
+                return Some(issue);
+            }
+            if let Some(base_ty) = self.expr_static_type(cursor.left.as_ref()) {
+                let is_array = match &base_ty {
+                    ShahinType::Array(_, _) => true,
+                    ShahinType::Pointer(inner) | ShahinType::Ref(inner, _) => {
+                        matches!(**inner, ShahinType::Array(_, _))
+                    }
+                    _ => false,
+                };
+                if !is_array {
+                    return Some(format!(
+                        "إسناد غير مدعوم: أساس الفهرسة من نوع '{}' وليس مصفوفة، ولا يمكن الإسناد إلى عنصر فيه",
+                        base_ty
+                    ));
+                }
+            }
+            let next = cursor.left.as_any().downcast_ref::<IndexExpression>();
+            match next {
+                Some(inner) => cursor = inner,
+                None => break,
+            }
+        }
+
+        if fields.is_empty() {
+            return None;
+        }
+        // A field written through an element addresses the aggregate the slot
+        // holds. A primitive element has no fields; reject with the shape
+        // reason instead of letting the store target a non-struct.
+        let element_ty = match self.expr_static_type(root) {
+            Some(ty) => ty,
+            None => return None,
+        };
+        let mut element = element_ty;
+        loop {
+            match element {
+                ShahinType::Pointer(inner) | ShahinType::Ref(inner, _) => element = *inner,
+                other => {
+                    element = other;
+                    break;
+                }
+            }
+        }
+        if !matches!(element, ShahinType::Struct(_, _)) {
+            return Some(
+                "إسناد غير مدعوم: عنصر المصفوفة ليس هيكلًا، ولا يمكن الإسناد إلى حقل فيه".to_string(),
+            );
+        }
+        None
     }
 
     fn analyze_infix_expression(&mut self, expr: &InfixExpression) -> ShahinType {
@@ -5169,6 +6737,40 @@ impl SemanticAnalyzer {
             // First analyze the right side to get its type
             right_type = self.analyze_expression(expr.right.as_ref());
             let resolved_right = self.resolve_type(right_type.clone());
+
+            // A void call produces no value; binding it would silently yield 0.
+            if matches!(resolved_right, ShahinType::Void) {
+                self.add_error(
+                    "لا يمكن إسناد نتيجة تعبير لا يُرجع قيمة (فارغ)".to_string(),
+                    None,
+                    SemanticErrorType::TypeMismatch,
+                );
+            }
+
+            // P0-a fail-closed invariant: a store must target a place whose
+            // storage identity the compiler can prove. Indexed targets and
+            // field paths crossing an index are currently lowered into a
+            // temporary read of the target, so the assignment is silently
+            // lost. Reject them here, before the left side is analyzed as a
+            // read, so the real reason is reported (not a misleading moved-
+            // value error) and nothing reaches lowering.
+            if let Some(reason) = self.unsupported_assignment_target(expr.left.as_ref()) {
+                self.add_ownership_error(
+                    reason,
+                    error_codes::OWN_UNSUPPORTED_ASSIGNMENT_TARGET,
+                    None,
+                );
+                return ShahinType::Unknown;
+            }
+
+            // A store's left operand is a place. Only a bare identifier is
+            // handled by the scope/borrow logic below; every other place must be
+            // analyzed like a read, otherwise `*p = v` and `p.field = v` skipped
+            // the pointer/unsafe checks that reads enforce (a raw-pointer store
+            // was accepted in safe code and lowered to an unguarded `store`).
+            if expr.left.as_any().downcast_ref::<Identifier>().is_none() {
+                self.analyze_expression(expr.left.as_ref());
+            }
 
             // === OWNERSHIP CHECK: Mutation while borrowed ===
             if let Some(left_ident) = expr.left.as_any().downcast_ref::<Identifier>() {
@@ -5195,7 +6797,12 @@ impl SemanticAnalyzer {
                 if let Some(ref mut analyzer) = self.closure_capture_analyzer {
                     if let Some(ref mut captures) = self.closure_capture_active {
                         // تحقق إذا كان المتغير ليس من معاملات closure بل من نطاق خارجي
-                        if !self.scopes.last().map(|s| s.contains_immediate(var_name)).unwrap_or(false) {
+                        if !self
+                            .scopes
+                            .last()
+                            .map(|s| s.contains_immediate(var_name))
+                            .unwrap_or(false)
+                        {
                             // المتغير مكتوب داخل closure ← MutBorrow
                             analyzer.record_write(write_local_id);
                             // تأكد من إضافته إلى قائمة الملتقطات إذا لم يكن موجوداً
@@ -5216,7 +6823,8 @@ impl SemanticAnalyzer {
                         .insert(var_name.clone(), right_type.clone());
                     // I11.0.5 Phase 4.4A.2: Also update canonical map by LocalId
                     let local_id = self.get_or_create_local_id(var_name);
-                    self.var_type_overrides_by_id.insert(local_id, right_type.clone());
+                    self.var_type_overrides_by_id
+                        .insert(local_id, right_type.clone());
                     for scope in self.scopes.iter_mut().rev() {
                         if let Some(var) = scope.variables.get_mut(var_name) {
                             var.var_type = right_type.clone();
@@ -5264,17 +6872,56 @@ impl SemanticAnalyzer {
                 }
             }
 
-            // Mark as moved for non-primitive types (primitives are copied)
-            if !resolved_right.is_primitive() {
+            // ADR-OWNERSHIP-COPY-AUTHORITY-01 (Option C): Move unless Copy.
+            // The host is checked too, against the canonical carrier
+            // (`materialize_move_facts_ast`: an `=` fact is recorded only when the
+            // destination is a bound identifier or a struct field). An element
+            // store `أ[1] = ب` and a store through a pointer lower to the runtime
+            // setter, which duplicates caller memory into the slot, so the source
+            // stays live; calling that a transfer was a false `E30003`.
+            let lhs_is_transfer_host = expr.left.as_any().downcast_ref::<Identifier>().is_some()
+                || expr.left.as_any().downcast_ref::<FieldAccess>().is_some();
+            // The source half of the transfer question is the shared predicate
+            // (WP-L1b), so this door and the canonical carrier cannot drift.
+            let source_is_value_read =
+                crate::transfer_source::classify_value_read_source(expr.right.as_ref(), None, None)
+                    .is_some();
+            if !self.is_copy_for_move(&resolved_right) {
                 if let Some(right_ident) = expr.right.as_any().downcast_ref::<Identifier>() {
-                    let current_line = self.current_line;
-                    let span = Span::new(current_line, 1);
-                    let local_id = self.get_or_create_local_id(&right_ident.value);
+                    // ADR-OWNERSHIP-ARGUMENT-TRANSFER-01: assigning from a
+                    // by-value parameter duplicates caller memory; the
+                    // parameter is not consumed and stays readable. The RHS was
+                    // already analyzed as a read above, so a real use-after-move
+                    // of it is still reported there.
+                    if lhs_is_transfer_host
+                        && !source_is_value_read
+                        && !self.is_byval_param(&right_ident.value)
+                    {
+                        let current_line = self.current_line;
+                        let span = Span::new(current_line, 1);
+                        let local_id = self.get_or_create_local_id(&right_ident.value);
 
-                    // Move the variable (includes move-while-borrowed check)
-                    let moved_id = self.get_or_create_local_id("__assigned__");
-                    if let Err(e) = self.ownership.move_variable(local_id, moved_id, crate::ownership::Location::from_span(&span)) {
-                        self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_MOVE, None);
+                        // Move the variable. Move-while-borrowed is left to the
+                        // canonical MIR/NLL channel (E40001) for the same reason
+                        // as the declaration door: the front-end liveness
+                        // oracle cannot prove a borrow ended.
+                        let moved_id = self.get_or_create_local_id("__assigned__");
+                        if let Err(e) = self.ownership.move_variable(
+                            local_id,
+                            moved_id,
+                            crate::ownership::Location::from_span(&span),
+                        ) {
+                            if !matches!(
+                                e,
+                                crate::ownership::OwnershipError::MoveWhileBorrowed { .. }
+                            ) {
+                                self.add_ownership_error(
+                                    e.to_string(),
+                                    error_codes::OWN_CANNOT_MOVE,
+                                    None,
+                                );
+                            }
+                        }
                     }
                 }
             } else {
@@ -5299,7 +6946,8 @@ impl SemanticAnalyzer {
             if operator == "و" || operator == "أو" {
                 // NOTE: Don't error on comparison results since they may be inferred later.
                 // Just check if they're compatible.
-                if false && (left_type != ShahinType::Boolean || right_type != ShahinType::Boolean) {
+                if false && (left_type != ShahinType::Boolean || right_type != ShahinType::Boolean)
+                {
                     self.add_error(
                         format!("العملية المنطقية '{}' تتطلب قيمتين منطقيتين", operator),
                         None,
@@ -5310,47 +6958,55 @@ impl SemanticAnalyzer {
             }
 
             // Comparison operators
-            if operator == "==" || operator == "!=" || operator == "<" || operator == ">" || operator == "<=" || operator == ">=" {
+            if operator == "=="
+                || operator == "!="
+                || operator == "<"
+                || operator == ">"
+                || operator == "<="
+                || operator == ">="
+            {
                 let _ = self.unify(left_type.clone(), right_type.clone(), None);
                 return ShahinType::Boolean;
             }
 
             // Arithmetic and Bitwise operators
             if ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>"].contains(&operator.as_str()) {
-            // Unify operands for type inference
-            let unified = self.unify(left_type.clone(), right_type.clone(), None);
+                // Unify operands for type inference
+                let unified = self.unify(left_type.clone(), right_type.clone(), None);
 
-            let l = self.resolve_type(left_type);
-            let r = self.resolve_type(right_type);
+                let l = self.resolve_type(left_type);
+                let r = self.resolve_type(right_type);
 
-            // RC2 (spec/03_operators.md §3.1): نص + نص → نص (ربط نصوص)
-            if operator == "+" && l == ShahinType::Str && r == ShahinType::Str {
-                return ShahinType::Str;
-            }
-
-            // RC2: '+' يرفض أي تركيبة غير (عدد+عدد) أو (نص+نص) — لا تحويلات ضمنية.
-            // الأنواع غير المعروفة (معاملات بلا تعليمة نوع) تُستثنى — الاستدلال يُكملها.
-            if operator == "+" && !(is_numeric_for_add(&l) && is_numeric_for_add(&r))
-                && !matches!(l, ShahinType::Unknown | ShahinType::TypeVar(_))
-                && !matches!(r, ShahinType::Unknown | ShahinType::TypeVar(_)) {
-                if unified {
-                    self.add_error(
-                        format!("العملية '+' تتطلب عدد+عدد أو نص+نص وليس {} مع {}", l, r),
-                        None,
-                        SemanticErrorType::TypeMismatch,
-                    );
+                // RC2 (spec/03_operators.md §3.1): نص + نص → نص (ربط نصوص)
+                if operator == "+" && l == ShahinType::Str && r == ShahinType::Str {
+                    return ShahinType::Str;
                 }
+
+                // RC2: '+' يرفض أي تركيبة غير (عدد+عدد) أو (نص+نص) — لا تحويلات ضمنية.
+                // الأنواع غير المعروفة (معاملات بلا تعليمة نوع) تُستثنى — الاستدلال يُكملها.
+                if operator == "+"
+                    && !(is_numeric_for_add(&l) && is_numeric_for_add(&r))
+                    && !matches!(l, ShahinType::Unknown | ShahinType::TypeVar(_))
+                    && !matches!(r, ShahinType::Unknown | ShahinType::TypeVar(_))
+                {
+                    if unified {
+                        self.add_error(
+                            format!("العملية '+' تتطلب عدد+عدد أو نص+نص وليس {} مع {}", l, r),
+                            None,
+                            SemanticErrorType::TypeMismatch,
+                        );
+                    }
+                }
+
+                // Float result if either operand is float
+                if l == ShahinType::Float || r == ShahinType::Float {
+                    return ShahinType::Float;
+                }
+
+                return ShahinType::Number;
             }
 
-            // Float result if either operand is float
-            if l == ShahinType::Float || r == ShahinType::Float {
-                return ShahinType::Float;
-            }
-
-            return ShahinType::Number;
-        }
-
-        ShahinType::Unknown
+            ShahinType::Unknown
         }
     }
 
@@ -5376,6 +7032,7 @@ impl SemanticAnalyzer {
         }
 
         if expr.operator == "*" {
+            self.require_unsafe_for_raw_pointer(&right_type);
             return match right_type {
                 ShahinType::Ref(ref inner, _) => *inner.clone(),
                 ShahinType::Pointer(ref inner) => *inner.clone(),
@@ -5388,6 +7045,16 @@ impl SemanticAnalyzer {
 
     fn analyze_call_expression(&mut self, expr: &CallExpression) -> ShahinType {
         let func_name = expr.function.string();
+        if self.extern_functions.contains(&func_name) && self.unsafe_depth == 0 {
+            self.add_error(
+                format!(
+                    "Calling external function '{}' requires an explicit unsafe block",
+                    func_name
+                ),
+                None,
+                SemanticErrorType::InvalidOperation,
+            );
+        }
 
         // Analyze arguments once and store their types
         let mut arg_types = Vec::new();
@@ -5395,6 +7062,182 @@ impl SemanticAnalyzer {
             let arg_type = self.analyze_expression(arg.as_ref());
             arg_types.push(arg_type);
         }
+
+        // A void call produces no value; an argument position can never hold it.
+        for (index, arg_type) in arg_types.iter().enumerate() {
+            if matches!(self.resolve_type(arg_type.clone()), ShahinType::Void) {
+                self.add_error(
+                    format!(
+                        "المعامل {} للدالة '{}' تعبير لا يُرجع قيمة (فارغ)",
+                        index + 1,
+                        func_name
+                    ),
+                    None,
+                    SemanticErrorType::TypeMismatch,
+                );
+            }
+        }
+
+        // Extern function values retain their unsafe calling convention through
+        // local bindings. Unknown function parameters infer a safe callable
+        // signature here; passing an extern callable into one then fails type
+        // unification instead of losing its safety requirement.
+        if !self.extern_functions.contains(&func_name) {
+            if let Some(raw_callee_type) = self.current_scope().get(&func_name) {
+                let callee_type = self.resolve_type(raw_callee_type.clone());
+                match callee_type {
+                    ShahinType::UnsafeFunction(_, _) if self.unsafe_depth == 0 => {
+                        self.add_error(
+                            format!(
+                                "Calling external function value '{}' requires an explicit unsafe block",
+                                func_name
+                            ),
+                            None,
+                            SemanticErrorType::InvalidOperation,
+                        );
+                    }
+                    ShahinType::Pointer(_) if self.unsafe_depth == 0 => {
+                        self.add_error(
+                            format!(
+                                "Calling through raw function pointer '{}' requires an explicit unsafe block",
+                                func_name
+                            ),
+                            None,
+                            SemanticErrorType::InvalidOperation,
+                        );
+                    }
+                    ShahinType::TypeVar(_) => {
+                        let inferred_callable =
+                            ShahinType::Function(arg_types.clone(), Box::new(self.new_type_var()));
+                        if !self.unify(raw_callee_type, inferred_callable, None) {
+                            self.add_error(
+                                format!(
+                                    "Cannot prove that called value '{}' has a safe function type",
+                                    func_name
+                                ),
+                                None,
+                                SemanticErrorType::InvalidOperation,
+                            );
+                        }
+                    }
+                    ShahinType::Unknown => {
+                        self.add_error(
+                            format!(
+                                "Cannot prove that called value '{}' has a safe function type",
+                                func_name
+                            ),
+                            None,
+                            SemanticErrorType::InvalidOperation,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let normalized_func_name =
+            crate::trait_checker::normalize_arabic_name(&func_name).to_lowercase();
+
+        // A normalized generic display call on a struct requires an explicit
+        // printable-trait implementation; do not silently route aggregates to
+        // the primitive print_i64 runtime entry point.
+        if matches!(normalized_func_name.as_str(), "اطبع" | "اطبع_عدد" | "print_i64")
+            && arg_types.len() == 1
+        {
+            if let ShahinType::Struct(struct_name, _) =
+                self.resolve_type(arg_types[0].clone())
+            {
+                let normalized_struct = Self::normalize_arabic_name(&struct_name);
+                if !self.has_trait_impl("قابل_للطباعة", &normalized_struct) {
+                    self.add_error(
+                        format!(
+                            "النوع '{}' لا يطبق السمة 'قابل_للطباعة' المطلوبة لاستدعاء اطبع",
+                            struct_name
+                        ),
+                        None,
+                        SemanticErrorType::InvalidOperation,
+                    );
+                }
+            }
+        }
+
+        if matches!(normalized_func_name.as_str(), "مصفوفة_احصل" | "مصفوفة_عين")
+        {
+            let collection_type = arg_types.first().map(|ty| self.resolve_type(ty.clone()));
+            let element_needs_drop = collection_type.as_ref().map_or(true, |ty| {
+                let element_type = match ty {
+                    ShahinType::Array(inner, _) => Some(inner.as_ref()),
+                    ShahinType::Pointer(inner) | ShahinType::Ref(inner, _) => {
+                        match inner.as_ref() {
+                            ShahinType::Array(element, _) => Some(element.as_ref()),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                };
+                element_type.map_or(true, ShahinType::needs_drop_for_collection_access)
+            });
+            let raw_access_is_unsafe = if normalized_func_name == "مصفوفة_احصل" {
+                element_needs_drop
+            } else {
+                element_needs_drop
+                    || arg_types
+                        .get(2)
+                        .map_or(true, ShahinType::needs_drop_for_collection_access)
+            };
+
+            // Debt-002 (SH-DIAG-ARENA-ARRAYS-SHA-01 §3.3): the guard is
+            // fail-closed — it fires both when the element type is PROVEN
+            // resource-owning AND when it is merely UNRESOLVED (Unknown /
+            // TypeVar / non-array collection). Those are different evidence
+            // states, and the diagnostic must not claim a violation that was
+            // never established. The ACCEPT/REJECT verdict is unchanged in
+            // both cases (InvalidOperation, hard error); only the message is
+            // split so it states the actual reason.
+            if raw_access_is_unsafe {
+                // Recover the resolved collection type (and, when it is an
+                // array, its element type) to classify the evidence state.
+                let element_type: Option<&ShahinType> =
+                    collection_type.as_ref().and_then(|ty| match ty {
+                        ShahinType::Array(inner, _) => Some(inner.as_ref()),
+                        ShahinType::Pointer(inner) | ShahinType::Ref(inner, _) => {
+                            match inner.as_ref() {
+                                ShahinType::Array(element, _) => Some(element.as_ref()),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    });
+                // "Element type unknown" = the collection's element could not
+                // be resolved to a concrete type. This covers: a collection
+                // whose type is itself Unknown/TypeVar, a non-array collection
+                // (no element to inspect), and an array whose element is
+                // Unknown/TypeVar. A PROVEN resource-owning element is any
+                // resolved type for which needs_drop_for_collection_access is
+                // true WITHOUT falling into the Unknown arm — i.e. Str, Array,
+                // Pointer, a struct/enum/optional whose fields need drop, a
+                // builtin generic collection, or a generic param that needs
+                // drop.
+                let element_unresolved = match element_type {
+                    None => true,
+                    Some(ShahinType::Unknown) | Some(ShahinType::TypeVar(_)) => true,
+                    Some(_) => false,
+                };
+                let message = if element_unresolved {
+                    format!(
+                        "لا يمكن استخدام '{}': نوع عنصر المجموعة غير معروف، لذا لا يمكن إثبات أمان الوصول الخام. صرّح نوع العنصر صراحة في التصريح الخارجي",
+                        func_name
+                    )
+                } else {
+                    format!(
+                        "لا يمكن استخدام '{}' مع عناصر تملك موارد: القراءة/الاستبدال الخام لا يطبق قواعد الاستعارة والإتلاف",
+                        func_name
+                    )
+                };
+                self.add_error(message, None, SemanticErrorType::InvalidOperation);
+            }
+        }
+
         // Check for static method call: Type.method(args)
         // This is when expr.function is a FieldAccess with a type name as object
         use crate::ast::FieldAccess;
@@ -5420,8 +7263,7 @@ impl SemanticAnalyzer {
                     let struct_name_owned = struct_name.clone();
 
                     // Look up the static method in struct_methods
-                    let method_result =
-                        self.get_struct_method(&struct_name_owned, &method_name);
+                    let method_result = self.get_struct_method(&struct_name_owned, &method_name);
 
                     if let Some((param_types, ret_type)) = method_result {
                         println!(
@@ -5467,14 +7309,21 @@ impl SemanticAnalyzer {
         use crate::ast::InfixExpression;
         if let Some(infix) = expr.function.as_any().downcast_ref::<InfixExpression>() {
             if infix.operator == "::" {
-                if let Some(type_ident) = infix.left.as_any().downcast_ref::<crate::ast::Identifier>() {
-                    if let Some(variant_ident) = infix.right.as_any().downcast_ref::<crate::ast::Identifier>() {
+                if let Some(type_ident) =
+                    infix.left.as_any().downcast_ref::<crate::ast::Identifier>()
+                {
+                    if let Some(variant_ident) = infix
+                        .right
+                        .as_any()
+                        .downcast_ref::<crate::ast::Identifier>()
+                    {
                         let enum_name = type_ident.value.clone();
                         let variant_name = variant_ident.value.clone();
                         let normalized_enum = Self::normalize_arabic_name(&enum_name);
 
                         if let Some(variants) = self.get_enum(&normalized_enum) {
-                            if let Some(variant) = variants.iter().find(|v| v.name == variant_name) {
+                            if let Some(variant) = variants.iter().find(|v| v.name == variant_name)
+                            {
                                 if variant.fields.len() != expr.arguments.len() {
                                     self.add_error(
                                         format!(
@@ -5488,7 +7337,11 @@ impl SemanticAnalyzer {
                                     for (i, arg) in expr.arguments.iter().enumerate() {
                                         let arg_type = self.analyze_expression(arg.as_ref());
                                         let expected_type = &variant.fields[i].1;
-                                        if !self.unify(expected_type.clone(), arg_type.clone(), None) {
+                                        if !self.unify(
+                                            expected_type.clone(),
+                                            arg_type.clone(),
+                                            None,
+                                        ) {
                                             self.add_error(
                                                 format!(
                                                     "المعامل {} لمنشئ '{}::{}' غير متطابق: يتوقع {} وجد {}",
@@ -5500,7 +7353,10 @@ impl SemanticAnalyzer {
                                         }
                                     }
                                 }
-                                println!("    ✓ تحليل منشئ تعداد (CallExpression): {}::{}", enum_name, variant_name);
+                                println!(
+                                    "    ✓ تحليل منشئ تعداد (CallExpression): {}::{}",
+                                    enum_name, variant_name
+                                );
                                 return ShahinType::Enum(enum_name, variants.clone());
                             }
                         }
@@ -5511,20 +7367,75 @@ impl SemanticAnalyzer {
 
         // Ownership: use FunctionOwnershipSignature exclusively
         // (Phase B.3: no fallback paths — signature-only)
-        let func_sig = self.ownership.function_signatures().get(&func_name).cloned();
+        //
+        // `AO-E30003-DIAGNOSTIC-CONTRACT-01` (guards 2 and 3). Two different defects used
+        // to share one message and one code here:
+        //
+        //   * the callee EXISTS (the analyzer knows it) but its ownership signature was
+        //     never registered -> a compiler-internal registration gap. It is a
+        //     whole-program property, so it is reported ONCE by
+        //     `validate_ownership_signatures` under `OWN_MISSING_SIGNATURE` (E30010);
+        //     reporting it here as well produced one copy per call site. It must NEVER
+        //     be reported as "unknown function" -- that would be a false claim about the
+        //     user's program.
+        //   * the callee does NOT exist anywhere -> a name-resolution diagnostic
+        //     (E20014). The witness is the same set the coverage pass uses, so the two
+        //     decisions cannot disagree: `discovered_functions` (populated by the
+        //     discovery pass before any call is analyzed) plus `function_return_types`.
+        let func_sig = self
+            .ownership
+            .function_signatures()
+            .get(&func_name)
+            .cloned();
         let func_sig_params: Vec<Option<ParamOwnership>> = match &func_sig {
-            Some(sig) => expr.arguments
+            Some(sig) => expr
+                .arguments
                 .iter()
                 .enumerate()
                 .map(|(i, _)| sig.params.get(i).cloned())
                 .collect(),
             None => {
-                self.add_error(
-                    format!("خطأ داخلي في الملكية: توقيع الملكية مفقود للدالة '{}'", func_name),
-                    None,
-                    SemanticErrorType::OwnershipError,
-                );
-                Vec::new()
+                // `AO-E30003-DIAGNOSTIC-CONTRACT-01`, measured outcome: the per-call site
+                // CANNOT decide "the callee does not exist". The name reaching this point
+                // may belong to a function that exists but is invisible here -- a caller
+                // whose declaration was broken by a parse error, a prelude module analyzed
+                // in a phase where the discovery pass has not run, an extern that
+                // pre-registration could not turn into a signature. Reporting "unknown
+                // function" for any of those is a false claim about the user's program, and
+                // the measured counterexample (`src/stdlib/خيوط.sha`, a declared extern)
+                // does exactly that.
+                //
+                // What IS true at this point, unconditionally, is that the ownership
+                // signature table has no entry for this name. That is what is reported --
+                // under its own code (`OWN_MISSING_SIGNATURE`, E30010) so that `E30003`
+                // goes back to meaning "use after move". The claim "unknown function" is
+                // NOT made here; distinguishing it needs a witness this phase does not own.
+                //
+                // `AO-STDLIB-UNSUPPORTED-BOUNDARY-01` splits one case out of that, because
+                // it is provably a different fact: the name IS declared, by the standard
+                // library prelude, and this build implements no backend for it (91 of the
+                // 128 prelude declarations). E30010 would call that a compiler registration
+                // bug and E20014 would call the name unknown; the user did nothing wrong
+                // either way and the compiler is not broken either. It gets its own code
+                // (E20024) and says what is missing: the implementation.
+                if self.is_unsupported_stdlib_name(&func_name) {
+                    self.add_error(
+                        crate::stdlib_authority::unsupported_message(&func_name),
+                        None,
+                        SemanticErrorType::UnsupportedStdlibOperation,
+                    );
+                    Vec::new()
+                } else {
+                    self.add_error(
+                        format!(
+                            "توقيع الملكية مفقود للدالة '{}': لا يوجد توقيع مسجَّل بهذا الاسم",
+                            func_name
+                        ),
+                        None,
+                        SemanticErrorType::OwnershipSignatureMissing,
+                    );
+                    Vec::new()
+                }
             }
         };
         let mut borrowed_locals: Vec<(LocalId, String)> = Vec::new();
@@ -5547,25 +7458,23 @@ impl SemanticAnalyzer {
                             let current_line = self.current_line;
                             let span = Span::new(current_line, 1);
                             let local_id = self.get_or_create_local_id(&ident.value);
-                            let _ = self.ownership.borrow(local_id, &ident.value, borrow_kind, span);
+                            let _ =
+                                self.ownership
+                                    .borrow(local_id, &ident.value, borrow_kind, span);
                             borrowed_locals.push((local_id, ident.value.clone()));
                         }
-                        ParamOwnership::Move => {
-                            // Only actually move non-primitive args (primitives are Copy)
-                            let resolved_arg = self.resolve_type(arg_types[i].clone());
-                            if !resolved_arg.is_primitive() {
-                                println!(
-                                    "    📦 تمرير ونقل ملكية المتغير '{}' كمعامل للدالة '{}'",
-                                    ident.value, func_name
-                                );
-                                let current_line = self.current_line;
-                                let span = Span::new(current_line, 1);
-                                let local_id = self.get_or_create_local_id(&ident.value);
-                                let moved_id = self.get_or_create_local_id(&func_name);
-                                let _ = self.ownership.move_variable(local_id, moved_id, crate::ownership::Location::from_span(&span));
-                            }
-                        }
-                        ParamOwnership::Copy => {}
+                        // A by-value argument is a READ of caller memory, not a
+                        // transfer (continuation 20's ratified parameter contract).
+                        // The canonical move carrier (`materialize_move_facts_ast`)
+                        // has no Call host, so the MIR operand stays `Copy`, the
+                        // callee never drops the parameter, and every owning
+                        // destination fed from it receives its own duplicate. A
+                        // caller-side move record here had no counterpart in the
+                        // lowered MIR: it rejected a legal later use (E30003) of a
+                        // value that was never consumed. A callee that actually
+                        // releases its parameter is still judged by the release
+                        // axis (U1/R1), so nothing here weakens the verdict.
+                        ParamOwnership::Move | ParamOwnership::Copy => {}
                     }
                 }
             }
@@ -5574,18 +7483,24 @@ impl SemanticAnalyzer {
         // End borrows after the call — the borrow was only needed for the call duration.
         let end_line = self.current_line;
         for (local_id, _) in &borrowed_locals {
-            self.ownership.end_borrows_at_last_use(*local_id, crate::ownership::Location::new(end_line, 1));
+            self.ownership
+                .end_borrows_at_last_use(*local_id, crate::ownership::Location::new(end_line, 1));
         }
 
         // Check if function is defined (check function registry first for pre-registered helper functions)
-        let func_lookup = self.get_function(&func_name)
-            .map(|(params, ret)| {
-                ShahinType::Function(params.clone(), Box::new(ret.clone()))
-            })
-            .or_else(|| {
-                self.current_scope().get(&func_name)
-            });
+        let func_lookup = self
+            .get_function(&func_name)
+            .map(|(params, ret)| ShahinType::Function(params.clone(), Box::new(ret.clone())))
+            .or_else(|| self.current_scope().get(&func_name));
         if let Some(func_type) = func_lookup {
+            // Resolve an inferred callable local after its use established the
+            // signature. Do not resolve registered function signatures here:
+            // they must stay fresh per call so ordinary polymorphic inference
+            // does not become accidentally monomorphic after the first use.
+            let func_type = match func_type {
+                ShahinType::TypeVar(id) => self.resolve_type(ShahinType::TypeVar(id)),
+                other => other,
+            };
             // Check if it's a generic function
             let (fresh_func_type, param_mapping) =
                 if let Some(gp_infos) = self.get_generic_function(&func_name).map(|s| s.to_vec()) {
@@ -5607,7 +7522,9 @@ impl SemanticAnalyzer {
                     let ft = self.freshen_type(func_type);
                     (ft, Vec::new())
                 };
-            if let ShahinType::Function(params, ret) = fresh_func_type {
+            if let ShahinType::Function(params, ret) | ShahinType::UnsafeFunction(params, ret) =
+                fresh_func_type
+            {
                 for (i, arg_type) in arg_types.iter().enumerate() {
                     if i >= params.len() {
                         self.add_error(
@@ -5665,18 +7582,92 @@ impl SemanticAnalyzer {
             }
         }
 
+        // The array mutators/accessors take the array VALUE. A reference
+        // (`&مصفوفة`) is a pointer to the descriptor, not the descriptor: the
+        // runtime would read an array header out of the reference cell and
+        // abort ("invalid array"). Reject the call fail-closed here.
+        if matches!(
+            func_name.as_str(),
+            "مصفوفة_اضف"
+                | "مصفوفه_اضف"
+                | "مصفوفة_أضف"
+                | "مصفوفة_عين"
+                | "مصفوفه_عين"
+                | "مصفوفة_احصل"
+                | "مصفوفه_احصل"
+                | "مصفوفة_طول"
+                | "مصفوفه_طول"
+        ) {
+            if let Some(first) = arg_types.first() {
+                if matches!(
+                    self.resolve_type(first.clone()),
+                    ShahinType::Ref(_, _) | ShahinType::Pointer(_)
+                ) {
+                    self.add_error(
+                        format!(
+                            "الدالة '{}' تتوقع مصفوفة كمعامل أول، لكن تم تمرير مرجع؛ لا يمكن تعديل أو قراءة مصفوفة عبر مرجع غير مُفكّ الإشارة",
+                            func_name
+                        ),
+                        None,
+                        SemanticErrorType::TypeMismatch,
+                    );
+                }
+            }
+        }
+
+        // AO-RAW-READ-ELEMENT-TYPE-01 — the legacy mirror of the arena's
+        // `infer_raw_read_result_type` (`semantic_arena.rs`).
+        //
+        // `مصفوفة_احصل` is the raw slot read: the runtime hands back the element, so
+        // when the collection's element type is KNOWN and owns nothing, the result of
+        // the read IS that element type. `builtin_return_type_name` says `unknown`
+        // because the element is not part of the name, and
+        // `needs_drop_for_collection_access` fails closed on `Unknown` — so a swap over
+        // numbers, `مصفوفة_عين(م، خ1، مصفوفة_احصل(م، أصغر))`, was judged as "storing an
+        // owning value" by the guard above. Measured on `.temp/probe61/sort.shahin`
+        // (`مصفوفة<عدد>` parameter): arena accepted, this path rejected twice.
+        //
+        // Owning and unresolved elements keep returning `Unknown`, so the guard stays
+        // fail-closed exactly where it was before: this only types the read that the
+        // builtin's own contract already guarantees to be Copy.
+        let is_raw_read_call =
+            matches!(normalized_func_name.as_str(), "مصفوفة_احصل" | "مصفوفه_احصل");
+        if is_raw_read_call {
+            if let Some(first) = arg_types.first() {
+                let collection = self.resolve_type(first.clone());
+                let element = match &collection {
+                    ShahinType::Array(inner, _) => Some((**inner).clone()),
+                    ShahinType::Ref(inner, _) | ShahinType::Pointer(inner) => match &**inner {
+                        ShahinType::Array(elem, _) => Some((**elem).clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let Some(element) = element {
+                    let element = self.resolve_type(element);
+                    let element_is_concrete =
+                        !matches!(element, ShahinType::Unknown | ShahinType::TypeVar(_));
+                    if element_is_concrete && !element.needs_drop_for_collection_access() {
+                        return element;
+                    }
+                }
+            }
+        }
+
         // Built-in function return types (includes self-host compiler runtime)
-        let builtin_type = match crate::semantic::builtins::builtin_return_type_name(func_name.as_str()) {
-            "void" => ShahinType::Void,
-            "number" => ShahinType::Number,
-            "float" => ShahinType::Float,
-            "string" => ShahinType::Str,
-            "char" => ShahinType::Char,
-            "boolean" => ShahinType::Boolean,
-            "array<number>" => ShahinType::Array(Box::new(ShahinType::Number), None),
-            "unknown" => ShahinType::Unknown,
-            _ => ShahinType::Unknown,
-        };
+        let builtin_type =
+            match crate::semantic::builtins::builtin_return_type_name(func_name.as_str()) {
+                "void" => ShahinType::Void,
+                "number" => ShahinType::Number,
+                "float" => ShahinType::Float,
+                "string" => ShahinType::Str,
+                "char" => ShahinType::Char,
+                "boolean" => ShahinType::Boolean,
+                "array<number>" => ShahinType::Array(Box::new(ShahinType::Number), None),
+                "pointer" => ShahinType::Pointer(Box::new(ShahinType::Unknown)),
+                "unknown" => ShahinType::Unknown,
+                _ => ShahinType::Unknown,
+            };
         builtin_type
     }
 
@@ -5739,12 +7730,18 @@ impl SemanticAnalyzer {
 
         // Validate loop borrows before entering the loop body
         let loop_span = Span::new(self.current_line, 1);
-        let loop_errors = self.ownership.validate_loop_borrow(&crate::ownership::Location::from_span(&loop_span));
+        let loop_errors = self
+            .ownership
+            .validate_loop_borrow(&crate::ownership::Location::from_span(&loop_span));
         for err in loop_errors {
             self.add_ownership_error(err.to_string(), error_codes::OWN_CANNOT_BORROW, None);
         }
 
+        // AO-LOOP-MOVE-01: the state the body starts from, taken just before the
+        // walk so a move made by the body can be told from one already done.
+        let body_entry = self.ownership.take_snapshot();
         self.analyze_block_statement(&expr.body);
+        self.check_loop_body_moves(&body_entry);
         self.pop_scope();
         self.in_loop = false;
 
@@ -5835,7 +7832,10 @@ impl SemanticAnalyzer {
             if let Err(e) = self.current_scope().define(name.clone(), resolved_type) {
                 self.add_error(e, None, SemanticErrorType::AlreadyDefined);
             }
+            // AO-LOOP-MOVE-01: see `analyze_while_expression`.
+            let body_entry = self.ownership.take_snapshot();
             self.analyze_block_statement(&expr.body);
+            self.check_loop_body_moves(&body_entry);
             self.pop_scope();
             self.in_loop = false;
         } else {
@@ -5854,7 +7854,10 @@ impl SemanticAnalyzer {
 
         self.in_loop = true;
         self.push_scope();
+        // AO-LOOP-MOVE-01: see `analyze_while_expression`.
+        let body_entry = self.ownership.take_snapshot();
         self.analyze_block_statement(&expr.body);
+        self.check_loop_body_moves(&body_entry);
         self.pop_scope();
         self.in_loop = false;
 
@@ -5988,6 +7991,17 @@ impl SemanticAnalyzer {
             resolved_object = self.resolve_type(*inner);
         }
 
+        // A typed raw pointer names its pointee: `مؤشر<نقطه>` makes `ع.س` mean
+        // `(*ع).س`. Reaching through a raw pointer requires `غير_آمن` (spec
+        // 04_ownership.md §3.6), exactly like the explicit `*ع` form.
+        if let ShahinType::Pointer(inner) = resolved_object.clone() {
+            let pointee = self.resolve_type(*inner);
+            if matches!(pointee, ShahinType::Struct(..)) {
+                self.require_unsafe_for_raw_pointer(&resolved_object);
+                resolved_object = pointee;
+            }
+        }
+
         let field_name = &expr.field.value;
 
         // Struct field access
@@ -6043,23 +8057,24 @@ impl SemanticAnalyzer {
         }
 
         // Enum variant access (Type.Variant) and instance field access
-        let enum_to_check = if let Some(ident) = expr.object.as_any().downcast_ref::<Identifier>() {
-            let type_name = Self::normalize_arabic_name(&ident.value);
-            // Check if this identifier refers to a type (enum name) or a variable
-            self.current_scope().get(&type_name)
-        } else {
-            None
-        }.or_else(|| {
-            // For non-identifier objects or identifiers not found as type names,
-            // check if the resolved object type is an Enum
-            if let ShahinType::Enum(e_name, _) = &resolved_object {
-                self.get_enum(e_name).map(|variants| {
-                    ShahinType::Enum(e_name.clone(), variants)
-                })
+        let enum_to_check =
+            if let Some(ident) = expr.object.as_any().downcast_ref::<Identifier>() {
+                let type_name = Self::normalize_arabic_name(&ident.value);
+                // Check if this identifier refers to a type (enum name) or a variable
+                self.current_scope().get(&type_name)
             } else {
                 None
             }
-        });
+            .or_else(|| {
+                // For non-identifier objects or identifiers not found as type names,
+                // check if the resolved object type is an Enum
+                if let ShahinType::Enum(e_name, _) = &resolved_object {
+                    self.get_enum(e_name)
+                        .map(|variants| ShahinType::Enum(e_name.clone(), variants))
+                } else {
+                    None
+                }
+            });
 
         if let Some(ShahinType::Enum(e_name, variants)) = enum_to_check {
             if variants.iter().any(|v| v.name == *field_name) {
@@ -6088,7 +8103,7 @@ impl SemanticAnalyzer {
         use crate::typevar_audit;
         let semantic_audit = typevar_audit::TypeVarAuditResult::new(
             "Semantic Analysis (struct literal)".to_string(),
-            &resolved_type
+            &resolved_type,
         );
         semantic_audit.log();
 
@@ -6100,12 +8115,13 @@ impl SemanticAnalyzer {
                 // I11.0.5 Phase 4.4A.2: Also store in canonical map by TypeId
                 // Get or create TypeId for this instantiated struct
                 let type_id = self.get_or_create_type_id_for_instantiated_struct(name);
-                self.instantiated_struct_types_by_id.insert(type_id, resolved_type.clone());
+                self.instantiated_struct_types_by_id
+                    .insert(type_id, resolved_type.clone());
 
                 // TypeVar Flow Audit: Instantiation
                 let instantiation_audit = typevar_audit::TypeVarAuditResult::new(
                     "Instantiation (instantiated_struct_types)".to_string(),
-                    &resolved_type
+                    &resolved_type,
                 );
                 instantiation_audit.log();
             }
@@ -6230,13 +8246,17 @@ impl SemanticAnalyzer {
                 let ptr_type = self.analyze_expression(infix.left.as_ref());
                 // Analyze the right side (the assigned value)
                 let _right_type = self.analyze_expression(infix.right.as_ref());
+                self.require_unsafe_for_raw_pointer(&ptr_type);
                 return match ptr_type {
                     ShahinType::Pointer(inner) | ShahinType::Ref(inner, _) => {
-                        println!("    ✓ فك استعارة في تعيين: *{} = ... -> {}", 
+                        println!(
+                            "    ✓ فك استعارة في تعيين: *{} = ... -> {}",
                             match infix.left.as_any().downcast_ref::<Identifier>() {
                                 Some(id) => &id.value,
                                 None => "?",
-                            }, *inner);
+                            },
+                            *inner
+                        );
                         *inner
                     }
                     _ => {
@@ -6253,6 +8273,7 @@ impl SemanticAnalyzer {
 
         // تحليل المؤشر
         let ptr_type = self.analyze_expression(expr.expression.as_ref());
+        self.require_unsafe_for_raw_pointer(&ptr_type);
 
         // يجب أن يكون النوع مؤشر أو استعارة
         match ptr_type {
@@ -6275,6 +8296,16 @@ impl SemanticAnalyzer {
         }
     }
 
+    fn require_unsafe_for_raw_pointer(&mut self, pointer_type: &ShahinType) {
+        if matches!(pointer_type, ShahinType::Pointer(_)) && self.unsafe_depth == 0 {
+            self.add_error(
+                "Dereferencing a raw pointer requires an explicit unsafe block".to_string(),
+                None,
+                SemanticErrorType::InvalidOperation,
+            );
+        }
+    }
+
     fn analyze_function_literal(&mut self, expr: &FunctionLiteral) -> ShahinType {
         let param_types: Vec<ShahinType> = expr
             .parameters
@@ -6293,16 +8324,28 @@ impl SemanticAnalyzer {
 
         // Add parameters to a new scope for the closure body
         self.push_scope();
+        // WP-L1a.3: a closure body is its own ownership namespace. Parameters
+        // bind here; reads of enclosing locals still resolve outward, so a
+        // capture keeps its identity.
+        self.var_local_id_scopes.push(HashMap::new());
 
         // Register closure parameters
         for param in &expr.parameters {
             let _ = self
                 .current_scope()
                 .define(param.value.clone(), ShahinType::Unknown);
-            let local_id = self.get_or_create_local_id(&param.value);
+            let local_id = self.bind_local_id(&param.value);
+            // The closure's argument is caller memory, exactly as for a
+            // free-function parameter (ADR-OWNERSHIP-ARGUMENT-TRANSFER-01).
+            self.byval_param_local_ids.insert(local_id);
             let span = Span::new(self.current_line, 1);
-            self.ownership
-                .declare_variable_with_type(local_id, &param.value, false, "عدد", span);
+            self.ownership.declare_variable_with_type(
+                local_id,
+                &param.value,
+                false,
+                &ShahinType::Unknown.to_string(),
+                span,
+            );
         }
 
         // بدء تتبع المتغيرات الملتقطة من النطاق الخارجي
@@ -6327,8 +8370,12 @@ impl SemanticAnalyzer {
         }
         self.closure_capture_analyzer = Some(analyzer);
 
-        // Analyze the closure body
+        // A closure body executes when called, outside the lexical unsafe block
+        // in which the closure value may have been created.
+        let enclosing_unsafe_depth = self.unsafe_depth;
+        self.unsafe_depth = 0;
         self.analyze_block_statement(&expr.body);
+        self.unsafe_depth = enclosing_unsafe_depth;
 
         // معالجة المتغيرات الملتقطة بعد تحليل الجسم
         self.closure_is_move = false;
@@ -6337,7 +8384,7 @@ impl SemanticAnalyzer {
                 // تحليل التقاطات باستخدام ClosureCaptureAnalyzer
                 let capture_results = analyzer.analyze();
                 // بناء خريطة: local_id → CaptureMode للوصول السريع
-            let mut mode_map: HashMap<usize, CaptureMode> = HashMap::new();
+                let mut mode_map: HashMap<usize, CaptureMode> = HashMap::new();
                 for cap in capture_results {
                     mode_map.insert(cap.local_id, cap.mode);
                 }
@@ -6345,22 +8392,25 @@ impl SemanticAnalyzer {
                 for name in captured_names {
                     let local_id = self.get_or_create_local_id(&name);
                     // تحديد نمط الالتقاط من خلال المحلّل
-                    let mode = mode_map.get(&local_id).copied().unwrap_or(CaptureMode::Borrow);
+                    let mode = mode_map
+                        .get(&local_id)
+                        .copied()
+                        .unwrap_or(CaptureMode::Borrow);
                     // التحقق من صحة الالتقاط عبر نظام الملكية
                     let span = Span::new(self.current_line, 1);
                     if let Err(e) = self.ownership.can_capture_in_closure(local_id, mode, span) {
                         self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_MOVE, None);
                     }
                     // إضافة المتغير الملتقط إلى closure
-                    expr.captures.borrow_mut().push(CapturedVariable {
-                        name,
-                        mode,
-                    });
+                    expr.captures
+                        .borrow_mut()
+                        .push(CapturedVariable { name, mode });
                 }
             }
         }
 
         // Pop the closure parameter scope
+        self.var_local_id_scopes.pop();
         self.pop_scope();
 
         // استعادة حالة الالتقاط السابقة (لدعم nested closures)
@@ -6376,7 +8426,7 @@ impl SemanticAnalyzer {
                 "عدد" => ShahinType::Number,
                 "نص" => ShahinType::Str,
                 "منطقي" => ShahinType::Boolean,
-                "فارغ" => ShahinType::Void,
+                "فارغ" | "فراغ" => ShahinType::Void,
                 _ => ShahinType::Unknown,
             }
         } else {
@@ -6947,95 +8997,105 @@ impl SemanticAnalyzer {
 
             // First check struct methods (traditional methods)
             if let Some((param_types, ret_type)) = self.get_struct_method(base_name, method_name) {
-                    println!("    ✓ استدعاء طريقة: {}.{}", full_name, method_name);
+                println!("    ✓ استدعاء طريقة: {}.{}", full_name, method_name);
 
-                    // If it's a generic struct, we might need to instantiate the method types
-                    // based on the type parameters used for this struct instance.
-                    let (inst_params, inst_ret) =
-                        if let Some(tp_info) = self.get_generic_struct(base_name) {
-                            // Extract actual params from the full_name
-                            if let (Some(start), Some(end)) =
-                                (full_name.find('<'), full_name.rfind('>'))
-                            {
-                                let params_str = &full_name[start + 1..end];
-                                // Split params
-                                let mut actual_params = Vec::new();
-                                for p_str in params_str.split(',') {
-                                    actual_params.push(self.string_to_type(p_str.trim()));
+                // If it's a generic struct, we might need to instantiate the method types
+                // based on the type parameters used for this struct instance.
+                let (inst_params, inst_ret) = if let Some(tp_info) =
+                    self.get_generic_struct(base_name)
+                {
+                    // Extract actual params from the full_name
+                    if let (Some(start), Some(end)) = (full_name.find('<'), full_name.rfind('>')) {
+                        let params_str = &full_name[start + 1..end];
+                        // Split params
+                        let mut actual_params = Vec::new();
+                        for p_str in params_str.split(',') {
+                            actual_params.push(self.string_to_type(p_str.trim()));
+                        }
+
+                        if actual_params.len() == tp_info.len() {
+                            let mut subst = HashMap::new();
+                            for (i, info) in tp_info.iter().enumerate() {
+                                {
+                                    let id = info.type_var;
+                                    subst.insert(id, actual_params[i].clone());
                                 }
-
-                                if actual_params.len() == tp_info.len() {
-                                    let mut subst = HashMap::new();
-                                    for (i, info) in tp_info.iter().enumerate() {
-                                        {
-                                            let id = info.type_var;
-                                            subst.insert(id, actual_params[i].clone());
-                                        }
-                                    }
-                                    let s_params = param_types
-                                        .iter()
-                                        .map(|t| self.apply_subst(t.clone(), &subst))
-                                        .collect();
-                                    let s_ret = self.apply_subst(ret_type.clone(), &subst);
-
-                                    // Record required instantiation for monomorphization
-                                    let full_method_key = format!("{}#{}", base_name, method_name);
-                                    let mut concrete_types = Vec::new();
-                                    for p_str in params_str.split(',') {
-                                        let ty = self.string_to_type(p_str.trim());
-                                        concrete_types.push(self.resolve_type(ty));
-                                    }
-
-                                    if !concrete_types.is_empty() {
-                                        self.required_instantiations
-                                            .entry(full_method_key)
-                                            .or_insert_with(|| HashSet::new())
-                                            .insert(concrete_types);
-                                    }
-
-                                    (s_params, s_ret)
-                                } else {
-                                    (param_types.clone(), ret_type.clone())
-                                }
-                            } else {
-                                (param_types.clone(), ret_type.clone())
                             }
+                            let s_params = param_types
+                                .iter()
+                                .map(|t| self.apply_subst(t.clone(), &subst))
+                                .collect();
+                            let s_ret = self.apply_subst(ret_type.clone(), &subst);
+
+                            // Record required instantiation for monomorphization
+                            let full_method_key = format!("{}#{}", base_name, method_name);
+                            let mut concrete_types = Vec::new();
+                            for p_str in params_str.split(',') {
+                                let ty = self.string_to_type(p_str.trim());
+                                concrete_types.push(self.resolve_type(ty));
+                            }
+
+                            if !concrete_types.is_empty() {
+                                self.required_instantiations
+                                    .entry(full_method_key)
+                                    .or_insert_with(|| HashSet::new())
+                                    .insert(concrete_types);
+                            }
+
+                            (s_params, s_ret)
                         } else {
                             (param_types.clone(), ret_type.clone())
-                        };
+                        }
+                    } else {
+                        (param_types.clone(), ret_type.clone())
+                    }
+                } else {
+                    (param_types.clone(), ret_type.clone())
+                };
 
-                    // Validate arguments
-                    for (i, arg) in expr.arguments.iter().enumerate() {
-                        let arg_type = self.analyze_expression(arg.as_ref());
-                        if i < inst_params.len() {
-                            if !self.unify(inst_params[i].clone(), arg_type.clone(), None) {
-                                let resolved_p = self.resolve_type(inst_params[i].clone());
-                                let resolved_a = self.resolve_type(arg_type);
-                                self.add_error(
-                                    format!("المعامل {} للطريقة '{}.{}' يتوقع نوع '{}'، لكن تم تمرير '{}'", 
-                                        i + 1, full_name, method_name, resolved_p, resolved_a),
-                                    None,
-                                    SemanticErrorType::TypeMismatch
-                                );
-                            }
+                // Validate arguments
+                for (i, arg) in expr.arguments.iter().enumerate() {
+                    let arg_type = self.analyze_expression(arg.as_ref());
+                    if i < inst_params.len() {
+                        if !self.unify(inst_params[i].clone(), arg_type.clone(), None) {
+                            let resolved_p = self.resolve_type(inst_params[i].clone());
+                            let resolved_a = self.resolve_type(arg_type);
+                            self.add_error(
+                                format!(
+                                    "المعامل {} للطريقة '{}.{}' يتوقع نوع '{}'، لكن تم تمرير '{}'",
+                                    i + 1,
+                                    full_name,
+                                    method_name,
+                                    resolved_p,
+                                    resolved_a
+                                ),
+                                None,
+                                SemanticErrorType::TypeMismatch,
+                            );
                         }
                     }
-
-                    return inst_ret;
                 }
+
+                return inst_ret;
+            }
 
             // Check trait implementations (Static Dispatch)
             let mut found_trait_method = None;
             self.for_each_trait_impl(|trait_name, impls_for_trait| {
-                if found_trait_method.is_some() { return; }
+                if found_trait_method.is_some() {
+                    return;
+                }
                 if let Some((_origin, methods)) = impls_for_trait.get(base_name) {
                     if let Some((_params, _ret)) = methods.get(method_name) {
                         println!(
                             "    ✓ استدعاء سمة: {}.{} (Static Dispatch)",
                             trait_name, method_name
                         );
-                        found_trait_method =
-                            Some((trait_name.to_string(), full_name.clone(), method_name.clone()));
+                        found_trait_method = Some((
+                            trait_name.to_string(),
+                            full_name.clone(),
+                            method_name.clone(),
+                        ));
                     }
                 }
             });
@@ -7065,18 +9125,20 @@ impl SemanticAnalyzer {
 
         if let ShahinType::TypeVar(id) = &resolved_object {
             // I11.0.5 Phase 4.4B.2.1: Try canonical trait resolution with fallback
-            let resolved = self.with_arena(|arena| {
-                if arena.get_symbol_trait_info_registry().is_empty() {
-                    return None;
-                }
-                crate::trait_resolution::resolve_typevar_method_canonical_with_lookup(
-                    *id,
-                    method_name,
-                    &self.type_bounds,
-                    arena.get_symbol_trait_info_registry(),
-                    &arena.symbols,
-                )
-            }).flatten();
+            let resolved = self
+                .with_arena(|arena| {
+                    if arena.get_symbol_trait_info_registry().is_empty() {
+                        return None;
+                    }
+                    crate::trait_resolution::resolve_typevar_method_canonical_with_lookup(
+                        *id,
+                        method_name,
+                        &self.type_bounds,
+                        arena.get_symbol_trait_info_registry(),
+                        &arena.symbols,
+                    )
+                })
+                .flatten();
 
             let resolved = if let Some(r) = resolved {
                 r
@@ -7087,10 +9149,16 @@ impl SemanticAnalyzer {
                     let trait_registry = if let Some(arena) = self.arena_for_analysis {
                         unsafe { (*arena).get_trait_registry().clone() }
                     } else {
-                        self.pending_traits.iter().map(|(n, t)| (n.clone(), t.clone())).collect()
+                        self.pending_traits
+                            .iter()
+                            .map(|(n, t)| (n.clone(), t.clone()))
+                            .collect()
                     };
                     match crate::trait_resolution::resolve_typevar_method(
-                        *id, method_name, &self.type_bounds, &trait_registry,
+                        *id,
+                        method_name,
+                        &self.type_bounds,
+                        &trait_registry,
                     ) {
                         Some(r) => r,
                         None => {
@@ -7232,64 +9300,66 @@ impl SemanticAnalyzer {
                 };
 
                 // Check for static method in struct_methods
-                if let Some((param_types, ret_type)) = self.get_struct_method(base_name, method_name) {
-                        // For static methods, we also need to apply generic substitutions
-                        let (inst_params, inst_ret) =
+                if let Some((param_types, ret_type)) =
+                    self.get_struct_method(base_name, method_name)
+                {
+                    // For static methods, we also need to apply generic substitutions
+                    let (inst_params, inst_ret) =
                         if let Some(tp_info) = self.get_generic_struct(base_name) {
-                                if let (Some(start), Some(end)) =
-                                    (s_full_name.find('<'), s_full_name.rfind('>'))
-                                {
-                                    let params_str = &s_full_name[start + 1..end];
-                                    let mut actual_params = Vec::new();
-                                    for p_str in params_str.split(',') {
-                                        actual_params.push(self.string_to_type(p_str.trim()));
-                                    }
+                            if let (Some(start), Some(end)) =
+                                (s_full_name.find('<'), s_full_name.rfind('>'))
+                            {
+                                let params_str = &s_full_name[start + 1..end];
+                                let mut actual_params = Vec::new();
+                                for p_str in params_str.split(',') {
+                                    actual_params.push(self.string_to_type(p_str.trim()));
+                                }
 
-                                    if actual_params.len() == tp_info.len() {
-                                        let mut subst = HashMap::new();
-                                        for (i, info) in tp_info.iter().enumerate() {
-                                            {
-                                                let id = info.type_var;
-                                                subst.insert(id, actual_params[i].clone());
-                                            }
+                                if actual_params.len() == tp_info.len() {
+                                    let mut subst = HashMap::new();
+                                    for (i, info) in tp_info.iter().enumerate() {
+                                        {
+                                            let id = info.type_var;
+                                            subst.insert(id, actual_params[i].clone());
                                         }
-                                        let s_params = param_types
-                                            .iter()
-                                            .map(|t| self.apply_subst(t.clone(), &subst))
-                                            .collect();
-                                        let s_ret = self.apply_subst(ret_type.clone(), &subst);
-                                        (s_params, s_ret)
-                                    } else {
-                                        (param_types.clone(), ret_type.clone())
                                     }
+                                    let s_params = param_types
+                                        .iter()
+                                        .map(|t| self.apply_subst(t.clone(), &subst))
+                                        .collect();
+                                    let s_ret = self.apply_subst(ret_type.clone(), &subst);
+                                    (s_params, s_ret)
                                 } else {
                                     (param_types.clone(), ret_type.clone())
                                 }
                             } else {
                                 (param_types.clone(), ret_type.clone())
-                            };
+                            }
+                        } else {
+                            (param_types.clone(), ret_type.clone())
+                        };
 
-                        // Validate arguments
-                        for (i, arg) in expr.arguments.iter().enumerate() {
-                            let arg_type = self.analyze_expression(arg.as_ref());
-                            if i < inst_params.len() {
-                                if !self.unify(inst_params[i].clone(), arg_type.clone(), None) {
-                                    self.add_error(
-                                        format!(
-                                            "المعامل {} للطريقة الثابتة '{}.{}' غير متطابق",
-                                            i + 1,
-                                            s_full_name,
-                                            method_name
-                                        ),
-                                        None,
-                                        SemanticErrorType::TypeMismatch,
-                                    );
-                                }
+                    // Validate arguments
+                    for (i, arg) in expr.arguments.iter().enumerate() {
+                        let arg_type = self.analyze_expression(arg.as_ref());
+                        if i < inst_params.len() {
+                            if !self.unify(inst_params[i].clone(), arg_type.clone(), None) {
+                                self.add_error(
+                                    format!(
+                                        "المعامل {} للطريقة الثابتة '{}.{}' غير متطابق",
+                                        i + 1,
+                                        s_full_name,
+                                        method_name
+                                    ),
+                                    None,
+                                    SemanticErrorType::TypeMismatch,
+                                );
                             }
                         }
-
-                        return inst_ret;
                     }
+
+                    return inst_ret;
+                }
 
                 self.add_error(
                     format!(
@@ -7353,6 +9423,774 @@ mod tests {
     use crate::source_manager::SourceSpan;
     use crate::token::Token;
 
+    fn raw_pointer_deref_statement() -> Box<dyn Statement> {
+        let pointer = Box::new(Identifier {
+            token: Token::Identifier("p".into()),
+            value: "p".into(),
+            span: SourceSpan::default(),
+        });
+        Box::new(ExpressionStatement {
+            token: Token::Asterisk,
+            expression: Some(Box::new(PrefixExpression {
+                token: Token::Asterisk,
+                operator: "*".into(),
+                right: pointer,
+                span: SourceSpan::default(),
+            })),
+            span: SourceSpan::default(),
+        })
+    }
+
+    fn external_call_statement() -> Box<dyn Statement> {
+        Box::new(ExpressionStatement {
+            token: Token::LParen,
+            expression: Some(Box::new(CallExpression {
+                token: Token::LParen,
+                function: Box::new(Identifier {
+                    token: Token::Identifier("foreign".into()),
+                    value: "foreign".into(),
+                    span: SourceSpan::default(),
+                }),
+                arguments: Vec::new(),
+                generic_args: Vec::new(),
+                span: SourceSpan::default(),
+            })),
+            span: SourceSpan::default(),
+        })
+    }
+
+    fn raw_pointer_store_statement() -> Box<dyn Statement> {
+        let pointer = Box::new(Identifier {
+            token: Token::Identifier("p".into()),
+            value: "p".into(),
+            span: SourceSpan::default(),
+        });
+        Box::new(ExpressionStatement {
+            token: Token::Assign,
+            expression: Some(Box::new(InfixExpression {
+                token: Token::Assign,
+                left: Box::new(PrefixExpression {
+                    token: Token::Asterisk,
+                    operator: "*".into(),
+                    right: pointer,
+                    span: SourceSpan::default(),
+                }),
+                operator: "=".into(),
+                right: Box::new(IntegerLiteral {
+                    token: Token::Number(5),
+                    value: 5,
+                    span: SourceSpan::default(),
+                }),
+                span: SourceSpan::default(),
+            })),
+            span: SourceSpan::default(),
+        })
+    }
+
+    #[test]
+    fn raw_pointer_dereference_requires_unsafe_block() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define(
+                "p".into(),
+                ShahinType::Pointer(Box::new(ShahinType::Number)),
+            )
+            .unwrap();
+
+        analyzer.analyze_statement(raw_pointer_deref_statement().as_ref());
+
+        assert!(analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic
+                    .message
+                    .contains("requires an explicit unsafe block")
+            }));
+    }
+
+    #[test]
+    fn raw_pointer_dereference_is_allowed_inside_unsafe_block() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define(
+                "p".into(),
+                ShahinType::Pointer(Box::new(ShahinType::Number)),
+            )
+            .unwrap();
+        let block = UnsafeBlockStatement {
+            token: Token::Unsafe,
+            body: BlockStatement {
+                token: Token::LBrace,
+                statements: vec![raw_pointer_deref_statement()],
+                span: SourceSpan::default(),
+            },
+            span: SourceSpan::default(),
+        };
+
+        analyzer.analyze_unsafe_block(&block);
+
+        assert!(!analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic
+                    .message
+                    .contains("requires an explicit unsafe block")
+            }));
+        assert_eq!(analyzer.unsafe_depth, 0, "unsafe scope must be restored");
+    }
+
+    /// §3.6: a raw pointer store (`*p = v`) derefs `p`, so it needs `غير_آمن`
+    /// just like a read. The assignment branch never analyzed its left operand,
+    /// so the store used to pass in safe code and lowered to a raw `store`.
+    #[test]
+    fn raw_pointer_store_requires_unsafe_block() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define(
+                "p".into(),
+                ShahinType::Pointer(Box::new(ShahinType::Number)),
+            )
+            .unwrap();
+
+        analyzer.analyze_statement(raw_pointer_store_statement().as_ref());
+
+        assert!(
+            analyzer
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic
+                    .message
+                    .contains("requires an explicit unsafe block")),
+            "a raw-pointer store must be rejected outside `غير_آمن`"
+        );
+    }
+
+    #[test]
+    fn raw_pointer_store_is_allowed_inside_unsafe_block() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define(
+                "p".into(),
+                ShahinType::Pointer(Box::new(ShahinType::Number)),
+            )
+            .unwrap();
+        let block = UnsafeBlockStatement {
+            token: Token::Unsafe,
+            body: BlockStatement {
+                token: Token::LBrace,
+                statements: vec![raw_pointer_store_statement()],
+                span: SourceSpan::default(),
+            },
+            span: SourceSpan::default(),
+        };
+
+        analyzer.analyze_unsafe_block(&block);
+
+        assert!(
+            !analyzer
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic
+                    .message
+                    .contains("requires an explicit unsafe block")),
+            "a raw-pointer store is legal inside `غير_آمن`"
+        );
+        assert_eq!(analyzer.unsafe_depth, 0, "unsafe scope must be restored");
+    }
+
+    /// A projected store must type-check its place like a read. `p.field = v`
+    /// with `p: مؤشر` used to pass because the assignment branch never analyzed
+    /// the left operand, and lowering emitted a `store` through the pointer.
+    #[test]
+    fn pointer_field_store_is_rejected_like_a_read() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define(
+                "p".into(),
+                ShahinType::Pointer(Box::new(ShahinType::Number)),
+            )
+            .unwrap();
+
+        let store = ExpressionStatement {
+            token: Token::Assign,
+            expression: Some(Box::new(InfixExpression {
+                token: Token::Assign,
+                left: Box::new(FieldAccess {
+                    token: Token::Dot,
+                    object: Box::new(Identifier {
+                        token: Token::Identifier("p".into()),
+                        value: "p".into(),
+                        span: SourceSpan::default(),
+                    }),
+                    field: Identifier {
+                        token: Token::Identifier("س".into()),
+                        value: "س".into(),
+                        span: SourceSpan::default(),
+                    },
+                    span: SourceSpan::default(),
+                }),
+                operator: "=".into(),
+                right: Box::new(IntegerLiteral {
+                    token: Token::Number(5),
+                    value: 5,
+                    span: SourceSpan::default(),
+                }),
+                span: SourceSpan::default(),
+            })),
+            span: SourceSpan::default(),
+        };
+
+        analyzer.analyze_statement(&store);
+
+        assert!(
+            analyzer
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("لا يمكن الوصول لحقل")),
+            "a field store on a raw pointer must be rejected; diagnostics = {:?}",
+            analyzer
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .map(|diagnostic| diagnostic.message.clone())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// §3.6: a typed raw pointer names its pointee. `مؤشر<نقطه>` must reach
+    /// `p.س` as `(*p).س` (needs `غير_آمن`), not be rejected as an unknown type.
+    fn typed_pointer_struct() -> ShahinType {
+        ShahinType::Pointer(Box::new(ShahinType::Struct(
+            "نقطه".into(),
+            vec![("س".into(), ShahinType::Number)],
+        )))
+    }
+
+    fn typed_pointer_field_access() -> FieldAccess {
+        FieldAccess {
+            token: Token::Dot,
+            object: Box::new(Identifier {
+                token: Token::Identifier("p".into()),
+                value: "p".into(),
+                span: SourceSpan::default(),
+            }),
+            field: Identifier {
+                token: Token::Identifier("س".into()),
+                value: "س".into(),
+                span: SourceSpan::default(),
+            },
+            span: SourceSpan::default(),
+        }
+    }
+
+    fn typed_pointer_field_store_statement() -> Box<dyn Statement> {
+        Box::new(ExpressionStatement {
+            token: Token::Assign,
+            expression: Some(Box::new(InfixExpression {
+                token: Token::Assign,
+                left: Box::new(typed_pointer_field_access()),
+                operator: "=".into(),
+                right: Box::new(IntegerLiteral {
+                    token: Token::Number(5),
+                    value: 5,
+                    span: SourceSpan::default(),
+                }),
+                span: SourceSpan::default(),
+            })),
+            span: SourceSpan::default(),
+        })
+    }
+
+    #[test]
+    fn typed_pointer_annotation_parses_pointee() {
+        let analyzer = SemanticAnalyzer::new();
+        assert_eq!(
+            analyzer.string_to_type("مؤشر<عدد>"),
+            ShahinType::Pointer(Box::new(ShahinType::Number))
+        );
+    }
+
+    #[test]
+    fn typed_pointer_field_access_reads_pointee_in_unsafe_only() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define("p".into(), typed_pointer_struct())
+            .unwrap();
+
+        assert!(matches!(
+            analyzer.analyze_expression(&typed_pointer_field_access()),
+            ShahinType::Number
+        ));
+        assert!(
+            analyzer
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic
+                    .message
+                    .contains("requires an explicit unsafe block")),
+            "field access through a raw pointer must require `غير_آمن`"
+        );
+    }
+
+    #[test]
+    fn typed_pointer_field_store_is_allowed_inside_unsafe_block() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define("p".into(), typed_pointer_struct())
+            .unwrap();
+        let block = UnsafeBlockStatement {
+            token: Token::Unsafe,
+            body: BlockStatement {
+                token: Token::LBrace,
+                statements: vec![typed_pointer_field_store_statement()],
+                span: SourceSpan::default(),
+            },
+            span: SourceSpan::default(),
+        };
+
+        analyzer.analyze_unsafe_block(&block);
+
+        assert!(
+            !analyzer
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic
+                    .message
+                    .contains("requires an explicit unsafe block")),
+            "a typed pointer field store is legal inside `غير_آمن`"
+        );
+        assert_eq!(analyzer.unsafe_depth, 0, "unsafe scope must be restored");
+    }
+
+    fn extern_statement(name: &str, params: &[(&str, &str)], ret: Option<&str>) -> ExternStatement {
+        let ident = |text: &str| Identifier {
+            token: Token::Identifier(text.into()),
+            value: text.into(),
+            span: SourceSpan::default(),
+        };
+        ExternStatement {
+            token: Token::Extern,
+            name: ident(name),
+            parameters: params.iter().map(|(p, _)| ident(p)).collect(),
+            parameter_types: params.iter().map(|(_, t)| ident(t)).collect(),
+            return_type: ret.map(ident),
+            is_inline: false,
+            span: SourceSpan::default(),
+        }
+    }
+
+    fn extern_abi_mismatches(analyzer: &SemanticAnalyzer) -> Vec<String> {
+        analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .filter(|diagnostic| diagnostic.code == error_codes::OWN_FFI_ABI_MISMATCH)
+            .map(|diagnostic| diagnostic.message.clone())
+            .collect()
+    }
+
+    /// The registry is the authority for the raw-pointer boundary. Declaring
+    /// the allocator's `i8*` result as `عدد` retypes pointer bits as an
+    /// integer, so it must be rejected (spec/04_ownership.md §3.6, INV-FFI-12).
+    #[test]
+    fn extern_abi_pointer_return_lie_is_rejected() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer.analyze_extern_statement(&extern_statement(
+            "ذاكرة_احصل",
+            &[("حجم", "عدد")],
+            Some("عدد"),
+        ));
+
+        let mismatches = extern_abi_mismatches(&analyzer);
+        assert_eq!(mismatches.len(), 1, "mismatches = {:?}", mismatches);
+        assert!(
+            mismatches[0].contains("'i8*'"),
+            "message must name the expected pointer type: {}",
+            mismatches[0]
+        );
+    }
+
+    #[test]
+    fn extern_abi_matching_memory_signature_is_accepted() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer.analyze_extern_statement(&extern_statement(
+            "ذاكرة_احصل",
+            &[("حجم", "عدد")],
+            Some("مؤشر"),
+        ));
+        analyzer.analyze_extern_statement(&extern_statement(
+            "ذاكرة_قارن",
+            &[("أ", "مؤشر"), ("ب", "مؤشر"), ("حجم", "عدد")],
+            Some("منطقي"),
+        ));
+
+        assert!(
+            extern_abi_mismatches(&analyzer).is_empty(),
+            "the shipped memory module signatures must satisfy the registry"
+        );
+    }
+
+    #[test]
+    fn extern_abi_arity_mismatch_is_rejected() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer.analyze_extern_statement(&extern_statement("ذاكرة_أرجع", &[], None));
+
+        let mismatches = extern_abi_mismatches(&analyzer);
+        assert_eq!(mismatches.len(), 1, "mismatches = {:?}", mismatches);
+        assert!(mismatches[0].contains("عدد المعاملات"));
+    }
+
+    #[test]
+    fn extern_abi_pointer_param_lie_is_rejected() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer.analyze_extern_statement(&extern_statement(
+            "ذاكرة_أرجع",
+            &[("مؤشر", "عدد")],
+            None,
+        ));
+
+        let mismatches = extern_abi_mismatches(&analyzer);
+        assert_eq!(mismatches.len(), 1, "mismatches = {:?}", mismatches);
+        assert!(mismatches[0].contains("'i64'"));
+    }
+
+    /// Legacy array entry points store unboxed scalar bits in `void*` slots,
+    /// so their integer-typed source declarations are intentional and must not
+    /// be judged against the registry's slot type.
+    #[test]
+    fn extern_abi_legacy_array_slots_are_not_checked() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer.analyze_extern_statement(&extern_statement(
+            "مصفوفة_عين",
+            &[("م", "مصفوفة"), ("مؤشر", "عدد"), ("قيمة", "عدد")],
+            None,
+        ));
+
+        assert!(
+            extern_abi_mismatches(&analyzer).is_empty(),
+            "array bit-slot declarations are outside the raw-pointer boundary"
+        );
+    }
+
+    /// §3.6: a raw pointer parameter is Copy. An extern declared
+    /// `(مؤشر: مؤشر)` must not publish a Move contract for a bitwise-copyable
+    /// handle.
+    #[test]
+    fn raw_pointer_parameter_ownership_is_copy() {
+        assert_eq!(
+            SemanticAnalyzer::derive_param_ownership_from_str("مؤشر"),
+            ParamOwnership::Copy
+        );
+        assert_eq!(
+            SemanticAnalyzer::derive_param_ownership_from_str("Pointer"),
+            ParamOwnership::Copy
+        );
+    }
+
+    #[test]
+    fn external_call_requires_unsafe_block() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define(
+                "foreign".into(),
+                ShahinType::Function(Vec::new(), Box::new(ShahinType::Number)),
+            )
+            .unwrap();
+        analyzer.extern_functions.insert("foreign".into());
+
+        analyzer.analyze_statement(external_call_statement().as_ref());
+
+        assert!(analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic
+                    .message
+                    .contains("Calling external function 'foreign'")
+            }));
+    }
+
+    #[test]
+    fn external_call_is_allowed_inside_unsafe_block() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define(
+                "foreign".into(),
+                ShahinType::Function(Vec::new(), Box::new(ShahinType::Number)),
+            )
+            .unwrap();
+        analyzer.extern_functions.insert("foreign".into());
+        let block = UnsafeBlockStatement {
+            token: Token::Unsafe,
+            body: BlockStatement {
+                token: Token::LBrace,
+                statements: vec![external_call_statement()],
+                span: SourceSpan::default(),
+            },
+            span: SourceSpan::default(),
+        };
+
+        analyzer.analyze_unsafe_block(&block);
+
+        assert!(!analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic
+                    .message
+                    .contains("Calling external function 'foreign'")
+            }));
+        assert_eq!(analyzer.unsafe_depth, 0, "unsafe scope must be restored");
+    }
+
+    #[test]
+    fn nested_function_does_not_inherit_enclosing_unsafe_block() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define(
+                "p".into(),
+                ShahinType::Pointer(Box::new(ShahinType::Number)),
+            )
+            .unwrap();
+        let function = FunctionStatement {
+            token: Token::Function,
+            name: Identifier {
+                token: Token::Identifier("later".into()),
+                value: "later".into(),
+                span: SourceSpan::default(),
+            },
+            parameters: Vec::new(),
+            return_type: None,
+            body: BlockStatement {
+                token: Token::LBrace,
+                statements: vec![raw_pointer_deref_statement()],
+                span: SourceSpan::default(),
+            },
+            type_params: Vec::new(),
+            where_clause: None,
+            is_inline: false,
+            is_public: false,
+            is_async: false,
+            span: SourceSpan::default(),
+        };
+        let unsafe_block = UnsafeBlockStatement {
+            token: Token::Unsafe,
+            body: BlockStatement {
+                token: Token::LBrace,
+                statements: vec![Box::new(function)],
+                span: SourceSpan::default(),
+            },
+            span: SourceSpan::default(),
+        };
+
+        analyzer.analyze_unsafe_block(&unsafe_block);
+
+        assert!(analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic
+                    .message
+                    .contains("requires an explicit unsafe block")
+            }));
+        assert_eq!(analyzer.unsafe_depth, 0, "unsafe scope must be restored");
+    }
+
+    fn extern_alias_statement() -> Box<dyn Statement> {
+        Box::new(VarStatement {
+            token: Token::Let,
+            name: Identifier {
+                token: Token::Identifier("alias".into()),
+                value: "alias".into(),
+                span: SourceSpan::default(),
+            },
+            var_type: None,
+            value: Some(Box::new(Identifier {
+                token: Token::Identifier("foreign".into()),
+                value: "foreign".into(),
+                span: SourceSpan::default(),
+            })),
+            span: SourceSpan::default(),
+        })
+    }
+
+    fn indirect_external_call_statement() -> Box<dyn Statement> {
+        Box::new(ExpressionStatement {
+            token: Token::LParen,
+            expression: Some(Box::new(CallExpression {
+                token: Token::LParen,
+                function: Box::new(Identifier {
+                    token: Token::Identifier("alias".into()),
+                    value: "alias".into(),
+                    span: SourceSpan::default(),
+                }),
+                arguments: Vec::new(),
+                generic_args: Vec::new(),
+                span: SourceSpan::default(),
+            })),
+            span: SourceSpan::default(),
+        })
+    }
+
+    fn analyzer_with_extern_function() -> SemanticAnalyzer {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define(
+                "foreign".into(),
+                ShahinType::UnsafeFunction(Vec::new(), Box::new(ShahinType::Number)),
+            )
+            .unwrap();
+        analyzer.extern_functions.insert("foreign".into());
+        analyzer
+    }
+
+    #[test]
+    fn indirect_external_call_requires_unsafe_after_local_alias() {
+        let mut analyzer = analyzer_with_extern_function();
+        analyzer.analyze_statement(extern_alias_statement().as_ref());
+        assert!(matches!(
+            analyzer.current_scope().get("alias"),
+            Some(ShahinType::UnsafeFunction(_, _))
+        ));
+        analyzer.analyze_statement(indirect_external_call_statement().as_ref());
+
+        assert!(analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic
+                    .message
+                    .contains("Calling external function value 'alias'")
+            }));
+    }
+
+    #[test]
+    fn indirect_external_call_is_allowed_inside_unsafe_after_local_alias() {
+        let mut analyzer = analyzer_with_extern_function();
+        let block = UnsafeBlockStatement {
+            token: Token::Unsafe,
+            body: BlockStatement {
+                token: Token::LBrace,
+                statements: vec![extern_alias_statement(), indirect_external_call_statement()],
+                span: SourceSpan::default(),
+            },
+            span: SourceSpan::default(),
+        };
+
+        analyzer.analyze_unsafe_block(&block);
+
+        assert!(!analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic
+                    .message
+                    .contains("Calling external function value 'alias'")
+            }));
+    }
+
+    #[test]
+    fn unsafe_and_safe_function_types_do_not_unify() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let safe = ShahinType::Function(Vec::new(), Box::new(ShahinType::Number));
+        let unsafe_fn = ShahinType::UnsafeFunction(Vec::new(), Box::new(ShahinType::Number));
+
+        assert!(!analyzer.unify(safe, unsafe_fn, None));
+    }
+
+    #[test]
+    fn non_owning_reference_cannot_be_cast_to_unique_pointer() {
+        let mut analyzer = SemanticAnalyzer::new();
+        analyzer
+            .current_scope()
+            .define(
+                "borrow".into(),
+                ShahinType::Ref(Box::new(ShahinType::Number), false),
+            )
+            .unwrap();
+        let cast = CastExpression {
+            token: Token::AsUnsafe,
+            expression: Box::new(Identifier {
+                token: Token::Identifier("borrow".into()),
+                value: "borrow".into(),
+                span: SourceSpan::default(),
+            }),
+            target_type: Identifier {
+                token: Token::Identifier("مؤشر".into()),
+                value: "مؤشر".into(),
+                span: SourceSpan::default(),
+            },
+            is_unsafe: true,
+            span: SourceSpan::default(),
+        };
+
+        let result = analyzer.analyze_expression(&cast);
+        assert!(matches!(result, ShahinType::Pointer(_)));
+        assert!(analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("non-owning reference")));
+    }
+
+    #[test]
+    fn unknown_callback_parameter_is_inferred_safe_and_rejects_extern_type() {
+        let mut analyzer = SemanticAnalyzer::new();
+        let callback_type = analyzer.new_type_var();
+        analyzer
+            .current_scope()
+            .define("callback".into(), callback_type.clone())
+            .unwrap();
+        let call = CallExpression {
+            token: Token::LParen,
+            function: Box::new(Identifier {
+                token: Token::Identifier("callback".into()),
+                value: "callback".into(),
+                span: SourceSpan::default(),
+            }),
+            arguments: Vec::new(),
+            generic_args: Vec::new(),
+            span: SourceSpan::default(),
+        };
+
+        analyzer.analyze_call_expression(&call);
+
+        assert!(matches!(
+            analyzer.resolve_type(callback_type.clone()),
+            ShahinType::Function(_, _)
+        ));
+        assert!(!analyzer.unify(
+            callback_type,
+            ShahinType::UnsafeFunction(Vec::new(), Box::new(ShahinType::Void)),
+            None,
+        ));
+    }
+
     #[test]
     fn test_scope_define_and_get() {
         let mut scope = Scope::new();
@@ -7395,18 +10233,18 @@ mod tests {
         let mut analyzer = SemanticAnalyzer::new();
 
         let match_expr = MatchExpression {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Match,
             expression: Box::new(BooleanLiteral {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::True,
                 value: true,
             }),
             arms: vec![MatchArm {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 pattern: Pattern::BoolLiteral(true),
                 consequence: Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     token: Token::Number(1),
                     value: 1,
                 }),
@@ -7427,28 +10265,28 @@ mod tests {
         let mut analyzer = SemanticAnalyzer::new();
 
         let match_expr = MatchExpression {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Match,
             expression: Box::new(BooleanLiteral {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::True,
                 value: true,
             }),
             arms: vec![
                 MatchArm {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     pattern: Pattern::Wildcard,
                     consequence: Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                        span: SourceSpan::default(),
                         token: Token::Number(1),
                         value: 1,
                     }),
                 },
                 MatchArm {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     pattern: Pattern::BoolLiteral(true),
                     consequence: Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                        span: SourceSpan::default(),
                         token: Token::Number(2),
                         value: 2,
                     }),
@@ -7476,35 +10314,41 @@ mod tests {
         let ident_printable = Identifier {
             token: Token::Identifier("قابل_للطباعة".to_string()),
             value: "قابل_للطباعة".to_string(),
-            span: SourceSpan::default()};
+            span: SourceSpan::default(),
+        };
         let ident_print = Identifier {
             token: Token::Identifier("اطبع".to_string()),
             value: "اطبع".to_string(),
-            span: SourceSpan::default()};
+            span: SourceSpan::default(),
+        };
         let ident_point = Identifier {
             token: Token::Identifier("نقطة".to_string()),
             value: "نقطة".to_string(),
-            span: SourceSpan::default()};
+            span: SourceSpan::default(),
+        };
         let ident_x = Identifier {
             token: Token::Identifier("س".to_string()),
             value: "س".to_string(),
-            span: SourceSpan::default()};
+            span: SourceSpan::default(),
+        };
         let ident_t = Identifier {
             token: Token::Identifier("ت".to_string()),
             value: "ت".to_string(),
-            span: SourceSpan::default()};
+            span: SourceSpan::default(),
+        };
         let ident_show = Identifier {
             token: Token::Identifier("عرض".to_string()),
             value: "عرض".to_string(),
-            span: SourceSpan::default()};
+            span: SourceSpan::default(),
+        };
 
         // 1. Define Trait: صفة قابل_للطباعة { دالة اطبع() }
         let trait_stmt = TraitStatement {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Trait,
             name: ident_printable.clone(),
             methods: vec![TraitMethod {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 name: ident_print.clone(),
                 parameters: vec![],
                 return_type: None,
@@ -7522,16 +10366,17 @@ mod tests {
 
         // 2. Define Struct: هيكل نقطة { س: عدد }
         let struct_stmt = StructStatement {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Struct,
             name: ident_point.clone(),
             fields: vec![StructField {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 name: ident_x.clone(),
                 field_type: Identifier {
                     token: Token::Identifier("عدد".to_string()),
                     value: "عدد".to_string(),
-                span: SourceSpan::default()},
+                    span: SourceSpan::default(),
+                },
             }],
             methods: vec![],
             type_params: vec![],
@@ -7542,20 +10387,20 @@ mod tests {
 
         // 3. Implement Trait for Struct: تطبيق قابل_للطباعة لـ نقطة { دالة اطبع() {} }
         let impl_stmt = ImplTraitStatement {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::ImplTrait,
             trait_name: ident_printable.clone(),
             struct_name: ident_point.clone(),
             type_params: vec![],
             target_pattern: "نقطة".to_string(),
             methods: vec![Box::new(FunctionStatement {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::Function,
                 name: ident_print.clone(),
                 parameters: vec![],
                 return_type: None,
                 body: BlockStatement {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     token: Token::LBrace,
                     statements: vec![],
                 },
@@ -7570,7 +10415,7 @@ mod tests {
 
         // 4. Define Generic function with bound: دالة عرض<ت: قابل_للطباعة>(س: ت) { س.اطبع() }
         let gen_func = FunctionStatement {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Function,
             name: ident_show.clone(),
             type_params: vec![TypeParameter {
@@ -7579,19 +10424,19 @@ mod tests {
                 kind: crate::ast::TypeParameterKind::Type,
             }],
             parameters: vec![FunctionParameter {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 name: ident_x.clone(),
                 param_type: Some(ident_t.clone()),
             }],
             return_type: None,
             body: BlockStatement {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::LBrace,
                 statements: vec![Box::new(ExpressionStatement {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     token: Token::Dot,
                     expression: Some(Box::new(MethodCall {
-    span: SourceSpan::default(),
+                        span: SourceSpan::default(),
                         token: Token::Dot,
                         object: Box::new(ident_x.clone()),
                         method: ident_print.clone(),
@@ -7626,15 +10471,16 @@ mod tests {
 
         // إنشاء متغير خارجي: متغير س = 5
         let outer_var = VarStatement {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Var,
             name: Identifier {
                 token: Token::Identifier("س".to_string()),
                 value: "س".to_string(),
-            span: SourceSpan::default()},
+                span: SourceSpan::default(),
+            },
             var_type: None,
             value: Some(Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::Number(5),
                 value: 5,
             })),
@@ -7643,26 +10489,27 @@ mod tests {
 
         // إنشاء closure يستخدم المتغير الخارجي: || س + 1
         let closure_expr = ClosureLiteral {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Pipe,
             parameters: vec![],
             return_type: None,
             body: BlockStatement {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::LBrace,
                 statements: vec![Box::new(ExpressionStatement {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     token: Token::Plus,
                     expression: Some(Box::new(InfixExpression {
-    span: SourceSpan::default(),
+                        span: SourceSpan::default(),
                         token: Token::Plus,
                         left: Box::new(Identifier {
                             token: Token::Identifier("س".to_string()),
                             value: "س".to_string(),
-                        span: SourceSpan::default()}),
+                            span: SourceSpan::default(),
+                        }),
                         operator: "+".to_string(),
                         right: Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                            span: SourceSpan::default(),
                             token: Token::Number(1),
                             value: 1,
                         }),
@@ -7680,40 +10527,39 @@ mod tests {
         let captures = closure_expr.captures.borrow();
         assert_eq!(captures.len(), 1, "يجب التقاط متغير خارجي واحد");
         assert_eq!(captures[0].name, "س", "يجب التقاط المتغير 'س'");
-        assert_eq!(
-            captures[0].mode,
-            CaptureMode::Borrow,
-            "قراءة فقط ← Borrow"
-        );
+        assert_eq!(captures[0].mode, CaptureMode::Borrow, "قراءة فقط ← Borrow");
 
-        println!("✓ اختبار التقاط closures: المتغيرات الملتقطة = {:?}", captures);
+        println!(
+            "✓ اختبار التقاط closures: المتغيرات الملتقطة = {:?}",
+            captures
+        );
     }
 
     #[test]
     fn test_closure_no_capture_when_no_outer_var() {
         // إنشاء closure بدون استخدام متغيرات خارجية: || 5 + 3
         let closure_expr = ClosureLiteral {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Pipe,
             parameters: vec![],
             return_type: None,
             body: BlockStatement {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::LBrace,
                 statements: vec![Box::new(ExpressionStatement {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     token: Token::Plus,
                     expression: Some(Box::new(InfixExpression {
-    span: SourceSpan::default(),
+                        span: SourceSpan::default(),
                         token: Token::Plus,
                         left: Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                            span: SourceSpan::default(),
                             token: Token::Number(5),
                             value: 5,
                         }),
                         operator: "+".to_string(),
                         right: Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                            span: SourceSpan::default(),
                             token: Token::Number(3),
                             value: 3,
                         }),
@@ -7735,21 +10581,25 @@ mod tests {
 
     #[test]
     fn test_closure_capture_mut_borrow() {
-        use crate::ast::{BlockStatement, ExpressionStatement, Identifier, InfixExpression, IntegerLiteral, VarStatement};
+        use crate::ast::{
+            BlockStatement, ExpressionStatement, Identifier, InfixExpression, IntegerLiteral,
+            VarStatement,
+        };
 
         let mut analyzer = SemanticAnalyzer::new();
 
         // إنشاء متغير خارجي: متغير س = 5
         let outer_var = VarStatement {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Var,
             name: Identifier {
                 token: Token::Identifier("س".to_string()),
                 value: "س".to_string(),
-            span: SourceSpan::default()},
+                span: SourceSpan::default(),
+            },
             var_type: None,
             value: Some(Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::Number(5),
                 value: 5,
             })),
@@ -7758,26 +10608,27 @@ mod tests {
 
         // إنشاء closure يعدل المتغير الخارجي: || { س = 10 }
         let closure_expr = ClosureLiteral {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Pipe,
             parameters: vec![],
             return_type: None,
             body: BlockStatement {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::LBrace,
                 statements: vec![Box::new(ExpressionStatement {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     token: Token::Assign,
                     expression: Some(Box::new(InfixExpression {
-    span: SourceSpan::default(),
+                        span: SourceSpan::default(),
                         token: Token::Assign,
                         left: Box::new(Identifier {
                             token: Token::Identifier("س".to_string()),
                             value: "س".to_string(),
-                        span: SourceSpan::default()}),
+                            span: SourceSpan::default(),
+                        }),
                         operator: "=".to_string(),
                         right: Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                            span: SourceSpan::default(),
                             token: Token::Number(10),
                             value: 10,
                         }),
@@ -7804,21 +10655,25 @@ mod tests {
 
     #[test]
     fn test_closure_capture_move() {
-        use crate::ast::{BlockStatement, ExpressionStatement, Identifier, InfixExpression, IntegerLiteral, VarStatement};
+        use crate::ast::{
+            BlockStatement, ExpressionStatement, Identifier, InfixExpression, IntegerLiteral,
+            VarStatement,
+        };
 
         let mut analyzer = SemanticAnalyzer::new();
 
         // إنشاء متغير خارجي: متغير س = 5
         let outer_var = VarStatement {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Var,
             name: Identifier {
                 token: Token::Identifier("س".to_string()),
                 value: "س".to_string(),
-            span: SourceSpan::default()},
+                span: SourceSpan::default(),
+            },
             var_type: None,
             value: Some(Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::Number(5),
                 value: 5,
             })),
@@ -7827,26 +10682,27 @@ mod tests {
 
         // إنشاء move closure: move || س + 1
         let closure_expr = ClosureLiteral {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Move,
             parameters: vec![],
             return_type: None,
             body: BlockStatement {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::LBrace,
                 statements: vec![Box::new(ExpressionStatement {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     token: Token::Plus,
                     expression: Some(Box::new(InfixExpression {
-    span: SourceSpan::default(),
+                        span: SourceSpan::default(),
                         token: Token::Plus,
                         left: Box::new(Identifier {
                             token: Token::Identifier("س".to_string()),
                             value: "س".to_string(),
-                        span: SourceSpan::default()}),
+                            span: SourceSpan::default(),
+                        }),
                         operator: "+".to_string(),
                         right: Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                            span: SourceSpan::default(),
                             token: Token::Number(1),
                             value: 1,
                         }),
@@ -7861,33 +10717,37 @@ mod tests {
 
         // التأكد من أنه تم التقاط المتغير 'س' كـ Move
         let captures = closure_expr.captures.borrow();
-        assert_eq!(captures.len(), 1, "يجب التقاط متغير خارجي واحد في move closure");
-        assert_eq!(captures[0].name, "س", "يجب التقاط المتغير 'س'");
         assert_eq!(
-            captures[0].mode,
-            CaptureMode::Move,
-            "move closure ← Move"
+            captures.len(),
+            1,
+            "يجب التقاط متغير خارجي واحد في move closure"
         );
+        assert_eq!(captures[0].name, "س", "يجب التقاط المتغير 'س'");
+        assert_eq!(captures[0].mode, CaptureMode::Move, "move closure ← Move");
         println!("✓ اختبار Move closure: المتغير 'س' ملتقط كـ Move");
     }
 
     #[test]
     fn test_closure_capture_end_to_end_mir() {
-        use crate::ast::{BlockStatement, ExpressionStatement, Identifier, InfixExpression, IntegerLiteral, VarStatement};
+        use crate::ast::{
+            BlockStatement, ExpressionStatement, Identifier, InfixExpression, IntegerLiteral,
+            VarStatement,
+        };
 
         let mut analyzer = SemanticAnalyzer::new();
 
         // إنشاء متغير خارجي
         let outer_var = VarStatement {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Var,
             name: Identifier {
                 token: Token::Identifier("س".to_string()),
                 value: "س".to_string(),
-            span: SourceSpan::default()},
+                span: SourceSpan::default(),
+            },
             var_type: None,
             value: Some(Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::Number(5),
                 value: 5,
             })),
@@ -7896,26 +10756,27 @@ mod tests {
 
         // إنشاء closure: || س + 1
         let closure_expr = ClosureLiteral {
-    span: SourceSpan::default(),
+            span: SourceSpan::default(),
             token: Token::Pipe,
             parameters: vec![],
             return_type: None,
             body: BlockStatement {
-    span: SourceSpan::default(),
+                span: SourceSpan::default(),
                 token: Token::LBrace,
                 statements: vec![Box::new(ExpressionStatement {
-    span: SourceSpan::default(),
+                    span: SourceSpan::default(),
                     token: Token::Plus,
                     expression: Some(Box::new(InfixExpression {
-    span: SourceSpan::default(),
+                        span: SourceSpan::default(),
                         token: Token::Plus,
                         left: Box::new(Identifier {
                             token: Token::Identifier("س".to_string()),
                             value: "س".to_string(),
-                        span: SourceSpan::default()}),
+                            span: SourceSpan::default(),
+                        }),
                         operator: "+".to_string(),
                         right: Box::new(IntegerLiteral {
-    span: SourceSpan::default(),
+                            span: SourceSpan::default(),
                             token: Token::Number(1),
                             value: 1,
                         }),

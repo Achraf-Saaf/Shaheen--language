@@ -36,7 +36,8 @@ fn errors_of(src: &str) -> Vec<String> {
     // Run ownership pass — required for move/use-after-move detection.
     let mut ownership = OwnershipPass::new();
     ownership.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: std::collections::HashMap<_, _> = sema.iter_node_type_ids()
+    let node_type_ids: std::collections::HashMap<_, _> = sema
+        .iter_node_type_ids()
         .map(|(n, tid)| (n, tid.0))
         .collect();
     ownership.set_node_type_ids(node_type_ids);
@@ -99,7 +100,10 @@ fn s03_nested_inner_move_blocks_outer_reuse() {
         "طابق س { بعض(مرة) => { اطبع(9) } لا_شيء => {} }; ",
         "ارجع 0 }"
     );
-    assert!(!errors_of(src).is_empty(), "outer scrutinee reused after inner destructure");
+    assert!(
+        !errors_of(src).is_empty(),
+        "outer scrutinee reused after inner destructure"
+    );
 }
 
 // ===================== BAND 2: ADV05 siblings =====================
@@ -111,7 +115,10 @@ fn s04_partial_turbofish_rejected() {
         "دالة زوج<ت، ص>(أ: ت، ب: ص) -> ت { ارجع أ } ",
         "دالة main() -> عدد { ارجع زوج::<عدد>(1, \"نص\") }"
     );
-    assert!(!errors_of(src).is_empty(), "partial turbofish leaves ص unresolved");
+    assert!(
+        !errors_of(src).is_empty(),
+        "partial turbofish leaves ص unresolved"
+    );
 }
 
 #[test]
@@ -135,7 +142,10 @@ fn s06_generic_wrong_arity_diagnosed() {
         "دالة هوية<ت>(س: ت) -> ت { ارجع س } ",
         "دالة main() -> عدد { ارجع هوية(1, 2) }"
     );
-    assert!(!errors_of(src).is_empty(), "arity mismatch vs generic signature");
+    assert!(
+        !errors_of(src).is_empty(),
+        "arity mismatch vs generic signature"
+    );
 }
 
 // ===================== BAND 3: ADV06 siblings =====================
@@ -156,7 +166,10 @@ fn s08_deeply_nested_block_return_divergence() {
         "اذا (1 == 1) { اذا (2 == 2) { ارجع \"عميق\" } }; ",
         "ارجع 0 }"
     );
-    assert!(!errors_of(src).is_empty(), "nested-block return bypasses unification");
+    assert!(
+        !errors_of(src).is_empty(),
+        "nested-block return bypasses unification"
+    );
 }
 
 #[test]
@@ -168,7 +181,10 @@ fn s09_arm_return_vs_signature_divergence() {
         "طابق س { بعض(ق) => { ارجع \"نص\" } لا_شيء => { ارجع 0 } }; ",
         "ارجع 0 }"
     );
-    assert!(!errors_of(src).is_empty(), "arm return vs declared return type");
+    assert!(
+        !errors_of(src).is_empty(),
+        "arm return vs declared return type"
+    );
 }
 
 // ===================== SH-AUDIT-2: Core Adversarial Probes =====================
@@ -189,8 +205,11 @@ fn audit2_cf_loop_borrow_then_move() {
     );
     let e = errors_of(src);
     eprintln!("P0 errors: {:?}", e);
-    assert!(!e.is_empty(),
-        "P0 soundness: borrow then move must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "P0 soundness: borrow then move must be rejected. errors: {:?}",
+        e
+    );
 }
 
 // --- P0 ADVERSARIAL SIBLINGS: borrow-then-move variants ---
@@ -207,8 +226,11 @@ fn s09_borrow_then_return_move() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "borrow then return (no move) should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "borrow then return (no move) should be accepted. errors: {:?}",
+        e
+    );
 }
 
 /// Sibling: borrow then move via function call (pass by value).
@@ -224,8 +246,11 @@ fn s10_borrow_then_call_move() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "borrow then move via function call must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "borrow then move via function call must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Sibling: borrow then move via field access.
@@ -240,8 +265,11 @@ fn s11_borrow_then_field_move() {
         "ارجع م }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "borrow then field copy (عدد is Copy) should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "borrow then field copy (عدد is Copy) should be accepted. errors: {:?}",
+        e
+    );
 }
 
 /// Sibling: mutable borrow then move.
@@ -256,8 +284,11 @@ fn s12_mut_borrow_then_move() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "mutable borrow then move must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "mutable borrow then move must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Sibling: borrow in loop, move after loop — borrow should NOT outlive loop.
@@ -291,8 +322,11 @@ fn s14_double_borrow_then_move() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "double borrow then move must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "double borrow then move must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Sibling: borrow then move in conditional branch — rejected on both paths.
@@ -307,8 +341,11 @@ fn s15_borrow_then_conditional_move() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "borrow then move in conditional branch must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "borrow then move in conditional branch must be rejected. errors: {:?}",
+        e
+    );
 }
 
 // --- REJECT_VALID: compiler rejects programs it should accept ---
@@ -322,8 +359,11 @@ fn audit2_cf_return_in_loop() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "return in loop body should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "return in loop body should be accepted. errors: {:?}",
+        e
+    );
 }
 
 /// Return inside nested if.
@@ -335,21 +375,23 @@ fn audit2_cf_nested_if_return() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "return in nested if should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "return in nested if should be accepted. errors: {:?}",
+        e
+    );
 }
 
 /// Empty infinite loop + unreachable return.
 #[test]
 fn audit2_cf_loop_no_term() {
-    let src = concat!(
-        "دالة main() -> عدد { ",
-        "بينما (صحيح) { } ",
-        "ارجع 0 }"
-    );
+    let src = concat!("دالة main() -> عدد { ", "بينما (صحيح) { } ", "ارجع 0 }");
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "infinite loop + unreachable return should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "infinite loop + unreachable return should be accepted. errors: {:?}",
+        e
+    );
 }
 
 /// Variable used in if-branch should be accepted.
@@ -362,6 +404,9 @@ fn audit2_e2_borrow_across_if() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "using variable in if-branch should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "using variable in if-branch should be accepted. errors: {:?}",
+        e
+    );
 }

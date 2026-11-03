@@ -1,0 +1,551 @@
+//! AO-PROJECTION-MOVE-CARRIER-01 — a projected (partial-field) move on the Arena
+//! pipeline, end to end.
+//!
+//! The transfer itself was rejected at lowering for years
+//! (`AO-SH-OWNSEC-S6-PROJECTION-GUARD-01`, Option A) because the Arena MIR shipped
+//! an *unconditional whole-root* `Drop` for every local: with that schedule a
+//! partial move really does leave the moved-out cell aliased by the root's
+//! destroy, and the ratified DBLFREE table gives projection moves no exemption
+//! (`src/ownership_gate.rs:257` — `Consumed(partial) → Drop(covering place) → R2`).
+//! The rejection was correct about the schedule and wrong about the language.
+//!
+//! What was missing was not a rule change but the pass the legacy path has always
+//! run: `drop_elaboration` (legacy: `src/ast_to_mir.rs:1037`, committed at `S*` by
+//! `commit_drop_schedule` at `:1113`). Elaboration rewrites the covering
+//! `Drop(س)` of a partially moved aggregate into the residual per-field drops, so
+//! the moved cell is never destroyed a second time — the evidence changes shape
+//! instead of the rule being bent. The Arena path ran no elaboration at all, which
+//! is also why `MirFunction::struct_layouts` was empty there.
+//!
+//! These cells drive the same sequence `main.rs` runs for `--arena`
+//! (lower → attach layouts → elaborate → commit the schedule → gate) and assert
+//! the verdict, the MIR shape, and the two shapes that stay rejected: a nested
+//! projection (the intermediate field's destroy still covers the moved cell) and
+//! an element projection (the backend nulls `Field` paths only).
+//!
+//! Runtime witness: `.temp/probe63/proj_move.sha` compiled with `--arena` exits
+//! `0`; `--arena` runs the binary, so an exit code of `0` is the program's own
+//! return value, and a real double free would surface as
+//! `STATUS_HEAP_CORRUPTION (0xc0000374)` rather than a clean exit.
+//!
+//! That exit code is evidence about MEMORY only, not about output. Measured
+//! 2026-11-03 on the same source, both pipelines returning `0`:
+//!   * legacy (`output.exe` from the default CLI) prints `30` then the moved
+//!     string twice — the text;
+//!   * `--arena` (`.temp/probe63/pm_arena2.txt`) prints `30` then the string's
+//!     heap ADDRESS twice (`2571498759280`).
+//! The second line is `AO-ARENA-GENERIC-PRINT-01` (filed as
+//! `AO-ARENA-TEXT-PRINT-I64-01`): `convert.rs:292` rewrites
+//! every `PrintStatement` into a `CallExpression` on the bare name `اطبع`, the
+//! arena resolves that name through `ast_to_mir::get_c_runtime_name` (whose
+//! sanitized table hard-wires `اطبع` to `print_i64`), and the type-dispatching
+//! `-1` sentinel that the legacy `lower_print_statement` uses is never built. The
+//! same freeze makes `اطبع(2.5)` print `1` where the default path prints
+//! `2.500000` (`.temp/probe63/pd2.sha`). The cells below therefore assert the
+//! ownership verdict and the MIR shape; the exit code only rules out a double
+//! free.
+
+use shahin::arena_to_mir::ArenaToMir;
+use shahin::compiler_session::CompilerSession;
+use shahin::convert::convert_program;
+use shahin::drop_elaboration::elaborate_drops;
+use shahin::intern::{InternPool, SpanTable, SymbolId};
+use shahin::lexer::Lexer;
+use shahin::mir::{Instruction, MirFunction, Place, Projection, Terminator};
+use shahin::normalizer::normalize_program;
+use shahin::ownership_gate::{
+    CanonicalBorrowTable, CanonicalMoveTable, GateReport, GateVerdict, OwnershipForward,
+    OwnershipInput,
+};
+use shahin::ownership_pass::OwnershipPass;
+use shahin::parser::Parser;
+use shahin::semantic_arena::SemanticArena;
+use shahin::source_manager::FileId;
+use shahin::type_inference::trait_registry::build_std_trait_registry;
+use std::collections::HashMap;
+
+struct Pipeline {
+    /// Diagnostics from `OwnershipPass` — the source of the moved-field rules the
+    /// analysis enforces before MIR even exists (AO-ARENA-FIELD-REINIT-01).
+    analysis_errors: Vec<String>,
+    /// Lowering diagnostics — fatal in production (`main.rs` exits before codegen).
+    lower_errors: Vec<String>,
+    /// Elaboration diagnostics — fatal in production since AO-DROP-ELAB-ARENA-01.
+    elaboration_errors: Vec<String>,
+    fns: Vec<MirFunction>,
+    report: GateReport,
+}
+
+impl Pipeline {
+    /// The production abort predicate: `main.rs:1233` exits on non-empty lowering
+    /// diagnostics, `main.rs:1254` exits again before codegen even under
+    /// `--force`, and the elaboration block added by AO-DROP-ELAB-ARENA-01 exits
+    /// on any elaboration failure. An unsupported shape must hit one of these.
+    fn abort_before_codegen(&self) -> bool {
+        !self.lower_errors.is_empty() || !self.elaboration_errors.is_empty()
+    }
+}
+
+/// The `--arena` pipeline exactly as `main.rs:1268-1660` runs it.
+fn run(source: &str) -> Pipeline {
+    let lexer = Lexer::new(source);
+    let mut session = CompilerSession::default();
+    let mut parser = Parser::new(lexer, &mut session, FileId::new());
+    let program = parser.parse_program();
+    let normalized = normalize_program(&program);
+    let mut pool = InternPool::new();
+    let mut spans = SpanTable::new();
+    let (arena, root) = convert_program(&normalized, &mut pool, &mut spans);
+
+    let mut sema = SemanticArena::new();
+    sema.set_pool(pool);
+    sema.analyze(&arena, root);
+
+    let mut pass = OwnershipPass::new();
+    pass.set_type_props(sema.type_prop_map.clone());
+    let node_type_ids: HashMap<_, _> = sema
+        .iter_node_type_ids()
+        .map(|(n, tid)| (n, tid.0))
+        .collect();
+    pass.set_node_type_ids(node_type_ids.clone());
+    let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
+    for i in 0..sema.pool().len() {
+        let sym = SymbolId(i);
+        symbol_strings.insert(sym, sema.pool().get(sym).to_string());
+    }
+    pass.run(&arena, root, symbol_strings.clone());
+    let analysis_errors: Vec<String> = pass
+        .diagnostics()
+        .iter()
+        .map(|d| d.message.clone())
+        .collect();
+
+    let mut a2m = ArenaToMir::new(&sema);
+    a2m.set_authoritative_registry(&build_std_trait_registry());
+    let (mut fns, lower_errors) = a2m.generate_mir(&arena, &sema, root);
+
+    // main.rs:1291-1330 — layouts, elaboration, then the authoritative
+    // schedule-commit point `S*`.
+    let bool_type = sema.boolean_type();
+    let mut elaboration_errors = Vec::new();
+    for f in &mut fns {
+        shahin::arena_to_mir::attach_struct_layouts_from_arena(f, &sema);
+        elaboration_errors.extend(elaborate_drops(f, &sema, bool_type));
+        f.commit_drop_schedule(bool_type);
+    }
+
+    let input = OwnershipInput {
+        type_props: sema.type_prop_map.clone(),
+        receiver_kinds: HashMap::new(),
+        arena: None,
+        root: None,
+        symbol_strings: Some(symbol_strings),
+        node_type_ids: Some(node_type_ids),
+        spans: None,
+        canonical: Some(CanonicalBorrowTable {
+            borrow_facts: sema.borrow_facts.clone(),
+            borrow_fact_ids: sema.borrow_fact_ids.clone(),
+        }),
+        canonical_move: Some(CanonicalMoveTable {
+            move_facts: sema.move_facts.clone(),
+            move_fact_ids: sema.move_fact_ids.clone(),
+            materialized: sema.move_facts_materialized,
+        }),
+    };
+    let report = OwnershipForward::new(input).evaluate(&fns);
+    Pipeline {
+        analysis_errors,
+        lower_errors,
+        elaboration_errors,
+        fns,
+        report,
+    }
+}
+
+/// `متغير ن = س.العمر` — a projected read of a NUMBER field is a copy, not a
+/// transfer; it must never have been affected by this track.
+const SIBLING_COPY: &str = r#"هيكل شخص { الاسم: نص, العمر: عدد }
+دالة main() -> عدد { متغير س = شخص { الاسم: "أحمد", العمر: 30 }; متغير ن = س.العمر; اطبع(ن); ارجع 0 }"#;
+
+/// The claim: move field `الاسم` out of `س`, then read the sibling `العمر`.
+const PARTIAL_MOVE_THEN_SIBLING_READ: &str = r#"هيكل شخص { الاسم: نص, العمر: عدد }
+دالة main() -> عدد { متغير س = شخص { الاسم: "أحمد", العمر: 30 }; متغير ن = س.الاسم; اطبع(س.العمر); اطبع(ن); ارجع 0 }"#;
+
+/// A nested projection: `ن.داخلي.حقل`.
+const NESTED_PROJECTION_MOVE: &str = r#"هيكل د { حقل: نص } هيكل م { داخلي: د }
+دالة foo() -> عدد { متغير ن = م { داخلي: د { حقل: "ق" } }; متغير ط = ن.داخلي.حقل; ارجع 0 }"#;
+
+/// An element projection: `ع[0]`.
+const ELEMENT_PROJECTION_MOVE: &str = r#"دالة foo() -> عدد { متغير ع = مصفوفة["ق", "ر"]; متغير ط = ع[0]; ارجع 0 }"#;
+
+fn emitted_drops(mir: &[MirFunction]) -> Vec<Place> {
+    let mut out = Vec::new();
+    for f in mir {
+        for b in &f.blocks {
+            for instr in &b.instructions {
+                if let Instruction::Drop(place, _) = instr {
+                    out.push(place.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn moved_places(mir: &[MirFunction]) -> Vec<Place> {
+    let mut out = Vec::new();
+    for f in mir {
+        for r in &f.move_records {
+            out.push(r.place.clone());
+        }
+        for b in &f.blocks {
+            for instr in &b.instructions {
+                if let Instruction::Assign(
+                    _,
+                    shahin::mir::Rvalue::Use(_, shahin::mir::Operand::Move(_, p)),
+                ) = instr
+                {
+                    out.push(p.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn validator_errors(mir: &[MirFunction]) -> Vec<shahin::mir_validator::MirValidationError> {
+    shahin::mir_validator::validate_all_mir(mir)
+        .into_iter()
+        .flat_map(|(_, r)| r.errors)
+        .collect()
+}
+
+/// The supported case: the pipeline accepts, and it accepts because the schedule
+/// proves it — the move is recorded against the projected origin, and no whole-root
+/// `Drop` of the partially moved local survives elaboration to cover it.
+#[test]
+fn partial_field_move_is_accepted_and_the_covering_destroy_is_elaborated_away() {
+    let p = run(PARTIAL_MOVE_THEN_SIBLING_READ);
+    assert!(
+        p.lower_errors.is_empty(),
+        "lowering rejected the partial move: {:?}",
+        p.lower_errors
+    );
+    assert!(
+        p.elaboration_errors.is_empty(),
+        "drop elaboration failed: {:?}",
+        p.elaboration_errors
+    );
+    assert_eq!(
+        p.report.verdict,
+        GateVerdict::Accept,
+        "gate rejected/parked a sound partial move: {:?}",
+        p.report
+            .diagnostics
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        validator_errors(&p.fns).is_empty(),
+        "MIR validation failed on the elaborated body"
+    );
+
+    // The transfer resolved to the ORIGIN place (`س` + `[Field(i)]`), not to the
+    // materialized temp — that is the carrier the record must carry, because it is
+    // the path codegen nulls.
+    let projected = moved_places(&p.fns)
+        .into_iter()
+        .filter(|p| !p.projection().is_empty())
+        .collect::<Vec<_>>();
+    assert!(
+        projected.iter().any(|p| matches!(
+            p,
+            Place::Local {
+                projection,
+                ..
+            } if projection.len() == 1 && matches!(projection[0], Projection::Field(0))
+        )),
+        "no move record against the projected origin: {projected:?}"
+    );
+
+    // And no covering destroy survived: every emitted `Drop` of the root local is
+    // either projected (a residual field) or absent.
+    let root = Place::local_only(0);
+    let covering = emitted_drops(&p.fns)
+        .into_iter()
+        .filter(|place| *place == root)
+        .collect::<Vec<_>>();
+    assert!(
+        covering.is_empty(),
+        "a whole-root Drop of the partially moved local survived elaboration: {covering:?}"
+    );
+}
+
+/// Reading a sibling is a copy, not a transfer: nothing about the schedule changes
+/// and the root keeps its whole destroy. Control against over-rejection.
+#[test]
+fn copy_typed_sibling_read_keeps_the_whole_root_destroy() {
+    let p = run(SIBLING_COPY);
+    assert!(p.lower_errors.is_empty(), "{:?}", p.lower_errors);
+    assert_eq!(
+        p.report.verdict,
+        GateVerdict::Accept,
+        "gate rejected a plain field copy: {:?}",
+        p.report
+            .diagnostics
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        moved_places(&p.fns)
+            .iter()
+            .all(|p| p.projection().is_empty()),
+        "a copy of a number field must not record a projected move"
+    );
+}
+
+/// The nested projection stays rejected, and it is rejected at the transfer with
+/// the reason. Drop elaboration tracks a partial move at the ROOT's field
+/// granularity, so `ن.داخلي` remains `Init` and its destroy covers the moved
+/// `حقل` — the R2 the ratified table refuses to exempt.
+#[test]
+fn nested_projection_move_is_still_rejected_at_the_transfer() {
+    let p = run(NESTED_PROJECTION_MOVE);
+    assert!(
+        !p.lower_errors.is_empty(),
+        "a nested projection move must not compile"
+    );
+    assert!(
+        p.lower_errors.iter().any(|e| e.contains("نقل من حقل")),
+        "expected the projection-move rejection, got {:?}",
+        p.lower_errors
+    );
+}
+
+/// The element projection stays unsupported: the backend nulls `Field` paths
+/// only (`mir_to_ir.rs:3501`), so an indexed cell cannot be vacated at the
+/// transfer — and the carrier refuses it rather than shipping an aliased cell.
+///
+/// Measured channel: the Arena lowering rejects `ع[0]` as a source *before* the
+/// ownership transfer is ever built (`AO-ARENA-INDEX`, `arena_to_mir.rs:6179`),
+/// so the assertion accepts whichever rejection channel fires and then pins the
+/// two facts that make it a rejection and not a silent gap:
+///   * no `MirMoveRecord` is minted (the transfer never reaches ownership), and
+///   * non-empty lowering diagnostics abort the build (`main.rs:1233`), and
+///     still abort under `--force` (`main.rs:1254-1263` exits before codegen).
+/// The gate verdict for this input is `Accept` — measured — because the gate
+/// sees a module with no transfer at all; that is NOT evidence of support, which
+/// is why the verdict is deliberately not asserted here.
+#[test]
+fn element_projection_move_is_still_rejected_at_the_transfer() {
+    let p = run(ELEMENT_PROJECTION_MOVE);
+    assert!(
+        !p.lower_errors.is_empty(),
+        "an element projection move must not compile, got lowers={:?}",
+        p.lower_errors
+    );
+    assert!(
+        p.lower_errors.iter().any(|e| e.contains("projection move")
+            || e.contains("نقل من حقل")
+            || e.contains("AO-ARENA-INDEX")),
+        "expected a rejection from the projection-move carrier or the upstream \
+         index channel, got {:?}",
+        p.lower_errors
+    );
+    let minted: Vec<String> = p
+        .fns
+        .iter()
+        .flat_map(|f| f.move_records.iter().map(|m| format!("{:?}", m.place)))
+        .collect();
+    assert!(
+        minted.is_empty(),
+        "a rejected element move must not mint a move record, got {:?}",
+        minted
+    );
+    // The abort predicate `main.rs` applies to these diagnostics.
+    assert!(
+        p.abort_before_codegen(),
+        "lowering diagnostics must be fatal before executable generation"
+    );
+}
+
+/// The pass that makes the accepted case sound is a shared pass, not an arena
+/// exception: a function with no partial move keeps the schedule it had, so the
+/// wiring cannot silently re-drop or prune anything.
+#[test]
+fn a_body_without_a_partial_move_keeps_its_schedule() {
+    let p = run(SIBLING_COPY);
+    let drops = emitted_drops(&p.fns);
+    assert!(
+        !drops.is_empty(),
+        "elaboration removed every destroy from a body that never moved a field"
+    );
+    // 1:1 with the committed schedule (OGA-DROP / INV-D-I-3).
+    for f in &p.fns {
+        let emitted: usize = f
+            .blocks
+            .iter()
+            .map(|b| {
+                b.instructions
+                    .iter()
+                    .filter(|i| matches!(i, Instruction::Drop(..)))
+                    .count()
+            })
+            .sum();
+        assert_eq!(
+            emitted,
+            f.drop_records.len(),
+            "committed schedule and emitted drops diverged"
+        );
+        for (bi, b) in f.blocks.iter().enumerate() {
+            for (ii, instr) in b.instructions.iter().enumerate() {
+                if let Instruction::Drop(_, id) = instr {
+                    let rec = &f.drop_records[*id];
+                    assert_eq!(rec.location.block, bi, "drop id {id} re-anchored");
+                    assert_eq!(rec.location.statement, ii, "drop id {id} re-anchored");
+                }
+            }
+        }
+        // Every block still terminates.
+        for (bi, b) in f.blocks.iter().enumerate() {
+            assert!(
+                !matches!(b.terminator, Terminator::Unreachable) || b.instructions.is_empty(),
+                "block {bi} lost its terminator"
+            );
+        }
+    }
+}
+
+// ── AO-ARENA-FIELD-REINIT-01 ─────────────────────────────────────────────────
+//
+// The carrier (60.3) made a projected move *representable*; the analysis pass
+// still refused every program that re-initialised the field it had moved out,
+// because `OwnershipPass` kept the moved-field fact for the rest of the function
+// (`src/ownership_pass.rs:1085` inserts it; the guards at `:1059`, `:1334`,
+// `:1460`, `:1512` read it). A store to a place RE-INITIALISES that cell, so the
+// fact has to die with the overwrite — the same rule the legacy snapshot already
+// implements (WP-D D5: a whole-place re-init is lossless) and the same rule the
+// gate asserts after elaboration.
+//
+// These cells drive the real pipeline, so they check the channel the CLI actually
+// fails on: `OwnershipPass` diagnostics, not only the gate verdict.
+
+/// `س.الاسم` moved out, then stored again.
+const FIELD_MOVE_THEN_REASSIGN: &str = r#"هيكل شخص { الاسم: نص, العمر: عدد }
+دالة main() -> عدد { متغير س = شخص { الاسم: "أحمد", العمر: 30 }; متغير ن = س.الاسم; س.الاسم = "بديل"; اطبع(س.الاسم); ارجع 0 }"#;
+
+/// Same, but the whole variable is overwritten instead of the field.
+const FIELD_MOVE_THEN_WHOLE_REASSIGN: &str = r#"هيكل شخص { الاسم: نص, العمر: عدد }
+دالة main() -> عدد { متغير س = شخص { الاسم: "أحمد", العمر: 30 }; متغير ن = س.الاسم; س = شخص { الاسم: "جديد", العمر: 7 }; متغير ح = س.الاسم; اطبع(س.العمر); ارجع 0 }"#;
+
+/// Re-initialising the moved field makes the whole holder usable again.
+const FIELD_MOVE_REINIT_THEN_WHOLE_MOVE: &str = r#"هيكل شخص { الاسم: نص, العمر: عدد }
+دالة main() -> عدد { متغير س = شخص { الاسم: "أحمد", العمر: 30 }; متغير ن = س.الاسم; س.الاسم = "بديل"; متغير ج = س; اطبع(ج.العمر); ارجع 0 }"#;
+
+/// Negative control: the field is still moved out — nothing revived it.
+const FIELD_MOVE_THEN_USE_WITHOUT_REINIT: &str = r#"هيكل شخص { الاسم: نص, العمر: عدد }
+دالة main() -> عدد { متغير س = شخص { الاسم: "أحمد", العمر: 30 }; متغير ن = س.الاسم; متغير ح = س.الاسم; اطبع(ح); ارجع 0 }"#;
+
+/// Negative control: writing a *different* field must not revive the moved one.
+const FIELD_MOVE_THEN_STORE_OTHER_FIELD: &str = r#"هيكل شخص { الاسم: نص, العمر: عدد }
+دالة main() -> عدد { متغير س = شخص { الاسم: "أحمد", العمر: 30 }; متغير ن = س.الاسم; س.العمر = 40; متغير ح = س.الاسم; اطبع(ح); ارجع 0 }"#;
+
+fn moved_field_diagnostics(p: &Pipeline) -> Vec<String> {
+    p.analysis_errors
+        .iter()
+        .filter(|m| m.contains("منقول") || m.contains("بعد نقل حقل"))
+        .cloned()
+        .collect()
+}
+
+/// The fix: a store to the moved-out cell clears exactly that moved fact, so the
+/// re-initialised field is readable again and the pipeline reports nothing.
+#[test]
+fn reinitializing_a_moved_field_clears_its_moved_fact() {
+    let p = run(FIELD_MOVE_THEN_REASSIGN);
+    assert!(
+        moved_field_diagnostics(&p).is_empty(),
+        "a store that re-initialises the moved field must revive it, got {:?}",
+        moved_field_diagnostics(&p)
+    );
+    assert!(
+        p.lower_errors.is_empty() && p.elaboration_errors.is_empty(),
+        "lowers={:?} elab={:?}",
+        p.lower_errors,
+        p.elaboration_errors
+    );
+    assert_eq!(
+        p.report.verdict,
+        GateVerdict::Accept,
+        "gate rejected the re-init shape: {:?}",
+        p.report
+            .diagnostics
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+/// A whole-variable assignment overwrites every field of the holder, so no field
+/// of it can still be moved out.
+#[test]
+fn reassigning_the_whole_variable_clears_every_moved_field() {
+    let p = run(FIELD_MOVE_THEN_WHOLE_REASSIGN);
+    assert!(
+        moved_field_diagnostics(&p).is_empty(),
+        "the whole-variable store must reset the moved-field state, got {:?}",
+        moved_field_diagnostics(&p)
+    );
+    assert!(p.lower_errors.is_empty(), "{:?}", p.lower_errors);
+}
+
+/// Consequence the WP-D matrix already grades as sound: once the field is
+/// re-initialised, the holder is whole again and may move as a unit.
+#[test]
+fn the_holder_is_whole_again_after_the_field_is_reinitialized() {
+    let p = run(FIELD_MOVE_REINIT_THEN_WHOLE_MOVE);
+    assert!(
+        moved_field_diagnostics(&p).is_empty(),
+        "moving the whole holder after re-initialising its field is legal, got {:?}",
+        moved_field_diagnostics(&p)
+    );
+    assert!(p.lower_errors.is_empty(), "{:?}", p.lower_errors);
+    assert_eq!(
+        p.report.verdict,
+        GateVerdict::Accept,
+        "gate rejected a re-initialized whole move: {:?}",
+        p.report
+            .diagnostics
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+/// The fix must not become a blanket: without a store, the second read of the
+/// moved field is still a use-after-move, and the pass still says so.
+#[test]
+fn using_a_moved_field_without_reinitializing_is_still_refused() {
+    let p = run(FIELD_MOVE_THEN_USE_WITHOUT_REINIT);
+    assert!(
+        !moved_field_diagnostics(&p).is_empty(),
+        "the moved-field guard was lost: the second read must still be refused \
+         (analysis={:?}, lowers={:?})",
+        p.analysis_errors,
+        p.lower_errors
+    );
+}
+
+/// Nor may a store to a *sibling* field revive the moved cell: the clear is
+/// keyed to exactly the place that was written.
+#[test]
+fn storing_a_sibling_field_does_not_revive_the_moved_one() {
+    let p = run(FIELD_MOVE_THEN_STORE_OTHER_FIELD);
+    assert!(
+        !moved_field_diagnostics(&p).is_empty(),
+        "a store to العمر must not clear the moved fact for الاسم, got {:?}",
+        p.analysis_errors
+    );
+}

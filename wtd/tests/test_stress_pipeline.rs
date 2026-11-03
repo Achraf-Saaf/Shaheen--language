@@ -39,28 +39,39 @@ fn test_huge_ast() {
         return;
     }
 
-    let source_code = std::fs::read_to_string(&path)
-        .expect("Failed to read huge_ast.sha");
+    let source_code = std::fs::read_to_string(&path).expect("Failed to read huge_ast.sha");
 
     let result = run_pipeline(&source_code);
 
     // The recursion guard should prevent a native stack overflow and emit
     // a diagnostic instead. The test must NOT crash (STATUS_STACK_OVERFLOW).
-    assert!(result.has_errors(),
-        "Expected recursion guard to fire on deeply nested AST");
+    assert!(
+        result.has_errors(),
+        "Expected recursion guard to fire on deeply nested AST"
+    );
 
     // At least one recursion diagnostic should be present
     // (the recursion guard fires at parse time, so check parser_errors too)
-    let rec_in_parser: Vec<_> = result.parser_errors.iter()
+    let rec_in_parser: Vec<_> = result
+        .parser_errors
+        .iter()
         .filter(|e| e.contains("recursion") || e.contains("Recursion"))
         .collect();
-    let rec_in_diag: Vec<_> = result.diagnostics.iter()
+    let rec_in_diag: Vec<_> = result
+        .diagnostics
+        .iter()
         .filter(|d| d.message.contains("recursion") || d.message.contains("Recursion"))
         .collect();
-    assert!(!rec_in_parser.is_empty() || !rec_in_diag.is_empty(),
+    assert!(
+        !rec_in_parser.is_empty() || !rec_in_diag.is_empty(),
         "Expected at least one recursion depth diagnostic. Parser errors: {:?}, diagnostics: {:?}",
         result.parser_errors,
-        result.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>());
+        result
+            .diagnostics
+            .iter()
+            .map(|d| &d.message)
+            .collect::<Vec<_>>()
+    );
 
     println!("huge_ast.sha: RecursionGuard prevented stack overflow (depth limit exceeded)");
 }

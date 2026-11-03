@@ -1,11 +1,11 @@
-use std::path::PathBuf;
+use shahin::compiler_session::CompilerSession;
 use shahin::diagnostic::{Diagnostic, DiagnosticCategory, ErrorCode, Severity};
-use shahin::semantic::SemanticAnalyzer;
-use shahin::parser::Parser;
 use shahin::lexer::Lexer;
 use shahin::normalizer;
-use shahin::compiler_session::CompilerSession;
+use shahin::parser::Parser;
+use shahin::semantic::SemanticAnalyzer;
 use shahin::source_manager::FileId;
+use std::path::PathBuf;
 
 /// Structured result from running the compiler pipeline
 pub struct PipelineResult {
@@ -19,19 +19,23 @@ impl PipelineResult {
         if !self.parser_errors.is_empty() {
             return true;
         }
-        self.diagnostics.iter().any(|d| d.severity == Severity::Error)
+        self.diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
     }
 
     /// Count errors by diagnostic category
     pub fn error_count(&self, category: DiagnosticCategory) -> usize {
-        self.diagnostics.iter()
+        self.diagnostics
+            .iter()
             .filter(|d| d.category == category && d.severity == Severity::Error)
             .count()
     }
 
     /// Get all error codes from diagnostics
     pub fn error_codes(&self) -> Vec<ErrorCode> {
-        self.diagnostics.iter()
+        self.diagnostics
+            .iter()
             .filter(|d| d.severity == Severity::Error)
             .map(|d| d.code)
             .collect()
@@ -39,7 +43,8 @@ impl PipelineResult {
 
     /// Get all error messages (for backward compatibility)
     pub fn error_messages(&self) -> Vec<String> {
-        self.diagnostics.iter()
+        self.diagnostics
+            .iter()
             .filter(|d| d.severity == Severity::Error)
             .map(|d| d.message.clone())
             .collect()
@@ -57,29 +62,36 @@ impl PipelineResult {
 
     /// Get all error diagnostics by error code
     pub fn errors_by_code(&self, code: ErrorCode) -> Vec<&Diagnostic> {
-        self.diagnostics.iter()
+        self.diagnostics
+            .iter()
             .filter(|d| d.code == code && d.severity == Severity::Error)
             .collect()
     }
 
     /// True if any diagnostic matches the given error code
     pub fn has_code(&self, code: ErrorCode) -> bool {
-        self.diagnostics.iter().any(|d| d.code == code && d.severity == Severity::Error)
+        self.diagnostics
+            .iter()
+            .any(|d| d.code == code && d.severity == Severity::Error)
     }
 
     /// Get all error diagnostics at a given line number
     pub fn diagnostics_at_line(&self, line: usize) -> Vec<&Diagnostic> {
-        self.diagnostics.iter()
+        self.diagnostics
+            .iter()
             .filter(|d| {
                 d.severity == Severity::Error
-                    && d.primary_span.as_ref().map_or(false, |s| s.start.line == line)
+                    && d.primary_span
+                        .as_ref()
+                        .map_or(false, |s| s.start.line == line)
             })
             .collect()
     }
 
     /// Get the line numbers where a specific error code appears
     pub fn lines_for_code(&self, code: ErrorCode) -> Vec<usize> {
-        self.diagnostics.iter()
+        self.diagnostics
+            .iter()
             .filter(|d| d.code == code && d.severity == Severity::Error)
             .filter_map(|d| d.primary_span.as_ref().map(|s| s.start.line))
             .collect()
@@ -101,14 +113,16 @@ pub fn run_pipeline(source: &str) -> PipelineResult {
 
     let diagnostics = analyzer.diagnostics().diagnostics().to_vec();
 
-    PipelineResult { parser_errors, diagnostics }
+    PipelineResult {
+        parser_errors,
+        diagnostics,
+    }
 }
 
 /// Run pipeline on a file path (relative to CARGO_MANIFEST_DIR)
 pub fn run_pipeline_on_file(path: &str) -> PipelineResult {
     let mut full_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     full_path.push(path);
-    let source = std::fs::read_to_string(&full_path)
-        .expect(&format!("Failed to read {}", path));
+    let source = std::fs::read_to_string(&full_path).expect(&format!("Failed to read {}", path));
     run_pipeline(&source)
 }

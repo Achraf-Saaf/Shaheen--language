@@ -510,8 +510,7 @@ impl RegionInferenceContext {
     pub fn new(
         constraints: OutlivesConstraintSet,
         universal_regions: HashSet<RegionVid>,
-    #[allow(dead_code)]
-    num_region_vars: usize,
+        #[allow(dead_code)] num_region_vars: usize,
     ) -> Self {
         let graph = ConstraintGraph::build(&constraints);
         let sccs = SccComputation::compute(&graph);

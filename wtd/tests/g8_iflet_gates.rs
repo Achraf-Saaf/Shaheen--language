@@ -14,7 +14,11 @@ fn test_g8_1_optional_narrowing() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_ok(), "Optional narrowing in if-let must succeed: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "Optional narrowing in if-let must succeed: {:?}",
+        res.err()
+    );
 }
 
 #[test]
@@ -31,7 +35,11 @@ fn test_g8_2_result_narrowing() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_ok(), "Result narrowing in if-let must succeed: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "Result narrowing in if-let must succeed: {:?}",
+        res.err()
+    );
 }
 
 #[test]
@@ -50,8 +58,10 @@ fn test_g8_3_use_after_block_rejected() {
     assert!(res.is_err(), "Use of if-let binding after block must fail");
     let errs = res.unwrap_err();
     assert!(
-        errs.iter().any(|e| e.contains("متغير غير معرّف") || e.contains("غير معرّف")),
-        "Expected undefined variable error, got: {:?}", errs
+        errs.iter()
+            .any(|e| e.contains("متغير غير معرّف") || e.contains("غير معرّف")),
+        "Expected undefined variable error, got: {:?}",
+        errs
     );
 }
 
@@ -69,11 +79,16 @@ fn test_g8_4_use_in_else_rejected() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_err(), "Use of if-let binding in else block must fail");
+    assert!(
+        res.is_err(),
+        "Use of if-let binding in else block must fail"
+    );
     let errs = res.unwrap_err();
     assert!(
-        errs.iter().any(|e| e.contains("متغير غير معرّف") || e.contains("غير معرّف")),
-        "Expected undefined variable error, got: {:?}", errs
+        errs.iter()
+            .any(|e| e.contains("متغير غير معرّف") || e.contains("غير معرّف")),
+        "Expected undefined variable error, got: {:?}",
+        errs
     );
 }
 
@@ -93,8 +108,10 @@ fn test_g8_5_invalid_non_composite_rejected() {
     assert!(res.is_err(), "if-let on non-composite type must fail");
     let errs = res.unwrap_err();
     assert!(
-        errs.iter().any(|e| e.contains("يتطلب نوع خيار") || e.contains("غير صالحة") || e.contains("خطأ")),
-        "Expected non-composite diagnostic, got: {:?}", errs
+        errs.iter()
+            .any(|e| e.contains("يتطلب نوع خيار") || e.contains("غير صالحة") || e.contains("خطأ")),
+        "Expected non-composite diagnostic, got: {:?}",
+        errs
     );
 }
 
@@ -133,7 +150,11 @@ fn test_g8_7_shadowing() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_ok(), "Shadowing in if-let must succeed: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "Shadowing in if-let must succeed: {:?}",
+        res.err()
+    );
 }
 
 #[test]
@@ -154,7 +175,11 @@ fn test_g8_8_result_nested_in_optional() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_ok(), "Result nested in Optional must succeed: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "Result nested in Optional must succeed: {:?}",
+        res.err()
+    );
 }
 
 #[test]
@@ -175,5 +200,9 @@ fn test_g8_9_optional_nested_in_result() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_ok(), "Optional nested in Result must succeed: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "Optional nested in Result must succeed: {:?}",
+        res.err()
+    );
 }

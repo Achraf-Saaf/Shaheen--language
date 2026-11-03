@@ -3,7 +3,6 @@
 //! Covers ownership gaps from harness integrity audit + deeper CF/TS combos.
 //! Full pipeline: Parser → Semantic → OwnershipPass → MIR.
 
-use std::collections::HashMap;
 use shahin::arena_to_mir::ArenaToMir;
 use shahin::compiler_session::CompilerSession;
 use shahin::convert::convert_program;
@@ -15,8 +14,13 @@ use shahin::parser::Parser;
 use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::FileId;
 use shahin::type_inference::trait_registry::build_std_trait_registry;
+use std::collections::HashMap;
 
-struct Probe { name: &'static str, src: &'static str, expect_ok: bool }
+struct Probe {
+    name: &'static str,
+    src: &'static str,
+    expect_ok: bool,
+}
 
 fn full_pipeline(src: &str) -> Vec<String> {
     let lexer = Lexer::new(src);
@@ -32,7 +36,10 @@ fn full_pipeline(src: &str) -> Vec<String> {
     sema.analyze(&arena, root);
     let mut ownership = OwnershipPass::new();
     ownership.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.iter_node_type_ids().map(|(n, tid)| (n, tid.0)).collect();
+    let node_type_ids: HashMap<_, _> = sema
+        .iter_node_type_ids()
+        .map(|(n, tid)| (n, tid.0))
+        .collect();
     ownership.set_node_type_ids(node_type_ids);
     let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
     for i in 0..sema.pool().len() {
@@ -44,12 +51,21 @@ fn full_pipeline(src: &str) -> Vec<String> {
     let mut a2m = ArenaToMir::new(&sema);
     a2m.set_authoritative_registry(&build_std_trait_registry());
     let (_fns, mut errs) = a2m.generate_mir(&arena, &sema, root);
-    for d in &sema.diagnostics { errs.push(d.message.clone()); }
-    for d in ownership.diagnostics() { errs.push(d.message.clone()); }
+    for d in &sema.diagnostics {
+        errs.push(d.message.clone());
+    }
+    for d in ownership.diagnostics() {
+        errs.push(d.message.clone());
+    }
     errs
 }
 
-macro_rules! probe { ($p:expr) => { { let e = full_pipeline($p.src); ($p.name, $p.expect_ok, e.is_empty()) } } }
+macro_rules! probe {
+    ($p:expr) => {{
+        let e = full_pipeline($p.src);
+        ($p.name, $p.expect_ok, e.is_empty())
+    }};
+}
 
 // =================================================================
 // 1 — OWNERSHIP: Function call consumption
@@ -168,12 +184,16 @@ const E2_DEEP: &[Probe] = &[
 // =================================================================
 
 const E3_DEEP: &[Probe] = &[
-    Probe { name: "e3_trait_definition",
+    Probe {
+        name: "e3_trait_definition",
         src: "صفة قابل_للطرح { } دالة main() -> عدد { ارجع 0 }",
-        expect_ok: true },
-    Probe { name: "e3_trait_empty",
+        expect_ok: true,
+    },
+    Probe {
+        name: "e3_trait_empty",
         src: "صفة فارغة { } دالة main() -> عدد { ارجع 0 }",
-        expect_ok: true },
+        expect_ok: true,
+    },
 ];
 
 fn run_audit() {
@@ -194,13 +214,19 @@ fn run_audit() {
             if expected_ok == actual_ok {
                 green += 1;
             } else {
-                let kind = if expected_ok && !actual_ok { "REJECT_VALID" } else { "ACCEPT_INVALID" };
+                let kind = if expected_ok && !actual_ok {
+                    "REJECT_VALID"
+                } else {
+                    "ACCEPT_INVALID"
+                };
                 mismatches.push(format!("  [{}] {} — {}", label, name, kind));
             }
         }
     }
     eprintln!("===== SH-AUDIT-3: {}/{} green =====", green, total);
-    for m in &mismatches { eprintln!("{}", m); }
+    for m in &mismatches {
+        eprintln!("{}", m);
+    }
 }
 
 #[test]

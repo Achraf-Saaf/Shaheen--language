@@ -1,0 +1,7 @@
+banana-lines:
+WARN --stop-after: unknown stage 'banana' (expected mir | ir | exe); ignoring.
+WARN --stop-after: unknown stage 'banana' (expected mir | ir | exe); ignoring.
+
+stop-lines:
+WARN --stop-after: unknown stage 'banana' (expected mir | ir | exe); ignoring.
+WARN --stop-after: unknown stage 'banana' (expected mir | ir | exe); ignoring.

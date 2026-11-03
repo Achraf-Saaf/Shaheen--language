@@ -74,38 +74,42 @@ pub struct EffectSet {
 impl EffectSet {
     /// Create an empty effect set
     pub fn new() -> Self {
-        EffectSet { effects: Vec::new() }
+        EffectSet {
+            effects: Vec::new(),
+        }
     }
-    
+
     /// Create a pure effect set
     pub fn pure() -> Self {
-        EffectSet { effects: vec![EffectKind::Pure] }
+        EffectSet {
+            effects: vec![EffectKind::Pure],
+        }
     }
-    
+
     /// Add an effect
     pub fn add(&mut self, effect: EffectKind) {
         if !self.effects.contains(&effect) {
             self.effects.push(effect);
         }
     }
-    
+
     /// Check if the set has an effect
     pub fn has(&self, effect: EffectKind) -> bool {
         self.effects.contains(&effect)
     }
-    
+
     /// Union of two effect sets
     pub fn union(&mut self, other: &EffectSet) {
         for effect in &other.effects {
             self.add(*effect);
         }
     }
-    
+
     /// Get all effects
     pub fn effects(&self) -> &[EffectKind] {
         &self.effects
     }
-    
+
     /// Check if pure
     pub fn is_pure(&self) -> bool {
         self.effects.len() == 1 && self.effects[0] == EffectKind::Pure
@@ -133,7 +137,7 @@ impl Default for EffectSignature {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_effect_kind_ordering() {
         assert!(EffectKind::Pure < EffectKind::Read);
@@ -144,25 +148,25 @@ mod tests {
         assert!(EffectKind::SIMD < EffectKind::DMA);
         assert!(EffectKind::DMA < EffectKind::Interrupt);
     }
-    
+
     #[test]
     fn test_effect_set_pure() {
         let set = EffectSet::pure();
         assert!(set.is_pure());
         assert!(set.has(EffectKind::Pure));
     }
-    
+
     #[test]
     fn test_effect_set_union() {
         let mut set1 = EffectSet::pure();
         let mut set2 = EffectSet::new();
         set2.add(EffectKind::Read);
-        
+
         set1.union(&set2);
         assert!(set1.has(EffectKind::Pure));
         assert!(set1.has(EffectKind::Read));
     }
-    
+
     #[test]
     fn test_hierarchical_effects() {
         let mut set = EffectSet::new();
@@ -170,7 +174,7 @@ mod tests {
         set.add(EffectKind::SIMD);
         set.add(EffectKind::DMA);
         set.add(EffectKind::Interrupt);
-        
+
         assert!(set.has(EffectKind::Kernel));
         assert!(set.has(EffectKind::SIMD));
         assert!(set.has(EffectKind::DMA));

@@ -126,9 +126,16 @@ Result: **6 passed; 0 failed** (`PATHB_EXIT=0`).
 | `path_b_unmaterialized_move_carrier_is_unavailable_never_satisfied` *(prior increment)* | No carrier ⇒ `Unavailable`, never `Satisfied` | PASS |
 | `path_b_positive_no_transfer_program_accepts` | Valid numbers-only program ⇒ carrier materializes, 0 facts, `OGA-MOVE` Satisfied, `Accept` | PASS |
 | `path_b_positive_represented_transfer_accepts` | Genuine represented transfer (`أرجع أ`, a `Return` fact) ⇒ fact-gated flip + record, `OGA-MOVE`/`OGA-UAM` Satisfied, all obligations Satisfied, `Accept` | PASS |
-| `path_b_ast_materializes_real_struct_field_move_and_rejects_unrepresented_transfer` | Real `StructField` transfer the MIR does not represent ⇒ materialized, fact unserved ⇒ `OGA-MOVE` Failed ⇒ `Reject` (never vacuous Satisfied) | PASS |
+| `path_b_ast_materializes_real_struct_field_move_and_rejects_unrepresented_transfer` *(renamed; see UPDATE note below)* | Real `StructField` transfer the MIR does not represent ⇒ materialized, fact unserved ⇒ `OGA-MOVE` Failed ⇒ `Reject` (never vacuous Satisfied) | PASS |
 | `path_b_struct_bind_transfer_materializes_but_surfaces_preexisting_drop_defect` | Mandated `ش2 = ش1` program: carrier materializes, `Bind` fact + record, `OGA-MOVE`/`OGA-UAM` Satisfied, but `OGA-DROP` Failed (orthogonal defect §7) ⇒ `Reject` | PASS |
 | `path_b_move_carrier_fails_closed_never_accepts_fabrication` | 3 hand-built fabrication shapes (emitted Move w/o record; record on un-anchored fact; `fact: None` + empty materialized table) never Accept | PASS |
+
+> UPDATE: the row above documents the behavior proven at that time. After option 3
+> (`AO-F-PMF3-STRUCTFIELD-HOST-SCOPE-01`) the `StructField` host is executed by the
+> shipping MIR, so that test was renamed to
+> `path_b_ast_materializes_and_represents_real_struct_field_move` and its
+> expectation inverted to `OGA-MOVE` Satisfied / `Accept`. See
+> `AO-F-PMF3-STRUCTFIELD-HOST-TEST-REALIGNMENT-01.md`.
 
 The `fails_closed` test proves each fabrication fails closed:
 (a) emitted `Move` with no record ⇒ Failed/`Reject`;

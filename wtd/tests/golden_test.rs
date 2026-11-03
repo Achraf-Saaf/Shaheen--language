@@ -3,10 +3,10 @@ use std::path::Path;
 
 use shahin::ast::Program;
 use shahin::ast_to_mir::generate_mir_from_program;
+use shahin::compiler_session::CompilerSession;
 use shahin::lexer::Lexer;
 use shahin::mir_to_ir::generate_ir_from_mir;
 use shahin::normalizer;
-use shahin::compiler_session::CompilerSession;
 use shahin::parser::Parser;
 use shahin::semantic::SemanticAnalyzer;
 use shahin::serializer::program_to_json;
@@ -147,8 +147,8 @@ fn run_parser_golden(
 
     // Parse
     let lexer = Lexer::new(source);
-        let mut _session = CompilerSession::default();
-        let mut parser = Parser::new(lexer, &mut _session, FileId::new());
+    let mut _session = CompilerSession::default();
+    let mut parser = Parser::new(lexer, &mut _session, FileId::new());
     let program = parser.parse_program();
     let errors = parser.errors();
     if !errors.is_empty() {
@@ -197,8 +197,8 @@ fn run_mir_golden(
 
     // Parse
     let lexer = Lexer::new(source);
-        let mut _session = CompilerSession::default();
-        let mut parser = Parser::new(lexer, &mut _session, FileId::new());
+    let mut _session = CompilerSession::default();
+    let mut parser = Parser::new(lexer, &mut _session, FileId::new());
     let program = parser.parse_program();
     let errors = parser.errors();
     if !errors.is_empty() {
@@ -277,8 +277,8 @@ fn run_llvm_golden(
 
     // Full pipeline up to LLVM IR
     let lexer = Lexer::new(source);
-        let mut _session = CompilerSession::default();
-        let mut parser = Parser::new(lexer, &mut _session, FileId::new());
+    let mut _session = CompilerSession::default();
+    let mut parser = Parser::new(lexer, &mut _session, FileId::new());
     let program = parser.parse_program();
     let errors = parser.errors();
     if !errors.is_empty() {
@@ -313,7 +313,8 @@ fn run_llvm_golden(
         &mut golden_arena,
         &analyzer.get_instantiated_struct_types_snapshot(),
         &analyzer.get_function_return_types_snapshot(),
-    );
+    )
+    .map_err(|error| format!("LLVM IR generation failed for {}: {}", test_name, error))?;
 
     if regenerate {
         fs::write(&expected_ll_path, &llvm_ir)

@@ -15,21 +15,20 @@
 // so the solver produces concrete types for binary operations.
 // ═══════════════════════════════════════════════════════════════════════
 
-use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
 use shahin::ast_arena::Node;
+use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
 use shahin::semantic::ShahinType;
+use shahin::semantic_arena::SemanticArena;
+use shahin::shadow_mode::{extract_old_facts, run_shadow};
+use shahin::type_inference::trait_registry::build_std_trait_registry;
 use shahin::type_inference::{
-    error::{TypeTerm, PrimitiveType},
     constraint_gen::ConstraintGen,
+    error::{PrimitiveType, TypeTerm},
     pipeline_bridge::{
-        resolve_gen_result, resolve_with_solution,
-        term_to_shahin_type, normalize_type_str,
-        CanonicalFact, DiffClassification, compare_facts,
+        compare_facts, normalize_type_str, resolve_gen_result, resolve_with_solution,
+        term_to_shahin_type, CanonicalFact, DiffClassification,
     },
 };
-use shahin::shadow_mode::{run_shadow, extract_old_facts};
-use shahin::type_inference::trait_registry::build_std_trait_registry;
-use shahin::semantic_arena::SemanticArena;
 
 // ── Test Harness ───────────────────────────────────────────────────────
 
@@ -40,11 +39,11 @@ struct TestHarness {
 }
 
 fn parse_source(source: &str) -> TestHarness {
-    use shahin::lexer::Lexer;
-    use shahin::parser::Parser;
     use shahin::compiler_session::CompilerSession;
-    use shahin::normalizer::normalize_program;
     use shahin::convert::convert_program;
+    use shahin::lexer::Lexer;
+    use shahin::normalizer::normalize_program;
+    use shahin::parser::Parser;
 
     let mut session = CompilerSession::default();
     let file_id = shahin::source_manager::FileId::new();
@@ -87,9 +86,15 @@ fn run_both_engines(source: &str) -> (Vec<CanonicalFact>, Vec<CanonicalFact>) {
 }
 
 fn count_bugs(report: &shahin::type_inference::pipeline_bridge::ComparisonReport) -> usize {
-    report.diffs.iter()
-        .filter(|d| matches!(&d.classification,
-            DiffClassification::BugNewEngine(_) | DiffClassification::BugOldEngine(_)))
+    report
+        .diffs
+        .iter()
+        .filter(|d| {
+            matches!(
+                &d.classification,
+                DiffClassification::BugNewEngine(_) | DiffClassification::BugOldEngine(_)
+            )
+        })
         .count()
 }
 
@@ -166,14 +171,20 @@ fn c51_logical_and() {
     // Use Shahin logical operator (و) or standard (&&) — no panic either way
     let (_, success1) = run_new_engine("متغير س = صحيح && صحيح");
     let (_, success2) = run_new_engine("متغير س = صحيح و صحيح");
-    assert!(success1 || success2, "logical AND should solve without panic");
+    assert!(
+        success1 || success2,
+        "logical AND should solve without panic"
+    );
 }
 
 #[test]
 fn c51_logical_or() {
     let (_, success1) = run_new_engine("متغير س = صحيح || صحيح");
     let (_, success2) = run_new_engine("متغير س = صحيح أو صحيح");
-    assert!(success1 || success2, "logical OR should solve without panic");
+    assert!(
+        success1 || success2,
+        "logical OR should solve without panic"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -279,5 +290,9 @@ fn c51_pipeline_comparison() {
 #[test]
 fn c51_pipeline_chained_ops() {
     let result = shahin::check("متغير س = 5 + 3 * 2");
-    assert!(result.is_ok(), "chained ops must compile: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "chained ops must compile: {:?}",
+        result.err()
+    );
 }

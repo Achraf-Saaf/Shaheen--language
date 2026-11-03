@@ -14,9 +14,9 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 use crate::semantic::ShahinType;
+use crate::type_inference::constraint_gen::{FunctionSig, GenResult};
 use crate::type_inference::constraint_solver::Solution;
 use crate::type_inference::error::{CompoundType, PrimitiveType, TypeTerm, TypeVarKind};
-use crate::type_inference::constraint_gen::{GenResult, FunctionSig};
 use std::collections::HashMap;
 
 // ── TypeTerm → ShahinType ─────────────────────────────────────────────
@@ -55,8 +55,16 @@ pub fn term_to_shahin_type(term: &TypeTerm) -> ShahinType {
                 let param_types: Vec<ShahinType> = params.iter().map(term_to_shahin_type).collect();
                 ShahinType::Function(param_types, Box::new(term_to_shahin_type(ret)))
             }
+            CompoundType::UnsafeFunction { params, ret } => {
+                let param_types = params.iter().map(term_to_shahin_type).collect();
+                ShahinType::UnsafeFunction(param_types, Box::new(term_to_shahin_type(ret)))
+            }
             CompoundType::Array { element, len } => {
-                let len_expr = len.map(|l| crate::const_eval::ConstExpr::Literal(crate::const_eval::ConstValue::Int(l as u64)));
+                let len_expr = len.map(|l| {
+                    crate::const_eval::ConstExpr::Literal(crate::const_eval::ConstValue::Int(
+                        l as u64,
+                    ))
+                });
                 ShahinType::Array(Box::new(term_to_shahin_type(element)), len_expr)
             }
             CompoundType::Reference { inner, mutable } => {
@@ -77,23 +85,22 @@ pub fn term_to_shahin_type(term: &TypeTerm) -> ShahinType {
                 }
             }
             CompoundType::TraitObject(name) => ShahinType::TraitObject(name.clone()),
-            CompoundType::Future(inner) => {
-                ShahinType::Future(Box::new(term_to_shahin_type(inner)))
-            }
-            CompoundType::EnumVariant { enum_name, variant_name } => {
-                ShahinType::EnumVariant(enum_name.clone(), variant_name.clone())
-            }
-            CompoundType::Region(inner) => {
-                ShahinType::Region(Box::new(term_to_shahin_type(inner)))
-            }
+            CompoundType::Future(inner) => ShahinType::Future(Box::new(term_to_shahin_type(inner))),
+            CompoundType::EnumVariant {
+                enum_name,
+                variant_name,
+            } => ShahinType::EnumVariant(enum_name.clone(), variant_name.clone()),
+            CompoundType::Region(inner) => ShahinType::Region(Box::new(term_to_shahin_type(inner))),
             CompoundType::NamedStruct { name, fields } => {
-                let field_vec: Vec<(String, ShahinType)> = fields.iter()
+                let field_vec: Vec<(String, ShahinType)> = fields
+                    .iter()
                     .map(|(n, t)| (n.clone(), term_to_shahin_type(t)))
                     .collect();
                 ShahinType::Struct(name.clone(), field_vec)
             }
             CompoundType::NamedEnum { name, variants } => {
-                let variant_vec: Vec<crate::semantic::EnumVariantInfo> = variants.iter()
+                let variant_vec: Vec<crate::semantic::EnumVariantInfo> = variants
+                    .iter()
                     .map(|(vn, ts)| crate::semantic::EnumVariantInfo {
                         name: vn.clone(),
                         fields: ts.iter().map(|t| (None, term_to_shahin_type(t))).collect(),
@@ -136,38 +143,54 @@ pub fn resolve_with_solution(term: &TypeTerm, solution: &Solution) -> TypeTerm {
 
 /// Resolve all types in a GenResult using a Solution.
 /// Returns new maps with fully-resolved TypeTerms.
-pub fn resolve_gen_result(
-    result: &GenResult,
-    solution: &Solution,
-) -> ResolvedResult {
-    let type_terms: HashMap<crate::intern::NodeId, TypeTerm> = result.node_types.iter()
+pub fn resolve_gen_result(result: &GenResult, solution: &Solution) -> ResolvedResult {
+    let type_terms: HashMap<crate::intern::NodeId, TypeTerm> = result
+        .inferred_types
+        .iter()
         .map(|(&id, ty)| (id, resolve_with_solution(ty, solution)))
         .collect();
 
-    let function_sigs: HashMap<String, FunctionSig> = result.function_sigs.iter()
+    let function_sigs: HashMap<String, FunctionSig> = result
+        .function_sigs
+        .iter()
         .map(|(name, sig)| {
-            let resolved_params: Vec<TypeTerm> = sig.params.iter()
+            let resolved_params: Vec<TypeTerm> = sig
+                .params
+                .iter()
                 .map(|p| resolve_with_solution(p, solution))
                 .collect();
             let resolved_ret = resolve_with_solution(&sig.ret, solution);
-            (name.clone(), FunctionSig { params: resolved_params, ret: resolved_ret })
+            (
+                name.clone(),
+                FunctionSig {
+                    params: resolved_params,
+                    ret: resolved_ret,
+                },
+            )
         })
         .collect();
 
-    let struct_fields: HashMap<String, Vec<(String, TypeTerm)>> = result.struct_fields.iter()
+    let struct_fields: HashMap<String, Vec<(String, TypeTerm)>> = result
+        .struct_fields
+        .iter()
         .map(|(name, fields)| {
-            let resolved_fields: Vec<(String, TypeTerm)> = fields.iter()
+            let resolved_fields: Vec<(String, TypeTerm)> = fields
+                .iter()
                 .map(|(fname, fty)| (fname.clone(), resolve_with_solution(fty, solution)))
                 .collect();
             (name.clone(), resolved_fields)
         })
         .collect();
 
-    let enum_variants: HashMap<String, Vec<(String, Vec<TypeTerm>)>> = result.enum_variants.iter()
+    let enum_variants: HashMap<String, Vec<(String, Vec<TypeTerm>)>> = result
+        .enum_variants
+        .iter()
         .map(|(name, variants)| {
-            let resolved_variants: Vec<(String, Vec<TypeTerm>)> = variants.iter()
+            let resolved_variants: Vec<(String, Vec<TypeTerm>)> = variants
+                .iter()
                 .map(|(vname, vfields)| {
-                    let resolved_fields: Vec<TypeTerm> = vfields.iter()
+                    let resolved_fields: Vec<TypeTerm> = vfields
+                        .iter()
                         .map(|f| resolve_with_solution(f, solution))
                         .collect();
                     (vname.clone(), resolved_fields)
@@ -178,7 +201,9 @@ pub fn resolve_gen_result(
         .collect();
 
     // C2.6-A: Resolve variable types using the solution
-    let variable_types: HashMap<crate::intern::NodeId, TypeTerm> = result.variable_types.iter()
+    let variable_types: HashMap<crate::intern::NodeId, TypeTerm> = result
+        .variable_types
+        .iter()
         .map(|(&id, ty)| (id, resolve_with_solution(ty, solution)))
         .collect();
 
@@ -212,10 +237,7 @@ pub struct ResolvedResult {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CanonicalFact {
     /// A variable (let binding or parameter) has a specific type.
-    VariableType {
-        name: String,
-        type_str: String,
-    },
+    VariableType { name: String, type_str: String },
     /// A function has a specific signature.
     FunctionSignature {
         name: String,
@@ -238,10 +260,7 @@ pub enum CanonicalFact {
         trait_name: String,
     },
     /// A generic declaration (struct/function/enum) has specific type parameters.
-    GenericParams {
-        name: String,
-        params: Vec<String>,
-    },
+    GenericParams { name: String, params: Vec<String> },
 }
 
 /// Normalize a TypeTerm to a canonical string for comparison.
@@ -253,7 +272,19 @@ pub fn normalize_type_str(term: &TypeTerm) -> String {
         TypeTerm::Compound(ct) => match ct {
             CompoundType::Function { params, ret } => {
                 let param_strs: Vec<String> = params.iter().map(normalize_type_str).collect();
-                format!("Fn({}) -> {}", param_strs.join(", "), normalize_type_str(ret))
+                format!(
+                    "Fn({}) -> {}",
+                    param_strs.join(", "),
+                    normalize_type_str(ret)
+                )
+            }
+            CompoundType::UnsafeFunction { params, ret } => {
+                let param_strs: Vec<String> = params.iter().map(normalize_type_str).collect();
+                format!(
+                    "UnsafeFn({}) -> {}",
+                    param_strs.join(", "),
+                    normalize_type_str(ret)
+                )
             }
             CompoundType::Array { element, len } => {
                 let len_str = len.map(|l| l.to_string()).unwrap_or("_".to_string());
@@ -275,7 +306,10 @@ pub fn normalize_type_str(term: &TypeTerm) -> String {
             }
             CompoundType::TraitObject(name) => format!("dyn {}", name),
             CompoundType::Future(inner) => format!("Future<{}>", normalize_type_str(inner)),
-            CompoundType::EnumVariant { enum_name, variant_name } => {
+            CompoundType::EnumVariant {
+                enum_name,
+                variant_name,
+            } => {
                 format!("{}::{}", enum_name, variant_name)
             }
             CompoundType::Region(inner) => format!("Region<{}>", normalize_type_str(inner)),
@@ -283,7 +317,8 @@ pub fn normalize_type_str(term: &TypeTerm) -> String {
                 if fields.is_empty() {
                     format!("struct {}", name)
                 } else {
-                    let fs: Vec<String> = fields.iter()
+                    let fs: Vec<String> = fields
+                        .iter()
                         .map(|(n, t)| format!("{}: {}", n, normalize_type_str(t)))
                         .collect();
                     format!("struct {} {{ {} }}", name, fs.join(", "))
@@ -293,11 +328,14 @@ pub fn normalize_type_str(term: &TypeTerm) -> String {
                 if variants.is_empty() {
                     format!("enum {}", name)
                 } else {
-                    let vs: Vec<String> = variants.iter()
+                    let vs: Vec<String> = variants
+                        .iter()
                         .map(|(vn, ts)| {
-                            if ts.is_empty() { vn.clone() }
-                            else {
-                                let ts_str: Vec<String> = ts.iter().map(normalize_type_str).collect();
+                            if ts.is_empty() {
+                                vn.clone()
+                            } else {
+                                let ts_str: Vec<String> =
+                                    ts.iter().map(normalize_type_str).collect();
                                 format!("{}({})", vn, ts_str.join(", "))
                             }
                         })
@@ -338,7 +376,8 @@ pub fn extract_new_facts(resolved: &ResolvedResult) -> Vec<CanonicalFact> {
 
     // Struct fields
     for (name, fields) in &resolved.struct_fields {
-        let field_pairs: Vec<(String, String)> = fields.iter()
+        let field_pairs: Vec<(String, String)> = fields
+            .iter()
             .map(|(fname, fty)| (fname.clone(), normalize_type_str(fty)))
             .collect();
         facts.push(CanonicalFact::StructFields {
@@ -349,7 +388,8 @@ pub fn extract_new_facts(resolved: &ResolvedResult) -> Vec<CanonicalFact> {
 
     // Enum variants
     for (name, variants) in &resolved.enum_variants {
-        let variant_pairs: Vec<(String, Vec<String>)> = variants.iter()
+        let variant_pairs: Vec<(String, Vec<String>)> = variants
+            .iter()
             .map(|(vname, vfields)| {
                 let field_strs: Vec<String> = vfields.iter().map(normalize_type_str).collect();
                 (vname.clone(), field_strs)
@@ -407,7 +447,11 @@ pub struct ComparisonReport {
 
 impl ComparisonReport {
     pub fn new() -> Self {
-        Self { diffs: Vec::new(), same_count: 0, diff_count: 0 }
+        Self {
+            diffs: Vec::new(),
+            same_count: 0,
+            diff_count: 0,
+        }
     }
 
     pub fn add_same(&mut self) {
@@ -426,12 +470,18 @@ impl ComparisonReport {
 
     /// Count how many diffs are bugs in the new engine.
     pub fn new_engine_bugs(&self) -> usize {
-        self.diffs.iter().filter(|d| matches!(d.classification, DiffClassification::BugNewEngine(_))).count()
+        self.diffs
+            .iter()
+            .filter(|d| matches!(d.classification, DiffClassification::BugNewEngine(_)))
+            .count()
     }
 
     /// Count how many diffs are bugs in the old engine.
     pub fn old_engine_bugs(&self) -> usize {
-        self.diffs.iter().filter(|d| matches!(d.classification, DiffClassification::BugOldEngine(_))).count()
+        self.diffs
+            .iter()
+            .filter(|d| matches!(d.classification, DiffClassification::BugOldEngine(_)))
+            .count()
     }
 }
 
@@ -440,12 +490,10 @@ pub fn compare_facts(old_facts: &[CanonicalFact], new_facts: &[CanonicalFact]) -
     let mut report = ComparisonReport::new();
 
     // Build lookup maps
-    let old_map: HashMap<String, &CanonicalFact> = old_facts.iter()
-        .map(|f| (fact_key(f), f))
-        .collect();
-    let new_map: HashMap<String, &CanonicalFact> = new_facts.iter()
-        .map(|f| (fact_key(f), f))
-        .collect();
+    let old_map: HashMap<String, &CanonicalFact> =
+        old_facts.iter().map(|f| (fact_key(f), f)).collect();
+    let new_map: HashMap<String, &CanonicalFact> =
+        new_facts.iter().map(|f| (fact_key(f), f)).collect();
 
     // Check all old facts against new
     for (key, old_fact) in &old_map {
@@ -463,7 +511,7 @@ pub fn compare_facts(old_facts: &[CanonicalFact], new_facts: &[CanonicalFact]) -
                         old_val,
                         new_val,
                         DiffClassification::Unclassified(
-                            "engines disagree on this fact — requires classification".to_string()
+                            "engines disagree on this fact — requires classification".to_string(),
                         ),
                     );
                 }
@@ -475,7 +523,7 @@ pub fn compare_facts(old_facts: &[CanonicalFact], new_facts: &[CanonicalFact]) -
                     fact_value(old_fact),
                     "MISSING".to_string(),
                     DiffClassification::Unsupported(
-                        "new engine does not extract this fact".to_string()
+                        "new engine does not extract this fact".to_string(),
                     ),
                 );
             }
@@ -490,7 +538,8 @@ pub fn compare_facts(old_facts: &[CanonicalFact], new_facts: &[CanonicalFact]) -
                 "MISSING".to_string(),
                 fact_value(new_fact),
                 DiffClassification::Unclassified(
-                    "fact exists in new engine but not in old — requires classification".to_string()
+                    "fact exists in new engine but not in old — requires classification"
+                        .to_string(),
                 ),
             );
         }
@@ -505,7 +554,10 @@ fn fact_key(fact: &CanonicalFact) -> String {
         CanonicalFact::FunctionSignature { name, .. } => format!("fn:{}", name),
         CanonicalFact::StructFields { name, .. } => format!("struct:{}", name),
         CanonicalFact::EnumVariants { name, .. } => format!("enum:{}", name),
-        CanonicalFact::TraitImpl { type_name, trait_name } => format!("trait:{}:{}", trait_name, type_name),
+        CanonicalFact::TraitImpl {
+            type_name,
+            trait_name,
+        } => format!("trait:{}:{}", trait_name, type_name),
         CanonicalFact::GenericParams { name, .. } => format!("generic:{}", name),
     }
 }
@@ -522,10 +574,22 @@ mod tests {
 
     #[test]
     fn test_term_to_shahin_primitives() {
-        assert_eq!(term_to_shahin_type(&TypeTerm::Primitive(PrimitiveType::Number)), ShahinType::Number);
-        assert_eq!(term_to_shahin_type(&TypeTerm::Primitive(PrimitiveType::Str)), ShahinType::Str);
-        assert_eq!(term_to_shahin_type(&TypeTerm::Primitive(PrimitiveType::Boolean)), ShahinType::Boolean);
-        assert_eq!(term_to_shahin_type(&TypeTerm::Primitive(PrimitiveType::Void)), ShahinType::Void);
+        assert_eq!(
+            term_to_shahin_type(&TypeTerm::Primitive(PrimitiveType::Number)),
+            ShahinType::Number
+        );
+        assert_eq!(
+            term_to_shahin_type(&TypeTerm::Primitive(PrimitiveType::Str)),
+            ShahinType::Str
+        );
+        assert_eq!(
+            term_to_shahin_type(&TypeTerm::Primitive(PrimitiveType::Boolean)),
+            ShahinType::Boolean
+        );
+        assert_eq!(
+            term_to_shahin_type(&TypeTerm::Primitive(PrimitiveType::Void)),
+            ShahinType::Void
+        );
     }
 
     #[test]
@@ -548,6 +612,21 @@ mod tests {
     }
 
     #[test]
+    fn test_unsafe_function_round_trip_preserves_calling_safety() {
+        let ty =
+            ShahinType::UnsafeFunction(vec![ShahinType::Number], Box::new(ShahinType::Boolean));
+
+        let term = crate::type_inference::constraint_generator::shahin_type_to_term(&ty);
+
+        assert!(matches!(
+            &term,
+            TypeTerm::Compound(CompoundType::UnsafeFunction { .. })
+        ));
+        assert_eq!(term_to_shahin_type(&term), ty);
+        assert_ne!(normalize_type_str(&term), "Fn(Number) -> Boolean");
+    }
+
+    #[test]
     fn test_term_to_shahin_array() {
         let arr_type = TypeTerm::Compound(CompoundType::Array {
             element: Box::new(TypeTerm::Primitive(PrimitiveType::Number)),
@@ -556,7 +635,12 @@ mod tests {
         let shahin = term_to_shahin_type(&arr_type);
         assert_eq!(
             shahin,
-            ShahinType::Array(Box::new(ShahinType::Number), Some(crate::const_eval::ConstExpr::Literal(crate::const_eval::ConstValue::Int(5))))
+            ShahinType::Array(
+                Box::new(ShahinType::Number),
+                Some(crate::const_eval::ConstExpr::Literal(
+                    crate::const_eval::ConstValue::Int(5)
+                ))
+            )
         );
     }
 
@@ -597,9 +681,9 @@ mod tests {
 
     #[test]
     fn test_term_to_shahin_optional() {
-        let opt = TypeTerm::Compound(CompoundType::Optional(
-            Box::new(TypeTerm::Primitive(PrimitiveType::Str)),
-        ));
+        let opt = TypeTerm::Compound(CompoundType::Optional(Box::new(TypeTerm::Primitive(
+            PrimitiveType::Str,
+        ))));
         assert_eq!(
             term_to_shahin_type(&opt),
             ShahinType::Optional(Box::new(ShahinType::Str))
@@ -614,7 +698,12 @@ mod tests {
     #[test]
     fn test_roundtrip_primitives() {
         use crate::type_inference::constraint_generator::shahin_type_to_term;
-        for ty in &[ShahinType::Number, ShahinType::Str, ShahinType::Boolean, ShahinType::Void] {
+        for ty in &[
+            ShahinType::Number,
+            ShahinType::Str,
+            ShahinType::Boolean,
+            ShahinType::Void,
+        ] {
             let term = shahin_type_to_term(ty);
             let back = term_to_shahin_type(&term);
             assert_eq!(&back, ty, "roundtrip failed for {:?}", ty);
@@ -635,7 +724,10 @@ mod tests {
 
     #[test]
     fn test_normalize_type_str() {
-        assert_eq!(normalize_type_str(&TypeTerm::Primitive(PrimitiveType::Number)), "Number");
+        assert_eq!(
+            normalize_type_str(&TypeTerm::Primitive(PrimitiveType::Number)),
+            "Number"
+        );
         assert_eq!(
             normalize_type_str(&TypeTerm::Compound(CompoundType::Named {
                 name: "قائمة".to_string(),
@@ -647,13 +739,11 @@ mod tests {
 
     #[test]
     fn test_comparison_same() {
-        let facts = vec![
-            CanonicalFact::FunctionSignature {
-                name: "ف".to_string(),
-                param_types: vec!["Number".to_string()],
-                return_type: "Number".to_string(),
-            },
-        ];
+        let facts = vec![CanonicalFact::FunctionSignature {
+            name: "ف".to_string(),
+            param_types: vec!["Number".to_string()],
+            return_type: "Number".to_string(),
+        }];
         let report = compare_facts(&facts, &facts);
         assert_eq!(report.same_count, 1);
         assert_eq!(report.diff_count, 0);
@@ -661,20 +751,16 @@ mod tests {
 
     #[test]
     fn test_comparison_diff() {
-        let old = vec![
-            CanonicalFact::FunctionSignature {
-                name: "ف".to_string(),
-                param_types: vec!["Number".to_string()],
-                return_type: "Number".to_string(),
-            },
-        ];
-        let new = vec![
-            CanonicalFact::FunctionSignature {
-                name: "ف".to_string(),
-                param_types: vec!["Number".to_string()],
-                return_type: "Str".to_string(),
-            },
-        ];
+        let old = vec![CanonicalFact::FunctionSignature {
+            name: "ف".to_string(),
+            param_types: vec!["Number".to_string()],
+            return_type: "Number".to_string(),
+        }];
+        let new = vec![CanonicalFact::FunctionSignature {
+            name: "ف".to_string(),
+            param_types: vec!["Number".to_string()],
+            return_type: "Str".to_string(),
+        }];
         let report = compare_facts(&old, &new);
         assert_eq!(report.same_count, 0);
         assert_eq!(report.diff_count, 1);

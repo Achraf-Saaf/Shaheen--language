@@ -12,10 +12,10 @@
 //!
 //! The negative cases must stay INVALID after the fix; the positive cases must flip GREEN.
 
-use std::collections::HashMap;
 use shahin::intern::{InternPool, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 fn run_ownership_pass(source: &str) -> OwnershipPass {
     let lexer = shahin::lexer::Lexer::new(source);
@@ -34,7 +34,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -66,7 +68,11 @@ fn enum_all_copy_is_copy() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "All-Copy enum should be Copy (§3.9): {:?}", pass.diagnostics());
+    assert!(
+        pass.valid(),
+        "All-Copy enum should be Copy (§3.9): {:?}",
+        pass.diagnostics()
+    );
 }
 
 // Test 2 — CONTROL: enum with a Move payload (نص) must be Move.
@@ -105,7 +111,10 @@ fn enum_mixed_is_move() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "Enum with any Move payload must be Move (§3.9)");
+    assert!(
+        !pass.valid(),
+        "Enum with any Move payload must be Move (§3.9)"
+    );
 }
 
 // Test 4 — the derivation must affect ownership checking, not just metadata.
@@ -127,5 +136,9 @@ fn enum_copy_affects_ownership_checking() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Copy enum source stays usable after multiple copies: {:?}", pass.diagnostics());
+    assert!(
+        pass.valid(),
+        "Copy enum source stays usable after multiple copies: {:?}",
+        pass.diagnostics()
+    );
 }

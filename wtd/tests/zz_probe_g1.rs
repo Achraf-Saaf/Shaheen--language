@@ -20,9 +20,9 @@ fn probe_e3_c15_parse_level() {
     // Re-stringify the annotation to see if the parser still produces the same
     // `نتيجه<عدد, نص>` text as before the fix.
     use shahin::ast::FunctionStatement;
-    use shahin::parser::Parser;
     use shahin::compiler_session::CompilerSession;
     use shahin::lexer::Lexer;
+    use shahin::parser::Parser;
     use shahin::source_manager::FileId;
 
     let src = "دالة قدِّر(x: عدد) -> نتيجه<عدد، نص> { نجاح(x) }";
@@ -33,7 +33,11 @@ fn probe_e3_c15_parse_level() {
     let mut texts: Vec<String> = Vec::new();
     for s in &program.statements {
         if let Some(f) = s.as_any().downcast_ref::<FunctionStatement>() {
-            let ret = f.return_type.as_ref().map(|t| t.value.clone()).unwrap_or_default();
+            let ret = f
+                .return_type
+                .as_ref()
+                .map(|t| t.value.clone())
+                .unwrap_or_default();
             texts.push(format!("ret=[{}]", ret));
         }
     }

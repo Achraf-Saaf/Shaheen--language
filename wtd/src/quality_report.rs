@@ -1,6 +1,6 @@
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
-use serde::{Serialize, Deserialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QualityReport {
@@ -59,7 +59,10 @@ fn scan_file(path: &Path, report: &mut QualityReport) {
         let trimmed = line.trim();
 
         // unwrap()
-        if trimmed.contains(".unwrap()") && !trimmed.starts_with("//") && !trimmed.starts_with("///") {
+        if trimmed.contains(".unwrap()")
+            && !trimmed.starts_with("//")
+            && !trimmed.starts_with("///")
+        {
             report.total_unwrap += 1;
             report.details.unwrap_calls.push(IssueItem {
                 file: file_name.clone(),
@@ -72,7 +75,8 @@ fn scan_file(path: &Path, report: &mut QualityReport) {
         }
 
         // expect()
-        if trimmed.contains(".expect(") && !trimmed.starts_with("//") && !trimmed.starts_with("///") {
+        if trimmed.contains(".expect(") && !trimmed.starts_with("//") && !trimmed.starts_with("///")
+        {
             report.total_expect += 1;
             report.details.expect_calls.push(IssueItem {
                 file: file_name.clone(),
@@ -80,12 +84,14 @@ fn scan_file(path: &Path, report: &mut QualityReport) {
                 category: "Expect".into(),
                 severity: "Medium".into(),
                 description: trimmed.into(),
-                suggestion: "Replace with proper error handling or contextual expect message".into(),
+                suggestion: "Replace with proper error handling or contextual expect message"
+                    .into(),
             });
         }
 
         // panic!()
-        if trimmed.contains("panic!(") && !trimmed.starts_with("//") && !trimmed.starts_with("///") {
+        if trimmed.contains("panic!(") && !trimmed.starts_with("//") && !trimmed.starts_with("///")
+        {
             report.total_panic += 1;
             report.details.panic_calls.push(IssueItem {
                 file: file_name.clone(),
@@ -93,12 +99,14 @@ fn scan_file(path: &Path, report: &mut QualityReport) {
                 category: "Panic".into(),
                 severity: "Critical".into(),
                 description: trimmed.into(),
-                suggestion: "Convert to Internal Compiler Error (ICE) with formatted message".into(),
+                suggestion: "Convert to Internal Compiler Error (ICE) with formatted message"
+                    .into(),
             });
         }
 
         // unsafe
-        if !trimmed.starts_with("//") && !trimmed.starts_with("///") && !trimmed.starts_with("//!") {
+        if !trimmed.starts_with("//") && !trimmed.starts_with("///") && !trimmed.starts_with("//!")
+        {
             let is_unsafe = trimmed.starts_with("unsafe ")
                 || trimmed.starts_with("unsafe {")
                 || trimmed.starts_with("unsafe fn")
@@ -120,9 +128,17 @@ fn scan_file(path: &Path, report: &mut QualityReport) {
         }
 
         // TODO / FIXME / HACK
-        if (trimmed.contains("TODO") || trimmed.contains("FIXME") || trimmed.contains("HACK")) && !trimmed.starts_with("///") {
+        if (trimmed.contains("TODO") || trimmed.contains("FIXME") || trimmed.contains("HACK"))
+            && !trimmed.starts_with("///")
+        {
             report.total_todos += 1;
-            let cat = if trimmed.contains("FIXME") { "FIXME" } else if trimmed.contains("HACK") { "HACK" } else { "TODO" };
+            let cat = if trimmed.contains("FIXME") {
+                "FIXME"
+            } else if trimmed.contains("HACK") {
+                "HACK"
+            } else {
+                "TODO"
+            };
             report.details.todos.push(IssueItem {
                 file: file_name.clone(),
                 line: lineno,
@@ -155,7 +171,8 @@ fn scan_file(path: &Path, report: &mut QualityReport) {
                 category: "DeadCode".into(),
                 severity: "Low".into(),
                 description: trimmed.into(),
-                suggestion: "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed".into(),
+                suggestion: "Classify as Legacy/Experimental/Reserved/Forgotten/ActuallyUsed"
+                    .into(),
             });
         }
 
@@ -281,11 +298,19 @@ mod tests {
         assert!(report.quality_score >= 0.0);
         assert!(report.quality_score <= 100.0);
         // Should have found at least some patterns in the codebase
-        println!("Quality Report: {} files, {} lines, score: {}",
-            report.file_count, report.line_count, report.quality_score);
-        println!("  unwrap: {}, expect: {}, panic: {}, unsafe: {}, deprecated: {}, todos: {}",
-            report.total_unwrap, report.total_expect, report.total_panic,
-            report.total_unsafe, report.total_deprecated, report.total_todos);
+        println!(
+            "Quality Report: {} files, {} lines, score: {}",
+            report.file_count, report.line_count, report.quality_score
+        );
+        println!(
+            "  unwrap: {}, expect: {}, panic: {}, unsafe: {}, deprecated: {}, todos: {}",
+            report.total_unwrap,
+            report.total_expect,
+            report.total_panic,
+            report.total_unsafe,
+            report.total_deprecated,
+            report.total_todos
+        );
     }
 
     #[test]
@@ -295,6 +320,7 @@ mod tests {
         assert!(json.len() > 100);
         assert!(json.contains("quality_score"));
         // Verify it can be deserialized back
-        let _deserialized: QualityReport = serde_json::from_str(&json).expect("Should deserialize from JSON");
+        let _deserialized: QualityReport =
+            serde_json::from_str(&json).expect("Should deserialize from JSON");
     }
 }

@@ -11,8 +11,8 @@
 //! 3. No `Self` return type (cannot construct unknown type)
 //! 4. No associated types (not yet supported in Shahin)
 
-use crate::semantic::TraitInfo;
 use crate::diagnostic::error_codes;
+use crate::semantic::TraitInfo;
 
 /// Result of object safety checking
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,32 +82,46 @@ impl ObjectSafetyError {
             ObjectSafetyError::GenericMethod { .. } => error_codes::OBJECT_SAFETY_GENERIC_METHOD,
             ObjectSafetyError::SelfByValue { .. } => error_codes::OBJECT_SAFETY_SELF_BY_VALUE,
             ObjectSafetyError::SelfReturn { .. } => error_codes::OBJECT_SAFETY_SELF_RETURN,
-            ObjectSafetyError::AssociatedTypeNotSupported { .. } => error_codes::OBJECT_SAFETY_ASSOCIATED_TYPE,
+            ObjectSafetyError::AssociatedTypeNotSupported { .. } => {
+                error_codes::OBJECT_SAFETY_ASSOCIATED_TYPE
+            }
         }
     }
 
     /// Get error message
     pub fn message(&self) -> String {
         match self {
-            ObjectSafetyError::GenericMethod { method_name, trait_name } => {
+            ObjectSafetyError::GenericMethod {
+                method_name,
+                trait_name,
+            } => {
                 format!(
                     "الصفة '{}' تحتوي على دالة عامة '{}' لا يمكن استخدامها في trait object",
                     trait_name, method_name
                 )
             }
-            ObjectSafetyError::SelfByValue { method_name, trait_name } => {
+            ObjectSafetyError::SelfByValue {
+                method_name,
+                trait_name,
+            } => {
                 format!(
                     "الصفة '{}' تحتوي على دالة '{}' تأخذ self بالقيمة لا يمكن استخدامها في trait object",
                     trait_name, method_name
                 )
             }
-            ObjectSafetyError::SelfReturn { method_name, trait_name } => {
+            ObjectSafetyError::SelfReturn {
+                method_name,
+                trait_name,
+            } => {
                 format!(
                     "الصفة '{}' تحتوي على دالة '{}' تعيد Self لا يمكن استخدامها في trait object",
                     trait_name, method_name
                 )
             }
-            ObjectSafetyError::AssociatedTypeNotSupported { type_name, trait_name } => {
+            ObjectSafetyError::AssociatedTypeNotSupported {
+                type_name,
+                trait_name,
+            } => {
                 format!(
                     "الصفة '{}' تحتوي على نوع مرتبط '{}' غير مدعوم في trait objects",
                     trait_name, type_name
@@ -184,21 +198,19 @@ impl ObjectSafetyChecker {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::semantic::{TraitInfo, TraitMethodInfo, AssociatedTypeInfo};
+    use crate::semantic::{AssociatedTypeInfo, TraitInfo, TraitMethodInfo};
 
     #[test]
     fn test_object_safe_trait() {
         let trait_info = TraitInfo {
             name: "قابل_للوصف".to_string(),
             trait_id: None,
-            methods: vec![
-                TraitMethodInfo {
-                    name: "وصف".to_string(),
-                    parameters: vec![],
-                    return_type: crate::semantic::ShahinType::Str,
-                    has_default_impl: false,
-                },
-            ],
+            methods: vec![TraitMethodInfo {
+                name: "وصف".to_string(),
+                parameters: vec![],
+                return_type: crate::semantic::ShahinType::Str,
+                has_default_impl: false,
+            }],
             has_default_impl: false,
             bounds: vec![],
             where_clause: None,
@@ -216,14 +228,12 @@ mod tests {
         let trait_info = TraitInfo {
             name: "قابل_للنسخ".to_string(),
             trait_id: None,
-            methods: vec![
-                TraitMethodInfo {
-                    name: "استنساخ".to_string(),
-                    parameters: vec![],
-                    return_type: crate::semantic::ShahinType::Unknown, // Simplified - in real code would be Self
-                    has_default_impl: false,
-                },
-            ],
+            methods: vec![TraitMethodInfo {
+                name: "استنساخ".to_string(),
+                parameters: vec![],
+                return_type: crate::semantic::ShahinType::Unknown, // Simplified - in real code would be Self
+                has_default_impl: false,
+            }],
             has_default_impl: false,
             bounds: vec![],
             where_clause: None,
@@ -247,13 +257,11 @@ mod tests {
             bounds: vec![],
             where_clause: None,
             is_object_safe: false,
-            associated_types: vec![
-                AssociatedTypeInfo {
-                    name: "عنصر".to_string(),
-                    bounds: vec![],
-                    default_type: None,
-                }
-            ],
+            associated_types: vec![AssociatedTypeInfo {
+                name: "عنصر".to_string(),
+                bounds: vec![],
+                default_type: None,
+            }],
         };
 
         let result = ObjectSafetyChecker::check_trait(&trait_info);

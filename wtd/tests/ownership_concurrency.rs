@@ -7,10 +7,10 @@
 //! - Arc/Rc semantics
 //! - Mutex/Cell safety
 
-use std::collections::HashMap;
 use shahin::intern::{InternPool, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 fn run_ownership_pass(source: &str) -> OwnershipPass {
     let lexer = shahin::lexer::Lexer::new(source);
@@ -29,7 +29,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -61,7 +63,7 @@ fn concurrency_send_basic_types() {
         // All can be moved between threads
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Basic types should be Send");
 }
@@ -75,7 +77,7 @@ fn concurrency_send_string() {
         // String is Send (owns its heap data)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "String should be Send");
 }
@@ -96,7 +98,7 @@ fn concurrency_sync_basic_types() {
         // All can be shared between threads via &
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Basic types should be Sync");
 }
@@ -120,7 +122,7 @@ fn concurrency_struct_send_derivation() {
         // Struct is Send (all fields Send)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Struct with Send fields should be Send");
 }
@@ -139,7 +141,7 @@ fn concurrency_struct_sync_derivation() {
         // Struct is Sync (all fields Sync)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Struct with Sync fields should be Sync");
 }
@@ -158,7 +160,7 @@ fn concurrency_struct_with_string_send() {
         // Struct is Send (String is Send, i64 is Send)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Struct with String should be Send");
 }
@@ -180,7 +182,7 @@ fn concurrency_rc_not_send() {
         // This is a structural check that would be implemented
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Rc concept should be handled");
 }
@@ -200,7 +202,7 @@ fn concurrency_arc_send_sync() {
         // Arc<T> can be safely moved and shared between threads
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Arc concept should be handled");
 }
@@ -220,7 +222,7 @@ fn concurrency_mutex_send_sync() {
         // Mutex<T> provides safe shared mutable state
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Mutex concept should be handled");
 }
@@ -240,7 +242,7 @@ fn concurrency_cell_not_sync() {
         // Cell<T> provides interior mutability but is not thread-safe
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Cell concept should be handled");
 }
@@ -260,7 +262,7 @@ fn concurrency_data_race_prevention_mutable_borrow() {
         // This prevents data races in concurrent contexts
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Mutable borrow prevents data races");
 }
@@ -275,7 +277,7 @@ fn concurrency_data_race_prevention_two_mutable() {
         متغير ب2 = &م س; // ERROR: would cause data race in concurrent context
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Two mutable borrows should conflict");
 }
@@ -296,7 +298,7 @@ fn concurrency_shared_state_multiple_borrows() {
         // Multiple shared borrows are safe (read-only)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Multiple shared borrows should be safe");
 }
@@ -329,7 +331,7 @@ fn concurrency_nested_structs_sync() {
         // Nested struct is Sync (all fields Sync)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Nested structs should derive Sync");
 }
@@ -349,7 +351,7 @@ fn concurrency_enum_send() {
         // Enum is Send (all variants Send)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Enum with Send variants should be Send");
 }
@@ -365,7 +367,7 @@ fn concurrency_enum_sync() {
         // Enum is Sync (all variants Sync)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Enum with Sync variants should be Sync");
 }
@@ -385,9 +387,12 @@ fn concurrency_generic_send() {
         // صندوق<عدد> is Send (عدد is Send)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Generic with Send type parameter should be Send");
+    assert!(
+        pass.valid(),
+        "Generic with Send type parameter should be Send"
+    );
 }
 
 #[test]
@@ -401,9 +406,12 @@ fn concurrency_generic_sync() {
         // صندوق<عدد> is Sync (عدد is Sync)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Generic with Sync type parameter should be Sync");
+    assert!(
+        pass.valid(),
+        "Generic with Sync type parameter should be Sync"
+    );
 }
 
 // ============================================================================
@@ -419,7 +427,7 @@ fn concurrency_array_send() {
         // Array of i64 is Send
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Array of Send elements should be Send");
 }
@@ -433,7 +441,7 @@ fn concurrency_array_sync() {
         // Array of i64 is Sync
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Array of Sync elements should be Sync");
 }
@@ -457,7 +465,7 @@ fn concurrency_function_param_send() {
         يعمل_في_خيط(ب);
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Function with Send parameter should work");
 }
@@ -475,7 +483,7 @@ fn concurrency_function_param_sync() {
         يقرأ_مشتركاً(&س);
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Function with Sync parameter should work");
 }
@@ -500,7 +508,7 @@ fn concurrency_return_send() {
         // Return value is Send
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Function returning Send type should work");
 }
@@ -518,7 +526,7 @@ fn concurrency_return_sync() {
         // Return value is Sync
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Function returning Sync type should work");
 }
@@ -539,7 +547,7 @@ fn concurrency_closure_capture_send() {
         // Closure captures by reference - Sync
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Closure capturing Sync type should work");
 }
@@ -556,7 +564,7 @@ fn concurrency_closure_capture_move() {
         // Closure captures by move - Send
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Closure capturing by move should be Send");
 }
@@ -585,7 +593,7 @@ fn concurrency_complex_struct_thread_safety() {
         // Struct is Sync (all fields Sync)
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Complex struct should be Send + Sync");
 }
@@ -605,7 +613,7 @@ fn concurrency_nested_thread_safety() {
         // Nested struct is Send + Sync
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Nested struct should be Send + Sync");
 }

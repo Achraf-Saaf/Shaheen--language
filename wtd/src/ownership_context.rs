@@ -7,11 +7,13 @@
 //! - Registers variables, tracks borrows, manages scopes
 //! - Can be tested independently from the full semantic pipeline
 
+use crate::ast::Span;
 use crate::intern::{NodeId, SpanId, SymbolId};
-use crate::ownership::{AccessKind, BorrowKind, Lifetime, LocalId, Location, OwnershipSnapshot, OwnershipSystem, Place};
+use crate::ownership::{
+    AccessKind, BorrowKind, Lifetime, LocalId, Location, OwnershipSnapshot, OwnershipSystem, Place,
+};
 use crate::type_properties::TypeProperties;
 use crate::variable_id::{VariableId, VariableTable};
-use crate::ast::Span;
 
 fn dummy_span() -> Span {
     Span::new(0, 0)
@@ -101,24 +103,35 @@ impl OwnershipContext {
         let local_id = self.next_local_id;
         self.next_local_id += 1;
 
-        self.system.declare_variable(local_id, name_str, is_mutable, dummy_span());
+        self.system
+            .declare_variable(local_id, name_str, is_mutable, dummy_span());
         if props.is_copy {
             self.system.mark_no_drop(local_id);
         }
 
-        self.variables.declare(symbol, name_str, node, type_id, scope_id, span, is_mutable, local_id)
+        self.variables.declare(
+            symbol, name_str, node, type_id, scope_id, span, is_mutable, local_id,
+        )
     }
 
     // ── Variable use ───────────────────────────────────────────────
 
     /// Check if a variable can be used (not moved).
     /// Returns true if OK, false if error was emitted.
-    pub fn check_use_variable(&mut self, var_id: VariableId, node: NodeId, location: Location) -> bool {
+    pub fn check_use_variable(
+        &mut self,
+        var_id: VariableId,
+        node: NodeId,
+        location: Location,
+    ) -> bool {
         let info = match self.variables.get(var_id) {
             Some(i) => i,
             None => return true,
         };
-        match self.system.can_use_variable(info.local_id, location.to_span()) {
+        match self
+            .system
+            .can_use_variable(info.local_id, location.to_span())
+        {
             Ok(_) => true,
             Err(e) => {
                 self.error(format!("لا يمكن استخدام المتغير: {:?}", e), Some(node));
@@ -128,7 +141,13 @@ impl OwnershipContext {
     }
 
     /// Move a variable's value to another location.
-    pub fn move_variable(&mut self, from: VariableId, to: LocalId, node: NodeId, location: Location) -> bool {
+    pub fn move_variable(
+        &mut self,
+        from: VariableId,
+        to: LocalId,
+        node: NodeId,
+        location: Location,
+    ) -> bool {
         let stamped = self.stamp(location);
         let info = match self.variables.get(from) {
             Some(i) => i,
@@ -159,7 +178,12 @@ impl OwnershipContext {
             Some(i) => i,
             None => return true,
         };
-        match self.system.borrow(info.local_id, &info.name, BorrowKind::Shared, location.to_span()) {
+        match self.system.borrow(
+            info.local_id,
+            &info.name,
+            BorrowKind::Shared,
+            location.to_span(),
+        ) {
             Ok(id) => {
                 self.last_borrow = Some(id);
                 true
@@ -177,7 +201,12 @@ impl OwnershipContext {
             Some(i) => i,
             None => return true,
         };
-        match self.system.borrow(info.local_id, &info.name, BorrowKind::Mutable, location.to_span()) {
+        match self.system.borrow(
+            info.local_id,
+            &info.name,
+            BorrowKind::Mutable,
+            location.to_span(),
+        ) {
             Ok(id) => {
                 self.last_borrow = Some(id);
                 true
@@ -216,7 +245,10 @@ impl OwnershipContext {
     /// Check if a variable can be mutated (assigned to).
     pub fn can_mutate_variable(&mut self, var_id: VariableId, node: NodeId, location: Location) {
         if let Some(info) = self.variables.get(var_id) {
-            if let Err(e) = self.system.can_mutate_variable(info.local_id, location.to_span()) {
+            if let Err(e) = self
+                .system
+                .can_mutate_variable(info.local_id, location.to_span())
+            {
                 self.error(format!("لا يمكن تعديل المتغير: {:?}", e), Some(node));
             }
         }
@@ -252,16 +284,40 @@ impl OwnershipContext {
         }
     }
 
+    /// AO-OWNERSHIP-SIGNATURE-AXIS-01: end exactly one borrow (the id returned
+    /// by the most recent successful `borrow_shared` / `borrow_mutable` /
+    /// `register_borrow`). A call-argument borrow lasts only for the call, and
+    /// must not end an unrelated borrow a holder still owns of the same local.
+    pub fn end_borrow(&mut self, borrow_id: usize, location: Location) {
+        let stamped = self.stamp(location);
+        self.system.end_borrow(borrow_id, stamped);
+    }
+
+    /// The id of the most recent successful borrow, if any.
+    pub fn last_borrow_id(&self) -> Option<usize> {
+        self.last_borrow
+    }
+
     // ── Place-based borrowing (R3-B.2) ─────────────────────────────
 
     /// Register a borrow on a real `Place` (variable, field, index, deref).
     /// R3-B.2: this is the only path that creates a borrow for a non-identifier
     /// target. Returns `true` if OK, `false` if an error was emitted.
-    pub fn register_borrow(&mut self, place: Place, kind: BorrowKind, node: NodeId, location: Location) -> bool {
+    pub fn register_borrow(
+        &mut self,
+        place: Place,
+        kind: BorrowKind,
+        node: NodeId,
+        location: Location,
+    ) -> bool {
         let lifetime = Lifetime::new("'a", location.to_span());
         let result = match kind {
-            BorrowKind::Shared => self.system.borrow_shared(place, lifetime, location.to_span()),
-            BorrowKind::Mutable => self.system.borrow_mutable(place, lifetime, location.to_span()),
+            BorrowKind::Shared => self
+                .system
+                .borrow_shared(place, lifetime, location.to_span()),
+            BorrowKind::Mutable => self
+                .system
+                .borrow_mutable(place, lifetime, location.to_span()),
         };
         match result {
             Ok(id) => {
@@ -280,7 +336,13 @@ impl OwnershipContext {
     /// Validate an access to a real `Place` (read/write/move/drop).
     /// R3-B.3: pure validation — does NOT change borrow state. Returns `true`
     /// if OK, `false` if an error was emitted.
-    pub fn check_access(&mut self, place: &Place, kind: AccessKind, node: NodeId, location: Location) -> bool {
+    pub fn check_access(
+        &mut self,
+        place: &Place,
+        kind: AccessKind,
+        node: NodeId,
+        location: Location,
+    ) -> bool {
         let stamped = self.stamp(location);
         match self.system.check_access(place, kind, stamped) {
             Ok(_) => true,
@@ -320,7 +382,11 @@ impl OwnershipContext {
     /// Union for moves/drops (a variable moved along either path is treated as
     /// moved afterwards), intersection for borrows (a borrow must outlive both
     /// paths to survive).
-    pub fn merge_branch_states(&mut self, then_snap: &OwnershipSnapshot, else_snap: &OwnershipSnapshot) {
+    pub fn merge_branch_states(
+        &mut self,
+        then_snap: &OwnershipSnapshot,
+        else_snap: &OwnershipSnapshot,
+    ) {
         self.system.merge_branch_states(then_snap, else_snap);
     }
 
@@ -328,7 +394,8 @@ impl OwnershipContext {
 
     pub fn error(&mut self, msg: String, node: Option<NodeId>) {
         self.valid = false;
-        self.diagnostics.push(OwnershipDiagnostic { message: msg, node });
+        self.diagnostics
+            .push(OwnershipDiagnostic { message: msg, node });
     }
 
     pub fn diagnostics(&self) -> &[OwnershipDiagnostic] {

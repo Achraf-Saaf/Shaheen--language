@@ -12,7 +12,10 @@ fn run(label: &str, src: &str) {
         Err(errs) => {
             println!("[{}] RESULT = Err", label);
             for e in errs {
-                println!("    MSG codepoints = {:?}", e.chars().map(|c| c as u32).collect::<Vec<_>>());
+                println!(
+                    "    MSG codepoints = {:?}",
+                    e.chars().map(|c| c as u32).collect::<Vec<_>>()
+                );
             }
         }
     }

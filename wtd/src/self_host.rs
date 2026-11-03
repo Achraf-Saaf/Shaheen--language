@@ -153,7 +153,12 @@ impl SelfHostCompiler {
         let duration_ms = start.elapsed().as_millis() as u64;
         let success = output.status.success();
 
-        let compiler_path = self.config.shahin_source_dir.join("target").join("release").join("shahin.exe");
+        let compiler_path = self
+            .config
+            .shahin_source_dir
+            .join("target")
+            .join("release")
+            .join("shahin.exe");
         let output_size = std::fs::metadata(&compiler_path)
             .map(|m| m.len() as usize)
             .unwrap_or(0);
@@ -178,14 +183,18 @@ impl SelfHostCompiler {
         // Stage1 compiler compiles Shahin source
         // This requires Shahin to be written in Shahin (not yet implemented)
 
-        Err(BootstrapError::NotImplemented("Stage1->Stage2 bootstrap requires Shahin to be written in Shahin".to_string()))
+        Err(BootstrapError::NotImplemented(
+            "Stage1->Stage2 bootstrap requires Shahin to be written in Shahin".to_string(),
+        ))
     }
 
     pub fn bootstrap_stage2_to_stage3(&self) -> Result<BootstrapResult, BootstrapError> {
         // Stage2 compiler compiles Shahin source
         // Stage3 is used for verification
 
-        Err(BootstrapError::NotImplemented("Stage2->Stage3 bootstrap requires Stage2 compiler".to_string()))
+        Err(BootstrapError::NotImplemented(
+            "Stage2->Stage3 bootstrap requires Stage2 compiler".to_string(),
+        ))
     }
 
     pub fn full_bootstrap(&self) -> Result<Vec<BootstrapResult>, BootstrapError> {
@@ -221,13 +230,18 @@ impl SelfHostCompiler {
 
             if stage2.binary_hash == stage3.binary_hash {
                 verification.passed = true;
-                verification.message = "Bootstrap verification passed: Stage2 and Stage3 produce identical binaries".to_string();
+                verification.message =
+                    "Bootstrap verification passed: Stage2 and Stage3 produce identical binaries"
+                        .to_string();
             } else {
                 verification.passed = false;
-                verification.message = "Bootstrap verification failed: Stage2 and Stage3 produce different binaries".to_string();
+                verification.message =
+                    "Bootstrap verification failed: Stage2 and Stage3 produce different binaries"
+                        .to_string();
             }
         } else {
-            verification.message = "Bootstrap verification incomplete: need at least 3 stages".to_string();
+            verification.message =
+                "Bootstrap verification incomplete: need at least 3 stages".to_string();
         }
 
         verification
@@ -263,13 +277,21 @@ impl BootstrapVerification {
         println!("                    Bootstrap Verification");
         println!("═══════════════════════════════════════════════════════════");
         println!();
-        println!("  Status: {}", if self.passed { "✅ PASSED" } else { "❌ FAILED" });
+        println!(
+            "  Status: {}",
+            if self.passed {
+                "✅ PASSED"
+            } else {
+                "❌ FAILED"
+            }
+        );
         println!();
         println!("  Message: {}", self.message);
         println!();
         println!("  Stages:");
         for result in &self.stage_results {
-            println!("    {}: {} ({} ms, {} bytes)",
+            println!(
+                "    {}: {} ({} ms, {} bytes)",
                 result.stage.as_str(),
                 if result.success { "✅" } else { "❌" },
                 result.duration_ms,

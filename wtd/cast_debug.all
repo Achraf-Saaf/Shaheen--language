@@ -1,0 +1,8 @@
+node NodeId(2) -> TypeId(14) kind=Some(Pointer(TypeId(13)))
+node NodeId(3) -> TypeId(14) kind=Some(Pointer(TypeId(13)))
+node NodeId(0) -> TypeId(13) kind=Some(Pointer(TypeId(9)))
+node NodeId(1) -> TypeId(13) kind=Some(Pointer(TypeId(9)))
+ntype NodeId(1) = Pointer(TypeId(9))
+ntype NodeId(2) = Pointer(TypeId(13))
+ntype NodeId(3) = Pointer(TypeId(13))
+ntype NodeId(0) = Pointer(TypeId(9))

@@ -1,0 +1,1112 @@
+[
+ {
+  "line": 306,
+  "key": "داله",
+  "key_esc": "\\u062f\\u0627\\u0644\\u0647",
+  "codepoints": "U+062F U+0627 U+0644 U+0647",
+  "variant": "Function",
+  "variant_raw": "Token::Function",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 307,
+  "key": "دالة",
+  "key_esc": "\\u062f\\u0627\\u0644\\u0629",
+  "codepoints": "U+062F U+0627 U+0644 U+0629",
+  "variant": "Function",
+  "variant_raw": "Token::Function",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 308,
+  "key": "وظيفه",
+  "key_esc": "\\u0648\\u0638\\u064a\\u0641\\u0647",
+  "codepoints": "U+0648 U+0638 U+064A U+0641 U+0647",
+  "variant": "Function",
+  "variant_raw": "Token::Function",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 309,
+  "key": "عمل",
+  "key_esc": "\\u0639\\u0645\\u0644",
+  "codepoints": "U+0639 U+0645 U+0644",
+  "variant": "Function",
+  "variant_raw": "Token::Function",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 310,
+  "key": "وظيه",
+  "key_esc": "\\u0648\\u0638\\u064a\\u0647",
+  "codepoints": "U+0648 U+0638 U+064A U+0647",
+  "variant": "Function",
+  "variant_raw": "Token::Function",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 311,
+  "key": "وظيفة",
+  "key_esc": "\\u0648\\u0638\\u064a\\u0641\\u0629",
+  "codepoints": "U+0648 U+0638 U+064A U+0641 U+0629",
+  "variant": "Function",
+  "variant_raw": "Token::Function",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 312,
+  "key": "وظايف",
+  "key_esc": "\\u0648\\u0638\\u0627\\u064a\\u0641",
+  "codepoints": "U+0648 U+0638 U+0627 U+064A U+0641",
+  "variant": "Function",
+  "variant_raw": "Token::Function",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 313,
+  "key": "غير_امن",
+  "key_esc": "\\u063a\\u064a\\u0631_\\u0627\\u0645\\u0646",
+  "codepoints": "U+063A U+064A U+0631 U+005F U+0627 U+0645 U+0646",
+  "variant": "Unsafe",
+  "variant_raw": "Token::Unsafe",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 314,
+  "key": "مباشر",
+  "key_esc": "\\u0645\\u0628\\u0627\\u0634\\u0631",
+  "codepoints": "U+0645 U+0628 U+0627 U+0634 U+0631",
+  "variant": "Unsafe",
+  "variant_raw": "Token::Unsafe",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 315,
+  "key": "متغير",
+  "key_esc": "\\u0645\\u062a\\u063a\\u064a\\u0631",
+  "codepoints": "U+0645 U+062A U+063A U+064A U+0631",
+  "variant": "Var",
+  "variant_raw": "Token::Var",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 316,
+  "key": "دع",
+  "key_esc": "\\u062f\\u0639",
+  "codepoints": "U+062F U+0639",
+  "variant": "Var",
+  "variant_raw": "Token::Var",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 317,
+  "key": "اطبع",
+  "key_esc": "\\u0627\\u0637\\u0628\\u0639",
+  "codepoints": "U+0627 U+0637 U+0628 U+0639",
+  "variant": "Print",
+  "variant_raw": "Token::Print",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 318,
+  "key": "اذا",
+  "key_esc": "\\u0627\\u0630\\u0627",
+  "codepoints": "U+0627 U+0630 U+0627",
+  "variant": "If",
+  "variant_raw": "Token::If",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 319,
+  "key": "إذا",
+  "key_esc": "\\u0625\\u0630\\u0627",
+  "codepoints": "U+0625 U+0630 U+0627",
+  "variant": "If",
+  "variant_raw": "Token::If",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 320,
+  "key": "غير_إذا",
+  "key_esc": "\\u063a\\u064a\\u0631_\\u0625\\u0630\\u0627",
+  "codepoints": "U+063A U+064A U+0631 U+005F U+0625 U+0630 U+0627",
+  "variant": "ElseIf",
+  "variant_raw": "Token::ElseIf",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 321,
+  "key": "غير_اذا",
+  "key_esc": "\\u063a\\u064a\\u0631_\\u0627\\u0630\\u0627",
+  "codepoints": "U+063A U+064A U+0631 U+005F U+0627 U+0630 U+0627",
+  "variant": "ElseIf",
+  "variant_raw": "Token::ElseIf",
+  "payload": null,
+  "comment": "Normalized (hamza alef -> alef)"
+ },
+ {
+  "line": 322,
+  "key": "وإلا",
+  "key_esc": "\\u0648\\u0625\\u0644\\u0627",
+  "codepoints": "U+0648 U+0625 U+0644 U+0627",
+  "variant": "Else",
+  "variant_raw": "Token::Else",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 323,
+  "key": "والا",
+  "key_esc": "\\u0648\\u0627\\u0644\\u0627",
+  "codepoints": "U+0648 U+0627 U+0644 U+0627",
+  "variant": "Else",
+  "variant_raw": "Token::Else",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 324,
+  "key": "غير",
+  "key_esc": "\\u063a\\u064a\\u0631",
+  "codepoints": "U+063A U+064A U+0631",
+  "variant": "Else",
+  "variant_raw": "Token::Else",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 325,
+  "key": "ارجع",
+  "key_esc": "\\u0627\\u0631\\u062c\\u0639",
+  "codepoints": "U+0627 U+0631 U+062C U+0639",
+  "variant": "Return",
+  "variant_raw": "Token::Return",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 326,
+  "key": "أعد",
+  "key_esc": "\\u0623\\u0639\\u062f",
+  "codepoints": "U+0623 U+0639 U+062F",
+  "variant": "Return",
+  "variant_raw": "Token::Return",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 327,
+  "key": "اعد",
+  "key_esc": "\\u0627\\u0639\\u062f",
+  "codepoints": "U+0627 U+0639 U+062F",
+  "variant": "Return",
+  "variant_raw": "Token::Return",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 328,
+  "key": "رجع",
+  "key_esc": "\\u0631\\u062c\\u0639",
+  "codepoints": "U+0631 U+062C U+0639",
+  "variant": "Return",
+  "variant_raw": "Token::Return",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 329,
+  "key": "بينما",
+  "key_esc": "\\u0628\\u064a\\u0646\\u0645\\u0627",
+  "codepoints": "U+0628 U+064A U+0646 U+0645 U+0627",
+  "variant": "While",
+  "variant_raw": "Token::While",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 330,
+  "key": "طالما",
+  "key_esc": "\\u0637\\u0627\\u0644\\u0645\\u0627",
+  "codepoints": "U+0637 U+0627 U+0644 U+0645 U+0627",
+  "variant": "While",
+  "variant_raw": "Token::While",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 331,
+  "key": "كرر",
+  "key_esc": "\\u0643\\u0631\\u0631",
+  "codepoints": "U+0643 U+0631 U+0631",
+  "variant": "Repeat",
+  "variant_raw": "Token::Repeat",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 332,
+  "key": "صحيح",
+  "key_esc": "\\u0635\\u062d\\u064a\\u062d",
+  "codepoints": "U+0635 U+062D U+064A U+062D",
+  "variant": "True",
+  "variant_raw": "Token::True",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 333,
+  "key": "صح",
+  "key_esc": "\\u0635\\u062d",
+  "codepoints": "U+0635 U+062D",
+  "variant": "True",
+  "variant_raw": "Token::True",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 334,
+  "key": "نعم",
+  "key_esc": "\\u0646\\u0639\\u0645",
+  "codepoints": "U+0646 U+0639 U+0645",
+  "variant": "True",
+  "variant_raw": "Token::True",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 335,
+  "key": "خطا",
+  "key_esc": "\\u062e\\u0637\\u0627",
+  "codepoints": "U+062E U+0637 U+0627",
+  "variant": "False",
+  "variant_raw": "Token::False",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 336,
+  "key": "خطأ",
+  "key_esc": "\\u062e\\u0637\\u0623",
+  "codepoints": "U+062E U+0637 U+0623",
+  "variant": "False",
+  "variant_raw": "Token::False",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 337,
+  "key": "لا",
+  "key_esc": "\\u0644\\u0627",
+  "codepoints": "U+0644 U+0627",
+  "variant": "False",
+  "variant_raw": "Token::False",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 338,
+  "key": "كاذب",
+  "key_esc": "\\u0643\\u0627\\u0630\\u0628",
+  "codepoints": "U+0643 U+0627 U+0630 U+0628",
+  "variant": "False",
+  "variant_raw": "Token::False",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 339,
+  "key": "و",
+  "key_esc": "\\u0648",
+  "codepoints": "U+0648",
+  "variant": "And",
+  "variant_raw": "Token::And",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 340,
+  "key": "او",
+  "key_esc": "\\u0627\\u0648",
+  "codepoints": "U+0627 U+0648",
+  "variant": "Or",
+  "variant_raw": "Token::Or",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 341,
+  "key": "أو",
+  "key_esc": "\\u0623\\u0648",
+  "codepoints": "U+0623 U+0648",
+  "variant": "Or",
+  "variant_raw": "Token::Or",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 342,
+  "key": "اكسر",
+  "key_esc": "\\u0627\\u0643\\u0633\\u0631",
+  "codepoints": "U+0627 U+0643 U+0633 U+0631",
+  "variant": "Break",
+  "variant_raw": "Token::Break",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 343,
+  "key": "أكمل",
+  "key_esc": "\\u0623\\u0643\\u0645\\u0644",
+  "codepoints": "U+0623 U+0643 U+0645 U+0644",
+  "variant": "Continue",
+  "variant_raw": "Token::Continue",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 344,
+  "key": "اكمل",
+  "key_esc": "\\u0627\\u0643\\u0645\\u0644",
+  "codepoints": "U+0627 U+0643 U+0645 U+0644",
+  "variant": "Continue",
+  "variant_raw": "Token::Continue",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 345,
+  "key": "ليس",
+  "key_esc": "\\u0644\\u064a\\u0633",
+  "codepoints": "U+0644 U+064A U+0633",
+  "variant": "Not",
+  "variant_raw": "Token::Not",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 346,
+  "key": "خارجي",
+  "key_esc": "\\u062e\\u0627\\u0631\\u062c\\u064a",
+  "codepoints": "U+062E U+0627 U+0631 U+062C U+064A",
+  "variant": "Extern",
+  "variant_raw": "Token::Extern",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 347,
+  "key": "ادخل",
+  "key_esc": "\\u0627\\u062f\\u062e\\u0644",
+  "codepoints": "U+0627 U+062F U+062E U+0644",
+  "variant": "Input",
+  "variant_raw": "Token::Input",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 348,
+  "key": "لكل",
+  "key_esc": "\\u0644\\u0643\\u0644",
+  "codepoints": "U+0644 U+0643 U+0644",
+  "variant": "For",
+  "variant_raw": "Token::For",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 349,
+  "key": "لِ",
+  "key_esc": "\\u0644\\u0650",
+  "codepoints": "U+0644 U+0650",
+  "variant": "For",
+  "variant_raw": "Token::For",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 350,
+  "key": "من",
+  "key_esc": "\\u0645\\u0646",
+  "codepoints": "U+0645 U+0646",
+  "variant": "From",
+  "variant_raw": "Token::From",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 351,
+  "key": "الي",
+  "key_esc": "\\u0627\\u0644\\u064a",
+  "codepoints": "U+0627 U+0644 U+064A",
+  "variant": "To",
+  "variant_raw": "Token::To",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 352,
+  "key": "إلى",
+  "key_esc": "\\u0625\\u0644\\u0649",
+  "codepoints": "U+0625 U+0644 U+0649",
+  "variant": "To",
+  "variant_raw": "Token::To",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 353,
+  "key": "الی",
+  "key_esc": "\\u0627\\u0644\\u06cc",
+  "codepoints": "U+0627 U+0644 U+06CC",
+  "variant": "To",
+  "variant_raw": "Token::To",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 354,
+  "key": "إلي",
+  "key_esc": "\\u0625\\u0644\\u064a",
+  "codepoints": "U+0625 U+0644 U+064A",
+  "variant": "To",
+  "variant_raw": "Token::To",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 355,
+  "key": "هيكل",
+  "key_esc": "\\u0647\\u064a\\u0643\\u0644",
+  "codepoints": "U+0647 U+064A U+0643 U+0644",
+  "variant": "Struct",
+  "variant_raw": "Token::Struct",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 356,
+  "key": "هيكلة",
+  "key_esc": "\\u0647\\u064a\\u0643\\u0644\\u0629",
+  "codepoints": "U+0647 U+064A U+0643 U+0644 U+0629",
+  "variant": "Struct",
+  "variant_raw": "Token::Struct",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 357,
+  "key": "هيكله",
+  "key_esc": "\\u0647\\u064a\\u0643\\u0644\\u0647",
+  "codepoints": "U+0647 U+064A U+0643 U+0644 U+0647",
+  "variant": "Struct",
+  "variant_raw": "Token::Struct",
+  "payload": null,
+  "comment": "Normalized version of هِيكلَة"
+ },
+ {
+  "line": 358,
+  "key": "هياكل",
+  "key_esc": "\\u0647\\u064a\\u0627\\u0643\\u0644",
+  "codepoints": "U+0647 U+064A U+0627 U+0643 U+0644",
+  "variant": "Struct",
+  "variant_raw": "Token::Struct",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 359,
+  "key": "نوع",
+  "key_esc": "\\u0646\\u0648\\u0639",
+  "codepoints": "U+0646 U+0648 U+0639",
+  "variant": "Enum",
+  "variant_raw": "Token::Enum",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 360,
+  "key": "نوع",
+  "key_esc": "\\u0646\\u0648\\u0639",
+  "codepoints": "U+0646 U+0648 U+0639",
+  "variant": "Enum",
+  "variant_raw": "Token::Enum",
+  "payload": null,
+  "comment": "Also normalized version"
+ },
+ {
+  "line": 361,
+  "key": "طابق",
+  "key_esc": "\\u0637\\u0627\\u0628\\u0642",
+  "codepoints": "U+0637 U+0627 U+0628 U+0642",
+  "variant": "Match",
+  "variant_raw": "Token::Match",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 362,
+  "key": "مطابقه",
+  "key_esc": "\\u0645\\u0637\\u0627\\u0628\\u0642\\u0647",
+  "codepoints": "U+0645 U+0637 U+0627 U+0628 U+0642 U+0647",
+  "variant": "Match",
+  "variant_raw": "Token::Match",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 363,
+  "key": "اختر",
+  "key_esc": "\\u0627\\u062e\\u062a\\u0631",
+  "codepoints": "U+0627 U+062E U+062A U+0631",
+  "variant": "Switch",
+  "variant_raw": "Token::Switch",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 364,
+  "key": "حسب",
+  "key_esc": "\\u062d\\u0633\\u0628",
+  "codepoints": "U+062D U+0633 U+0628",
+  "variant": "Switch",
+  "variant_raw": "Token::Switch",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 365,
+  "key": "switch",
+  "key_esc": "switch",
+  "codepoints": "U+0073 U+0077 U+0069 U+0074 U+0063 U+0068",
+  "variant": "Switch",
+  "variant_raw": "Token::Switch",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 366,
+  "key": "حالة",
+  "key_esc": "\\u062d\\u0627\\u0644\\u0629",
+  "codepoints": "U+062D U+0627 U+0644 U+0629",
+  "variant": "Case",
+  "variant_raw": "Token::Case",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 367,
+  "key": "حاله",
+  "key_esc": "\\u062d\\u0627\\u0644\\u0647",
+  "codepoints": "U+062D U+0627 U+0644 U+0647",
+  "variant": "Case",
+  "variant_raw": "Token::Case",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 368,
+  "key": "case",
+  "key_esc": "case",
+  "codepoints": "U+0063 U+0061 U+0073 U+0065",
+  "variant": "Case",
+  "variant_raw": "Token::Case",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 369,
+  "key": "افتراضي",
+  "key_esc": "\\u0627\\u0641\\u062a\\u0631\\u0627\\u0636\\u064a",
+  "codepoints": "U+0627 U+0641 U+062A U+0631 U+0627 U+0636 U+064A",
+  "variant": "Default",
+  "variant_raw": "Token::Default",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 370,
+  "key": "default",
+  "key_esc": "default",
+  "codepoints": "U+0064 U+0065 U+0066 U+0061 U+0075 U+006C U+0074",
+  "variant": "Default",
+  "variant_raw": "Token::Default",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 371,
+  "key": "تنفيذ",
+  "key_esc": "\\u062a\\u0646\\u0641\\u064a\\u0630",
+  "codepoints": "U+062A U+0646 U+0641 U+064A U+0630",
+  "variant": "Impl",
+  "variant_raw": "Token::Impl",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 372,
+  "key": "جرب",
+  "key_esc": "\\u062c\\u0631\\u0628",
+  "codepoints": "U+062C U+0631 U+0628",
+  "variant": "Try",
+  "variant_raw": "Token::Try",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 373,
+  "key": "التقط",
+  "key_esc": "\\u0627\\u0644\\u062a\\u0642\\u0637",
+  "codepoints": "U+0627 U+0644 U+062A U+0642 U+0637",
+  "variant": "Catch",
+  "variant_raw": "Token::Catch",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 374,
+  "key": "رم",
+  "key_esc": "\\u0631\\u0645",
+  "codepoints": "U+0631 U+0645",
+  "variant": "Throw",
+  "variant_raw": "Token::Throw",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 375,
+  "key": "رمّ",
+  "key_esc": "\\u0631\\u0645\\u0651",
+  "codepoints": "U+0631 U+0645 U+0651",
+  "variant": "Throw",
+  "variant_raw": "Token::Throw",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 376,
+  "key": "ك",
+  "key_esc": "\\u0643",
+  "codepoints": "U+0643",
+  "variant": "As",
+  "variant_raw": "Token::As",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 377,
+  "key": "كـ",
+  "key_esc": "\\u0643\\u0640",
+  "codepoints": "U+0643 U+0640",
+  "variant": "As",
+  "variant_raw": "Token::As",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 378,
+  "key": "as",
+  "key_esc": "as",
+  "codepoints": "U+0061 U+0073",
+  "variant": "As",
+  "variant_raw": "Token::As",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 379,
+  "key": "كـ_غير_آمن",
+  "key_esc": "\\u0643\\u0640_\\u063a\\u064a\\u0631_\\u0622\\u0645\\u0646",
+  "codepoints": "U+0643 U+0640 U+005F U+063A U+064A U+0631 U+005F U+0622 U+0645 U+0646",
+  "variant": "AsUnsafe",
+  "variant_raw": "Token::AsUnsafe",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 380,
+  "key": "كـ_غير_امن",
+  "key_esc": "\\u0643\\u0640_\\u063a\\u064a\\u0631_\\u0627\\u0645\\u0646",
+  "codepoints": "U+0643 U+0640 U+005F U+063A U+064A U+0631 U+005F U+0627 U+0645 U+0646",
+  "variant": "AsUnsafe",
+  "variant_raw": "Token::AsUnsafe",
+  "payload": null,
+  "comment": "Normalized (hamza alef -> alef)"
+ },
+ {
+  "line": 381,
+  "key": "ثابت",
+  "key_esc": "\\u062b\\u0627\\u0628\\u062a",
+  "codepoints": "U+062B U+0627 U+0628 U+062A",
+  "variant": "Const",
+  "variant_raw": "Token::Const",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 382,
+  "key": "تزامني",
+  "key_esc": "\\u062a\\u0632\\u0627\\u0645\\u0646\\u064a",
+  "codepoints": "U+062A U+0632 U+0627 U+0645 U+0646 U+064A",
+  "variant": "Async",
+  "variant_raw": "Token::Async",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 383,
+  "key": "تزامن",
+  "key_esc": "\\u062a\\u0632\\u0627\\u0645\\u0646",
+  "codepoints": "U+062A U+0632 U+0627 U+0645 U+0646",
+  "variant": "Async",
+  "variant_raw": "Token::Async",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 384,
+  "key": "انتظر",
+  "key_esc": "\\u0627\\u0646\\u062a\\u0638\\u0631",
+  "codepoints": "U+0627 U+0646 U+062A U+0638 U+0631",
+  "variant": "Await",
+  "variant_raw": "Token::Await",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 385,
+  "key": "صفة",
+  "key_esc": "\\u0635\\u0641\\u0629",
+  "codepoints": "U+0635 U+0641 U+0629",
+  "variant": "Trait",
+  "variant_raw": "Token::Trait",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 386,
+  "key": "واجهة",
+  "key_esc": "\\u0648\\u0627\\u062c\\u0647\\u0629",
+  "codepoints": "U+0648 U+0627 U+062C U+0647 U+0629",
+  "variant": "Trait",
+  "variant_raw": "Token::Trait",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 387,
+  "key": "صفه",
+  "key_esc": "\\u0635\\u0641\\u0647",
+  "codepoints": "U+0635 U+0641 U+0647",
+  "variant": "Trait",
+  "variant_raw": "Token::Trait",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 388,
+  "key": "واجهه",
+  "key_esc": "\\u0648\\u0627\\u062c\\u0647\\u0647",
+  "codepoints": "U+0648 U+0627 U+062C U+0647 U+0647",
+  "variant": "Trait",
+  "variant_raw": "Token::Trait",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 389,
+  "key": "صنف",
+  "key_esc": "\\u0635\\u0646\\u0641",
+  "codepoints": "U+0635 U+0646 U+0641",
+  "variant": "TypeAlias",
+  "variant_raw": "Token::TypeAlias",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 390,
+  "key": "تطبيق",
+  "key_esc": "\\u062a\\u0637\\u0628\\u064a\\u0642",
+  "codepoints": "U+062A U+0637 U+0628 U+064A U+0642",
+  "variant": "ImplTrait",
+  "variant_raw": "Token::ImplTrait",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 391,
+  "key": "عام",
+  "key_esc": "\\u0639\\u0627\\u0645",
+  "codepoints": "U+0639 U+0627 U+0645",
+  "variant": "Public",
+  "variant_raw": "Token::Public",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 392,
+  "key": "استورد",
+  "key_esc": "\\u0627\\u0633\\u062a\\u0648\\u0631\\u062f",
+  "codepoints": "U+0627 U+0633 U+062A U+0648 U+0631 U+062F",
+  "variant": "Import",
+  "variant_raw": "Token::Import",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 394,
+  "key": "dyn",
+  "key_esc": "dyn",
+  "codepoints": "U+0064 U+0079 U+006E",
+  "variant": "Dyn",
+  "variant_raw": "Token::Dyn",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 396,
+  "key": "غلاق",
+  "key_esc": "\\u063a\\u0644\\u0627\\u0642",
+  "codepoints": "U+063A U+0644 U+0627 U+0642",
+  "variant": "Closure",
+  "variant_raw": "Token::Closure",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 397,
+  "key": "closure",
+  "key_esc": "closure",
+  "codepoints": "U+0063 U+006C U+006F U+0073 U+0075 U+0072 U+0065",
+  "variant": "Closure",
+  "variant_raw": "Token::Closure",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 398,
+  "key": "fn",
+  "key_esc": "fn",
+  "codepoints": "U+0066 U+006E",
+  "variant": "Closure",
+  "variant_raw": "Token::Closure",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 400,
+  "key": "نقل",
+  "key_esc": "\\u0646\\u0642\\u0644",
+  "codepoints": "U+0646 U+0642 U+0644",
+  "variant": "Move",
+  "variant_raw": "Token::Move",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 401,
+  "key": "move",
+  "key_esc": "move",
+  "codepoints": "U+006D U+006F U+0076 U+0065",
+  "variant": "Move",
+  "variant_raw": "Token::Move",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 403,
+  "key": "بعض",
+  "key_esc": "\\u0628\\u0639\\u0636",
+  "codepoints": "U+0628 U+0639 U+0636",
+  "variant": "Some",
+  "variant_raw": "Token::Some",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 404,
+  "key": "some",
+  "key_esc": "some",
+  "codepoints": "U+0073 U+006F U+006D U+0065",
+  "variant": "Some",
+  "variant_raw": "Token::Some",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 405,
+  "key": "فارغ",
+  "key_esc": "\\u0641\\u0627\\u0631\\u063a",
+  "codepoints": "U+0641 U+0627 U+0631 U+063A",
+  "variant": "Null",
+  "variant_raw": "Token::Null",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 406,
+  "key": "لا_شئ",
+  "key_esc": "\\u0644\\u0627_\\u0634\\u0626",
+  "codepoints": "U+0644 U+0627 U+005F U+0634 U+0626",
+  "variant": "None",
+  "variant_raw": "Token::None",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 407,
+  "key": "لا_شيء",
+  "key_esc": "\\u0644\\u0627_\\u0634\\u064a\\u0621",
+  "codepoints": "U+0644 U+0627 U+005F U+0634 U+064A U+0621",
+  "variant": "None",
+  "variant_raw": "Token::None",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 408,
+  "key": "لا_شىء",
+  "key_esc": "\\u0644\\u0627_\\u0634\\u0649\\u0621",
+  "codepoints": "U+0644 U+0627 U+005F U+0634 U+0649 U+0621",
+  "variant": "None",
+  "variant_raw": "Token::None",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 409,
+  "key": "none",
+  "key_esc": "none",
+  "codepoints": "U+006E U+006F U+006E U+0065",
+  "variant": "None",
+  "variant_raw": "Token::None",
+  "payload": null,
+  "comment": ""
+ },
+ {
+  "line": 411,
+  "key": "فراغ",
+  "key_esc": "\\u0641\\u0631\\u0627\\u063a",
+  "codepoints": "U+0641 U+0631 U+0627 U+063A",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"فراغ\".to_string())",
+  "payload": "فراغ",
+  "comment": ""
+ },
+ {
+  "line": 412,
+  "key": "عدد",
+  "key_esc": "\\u0639\\u062f\\u062f",
+  "codepoints": "U+0639 U+062F U+062F",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"عدد\".to_string())",
+  "payload": "عدد",
+  "comment": ""
+ },
+ {
+  "line": 413,
+  "key": "نص",
+  "key_esc": "\\u0646\\u0635",
+  "codepoints": "U+0646 U+0635",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"نص\".to_string())",
+  "payload": "نص",
+  "comment": ""
+ },
+ {
+  "line": 414,
+  "key": "منطقي",
+  "key_esc": "\\u0645\\u0646\\u0637\\u0642\\u064a",
+  "codepoints": "U+0645 U+0646 U+0637 U+0642 U+064A",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"منطقي\".to_string())",
+  "payload": "منطقي",
+  "comment": ""
+ },
+ {
+  "line": 415,
+  "key": "فارغ_نوع",
+  "key_esc": "\\u0641\\u0627\\u0631\\u063a_\\u0646\\u0648\\u0639",
+  "codepoints": "U+0641 U+0627 U+0631 U+063A U+005F U+0646 U+0648 U+0639",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"فراغ\".to_string())",
+  "payload": "فراغ",
+  "comment": ""
+ },
+ {
+  "line": 416,
+  "key": "عدد_صحيح",
+  "key_esc": "\\u0639\\u062f\\u062f_\\u0635\\u062d\\u064a\\u062d",
+  "codepoints": "U+0639 U+062F U+062F U+005F U+0635 U+062D U+064A U+062D",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"عدد\".to_string())",
+  "payload": "عدد",
+  "comment": ""
+ },
+ {
+  "line": 417,
+  "key": "رقم",
+  "key_esc": "\\u0631\\u0642\\u0645",
+  "codepoints": "U+0631 U+0642 U+0645",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"رقم\".to_string())",
+  "payload": "رقم",
+  "comment": ""
+ },
+ {
+  "line": 418,
+  "key": "حرف",
+  "key_esc": "\\u062d\\u0631\\u0641",
+  "codepoints": "U+062D U+0631 U+0641",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"حرف\".to_string())",
+  "payload": "حرف",
+  "comment": ""
+ },
+ {
+  "line": 419,
+  "key": "بايت",
+  "key_esc": "\\u0628\\u0627\\u064a\\u062a",
+  "codepoints": "U+0628 U+0627 U+064A U+062A",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"بايت\".to_string())",
+  "payload": "بايت",
+  "comment": ""
+ },
+ {
+  "line": 421,
+  "key": "نتيجة",
+  "key_esc": "\\u0646\\u062a\\u064a\\u062c\\u0629",
+  "codepoints": "U+0646 U+062A U+064A U+062C U+0629",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"نتيجة\".to_string())",
+  "payload": "نتيجة",
+  "comment": ""
+ },
+ {
+  "line": 422,
+  "key": "نتيجه",
+  "key_esc": "\\u0646\\u062a\\u064a\\u062c\\u0647",
+  "codepoints": "U+0646 U+062A U+064A U+062C U+0647",
+  "variant": "Type",
+  "variant_raw": "Token::Type(\"نتيجه\".to_string())",
+  "payload": "نتيجه",
+  "comment": ""
+ }
+]

@@ -16,11 +16,11 @@ use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VerifierLevel {
-    Structural,    // Level 1
-    Ownership,     // Level 2
-    SSA,           // Level 3
-    Optimization,  // Level 4
-    Backend,       // Level 5
+    Structural,   // Level 1
+    Ownership,    // Level 2
+    SSA,          // Level 3
+    Optimization, // Level 4
+    Backend,      // Level 5
 }
 
 impl VerifierLevel {
@@ -217,8 +217,14 @@ pub fn validate_structural(mir: &MirFunction) -> ValidationResult {
             for &l in &all_locals {
                 if l >= mir.locals.len() {
                     errors.push(ValidationError::at(
-                        &format!("Block {} references local {} but only {} locals declared", i, l, mir.locals.len()),
-                        i, j,
+                        &format!(
+                            "Block {} references local {} but only {} locals declared",
+                            i,
+                            l,
+                            mir.locals.len()
+                        ),
+                        i,
+                        j,
                     ));
                 }
             }
@@ -227,7 +233,12 @@ pub fn validate_structural(mir: &MirFunction) -> ValidationResult {
         for &l in &op_locals {
             if l >= mir.locals.len() {
                 errors.push(ValidationError::at_block(
-                    &format!("Block {} terminator references local {} but only {} locals declared", i, l, mir.locals.len()),
+                    &format!(
+                        "Block {} terminator references local {} but only {} locals declared",
+                        i,
+                        l,
+                        mir.locals.len()
+                    ),
                     i,
                 ));
             }
@@ -238,15 +249,20 @@ pub fn validate_structural(mir: &MirFunction) -> ValidationResult {
     let reachable = compute_reachable_blocks(mir);
     for (i, _) in mir.blocks.iter().enumerate() {
         if !reachable.contains(&i) && i != mir.entry {
-            warnings.push(format!("Block {} is dead (unreachable from entry {})", i, mir.entry));
+            warnings.push(format!(
+                "Block {} is dead (unreachable from entry {})",
+                i, mir.entry
+            ));
         }
     }
 
     // 5. كتلة الدخول
     if mir.entry >= mir.blocks.len() {
-        errors.push(ValidationError::new(
-            &format!("Entry block {} out of range (only {} blocks)", mir.entry, mir.blocks.len()),
-        ));
+        errors.push(ValidationError::new(&format!(
+            "Entry block {} out of range (only {} blocks)",
+            mir.entry,
+            mir.blocks.len()
+        )));
     }
 
     // 6. SwitchInt يجب أن يحتوي على target واحد على الأقل
@@ -289,11 +305,15 @@ pub fn validate_structural(mir: &MirFunction) -> ValidationResult {
     check_critical_edges(mir, &mut warnings);
 
     // 11. StorageLive/StorageDead توازن
-    let live_count: usize = mir.blocks.iter()
+    let live_count: usize = mir
+        .blocks
+        .iter()
         .flat_map(|b| b.instructions.iter())
         .filter(|i| matches!(i, Instruction::StorageLive(_)))
         .count();
-    let dead_count: usize = mir.blocks.iter()
+    let dead_count: usize = mir
+        .blocks
+        .iter()
         .flat_map(|b| b.instructions.iter())
         .filter(|i| matches!(i, Instruction::StorageDead(_)))
         .count();
@@ -306,9 +326,11 @@ pub fn validate_structural(mir: &MirFunction) -> ValidationResult {
 
     // 12. param_count
     if mir.param_count > mir.locals.len() {
-        errors.push(ValidationError::new(
-            &format!("param_count {} exceeds locals count {}", mir.param_count, mir.locals.len()),
-        ));
+        errors.push(ValidationError::new(&format!(
+            "param_count {} exceeds locals count {}",
+            mir.param_count,
+            mir.locals.len()
+        )));
     }
 
     r.errors = errors;
@@ -326,19 +348,19 @@ pub fn validate_ownership(mir: &MirFunction) -> ValidationResult {
     let reachable = compute_reachable_blocks(mir);
 
     let errors = check_ownership_invariants(mir, &reachable);
-    let (r_errors, r_warnings): (Vec<_>, Vec<_>) = errors.into_iter()
+    let (r_errors, r_warnings): (Vec<_>, Vec<_>) = errors
+        .into_iter()
         .partition(|e| e.message.contains("used after move") || e.message.contains("moved after"));
 
-    r.errors = r_errors.into_iter()
+    r.errors = r_errors
+        .into_iter()
         .map(|e| ValidationError {
             message: e.message,
             block: e.block,
             instruction: e.instruction,
         })
         .collect();
-    r.warnings = r_warnings.into_iter()
-        .map(|e| e.message)
-        .collect();
+    r.warnings = r_warnings.into_iter().map(|e| e.message).collect();
     r.valid = r.errors.is_empty();
     r
 }
@@ -376,7 +398,11 @@ pub fn validate_ssa(mir: &MirFunction) -> ValidationResult {
     // 2. فحص φ nodes (إذا وجدت)
     for (_bi, block) in mir.blocks.iter().enumerate() {
         for (_ii, instr) in block.instructions.iter().enumerate() {
-            if let Instruction::Assign(_place, Rvalue::Use(_, Operand::Constant(_, Constant::Int(_)))) = instr {
+            if let Instruction::Assign(
+                _place,
+                Rvalue::Use(_, Operand::Constant(_, Constant::Int(_))),
+            ) = instr
+            {
                 // نمط بسيط للتحقق — يمكن توسيعه
             }
         }
@@ -487,9 +513,13 @@ pub fn print_validation_results(name: Option<&str>, results: &[ValidationResult]
     }
     for r in results {
         let status = if r.valid { "✅" } else { "❌" };
-        println!("    {} Level {} ({}): {} أخطاء, {} تحذيرات",
-            status, r.level.level(), r.level.name(),
-            r.errors.len(), r.warnings.len(),
+        println!(
+            "    {} Level {} ({}): {} أخطاء, {} تحذيرات",
+            status,
+            r.level.level(),
+            r.level.name(),
+            r.errors.len(),
+            r.warnings.len(),
         );
         for e in &r.errors {
             let loc = match (e.block, e.instruction) {
@@ -512,7 +542,9 @@ pub fn print_validation_results(name: Option<&str>, results: &[ValidationResult]
 fn terminator_targets(term: &Terminator) -> Vec<BlockId> {
     match term {
         Terminator::Goto(target) => vec![*target],
-        Terminator::SwitchInt { targets, otherwise, .. } => {
+        Terminator::SwitchInt {
+            targets, otherwise, ..
+        } => {
             let mut v: Vec<BlockId> = targets.iter().map(|(_, t)| *t).collect();
             v.push(*otherwise);
             v
@@ -522,21 +554,31 @@ fn terminator_targets(term: &Terminator) -> Vec<BlockId> {
         }
         Terminator::Return { .. } | Terminator::Unreachable => vec![],
         Terminator::DropAndContinue(_, target) => vec![*target],
-        Terminator::Throw { catch_block, cleanup_block, .. } => {
+        Terminator::Throw {
+            catch_block,
+            cleanup_block,
+            ..
+        } => {
             vec![*catch_block, *cleanup_block]
         }
         Terminator::TailCall { .. } => vec![],
         Terminator::Yield { resume, drop, .. } => {
             let mut v = vec![*resume];
-            if let Some(d) = drop { v.push(*d); }
+            if let Some(d) = drop {
+                v.push(*d);
+            }
             v
         }
         Terminator::InlineAsm { target, unwind, .. } => {
             let mut v = vec![*target];
-            if let Some(u) = unwind { v.push(*u); }
+            if let Some(u) = unwind {
+                v.push(*u);
+            }
             v
         }
-        Terminator::CoroutineDrop { continue_target, .. } => {
+        Terminator::CoroutineDrop {
+            continue_target, ..
+        } => {
             vec![*continue_target]
         }
         Terminator::Break { target } => vec![*target],
@@ -548,7 +590,12 @@ fn terminator_locals(term: &Terminator) -> Vec<LocalId> {
     match term {
         Terminator::Goto(_) => vec![],
         Terminator::SwitchInt { discr, .. } => operand_locals(discr),
-        Terminator::Call { func, args, destination, .. } => {
+        Terminator::Call {
+            func,
+            args,
+            destination,
+            ..
+        } => {
             let mut v = operand_locals(func);
             for a in args {
                 v.extend(operand_locals(a));
@@ -558,9 +605,7 @@ fn terminator_locals(term: &Terminator) -> Vec<LocalId> {
             }
             v
         }
-        Terminator::Return { value } => {
-            value.as_ref().map(operand_locals).unwrap_or_default()
-        }
+        Terminator::Return { value } => value.as_ref().map(operand_locals).unwrap_or_default(),
         Terminator::Unreachable => vec![],
         Terminator::DropAndContinue(place, _) => place_locals(place),
         Terminator::Throw { value, .. } => operand_locals(value),
@@ -591,7 +636,11 @@ fn inline_asm_operand_locals(op: &crate::mir::InlineAsmOperand) -> Vec<LocalId> 
         crate::mir::InlineAsmOperand::Out { place, .. } => {
             place.as_ref().map(|p| place_locals(p)).unwrap_or_default()
         }
-        crate::mir::InlineAsmOperand::InOut { in_value, out_place, .. } => {
+        crate::mir::InlineAsmOperand::InOut {
+            in_value,
+            out_place,
+            ..
+        } => {
             let mut v = operand_locals(in_value);
             if let Some(p) = out_place {
                 v.extend(place_locals(p));
@@ -622,7 +671,7 @@ fn instruction_uses(instr: &Instruction) -> Vec<LocalId> {
     match instr {
         Instruction::StorageLive(_) | Instruction::StorageDead(_) => vec![],
         Instruction::Assign(_, rvalue) => rvalue_locals(rvalue),
-        Instruction::Drop(place) => place_locals(place),
+        Instruction::Drop(place, _) => place_locals(place),
     }
 }
 
@@ -630,7 +679,7 @@ fn instruction_storage_effects(instr: &Instruction) -> Vec<(LocalId, bool)> {
     match instr {
         Instruction::StorageLive(l) => vec![(*l, true)],
         Instruction::StorageDead(l) => vec![(*l, false)],
-        Instruction::Assign(_, _) | Instruction::Drop(_) => vec![],
+        Instruction::Assign(_, _) | Instruction::Drop(_, _) => vec![],
     }
 }
 
@@ -645,15 +694,28 @@ fn rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
         }
         Rvalue::UnaryOp(_, _, op) => operand_locals(op),
         Rvalue::Cast(_, op, _) => operand_locals(op),
-        Rvalue::FieldAccess { result_ty: _, object, .. } => operand_locals(object),
-        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+        Rvalue::FieldAccess {
+            result_ty: _,
+            object,
+            ..
+        } => operand_locals(object),
+        Rvalue::StructConstruct {
+            result_ty: _,
+            fields,
+            ..
+        } => {
             let mut v = Vec::new();
             for (_, op) in fields {
                 v.extend(operand_locals(op));
             }
             v
         }
-        Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+        Rvalue::VirtualCall {
+            receiver,
+            vtable,
+            args,
+            ..
+        } => {
             let mut v = place_locals(receiver);
             v.extend(place_locals(vtable));
             for arg in args {
@@ -711,9 +773,12 @@ fn check_values_defined_before_use(
                     let can_be_param = local < mir.param_count;
                     if !can_be_param {
                         errors.push(ValidationError::at(
-                            &format!("Local {} used before being defined at b{}:{}",
-                                local, block_id, instr_id),
-                            block_id, instr_id,
+                            &format!(
+                                "Local {} used before being defined at b{}:{}",
+                                local, block_id, instr_id
+                            ),
+                            block_id,
+                            instr_id,
                         ));
                     }
                 }
@@ -725,8 +790,10 @@ fn check_values_defined_before_use(
         for &local in &term_reads {
             if !defined_locals.contains(&local) && local >= mir.param_count {
                 errors.push(ValidationError::at_block(
-                    &format!("Local {} used before being defined in b{} terminator",
-                        local, block_id),
+                    &format!(
+                        "Local {} used before being defined in b{} terminator",
+                        local, block_id
+                    ),
                     block_id,
                 ));
             }
@@ -756,9 +823,7 @@ fn terminator_reads_only(term: &Terminator) -> Vec<LocalId> {
             // destination is a write, NOT a read — exclude it
             v
         }
-        Terminator::Return { value } => {
-            value.as_ref().map(operand_locals).unwrap_or_default()
-        }
+        Terminator::Return { value } => value.as_ref().map(operand_locals).unwrap_or_default(),
         Terminator::Unreachable => vec![],
         Terminator::DropAndContinue(place, _) => place_locals(place),
         Terminator::Throw { value, .. } => operand_locals(value),
@@ -838,7 +903,10 @@ fn check_ownership_invariants(
                 for &local in &used_locals {
                     if moved_locals.contains(&local) {
                         errors.push(crate::mir_validator::MirValidationError {
-                            message: format!("Local {} used after move at b{}:{}", local, block_id, instr_id),
+                            message: format!(
+                                "Local {} used after move at b{}:{}",
+                                local, block_id, instr_id
+                            ),
                             block: Some(block_id),
                             instruction: Some(instr_id),
                         });
@@ -853,7 +921,7 @@ fn check_ownership_invariants(
                 // 3) إعادة تعيين → أزل من moved set
                 let Place::Local { local, .. } = place;
                 moved_locals.remove(local);
-            } else if let Instruction::Drop(place) = instr {
+            } else if let Instruction::Drop(place, _) = instr {
                 moved_locals.remove(&place.local());
             }
         }
@@ -863,7 +931,10 @@ fn check_ownership_invariants(
         for &local in &term_reads {
             if moved_locals.contains(&local) {
                 errors.push(crate::mir_validator::MirValidationError {
-                    message: format!("Local {} used after move in b{} terminator", local, block_id),
+                    message: format!(
+                        "Local {} used after move in b{} terminator",
+                        local, block_id
+                    ),
                     block: Some(block_id),
                     instruction: Some(block.instructions.len()),
                 });
@@ -894,7 +965,11 @@ mod tests {
     fn test_structural_valid() {
         let mir = make_simple_function();
         let r = validate_structural(&mir);
-        assert!(r.valid, "Empty function should pass structural: {:?}", r.errors);
+        assert!(
+            r.valid,
+            "Empty function should pass structural: {:?}",
+            r.errors
+        );
     }
 
     #[test]
@@ -1020,8 +1095,12 @@ mod tests {
             b.terminator = Terminator::Return { value: None };
         }
 
-        let results = validate_mir_at_levels(&mir, &[VerifierLevel::Structural, VerifierLevel::Ownership]);
-        assert!(all_levels_valid(&results), "Complex valid CFG should pass all levels");
+        let results =
+            validate_mir_at_levels(&mir, &[VerifierLevel::Structural, VerifierLevel::Ownership]);
+        assert!(
+            all_levels_valid(&results),
+            "Complex valid CFG should pass all levels"
+        );
     }
 
     #[test]
@@ -1054,7 +1133,9 @@ mod tests {
 
         let r = validate_structural(&mir);
         assert!(r.valid, "Critical edge should be a warning, not error");
-        assert!(r.warnings.iter().any(|w| w.contains("Critical edge")),
-            "Should warn about critical edge");
+        assert!(
+            r.warnings.iter().any(|w| w.contains("Critical edge")),
+            "Should warn about critical edge"
+        );
     }
 }

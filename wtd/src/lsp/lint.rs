@@ -55,7 +55,12 @@ impl SourceSpanResolver for ManagerResolver<'_> {
         let file = self.sm.get(span.file)?;
         let sl = file.line_col(span.start)?;
         let el = file.line_col(span.end).unwrap_or(sl);
-        Some((sl.line as usize, sl.column as usize, el.line as usize, el.column as usize))
+        Some((
+            sl.line as usize,
+            sl.column as usize,
+            el.line as usize,
+            el.column as usize,
+        ))
     }
 }
 
@@ -65,11 +70,8 @@ fn analyze_inner(source: &str, uri: &str) -> Vec<ToolingDiagnostic> {
     sm.add_file_with_id(file_id, std::path::PathBuf::from(uri), source.to_string());
 
     let mut session = crate::compiler_session::CompilerSession::default();
-    let mut parser = crate::parser::Parser::new(
-        crate::lexer::Lexer::new(source),
-        &mut session,
-        file_id,
-    );
+    let mut parser =
+        crate::parser::Parser::new(crate::lexer::Lexer::new(source), &mut session, file_id);
     let program = parser.parse_program();
 
     let converter = Utf16Converter::new(source);
@@ -78,7 +80,11 @@ fn analyze_inner(source: &str, uri: &str) -> Vec<ToolingDiagnostic> {
     // ── Stage 1: parser errors (real byte positions) ──────────────────────
     if !parser.errors().is_empty() {
         for (i, msg) in parser.errors().iter().enumerate() {
-            let loc = parser.error_locations().get(i).copied().unwrap_or((0, 1, 1));
+            let loc = parser
+                .error_locations()
+                .get(i)
+                .copied()
+                .unwrap_or((0, 1, 1));
             let (line0, col0) = converter.byte_offset_to_utf16_pos(loc.0);
             let range = ToolingRange::new(line0, col0, line0, col0 + 1);
             diags.push(
@@ -154,9 +160,9 @@ fn analyze_inner(source: &str, uri: &str) -> Vec<ToolingDiagnostic> {
             .primary_span
             .map(|s| s.start.line.saturating_sub(1) as u32)
             .unwrap_or(0);
-        let matched = arena_semantic.iter().position(|(c, k, r)| {
-            *k == key || (*c == code && r.start_line == legacy_line0)
-        });
+        let matched = arena_semantic
+            .iter()
+            .position(|(c, k, r)| *k == key || (*c == code && r.start_line == legacy_line0));
         if let Some(pos) = matched {
             arena_semantic.remove(pos);
             continue;
@@ -177,6 +183,8 @@ fn analyze_inner(source: &str, uri: &str) -> Vec<ToolingDiagnostic> {
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
+    // AO-OWNERSHIP-SIGNATURE-AXIS-01: the same call axis the CLI uses.
+    pass.set_ownership_signatures(sema.ownership_signatures.clone());
     pass.set_spans(spans.clone());
 
     let mut sym_strs: HashMap<SymbolId, String> = HashMap::new();
@@ -187,8 +195,7 @@ fn analyze_inner(source: &str, uri: &str) -> Vec<ToolingDiagnostic> {
     pass.run(&arena, root, sym_strs.clone());
 
     for od in pass.diagnostics() {
-        if let Some(td) =
-            ownership_diag_to_tooling(od, &arena, &spans, &sym_strs, uri, &converter)
+        if let Some(td) = ownership_diag_to_tooling(od, &arena, &spans, &sym_strs, uri, &converter)
         {
             diags.push(td);
         }
@@ -217,11 +224,7 @@ fn normalize_message(msg: &str) -> String {
     chars.into_iter().collect()
 }
 
-fn legacy_diag_to_tooling(
-    d: &Diagnostic,
-    uri: &str,
-    range: ToolingRange,
-) -> ToolingDiagnostic {
+fn legacy_diag_to_tooling(d: &Diagnostic, uri: &str, range: ToolingRange) -> ToolingDiagnostic {
     ToolingDiagnostic::error(d.message.clone())
         .with_range(range)
         .with_code(stable_semantic_code(d))
@@ -232,8 +235,16 @@ fn legacy_span_range(d: &Diagnostic, conv: &Utf16Converter) -> Option<ToolingRan
     let span = d.primary_span?;
     let s_line0 = span.start.line.saturating_sub(1) as u32;
     let s_char = conv.char_col_to_utf16(span.start.line as u32, span.start.column as u32);
-    let e_line = if span.end.line == 0 { span.start.line } else { span.end.line };
-    let e_col = if span.end.column == 0 { span.start.column } else { span.end.column };
+    let e_line = if span.end.line == 0 {
+        span.start.line
+    } else {
+        span.end.line
+    };
+    let e_col = if span.end.column == 0 {
+        span.start.column
+    } else {
+        span.end.column
+    };
     let e_line0 = e_line.saturating_sub(1) as u32;
     let e_char = conv.char_col_to_utf16(e_line as u32, e_col as u32);
     let (el0, ec0) = normalize_end(s_line0, s_char, e_line0, e_char);
@@ -247,8 +258,16 @@ fn byte_span_to_range(sp: &Span, conv: &Utf16Converter) -> ToolingRange {
     }
     let s_line0 = sp.start_line.saturating_sub(1) as u32;
     let s_char = conv.byte_col_to_utf16(sp.start_line as u32, sp.start_column as u32);
-    let e_line = if sp.end_line == 0 { sp.start_line } else { sp.end_line };
-    let e_col = if sp.end_column == 0 { sp.start_column + 1 } else { sp.end_column };
+    let e_line = if sp.end_line == 0 {
+        sp.start_line
+    } else {
+        sp.end_line
+    };
+    let e_col = if sp.end_column == 0 {
+        sp.start_column + 1
+    } else {
+        sp.end_column
+    };
     let e_line0 = e_line.saturating_sub(1) as u32;
     let e_char = conv.byte_col_to_utf16(e_line as u32, e_col as u32);
     let (el0, ec0) = normalize_end(s_line0, s_char, e_line0, e_char);
@@ -289,7 +308,12 @@ fn arena_code(message: &str) -> String {
     if message.contains("غير معرّف") {
         return "E-UNKNOWN-NAME".into();
     }
-    if message.contains("تتطلب") || message.contains("لا يتطابق") || message.contains("أنواع") {
+    if message.contains("تتطلب")
+        || message.contains("لا يتطابق")
+        || message.contains("أنواع")
+        || message.contains("غير صالحة")
+        || message.contains("غير صالح")
+    {
         return "E-TYPE".into();
     }
     if message.contains("اقتراض") || message.contains("استعارة") {
@@ -324,20 +348,19 @@ fn ownership_diag_to_tooling(
     )
 }
 
-fn classify_ownership(
-    message: &str,
-    sym_strs: &HashMap<SymbolId, String>,
-) -> (String, String) {
+fn classify_ownership(message: &str, sym_strs: &HashMap<SymbolId, String>) -> (String, String) {
     let code = ownership_code(message);
     let var = extract_ownership_variable(message, sym_strs);
     let clean = match code {
         "E-USE-AFTER-MOVE" => {
-            format!("لا يمكن استخدام المتغير «{v}» بعد نقله (استخدام بعد النقل).", v = var)
+            format!(
+                "لا يمكن استخدام المتغير «{v}» بعد نقله (استخدام بعد النقل).",
+                v = var
+            )
         }
-        "E-USE-AFTER-PARTIAL-MOVE" => format!(
-            "استخدام المتغير «{v}» بعد نقل جزء منه (نقل جزئي).",
-            v = var
-        ),
+        "E-USE-AFTER-PARTIAL-MOVE" => {
+            format!("استخدام المتغير «{v}» بعد نقل جزء منه (نقل جزئي).", v = var)
+        }
         "E-BORROW-CONFLICT" => format!(
             "تعارض في الاقتراض على المتغير «{v}»: لا يمكن اقتراضه أو تعديله في نفس الوقت.",
             v = var
@@ -388,10 +411,7 @@ fn ownership_code(message: &str) -> &'static str {
 /// Pull the variable name out of a Debug repr like
 /// `MutateWhileBorrowed { variable: "س", ... }` (raw name) or
 /// `UseAfterMove { variable: SymbolId(3), ... }` (id into `sym_strs`).
-fn extract_ownership_variable(
-    message: &str,
-    sym_strs: &HashMap<SymbolId, String>,
-) -> String {
+fn extract_ownership_variable(message: &str, sym_strs: &HashMap<SymbolId, String>) -> String {
     let marker = "variable: ";
     if let Some(rel) = message.find(marker) {
         let rest = &message[rel + marker.len()..];
@@ -415,14 +435,43 @@ fn extract_symbol_name(message: &str) -> Option<usize> {
     while let Some(rel) = message[start..].find(marker) {
         let idx = start + rel;
         let rest = &message[idx + marker.len()..];
-        let digits: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
         if !digits.is_empty() {
             return digits.parse::<usize>().ok();
         }
         start = idx + marker.len();
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DX-2 regression: one invalid binary expression must yield exactly one
+    /// diagnostic, owned by the arena channel, carrying its exact UTF-16 span.
+    ///
+    /// Before the fix the arena message (`العملية '+' غير صالحة …`) fell back to
+    /// `E-SEMANTIC`; the legacy channel then added a second `E-TYPE` with the
+    /// bogus fallback range `0..1`. Two codes for one expression is the defect
+    /// `tests/dx2_lsp_gates.rs::type_mismatch_code` caught.
+    #[test]
+    fn one_type_mismatch_yields_one_diagnostic_at_the_expression() {
+        let diags = analyze("متغير س = 5 + \"مرحبا\"", "file:///test.sh");
+        let seen: Vec<(&Option<String>, &String)> =
+            diags.iter().map(|d| (&d.code, &d.message)).collect();
+        assert_eq!(diags.len(), 1, "expected one diagnostic, got {seen:?}");
+
+        let d = &diags[0];
+        assert_eq!(d.code.as_deref(), Some("E-TYPE"));
+        assert_eq!(d.range.start_line, 0);
+        assert_eq!(
+            d.range.start_character, 10,
+            "the span must start at `5`, not at the file start"
+        );
+        assert_eq!(
+            d.range.end_character, 21,
+            "the span must cover `5 + \"مرحبا\"`"
+        );
+    }
 }

@@ -37,8 +37,8 @@
 //! it — the gate reports the evidence gap (Unavailable) instead of a verdict.
 
 use crate::mir::{
-    ControlFlowGraph, DataflowAnalysis, DataflowSolver, InlineAsmOperand, Instruction, Location,
-    LocalId, MirFunction, Operand, Rvalue, Terminator,
+    ControlFlowGraph, DataflowAnalysis, DataflowSolver, InlineAsmOperand, Instruction, LocalId,
+    Location, MirFunction, Operand, Rvalue, Terminator,
 };
 
 /// One definite storage-lifetime violation.
@@ -93,7 +93,10 @@ pub struct NllState {
 
 impl Default for NllState {
     fn default() -> Self {
-        NllState { live: Vec::new(), borrow_pairs: Vec::new() }
+        NllState {
+            live: Vec::new(),
+            borrow_pairs: Vec::new(),
+        }
     }
 }
 
@@ -148,9 +151,7 @@ fn rvalue_read_locals(rv: &Rvalue) -> Vec<LocalId> {
     let mut out = Vec::new();
     match rv {
         Rvalue::Borrow(..) => {} // the borrow-creation crossing is handled at the site
-        Rvalue::Use(_, op)
-        | Rvalue::UnaryOp(_, _, op)
-        | Rvalue::Cast(_, op, _) => {
+        Rvalue::Use(_, op) | Rvalue::UnaryOp(_, _, op) | Rvalue::Cast(_, op, _) => {
             if let Some(l) = operand_local(op) {
                 out.push(l);
             }
@@ -176,7 +177,12 @@ fn rvalue_read_locals(rv: &Rvalue) -> Vec<LocalId> {
             }
         }
         Rvalue::Dereference(_, place) => out.push(place.local()),
-        Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+        Rvalue::VirtualCall {
+            receiver,
+            vtable,
+            args,
+            ..
+        } => {
             out.push(receiver.local());
             out.push(vtable.local());
             for op in args {
@@ -232,7 +238,7 @@ fn apply_instruction(
                 pair_insert(&mut state.borrow_pairs, (dest.local(), target.local()));
             }
         }
-        Instruction::Drop(_) => {
+        Instruction::Drop(_, _) => {
             // DROP is OUT of R1 (contract §9): Drop / DropAndContinue convey no
             // DROP-storage semantics here and grant no DROP anywhere.
         }
@@ -256,13 +262,18 @@ fn check_read(
 ) {
     for (v, target) in &state.borrow_pairs {
         if *v == var && is_marked(marked, *target) && !state.live.contains(target) {
-            sink.push(NllViolation { var, target: *target, location: at, at_borrow_site });
+            sink.push(NllViolation {
+                var,
+                target: *target,
+                location: at,
+                at_borrow_site,
+            });
         }
     }
 }
 
 /// Reference-variable reads performed by a block terminator.
-fn terminator_read_locals(term: &Terminator) -> Vec<LocalId> {
+pub fn terminator_read_locals(term: &Terminator) -> Vec<LocalId> {
     let mut out = Vec::new();
     match term {
         Terminator::Call { func, args, .. } => {
@@ -377,7 +388,9 @@ pub fn analyze_nll(func: &MirFunction) -> NllAnalysisResult {
     for block in &func.blocks {
         for instr in &block.instructions {
             match instr {
-                Instruction::StorageLive(l) | Instruction::StorageDead(l) => set_insert(&mut marked, *l),
+                Instruction::StorageLive(l) | Instruction::StorageDead(l) => {
+                    set_insert(&mut marked, *l)
+                }
                 Instruction::Assign(_, Rvalue::Borrow(..)) => emitted_borrow_assigns += 1,
                 _ => {}
             }
@@ -390,7 +403,10 @@ pub fn analyze_nll(func: &MirFunction) -> NllAnalysisResult {
 
     // 2. Fixpoint over the generic engine (contract §2, §7).
     let cfg = func.build_cfg();
-    let solver = DataflowSolver::new(NllAnalysis { marked: marked.clone() });
+    let solver = DataflowSolver::new(NllAnalysis {
+        marked: marked.clone(),
+        parameter_locals: (0..func.param_count.min(func.locals.len())).collect(),
+    });
     let in_states = solver.solve(func, &cfg);
 
     // 3. Evidence pass: seed each reachable block with its fixpoint IN and
@@ -409,7 +425,10 @@ pub fn analyze_nll(func: &MirFunction) -> NllAnalysisResult {
                 instr,
                 &marked,
                 &mut result.violations,
-                Location { block: block_id, statement: stmt },
+                Location {
+                    block: block_id,
+                    statement: stmt,
+                },
             );
         }
         apply_terminator(
@@ -417,7 +436,10 @@ pub fn analyze_nll(func: &MirFunction) -> NllAnalysisResult {
             &func.blocks[block_id].terminator,
             &marked,
             &mut result.violations,
-            Location { block: block_id, statement: instr_count },
+            Location {
+                block: block_id,
+                statement: instr_count,
+            },
         );
     }
 
@@ -440,7 +462,8 @@ pub fn analyze_nll(func: &MirFunction) -> NllAnalysisResult {
             result.uncovered_borrow_variables += 1;
         }
     }
-    result.borrow_variables_seen = result.covered_borrow_variables + result.uncovered_borrow_variables;
+    result.borrow_variables_seen =
+        result.covered_borrow_variables + result.uncovered_borrow_variables;
 
     result
 }
@@ -453,6 +476,9 @@ pub fn analyze_nll(func: &MirFunction) -> NllAnalysisResult {
 pub struct NllAnalysis {
     /// Per-function storage-marker surface (sorted).
     marked: Vec<LocalId>,
+    /// Function parameters have storage from entry even when MIR omits an
+    /// explicit `StorageLive` marker for them.
+    parameter_locals: Vec<LocalId>,
 }
 
 impl DataflowAnalysis for NllAnalysis {
@@ -462,13 +488,26 @@ impl DataflowAnalysis for NllAnalysis {
         NllState::default()
     }
 
+    fn init_for_block(&self, block: usize, entry: usize) -> Self::State {
+        let mut state = NllState::default();
+        if block == entry {
+            for &local in &self.parameter_locals {
+                set_insert(&mut state.live, local);
+            }
+        }
+        state
+    }
+
     fn transfer(&self, state: &mut Self::State, instr: &Instruction) {
         apply_instruction(
             state,
             instr,
             &self.marked,
             &mut Vec::new(),
-            Location { block: usize::MAX, statement: usize::MAX },
+            Location {
+                block: usize::MAX,
+                statement: usize::MAX,
+            },
         );
     }
 
@@ -478,7 +517,10 @@ impl DataflowAnalysis for NllAnalysis {
             term,
             &self.marked,
             &mut Vec::new(),
-            Location { block: usize::MAX, statement: usize::MAX },
+            Location {
+                block: usize::MAX,
+                statement: usize::MAX,
+            },
         );
     }
 
@@ -517,17 +559,66 @@ mod tests {
 
     fn borrow_assign(var: LocalId, target: LocalId) -> Instruction {
         Instruction::Assign(
-            Place::Local { local: var, projection: vec![] },
-            Rvalue::Borrow(ty0(), BorrowKind::Shared, Place::Local { local: target, projection: vec![] }),
+            Place::Local {
+                local: var,
+                projection: vec![],
+            },
+            Rvalue::Borrow(
+                ty0(),
+                BorrowKind::Shared,
+                Place::Local {
+                    local: target,
+                    projection: vec![],
+                },
+            ),
         )
+    }
+
+    #[test]
+    fn function_parameters_are_live_at_entry_but_dead_after_storage_dead() {
+        let mut mir = one_block(vec![]);
+        mir.add_local(
+            ty0(),
+            crate::mir::Mutability::Immutable,
+            Some("parameter".into()),
+        );
+        mir.add_local(
+            ty0(),
+            crate::mir::Mutability::Immutable,
+            Some("borrow".into()),
+        );
+        mir.add_local(ty0(), crate::mir::Mutability::Immutable, Some("use".into()));
+        mir.param_count = 1;
+        mir.blocks[0].instructions = vec![
+            borrow_assign(1, 0),
+            Instruction::StorageDead(0),
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Use(ty0(), Operand::Copy(ty0(), Place::local_only(1))),
+            ),
+        ];
+
+        let result = analyze_nll(&mir);
+        assert_eq!(result.violations.len(), 1);
+        assert!(!result.violations[0].at_borrow_site);
+        assert_eq!(result.violations[0].location.statement, 2);
     }
 
     fn use_borrow(var: LocalId) -> Instruction {
         Instruction::Assign(
-            Place::Local { local: var + 10, projection: vec![] },
+            Place::Local {
+                local: var + 10,
+                projection: vec![],
+            },
             Rvalue::Use(
                 ty0(),
-                Operand::Copy(ty0(), Place::Local { local: var, projection: vec![] }),
+                Operand::Copy(
+                    ty0(),
+                    Place::Local {
+                        local: var,
+                        projection: vec![],
+                    },
+                ),
             ),
         )
     }
@@ -545,16 +636,28 @@ mod tests {
             use_borrow(2),
         ]);
         let res = analyze_nll(&mir);
-        assert_eq!(res.marked_locals, 2, "s and r both carry storage markers (E5)");
-        assert_eq!(res.covered_borrow_variables, 1, "the borrow target s is covered");
+        assert_eq!(
+            res.marked_locals, 2,
+            "s and r both carry storage markers (E5)"
+        );
+        assert_eq!(
+            res.covered_borrow_variables, 1,
+            "the borrow target s is covered"
+        );
         assert_eq!(res.uncovered_borrow_variables, 0, "no evidence gap");
         assert_eq!(res.violations.len(), 1, "exactly one crossing");
         let v = &res.violations[0];
         assert_eq!(v.var, 2);
         assert_eq!(v.target, 1);
-        assert!(!v.at_borrow_site, "this is a read-after-dead, not a creation-after-dead");
+        assert!(
+            !v.at_borrow_site,
+            "this is a read-after-dead, not a creation-after-dead"
+        );
         assert_eq!(v.location.block, 0);
-        assert_eq!(v.location.statement, 4, "the crossing is at the use instruction (stmt 4)");
+        assert_eq!(
+            v.location.statement, 4,
+            "the crossing is at the use instruction (stmt 4)"
+        );
     }
 
     #[test]
@@ -569,7 +672,10 @@ mod tests {
             Instruction::StorageDead(1),
         ]);
         let res = analyze_nll(&mir);
-        assert!(res.violations.is_empty(), "no definite violation when all uses precede the end-point");
+        assert!(
+            res.violations.is_empty(),
+            "no definite violation when all uses precede the end-point"
+        );
         assert_eq!(res.uncovered_borrow_variables, 0);
         assert_eq!(res.borrow_variables_seen, 1);
     }
@@ -586,9 +692,19 @@ mod tests {
             use_borrow(2),
         ]);
         let res = analyze_nll(&mir);
-        assert_eq!(res.violations.len(), 2, "a creation crossing AND the subsequent use are both provable");
-        assert!(res.violations[0].at_borrow_site, "the creation crossing is flagged at the borrow site");
-        assert!(!res.violations[1].at_borrow_site, "the later read is a use crossing");
+        assert_eq!(
+            res.violations.len(),
+            2,
+            "a creation crossing AND the subsequent use are both provable"
+        );
+        assert!(
+            res.violations[0].at_borrow_site,
+            "the creation crossing is flagged at the borrow site"
+        );
+        assert!(
+            !res.violations[1].at_borrow_site,
+            "the later read is a use crossing"
+        );
     }
 
     #[test]
@@ -600,9 +716,15 @@ mod tests {
         let mir = one_block(vec![borrow_assign(2, 1), use_borrow(2)]);
         let res = analyze_nll(&mir);
         assert_eq!(res.marked_locals, 0, "no storage markers exist");
-        assert_eq!(res.uncovered_borrow_variables, 1, "the target has no end-point → un-checkable");
+        assert_eq!(
+            res.uncovered_borrow_variables, 1,
+            "the target has no end-point → un-checkable"
+        );
         assert_eq!(res.covered_borrow_variables, 0);
-        assert!(res.violations.is_empty(), "no violation may be claimed against an uncovered target");
+        assert!(
+            res.violations.is_empty(),
+            "no violation may be claimed against an uncovered target"
+        );
     }
 
     #[test]
@@ -629,14 +751,24 @@ mod tests {
         mir.block_mut(b1).instructions = vec![use_borrow(2)];
         mir.block_mut(b1).terminator = Terminator::Goto(b0);
         mir.block_mut(b2).instructions = vec![Instruction::StorageDead(1)];
-        mir.block_mut(b2).terminator =
-            Terminator::Return { value: Some(Operand::Constant(ty0(), Constant::Int(0))) };
+        mir.block_mut(b2).terminator = Terminator::Return {
+            value: Some(Operand::Constant(ty0(), Constant::Int(0))),
+        };
 
         let a = analyze_nll(&mir);
         let b = analyze_nll(&mir);
-        assert_eq!(a, b, "E8: a second run must reproduce the exact same evidence");
-        assert!(a.violations.is_empty(), "no definite violation inside a live loop");
-        assert_eq!(a.covered_borrow_variables, 1, "s is marked (StorageLive) and never dies — borrow fully covered");
+        assert_eq!(
+            a, b,
+            "E8: a second run must reproduce the exact same evidence"
+        );
+        assert!(
+            a.violations.is_empty(),
+            "no definite violation inside a live loop"
+        );
+        assert_eq!(
+            a.covered_borrow_variables, 1,
+            "s is marked (StorageLive) and never dies — borrow fully covered"
+        );
         assert_eq!(a.uncovered_borrow_variables, 0);
     }
 
@@ -657,7 +789,11 @@ mod tests {
             Instruction::StorageDead(2),
         ]);
         let res = analyze_nll(&mir);
-        assert_eq!(res.violations.len(), 0, "the rebinding killed the old pair — no crossing");
+        assert_eq!(
+            res.violations.len(),
+            0,
+            "the rebinding killed the old pair — no crossing"
+        );
         assert_eq!(res.covered_borrow_variables, 2, "both targets are marked");
     }
 
@@ -673,14 +809,27 @@ mod tests {
         ]);
         mir.block_mut(0).terminator = Terminator::Call {
             func: Operand::Constant(ty0(), Constant::Int(0)),
-            args: vec![Operand::Copy(ty0(), Place::Local { local: 2, projection: vec![] })],
+            args: vec![Operand::Copy(
+                ty0(),
+                Place::Local {
+                    local: 2,
+                    projection: vec![],
+                },
+            )],
             destination: None,
             target: 0,
             unwind: 0,
             return_type: None,
         };
         let res = analyze_nll(&mir);
-        assert_eq!(res.violations.len(), 1, "a terminator read of r after s died is a crossing");
-        assert_eq!(res.violations[0].location.statement, 4, "terminator location = instruction count");
+        assert_eq!(
+            res.violations.len(),
+            1,
+            "a terminator read of r after s died is a crossing"
+        );
+        assert_eq!(
+            res.violations[0].location.statement, 4,
+            "terminator location = instruction count"
+        );
     }
 }

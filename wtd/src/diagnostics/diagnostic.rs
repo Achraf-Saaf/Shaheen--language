@@ -68,28 +68,28 @@ impl Diagnostic {
             is_ice: false,
         }
     }
-    
+
     /// Create an error diagnostic
     pub fn error(message: impl Into<String>) -> Self {
         Self::new(DiagnosticLevel::Error, message)
     }
-    
+
     /// Create a warning diagnostic
     pub fn warning(message: impl Into<String>) -> Self {
         Self::new(DiagnosticLevel::Warning, message)
     }
-    
+
     /// Create a note diagnostic
     pub fn note(message: impl Into<String>) -> Self {
         Self::new(DiagnosticLevel::Note, message)
     }
-    
+
     /// Create an ICE diagnostic from an Ice struct
     pub fn from_ice(ice: &Ice) -> Self {
         let mut diag = Self::new(DiagnosticLevel::Ice, ice.reason.clone());
         diag.code = Some(ice.code_str());
         diag.source_file = ice.source_file.clone();
-        
+
         if let Some(ice_span) = &ice.span {
             diag.span = Some(DiagnosticSpan {
                 start_line: ice_span.start_line,
@@ -100,39 +100,39 @@ impl Diagnostic {
                 highlight: Some(SpanHighlight::Primary),
             });
         }
-        
+
         if let Some(suggestion) = &ice.suggestion {
             diag.suggestions.push(suggestion.clone());
         }
-        
+
         diag.is_ice = true;
         diag
     }
-    
+
     /// Set the diagnostic code
     pub fn with_code(mut self, code: impl Into<String>) -> Self {
         self.code = Some(code.into());
         self
     }
-    
+
     /// Set the source file
     pub fn with_source_file(mut self, file: impl Into<PathBuf>) -> Self {
         self.source_file = Some(file.into());
         self
     }
-    
+
     /// Set the span
     pub fn with_span(mut self, span: DiagnosticSpan) -> Self {
         self.span = Some(span);
         self
     }
-    
+
     /// Add a suggestion
     pub fn with_suggestion(mut self, suggestion: impl Into<String>) -> Self {
         self.suggestions.push(suggestion.into());
         self
     }
-    
+
     /// Add a related diagnostic
     pub fn with_related(mut self, related: RelatedDiagnostic) -> Self {
         self.related.push(related);
@@ -142,7 +142,13 @@ impl Diagnostic {
 
 impl DiagnosticSpan {
     /// Create a new span
-    pub fn new(start_line: usize, end_line: usize, start_column: usize, end_column: usize, source_snippet: impl Into<String>) -> Self {
+    pub fn new(
+        start_line: usize,
+        end_line: usize,
+        start_column: usize,
+        end_column: usize,
+        source_snippet: impl Into<String>,
+    ) -> Self {
         DiagnosticSpan {
             start_line,
             end_line,
@@ -152,7 +158,7 @@ impl DiagnosticSpan {
             highlight: None,
         }
     }
-    
+
     /// Set the highlight style
     pub fn with_highlight(mut self, highlight: SpanHighlight) -> Self {
         self.highlight = Some(highlight);
@@ -169,7 +175,7 @@ impl RelatedDiagnostic {
             span: None,
         }
     }
-    
+
     /// Set the span
     pub fn with_span(mut self, span: DiagnosticSpan) -> Self {
         self.span = Some(span);
@@ -184,7 +190,7 @@ mod tests {
     #[test]
     fn test_diagnostic_creation() {
         let diag = Diagnostic::error("Type mismatch");
-        
+
         assert_eq!(diag.level, DiagnosticLevel::Error);
         assert_eq!(diag.message, "Type mismatch");
     }
@@ -195,7 +201,7 @@ mod tests {
             .with_code("W0001")
             .with_source_file("test.sha")
             .with_suggestion("Remove the variable");
-        
+
         assert_eq!(diag.code, Some("W0001".to_string()));
         assert!(diag.source_file.is_some());
         assert_eq!(diag.suggestions.len(), 1);
@@ -203,14 +209,18 @@ mod tests {
 
     #[test]
     fn test_diagnostic_from_ice() {
-        use crate::diagnostics::IceCode;
         use crate::diagnostics::CompilerStage;
-        
-        let ice = Ice::new(IceCode::UnexpectedTypeId, CompilerStage::SemanticAnalysis, "Type ID not found")
-            .with_source_file("test.sha");
-        
+        use crate::diagnostics::IceCode;
+
+        let ice = Ice::new(
+            IceCode::UnexpectedTypeId,
+            CompilerStage::SemanticAnalysis,
+            "Type ID not found",
+        )
+        .with_source_file("test.sha");
+
         let diag = Diagnostic::from_ice(&ice);
-        
+
         assert_eq!(diag.level, DiagnosticLevel::Ice);
         assert_eq!(diag.code, Some("ICE0200".to_string()));
         assert!(diag.is_ice);

@@ -13,17 +13,17 @@
 
 use crate::ast_arena::Node;
 use crate::intern::{Arena, InternPool, NodeId};
-use crate::semantic_arena::{SemanticArena, ArenaTypeKind};
+use crate::semantic_arena::{ArenaTypeKind, SemanticArena};
 use crate::type_inference::constraint_gen::ConstraintGen;
+use crate::type_inference::constraint_gen::GenResult;
 use crate::type_inference::constraint_solver::{ConstraintSolver, Solution};
 use crate::type_inference::error::TypeError;
 use crate::type_inference::pipeline_bridge::{
-    CanonicalFact, ComparisonReport, DiffClassification, ResolvedResult,
-    compare_facts, extract_new_facts, resolve_gen_result,
+    compare_facts, extract_new_facts, resolve_gen_result, CanonicalFact, ComparisonReport,
+    DiffClassification, ResolvedResult,
 };
-use crate::type_inference::trait_registry::build_std_trait_registry;
 use crate::type_inference::trait_aware_solver::TraitAwareSolver;
-use crate::type_inference::constraint_gen::GenResult;
+use crate::type_inference::trait_registry::build_std_trait_registry;
 
 /// Result of the shadow run of the new Type Engine.
 #[derive(Debug, Clone)]
@@ -115,7 +115,9 @@ pub fn extract_old_facts(
     for (sym, sig) in sema.iter_function_registry() {
         let name = sema.pool().get(*sym).to_string();
 
-        let param_types: Vec<String> = sig.param_types.iter()
+        let param_types: Vec<String> = sig
+            .param_types
+            .iter()
             .map(|tid| {
                 let shahin_ty = sema.type_id_to_shahin_type(*tid);
                 arena_typekind_to_string(&shahin_ty)
@@ -139,7 +141,8 @@ pub fn extract_old_facts(
 
         match &shahin_ty {
             crate::semantic::ShahinType::Struct(sname, fields) => {
-                let field_pairs: Vec<(String, String)> = fields.iter()
+                let field_pairs: Vec<(String, String)> = fields
+                    .iter()
                     .map(|(fname, fty)| (fname.clone(), arena_typekind_to_string(fty)))
                     .collect();
                 facts.push(CanonicalFact::StructFields {
@@ -148,9 +151,12 @@ pub fn extract_old_facts(
                 });
             }
             crate::semantic::ShahinType::Enum(ename, variants) => {
-                let variant_pairs: Vec<(String, Vec<String>)> = variants.iter()
+                let variant_pairs: Vec<(String, Vec<String>)> = variants
+                    .iter()
                     .map(|v| {
-                        let field_strs: Vec<String> = v.fields.iter()
+                        let field_strs: Vec<String> = v
+                            .fields
+                            .iter()
                             .map(|(_, fty)| arena_typekind_to_string(fty))
                             .collect();
                         (v.name.clone(), field_strs)
@@ -171,8 +177,11 @@ pub fn extract_old_facts(
 
     // Declarations → VariableType (parameters and let bindings)
     for decl in &sema.declarations {
-        if matches!(decl.kind, crate::semantic_arena::DeclarationKind::Variable |
-                            crate::semantic_arena::DeclarationKind::Parameter) {
+        if matches!(
+            decl.kind,
+            crate::semantic_arena::DeclarationKind::Variable
+                | crate::semantic_arena::DeclarationKind::Parameter
+        ) {
             if let Some(tid) = sema.type_of(decl.node) {
                 let name = sema.pool().get(decl.name).to_string();
                 let shahin_ty = sema.type_id_to_shahin_type(tid);
@@ -227,9 +236,13 @@ fn arena_typekind_to_string(ty: &crate::semantic::ShahinType) -> String {
         ShahinType::Void => "Void".to_string(),
         ShahinType::Unknown => "Unknown".to_string(),
         ShahinType::TypeVar(id) => format!("TypeVar({})", id),
-        ShahinType::Function(params, ret) => {
+        ShahinType::Function(params, ret) | ShahinType::UnsafeFunction(params, ret) => {
             let param_strs: Vec<String> = params.iter().map(arena_typekind_to_string).collect();
-            format!("Fn({}) -> {}", param_strs.join(", "), arena_typekind_to_string(ret))
+            format!(
+                "Fn({}) -> {}",
+                param_strs.join(", "),
+                arena_typekind_to_string(ret)
+            )
         }
         ShahinType::Struct(name, _) => name.clone(),
         ShahinType::Enum(name, _) => name.clone(),
@@ -243,13 +256,19 @@ fn arena_typekind_to_string(ty: &crate::semantic::ShahinType) -> String {
         }
         ShahinType::Array(inner, len) => {
             let len_str = match len {
-                Some(crate::const_eval::ConstExpr::Literal(crate::const_eval::ConstValue::Int(n))) => n.to_string(),
+                Some(crate::const_eval::ConstExpr::Literal(
+                    crate::const_eval::ConstValue::Int(n),
+                )) => n.to_string(),
                 _ => "_".to_string(),
             };
             format!("[{}; {}]", arena_typekind_to_string(inner), len_str)
         }
         ShahinType::Ref(inner, is_mut) => {
-            format!("&{}{}", if *is_mut { "mut " } else { "" }, arena_typekind_to_string(inner))
+            format!(
+                "&{}{}",
+                if *is_mut { "mut " } else { "" },
+                arena_typekind_to_string(inner)
+            )
         }
         ShahinType::Optional(inner) => format!("{}?", arena_typekind_to_string(inner)),
         ShahinType::Pointer(inner) => format!("*{}", arena_typekind_to_string(inner)),
@@ -263,7 +282,10 @@ fn arena_typekind_to_string(ty: &crate::semantic::ShahinType) -> String {
 }
 
 /// Compare old and new engine facts and return a ComparisonReport.
-pub fn compare_and_report(old_facts: &[CanonicalFact], new_facts: &[CanonicalFact]) -> ComparisonReport {
+pub fn compare_and_report(
+    old_facts: &[CanonicalFact],
+    new_facts: &[CanonicalFact],
+) -> ComparisonReport {
     compare_facts(old_facts, new_facts)
 }
 
@@ -307,12 +329,12 @@ pub fn print_shadow_report(report: &ComparisonReport) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intern::InternPool;
-    use crate::convert::convert_program;
-    use crate::normalizer;
-    use crate::lexer::Lexer;
-    use crate::parser::Parser;
     use crate::compiler_session::CompilerSession;
+    use crate::convert::convert_program;
+    use crate::intern::InternPool;
+    use crate::lexer::Lexer;
+    use crate::normalizer;
+    use crate::parser::Parser;
     use crate::source_manager::FileId;
 
     /// Helper: parse source → arena AST + pool
@@ -337,25 +359,32 @@ mod tests {
 
     #[test]
     fn test_shadow_simple_function() {
-        let (arena, root, pool) = setup(r#"
+        let (arena, root, pool) = setup(
+            r#"
             دالة مجموع(أ: عدد، ب: عدد) -> عدد {
                 رجع أ + ب
             }
-        "#);
+        "#,
+        );
         let mut registry = test_registry();
         let result = run_shadow(&arena, root, &pool, &mut registry);
-        assert!(result.new_facts.iter().any(|f|
-            matches!(f, CanonicalFact::FunctionSignature { name, .. } if name == "مجموع")
-        ), "shadow must extract function signature for مجموع");
+        assert!(
+            result.new_facts.iter().any(
+                |f| matches!(f, CanonicalFact::FunctionSignature { name, .. } if name == "مجموع")
+            ),
+            "shadow must extract function signature for مجموع"
+        );
     }
 
     #[test]
     fn test_extract_old_facts_from_semantic_arena() {
-        let (arena, root, mut pool) = setup(r#"
+        let (arena, root, mut pool) = setup(
+            r#"
             دالة مجموع(أ: عدد، ب: عدد) -> عدد {
                 رجع أ + ب
             }
-        "#);
+        "#,
+        );
         let mut sema = SemanticArena::new();
         sema.set_pool(std::mem::replace(&mut pool, InternPool::new()));
         sema.analyze(&arena, root);
@@ -365,11 +394,13 @@ mod tests {
 
     #[test]
     fn test_compare_same_program() {
-        let (arena, root, pool) = setup(r#"
+        let (arena, root, pool) = setup(
+            r#"
             دالة مجموع(أ: عدد، ب: عدد) -> عدد {
                 رجع أ + ب
             }
-        "#);
+        "#,
+        );
         let mut reg = test_registry();
         let shadow = run_shadow(&arena, root, &pool, &mut reg);
         // Compare shadow facts against themselves (trivial same check)
@@ -380,18 +411,36 @@ mod tests {
 
     #[test]
     fn test_arena_typekind_to_string_primitives() {
-        assert_eq!(arena_typekind_to_string(&crate::semantic::ShahinType::Number), "Number");
-        assert_eq!(arena_typekind_to_string(&crate::semantic::ShahinType::Str), "Str");
-        assert_eq!(arena_typekind_to_string(&crate::semantic::ShahinType::Boolean), "Boolean");
-        assert_eq!(arena_typekind_to_string(&crate::semantic::ShahinType::Void), "Void");
+        assert_eq!(
+            arena_typekind_to_string(&crate::semantic::ShahinType::Number),
+            "Number"
+        );
+        assert_eq!(
+            arena_typekind_to_string(&crate::semantic::ShahinType::Str),
+            "Str"
+        );
+        assert_eq!(
+            arena_typekind_to_string(&crate::semantic::ShahinType::Boolean),
+            "Boolean"
+        );
+        assert_eq!(
+            arena_typekind_to_string(&crate::semantic::ShahinType::Void),
+            "Void"
+        );
     }
 
     #[test]
     fn test_arena_typekind_to_string_function() {
         let fn_ty = crate::semantic::ShahinType::Function(
-            vec![crate::semantic::ShahinType::Number, crate::semantic::ShahinType::Str],
+            vec![
+                crate::semantic::ShahinType::Number,
+                crate::semantic::ShahinType::Str,
+            ],
             Box::new(crate::semantic::ShahinType::Boolean),
         );
-        assert_eq!(arena_typekind_to_string(&fn_ty), "Fn(Number, Str) -> Boolean");
+        assert_eq!(
+            arena_typekind_to_string(&fn_ty),
+            "Fn(Number, Str) -> Boolean"
+        );
     }
 }

@@ -168,7 +168,12 @@ impl TraitRegistry {
     ///
     /// Returns true if `type_name` implements some trait T such that
     /// `trait_name` is a (transitive) super trait of T.
-    fn check_super_traits(&self, type_name: &str, target_trait: &str, visited: &mut HashSet<String>) -> bool {
+    fn check_super_traits(
+        &self,
+        type_name: &str,
+        target_trait: &str,
+        visited: &mut HashSet<String>,
+    ) -> bool {
         if visited.contains(target_trait) {
             return false; // cycle
         }
@@ -196,7 +201,10 @@ impl TraitRegistry {
 
     /// Inner recursive helper: checks if `current_trait` transitively contains `target_trait` as a super trait.
     fn check_super_traits_inner(
-        &self, type_name: &str, target_trait: &str, current_trait: &str,
+        &self,
+        type_name: &str,
+        target_trait: &str,
+        current_trait: &str,
         visited: &mut HashSet<String>,
     ) -> bool {
         if visited.contains(current_trait) {
@@ -224,16 +232,12 @@ impl TraitRegistry {
     pub fn check_type_term(&self, term: &TypeTerm, trait_name: &str) -> TraitResolution {
         match term {
             TypeTerm::Var(_) => TraitResolution::NotYetKnown,
-            TypeTerm::Primitive(p) => {
-                self.check_trait(&format!("{}", p), trait_name)
-            }
+            TypeTerm::Primitive(p) => self.check_trait(&format!("{}", p), trait_name),
             TypeTerm::Compound(c) => {
                 let name = compound_type_name(c);
                 self.check_trait(&name, trait_name)
             }
-            TypeTerm::Marker(name) => {
-                self.check_trait(name, trait_name)
-            }
+            TypeTerm::Marker(name) => self.check_trait(name, trait_name),
             TypeTerm::Unknown => TraitResolution::NotYetKnown,
         }
     }
@@ -259,7 +263,8 @@ impl TraitRegistry {
     /// Use this instead of `check_trait()` when checking user-defined traits
     /// that may not have definitions registered.
     pub fn has_impl(&self, type_name: &str, trait_name: &str) -> bool {
-        self.impls.get(trait_name)
+        self.impls
+            .get(trait_name)
             .map(|set| set.contains(type_name))
             .unwrap_or(false)
     }
@@ -270,25 +275,34 @@ impl TraitRegistry {
     /// Returns an iterator of (&trait_name, &type_name) for each registered impl.
     pub fn iter_impls(&self) -> impl Iterator<Item = (&str, &str)> {
         self.impls.iter().flat_map(|(trait_name, types)| {
-            types.iter().map(move |type_name| (trait_name.as_str(), type_name.as_str()))
+            types
+                .iter()
+                .map(move |type_name| (trait_name.as_str(), type_name.as_str()))
         })
     }
 
     /// Get method info for a specific trait + type combination.
-    pub fn get_impl_methods(&self, trait_name: &str, type_name: &str) -> Option<&HashMap<String, TraitMethodInfo>> {
-        self.impl_methods.get(&(trait_name.to_string(), type_name.to_string()))
+    pub fn get_impl_methods(
+        &self,
+        trait_name: &str,
+        type_name: &str,
+    ) -> Option<&HashMap<String, TraitMethodInfo>> {
+        self.impl_methods
+            .get(&(trait_name.to_string(), type_name.to_string()))
     }
 
     /// Get method info for a trait definition.
     pub fn get_trait_methods(&self, trait_name: &str) -> Vec<TraitMethodInfo> {
-        self.definitions.get(trait_name)
+        self.definitions
+            .get(trait_name)
             .map(|d| d.methods.clone())
             .unwrap_or_default()
     }
 
     /// Check if a specific method exists in a trait definition.
     pub fn has_trait_method(&self, trait_name: &str, method_name: &str) -> bool {
-        self.definitions.get(trait_name)
+        self.definitions
+            .get(trait_name)
             .map(|d| d.methods.iter().any(|m| m.name == method_name))
             .unwrap_or(false)
     }
@@ -302,9 +316,17 @@ impl TraitRegistry {
     ///   2. Super traits of the trait (recursively)
     ///
     /// Returns `Some(TraitMethodInfo)` if found, `None` otherwise.
-    pub fn resolve_method(&self, trait_name: &str, type_name: &str, method_name: &str) -> Option<TraitMethodInfo> {
+    pub fn resolve_method(
+        &self,
+        trait_name: &str,
+        type_name: &str,
+        method_name: &str,
+    ) -> Option<TraitMethodInfo> {
         // 1. Direct impl method.
-        if let Some(methods) = self.impl_methods.get(&(trait_name.to_string(), type_name.to_string())) {
+        if let Some(methods) = self
+            .impl_methods
+            .get(&(trait_name.to_string(), type_name.to_string()))
+        {
             if let Some(m) = methods.get(method_name) {
                 return Some(m.clone());
             }
@@ -317,7 +339,10 @@ impl TraitRegistry {
 
     /// C3.4: Recursively search super traits for a method.
     fn resolve_method_super(
-        &self, trait_name: &str, type_name: &str, method_name: &str,
+        &self,
+        trait_name: &str,
+        type_name: &str,
+        method_name: &str,
         visited: &mut HashSet<String>,
     ) -> Option<TraitMethodInfo> {
         if visited.contains(trait_name) {
@@ -329,13 +354,17 @@ impl TraitRegistry {
 
         for super_trait in &def.super_traits {
             // Check if (super_trait, type) has the method.
-            if let Some(methods) = self.impl_methods.get(&(super_trait.clone(), type_name.to_string())) {
+            if let Some(methods) = self
+                .impl_methods
+                .get(&(super_trait.clone(), type_name.to_string()))
+            {
                 if let Some(m) = methods.get(method_name) {
                     return Some(m.clone());
                 }
             }
             // Check super trait's own super traits.
-            if let Some(m) = self.resolve_method_super(super_trait, type_name, method_name, visited) {
+            if let Some(m) = self.resolve_method_super(super_trait, type_name, method_name, visited)
+            {
                 return Some(m);
             }
         }
@@ -349,7 +378,12 @@ impl TraitRegistry {
         self.has_method_in_hierarchy_inner(trait_name, method_name, &mut visited)
     }
 
-    fn has_method_in_hierarchy_inner(&self, trait_name: &str, method_name: &str, visited: &mut HashSet<String>) -> bool {
+    fn has_method_in_hierarchy_inner(
+        &self,
+        trait_name: &str,
+        method_name: &str,
+        visited: &mut HashSet<String>,
+    ) -> bool {
         if visited.contains(trait_name) {
             return false;
         }
@@ -381,18 +415,37 @@ impl TraitRegistry {
     // ═══ C3.3: Associated Types ═══════════════════════════════════════
 
     /// Register an associated type implementation: (trait, impl_type, assoc_name) → concrete TypeTerm.
-    pub fn register_assoc_impl(&mut self, trait_name: &str, impl_type: &str, assoc_name: &str, concrete: TypeTerm) {
+    pub fn register_assoc_impl(
+        &mut self,
+        trait_name: &str,
+        impl_type: &str,
+        assoc_name: &str,
+        concrete: TypeTerm,
+    ) {
         self.assoc_impls.insert(
-            (trait_name.to_string(), impl_type.to_string(), assoc_name.to_string()),
+            (
+                trait_name.to_string(),
+                impl_type.to_string(),
+                assoc_name.to_string(),
+            ),
             concrete,
         );
     }
 
     /// Resolve an associated type for a given (trait, impl_type, assoc_name).
     /// Returns: concrete TypeTerm if found, else None.
-    pub fn resolve_associated_type(&self, trait_name: &str, impl_type: &str, assoc_name: &str) -> Option<TypeTerm> {
+    pub fn resolve_associated_type(
+        &self,
+        trait_name: &str,
+        impl_type: &str,
+        assoc_name: &str,
+    ) -> Option<TypeTerm> {
         // 1. Check explicit impl first.
-        if let Some(t) = self.assoc_impls.get(&(trait_name.to_string(), impl_type.to_string(), assoc_name.to_string())) {
+        if let Some(t) = self.assoc_impls.get(&(
+            trait_name.to_string(),
+            impl_type.to_string(),
+            assoc_name.to_string(),
+        )) {
             return Some(t.clone());
         }
         // 2. Fall back to default type from declaration.
@@ -408,7 +461,8 @@ impl TraitRegistry {
 
     /// Get all associated type declarations for a trait.
     pub fn get_assoc_decls(&self, trait_name: &str) -> Vec<&AssociatedTypeEntry> {
-        self.definitions.get(trait_name)
+        self.definitions
+            .get(trait_name)
             .map(|d| d.associated_types.iter().collect())
             .unwrap_or_default()
     }
@@ -439,11 +493,14 @@ impl TraitRegistry {
             }
             self.register_trait(TraitDefinition {
                 name: name.clone(),
-                methods: methods.iter().map(|(mname, params, ret)| TraitMethodInfo {
-                    name: mname.clone(),
-                    params: params.clone(),
-                    return_type: ret.clone(),
-                }).collect(),
+                methods: methods
+                    .iter()
+                    .map(|(mname, params, ret)| TraitMethodInfo {
+                        name: mname.clone(),
+                        params: params.clone(),
+                        return_type: ret.clone(),
+                    })
+                    .collect(),
                 has_default_impl: *has_default,
                 super_traits: super_traits.clone(),
                 associated_types: vec![],
@@ -482,19 +539,32 @@ impl TraitRegistry {
             }
             self.register_trait(TraitDefinition {
                 name: meta.name.to_string(),
-                methods: meta.methods.iter().map(|m| TraitMethodInfo {
-                    name: m.name.to_string(),
-                    params: vec![],
-                    return_type: m.return_type.to_string(),
-                }).collect(),
+                methods: meta
+                    .methods
+                    .iter()
+                    .map(|m| TraitMethodInfo {
+                        name: m.name.to_string(),
+                        params: vec![],
+                        return_type: m.return_type.to_string(),
+                    })
+                    .collect(),
                 has_default_impl: meta.has_default_impl,
-                super_traits: vec![], associated_types: vec![],
+                super_traits: vec![],
+                associated_types: vec![],
             });
         }
 
         let std_primitives = [
-            "عدد", "صحيح32", "صحيح64", "عشري", "عشري32", "عشري64",
-            "منطق", "بايت", "حرف", "نص",
+            "عدد",
+            "صحيح32",
+            "صحيح64",
+            "عشري",
+            "عشري32",
+            "عشري64",
+            "منطق",
+            "بايت",
+            "حرف",
+            "نص",
         ];
 
         for &type_name in &std_primitives {
@@ -503,12 +573,33 @@ impl TraitRegistry {
             self.register_impl("حذف", type_name);
         }
 
-        let copy_types = ["عدد", "صحيح32", "صحيح64", "عشري", "عشري32", "عشري64", "منطق", "بايت", "حرف"];
+        let copy_types = [
+            "عدد",
+            "صحيح32",
+            "صحيح64",
+            "عشري",
+            "عشري32",
+            "عشري64",
+            "منطق",
+            "بايت",
+            "حرف",
+        ];
         for &t in &copy_types {
             self.register_impl("نسخ_مباشر", t);
         }
 
-        let printable_types = ["نص", "عدد", "صحيح32", "صحيح64", "عشري", "عشري32", "عشري64", "منطق", "بايت", "حرف"];
+        let printable_types = [
+            "نص",
+            "عدد",
+            "صحيح32",
+            "صحيح64",
+            "عشري",
+            "عشري32",
+            "عشري64",
+            "منطق",
+            "بايت",
+            "حرف",
+        ];
         for &t in &printable_types {
             self.register_impl("قابل_للطباعة", t);
         }
@@ -518,7 +609,8 @@ impl TraitRegistry {
                 name: "قابل_للجمع".to_string(),
                 methods: vec![],
                 has_default_impl: false,
-                super_traits: vec![], associated_types: vec![],
+                super_traits: vec![],
+                associated_types: vec![],
             });
         }
         let addable_types = ["عدد", "صحيح32", "صحيح64", "عشري", "عشري32", "عشري64"];
@@ -538,6 +630,7 @@ impl Default for TraitRegistry {
 fn compound_type_name(c: &crate::type_inference::error::CompoundType) -> String {
     use crate::type_inference::error::CompoundType;
     match c {
+        CompoundType::UnsafeFunction { .. } => "UnsafeFn".to_string(),
         CompoundType::Function { .. } => "داله".to_string(),
         CompoundType::Array { .. } => "مصفوفه".to_string(),
         CompoundType::Reference { inner, mutable } => {
@@ -552,7 +645,10 @@ fn compound_type_name(c: &crate::type_inference::error::CompoundType) -> String 
         CompoundType::Named { name, .. } => name.clone(),
         CompoundType::TraitObject(name) => format!("dyn {}", name),
         CompoundType::Future(inner) => format!("مستقبل[{}]", inner),
-        CompoundType::EnumVariant { enum_name, variant_name } => {
+        CompoundType::EnumVariant {
+            enum_name,
+            variant_name,
+        } => {
             format!("{}::{}", enum_name, variant_name)
         }
         CompoundType::Region(inner) => format!("منطقة[{}]", inner),
@@ -575,13 +671,18 @@ pub fn build_std_trait_registry() -> TraitRegistry {
     for meta in std_trait_metadata() {
         registry.register_trait(TraitDefinition {
             name: meta.name.to_string(),
-            methods: meta.methods.iter().map(|m| TraitMethodInfo {
-                name: m.name.to_string(),
-                params: vec![],
-                return_type: m.return_type.to_string(),
-            }).collect(),
+            methods: meta
+                .methods
+                .iter()
+                .map(|m| TraitMethodInfo {
+                    name: m.name.to_string(),
+                    params: vec![],
+                    return_type: m.return_type.to_string(),
+                })
+                .collect(),
             has_default_impl: meta.has_default_impl,
-            super_traits: vec![], associated_types: vec![],
+            super_traits: vec![],
+            associated_types: vec![],
         });
     }
 
@@ -611,13 +712,34 @@ pub fn build_std_trait_registry() -> TraitRegistry {
     }
 
     // نسخ_مباشر (Copy): only primitives
-    let copy_types = ["عدد", "صحيح32", "صحيح64", "عشري", "عشري32", "عشري64", "منطق", "بايت", "حرف"];
+    let copy_types = [
+        "عدد",
+        "صحيح32",
+        "صحيح64",
+        "عشري",
+        "عشري32",
+        "عشري64",
+        "منطق",
+        "بايت",
+        "حرف",
+    ];
     for &t in &copy_types {
         registry.register_impl("نسخ_مباشر", t);
     }
 
     // قابل_للطباعة (Printable): numeric, string, bool, byte, char
-    let printable_types = ["نص", "عدد", "صحيح32", "صحيح64", "عشري", "عشري32", "عشري64", "منطق", "بايت", "حرف"];
+    let printable_types = [
+        "نص",
+        "عدد",
+        "صحيح32",
+        "صحيح64",
+        "عشري",
+        "عشري32",
+        "عشري64",
+        "منطق",
+        "بايت",
+        "حرف",
+    ];
     for &t in &printable_types {
         registry.register_impl("قابل_للطباعة", t);
     }
@@ -628,7 +750,8 @@ pub fn build_std_trait_registry() -> TraitRegistry {
         name: "قابل_للجمع".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     let addable_types = ["عدد", "صحيح32", "صحيح64", "عشري", "عشري32", "عشري64"];
     for &t in &addable_types {
@@ -652,7 +775,8 @@ mod tests {
                 return_type: "Void".to_string(),
             }],
             has_default_impl: false,
-            super_traits: vec![], associated_types: vec![],
+            super_traits: vec![],
+            associated_types: vec![],
         });
         r.register_impl("drawable", "Circle");
         r.register_impl("drawable", "Square");
@@ -701,7 +825,10 @@ mod tests {
     fn test_type_term_inference_var() {
         let r = make_registry();
         let term = TypeTerm::Var(crate::type_inference::error::TypeVarKind::InferenceVar(0));
-        assert_eq!(r.check_type_term(&term, "drawable"), TraitResolution::NotYetKnown);
+        assert_eq!(
+            r.check_type_term(&term, "drawable"),
+            TraitResolution::NotYetKnown
+        );
     }
 
     #[test]
@@ -709,10 +836,19 @@ mod tests {
         let r = make_registry();
         // Register a trait that Number satisfies
         let mut r2 = TraitRegistry::new();
-        r2.register_trait(TraitDefinition { name: "numeric".to_string(), methods: vec![], has_default_impl: false, super_traits: vec![], associated_types: vec![] });
+        r2.register_trait(TraitDefinition {
+            name: "numeric".to_string(),
+            methods: vec![],
+            has_default_impl: false,
+            super_traits: vec![],
+            associated_types: vec![],
+        });
         r2.register_impl("numeric", "عدد");
         let term = TypeTerm::Primitive(PrimitiveType::Number);
-        assert_eq!(r2.check_type_term(&term, "numeric"), TraitResolution::Solved);
+        assert_eq!(
+            r2.check_type_term(&term, "numeric"),
+            TraitResolution::Solved
+        );
     }
 
     #[test]
@@ -731,7 +867,10 @@ mod tests {
         let r = build_std_trait_registry();
         // عدد implements everything
         assert_eq!(r.check_trait("عدد", "قابل_للجمع"), TraitResolution::Solved);
-        assert_eq!(r.check_trait("عدد", "قابل_للطباعة"), TraitResolution::Solved);
+        assert_eq!(
+            r.check_trait("عدد", "قابل_للطباعة"),
+            TraitResolution::Solved
+        );
         assert_eq!(r.check_trait("عدد", "نسخ"), TraitResolution::Solved);
         assert_eq!(r.check_trait("عدد", "نسخ_مباشر"), TraitResolution::Solved);
         // نص doesn't implement قابل_للجمع
@@ -763,18 +902,31 @@ mod tests {
         let mut trait_defs = HashMap::new();
         trait_defs.insert(
             "قابل_للرسوم".to_string(),
-            (vec![("ارسم".to_string(), vec![], "void".to_string())], false, vec![]),
+            (
+                vec![("ارسم".to_string(), vec![], "void".to_string())],
+                false,
+                vec![],
+            ),
         );
         let mut impls = HashMap::new();
-        impls.insert("قابل_للرسوم".to_string(), ["دائرة".to_string(), "مربع".to_string()].into());
+        impls.insert(
+            "قابل_للرسوم".to_string(),
+            ["دائرة".to_string(), "مربع".to_string()].into(),
+        );
         let impl_methods = HashMap::new();
 
         r.merge_from_semantic(&trait_defs, &impls, &impl_methods);
 
         assert!(r.has_trait("قابل_للرسوم"));
         assert_eq!(r.trait_count(), before_count + 1);
-        assert_eq!(r.check_trait("دائرة", "قابل_للرسوم"), TraitResolution::Solved);
-        assert_eq!(r.check_trait("مربع", "قابل_للرسوم"), TraitResolution::Solved);
+        assert_eq!(
+            r.check_trait("دائرة", "قابل_للرسوم"),
+            TraitResolution::Solved
+        );
+        assert_eq!(
+            r.check_trait("مربع", "قابل_للرسوم"),
+            TraitResolution::Solved
+        );
         assert_eq!(
             r.check_trait("مثلث", "قابل_للرسوم"),
             TraitResolution::Unsatisfied {
@@ -789,10 +941,7 @@ mod tests {
         let mut r = build_std_trait_registry();
         let mut trait_defs = HashMap::new();
         // Try to register a trait named "نسخ" with an empty methods list — should be skipped.
-        trait_defs.insert(
-            "نسخ".to_string(),
-            (vec![], false, vec![]),
-        );
+        trait_defs.insert("نسخ".to_string(), (vec![], false, vec![]));
         let impls = HashMap::new();
         let impl_methods = HashMap::new();
 
@@ -823,12 +972,18 @@ mod tests {
 
         let mut impl_methods = HashMap::new();
         let mut circle_methods = HashMap::new();
-        circle_methods.insert("draw".to_string(), TraitMethodInfo {
-            name: "draw".to_string(),
-            params: vec![],
-            return_type: "void".to_string(),
-        });
-        impl_methods.insert(("drawable".to_string(), "Circle".to_string()), circle_methods);
+        circle_methods.insert(
+            "draw".to_string(),
+            TraitMethodInfo {
+                name: "draw".to_string(),
+                params: vec![],
+                return_type: "void".to_string(),
+            },
+        );
+        impl_methods.insert(
+            ("drawable".to_string(), "Circle".to_string()),
+            circle_methods,
+        );
 
         r.merge_from_semantic(&trait_defs, &impls, &impl_methods);
 
@@ -854,10 +1009,13 @@ mod tests {
 
         assert_eq!(r.check_trait("عدد", "قابل_للجمع"), TraitResolution::Solved);
         assert_eq!(r.check_trait("عدد", "نسخ_مباشر"), TraitResolution::Solved);
-        assert_eq!(r.check_trait("نص", "نسخ_مباشر"), TraitResolution::Unsatisfied {
-            type_name: "نص".to_string(),
-            trait_name: "نسخ_مباشر".to_string(),
-        });
+        assert_eq!(
+            r.check_trait("نص", "نسخ_مباشر"),
+            TraitResolution::Unsatisfied {
+                type_name: "نص".to_string(),
+                trait_name: "نسخ_مباشر".to_string(),
+            }
+        );
     }
 
     #[test]
@@ -887,7 +1045,10 @@ mod tests {
 
         let r2 = r.clone();
         assert!(r2.has_trait("user_trait"));
-        assert_eq!(r2.check_trait("MyStruct", "user_trait"), TraitResolution::Solved);
+        assert_eq!(
+            r2.check_trait("MyStruct", "user_trait"),
+            TraitResolution::Solved
+        );
         // Built-in traits preserved too.
         assert!(r2.has_trait("نسخ"));
     }
@@ -909,11 +1070,10 @@ mod tests {
 
         let mut pairs: Vec<(&str, &str)> = r.iter_impls().collect();
         pairs.sort();
-        assert_eq!(pairs, vec![
-            ("Copy", "Bool"),
-            ("Copy", "Number"),
-            ("Debug", "Number"),
-        ]);
+        assert_eq!(
+            pairs,
+            vec![("Copy", "Bool"), ("Copy", "Number"), ("Debug", "Number"),]
+        );
     }
 
     #[test]

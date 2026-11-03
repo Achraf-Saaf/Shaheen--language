@@ -86,7 +86,12 @@ fn e18_01_self_recursion_terminates_and_specializes() {
         .iter()
         .filter(|n| norm(n).starts_with("قوه__"))
         .collect();
-    assert_eq!(specs.len(), 1, "exactly one instance despite recursion: {:?}", out.mir_names);
+    assert_eq!(
+        specs.len(),
+        1,
+        "exactly one instance despite recursion: {:?}",
+        out.mir_names
+    );
     assert_eq!(out.cache_keys.len(), 1, "{:?}", out.cache_keys);
     // No spurious Void operator diagnostics on valid recursive programs.
     assert!(
@@ -108,7 +113,11 @@ fn e18_02_mutual_recursion_terminates() {
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
     let zuji = out.mir_names.iter().any(|n| norm(n).starts_with("زوجي__"));
     let fardi = out.mir_names.iter().any(|n| norm(n).starts_with("فردي__"));
-    assert!(zuji && fardi, "both mutually-recursive instances required: {:?}", out.mir_names);
+    assert!(
+        zuji && fardi,
+        "both mutually-recursive instances required: {:?}",
+        out.mir_names
+    );
     assert_eq!(out.cache_keys.len(), 2, "{:?}", out.cache_keys);
 }
 
@@ -130,7 +139,10 @@ fn e18_03_recursive_result_propagates_as_solved_type() {
         دالة main() { متغير أ: نص = قوة(3، 2) }
     "#,
     );
-    assert!(!bad.errors.is_empty(), "نص annotation must reject a solved-عدد result");
+    assert!(
+        !bad.errors.is_empty(),
+        "نص annotation must reject a solved-عدد result"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -146,8 +158,17 @@ fn e18_04_mixed_signature_solves_untyped_position() {
     "#,
     );
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
-    assert_eq!(out.cache_keys, vec![format!("مزيج|0:Number")], "{:?}", out.cache_keys);
-    assert!(out.mir_names.iter().any(|n| norm(n).contains("مزيج__ad")), "{:?}", out.mir_names);
+    assert_eq!(
+        out.cache_keys,
+        vec![format!("مزيج|0:Number")],
+        "{:?}",
+        out.cache_keys
+    );
+    assert!(
+        out.mir_names.iter().any(|n| norm(n).contains("مزيج__ad")),
+        "{:?}",
+        out.mir_names
+    );
 }
 
 #[test]
@@ -160,8 +181,15 @@ fn e18_05_body_binding_rejects_conflicting_call() {
         دالة main() { متغير أ = مزيج(1، "نص") }
     "#,
     );
-    let rejected = out.errors.iter().any(|e| e.contains("تعارض") && e.contains("مزيج"));
-    assert!(rejected, "binding violation must be diagnosed: {:?}", out.errors);
+    let rejected = out
+        .errors
+        .iter()
+        .any(|e| e.contains("تعارض") && e.contains("مزيج"));
+    assert!(
+        rejected,
+        "binding violation must be diagnosed: {:?}",
+        out.errors
+    );
     assert!(
         !out.cache_keys.iter().any(|k| k.starts_with("مزيج")),
         "no instance from a binding-violating call: {:?}",
@@ -178,7 +206,11 @@ fn e18_06_annotated_param_mismatch_is_diagnosed() {
     "#,
     );
     let mismatch = out.errors.iter().any(|e| e.contains("نوع وسيط غير مطابق"));
-    assert!(mismatch, "annotated param mismatch must be diagnosed: {:?}", out.errors);
+    assert!(
+        mismatch,
+        "annotated param mismatch must be diagnosed: {:?}",
+        out.errors
+    );
     assert!(out.cache_keys.is_empty(), "{:?}", out.cache_keys);
 }
 
@@ -194,8 +226,16 @@ fn e18_07_trait_obligation_satisfied_for_numerics() {
         دالة main() { متغير أ = اضرب(6، 7) }
     "#,
     );
-    assert!(out.errors.is_empty(), "عدد implements قابل_للجمع: {:?}", out.errors);
-    assert!(out.mir_names.iter().any(|n| norm(n).starts_with("اضرب__")), "{:?}", out.mir_names);
+    assert!(
+        out.errors.is_empty(),
+        "عدد implements قابل_للجمع: {:?}",
+        out.errors
+    );
+    assert!(
+        out.mir_names.iter().any(|n| norm(n).starts_with("اضرب__")),
+        "{:?}",
+        out.mir_names
+    );
 }
 
 #[test]
@@ -211,7 +251,11 @@ fn e18_08_trait_obligation_violated_is_diagnosed_never_specialized() {
         .errors
         .iter()
         .any(|e| e.contains("[E20001]") && e.contains("قابل_للجمع"));
-    assert!(trait_err, "E20001 trait diagnostic required: {:?}", out.errors);
+    assert!(
+        trait_err,
+        "E20001 trait diagnostic required: {:?}",
+        out.errors
+    );
     assert!(
         !out.cache_keys.iter().any(|k| k.starts_with("اضرب")),
         "violating solution must never be instantiated: {:?}",
@@ -219,7 +263,11 @@ fn e18_08_trait_obligation_violated_is_diagnosed_never_specialized() {
     );
     // Exactly ONE copy of the message (drain + call-site funnels agree).
     let copies = out.errors.iter().filter(|e| e.contains("[E20001]")).count();
-    assert_eq!(copies, 1, "diagnostics must be deduplicated: {:?}", out.errors);
+    assert_eq!(
+        copies, 1,
+        "diagnostics must be deduplicated: {:?}",
+        out.errors
+    );
 }
 
 #[test]
@@ -233,7 +281,11 @@ fn e18_09_concat_exemption_preserves_str_addition() {
     "#,
     );
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    assert!(out.mir_names.iter().any(|n| norm(n).contains("اقترن__ns")), "{:?}", out.mir_names);
+    assert!(
+        out.mir_names.iter().any(|n| norm(n).contains("اقترن__ns")),
+        "{:?}",
+        out.mir_names
+    );
 }
 
 // ---------------------------------------------------------------------------

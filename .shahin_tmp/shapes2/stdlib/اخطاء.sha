@@ -1,0 +1,9 @@
+// مكتبة معالجة الأخطاء — لغة شاهين
+// Error Handling Library — Result type struct definition only
+
+// Internal Result struct
+هيكل _نتيجة_قيمة {
+    نجاح: منطقي,
+    قيمة: عدد,
+    رسالة_خطأ: عدد
+}

@@ -2,7 +2,7 @@
 // Validates INV-MEM-01 to INV-MEM-XX from MEMORY_MODEL.md
 
 use crate::error_model::{
-    CompilerError, ErrorCollection, ErrorSeverity, ErrorStage, ErrorSource, RecoveryConfidence,
+    CompilerError, ErrorCollection, ErrorSeverity, ErrorSource, ErrorStage, RecoveryConfidence,
     RecoveryStrategy,
 };
 
@@ -46,19 +46,23 @@ impl MemoryValidator {
         if self.violations.is_empty() {
             Ok(())
         } else {
-            let errors = self.violations.iter().map(|v| {
-                CompilerError::new(
-                    format!("MEM-{}", v.invariant),
-                    format!("MEMORY_INVARIANT"),
-                    ErrorStage::Compilation,
-                    ErrorSeverity::Error,
-                    ErrorSource::MemoryValidator,
-                    v.description.clone(),
-                    RecoveryStrategy::None,
-                    RecoveryConfidence::High,
-                    format!("docs/compiler/INVARIANTS.md#INV-MEM"),
-                )
-            }).collect();
+            let errors = self
+                .violations
+                .iter()
+                .map(|v| {
+                    CompilerError::new(
+                        format!("MEM-{}", v.invariant),
+                        format!("MEMORY_INVARIANT"),
+                        ErrorStage::Compilation,
+                        ErrorSeverity::Error,
+                        ErrorSource::MemoryValidator,
+                        v.description.clone(),
+                        RecoveryStrategy::None,
+                        RecoveryConfidence::High,
+                        format!("docs/compiler/INVARIANTS.md#INV-MEM"),
+                    )
+                })
+                .collect();
             Err(ErrorCollection { errors })
         }
     }

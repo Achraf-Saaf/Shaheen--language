@@ -40,7 +40,8 @@ fn verdict(src: &str) -> (Vec<String>, Vec<String>) {
 
     let mut pool = InternPool::new();
     let mut spans = SpanTable::new();
-    let (arena_nodes, root_node_id) = convert_program(&normalize_program(&program), &mut pool, &mut spans);
+    let (arena_nodes, root_node_id) =
+        convert_program(&normalize_program(&program), &mut pool, &mut spans);
     let mut sema = SemanticArena::new();
     sema.set_pool(pool);
     sema.analyze(&arena_nodes, root_node_id);
@@ -132,14 +133,19 @@ fn unknown_concat_oracle_probe() {
             let (legacy_errs, arena_errs) = verdict(p.src);
             let legacy_ok = legacy_errs.is_empty();
             let arena_ok = arena_errs.is_empty();
-            let legacy_label = if legacy_ok { "ACCEPT".to_string() } else { format!("REJECT({})", legacy_errs.len()) };
-            let arena_label = if arena_ok { "ACCEPT".to_string() } else { format!("REJECT({})", arena_errs.len()) };
+            let legacy_label = if legacy_ok {
+                "ACCEPT".to_string()
+            } else {
+                format!("REJECT({})", legacy_errs.len())
+            };
+            let arena_label = if arena_ok {
+                "ACCEPT".to_string()
+            } else {
+                format!("REJECT({})", arena_errs.len())
+            };
             eprintln!(
                 "  {} | legacy={} arena={} | {}",
-                p.name,
-                legacy_label,
-                arena_label,
-                p.note
+                p.name, legacy_label, arena_label, p.note
             );
             if !legacy_ok {
                 for e in legacy_errs.iter().take(2) {
@@ -153,5 +159,8 @@ fn unknown_concat_oracle_probe() {
             }
         }
     }
-    eprintln!("===== ORACLE PROBE: {} probes recorded (evidence snapshot, no verdict asserted) =====", total);
+    eprintln!(
+        "===== ORACLE PROBE: {} probes recorded (evidence snapshot, no verdict asserted) =====",
+        total
+    );
 }

@@ -11,20 +11,20 @@
 //   I22     End-to-end (full program)
 // ═══════════════════════════════════════════════════════════════════════
 
-use crate::intern::{Arena, InternPool, NodeId, SpanId, SpanTable};
 use crate::ast_arena::Node;
+use crate::intern::{Arena, InternPool, NodeId, SpanId, SpanTable};
+use crate::type_inference::constraint_gen::ConstraintGen;
 use crate::type_inference::{
-    ConstraintSolver, TraitAwareSolver,
+    build_std_trait_registry,
     constraint_generator::shahin_type_to_term,
     error::{CompoundType, PrimitiveType, TypeTerm, TypeVarKind},
-    build_std_trait_registry,
     pipeline_bridge::{
-        term_to_shahin_type, resolve_with_solution, resolve_gen_result,
-        extract_new_facts, compare_facts, normalize_type_str,
-        CanonicalFact, ComparisonReport, DiffClassification,
+        compare_facts, extract_new_facts, normalize_type_str, resolve_gen_result,
+        resolve_with_solution, term_to_shahin_type, CanonicalFact, ComparisonReport,
+        DiffClassification,
     },
+    ConstraintSolver, TraitAwareSolver,
 };
-use crate::type_inference::constraint_gen::ConstraintGen;
 
 // ── Helper: parse Shahin source into Arena AST ────────────────────────
 
@@ -35,11 +35,11 @@ struct TestHarness {
 }
 
 fn parse_source(source: &str) -> TestHarness {
-    use crate::lexer::Lexer;
-    use crate::parser::Parser;
     use crate::compiler_session::CompilerSession;
-    use crate::normalizer::normalize_program;
     use crate::convert::convert_program;
+    use crate::lexer::Lexer;
+    use crate::normalizer::normalize_program;
+    use crate::parser::Parser;
 
     let mut session = CompilerSession::default();
     let file_id = crate::source_manager::FileId::new();
@@ -53,7 +53,12 @@ fn parse_source(source: &str) -> TestHarness {
     TestHarness { arena, pool, root }
 }
 
-fn run_engine(h: &mut TestHarness) -> (crate::type_inference::constraint_gen::GenResult, crate::type_inference::constraint_solver::Solution) {
+fn run_engine(
+    h: &mut TestHarness,
+) -> (
+    crate::type_inference::constraint_gen::GenResult,
+    crate::type_inference::constraint_solver::Solution,
+) {
     let mut gen = ConstraintGen::new(&h.pool);
     let result = gen.generate(&h.arena, h.root);
     let solution = gen.solve_with_registry(&result);
@@ -61,7 +66,15 @@ fn run_engine(h: &mut TestHarness) -> (crate::type_inference::constraint_gen::Ge
     (result, solution)
 }
 
-fn run_engine_no_panic(h: &mut TestHarness) -> (crate::type_inference::constraint_gen::GenResult, Result<crate::type_inference::constraint_solver::Solution, crate::type_inference::error::TypeError>) {
+fn run_engine_no_panic(
+    h: &mut TestHarness,
+) -> (
+    crate::type_inference::constraint_gen::GenResult,
+    Result<
+        crate::type_inference::constraint_solver::Solution,
+        crate::type_inference::error::TypeError,
+    >,
+) {
     let mut gen = ConstraintGen::new(&h.pool);
     let result = gen.generate(&h.arena, h.root);
     let solution = gen.solve_with_registry(&result);
@@ -105,29 +118,42 @@ fn i2_variable_inference_boolean() {
 
 #[test]
 fn i3_function_inference_simple() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         دالة ضرب(أ: عدد، ب: عدد) -> عدد {
             رجع أ + ب
         }
-    "#);
+    "#,
+    );
     let (result, solution) = run_engine(&mut h);
     let resolved = resolve_gen_result(&result, &solution);
     let facts = extract_new_facts(&resolved);
-    let fn_facts: Vec<_> = facts.iter().filter(|f| matches!(f, CanonicalFact::FunctionSignature { .. })).collect();
-    assert!(!fn_facts.is_empty(), "I3: must extract function signature fact");
+    let fn_facts: Vec<_> = facts
+        .iter()
+        .filter(|f| matches!(f, CanonicalFact::FunctionSignature { .. }))
+        .collect();
+    assert!(
+        !fn_facts.is_empty(),
+        "I3: must extract function signature fact"
+    );
 }
 
 #[test]
 fn i3_function_inference_void_return() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         دالة اطبع_الرقم(ن: عدد) {
             اطبع(ن)
         }
-    "#);
+    "#,
+    );
     let (result, solution) = run_engine(&mut h);
     let resolved = resolve_gen_result(&result, &solution);
     // Should have a function signature for اطبع_الرقم
-    assert!(resolved.function_sigs.contains_key("اطبع_الرقم") || result.function_sigs.contains_key("اطبع_الرقم"));
+    assert!(
+        resolved.function_sigs.contains_key("اطبع_الرقم")
+            || result.function_sigs.contains_key("اطبع_الرقم")
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -136,18 +162,22 @@ fn i3_function_inference_void_return() {
 
 #[test]
 fn i4_struct_field_inference() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         بنية نقطة {
             س: عدد
             ص: عدد
         }
-    "#);
+    "#,
+    );
     let (result, solution) = run_engine(&mut h);
     let resolved = resolve_gen_result(&result, &solution);
     // Struct fields may be populated if the parser produces StructDeclaration nodes.
     // Either way, the engine must not panic and must produce a valid result.
-    assert!(solution.success || solution.substitutions.len() > 0 || !resolved.type_terms.is_empty(),
-        "I4: engine must produce results for struct program");
+    assert!(
+        solution.success || solution.substitutions.len() > 0 || !resolved.type_terms.is_empty(),
+        "I4: engine must produce results for struct program"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -156,18 +186,22 @@ fn i4_struct_field_inference() {
 
 #[test]
 fn i5_enum_variant_inference() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         تعداد لون {
             احمر
             ازرق
             اخضر
         }
-    "#);
+    "#,
+    );
     let (result, solution) = run_engine(&mut h);
     // Enum variants may be populated if parser produces EnumDeclaration nodes.
     // Either way, the engine must not panic and must produce a valid result.
-    assert!(solution.success || solution.substitutions.len() > 0 || !result.node_types.is_empty(),
-        "I5: engine must produce results for enum program");
+    assert!(
+        solution.success || solution.substitutions.len() > 0 || !result.inferred_types.is_empty(),
+        "I5: engine must produce results for enum program"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -176,15 +210,19 @@ fn i5_enum_variant_inference() {
 
 #[test]
 fn i6_generic_function_inference() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         دالة ف<T>(x: T) -> T {
             رجع x
         }
-    "#);
+    "#,
+    );
     let (result, solution) = run_engine(&mut h);
     let resolved = resolve_gen_result(&result, &solution);
     // Must have a function signature with GenericParam or resolved type.
-    let sig = resolved.function_sigs.get("ف")
+    let sig = resolved
+        .function_sigs
+        .get("ف")
         .or_else(|| result.function_sigs.get("ف"))
         .expect("I6: generic function must have a signature");
     // Param type should be GenericParam or resolved.
@@ -197,11 +235,13 @@ fn i6_generic_function_inference() {
 
 #[test]
 fn i7_trait_with_generic_bound() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         دالة طبع_القيمة<T>(x: T) {
             اطبع(x)
         }
-    "#);
+    "#,
+    );
     let (result, solution) = run_engine_no_panic(&mut h);
     // Must not panic even with trait interactions.
     // Solution may succeed or fail depending on bound resolution.
@@ -213,22 +253,26 @@ fn i7_trait_with_generic_bound() {
 
 #[test]
 fn i8_nested_compound_types() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         بنية صندوق {
             محتوى: نص
         }
         دالة جلب_المحتوى(ص: صندوق) -> نص {
             رجع ص.محتوى
         }
-    "#);
+    "#,
+    );
     let (result, solution) = run_engine(&mut h);
     let resolved = resolve_gen_result(&result, &solution);
     // The engine must handle nested struct+function without panicking.
     // Function signatures should be present for جلب_المحتوى.
     let has_fn = result.function_sigs.contains_key("جلب_المحتوى")
         || resolved.function_sigs.contains_key("جلب_المحتوى");
-    assert!(has_fn || !result.node_types.is_empty(),
-        "I8: engine must handle nested compound types");
+    assert!(
+        has_fn || !result.inferred_types.is_empty(),
+        "I8: engine must handle nested compound types"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -237,11 +281,13 @@ fn i8_nested_compound_types() {
 
 #[test]
 fn i9_arabic_identifiers() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         متغير عدد_الطلاب = 25
         متغير اسم_المدرسة = "الدارس"
         متغير مفعل = صحيح
-    "#);
+    "#,
+    );
     let (result, solution) = run_engine(&mut h);
     // All Arabic identifiers must be handled without error.
     assert!(solution.success || solution.substitutions.len() > 0);
@@ -253,11 +299,13 @@ fn i9_arabic_identifiers() {
 
 #[test]
 fn i10_type_mismatch_produces_error() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         متغير س = 5
         متغير ص = "مرحبا"
         س + ص
-    "#);
+    "#,
+    );
     let (result, solution) = run_engine_no_panic(&mut h);
     // Solver must not panic. It may produce an error (type mismatch).
     // Either way, the engine must handle it gracefully.
@@ -284,14 +332,27 @@ fn i11_comparison_both_engines_on_simple_program() {
     let new_facts = extract_new_facts(&resolved);
 
     // The function "مجموع" should have a signature fact.
-    let fn_fact = new_facts.iter().find(|f| matches!(f, CanonicalFact::FunctionSignature { name, .. } if name == "مجموع"));
-    assert!(fn_fact.is_some(), "I11: new engine must extract function signature for مجموع");
+    let fn_fact = new_facts
+        .iter()
+        .find(|f| matches!(f, CanonicalFact::FunctionSignature { name, .. } if name == "مجموع"));
+    assert!(
+        fn_fact.is_some(),
+        "I11: new engine must extract function signature for مجموع"
+    );
 
-    if let Some(CanonicalFact::FunctionSignature { param_types, return_type, .. }) = fn_fact {
+    if let Some(CanonicalFact::FunctionSignature {
+        param_types,
+        return_type,
+        ..
+    }) = fn_fact
+    {
         assert_eq!(param_types.len(), 2, "I11: مجموع must have 2 params");
         // Return type must be a numeric type (Number, Int32, Int64, etc.)
         // The exact name depends on how the parser resolves "عدد".
-        assert!(!return_type.is_empty(), "I11: return type must not be empty");
+        assert!(
+            !return_type.is_empty(),
+            "I11: return type must not be empty"
+        );
     }
 }
 
@@ -332,11 +393,13 @@ fn i16_undefined_struct_literal_no_panic() {
 
 #[test]
 fn i17_mismatched_type_produces_solver_error() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         متغير س = 5
         متغير ص = "نص"
         س == ص
-    "#);
+    "#,
+    );
     let (_result, solution) = run_engine_no_panic(&mut h);
     // Solver should report a type mismatch error (or not panic).
     // Either outcome is acceptable — the engine handles it.
@@ -348,11 +411,13 @@ fn i17_mismatched_type_produces_solver_error() {
 
 #[test]
 fn i18_unsatisfied_trait_no_panic() {
-    let mut h = parse_source(r#"
+    let mut h = parse_source(
+        r#"
         دالة تحتاج_جمع<T: قابل_للجمع>(x: T) -> T {
             رجع x + x
         }
-    "#);
+    "#,
+    );
     let (_result, solution) = run_engine_no_panic(&mut h);
     // Must not panic even with trait bounds.
 }
@@ -363,8 +428,8 @@ fn i18_unsatisfied_trait_no_panic() {
 
 #[test]
 fn i19_invalid_generic_arity_no_panic() {
-    use crate::type_inference::{GenericContext, GenericSignature, GenericBoundError};
     use crate::type_inference::error::TypeVarKind;
+    use crate::type_inference::{GenericBoundError, GenericContext, GenericSignature};
 
     let mut sig = GenericSignature::new();
     sig.add_param("T".to_string(), TypeVarKind::GenericParam(0), vec![]);
@@ -377,7 +442,9 @@ fn i19_invalid_generic_arity_no_panic() {
     let result = ctx.build_substitution();
     assert!(result.is_err(), "I19: wrong arity must produce error");
     match result.unwrap_err() {
-        GenericBoundError::WrongArity { expected, found, .. } => {
+        GenericBoundError::WrongArity {
+            expected, found, ..
+        } => {
             assert_eq!(expected, 1);
             assert_eq!(found, 2);
         }
@@ -396,7 +463,10 @@ fn i20_recursive_constraint_detected() {
         param_name: "T".to_string(),
     };
     let msg = format!("{}", err);
-    assert!(msg.contains("تكرارية"), "I20: recursive constraint error must be descriptive");
+    assert!(
+        msg.contains("تكرارية"),
+        "I20: recursive constraint error must be descriptive"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -422,10 +492,17 @@ fn i21_deterministic_results() {
     let facts2 = extract_new_facts(&resolved2);
 
     // Both runs must produce identical canonical facts.
-    assert_eq!(facts1.len(), facts2.len(), "I21: same source must produce same fact count");
+    assert_eq!(
+        facts1.len(),
+        facts2.len(),
+        "I21: same source must produce same fact count"
+    );
     for (f1, f2) in facts1.iter().zip(facts2.iter()) {
-        assert_eq!(format!("{:?}", f1), format!("{:?}", f2),
-            "I21: deterministic — same source must produce same facts");
+        assert_eq!(
+            format!("{:?}", f1),
+            format!("{:?}", f2),
+            "I21: deterministic — same source must produce same facts"
+        );
     }
 }
 
@@ -444,8 +521,14 @@ fn i1_inference_in_real_compilation() {
     let (result, solution) = run_engine(&mut h);
     let resolved = resolve_gen_result(&result, &solution);
     // Must produce resolved types for all variables.
-    assert!(!resolved.type_terms.is_empty(), "I1: must produce node types");
-    assert!(solution.success || solution.substitutions.len() > 0, "I1: solver must produce substitutions");
+    assert!(
+        !resolved.type_terms.is_empty(),
+        "I1: must produce node types"
+    );
+    assert!(
+        solution.success || solution.substitutions.len() > 0,
+        "I1: solver must produce substitutions"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -488,21 +571,33 @@ fn i22_end_to_end_complex_program() {
     let facts = extract_new_facts(&resolved);
 
     // Must have at least function facts.
-    let has_fn_sum = facts.iter().any(|f| matches!(f, CanonicalFact::FunctionSignature { name, .. } if name == "مجموع"));
-    let has_fn_generic = facts.iter().any(|f| matches!(f, CanonicalFact::FunctionSignature { name, .. } if name == "ف"));
+    let has_fn_sum = facts
+        .iter()
+        .any(|f| matches!(f, CanonicalFact::FunctionSignature { name, .. } if name == "مجموع"));
+    let has_fn_generic = facts
+        .iter()
+        .any(|f| matches!(f, CanonicalFact::FunctionSignature { name, .. } if name == "ف"));
 
-    assert!(has_fn_sum || result.function_sigs.contains_key("مجموع"),
-        "I22: must extract function facts for مجموع");
-    assert!(has_fn_generic || result.function_sigs.contains_key("ف"),
-        "I22: must extract function facts for generic ف");
+    assert!(
+        has_fn_sum || result.function_sigs.contains_key("مجموع"),
+        "I22: must extract function facts for مجموع"
+    );
+    assert!(
+        has_fn_generic || result.function_sigs.contains_key("ف"),
+        "I22: must extract function facts for generic ف"
+    );
 
     // Solver must succeed on this well-typed program.
-    assert!(solution.success || solution.substitutions.len() > 0,
-        "I22: solver must succeed on well-typed program");
+    assert!(
+        solution.success || solution.substitutions.len() > 0,
+        "I22: solver must succeed on well-typed program"
+    );
 
     // Engine must not produce any unresolved type errors.
-    assert!(solution.success || resolved.type_terms.len() > 0,
-        "I22: engine must produce resolved types");
+    assert!(
+        solution.success || resolved.type_terms.len() > 0,
+        "I22: engine must produce resolved types"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -519,7 +614,8 @@ fn i22_c_pipeline_shadow_runs_through_check() {
     // This program exercises: variables, functions, control flow.
     // Uses the same syntax as existing lib.rs tests that pass through check().
     // The key requirement: calling check() triggers shadow mode automatically.
-    let result = crate::check(r#"
+    let result = crate::check(
+        r#"
         دالة جمع(س, ص) {
             ارجع س + ص
         }
@@ -527,25 +623,30 @@ fn i22_c_pipeline_shadow_runs_through_check() {
         متغير س = 5
         متغير ص = "مرحبا"
         متغير م = صحيح
-    "#);
+    "#,
+    );
 
     // The full pipeline must succeed (check() runs shadow mode internally).
-    assert!(result.is_ok(),
-        "C2.5-C: Full pipeline with shadow mode must succeed for well-typed program");
+    assert!(
+        result.is_ok(),
+        "C2.5-C: Full pipeline with shadow mode must succeed for well-typed program"
+    );
 }
 
 #[test]
 fn i22_c_pipeline_shadow_error_program() {
     // An error program should still compile (old engine is authoritative,
     // shadow mode runs but does not block).
-    let result = crate::check(r#"
+    let result = crate::check(
+        r#"
         دالة ابدأ() {
             متغير س = "نص"
             متغير ع = صحيح
             متغير م = س + ع
             ارجع م
         }
-    "#);
+    "#,
+    );
 
     // The old engine may report type errors, which is fine.
     // The important thing is that shadow mode ran without panic.
@@ -556,11 +657,15 @@ fn i22_c_pipeline_shadow_error_program() {
 #[test]
 fn i22_c_pipeline_shadow_simple_function() {
     // Minimal program: single function. Proves shadow runs in the simplest case.
-    let result = crate::check(r#"
+    let result = crate::check(
+        r#"
         دالة ابدأ() {
             اطبع("مرحبا بالعالم")
         }
-    "#);
-    assert!(result.is_ok(),
-        "C2.5-C: Simple function must pass through full pipeline with shadow");
+    "#,
+    );
+    assert!(
+        result.is_ok(),
+        "C2.5-C: Simple function must pass through full pipeline with shadow"
+    );
 }

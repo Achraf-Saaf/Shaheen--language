@@ -17,20 +17,17 @@
 //   G9  End-to-end D1–D12
 // ═══════════════════════════════════════════════════════════════════════
 
-use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
-use shahin::ast_arena::Node;
 use shahin::ast::Span;
-use shahin::type_inference::{
-    ConstraintSolver,
-    error::{ConstraintOrigin, TypeError, TypeTerm, PrimitiveType, CompoundType},
-    diagnostics::{
-        TypeDiagnostic, TypeDiagnosticCode, SemanticClassification,
-        RelatedSpanStyle,
-    },
-    constraint_generator::shahin_type_to_term,
-};
+use shahin::ast_arena::Node;
+use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
 use shahin::type_inference::constraint_gen::ConstraintGen;
-use shahin::type_inference::pipeline_bridge::{resolve_gen_result, extract_new_facts};
+use shahin::type_inference::pipeline_bridge::{extract_new_facts, resolve_gen_result};
+use shahin::type_inference::{
+    constraint_generator::shahin_type_to_term,
+    diagnostics::{RelatedSpanStyle, SemanticClassification, TypeDiagnostic, TypeDiagnosticCode},
+    error::{CompoundType, ConstraintOrigin, PrimitiveType, TypeError, TypeTerm},
+    ConstraintSolver,
+};
 
 // ── Test Harness ───────────────────────────────────────────────────────
 
@@ -41,11 +38,11 @@ struct TestHarness {
 }
 
 fn parse_source(source: &str) -> TestHarness {
-    use shahin::lexer::Lexer;
-    use shahin::parser::Parser;
     use shahin::compiler_session::CompilerSession;
-    use shahin::normalizer::normalize_program;
     use shahin::convert::convert_program;
+    use shahin::lexer::Lexer;
+    use shahin::normalizer::normalize_program;
+    use shahin::parser::Parser;
 
     let mut session = CompilerSession::default();
     let file_id = shahin::source_manager::FileId::new();
@@ -59,7 +56,12 @@ fn parse_source(source: &str) -> TestHarness {
     TestHarness { arena, pool, root }
 }
 
-fn run_engine(h: &mut TestHarness) -> (shahin::type_inference::constraint_gen::GenResult, Result<shahin::type_inference::constraint_solver::Solution, TypeError>) {
+fn run_engine(
+    h: &mut TestHarness,
+) -> (
+    shahin::type_inference::constraint_gen::GenResult,
+    Result<shahin::type_inference::constraint_solver::Solution, TypeError>,
+) {
     let mut gen = ConstraintGen::new(&h.pool);
     let result = gen.generate(&h.arena, h.root);
     let solution = ConstraintGen::solve(&result);
@@ -67,7 +69,12 @@ fn run_engine(h: &mut TestHarness) -> (shahin::type_inference::constraint_gen::G
 }
 
 /// Run the full pipeline and collect diagnostics on error.
-fn run_and_diagnose(source: &str) -> (Vec<TypeDiagnostic>, shahin::type_inference::constraint_gen::GenResult) {
+fn run_and_diagnose(
+    source: &str,
+) -> (
+    Vec<TypeDiagnostic>,
+    shahin::type_inference::constraint_gen::GenResult,
+) {
     let mut h = parse_source(source);
     let (result, solution) = run_engine(&mut h);
 
@@ -89,14 +96,22 @@ fn run_and_diagnose(source: &str) -> (Vec<TypeDiagnostic>, shahin::type_inferenc
 /// Get the single diagnostic or panic.
 fn expect_diagnostic(source: &str) -> TypeDiagnostic {
     let (diags, _result) = run_and_diagnose(source);
-    assert!(!diags.is_empty(), "expected a diagnostic, got none. Source: {}", source);
+    assert!(
+        !diags.is_empty(),
+        "expected a diagnostic, got none. Source: {}",
+        source
+    );
     diags.into_iter().next().unwrap()
 }
 
 /// Expect no diagnostics.
 fn expect_no_diagnostic(source: &str) {
     let (diags, _result) = run_and_diagnose(source);
-    assert!(diags.is_empty(), "expected no diagnostics, got: {:?}", diags);
+    assert!(
+        diags.is_empty(),
+        "expected no diagnostics, got: {:?}",
+        diags
+    );
 }
 
 /// Run engine and get the raw TypeError for direct inspection.
@@ -132,7 +147,11 @@ fn g35_g0_diagnostic_has_notes() {
         TypeTerm::Primitive(PrimitiveType::Str),
         ConstraintOrigin::Assignment,
     );
-    assert!(td.notes.len() >= 2, "expected expected+found notes, got: {:?}", td.notes);
+    assert!(
+        td.notes.len() >= 2,
+        "expected expected+found notes, got: {:?}",
+        td.notes
+    );
     assert!(td.notes.iter().any(|n| n.contains("عدد")));
     assert!(td.notes.iter().any(|n| n.contains("نص")));
 }
@@ -141,7 +160,10 @@ fn g35_g0_diagnostic_has_notes() {
 fn g35_g0_diagnostic_to_core_engine() {
     let td = TypeDiagnostic::trait_not_implemented("شخص".into(), "قابل_للطباعة".into());
     let d = td.to_diagnostic();
-    assert_eq!(d.code.category, shahin::diagnostic::DiagnosticCategory::Type);
+    assert_eq!(
+        d.code.category,
+        shahin::diagnostic::DiagnosticCategory::Type
+    );
     assert!(!d.message.is_empty());
 }
 
@@ -197,23 +219,37 @@ fn g35_g2_trait_not_implemented_direct() {
     // model directly.
     let td = TypeDiagnostic::trait_not_implemented("شخص".into(), "قابل_للطباعة".into());
     assert_eq!(td.code, TypeDiagnosticCode::TraitNotImplemented);
-    assert_eq!(td.classification(), SemanticClassification::TraitNotImplemented);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::TraitNotImplemented
+    );
     assert!(td.message.contains("شخص"));
     assert!(td.message.contains("قابل_للطباعة"));
 }
 
 #[test]
 fn g35_g2_trait_method_missing() {
-    let td = TypeDiagnostic::trait_method_missing("قابل_للطباعة".into(), "اطبع".into(), "شخص".into());
+    let td =
+        TypeDiagnostic::trait_method_missing("قابل_للطباعة".into(), "اطبع".into(), "شخص".into());
     assert_eq!(td.code, TypeDiagnosticCode::TraitMethodMissing);
-    assert_eq!(td.classification(), SemanticClassification::TraitMethodMissing);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::TraitMethodMissing
+    );
 }
 
 #[test]
 fn g35_g2_super_trait_missing() {
-    let td = TypeDiagnostic::super_trait_missing("شخص".into(), "قابل_للطباعة".into(), "مُ Comparable".into());
+    let td = TypeDiagnostic::super_trait_missing(
+        "شخص".into(),
+        "قابل_للطباعة".into(),
+        "مُ Comparable".into(),
+    );
     assert_eq!(td.code, TypeDiagnosticCode::SuperTraitMissing);
-    assert_eq!(td.classification(), SemanticClassification::SuperTraitMissing);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::SuperTraitMissing
+    );
     assert!(td.notes.iter().any(|n| n.contains("مُ Comparable")));
 }
 
@@ -225,24 +261,40 @@ fn g35_g2_super_trait_missing() {
 fn g35_g3_associated_type_missing() {
     let td = TypeDiagnostic::associated_type_missing("قابل_للوصف".into(), "نوع_العنصر".into());
     assert_eq!(td.code, TypeDiagnosticCode::AssociatedTypeMissing);
-    assert_eq!(td.classification(), SemanticClassification::AssociatedTypeMissing);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::AssociatedTypeMissing
+    );
 }
 
 #[test]
 fn g35_g3_associated_type_mismatch() {
     let td = TypeDiagnostic::associated_type_mismatch(
-        "قابل_للوصف".into(), "نوع_العنصر".into(), "عدد".into(), "نص".into(),
+        "قابل_للوصف".into(),
+        "نوع_العنصر".into(),
+        "عدد".into(),
+        "نص".into(),
     );
     assert_eq!(td.code, TypeDiagnosticCode::AssociatedTypeMismatch);
-    assert_eq!(td.classification(), SemanticClassification::AssociatedTypeMismatch);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::AssociatedTypeMismatch
+    );
     assert!(td.notes.iter().any(|n| n.contains("عدد")));
 }
 
 #[test]
 fn g35_g3_associated_type_not_resolved() {
-    let td = TypeDiagnostic::associated_type_not_resolved("قابل_للوصف".into(), "مصفوفة".into(), "نوع_العنصر".into());
+    let td = TypeDiagnostic::associated_type_not_resolved(
+        "قابل_للوصف".into(),
+        "مصفوفة".into(),
+        "نوع_العنصر".into(),
+    );
     assert_eq!(td.code, TypeDiagnosticCode::AssociatedTypeNotResolved);
-    assert_eq!(td.classification(), SemanticClassification::AssociatedTypeNotResolved);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::AssociatedTypeNotResolved
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -258,7 +310,11 @@ fn g35_g4_method_not_found() {
 
 #[test]
 fn g35_g4_method_found_via_super_trait() {
-    let td = TypeDiagnostic::method_found_via_super_trait("شخص".into(), "اطبع".into(), "قابل_للطباعة".into());
+    let td = TypeDiagnostic::method_found_via_super_trait(
+        "شخص".into(),
+        "اطبع".into(),
+        "قابل_للطباعة".into(),
+    );
     assert_eq!(td.code, TypeDiagnosticCode::MethodFoundViaSuperTrait);
     // This is an informational note, not an error.
     assert_eq!(td.severity, shahin::diagnostic::Severity::Note);
@@ -274,7 +330,10 @@ fn g35_g4_method_found_via_super_trait() {
 fn g35_g5_generic_arity_mismatch() {
     let td = TypeDiagnostic::generic_arity_mismatch("قائمة".into(), 2, 1);
     assert_eq!(td.code, TypeDiagnosticCode::GenericArityMismatch);
-    assert_eq!(td.classification(), SemanticClassification::GenericArityMismatch);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::GenericArityMismatch
+    );
     assert!(td.message.contains("2"));
     assert!(td.message.contains("1"));
 }
@@ -283,14 +342,20 @@ fn g35_g5_generic_arity_mismatch() {
 fn g35_g5_generic_bound_not_satisfied() {
     let td = TypeDiagnostic::generic_bound_not_satisfied("T".into(), "قابل_للطباعة".into());
     assert_eq!(td.code, TypeDiagnosticCode::GenericBoundNotSatisfied);
-    assert_eq!(td.classification(), SemanticClassification::GenericBoundNotSatisfied);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::GenericBoundNotSatisfied
+    );
 }
 
 #[test]
 fn g35_g5_cannot_infer_generic() {
     let td = TypeDiagnostic::cannot_infer_generic("T".into());
     assert_eq!(td.code, TypeDiagnosticCode::CannotInferGeneric);
-    assert_eq!(td.classification(), SemanticClassification::CannotInferGeneric);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::CannotInferGeneric
+    );
     assert!(td.message.contains("T"));
 }
 
@@ -300,12 +365,19 @@ fn g35_g5_cannot_infer_generic() {
 
 #[test]
 fn g35_g6_unknown_is_genuinely_unresolved() {
-    let td = TypeDiagnostic::unknown_genuinely_unresolved("Future غير مدعوم في المحرك الحالي".into());
+    let td =
+        TypeDiagnostic::unknown_genuinely_unresolved("Future غير مدعوم في المحرك الحالي".into());
     assert_eq!(td.code, TypeDiagnosticCode::UnknownIsGenuinelyUnresolved);
-    assert_eq!(td.classification(), SemanticClassification::UnknownGenuinelyUnresolved);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::UnknownGenuinelyUnresolved
+    );
     // Must NOT be classified as TypeMismatch or TraitNotImplemented
     assert_ne!(td.classification(), SemanticClassification::TypeMismatch);
-    assert_ne!(td.classification(), SemanticClassification::TraitNotImplemented);
+    assert_ne!(
+        td.classification(),
+        SemanticClassification::TraitNotImplemented
+    );
     // Must contain a note explaining the distinction
     assert!(td.notes.iter().any(|n| n.contains("ليس خطأ داخليًا")));
 }
@@ -375,7 +447,8 @@ fn g35_g8_span_roundtrip_through_lsp() {
         TypeTerm::Primitive(PrimitiveType::Number),
         TypeTerm::Primitive(PrimitiveType::Str),
         ConstraintOrigin::Assignment,
-    ).with_span(span);
+    )
+    .with_span(span);
 
     let tool = td.to_tooling();
     // 1-based → 0-based conversion
@@ -386,8 +459,8 @@ fn g35_g8_span_roundtrip_through_lsp() {
 #[test]
 fn g35_g8_span_preserved_through_core() {
     let span = Span::new(3, 7);
-    let td = TypeDiagnostic::trait_not_implemented("شخص".into(), "قابل_للطباعة".into())
-        .with_span(span);
+    let td =
+        TypeDiagnostic::trait_not_implemented("شخص".into(), "قابل_للطباعة".into()).with_span(span);
 
     let d = td.to_diagnostic();
     assert_eq!(d.primary_span, Some(span));
@@ -401,8 +474,9 @@ fn g35_g8_related_spans_attached() {
         TypeTerm::Primitive(PrimitiveType::Number),
         TypeTerm::Primitive(PrimitiveType::Str),
         ConstraintOrigin::Assignment,
-    ).with_span(span1)
-     .with_related(span2, "هنا النوع المتوقع", RelatedSpanStyle::Secondary);
+    )
+    .with_span(span1)
+    .with_related(span2, "هنا النوع المتوقع", RelatedSpanStyle::Secondary);
 
     let tool = td.to_tooling();
     assert_eq!(tool.related_information.len(), 1);
@@ -435,7 +509,10 @@ fn g35_d2_type_mismatch() {
 #[test]
 fn g35_d3_trait_not_implemented() {
     let td = TypeDiagnostic::trait_not_implemented("شخص".into(), "غير موجودة".into());
-    assert_eq!(td.classification(), SemanticClassification::TraitNotImplemented);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::TraitNotImplemented
+    );
     let tool = td.to_tooling();
     assert_eq!(tool.code, Some("E-TRAIT-010".to_string()));
 }
@@ -444,7 +521,10 @@ fn g35_d3_trait_not_implemented() {
 #[test]
 fn g35_d4_unsatisfied_trait_bound() {
     let td = TypeDiagnostic::trait_not_implemented("مصفوفة<عدد>".into(), "قابل_للطباعة".into());
-    assert_eq!(td.classification(), SemanticClassification::TraitNotImplemented);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::TraitNotImplemented
+    );
 }
 
 // D5 — Missing method
@@ -457,52 +537,80 @@ fn g35_d5_missing_method() {
 // D6 — Super-trait failure
 #[test]
 fn g35_d6_super_trait_failure() {
-    let td = TypeDiagnostic::super_trait_missing("شخص".into(), "قابل_للطباعة".into(), "Comparable".into());
-    assert_eq!(td.classification(), SemanticClassification::SuperTraitMissing);
+    let td = TypeDiagnostic::super_trait_missing(
+        "شخص".into(),
+        "قابل_للطباعة".into(),
+        "Comparable".into(),
+    );
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::SuperTraitMissing
+    );
 }
 
 // D7 — Missing associated type
 #[test]
 fn g35_d7_missing_associated_type() {
     let td = TypeDiagnostic::associated_type_missing("قابل_للوصف".into(), "نوع_العنصر".into());
-    assert_eq!(td.classification(), SemanticClassification::AssociatedTypeMissing);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::AssociatedTypeMissing
+    );
 }
 
 // D8 — Associated type mismatch
 #[test]
 fn g35_d8_associated_type_mismatch() {
     let td = TypeDiagnostic::associated_type_mismatch(
-        "قابل_للوصف".into(), "نوع_العنصر".into(), "عدد".into(), "نص".into(),
+        "قابل_للوصف".into(),
+        "نوع_العنصر".into(),
+        "عدد".into(),
+        "نص".into(),
     );
-    assert_eq!(td.classification(), SemanticClassification::AssociatedTypeMismatch);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::AssociatedTypeMismatch
+    );
 }
 
 // D9 — Generic arity
 #[test]
 fn g35_d9_generic_arity() {
     let td = TypeDiagnostic::generic_arity_mismatch("قائمة".into(), 2, 1);
-    assert_eq!(td.classification(), SemanticClassification::GenericArityMismatch);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::GenericArityMismatch
+    );
 }
 
 // D10 — Generic bound failure
 #[test]
 fn g35_d10_generic_bound_failure() {
     let td = TypeDiagnostic::generic_bound_not_satisfied("T".into(), "قابل_للطباعة".into());
-    assert_eq!(td.classification(), SemanticClassification::GenericBoundNotSatisfied);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::GenericBoundNotSatisfied
+    );
 }
 
 // D11 — Unresolved generic
 #[test]
 fn g35_d11_unresolved_generic() {
     let td = TypeDiagnostic::cannot_infer_generic("T".into());
-    assert_eq!(td.classification(), SemanticClassification::CannotInferGeneric);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::CannotInferGeneric
+    );
 }
 
 // D12 — Unknown/error contract
 #[test]
 fn g35_d12_unknown_contract() {
     let td = TypeDiagnostic::unknown_genuinely_unresolved("نوع غير مدعوم".into());
-    assert_eq!(td.classification(), SemanticClassification::UnknownGenuinelyUnresolved);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::UnknownGenuinelyUnresolved
+    );
     // Must be distinguishable from type mismatch
     let d_mismatch = TypeDiagnostic::type_mismatch(
         TypeTerm::Primitive(PrimitiveType::Number),
@@ -527,7 +635,10 @@ fn g35_integration_type_error_to_both_targets() {
 
     // Core engine
     let d = td.to_diagnostic();
-    assert_eq!(d.code.category, shahin::diagnostic::DiagnosticCategory::Type);
+    assert_eq!(
+        d.code.category,
+        shahin::diagnostic::DiagnosticCategory::Type
+    );
     assert_eq!(d.severity, shahin::diagnostic::Severity::Error);
 
     // LSP

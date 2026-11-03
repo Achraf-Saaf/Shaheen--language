@@ -526,9 +526,18 @@ mod tests {
 
     #[test]
     fn test_risk_levels() {
-        assert_eq!(interaction_risk(Feature::Borrow, Feature::Ownership), Risk::Critical);
-        assert_eq!(interaction_risk(Feature::Arrays, Feature::Generics), Risk::Medium);
-        assert_eq!(interaction_risk(Feature::Arrays, Feature::Traits), Risk::High);
+        assert_eq!(
+            interaction_risk(Feature::Borrow, Feature::Ownership),
+            Risk::Critical
+        );
+        assert_eq!(
+            interaction_risk(Feature::Arrays, Feature::Generics),
+            Risk::Medium
+        );
+        assert_eq!(
+            interaction_risk(Feature::Arrays, Feature::Traits),
+            Risk::High
+        );
     }
 
     #[test]
@@ -536,8 +545,13 @@ mod tests {
         let registry = create_default_feature_gates();
         let tracker = InteractionCoverageTracker::new();
         let errors = registry.verify_all(&tracker);
-        assert!(!errors.is_empty(), "FeatureGate should block empty coverage");
-        assert!(errors.iter().any(|e| e.contains("Borrow") && e.contains("Ownership")));
+        assert!(
+            !errors.is_empty(),
+            "FeatureGate should block empty coverage"
+        );
+        assert!(errors
+            .iter()
+            .any(|e| e.contains("Borrow") && e.contains("Ownership")));
     }
 
     #[test]
@@ -550,7 +564,11 @@ mod tests {
             }
         }
         let errors = registry.verify_all(&tracker);
-        assert!(errors.is_empty(), "FeatureGate should pass with full coverage: {:?}", errors);
+        assert!(
+            errors.is_empty(),
+            "FeatureGate should pass with full coverage: {:?}",
+            errors
+        );
     }
 
     #[test]

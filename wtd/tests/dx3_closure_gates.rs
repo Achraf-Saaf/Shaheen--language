@@ -41,7 +41,10 @@ fn arabic_variable_prefix_filter() {
     let labs = labels(&items);
     assert!(labs.contains(&"سرعه"), "سرعة must match prefix س: {labs:?}");
     assert!(labs.contains(&"سهل"), "سهل must match prefix س: {labs:?}");
-    assert!(!labs.contains(&"قوه"), "قوة must NOT match prefix س: {labs:?}");
+    assert!(
+        !labs.contains(&"قوه"),
+        "قوة must NOT match prefix س: {labs:?}"
+    );
 }
 
 // ── 2: ن. — struct member completion after a dot ───────────────────────
@@ -53,7 +56,10 @@ fn struct_member_completion_after_dot() {
     let labs = labels(&items);
     assert!(labs.contains(&"س"), "field س missing: {labs:?}");
     assert!(labs.contains(&"ص"), "field ص missing: {labs:?}");
-    assert!(!labs.contains(&"نقطه"), "struct name must not be a member: {labs:?}");
+    assert!(
+        !labs.contains(&"نقطه"),
+        "struct name must not be a member: {labs:?}"
+    );
     assert!(
         items.iter().all(|i| i.kind == SymbolKind::Field),
         "member completion must only offer fields"
@@ -65,12 +71,19 @@ fn struct_member_completion_after_dot() {
 #[test]
 fn member_completion_with_arabic_prefix() {
     // Prefix الا must keep الاسم but drop الوزن (which starts with الو).
-    let source = "هيكل شخص { الاسم: نص, الوزن: عدد }\n\nمتغير ضيف = شخص { الاسم: \"م\", الوزن: 70 }\nضيف.الا";
+    let source =
+        "هيكل شخص { الاسم: نص, الوزن: عدد }\n\nمتغير ضيف = شخص { الاسم: \"م\", الوزن: 70 }\nضيف.الا";
     // `ضيف.الا` = 7 UTF-16 units; cursor at the end → prefix "الا".
     let items = complete(source, "file:///c3.sha", (3, 7));
     let labs = labels(&items);
-    assert!(labs.contains(&"الاسم"), "الاسم must match prefix الا: {labs:?}");
-    assert!(!labs.contains(&"الوزن"), "الوزن must NOT match prefix الا: {labs:?}");
+    assert!(
+        labs.contains(&"الاسم"),
+        "الاسم must match prefix الا: {labs:?}"
+    );
+    assert!(
+        !labs.contains(&"الوزن"),
+        "الوزن must NOT match prefix الا: {labs:?}"
+    );
 }
 
 // ── 4: كتابة ناقصة — completion never dies mid-typing ─────────────────
@@ -93,7 +106,11 @@ fn incomplete_typing_keeps_language_tables() {
 #[test]
 fn member_access_on_unresolved_object_never_panics() {
     // `كائن.` / `ن.` before the object exists → no candidates, but no crash.
-    for (src, pos) in [("كائن.", (0, 5)), ("متغير ن = كائن.", (0, 15)), ("ن.", (0, 2))] {
+    for (src, pos) in [
+        ("كائن.", (0, 5)),
+        ("متغير ن = كائن.", (0, 15)),
+        ("ن.", (0, 2)),
+    ] {
         let _ = complete(src, "file:///c4b.sha", pos);
     }
 }
@@ -127,7 +144,10 @@ fn utf16_emoji_mid_typing_keeps_tables() {
     // tables (and the prior line's declaration) must still come through.
     let source = "متغير ترحيب = \"🚀\"\nمتغير 🚀 ";
     let items = complete(source, "file:///c5c.sha", (1, 9));
-    assert!(!items.is_empty(), "completion must survive emoji-heavy lines");
+    assert!(
+        !items.is_empty(),
+        "completion must survive emoji-heavy lines"
+    );
     assert!(
         labels(&items).contains(&"متغير"),
         "keyword completion must survive the emoji line"
@@ -141,8 +161,14 @@ fn mixed_arabic_english_identifiers() {
     let source = "متغير enginePower = 100\nمتغير قوهSpeed = 200\n";
     let items = complete(source, "file:///c6.sha", (2, 0));
     let labs = labels(&items);
-    assert!(labs.contains(&"enginePower"), "English identifier missing: {labs:?}");
-    assert!(labs.contains(&"قوهSpeed"), "mixed identifier missing: {labs:?}");
+    assert!(
+        labs.contains(&"enginePower"),
+        "English identifier missing: {labs:?}"
+    );
+    assert!(
+        labs.contains(&"قوهSpeed"),
+        "mixed identifier missing: {labs:?}"
+    );
 }
 
 #[test]
@@ -150,8 +176,14 @@ fn english_prefix_matches_mixed_identifier() {
     let source = "متغير enginePower = 100\nمتغير قوهSpeed = 200\nengine";
     let items = complete(source, "file:///c6b.sha", (2, 6));
     let labs = labels(&items);
-    assert!(labs.contains(&"enginePower"), "engine… must match: {labs:?}");
-    assert!(!labs.contains(&"قوهSpeed"), "قوهSpeed must NOT match engine…: {labs:?}");
+    assert!(
+        labs.contains(&"enginePower"),
+        "engine… must match: {labs:?}"
+    );
+    assert!(
+        !labs.contains(&"قوهSpeed"),
+        "قوهSpeed must NOT match engine…: {labs:?}"
+    );
 }
 
 #[test]
@@ -160,14 +192,23 @@ fn arabic_prefix_matches_mixed_identifier() {
     let items = complete(source, "file:///c6c.sha", (2, 4));
     let labs = labels(&items);
     assert!(labs.contains(&"قوهSpeed"), "قوهS… must match: {labs:?}");
-    assert!(!labs.contains(&"enginePower"), "enginePower must NOT match قوهS…: {labs:?}");
+    assert!(
+        !labs.contains(&"enginePower"),
+        "enginePower must NOT match قوهS…: {labs:?}"
+    );
 }
 
 // ── 8: syntax errors — completion keeps serving ────────────────────────
 
 #[test]
 fn syntax_errors_keep_completion_alive() {
-    for src in ["هيكل { ", "داله ( { [ } )", "متغير س = ", "(((((", "متغير 🚀 = "] {
+    for src in [
+        "هيكل { ",
+        "داله ( { [ } )",
+        "متغير س = ",
+        "(((((",
+        "متغير 🚀 = ",
+    ] {
         let items = complete(src, "file:///c8.sha", (0, 0));
         assert!(!items.is_empty(), "no completion for broken doc {src:?}");
         assert!(
@@ -182,8 +223,14 @@ fn declarations_before_the_break_are_still_offered() {
     let source = "داله اجمع(س: عدد) -> عدد { ارجع س }\nمتغير زائر = شخص {";
     let items = complete(source, "file:///c8b.sha", (1, 99));
     let labs = labels(&items);
-    assert!(labs.contains(&"اجمع"), "function before the break: {labs:?}");
-    assert!(labs.contains(&"زائر"), "variable on the broken line: {labs:?}");
+    assert!(
+        labs.contains(&"اجمع"),
+        "function before the break: {labs:?}"
+    );
+    assert!(
+        labs.contains(&"زائر"),
+        "variable on the broken line: {labs:?}"
+    );
 }
 
 // ── 9: shadowing — the visible symbol wins ─────────────────────────────

@@ -5,16 +5,23 @@
   "identifier": "com.user.shahin_ide",
   "build": {
     "beforeDevCommand": "npm run dev",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://127.0.0.1:1420",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
-        "title": "shahin_ide",
-        "width": 800,
-        "height": 600
+        "label": "main",
+        "title": "Shahin IDE",
+        "url": "index.html",
+        "width": 1180,
+        "height": 760,
+        "minWidth": 900,
+        "minHeight": 600,
+        "center": true,
+        "visible": true,
+        "focus": true
       }
     ],
     "security": {

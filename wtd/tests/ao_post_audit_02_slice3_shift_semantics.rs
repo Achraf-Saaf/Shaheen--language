@@ -74,6 +74,7 @@ fn ir(source: &str) -> String {
             &std::collections::HashMap::new(),
             &std::collections::HashMap::new(),
         )
+        .expect("generate LLVM IR for shift-semantics fixture")
     })
 }
 
@@ -99,7 +100,10 @@ fn optimized_mir(source: &str) -> String {
             &analyzer.get_instantiated_struct_types_snapshot(),
             &mut sema,
         );
-        mir.iter().map(|f| f.to_json()).collect::<Vec<_>>().join("\n")
+        mir.iter()
+            .map(|f| f.to_json())
+            .collect::<Vec<_>>()
+            .join("\n")
     })
 }
 
@@ -107,8 +111,12 @@ fn optimized_mir(source: &str) -> String {
 
 #[test]
 fn slice3_backend_shr_emits_ashr_not_lshr() {
-    let text = ir("دالة f(س, ص) { متغير أ = س >> ص }");
-    assert!(text.contains(" ashr "), "expected arithmetic shift:\n{}", text);
+    let text = ir("دالة f(س: عدد, ص: عدد) { متغير أ = س >> ص }");
+    assert!(
+        text.contains(" ashr "),
+        "expected arithmetic shift:\n{}",
+        text
+    );
     assert!(
         !text.contains(" lshr "),
         "logical shift must not be emitted for `>>`:\n{}",
@@ -118,14 +126,22 @@ fn slice3_backend_shr_emits_ashr_not_lshr() {
 
 #[test]
 fn slice3_backend_guards_dynamic_shift_amount() {
-    let text = ir("دالة f(س, ص) { متغير أ = س >> ص }");
+    let text = ir("دالة f(س: عدد, ص: عدد) { متغير أ = س >> ص }");
     assert!(
         text.contains("declare void @llvm.trap()"),
         "trap declaration missing:\n{}",
         text
     );
-    assert!(text.contains("icmp slt"), "missing lower-bound check:\n{}", text);
-    assert!(text.contains("icmp uge"), "missing upper-bound check:\n{}", text);
+    assert!(
+        text.contains("icmp slt"),
+        "missing lower-bound check:\n{}",
+        text
+    );
+    assert!(
+        text.contains("icmp uge"),
+        "missing upper-bound check:\n{}",
+        text
+    );
     assert!(
         text.contains("call void @llvm.trap()"),
         "missing trap call:\n{}",
@@ -153,7 +169,11 @@ fn slice3_fold_shl_63_is_i64_min() {
 #[test]
 fn slice3_fold_shr_positive_is_arithmetic() {
     let mir = optimized_mir("دالة الرئيسية() -> عدد { ارجع 8 >> 2 }");
-    assert!(mir.contains("Int(2)"), "8 >> 2 must fold to 2, got:\n{}", mir);
+    assert!(
+        mir.contains("Int(2)"),
+        "8 >> 2 must fold to 2, got:\n{}",
+        mir
+    );
 }
 
 #[test]
@@ -168,9 +188,7 @@ fn slice3_fold_shr_negative_preserves_sign() {
 
 #[test]
 fn slice3_fold_i64_min_shr_one() {
-    let mir = optimized_mir(
-        "دالة الرئيسية() -> عدد { ارجع ((0 - 9223372036854775807) - 1) >> 1 }",
-    );
+    let mir = optimized_mir("دالة الرئيسية() -> عدد { ارجع ((0 - 9223372036854775807) - 1) >> 1 }");
     assert!(
         mir.contains("Int(-4611686018427387904)"),
         "i64::MIN >> 1 must fold to -4611686018427387904, got:\n{}",
@@ -181,7 +199,11 @@ fn slice3_fold_i64_min_shr_one() {
 #[test]
 fn slice3_fold_shift_by_63_of_one_is_zero() {
     let mir = optimized_mir("دالة الرئيسية() -> عدد { ارجع 1 >> 63 }");
-    assert!(mir.contains("Int(0)"), "1 >> 63 must fold to 0, got:\n{}", mir);
+    assert!(
+        mir.contains("Int(0)"),
+        "1 >> 63 must fold to 0, got:\n{}",
+        mir
+    );
 }
 
 // ── O-2: shift amount validation ───────────────────────────────────────
@@ -226,9 +248,13 @@ fn slice3_out_of_range_constant_is_not_wrapped_by_folding() {
 #[test]
 fn slice3_constant_folds_but_variable_stays_runtime() {
     let constant = optimized_mir("دالة الرئيسية() -> عدد { ارجع 8 >> 2 }");
-    assert!(constant.contains("Int(2)"), "constant shift folds:\n{}", constant);
+    assert!(
+        constant.contains("Int(2)"),
+        "constant shift folds:\n{}",
+        constant
+    );
 
-    let variable = optimized_mir("دالة f(س) -> عدد { ارجع س >> 2 }");
+    let variable = optimized_mir("دالة f(س: عدد) -> عدد { ارجع س >> 2 }");
     assert!(
         variable.contains("Shr"),
         "variable shift must stay a runtime operation:\n{}",
@@ -306,4 +332,3 @@ fn slice3_runtime_out_of_range_amount_traps() {
         }
     }
 }
-

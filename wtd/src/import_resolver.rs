@@ -10,8 +10,8 @@
 // - INV-MD26: Import Resolver Does Not Own Symbols
 // - INV-MD27: Import Order Does Not Affect Resolution
 
-use crate::module_identity::ModuleId;
 use crate::module_graph::ModuleGraph;
+use crate::module_identity::ModuleId;
 use crate::symbol_identity::{CanonicalSymbolTable, SymbolId, SymbolKind};
 
 /// Import path before resolution (string-based).
@@ -342,7 +342,9 @@ mod tests {
         let source_module = create_test_module_id(1);
 
         let import_path = ImportPath::simple("utils");
-        let resolved = resolver.resolve_import(source_module, &import_path).unwrap();
+        let resolved = resolver
+            .resolve_import(source_module, &import_path)
+            .unwrap();
 
         // Should contain ModuleId, not String
         assert!(resolved.imported_module.is_some());
@@ -361,7 +363,12 @@ mod tests {
         // This is verified by design - resolver has no register methods
         // We verify this by checking that the symbol table is empty
         // (no symbols were created by the resolver itself)
-        assert_eq!(resolver.symbols().lookup("test", SymbolKind::Function, None), None);
+        assert_eq!(
+            resolver
+                .symbols()
+                .lookup("test", SymbolKind::Function, None),
+            None
+        );
     }
 
     #[test]

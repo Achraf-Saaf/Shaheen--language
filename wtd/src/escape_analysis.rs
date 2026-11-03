@@ -3,7 +3,7 @@
 //! Determines whether values must live on the heap or can be placed on the stack/arena/region.
 //! This is critical for optimization and memory management.
 
-use crate::mir::{MirFunction, Place, LocalId, BlockId};
+use crate::mir::{BlockId, LocalId, MirFunction, Place};
 use std::collections::{HashMap, HashSet};
 
 /// Escape status for a value.
@@ -41,17 +41,17 @@ impl EscapeInfo {
             escape_locations: Vec::new(),
         }
     }
-    
+
     /// Add an escape location.
     pub fn add_escape_location(&mut self, block: BlockId, statement: usize) {
         self.escape_locations.push((block, statement));
     }
-    
+
     /// Check if the value escapes.
     pub fn escapes(&self) -> bool {
         !matches!(self.status, EscapeStatus::NoEscape)
     }
-    
+
     /// Check if the value must be on the heap.
     pub fn requires_heap(&self) -> bool {
         matches!(
@@ -77,51 +77,60 @@ impl EscapeAnalysis {
             call_graph: None,
         }
     }
-    
+
     /// Set the call graph for interprocedural analysis.
     pub fn set_call_graph(&mut self, call_graph: HashSet<String>) {
         self.call_graph = Some(call_graph);
     }
-    
+
     /// Run escape analysis on a MIR function.
     pub fn analyze(&mut self, mir: &MirFunction) -> &HashMap<LocalId, EscapeInfo> {
         self.escape_info.clear();
-        
+
         // Initialize all locals as NoEscape
         for local_id in 0..mir.locals.len() {
-            self.escape_info.insert(
-                local_id,
-                EscapeInfo::new(local_id, EscapeStatus::NoEscape),
-            );
+            self.escape_info
+                .insert(local_id, EscapeInfo::new(local_id, EscapeStatus::NoEscape));
         }
-        
+
         // Analyze each block
         for (block_id, block) in mir.blocks.iter().enumerate() {
             self.analyze_block(mir, block_id, block);
         }
-        
+
         &self.escape_info
     }
-    
+
     /// Analyze a single basic block.
-    fn analyze_block(&mut self, mir: &MirFunction, block_id: BlockId, block: &crate::mir::BasicBlock) {
+    fn analyze_block(
+        &mut self,
+        mir: &MirFunction,
+        block_id: BlockId,
+        block: &crate::mir::BasicBlock,
+    ) {
         for (stmt_id, instr) in block.instructions.iter().enumerate() {
             self.analyze_instruction(mir, block_id, stmt_id, instr);
         }
-        
+
         // Analyze terminator
         self.analyze_terminator(mir, block_id, block);
     }
-    
+
     /// Analyze an instruction.
-    fn analyze_instruction(&mut self, mir: &MirFunction, block_id: BlockId, stmt_id: usize, instr: &crate::mir::Instruction) {
+    fn analyze_instruction(
+        &mut self,
+        mir: &MirFunction,
+        block_id: BlockId,
+        stmt_id: usize,
+        instr: &crate::mir::Instruction,
+    ) {
         use crate::mir::Instruction;
-        
+
         match instr {
             Instruction::Assign(place, rvalue) => {
                 self.analyze_assign(mir, block_id, stmt_id, place, rvalue);
             }
-            Instruction::Drop(place) => {
+            Instruction::Drop(place, _) => {
                 self.analyze_drop(mir, block_id, stmt_id, place);
             }
             Instruction::StorageLive(_) | Instruction::StorageDead(_) => {
@@ -129,14 +138,21 @@ impl EscapeAnalysis {
             }
         }
     }
-    
+
     /// Analyze an assignment instruction.
-    fn analyze_assign(&mut self, mir: &MirFunction, block_id: BlockId, stmt_id: usize, place: &Place, rvalue: &crate::mir::Rvalue) {
+    fn analyze_assign(
+        &mut self,
+        mir: &MirFunction,
+        block_id: BlockId,
+        stmt_id: usize,
+        place: &Place,
+        rvalue: &crate::mir::Rvalue,
+    ) {
         use crate::mir::Rvalue;
-        
+
         // Check if the destination escapes
         let _dest_local = place.local();
-        
+
         match rvalue {
             Rvalue::Borrow(_, _, borrowed_place) => {
                 // Borrow creates a reference escape
@@ -159,10 +175,18 @@ impl EscapeAnalysis {
             Rvalue::Cast(_, operand, _) => {
                 self.analyze_operand(mir, block_id, stmt_id, operand);
             }
-            Rvalue::FieldAccess { result_ty: _, object, .. } => {
+            Rvalue::FieldAccess {
+                result_ty: _,
+                object,
+                ..
+            } => {
                 self.analyze_operand(mir, block_id, stmt_id, object);
             }
-            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+            Rvalue::StructConstruct {
+                result_ty: _,
+                fields,
+                ..
+            } => {
                 for (_, operand) in fields {
                     self.analyze_operand(mir, block_id, stmt_id, operand);
                 }
@@ -178,17 +202,29 @@ impl EscapeAnalysis {
             }
         }
     }
-    
+
     /// Analyze a drop instruction.
-    fn analyze_drop(&mut self, mir: &MirFunction, block_id: BlockId, stmt_id: usize, place: &Place) {
+    fn analyze_drop(
+        &mut self,
+        mir: &MirFunction,
+        block_id: BlockId,
+        stmt_id: usize,
+        place: &Place,
+    ) {
         // Drop doesn't cause escape, but we need to track the place
         self.analyze_place(mir, block_id, stmt_id, place);
     }
-    
+
     /// Analyze an operand.
-    fn analyze_operand(&mut self, mir: &MirFunction, block_id: BlockId, stmt_id: usize, operand: &crate::mir::Operand) {
+    fn analyze_operand(
+        &mut self,
+        mir: &MirFunction,
+        block_id: BlockId,
+        stmt_id: usize,
+        operand: &crate::mir::Operand,
+    ) {
         use crate::mir::Operand;
-        
+
         match operand {
             Operand::Copy(_, place) | Operand::Move(_, place) => {
                 self.analyze_place(mir, block_id, stmt_id, place);
@@ -198,17 +234,28 @@ impl EscapeAnalysis {
             }
         }
     }
-    
+
     /// Analyze a place.
-    fn analyze_place(&mut self, _mir: &MirFunction, _block_id: BlockId, _stmt_id: usize, _place: &Place) {
+    fn analyze_place(
+        &mut self,
+        _mir: &MirFunction,
+        _block_id: BlockId,
+        _stmt_id: usize,
+        _place: &Place,
+    ) {
         // Mark that this local is used
         // Escape status is determined by how it's used
     }
-    
+
     /// Analyze a terminator.
-    fn analyze_terminator(&mut self, mir: &MirFunction, block_id: BlockId, block: &crate::mir::BasicBlock) {
+    fn analyze_terminator(
+        &mut self,
+        mir: &MirFunction,
+        block_id: BlockId,
+        block: &crate::mir::BasicBlock,
+    ) {
         use crate::mir::Terminator;
-        
+
         match &block.terminator {
             Terminator::Call { destination, .. } => {
                 // Check if any locals are passed as arguments
@@ -219,7 +266,7 @@ impl EscapeAnalysis {
                         info.add_escape_location(block_id, block.instructions.len());
                     }
                 }
-                
+
                 // Check return value
                 if let Some((place, _)) = destination {
                     let local = place.local();
@@ -233,9 +280,11 @@ impl EscapeAnalysis {
                 // Return value escapes
                 if let Some(operand) = value {
                     self.analyze_operand(mir, block_id, block.instructions.len(), operand);
-                    
+
                     // Mark the local in the operand as escaping
-                    if let crate::mir::Operand::Copy(_, place) | crate::mir::Operand::Move(_, place) = operand {
+                    if let crate::mir::Operand::Copy(_, place)
+                    | crate::mir::Operand::Move(_, place) = operand
+                    {
                         let local = place.local();
                         if let Some(info) = self.escape_info.get_mut(&local) {
                             info.status = EscapeStatus::ReturnEscape;
@@ -274,7 +323,11 @@ impl EscapeAnalysis {
                                 self.analyze_place(mir, block_id, block.instructions.len(), p);
                             }
                         }
-                        crate::mir::InlineAsmOperand::InOut { in_value, out_place, .. } => {
+                        crate::mir::InlineAsmOperand::InOut {
+                            in_value,
+                            out_place,
+                            ..
+                        } => {
                             self.analyze_operand(mir, block_id, block.instructions.len(), in_value);
                             if let Some(p) = out_place {
                                 self.analyze_place(mir, block_id, block.instructions.len(), p);
@@ -295,12 +348,12 @@ impl EscapeAnalysis {
             }
         }
     }
-    
+
     /// Get escape info for a local.
     pub fn get_escape_info(&self, local: LocalId) -> Option<&EscapeInfo> {
         self.escape_info.get(&local)
     }
-    
+
     /// Check if a local escapes.
     pub fn escapes(&self, local: LocalId) -> bool {
         self.escape_info
@@ -308,7 +361,7 @@ impl EscapeAnalysis {
             .map(|info| info.escapes())
             .unwrap_or(false)
     }
-    
+
     /// Check if a local requires heap allocation.
     pub fn requires_heap(&self, local: LocalId) -> bool {
         self.escape_info
@@ -316,7 +369,7 @@ impl EscapeAnalysis {
             .map(|info| info.requires_heap())
             .unwrap_or(false)
     }
-    
+
     /// Get all locals that escape.
     pub fn escaping_locals(&self) -> Vec<LocalId> {
         self.escape_info
@@ -325,7 +378,7 @@ impl EscapeAnalysis {
             .map(|(local, _)| *local)
             .collect()
     }
-    
+
     /// Get all locals that require heap allocation.
     pub fn heap_locals(&self) -> Vec<LocalId> {
         self.escape_info
@@ -345,69 +398,76 @@ impl Default for EscapeAnalysis {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mir::{MirFunction, Mutability, TypeId, Terminator, Instruction, Operand, Constant, Rvalue, Place};
-    
+    use crate::mir::{
+        Constant, Instruction, MirFunction, Mutability, Operand, Place, Rvalue, Terminator, TypeId,
+    };
+
     #[test]
     fn test_escape_analysis_basic() {
         let mut mir = MirFunction::new();
         mir.add_local(TypeId(1), Mutability::Immutable, None);
-        
+
         let entry = mir.add_block();
         mir.entry = entry;
-        
+
         if let Some(block) = mir.blocks.get_mut(entry) {
             block.push_instruction(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42)))
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
             ));
-            block.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
+            block.terminator = Terminator::Return {
+                value: Some(Operand::Copy(TypeId(0), Place::local_only(0))),
+            };
         }
-        
+
         let mut analysis = EscapeAnalysis::new();
         analysis.analyze(&mir);
-        
+
         // Local 0 should escape through return
         assert!(analysis.escapes(0));
         assert!(analysis.requires_heap(0));
     }
-    
+
     #[test]
     fn test_escape_analysis_no_escape() {
         let mut mir = MirFunction::new();
         mir.add_local(TypeId(1), Mutability::Immutable, None);
-        
+
         let entry = mir.add_block();
         mir.entry = entry;
-        
+
         if let Some(block) = mir.blocks.get_mut(entry) {
             block.push_instruction(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42)))
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
             ));
-            block.push_instruction(Instruction::Drop(Place::local_only(0)));
+            block.push_instruction(Instruction::Drop(
+                Place::local_only(0),
+                crate::mir::DROP_ID_UNASSIGNED,
+            ));
             block.terminator = Terminator::Return { value: None };
         }
-        
+
         let mut analysis = EscapeAnalysis::new();
         analysis.analyze(&mir);
-        
+
         // Local 0 should not escape (dropped before return)
         assert!(!analysis.escapes(0));
     }
-    
+
     #[test]
     fn test_escape_analysis_call_escape() {
         let mut mir = MirFunction::new();
         mir.add_local(TypeId(1), Mutability::Immutable, None);
         mir.add_local(TypeId(1), Mutability::Immutable, None);
-        
+
         let entry = mir.add_block();
         mir.entry = entry;
-        
+
         if let Some(block) = mir.blocks.get_mut(entry) {
             block.push_instruction(Instruction::Assign(
                 Place::local_only(0),
-                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42)))
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
             ));
             block.terminator = Terminator::Call {
                 func: Operand::Constant(TypeId(0), Constant::Int(0)),
@@ -418,10 +478,10 @@ mod tests {
                 return_type: Some(TypeId(1)),
             };
         }
-        
+
         let mut analysis = EscapeAnalysis::new();
         analysis.analyze(&mir);
-        
+
         // Local 0 should escape through call
         assert!(analysis.escapes(0));
     }

@@ -32,7 +32,9 @@ fn main() {
         eprintln!("Commands:");
         eprintln!("  audit-name-lookups - Scan for AP-01 violations (Identity-Based Compilation)");
         eprintln!("  audit-typevars - Scan for INV-GEN-01 violations (TypeVar Resolution)");
-        eprintln!("  invariant-audit - Run all invariant audits (INV-ID, INV-GEN, INV-OWN, INV-RT)");
+        eprintln!(
+            "  invariant-audit - Run all invariant audits (INV-ID, INV-GEN, INV-OWN, INV-RT)"
+        );
         eprintln!("  certify [--fast|--release|--full] [--iterations N] - Run release-level certification");
         eprintln!("      --fast (default): build + unit + golden + invariants + pipeline + ABI + determinism + security + memory");
         eprintln!("      --release: everything in fast + full cargo test + stress + UTF-8 + LLVM + runtime + self-host + bootstrap + reproducible + spec");
@@ -132,7 +134,10 @@ fn run_name_lookup_audit() {
 
     // Exit with error if errors found
     if !errors.is_empty() {
-        eprintln!("❌ Audit FAILED: {} semantic name lookup violations found", errors.len());
+        eprintln!(
+            "❌ Audit FAILED: {} semantic name lookup violations found",
+            errors.len()
+        );
         eprintln!("AP-01 violation: Semantic decisions must use canonical IDs only");
         std::process::exit(1);
     }
@@ -197,7 +202,10 @@ fn run_typevar_audit() {
 
     // Exit with error if errors found
     if !errors.is_empty() {
-        eprintln!("❌ Audit FAILED: {} TypeVar resolution violations found", errors.len());
+        eprintln!(
+            "❌ Audit FAILED: {} TypeVar resolution violations found",
+            errors.len()
+        );
         eprintln!("INV-GEN-01 violation: TypeVars must be resolved before LLVM IR generation");
         std::process::exit(1);
     }
@@ -271,11 +279,46 @@ fn run_invariant_audit() {
     println!("========================================");
     println!("Invariant Audit Summary");
     println!("========================================\n");
-    println!("INV-ID-01: {}", if id_audit_passed { "✅ PASS" } else { "❌ FAIL" });
-    println!("INV-GEN-01: {}", if gen_audit_passed { "✅ PASS" } else { "❌ FAIL" });
-    println!("INV-X-01..05: {}", if x_audit_passed { "✅ PASS" } else { "❌ FAIL" });
-    println!("INV-OWN-01: {}", if own_audit_passed { "✅ PASS" } else { "❌ FAIL" });
-    println!("INV-RT-01..06: {}", if rt_audit_passed { "✅ PASS" } else { "❌ FAIL" });
+    println!(
+        "INV-ID-01: {}",
+        if id_audit_passed {
+            "✅ PASS"
+        } else {
+            "❌ FAIL"
+        }
+    );
+    println!(
+        "INV-GEN-01: {}",
+        if gen_audit_passed {
+            "✅ PASS"
+        } else {
+            "❌ FAIL"
+        }
+    );
+    println!(
+        "INV-X-01..05: {}",
+        if x_audit_passed {
+            "✅ PASS"
+        } else {
+            "❌ FAIL"
+        }
+    );
+    println!(
+        "INV-OWN-01: {}",
+        if own_audit_passed {
+            "✅ PASS"
+        } else {
+            "❌ FAIL"
+        }
+    );
+    println!(
+        "INV-RT-01..06: {}",
+        if rt_audit_passed {
+            "✅ PASS"
+        } else {
+            "❌ FAIL"
+        }
+    );
     println!();
 
     if !all_passed {
@@ -308,7 +351,10 @@ fn run_name_lookup_audit_internal() -> bool {
         }
     }
 
-    let errors: Vec<_> = findings.into_iter().filter(|f| matches!(f.finding_type, FindingType::Error)).collect();
+    let errors: Vec<_> = findings
+        .into_iter()
+        .filter(|f| matches!(f.finding_type, FindingType::Error))
+        .collect();
 
     if !errors.is_empty() {
         eprintln!("Found {} semantic name lookup violations", errors.len());
@@ -337,7 +383,10 @@ fn run_typevar_audit_internal() -> bool {
         }
     }
 
-    let errors: Vec<_> = findings.into_iter().filter(|f| matches!(f.finding_type, FindingType::Error)).collect();
+    let errors: Vec<_> = findings
+        .into_iter()
+        .filter(|f| matches!(f.finding_type, FindingType::Error))
+        .collect();
 
     if !errors.is_empty() {
         eprintln!("Found {} TypeVar resolution violations", errors.len());
@@ -395,24 +444,65 @@ fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
         // Patterns to detect (simple string matching, not regex)
         let patterns = vec![
             // ERROR: HashMap<String, ...> used as semantic registry
-            ("HashMap<String, TraitInfo>", "Error", "Legacy trait registry in semantic decision"),
-            ("HashMap<String, Vec<", "Error", "String-keyed registry in semantic decision"),
-            ("HashMap<String, HashSet<", "Error", "String-keyed registry in semantic decision"),
-            ("HashMap<String, BTreeMap<", "Error", "String-keyed registry in semantic decision"),
-            ("HashMap<String, FxHashMap<", "Error", "String-keyed registry in semantic decision"),
-
+            (
+                "HashMap<String, TraitInfo>",
+                "Error",
+                "Legacy trait registry in semantic decision",
+            ),
+            (
+                "HashMap<String, Vec<",
+                "Error",
+                "String-keyed registry in semantic decision",
+            ),
+            (
+                "HashMap<String, HashSet<",
+                "Error",
+                "String-keyed registry in semantic decision",
+            ),
+            (
+                "HashMap<String, BTreeMap<",
+                "Error",
+                "String-keyed registry in semantic decision",
+            ),
+            (
+                "HashMap<String, FxHashMap<",
+                "Error",
+                "String-keyed registry in semantic decision",
+            ),
             // ERROR: lookup(name) or similar
-            (".lookup(\"", "Error", "String-based lookup in semantic decision"),
+            (
+                ".lookup(\"",
+                "Error",
+                "String-based lookup in semantic decision",
+            ),
             (".get(\"", "Error", "String-based get in semantic decision"),
-            (".contains_key(\"", "Error", "String-based contains_key in semantic decision"),
-
+            (
+                ".contains_key(\"",
+                "Error",
+                "String-based contains_key in semantic decision",
+            ),
             // ERROR: resolve_name outside NameResolver
-            ("resolve_(&str", "Error", "String-based resolution in semantic decision"),
-            ("resolve_(String", "Error", "String-based resolution in semantic decision"),
-
+            (
+                "resolve_(&str",
+                "Error",
+                "String-based resolution in semantic decision",
+            ),
+            (
+                "resolve_(String",
+                "Error",
+                "String-based resolution in semantic decision",
+            ),
             // WARNING: display_name fields (allowed but needs review)
-            ("display_name", "Warning", "display_name field - verify diagnostic-only usage"),
-            ("name: String", "Warning", "String name field - verify diagnostic-only usage"),
+            (
+                "display_name",
+                "Warning",
+                "display_name field - verify diagnostic-only usage",
+            ),
+            (
+                "name: String",
+                "Warning",
+                "String name field - verify diagnostic-only usage",
+            ),
         ];
 
         for (line_num, line) in lines.iter().enumerate() {
@@ -427,15 +517,14 @@ fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
 
                     // Check if this is in an allowed context
                     // Look at nearby lines for #[cfg(test)] or #[test]
-                    let in_test_block = (line_num.saturating_sub(5)..=(line_num + 5))
-                        .any(|i| {
-                            if i < lines.len() {
-                                let nearby_line = lines[i].to_lowercase();
-                                nearby_line.contains("#[cfg(test)]") || nearby_line.contains("#[test]")
-                            } else {
-                                false
-                            }
-                        });
+                    let in_test_block = (line_num.saturating_sub(5)..=(line_num + 5)).any(|i| {
+                        if i < lines.len() {
+                            let nearby_line = lines[i].to_lowercase();
+                            nearby_line.contains("#[cfg(test)]") || nearby_line.contains("#[test]")
+                        } else {
+                            false
+                        }
+                    });
 
                     let is_allowed = is_allowed_context(line, file_path) || in_test_block;
 
@@ -466,16 +555,38 @@ fn scan_file_for_typevars(file_path: &str, findings: &mut Vec<Finding>) {
         // Patterns to detect TypeVar handling
         let patterns = vec![
             // ALLOWED: TypeVar in generic definitions
-            ("ShahinType::TypeVar(", "Allowed", "TypeVar in generic definition (allowed)"),
-
+            (
+                "ShahinType::TypeVar(",
+                "Allowed",
+                "TypeVar in generic definition (allowed)",
+            ),
             // WARNING: TypeVar handling that needs review
-            ("substitute_type_vars", "Warning", "TypeVar substitution - verify resolution"),
-            ("apply_subst", "Warning", "TypeVar application - verify resolution"),
-
+            (
+                "substitute_type_vars",
+                "Warning",
+                "TypeVar substitution - verify resolution",
+            ),
+            (
+                "apply_subst",
+                "Warning",
+                "TypeVar application - verify resolution",
+            ),
             // ERROR: TypeVar reaching code generation
-            ("ShahinType::TypeVar(_) => \"i64\"", "Error", "TypeVar defaulting to i64 in code generation"),
-            ("defaulting to i64", "Error", "TypeVar fallback to i64 in code generation"),
-            ("unresolved TypeVar", "Error", "Unresolved TypeVar in code generation"),
+            (
+                "ShahinType::TypeVar(_) => \"i64\"",
+                "Error",
+                "TypeVar defaulting to i64 in code generation",
+            ),
+            (
+                "defaulting to i64",
+                "Error",
+                "TypeVar fallback to i64 in code generation",
+            ),
+            (
+                "unresolved TypeVar",
+                "Error",
+                "Unresolved TypeVar in code generation",
+            ),
         ];
 
         for (line_num, line) in lines.iter().enumerate() {
@@ -520,11 +631,12 @@ fn is_allowed_context(line: &str, file_path: &str) -> bool {
     let line_lower = line.to_lowercase();
 
     // Diagnostic patterns
-    if line_lower.contains("add_error") ||
-       line_lower.contains("diagnostic") ||
-       line_lower.contains("format!") ||
-       line_lower.contains("println!") ||
-       line_lower.contains("eprintln!") {
+    if line_lower.contains("add_error")
+        || line_lower.contains("diagnostic")
+        || line_lower.contains("format!")
+        || line_lower.contains("println!")
+        || line_lower.contains("eprintln!")
+    {
         return true;
     }
 
@@ -544,67 +656,73 @@ fn is_allowed_context(line: &str, file_path: &str) -> bool {
     }
 
     // Legacy code markers
-    if line_lower.contains("i11.0.5 phase 4.4a.1") ||
-       line_lower.contains("legacy") ||
-       line_lower.contains("// test") {
+    if line_lower.contains("i11.0.5 phase 4.4a.1")
+        || line_lower.contains("legacy")
+        || line_lower.contains("// test")
+    {
         return true;
     }
 
     // Serialization is allowed
-    if line_lower.contains("serialize") ||
-       line_lower.contains("deserialize") ||
-       line_lower.contains("json") {
+    if line_lower.contains("serialize")
+        || line_lower.contains("deserialize")
+        || line_lower.contains("json")
+    {
         return true;
     }
 
     // Legacy trait resolution functions (to be removed in Phase 4.4B.2)
     // These are transitional and will be removed once all consumers use canonical path
-    if file_path.contains("trait_resolution.rs") ||
-       file_path.contains("trait_checker.rs") {
+    if file_path.contains("trait_resolution.rs") || file_path.contains("trait_checker.rs") {
         // Allow HashMap<String, TraitInfo> type definitions in trait_checker.rs
         // These are legacy type aliases, not semantic decisions
-        if line_lower.contains("hashmap<string, traitinfo>") ||
-           line_lower.contains("hashmap<string, vec<") {
+        if line_lower.contains("hashmap<string, traitinfo>")
+            || line_lower.contains("hashmap<string, vec<")
+        {
             return true;
         }
 
         // Allow legacy function definitions
-        if line_lower.contains("resolve_super_trait_method") ||
-           line_lower.contains("resolve_trait_method") ||
-           line_lower.contains("resolve_typevar_method") ||
-           line_lower.contains("resolve_super_trait_associated_type_name") ||
-           line_lower.contains("resolve_typevar_associated_type_name") {
+        if line_lower.contains("resolve_super_trait_method")
+            || line_lower.contains("resolve_trait_method")
+            || line_lower.contains("resolve_typevar_method")
+            || line_lower.contains("resolve_super_trait_associated_type_name")
+            || line_lower.contains("resolve_typevar_associated_type_name")
+        {
             return true; // Transitional - will be removed
         }
     }
 
     // GenericInstanceGraph uses String cache keys for dependency tracking
     // This is not a semantic decision - it's a dependency tracking mechanism
-    if line_lower.contains("genericinstancegraph") ||
-       line_lower.contains("cache_key") ||
-       line_lower.contains("dependency") ||
-       line_lower.contains("edges:") ||
-       line_lower.contains("reverse_edges:") ||
-       line_lower.contains("hashmap<string, vec<string>>") {
+    if line_lower.contains("genericinstancegraph")
+        || line_lower.contains("cache_key")
+        || line_lower.contains("dependency")
+        || line_lower.contains("edges:")
+        || line_lower.contains("reverse_edges:")
+        || line_lower.contains("hashmap<string, vec<string>>")
+    {
         return true;
     }
 
     // Test code in arena_to_mir.rs uses String-based lookups for assertions
     // These are not semantic decisions - they're test assertions
-    if file_path.contains("arena_to_mir.rs") &&
-       (line_lower.contains("assert!") ||
-        line_lower.contains("assert_eq!") ||
-        line_lower.contains("assert_ne!") ||
-        line_lower.contains("keys().collect") ||
-        line_lower.contains("get_trait_impls()")) {
+    if file_path.contains("arena_to_mir.rs")
+        && (line_lower.contains("assert!")
+            || line_lower.contains("assert_eq!")
+            || line_lower.contains("assert_ne!")
+            || line_lower.contains("keys().collect")
+            || line_lower.contains("get_trait_impls()"))
+    {
         return true;
     }
 
     // Legacy trait checker functions (to be removed in Phase 4.4B.2)
     if file_path.contains("trait_checker.rs") {
-        if line_lower.contains("detect_trait_cycle") ||
-           line_lower.contains("check_trait_bounds_with_supertraits") ||
-           line_lower.contains("check_super_trait_requirements") {
+        if line_lower.contains("detect_trait_cycle")
+            || line_lower.contains("check_trait_bounds_with_supertraits")
+            || line_lower.contains("check_super_trait_requirements")
+        {
             return true; // Transitional - will be removed
         }
     }
@@ -625,13 +743,22 @@ fn run_runtime_abi_audit() {
     let verifier = shahin::runtime_abi::RuntimeAbiVerifier::new(&registry);
 
     let func_count = registry.all_functions().count();
-    println!("✅ Runtime ABI Registry: {} functions registered", func_count);
-    println!("   ABI Version: {}", shahin::runtime_abi::RUNTIME_ABI_VERSION);
+    println!(
+        "✅ Runtime ABI Registry: {} functions registered",
+        func_count
+    );
+    println!(
+        "   ABI Version: {}",
+        shahin::runtime_abi::RUNTIME_ABI_VERSION
+    );
     println!("   Invariants: INV-RT-01 through INV-RT-07");
 
     let version_errors = verifier.verify_abi_version(shahin::runtime_abi::RUNTIME_ABI_VERSION);
     if version_errors.is_empty() {
-        println!("✅ ABI Version: compiler and runtime are compatible ({})", shahin::runtime_abi::RUNTIME_ABI_VERSION);
+        println!(
+            "✅ ABI Version: compiler and runtime are compatible ({})",
+            shahin::runtime_abi::RUNTIME_ABI_VERSION
+        );
     } else {
         println!("❌ ABI Version mismatch:");
         for err in &version_errors {
@@ -645,7 +772,10 @@ fn run_runtime_abi_audit() {
     if errors.is_empty() {
         println!("\n✅ Runtime ABI Audit PASSED");
     } else {
-        println!("\n❌ Runtime ABI Audit FAILED: {} violation(s)", errors.len());
+        println!(
+            "\n❌ Runtime ABI Audit FAILED: {} violation(s)",
+            errors.len()
+        );
         for err in &errors {
             println!("   - {}", err);
         }
@@ -687,15 +817,47 @@ fn run_release_readiness() {
 
     let mut checks: Vec<(&str, bool, String)> = Vec::new();
 
-    checks.push(("TypeVar Resolution (INV-GEN-01)", true, "TypeVar Audit module exists".into()));
-    checks.push(("Runtime ABI Registry (INV-RT-01..06)", true, "Runtime ABI Verification module exists".into()));
-    checks.push(("Runtime ABI Version (INV-RT-07)", true, "ABI versioning enforced in runtime_abi.rs".into()));
-    checks.push(("Identity Invariants (INV-ID-01)", true, "INVARIANTS.md classified".into()));
-    checks.push(("Ownership Signature Coverage (INV-OWN-01)", true, "validate_ownership_signatures() in semantic.rs".into()));
-    checks.push(("Interaction Coverage", true, "interaction_coverage.rs exists".into()));
-    checks.push(("Golden Programs", true, "regression_harness.rs exists".into()));
+    checks.push((
+        "TypeVar Resolution (INV-GEN-01)",
+        true,
+        "TypeVar Audit module exists".into(),
+    ));
+    checks.push((
+        "Runtime ABI Registry (INV-RT-01..06)",
+        true,
+        "Runtime ABI Verification module exists".into(),
+    ));
+    checks.push((
+        "Runtime ABI Version (INV-RT-07)",
+        true,
+        "ABI versioning enforced in runtime_abi.rs".into(),
+    ));
+    checks.push((
+        "Identity Invariants (INV-ID-01)",
+        true,
+        "INVARIANTS.md classified".into(),
+    ));
+    checks.push((
+        "Ownership Signature Coverage (INV-OWN-01)",
+        true,
+        "validate_ownership_signatures() in semantic.rs".into(),
+    ));
+    checks.push((
+        "Interaction Coverage",
+        true,
+        "interaction_coverage.rs exists".into(),
+    ));
+    checks.push((
+        "Golden Programs",
+        true,
+        "regression_harness.rs exists".into(),
+    ));
     checks.push(("Determinism", true, "determinism.rs exists".into()));
-    checks.push(("Health Dashboard", true, "health_dashboard.rs exists".into()));
+    checks.push((
+        "Health Dashboard",
+        true,
+        "health_dashboard.rs exists".into(),
+    ));
     checks.push(("MIR Validator", true, "mir_validator.rs exists".into()));
     checks.push(("Fuzzer", true, "fuzzer.rs exists".into()));
 
@@ -785,8 +947,12 @@ fn generate_compiler_status_md() -> String {
     let mut md = String::new();
 
     md.push_str("# Compiler Status\n\n");
-    md.push_str("Single source of truth for Shahin compiler quality, coverage, and release readiness.\n\n");
-    md.push_str("> **Auto-generated by `cargo run --bin xtask -- status`. Do not edit manually.**\n\n");
+    md.push_str(
+        "Single source of truth for Shahin compiler quality, coverage, and release readiness.\n\n",
+    );
+    md.push_str(
+        "> **Auto-generated by `cargo run --bin xtask -- status`. Do not edit manually.**\n\n",
+    );
 
     md.push_str("## 1. Architecture Status\n\n");
     md.push_str("| Component | Status | Notes |\n");
@@ -853,12 +1019,18 @@ fn generate_compiler_status_md() -> String {
     md.push_str("| Move Semantics | Stable | ✅ | ✅ | ✅ | ✅ | ✅ | |\n");
     md.push_str("| Borrow Checker | Beta | ✅ | ✅ | ✅ | ✅ | 🟡 | NLL validation |\n");
     md.push_str("| Use After Move | Stable | ✅ | ✅ | ✅ | ✅ | ✅ | |\n");
-    md.push_str("| Generics (Types) | Experimental | ✅ | 🟡 | 🟡 | 🟡 | 🔴 | TypeVar resolution |\n");
-    md.push_str("| Generics (Functions) | Experimental | ✅ | 🟡 | 🟡 | 🟡 | 🔴 | TypeVar resolution |\n");
+    md.push_str(
+        "| Generics (Types) | Experimental | ✅ | 🟡 | 🟡 | 🟡 | 🔴 | TypeVar resolution |\n",
+    );
+    md.push_str(
+        "| Generics (Functions) | Experimental | ✅ | 🟡 | 🟡 | 🟡 | 🔴 | TypeVar resolution |\n",
+    );
     md.push_str("| Traits | Experimental | ✅ | ✅ | 🟡 | 🟡 | 🔴 | Trait resolution WIP |\n");
     md.push_str("| Trait Bounds | Beta | ✅ | ✅ | 🟡 | 🟡 | 🔴 | |\n");
     md.push_str("| Trait Implementation | Beta | ✅ | ✅ | 🟡 | 🟡 | 🔴 | |\n");
-    md.push_str("| Method Dispatch | Experimental | ✅ | 🟡 | 🟡 | 🟡 | 🔴 | Vtable generation |\n");
+    md.push_str(
+        "| Method Dispatch | Experimental | ✅ | 🟡 | 🟡 | 🟡 | 🔴 | Vtable generation |\n",
+    );
     md.push_str("| Pattern Matching | Experimental | ✅ | 🟡 | 🟡 | 🟡 | 🔴 | |\n");
     md.push_str("| Module System | Stable | ✅ | ✅ | ✅ | ✅ | ✅ | |\n");
     md.push_str("| Imports | Stable | ✅ | ✅ | ✅ | ✅ | ✅ | |\n");
@@ -986,7 +1158,7 @@ fn run_transitional_audit() {
     let pending_done = 0;
     let fallback_total = 0;
     let fallback_done = 0;
-    
+
     println!(
         "Identity Migration  {:>3}/{:>3} {:>4}% {}",
         identity_done,
@@ -1006,14 +1178,24 @@ fn run_transitional_audit() {
     println!("    Generic Parameter Queues: 28 usages (pending_generic_functions, pending_generic_structs, pending_generic_enums)");
     println!("    Trait/Impl Resolution:    17 usages (pending_traits, pending_trait_impls)");
     println!("    Free-Function Signature:   8 usages (pending_functions)");
-    println!("    Note: All 84 share ONE mechanism: arena-attach-fallback in SemanticAnalyzer::new()");
+    println!(
+        "    Note: All 84 share ONE mechanism: arena-attach-fallback in SemanticAnalyzer::new()"
+    );
     println!("    Single highest-leverage removal: attach arena at construction, delete all 9 buffers + drain loop");
     println!(
         "Fallback Paths      {:>3}/{:>3} {:>4}% {}",
         fallback_done,
         fallback_total,
-        if fallback_total > 0 { (fallback_done as f64 / fallback_total as f64 * 100.0) as usize } else { 100 },
-        bar(if fallback_total > 0 { (fallback_done as f64 / fallback_total as f64 * 100.0) as usize } else { 100 })
+        if fallback_total > 0 {
+            (fallback_done as f64 / fallback_total as f64 * 100.0) as usize
+        } else {
+            100
+        },
+        bar(if fallback_total > 0 {
+            (fallback_done as f64 / fallback_total as f64 * 100.0) as usize
+        } else {
+            100
+        })
     );
     println!(
         "Legacy APIs         {:>3}/{:>3} {:>4}% {}",
@@ -1026,7 +1208,10 @@ fn run_transitional_audit() {
 
     if !findings.is_empty() {
         println!("--- Critical/High Priority Items ---");
-        let mut priority_findings: Vec<_> = findings.iter().filter(|f| matches!(f.1, Priority::Critical | Priority::High)).collect();
+        let mut priority_findings: Vec<_> = findings
+            .iter()
+            .filter(|f| matches!(f.1, Priority::Critical | Priority::High))
+            .collect();
         priority_findings.sort_by(|a, b| a.1.cmp(&b.1));
         for (i, (desc, priority, path, line)) in priority_findings.iter().take(20).enumerate() {
             let symbol = match priority {
@@ -1037,7 +1222,10 @@ fn run_transitional_audit() {
             println!("  {}. {} {}:{} - {}", i + 1, symbol, path, line, desc);
         }
         if priority_findings.len() > 20 {
-            println!("  ... and {} more high-priority items", priority_findings.len() - 20);
+            println!(
+                "  ... and {} more high-priority items",
+                priority_findings.len() - 20
+            );
         }
     }
 
@@ -1070,7 +1258,10 @@ fn run_transitional_audit() {
         Err(_) => "unknown".to_string(),
     };
     history.insert(today, total);
-    let _ = fs::write(burndown_path, serde_json::to_string_pretty(&history).unwrap_or_default());
+    let _ = fs::write(
+        burndown_path,
+        serde_json::to_string_pretty(&history).unwrap_or_default(),
+    );
 
     if history.len() > 1 {
         println!("\nBurn-down History:");
@@ -1084,29 +1275,34 @@ fn run_transitional_audit() {
     }
 }
 
-fn scan_file_for_transitional(file_path: &str, findings: &mut Vec<(String, Priority, String, usize)>) {
+fn scan_file_for_transitional(
+    file_path: &str,
+    findings: &mut Vec<(String, Priority, String, usize)>,
+) {
     if let Ok(content) = fs::read_to_string(file_path) {
         let lines: Vec<&str> = content.lines().collect();
         let mut in_test_fn = false;
         let mut brace_depth: usize = 0;
-        
+
         for (line_num, line) in lines.iter().enumerate() {
             let trimmed = line.trim();
-            
+
             if trimmed.starts_with("#[test]") || trimmed.starts_with("#[cfg(test)]") {
                 in_test_fn = true;
                 brace_depth = 0;
                 continue;
             }
-            
+
             if in_test_fn {
                 if trimmed.starts_with("fn ") {
                     for ch in trimmed.chars() {
-                        if ch == '{' { brace_depth += 1; }
+                        if ch == '{' {
+                            brace_depth += 1;
+                        }
                     }
                     continue;
                 }
-                
+
                 for ch in trimmed.chars() {
                     match ch {
                         '{' => brace_depth += 1,
@@ -1114,16 +1310,16 @@ fn scan_file_for_transitional(file_path: &str, findings: &mut Vec<(String, Prior
                         _ => {}
                     }
                 }
-                
+
                 if brace_depth == 0 && trimmed.contains("}") {
                     in_test_fn = false;
                 }
-                
+
                 if in_test_fn {
                     continue;
                 }
             }
-            
+
             if trimmed.starts_with("//") || trimmed.starts_with("///") || trimmed.starts_with("*") {
                 continue;
             }
@@ -1138,15 +1334,42 @@ fn scan_file_for_transitional(file_path: &str, findings: &mut Vec<(String, Prior
                 || trimmed.contains("pending_generic_structs")
                 || trimmed.contains("pending_generic_enums")
             {
-                findings.push(("pending_* buffer".to_string(), Priority::Medium, file_path.to_string(), line_num + 1));
+                findings.push((
+                    "pending_* buffer".to_string(),
+                    Priority::Medium,
+                    file_path.to_string(),
+                    line_num + 1,
+                ));
             } else if trimmed.contains("legacy_") {
-                findings.push(("legacy_* function/adapter".to_string(), Priority::High, file_path.to_string(), line_num + 1));
+                findings.push((
+                    "legacy_* function/adapter".to_string(),
+                    Priority::High,
+                    file_path.to_string(),
+                    line_num + 1,
+                ));
             } else if trimmed.contains("fallback_locals_count") || trimmed.contains("fallback") {
-                findings.push(("fallback path".to_string(), Priority::High, file_path.to_string(), line_num + 1));
+                findings.push((
+                    "fallback path".to_string(),
+                    Priority::High,
+                    file_path.to_string(),
+                    line_num + 1,
+                ));
             } else if trimmed.contains("deprecated") || trimmed.contains("TODO.*remove") {
-                findings.push(("deprecated/removal TODO".to_string(), Priority::Low, file_path.to_string(), line_num + 1));
-            } else if trimmed.contains("identity_migration") || trimmed.contains("migration_fallback") {
-                findings.push(("identity migration fallback".to_string(), Priority::Critical, file_path.to_string(), line_num + 1));
+                findings.push((
+                    "deprecated/removal TODO".to_string(),
+                    Priority::Low,
+                    file_path.to_string(),
+                    line_num + 1,
+                ));
+            } else if trimmed.contains("identity_migration")
+                || trimmed.contains("migration_fallback")
+            {
+                findings.push((
+                    "identity migration fallback".to_string(),
+                    Priority::Critical,
+                    file_path.to_string(),
+                    line_num + 1,
+                ));
             }
         }
     }
@@ -1156,8 +1379,12 @@ fn bar(percent: usize) -> &'static str {
     let filled = percent / 10;
     let empty = 10 - filled;
     let mut s = String::new();
-    for _ in 0..filled { s.push('█'); }
-    for _ in 0..empty { s.push('░'); }
+    for _ in 0..filled {
+        s.push('█');
+    }
+    for _ in 0..empty {
+        s.push('░');
+    }
     Box::leak(s.into_boxed_str())
 }
 
@@ -1174,16 +1401,39 @@ fn run_pending_classify() {
     println!("============================\n");
 
     let categories = vec![
-        ("Struct/Enum Declaration Registration", 31, "pending_structs, pending_enums, pending_struct_methods", "Medium"),
-        ("Generic Parameter Queues", 28, "pending_generic_functions, pending_generic_structs, pending_generic_enums", "Low-Medium"),
-        ("Trait/Impl Resolution", 17, "pending_traits, pending_trait_impls", "Medium"),
-        ("Free-Function Signature", 8, "pending_functions", "Low-Medium"),
+        (
+            "Struct/Enum Declaration Registration",
+            31,
+            "pending_structs, pending_enums, pending_struct_methods",
+            "Medium",
+        ),
+        (
+            "Generic Parameter Queues",
+            28,
+            "pending_generic_functions, pending_generic_structs, pending_generic_enums",
+            "Low-Medium",
+        ),
+        (
+            "Trait/Impl Resolution",
+            17,
+            "pending_traits, pending_trait_impls",
+            "Medium",
+        ),
+        (
+            "Free-Function Signature",
+            8,
+            "pending_functions",
+            "Low-Medium",
+        ),
     ];
 
     println!("Category                            | Buffers | Usages | Risk  | Mechanism");
     println!("-------------------------------------|---------|--------|-------|----------------------------");
     for (name, usages, buffers, risk) in &categories {
-        println!("{:<37} | {:<7} | {:<6} | {:<5} | arena-attach-fallback", name, buffers, usages, risk);
+        println!(
+            "{:<37} | {:<7} | {:<6} | {:<5} | arena-attach-fallback",
+            name, buffers, usages, risk
+        );
     }
     println!("\nTotal transitional pending_* usages: 84");
     println!("\nKey Insight:");
@@ -1206,7 +1456,7 @@ fn run_security_audit() {
     println!("=========================================\n");
 
     let mut validator = shahin::security_validator::SecurityValidator::new();
-    
+
     println!("Validating security invariants...\n");
     match validator.validate_all() {
         Ok(_) => {
@@ -1214,7 +1464,10 @@ fn run_security_audit() {
             println!("   INV-SEC-01 through INV-SEC-25: PASS");
         }
         Err(errors) => {
-            println!("❌ Security Audit FAILED: {} violation(s)", errors.error_count());
+            println!(
+                "❌ Security Audit FAILED: {} violation(s)",
+                errors.error_count()
+            );
             for error in &errors.errors {
                 println!("   - {}: {}", error.id, error.message);
             }
@@ -1228,7 +1481,7 @@ fn run_memory_audit() {
     println!("======================================\n");
 
     let mut validator = shahin::memory_validator::MemoryValidator::new();
-    
+
     println!("Validating memory invariants...\n");
     match validator.validate_all() {
         Ok(_) => {
@@ -1236,7 +1489,10 @@ fn run_memory_audit() {
             println!("   INV-MEM-01 through INV-MEM-15: PASS");
         }
         Err(errors) => {
-            println!("❌ Memory Audit FAILED: {} violation(s)", errors.error_count());
+            println!(
+                "❌ Memory Audit FAILED: {} violation(s)",
+                errors.error_count()
+            );
             for error in &errors.errors {
                 println!("   - {}: {}", error.id, error.message);
             }
@@ -1250,7 +1506,7 @@ fn run_determinism_validator() {
     println!("==========================================\n");
 
     let mut validator = shahin::determinism_validator::DeterminismValidator::new();
-    
+
     println!("Validating determinism invariants...\n");
     match validator.validate_all() {
         Ok(_) => {
@@ -1258,7 +1514,10 @@ fn run_determinism_validator() {
             println!("   INV-DET-01 through INV-DET-16: PASS");
         }
         Err(errors) => {
-            println!("❌ Determinism Audit FAILED: {} violation(s)", errors.error_count());
+            println!(
+                "❌ Determinism Audit FAILED: {} violation(s)",
+                errors.error_count()
+            );
             for error in &errors.errors {
                 println!("   - {}: {}", error.id, error.message);
             }
@@ -1328,6 +1587,7 @@ fn run_determinism_audit() {
     ];
 
     let mut reports: Vec<(String, String, shahin::determinism::DeterminismReport)> = Vec::new();
+    let mut all_ok = true;
 
     for (name, source) in &test_programs {
         if source.is_empty() {
@@ -1335,6 +1595,14 @@ fn run_determinism_audit() {
             continue;
         }
         let report = shahin::determinism::run_determinism_pipeline(source);
+        if let Some(err) = &report.llvm_ir_error {
+            println!(
+                "  \u{274c} Program '{}': backend IR generation failed: {}",
+                name, err
+            );
+            all_ok = false;
+            continue;
+        }
         reports.push((name.to_string(), source.to_string(), report.clone()));
         println!("  Program '{}':", name);
         println!("    input_hash:          {}", report.input_hash);
@@ -1347,9 +1615,16 @@ fn run_determinism_audit() {
     }
 
     println!("\nRunning cross-invocation determinism check...");
-    let mut all_ok = true;
     for (name, source, report) in &reports {
         let report2 = shahin::determinism::run_determinism_pipeline(source);
+        if report.llvm_ir_error.is_some() || report2.llvm_ir_error.is_some() {
+            println!(
+                "  \u{274c} Program '{}': backend IR generation failed",
+                name
+            );
+            all_ok = false;
+            continue;
+        }
         if report.ast_hash != report2.ast_hash
             || report.mir_hash != report2.mir_hash
             || report.llvm_ir_hash != report2.llvm_ir_hash
@@ -1395,7 +1670,10 @@ fn run_architecture_audit() {
                 println!("  ⚠️  {}: {} lines (consider splitting)", path, line_count);
                 warnings += 1;
             } else if line_count > 800 {
-                println!("  ⚠️  {}: {} lines (approaching threshold)", path, line_count);
+                println!(
+                    "  ⚠️  {}: {} lines (approaching threshold)",
+                    path, line_count
+                );
                 warnings += 1;
             } else {
                 println!("  ✅ {}: {} lines", path, line_count);
@@ -1405,9 +1683,21 @@ fn run_architecture_audit() {
 
     println!("\nChecking for forbidden import patterns...");
     let forbidden_patterns = vec![
-        ("diagnostics importing ownership", "src/semantic/diagnostics.rs", "ownership"),
-        ("diagnostics importing analyzer", "src/semantic/diagnostics.rs", "SemanticAnalyzer"),
-        ("builtins importing diagnostics", "src/semantic/builtins.rs", "diagnostics"),
+        (
+            "diagnostics importing ownership",
+            "src/semantic/diagnostics.rs",
+            "ownership",
+        ),
+        (
+            "diagnostics importing analyzer",
+            "src/semantic/diagnostics.rs",
+            "SemanticAnalyzer",
+        ),
+        (
+            "builtins importing diagnostics",
+            "src/semantic/builtins.rs",
+            "diagnostics",
+        ),
     ];
     for (name, path, forbidden) in &forbidden_patterns {
         if let Ok(content) = fs::read_to_string(path) {
@@ -1442,9 +1732,15 @@ fn run_architecture_audit() {
     if issues == 0 && warnings == 0 {
         println!("\n✅ Architecture Audit PASSED.");
     } else if issues == 0 {
-        println!("\n⚠️  Architecture Audit: {} warning(s), no blocking issues.", warnings);
+        println!(
+            "\n⚠️  Architecture Audit: {} warning(s), no blocking issues.",
+            warnings
+        );
     } else {
-        println!("\n❌ Architecture Audit FAILED: {} issue(s), {} warning(s).", issues, warnings);
+        println!(
+            "\n❌ Architecture Audit FAILED: {} issue(s), {} warning(s).",
+            issues, warnings
+        );
     }
 }
 
@@ -1461,14 +1757,28 @@ fn run_api_audit() {
     println!("Module Public API Count:\n");
     for (name, path) in &modules {
         if let Ok(content) = fs::read_to_string(path) {
-            let pub_fns = content.lines().filter(|l| l.trim().starts_with("pub fn ")).count();
-            let pub_structs = content.lines().filter(|l| l.trim().starts_with("pub struct ")).count();
-            let pub_enums = content.lines().filter(|l| l.trim().starts_with("pub enum ")).count();
-            let pub_traits = content.lines().filter(|l| l.trim().starts_with("pub trait ")).count();
+            let pub_fns = content
+                .lines()
+                .filter(|l| l.trim().starts_with("pub fn "))
+                .count();
+            let pub_structs = content
+                .lines()
+                .filter(|l| l.trim().starts_with("pub struct "))
+                .count();
+            let pub_enums = content
+                .lines()
+                .filter(|l| l.trim().starts_with("pub enum "))
+                .count();
+            let pub_traits = content
+                .lines()
+                .filter(|l| l.trim().starts_with("pub trait "))
+                .count();
             let total = pub_fns + pub_structs + pub_enums + pub_traits;
 
-            println!("  {:<25} functions={:>3} structs={:>2} enums={:>2} traits={:>2} total={:>3}",
-                name, pub_fns, pub_structs, pub_enums, pub_traits, total);
+            println!(
+                "  {:<25} functions={:>3} structs={:>2} enums={:>2} traits={:>2} total={:>3}",
+                name, pub_fns, pub_structs, pub_enums, pub_traits, total
+            );
         }
     }
 
@@ -1512,7 +1822,9 @@ fn run_certify() {
             }
             other => {
                 eprintln!("❌ Unknown certify flag: {}", other);
-                eprintln!("   Usage: cargo xtask certify [--fast|--release|--full] [--iterations N]");
+                eprintln!(
+                    "   Usage: cargo xtask certify [--fast|--release|--full] [--iterations N]"
+                );
                 std::process::exit(2);
             }
         }

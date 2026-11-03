@@ -1,6 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::determinism::{DeterminismReport, hash_bytes};
+use crate::determinism::{hash_bytes, DeterminismReport};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct BuildFingerprint {
@@ -58,9 +58,7 @@ fn git_commit_hash() -> String {
         .args(["rev-parse", "HEAD"])
         .output();
     match output {
-        Ok(out) if out.status.success() => {
-            String::from_utf8_lossy(&out.stdout).trim().to_string()
-        }
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).trim().to_string(),
         _ => "unknown".to_string(),
     }
 }
@@ -110,7 +108,9 @@ fn iso_timestamp() -> String {
     let mut y = year as i64;
     loop {
         let days_in_year = if is_leap(y) { 366 } else { 365 };
-        if remaining_days < days_in_year { break; }
+        if remaining_days < days_in_year {
+            break;
+        }
         remaining_days -= days_in_year;
         y += 1;
     }
@@ -121,13 +121,22 @@ fn iso_timestamp() -> String {
     };
     let mut month = 1;
     for &md in &month_days {
-        if remaining_days < md { break; }
+        if remaining_days < md {
+            break;
+        }
         remaining_days -= md;
         month += 1;
     }
 
-    format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        y, month, remaining_days + 1, hours, minutes, seconds)
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        y,
+        month,
+        remaining_days + 1,
+        hours,
+        minutes,
+        seconds
+    )
 }
 
 fn is_leap(y: i64) -> bool {

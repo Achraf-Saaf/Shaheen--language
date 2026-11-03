@@ -1,16 +1,16 @@
-use std::collections::HashMap;
 use shahin::arena_to_mir::ArenaToMir;
 use shahin::compiler_session::CompilerSession;
 use shahin::convert::convert_program;
 use shahin::intern::{InternPool, SpanTable, SymbolId};
 use shahin::lexer::Lexer;
+use shahin::mir::{Instruction, MirFunction, Terminator};
 use shahin::normalizer::normalize_program;
 use shahin::ownership_pass::OwnershipPass;
 use shahin::parser::Parser;
 use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::FileId;
 use shahin::type_inference::trait_registry::build_std_trait_registry;
-use shahin::mir::{Instruction, MirFunction, Terminator};
+use std::collections::HashMap;
 
 struct Probe {
     name: &'static str,
@@ -33,7 +33,10 @@ fn full_pipeline(src: &str) -> Vec<String> {
     sema.analyze(&arena, root);
     let mut ownership = OwnershipPass::new();
     ownership.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.iter_node_type_ids().map(|(n, tid)| (n, tid.0)).collect();
+    let node_type_ids: HashMap<_, _> = sema
+        .iter_node_type_ids()
+        .map(|(n, tid)| (n, tid.0))
+        .collect();
     ownership.set_node_type_ids(node_type_ids);
     let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
     for i in 0..sema.pool().len() {
@@ -68,7 +71,10 @@ fn full_pipeline_with_mir(src: &str) -> (Vec<String>, Vec<MirFunction>) {
     sema.analyze(&arena, root);
     let mut ownership = OwnershipPass::new();
     ownership.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.iter_node_type_ids().map(|(n, tid)| (n, tid.0)).collect();
+    let node_type_ids: HashMap<_, _> = sema
+        .iter_node_type_ids()
+        .map(|(n, tid)| (n, tid.0))
+        .collect();
     ownership.set_node_type_ids(node_type_ids);
     let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
     for i in 0..sema.pool().len() {
@@ -312,7 +318,8 @@ const C4_NESTED: &[Probe] = &[
     },
     Probe {
         name: "c4_3_match_inside_while",
-        src: "دالة main() -> عدد { طالما (صحيح) { طابق صحيح { صحيح => اكسر, خطأ => {} } }; ارجع 0 }",
+        src:
+            "دالة main() -> عدد { طالما (صحيح) { طابق صحيح { صحيح => اكسر, خطأ => {} } }; ارجع 0 }",
         expect_ok: true,
         note: "break inside match arm inside while = allowed",
     },
@@ -671,12 +678,16 @@ fn sh_audit_cfor_continue_semantics() {
     let mut found = false;
     let mut detail = String::new();
     for (bid, b) in blocks.iter().enumerate() {
-        let Terminator::Goto(u) = &b.terminator else { continue };
+        let Terminator::Goto(u) = &b.terminator else {
+            continue;
+        };
         if *u == bid {
             continue;
         }
         let Some(ub) = blocks.get(*u) else { continue };
-        let Terminator::Goto(c) = &ub.terminator else { continue };
+        let Terminator::Goto(c) = &ub.terminator else {
+            continue;
+        };
         let Some(cb) = blocks.get(*c) else { continue };
         let Terminator::SwitchInt {
             otherwise: e,
@@ -724,4 +735,3 @@ fn format_blocks(blocks: &[shahin::mir::BasicBlock]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-

@@ -24,13 +24,13 @@ use crate::ast_arena::{get_node_span, Node};
 use crate::builtin_registry::all_builtins;
 use crate::convert::{convert_program_with_resolver, SourceSpanResolver};
 use crate::intern::{Arena, InternPool, NodeId, Span, SpanTable, SymbolId};
-use crate::semantic_arena::{SemanticArena, TypeId};
 use crate::lsp::contract::{
     CompletionItem, DefinitionInfo, Documentation, HoverInfo, ReferenceInfo, ReferenceRole,
     SourceRange, Symbol, SymbolKind, TypeInfo,
 };
 use crate::lsp::unicode::Utf16Converter;
 use crate::semantic::ShahinType;
+use crate::semantic_arena::{SemanticArena, TypeId};
 use crate::source_manager::{FileId, SourceManager, SourceSpan};
 
 /// Entry point: complete at a UTF-16 (0-based) position.
@@ -58,7 +58,12 @@ impl SourceSpanResolver for ManagerResolver<'_> {
         let file = self.sm.get(span.file)?;
         let sl = file.line_col(span.start)?;
         let el = file.line_col(span.end).unwrap_or(sl);
-        Some((sl.line as usize, sl.column as usize, el.line as usize, el.column as usize))
+        Some((
+            sl.line as usize,
+            sl.column as usize,
+            el.line as usize,
+            el.column as usize,
+        ))
     }
 }
 
@@ -407,8 +412,7 @@ fn references_inner(
             }
             let (sl, sc) = converter.byte_offset_to_utf16_pos(tok_start);
             let (el, ec) = converter.byte_offset_to_utf16_pos(tok_end);
-            let Some(resolved) =
-                resolve_occurrence(doc, &docs, tok_start, (sl, sc), &target.name)
+            let Some(resolved) = resolve_occurrence(doc, &docs, tok_start, (sl, sc), &target.name)
             else {
                 continue;
             };
@@ -567,8 +571,7 @@ fn normalize_ident(s: &str) -> String {
 
 /// Inclusive containment of a UTF-16 position in a source range.
 fn position_inside(r: SourceRange, position: (u32, u32)) -> bool {
-    position >= (r.start_line, r.start_character)
-        && position <= (r.end_line, r.end_character)
+    position >= (r.start_line, r.start_character) && position <= (r.end_line, r.end_character)
 }
 
 /// Run the full arena pipeline once and collect every symbol reachable from
@@ -584,11 +587,8 @@ fn collect_symbols(source: &str, uri: &str) -> Vec<Sym> {
     sm.add_file_with_id(file_id, PathBuf::from(uri), source.to_string());
 
     let mut session = crate::compiler_session::CompilerSession::default();
-    let mut parser = crate::parser::Parser::new(
-        crate::lexer::Lexer::new(source),
-        &mut session,
-        file_id,
-    );
+    let mut parser =
+        crate::parser::Parser::new(crate::lexer::Lexer::new(source), &mut session, file_id);
     let program = parser.parse_program();
 
     let normalized = crate::normalizer::normalize_program(&program);
@@ -610,8 +610,10 @@ fn collect_symbols(source: &str, uri: &str) -> Vec<Sym> {
         // and types for the statements that parsed) and sweep the remaining
         // declaration lines lexically so nothing gets lost mid-typing.
         let mut merged = collected;
-        let mut seen: std::collections::HashSet<(String, SymbolKind)> =
-            merged.iter().map(|s| (s.symbol.name.clone(), s.symbol.kind)).collect();
+        let mut seen: std::collections::HashSet<(String, SymbolKind)> = merged
+            .iter()
+            .map(|s| (s.symbol.name.clone(), s.symbol.kind))
+            .collect();
         for sym in &lex {
             if seen.insert((sym.symbol.name.clone(), sym.symbol.kind)) {
                 merged.push(sym.clone());
@@ -631,10 +633,13 @@ fn collect_symbols(source: &str, uri: &str) -> Vec<Sym> {
         }
         let backfill = match sym.symbol.kind {
             SymbolKind::Field => locate_field_token(source, &converter, &sym.symbol.name),
-            _ => lex.iter().find(|l| {
-                normalize_ident(&l.symbol.name) == sym.symbol.name
-                    && l.symbol.kind == sym.symbol.kind
-            }).and_then(|l| l.symbol.selection_range),
+            _ => lex
+                .iter()
+                .find(|l| {
+                    normalize_ident(&l.symbol.name) == sym.symbol.name
+                        && l.symbol.kind == sym.symbol.kind
+                })
+                .and_then(|l| l.symbol.selection_range),
         };
         if let Some(r) = backfill {
             sym.symbol.selection_range = Some(r);
@@ -683,8 +688,7 @@ fn arena_symbols(
     let resolver = ManagerResolver { sm };
     let mut pool = InternPool::new();
     let mut spans = SpanTable::new();
-    let (arena, root) =
-        convert_program_with_resolver(normalized, &mut pool, &mut spans, &resolver);
+    let (arena, root) = convert_program_with_resolver(normalized, &mut pool, &mut spans, &resolver);
 
     let mut sema = SemanticArena::new();
     sema.set_pool(pool);
@@ -821,7 +825,11 @@ impl<'a> SymbolCollector<'a> {
 
     /// Byte range covering `start` of the first statement to `end` of the
     /// last one, for blocks whose own span is unavailable.
-    fn derived_block_range(&self, arena: &Arena<Node>, statements: &[NodeId]) -> Option<(usize, usize)> {
+    fn derived_block_range(
+        &self,
+        arena: &Arena<Node>,
+        statements: &[NodeId],
+    ) -> Option<(usize, usize)> {
         let mut start: Option<usize> = None;
         let mut end: Option<usize> = None;
         for &s in statements {
@@ -860,11 +868,7 @@ impl<'a> SymbolCollector<'a> {
             return 0;
         }
         let line0 = (line1 - 1) as u32;
-        let line_start = self
-            .converter
-            .line_index()
-            .line_start(line0)
-            .unwrap_or(0);
+        let line_start = self.converter.line_index().line_start(line0).unwrap_or(0);
         line_start + col1.saturating_sub(1)
     }
 
@@ -953,7 +957,12 @@ impl<'a> SymbolCollector<'a> {
             if i > 0 {
                 s.push_str(", ");
             }
-            if let Node::FunctionParameter { name, type_annotation, .. } = self.arena.get(p) {
+            if let Node::FunctionParameter {
+                name,
+                type_annotation,
+                ..
+            } = self.arena.get(p)
+            {
                 s.push_str(self.pool.get(*name));
                 if let Some(ta) = type_annotation {
                     if let Some(t) = self.type_info_of(*ta) {
@@ -1363,7 +1372,13 @@ impl ArenaVisitor for SymbolCollector<'_> {
         let name_str = self.pool.get(name).to_string();
         let detail = self.function_detail(params, return_type);
         let type_info = return_type.and_then(|rt| self.type_info_of(rt));
-        self.push_symbol(name_str.clone(), SymbolKind::Method, id, Some(detail), type_info);
+        self.push_symbol(
+            name_str.clone(),
+            SymbolKind::Method,
+            id,
+            Some(detail),
+            type_info,
+        );
         self.scopes.push(name_str);
         for &p in params {
             self.visit_node(arena, p);
@@ -1422,7 +1437,16 @@ impl ArenaVisitor for SymbolCollector<'_> {
 // ── Lexical fallback (broken / mid-typing documents) ───────────────────
 
 const DECL_KEYWORDS: &[&str] = &[
-    "متغير", "ثابت", "داله", "دالة", "هيكل", "نوع", "صفه", "صفة", "صنف", "خارجي",
+    "متغير",
+    "ثابت",
+    "داله",
+    "دالة",
+    "هيكل",
+    "نوع",
+    "صفه",
+    "صفة",
+    "صنف",
+    "خارجي",
 ];
 
 fn lexical_symbols(source: &str, converter: &Utf16Converter) -> Vec<Sym> {
@@ -1439,12 +1463,8 @@ fn lexical_symbols(source: &str, converter: &Utf16Converter) -> Vec<Sym> {
                 if is_keyword_name(name) {
                     continue;
                 }
-                let line_start = converter
-                    .line_index()
-                    .line_start(line0 as u32)
-                    .unwrap_or(0);
-                let name_byte_in_line = line.len()
-                    - trimmed.len()
+                let line_start = converter.line_index().line_start(line0 as u32).unwrap_or(0);
+                let name_byte_in_line = line.len() - trimmed.len()
                     + kw.len()
                     + (rest.len() - rest_trim.len())
                     + name_off;
@@ -1499,11 +1519,7 @@ fn is_keyword_name(name: &str) -> bool {
 /// type-declaration region (`هيكل`/`نوع` ... matching `}`). Field nodes carry
 /// no usable arena span, so the LSP layer scans for `name:` keys within the
 /// type-decl body — never inside struct-literal initializers.
-fn locate_field_token(
-    source: &str,
-    converter: &Utf16Converter,
-    name: &str,
-) -> Option<SourceRange> {
+fn locate_field_token(source: &str, converter: &Utf16Converter, name: &str) -> Option<SourceRange> {
     let mut in_type_decl = false;
     let mut brace_depth = 0i32;
     let mut line_start = 0usize;
@@ -1584,10 +1600,7 @@ fn builtin_symbols() -> Vec<Symbol> {
             let ret = arabic_return_type(b.return_type);
             let mut sym = Symbol::new(b.name.to_string(), SymbolKind::Builtin);
             sym.type_info = Some(TypeInfo::simple(ret.clone()));
-            sym.detail = Some(format!(
-                "دالة مدمجة: {} معامل، يرجع {}",
-                b.param_count, ret
-            ));
+            sym.detail = Some(format!("دالة مدمجة: {} معامل، يرجع {}", b.param_count, ret));
             sym.documentation = Some(Documentation::summary_only(format!(
                 "دالة مدمجة من المكتبة الأساسية ({} معامل)",
                 b.param_count
@@ -1936,12 +1949,19 @@ mod tests {
 
     #[test]
     fn completions_include_source_symbols_and_builtins() {
-        let source = "داله اضافه(س: عدد, ص: عدد) -> عدد {\n  ارجع س + ص\n}\n\nمتغير النتيجه = اضافه(3, 4)\n";
+        let source =
+            "داله اضافه(س: عدد, ص: عدد) -> عدد {\n  ارجع س + ص\n}\n\nمتغير النتيجه = اضافه(3, 4)\n";
         // Cursor on the empty line → no prefix → all symbols visible.
         let items = complete(source, "file:///test.sha", (3, 0));
         let labs = labels(&items);
-        assert!(labs.contains(&"اضافه"), "function must be offered: {labs:?}");
-        assert!(labs.contains(&"النتيجه"), "variable must be offered: {labs:?}");
+        assert!(
+            labs.contains(&"اضافه"),
+            "function must be offered: {labs:?}"
+        );
+        assert!(
+            labs.contains(&"النتيجه"),
+            "variable must be offered: {labs:?}"
+        );
         assert!(labs.contains(&"اطبع"), "builtin must be offered: {labs:?}");
         assert!(labs.contains(&"اذا"), "keyword must be offered: {labs:?}");
     }
@@ -1952,10 +1972,7 @@ mod tests {
         let items = complete(source, "file:///test.sha", (2, 2));
         let labs = labels(&items);
         let prefix = "اض";
-        let matching: Vec<&str> = labs
-            .into_iter()
-            .filter(|l| l.starts_with(prefix))
-            .collect();
+        let matching: Vec<&str> = labs.into_iter().filter(|l| l.starts_with(prefix)).collect();
         assert!(
             matching.contains(&"اضافه"),
             "prefix 'اض' must match اضافه: {matching:?}"
@@ -1969,7 +1986,10 @@ mod tests {
         let labs = labels(&items);
         assert!(labs.contains(&"س"), "field س must be offered: {labs:?}");
         assert!(labs.contains(&"ص"), "field ص must be offered: {labs:?}");
-        assert!(!labs.contains(&"نقطة"), "struct name must NOT appear as member: {labs:?}");
+        assert!(
+            !labs.contains(&"نقطة"),
+            "struct name must NOT appear as member: {labs:?}"
+        );
     }
 
     #[test]
@@ -1979,7 +1999,10 @@ mod tests {
         let items = complete(source, "file:///test.sha", (2, 99));
         let labs = labels(&items);
         assert!(labs.contains(&"شخص"), "fallback must find struct: {labs:?}");
-        assert!(labs.contains(&"زائر"), "fallback must find variable: {labs:?}");
+        assert!(
+            labs.contains(&"زائر"),
+            "fallback must find variable: {labs:?}"
+        );
     }
 
     #[test]
@@ -1999,13 +2022,14 @@ mod tests {
         let source = "متغير ترحيب = \"🚀\"\nمتغير englishVar = 5\n";
         let mut sm = crate::source_manager::SourceManager::new();
         let file_id = crate::source_manager::FileId::new();
-        sm.add_file_with_id(file_id, std::path::PathBuf::from("mem://t"), source.to_string());
-        let mut session = crate::compiler_session::CompilerSession::default();
-        let mut parser = crate::parser::Parser::new(
-            crate::lexer::Lexer::new(source),
-            &mut session,
+        sm.add_file_with_id(
             file_id,
+            std::path::PathBuf::from("mem://t"),
+            source.to_string(),
         );
+        let mut session = crate::compiler_session::CompilerSession::default();
+        let mut parser =
+            crate::parser::Parser::new(crate::lexer::Lexer::new(source), &mut session, file_id);
         let program = parser.parse_program();
         assert!(parser.errors().is_empty(), "test source must parse cleanly");
         let normalized = crate::normalizer::normalize_program(&program);
@@ -2055,7 +2079,8 @@ mod tests {
         // A local inside a function shadows a top-level symbol of the same
         // name; the completion must offer the local (نص), not the global (عدد).
         let source = "متغير اسم = 1\nداله عرض() {\n  متغير اسم = \"محلي\"\n  ارجع اسم\n}\n";
-        let items = complete(source, "file:///test.sha", (3, 8));        let item = items
+        let items = complete(source, "file:///test.sha", (3, 8));
+        let item = items
             .iter()
             .find(|i| i.label == "اسم")
             .expect("اسم must be offered");
@@ -2075,7 +2100,10 @@ mod tests {
         // Cursor at the start of الف_ب's body.
         let items = complete(source, "file:///test.sha", (5, 2));
         let labs = labels(&items);
-        assert!(labs.contains(&"ظاهره"), "in-scope local must be offered: {labs:?}");
+        assert!(
+            labs.contains(&"ظاهره"),
+            "in-scope local must be offered: {labs:?}"
+        );
         assert!(
             !labs.contains(&"سريه"),
             "out-of-scope local سريه must NOT leak: {labs:?}"

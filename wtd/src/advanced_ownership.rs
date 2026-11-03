@@ -479,7 +479,10 @@ impl DerefCoercionChecker {
             DerefCoercion::StringToStr => Some(Rvalue::Dereference(to_type_id, place.clone())),
             DerefCoercion::VecToSlice => Some(Rvalue::Dereference(to_type_id, place.clone())),
             DerefCoercion::BoxToInner => Some(Rvalue::Dereference(to_type_id, place.clone())),
-            DerefCoercion::Identity => Some(Rvalue::Use(to_type_id, Operand::Copy(to_type_id, place.clone()))),
+            DerefCoercion::Identity => Some(Rvalue::Use(
+                to_type_id,
+                Operand::Copy(to_type_id, place.clone()),
+            )),
             DerefCoercion::None => None,
             DerefCoercion::Chained(chain) => {
                 // Apply the first coercion in the chain
@@ -487,8 +490,13 @@ impl DerefCoercionChecker {
                     match first {
                         DerefCoercion::StringToStr
                         | DerefCoercion::VecToSlice
-                        | DerefCoercion::BoxToInner => Some(Rvalue::Dereference(to_type_id, place.clone())),
-                        DerefCoercion::Identity => Some(Rvalue::Use(to_type_id, Operand::Copy(to_type_id, place.clone()))),
+                        | DerefCoercion::BoxToInner => {
+                            Some(Rvalue::Dereference(to_type_id, place.clone()))
+                        }
+                        DerefCoercion::Identity => Some(Rvalue::Use(
+                            to_type_id,
+                            Operand::Copy(to_type_id, place.clone()),
+                        )),
                         _ => None,
                     }
                 } else {

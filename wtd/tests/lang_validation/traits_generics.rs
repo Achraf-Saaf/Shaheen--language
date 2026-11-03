@@ -6,7 +6,10 @@ pub fn test_generics(runner: &mut ValidationRunner) {
     runner.add(r);
 
     let mut r = FeatureResult::new_with_spec("Generics", "generic struct", "SPEC-013");
-    run_pipeline_stages(&mut r, "هيكل صندوق[T] { قيمة: T }\nمتغير س = صندوق[عدد] { قيمة: 5 }");
+    run_pipeline_stages(
+        &mut r,
+        "هيكل صندوق[T] { قيمة: T }\nمتغير س = صندوق[عدد] { قيمة: 5 }",
+    );
     runner.add(r);
 }
 
@@ -30,6 +33,9 @@ pub fn test_patterns(runner: &mut ValidationRunner) {
     runner.add(r);
 
     let mut r = FeatureResult::new_with_spec("Patterns", "match with default", "SPEC-015");
-    run_pipeline_stages(&mut r, "نوع لون { أحمر, أخضر, أزرق }\nمتغير ل = لون::أحمر\nطابق ل {\nأحمر => 1,\n_ => 0\n}");
+    run_pipeline_stages(
+        &mut r,
+        "نوع لون { أحمر, أخضر, أزرق }\nمتغير ل = لون::أحمر\nطابق ل {\nأحمر => 1,\n_ => 0\n}",
+    );
     runner.add(r);
 }

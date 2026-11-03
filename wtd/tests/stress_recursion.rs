@@ -98,7 +98,13 @@ fn gen_mixed_body(depth: usize) -> String {
     let expr = gen_deep_expression(each);
     let if_chain = gen_deep_if(each);
     let calls = gen_nested_calls(each);
-    format!("{}\n{}\n{}\n{}", expr, if_chain, calls, gen_nested_blocks(10))
+    format!(
+        "{}\n{}\n{}\n{}",
+        expr,
+        if_chain,
+        calls,
+        gen_nested_blocks(10)
+    )
 }
 
 /// Full program for completeness test (multiple paths simultaneously).
@@ -144,9 +150,8 @@ fn run_stress_case(case: &StressCase) {
         let body = (case.body_gen)(depth);
         let program = wrap_program(&body);
 
-        let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-            run_compiler_pipeline(&program)
-        }));
+        let result =
+            panic::catch_unwind(panic::AssertUnwindSafe(|| run_compiler_pipeline(&program)));
 
         match result {
             Err(_panic_payload) => {
@@ -161,7 +166,9 @@ fn run_stress_case(case: &StressCase) {
                 (Expectation::Pass, Err(errors)) => {
                     panic!(
                         "depth={} for '{}' expected Pass but got errors: {:?}",
-                        depth, case.name, &errors[..errors.len().min(5)]
+                        depth,
+                        case.name,
+                        &errors[..errors.len().min(5)]
                     );
                 }
                 (Expectation::GracefulError, Ok(_)) => {
@@ -174,11 +181,15 @@ fn run_stress_case(case: &StressCase) {
                     assert!(
                         errors.len() < 2500,
                         "depth={} for '{}': too many errors ({}) — possible cascade failure",
-                        depth, case.name, errors.len()
+                        depth,
+                        case.name,
+                        errors.len()
                     );
                     eprintln!(
                         "OK: depth={} for '{}' → {} errors, graceful recovery",
-                        depth, case.name, errors.len()
+                        depth,
+                        case.name,
+                        errors.len()
                     );
                 }
                 (Expectation::NoPanic, Ok(_)) => {
@@ -191,11 +202,15 @@ fn run_stress_case(case: &StressCase) {
                     assert!(
                         errors.len() < 2500,
                         "depth={} for '{}': too many errors ({}) — possible cascade failure",
-                        depth, case.name, errors.len()
+                        depth,
+                        case.name,
+                        errors.len()
                     );
                     eprintln!(
                         "OK: depth={} for '{}' → {} errors, no panic",
-                        depth, case.name, errors.len()
+                        depth,
+                        case.name,
+                        errors.len()
                     );
                 }
             },
@@ -226,7 +241,9 @@ fn stress_deep_expression() {
             expect: Expectation::NoPanic,
         },
     ];
-    for case in cases { run_stress_case(case); }
+    for case in cases {
+        run_stress_case(case);
+    }
 }
 
 #[test]
@@ -245,7 +262,9 @@ fn stress_deep_if_chain() {
             expect: Expectation::NoPanic,
         },
     ];
-    for case in cases { run_stress_case(case); }
+    for case in cases {
+        run_stress_case(case);
+    }
 }
 
 #[test]
@@ -264,7 +283,9 @@ fn stress_nested_blocks() {
             expect: Expectation::NoPanic,
         },
     ];
-    for case in cases { run_stress_case(case); }
+    for case in cases {
+        run_stress_case(case);
+    }
 }
 
 #[test]
@@ -286,7 +307,9 @@ fn stress_nested_calls() {
             expect: Expectation::NoPanic,
         },
     ];
-    for case in cases { run_stress_case(case); }
+    for case in cases {
+        run_stress_case(case);
+    }
 }
 
 #[test]
@@ -305,7 +328,9 @@ fn stress_mixed_program() {
             expect: Expectation::NoPanic,
         },
     ];
-    for case in cases { run_stress_case(case); }
+    for case in cases {
+        run_stress_case(case);
+    }
 }
 
 // ──────────────────────────────────────────────
@@ -319,9 +344,7 @@ fn test_recursion_guard_completeness() {
     let body = gen_completeness_body(200, 75);
     let program = wrap_program(&body);
 
-    let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        run_compiler_pipeline(&program)
-    }));
+    let result = panic::catch_unwind(panic::AssertUnwindSafe(|| run_compiler_pipeline(&program)));
 
     match result {
         Err(_panic_payload) => {
@@ -332,24 +355,22 @@ fn test_recursion_guard_completeness() {
                 body
             );
         }
-        Ok(compiler_result) => {
-            match compiler_result {
-                Ok(_) => {
-                    eprintln!("✓ COMPLETENESS: deep program compiled OK (no guard triggered)");
-                }
-                Err(errors) => {
-                    assert!(
-                        errors.len() < 2500,
-                        "COMPLETENESS: too many errors ({}) — cascade failure",
-                        errors.len()
-                    );
-                    eprintln!(
-                        "✓ COMPLETENESS: {} errors, recovery OK. No panics.",
-                        errors.len()
-                    );
-                }
+        Ok(compiler_result) => match compiler_result {
+            Ok(_) => {
+                eprintln!("✓ COMPLETENESS: deep program compiled OK (no guard triggered)");
             }
-        }
+            Err(errors) => {
+                assert!(
+                    errors.len() < 2500,
+                    "COMPLETENESS: too many errors ({}) — cascade failure",
+                    errors.len()
+                );
+                eprintln!(
+                    "✓ COMPLETENESS: {} errors, recovery OK. No panics.",
+                    errors.len()
+                );
+            }
+        },
     }
 }
 

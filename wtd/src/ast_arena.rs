@@ -4,8 +4,8 @@
 //! This coexists with the old trait-based `src/ast.rs` during migration.
 //! Phase 3 will remove the old AST and keep only this one.
 
-use std::fmt;
 use crate::intern::{NodeId, SpanId, SymbolId};
+use std::fmt;
 
 /// Kind of a conditional branch (if, if let, pattern, switch value, default).
 #[derive(Debug, Clone)]
@@ -87,6 +87,10 @@ pub enum Node {
     },
     BlockStatement {
         statements: Vec<NodeId>,
+        span: SpanId,
+    },
+    UnsafeBlockStatement {
+        body: NodeId,
         span: SpanId,
     },
     IfStatement {
@@ -171,6 +175,12 @@ pub enum Node {
     PrefixExpression {
         operator: SymbolId,
         right: NodeId,
+        span: SpanId,
+    },
+    CastExpression {
+        expression: NodeId,
+        target_type: NodeId,
+        is_unsafe: bool,
         span: SpanId,
     },
     InfixExpression {
@@ -450,7 +460,10 @@ impl fmt::Display for Node {
             Node::LetStatement { name, .. } => write!(f, "Let({})", name.0),
             Node::ConstStatement { name, .. } => write!(f, "Const({})", name.0),
             Node::ReturnStatement { .. } => write!(f, "Return"),
-            Node::BlockStatement { statements, .. } => write!(f, "Block({} stmts)", statements.len()),
+            Node::BlockStatement { statements, .. } => {
+                write!(f, "Block({} stmts)", statements.len())
+            }
+            Node::UnsafeBlockStatement { .. } => write!(f, "UnsafeBlock"),
             Node::IfStatement { .. } => write!(f, "If"),
             Node::WhileStatement { .. } => write!(f, "While"),
             Node::ForStatement { .. } => write!(f, "For"),
@@ -459,7 +472,9 @@ impl fmt::Display for Node {
             Node::ContinueStatement { .. } => write!(f, "Continue"),
             Node::SwitchStatement { arms, .. } => write!(f, "Switch({} arms)", arms.len()),
             Node::SwitchArm { .. } => write!(f, "SwitchArm"),
-            Node::ImportStatement { module_path, .. } => write!(f, "Import({} parts)", module_path.len()),
+            Node::ImportStatement { module_path, .. } => {
+                write!(f, "Import({} parts)", module_path.len())
+            }
             Node::ExternStatement { name, .. } => write!(f, "Extern({})", name.0),
             Node::ExpressionStatement { .. } => write!(f, "ExprStmt"),
             Node::Identifier { name, .. } => write!(f, "Ident({})", name.0),
@@ -469,6 +484,13 @@ impl fmt::Display for Node {
             Node::CharLiteral { value, .. } => write!(f, "Char('{}')", value),
             Node::BoolLiteral { value, .. } => write!(f, "Bool({})", value),
             Node::PrefixExpression { operator, .. } => write!(f, "Prefix({})", operator.0),
+            Node::CastExpression { is_unsafe, .. } => {
+                if *is_unsafe {
+                    write!(f, "UnsafeCast")
+                } else {
+                    write!(f, "Cast")
+                }
+            }
             Node::InfixExpression { operator, .. } => write!(f, "Infix({})", operator.0),
             Node::CallExpression { .. } => write!(f, "Call"),
             Node::IndexExpression { .. } => write!(f, "Index"),
@@ -477,7 +499,9 @@ impl fmt::Display for Node {
             Node::FunctionLiteral { .. } => write!(f, "FnLit"),
             Node::IfExpression { .. } => write!(f, "IfExpr"),
             Node::MatchExpression { arms, .. } => write!(f, "Match({} arms)", arms.len()),
-            Node::ConditionalExpression { branches, .. } => write!(f, "Conditional({} branches)", branches.len()),
+            Node::ConditionalExpression { branches, .. } => {
+                write!(f, "Conditional({} branches)", branches.len())
+            }
             Node::LoopExpression { kind, .. } => match kind {
                 LoopKind::Loop => write!(f, "Loop"),
                 LoopKind::While(_) => write!(f, "Loop(While)"),
@@ -490,8 +514,14 @@ impl fmt::Display for Node {
             Node::FunctionDeclaration { name, .. } => write!(f, "Fn({})", name.0),
             Node::StructDeclaration { name, .. } => write!(f, "Struct({})", name.0),
             Node::EnumDeclaration { name, .. } => write!(f, "Enum({})", name.0),
-            Node::TraitDeclaration { name, associated_types, .. } => write!(f, "Trait({}, assoc={})", name.0, associated_types.len()),
-            Node::ImplDeclaration { associated_types, .. } => write!(f, "Impl(assoc={})", associated_types.len()),
+            Node::TraitDeclaration {
+                name,
+                associated_types,
+                ..
+            } => write!(f, "Trait({}, assoc={})", name.0, associated_types.len()),
+            Node::ImplDeclaration {
+                associated_types, ..
+            } => write!(f, "Impl(assoc={})", associated_types.len()),
             Node::TypeAliasDeclaration { name, .. } => write!(f, "TypeAlias({})", name.0),
             Node::PatternIdentifier { name, .. } => write!(f, "PatIdent({})", name.0),
             Node::PatternLiteral { .. } => write!(f, "PatLit"),
@@ -509,7 +539,12 @@ impl fmt::Display for Node {
             Node::TypeAnnotation { name, .. } => write!(f, "Type({})", name.0),
             Node::WhereClause { .. } => write!(f, "Where"),
             Node::WhereBound { .. } => write!(f, "WhereBound"),
-            Node::GenericParam { name, bounds, const_type, .. } => {
+            Node::GenericParam {
+                name,
+                bounds,
+                const_type,
+                ..
+            } => {
                 if const_type.is_some() {
                     write!(f, "ConstParam({} const)", name.0)
                 } else {
@@ -518,12 +553,20 @@ impl fmt::Display for Node {
             }
             Node::StructFieldValue { name, .. } => write!(f, "FieldVal({})", name.0),
             Node::ReferenceExpression { mutable, .. } => {
-                if *mutable { write!(f, "RefMut") } else { write!(f, "Ref") }
-            },
+                if *mutable {
+                    write!(f, "RefMut")
+                } else {
+                    write!(f, "Ref")
+                }
+            }
             Node::DereferenceExpression { .. } => write!(f, "Deref"),
             Node::OptionalValue { inner, .. } => {
-                if inner.is_some() { write!(f, "SomeVal") } else { write!(f, "NoneVal") }
-            },
+                if inner.is_some() {
+                    write!(f, "SomeVal")
+                } else {
+                    write!(f, "NoneVal")
+                }
+            }
         }
     }
 }
@@ -537,6 +580,7 @@ pub fn get_node_span(node: &Node) -> SpanId {
         | Node::ConstStatement { span, .. }
         | Node::ReturnStatement { span, .. }
         | Node::BlockStatement { span, .. }
+        | Node::UnsafeBlockStatement { span, .. }
         | Node::IfStatement { span, .. }
         | Node::WhileStatement { span, .. }
         | Node::ForStatement { span, .. }
@@ -554,6 +598,7 @@ pub fn get_node_span(node: &Node) -> SpanId {
         | Node::CharLiteral { span, .. }
         | Node::BoolLiteral { span, .. }
         | Node::PrefixExpression { span, .. }
+        | Node::CastExpression { span, .. }
         | Node::InfixExpression { span, .. }
         | Node::CallExpression { span, .. }
         | Node::IndexExpression { span, .. }

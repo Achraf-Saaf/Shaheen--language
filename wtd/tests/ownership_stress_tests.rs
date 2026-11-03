@@ -9,10 +9,10 @@
 //! - Performance under stress
 //! - Edge cases in complex scenarios
 
-use std::collections::HashMap;
 use shahin::intern::{InternPool, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 fn run_ownership_pass(source: &str) -> OwnershipPass {
     let lexer = shahin::lexer::Lexer::new(source);
@@ -31,7 +31,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -52,10 +54,10 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 // holder's last use" (loc > start never holds, so the borrow is reported
 // live forever). Same pattern as ownership_r3b::run_ownership_pass_with_spans.
 fn run_ownership_pass_with_spans(source: &str) -> OwnershipPass {
+    use shahin::ast_arena::Node;
     use shahin::convert::{convert_program_with_resolver, SourceSpanResolver};
     use shahin::intern::{Arena, SpanTable};
     use shahin::source_manager::{SourceManager, SourceSpan};
-    use shahin::ast_arena::Node;
 
     struct ManagerResolver<'a> {
         sm: &'a SourceManager,
@@ -65,13 +67,22 @@ fn run_ownership_pass_with_spans(source: &str) -> OwnershipPass {
             let file = self.sm.get(span.file)?;
             let sl = file.line_col(span.start)?;
             let el = file.line_col(span.end).unwrap_or(sl);
-            Some((sl.line as usize, sl.column as usize, el.line as usize, el.column as usize))
+            Some((
+                sl.line as usize,
+                sl.column as usize,
+                el.line as usize,
+                el.column as usize,
+            ))
         }
     }
 
     let id = FileId::new();
     let mut sm = SourceManager::new();
-    sm.add_file_with_id(id, std::path::PathBuf::from("r3b_stress_span.sha"), source.to_string());
+    sm.add_file_with_id(
+        id,
+        std::path::PathBuf::from("r3b_stress_span.sha"),
+        source.to_string(),
+    );
 
     let lexer = shahin::lexer::Lexer::new(source);
     let mut _session = shahin::compiler_session::CompilerSession::default();
@@ -93,7 +104,9 @@ fn run_ownership_pass_with_spans(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -139,9 +152,12 @@ fn stress_deep_nesting_ownership() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Deep nesting with field access should be valid");
+    assert!(
+        pass.valid(),
+        "Deep nesting with field access should be valid"
+    );
 }
 
 #[test]
@@ -167,9 +183,12 @@ fn stress_deep_nesting_with_mixed_borrows() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Deep nesting with shared borrows should be valid");
+    assert!(
+        pass.valid(),
+        "Deep nesting with shared borrows should be valid"
+    );
 }
 
 // ============================================================================
@@ -194,7 +213,7 @@ fn stress_long_borrow_chain() {
         متغير ب5 = &ب4.ب;
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Long borrow chain should be valid");
 }
@@ -215,9 +234,12 @@ fn stress_borrow_chain_with_mutable() {
         متغير ب4 = &م ب3.ب;
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Borrow chain ending in mutable should be valid");
+    assert!(
+        pass.valid(),
+        "Borrow chain ending in mutable should be valid"
+    );
 }
 
 // ============================================================================
@@ -261,9 +283,12 @@ fn stress_large_struct_many_fields() {
         متغير م5 = ب.حقل5;
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Struct with many fields should handle partial moves correctly");
+    assert!(
+        pass.valid(),
+        "Struct with many fields should handle partial moves correctly"
+    );
 }
 
 #[test]
@@ -286,9 +311,12 @@ fn stress_nested_structs_many_levels() {
         متغير نص = م1.ب.ج.د.ه.و.ز.ح.ط.ي.ك;
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Deeply nested structs should handle field access correctly");
+    assert!(
+        pass.valid(),
+        "Deeply nested structs should handle field access correctly"
+    );
 }
 
 // ============================================================================
@@ -313,9 +341,12 @@ fn stress_complex_if_else_ownership() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Complex if-else with ownership should be valid");
+    assert!(
+        pass.valid(),
+        "Complex if-else with ownership should be valid"
+    );
 }
 
 #[test]
@@ -335,7 +366,7 @@ fn stress_nested_loops_with_ownership() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Nested loops with borrows should be valid");
 }
@@ -358,7 +389,7 @@ fn stress_match_with_complex_ownership() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Match with ownership should be valid");
 }
@@ -393,9 +424,12 @@ fn stress_many_function_calls_with_moves() {
         يستهلك5(ب5);
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Many function calls with moves should be valid");
+    assert!(
+        pass.valid(),
+        "Many function calls with moves should be valid"
+    );
 }
 
 #[test]
@@ -415,9 +449,12 @@ fn stress_function_return_with_ownership() {
         متغير ب3 = ينتج();
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Function returns with ownership should be valid");
+    assert!(
+        pass.valid(),
+        "Function returns with ownership should be valid"
+    );
 }
 
 // ============================================================================
@@ -446,9 +483,12 @@ fn stress_closure_capture_complex() {
         };
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Closures capturing multiple variables should be valid");
+    assert!(
+        pass.valid(),
+        "Closures capturing multiple variables should be valid"
+    );
 }
 
 // ============================================================================
@@ -480,9 +520,12 @@ fn stress_mixed_copy_move_types() {
         اطبع_عدد(س5);
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Mixed copy and move types should be handled correctly");
+    assert!(
+        pass.valid(),
+        "Mixed copy and move types should be handled correctly"
+    );
 }
 
 // ============================================================================
@@ -502,7 +545,7 @@ fn stress_complex_reassignment() {
         متغير ف = س;      // Move again
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Complex reassignment should be valid");
 }
@@ -526,9 +569,12 @@ fn stress_nll_complex_scenarios() {
         متغير ص = س;     // Copy after last valid use - should be OK
     }
     "#;
-    
+
     let pass = run_ownership_pass_with_spans(source);
-    assert!(pass.valid(), "NLL should handle complex scenarios correctly");
+    assert!(
+        pass.valid(),
+        "NLL should handle complex scenarios correctly"
+    );
 }
 
 // ============================================================================
@@ -555,9 +601,12 @@ fn stress_partial_moves_complex() {
         اطبع_عدد(ش.عمر);
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Partial moves with complex structs should be valid");
+    assert!(
+        pass.valid(),
+        "Partial moves with complex structs should be valid"
+    );
 }
 
 // ============================================================================
@@ -583,9 +632,12 @@ fn stress_use_after_move_complex() {
         اطبع_نص(ب.قيمة);
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "Use-after-move in complex nesting should be caught");
+    assert!(
+        !pass.valid(),
+        "Use-after-move in complex nesting should be caught"
+    );
 }
 
 #[test]
@@ -610,7 +662,10 @@ fn stress_borrow_conflict_complex() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "Borrow conflict in complex nesting should be caught");
+    assert!(
+        !pass.valid(),
+        "Borrow conflict in complex nesting should be caught"
+    );
 }

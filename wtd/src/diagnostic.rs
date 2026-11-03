@@ -2,9 +2,9 @@
 // Shahin Diagnostics Engine - Core Infrastructure
 // ═══════════════════════════════════════════════════════════════════════
 
-use crate::ast::Span;
 #[cfg(test)]
 use crate::ast::Position;
+use crate::ast::Span;
 use std::fmt;
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -210,10 +210,7 @@ pub enum Applicability {
 }
 
 impl Suggestion {
-    pub fn new(
-        message: impl Into<String>,
-        suggestion_code: impl Into<String>,
-    ) -> Self {
+    pub fn new(message: impl Into<String>, suggestion_code: impl Into<String>) -> Self {
         Self {
             span: None,
             message: message.into(),
@@ -362,7 +359,9 @@ impl DiagnosticBuilder {
     }
 
     pub fn suggestion_label(mut self, span: Span, message: impl Into<String>) -> Self {
-        self.diagnostic.labels.push(Label::suggestion(span, message));
+        self.diagnostic
+            .labels
+            .push(Label::suggestion(span, message));
         self
     }
 
@@ -376,7 +375,9 @@ impl DiagnosticBuilder {
         message: impl Into<String>,
         suggestion_code: impl Into<String>,
     ) -> Self {
-        self.diagnostic.suggestions.push(Suggestion::new(message, suggestion_code));
+        self.diagnostic
+            .suggestions
+            .push(Suggestion::new(message, suggestion_code));
         self
     }
 
@@ -436,6 +437,16 @@ pub mod error_codes {
     pub const SEM_INVALID_SWITCH: ErrorCode = ErrorCode::semantic(11);
     pub const SEM_DUPLICATE_CASE: ErrorCode = ErrorCode::semantic(12);
     pub const SEM_DUPLICATE_IMPL: ErrorCode = ErrorCode::semantic(13);
+    /// `AO-E30003-DIAGNOSTIC-CONTRACT-01`: a called function is not defined anywhere
+    /// (name resolution). `semantic(9)` -- which would render `E20009` -- is already
+    /// `SEM_MISSING_RETURN_VALUE`, and the comment above records `semantic 1-13` as
+    /// used, so this is the first free semantic number.
+    ///
+    /// Meaning: the CALLER named a function that the analyzer does not know. It must
+    /// only be emitted when the name is unknown to `discovered_functions` and
+    /// `function_return_types`; a known name with a missing ownership signature is a
+    /// registration gap (`OWN_MISSING_SIGNATURE`), never this code.
+    pub const SEM_UNKNOWN_FUNCTION: ErrorCode = ErrorCode::semantic(14);
 
     // A3 [M-3]: unresolved generic-type inference. Renders E20018.
     // semantic(18) is the first number unused in the E2xxxx render space
@@ -447,6 +458,17 @@ pub mod error_codes {
     // last barrier BEFORE ArenaToMir, then STOP — no MIR specialization, no
     // ICE, no Unknown back door.
     pub const SEM_GENERIC_INFERENCE: ErrorCode = ErrorCode::semantic(18);
+
+    /// `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: a stdlib declaration this build does
+    /// not implement. The prelude declares 128 `خارجي` functions; 37 are
+    /// registered in `builtin_registry` (ownership signature + lowering +
+    /// runtime definition), 91 are not. Calling one of those 91 is not a
+    /// compiler registration gap (`OWN_MISSING_SIGNATURE`) and not a name that
+    /// does not exist (`SEM_UNKNOWN_FUNCTION`) -- the declaration is real and
+    /// visible, only the implementation is missing. Renders E20024, the first
+    /// semantic number unused in the E2xxxx render space (used: semantic
+    /// 1-14,18,20-23; type_error 1-17,100-164).
+    pub const SEM_UNSUPPORTED_STDLIB: ErrorCode = ErrorCode::semantic(24);
 
     // Object safety errors (E2000-E2999)
     pub const OBJECT_SAFETY_GENERIC_METHOD: ErrorCode = ErrorCode::semantic(20);
@@ -464,12 +486,56 @@ pub mod error_codes {
     pub const OWN_INVALID_INDEX: ErrorCode = ErrorCode::ownership(7);
     pub const OWN_INDEX_OUT_OF_BOUNDS: ErrorCode = ErrorCode::ownership(8);
     pub const OWN_DIVISION_BY_ZERO: ErrorCode = ErrorCode::ownership(9);
+    /// `AO-E30003-DIAGNOSTIC-CONTRACT-01`: a *discovered* function has no registered
+    /// ownership signature. This is a compiler-internal registration gap and is a
+    /// whole-program property, so it is reported once by
+    /// `SemanticAnalyzer::validate_ownership_signatures` -- not per call site.
+    ///
+    /// It exists because the ownership table had no code for this case, so the gap was
+    /// rendered as `OWN_USE_AFTER_MOVE` (E30003). With this constant, E30003 means what
+    /// it documents ("use after move") again.
+    pub const OWN_MISSING_SIGNATURE: ErrorCode = ErrorCode::ownership(10);
+    /// A declared extern signature disagrees with the runtime ABI it names.
+    ///
+    /// The runtime registry (`runtime_abi::create_default_registry`) is the
+    /// authority for the C boundary; a declaration that retypes a runtime
+    /// symbol (e.g. a pointer-returning allocator declared `-> عدد`) would
+    /// otherwise silently reinterpret raw pointer bits as integers.
+    pub const OWN_FFI_ABI_MISMATCH: ErrorCode = ErrorCode::ownership(11);
+    /// P0-a: the left operand of a store is not a place whose storage identity
+    /// the compiler can prove. Indexed targets and field paths that cross an
+    /// index are lowered today into a temporary read of the target, so the
+    /// store is silently lost; such shapes are rejected until the runtime-
+    /// mediated element-lvalue path (P0-b) lands.
+    pub const OWN_UNSUPPORTED_ASSIGNMENT_TARGET: ErrorCode = ErrorCode::ownership(12);
 
     // MIR errors (E4000-E4999)
     pub const MIR_INVALID_BLOCK: ErrorCode = ErrorCode::mir(1);
     pub const MIR_INVALID_TERMINATOR: ErrorCode = ErrorCode::mir(2);
     pub const MIR_INVALID_PLACE: ErrorCode = ErrorCode::mir(3);
     pub const MIR_INVALID_RVALUE: ErrorCode = ErrorCode::mir(4);
+    /// P0-a defense in depth: a store target the backend cannot address reached
+    /// lowering. The front end rejects these shapes; reaching codegen with one
+    /// is a compiler invariant violation and must never compile.
+    pub const MIR_UNSUPPORTED_ASSIGNMENT_TARGET: ErrorCode = ErrorCode::mir(5);
+    /// A function or method declares a non-Void return type but has a
+    /// reachable path to the end of its body. Lowering must not fabricate a
+    /// value; the default path reports the missing return here (the arena path
+    /// reports it during its own body analysis).
+    pub const MIR_MISSING_RETURN: ErrorCode = ErrorCode::mir(6);
+    /// A method call reached lowering with no registered signature for its
+    /// computed callee name. The call has no resolvable return type or target
+    /// ABI; guessing one (previously `عدد`) produced a call to an undefined
+    /// symbol with a fabricated type.
+    pub const MIR_UNRESOLVED_METHOD_RETURN: ErrorCode = ErrorCode::mir(7);
+    /// A value-returning body ends in a trailing expression whose value the
+    /// compiler cannot hand to the caller: the operand names a local this
+    /// block's own scope-exit sweep still destroys, and the transfer authority
+    /// recorded no move fact for it. Returning it would give the caller a handle
+    /// to memory the callee releases (a double release behind a `Copy`), so the
+    /// tail is not taken and the program is rejected instead of silently
+    /// mis-compiled.
+    pub const MIR_TAIL_RETURN_NOT_TRANSFERRED: ErrorCode = ErrorCode::mir(8);
 
     // Backend errors (E5000-E5999)
     pub const BACKEND_LLVM_ERROR: ErrorCode = ErrorCode::backend(1);
@@ -500,14 +566,18 @@ mod tests {
     fn test_diagnostic_builder() {
         let span = Span {
             start: Position { line: 1, column: 5 },
-            end: Position { line: 1, column: 10 },
+            end: Position {
+                line: 1,
+                column: 10,
+            },
         };
 
-        let diagnostic = DiagnosticBuilder::new(error_codes::SEM_UNDEFINED_VARIABLE, "variable not found")
-            .primary_span(span.clone())
-            .with_note("variables must be declared before use")
-            .suggestion("declare the variable", "let x = 42;")
-            .build();
+        let diagnostic =
+            DiagnosticBuilder::new(error_codes::SEM_UNDEFINED_VARIABLE, "variable not found")
+                .primary_span(span.clone())
+                .with_note("variables must be declared before use")
+                .suggestion("declare the variable", "let x = 42;")
+                .build();
 
         assert_eq!(diagnostic.code, error_codes::SEM_UNDEFINED_VARIABLE);
         assert_eq!(diagnostic.severity, Severity::Error);

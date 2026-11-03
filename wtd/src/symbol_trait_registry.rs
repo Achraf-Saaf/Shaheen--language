@@ -7,8 +7,8 @@
 // - ADR-024: Unified Semantic Identity
 // - INV-MD15: Trait Resolution Uses Canonical Identity
 
+use crate::symbol_identity::{SymbolId, SymbolKind, TraitId};
 use std::collections::HashMap;
-use crate::symbol_identity::{TraitId, SymbolId, SymbolKind};
 
 /// TypeId placeholder - will be unified with existing TypeId from mir::TypeId
 /// For now, we use SymbolId with Kind::Type as a temporary placeholder.
@@ -106,7 +106,9 @@ impl SymbolTraitImplRegistry {
     /// # Returns
     /// The TraitImpl if found, None otherwise
     pub fn lookup_impl(&self, trait_id: TraitId, target_type: TypeId) -> Option<&TraitImpl> {
-        self.impls.get(&trait_id).and_then(|type_map| type_map.get(&target_type))
+        self.impls
+            .get(&trait_id)
+            .and_then(|type_map| type_map.get(&target_type))
     }
 
     /// Get all implementations for a trait.
@@ -118,8 +120,12 @@ impl SymbolTraitImplRegistry {
     ///
     /// # Returns
     /// Iterator over implementations, or empty iterator if trait not found
-    pub fn get_impls_for_trait(&self, trait_id: TraitId) -> impl Iterator<Item = (&TypeId, &TraitImpl)> {
-        self.impls.get(&trait_id)
+    pub fn get_impls_for_trait(
+        &self,
+        trait_id: TraitId,
+    ) -> impl Iterator<Item = (&TypeId, &TraitImpl)> {
+        self.impls
+            .get(&trait_id)
             .map(|type_map| type_map.iter())
             .into_iter()
             .flatten()
@@ -186,7 +192,9 @@ mod tests {
 
         // Register first implementation
         let methods = HashMap::new();
-        registry.register_impl(trait_id, type_id, methods.clone()).unwrap();
+        registry
+            .register_impl(trait_id, type_id, methods.clone())
+            .unwrap();
 
         // Try to register duplicate
         let result = registry.register_impl(trait_id, type_id, methods);
@@ -224,8 +232,12 @@ mod tests {
         let type1 = symbols.register("عدد".to_string(), SymbolKind::Type, None);
         let type2 = symbols.register("نص".to_string(), SymbolKind::Type, None);
 
-        registry.register_impl(trait_id, type1, HashMap::new()).unwrap();
-        registry.register_impl(trait_id, type2, HashMap::new()).unwrap();
+        registry
+            .register_impl(trait_id, type1, HashMap::new())
+            .unwrap();
+        registry
+            .register_impl(trait_id, type2, HashMap::new())
+            .unwrap();
 
         // Should find both implementations
         let impls: Vec<_> = registry.get_impls_for_trait(trait_id).collect();
@@ -268,8 +280,12 @@ mod tests {
 
         // Registry should treat them as different traits
         let type_id = symbols.register("Type".to_string(), SymbolKind::Type, None);
-        registry.register_impl(TraitId::from_symbol_id(trait_a), type_id, HashMap::new()).unwrap();
-        registry.register_impl(TraitId::from_symbol_id(trait_b), type_id, HashMap::new()).unwrap();
+        registry
+            .register_impl(TraitId::from_symbol_id(trait_a), type_id, HashMap::new())
+            .unwrap();
+        registry
+            .register_impl(TraitId::from_symbol_id(trait_b), type_id, HashMap::new())
+            .unwrap();
 
         // Both should coexist (different TraitIds)
         assert_eq!(registry.len(), 2);

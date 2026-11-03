@@ -52,6 +52,11 @@ fn golden_error_function_transfer() {
 }
 
 #[test]
+fn golden_argument_read_is_legal() {
+    golden::run_golden_test("tests/golden/ownership/argument_read_is_legal");
+}
+
+#[test]
 fn golden_mut_borrow_move() {
     golden::run_golden_test("tests/golden/ownership/mut_borrow_move");
 }

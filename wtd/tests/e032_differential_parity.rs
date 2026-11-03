@@ -7,7 +7,6 @@
 ///   1. Parity Harness — runs both legacy and arena on the same source
 ///   2. Parity Corpus — curated sources covering error categories
 ///   3. Parity Certificate — every test asserts message-level equivalence
-
 use shahin::compiler_session::CompilerSession;
 use shahin::convert::convert_program;
 use shahin::intern::{InternPool, SpanTable};
@@ -50,17 +49,12 @@ fn run_differential(source: &str, label: &'static str) -> ParityResult {
     // ── Arena path ──
     let mut pool = InternPool::new();
     let mut spans = SpanTable::new();
-    let (arena_nodes, root_node_id) =
-        convert_program(&normalized, &mut pool, &mut spans);
+    let (arena_nodes, root_node_id) = convert_program(&normalized, &mut pool, &mut spans);
 
     let mut sema = SemanticArena::new();
     sema.set_pool(pool);
     sema.analyze(&arena_nodes, root_node_id);
-    let arena_errors: Vec<String> = sema
-        .diagnostics
-        .iter()
-        .map(|d| d.message.clone())
-        .collect();
+    let arena_errors: Vec<String> = sema.diagnostics.iter().map(|d| d.message.clone()).collect();
 
     ParityResult {
         source_label: label,
@@ -91,53 +85,25 @@ fn normalize_message(msg: &str) -> String {
 /// expect_errors = false means both paths should succeed (no errors)
 const PARITY_CORPUS: &[(&str, &str, bool)] = &[
     // ── Category 1: Valid programs (should produce 0 errors in both) ──
-    (
-        "متغير س = 5",
-        "simple_assignment",
-        false,
-    ),
+    ("متغير س = 5", "simple_assignment", false),
     (
         "دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }",
         "function_with_params",
         false,
     ),
-    (
-        "متغير اسم = \"شاهر\"",
-        "string_literal",
-        false,
-    ),
-    (
-        "متغير صواب = صحيح",
-        "bool_literal",
-        false,
-    ),
-    (
-        "متغير س = 5 + 3 * 2",
-        "complex_expression",
-        false,
-    ),
+    ("متغير اسم = \"شاهر\"", "string_literal", false),
+    ("متغير صواب = صحيح", "bool_literal", false),
+    ("متغير س = 5 + 3 * 2", "complex_expression", false),
     // ── Category 2: Semantic errors (should produce errors in both) ──
-    (
-        "اطبع(س)",
-        "undefined_variable",
-        true,
-    ),
+    ("اطبع(س)", "undefined_variable", true),
     (
         "دالة تحقق(أ: عدد) -> عدد { رجع \"نص\" }",
         "type_mismatch_return",
         true,
     ),
     // ── Category 3: Type mismatch errors ──
-    (
-        "متغير س: عدد = \"نص\"",
-        "type_mismatch_assignment",
-        true,
-    ),
-    (
-        "دالة ع() -> عدد { رجع صحيح }",
-        "return_type_mismatch",
-        true,
-    ),
+    ("متغير س: عدد = \"نص\"", "type_mismatch_assignment", true),
+    ("دالة ع() -> عدد { رجع صحيح }", "return_type_mismatch", true),
     // ── Category 4: Multi-statement programs ──
     (
         "متغير س = 5 متغير ص = 10 متغير مجموع = س + ص",
@@ -178,11 +144,7 @@ fn parity_valid_programs_no_errors() {
         if legacy_has != arena_has {
             mismatches.push(format!(
                 "[{}] legacy_has_errors={} arena_has_errors={} legacy={:?} arena={:?}",
-                label,
-                legacy_has,
-                arena_has,
-                result.legacy_errors,
-                result.arena_errors
+                label, legacy_has, arena_has, result.legacy_errors, result.arena_errors
             ));
         }
     }
@@ -250,7 +212,10 @@ fn parity_error_sources_produce_errors() {
 fn parity_message_level_comparison() {
     let sources: Vec<(&str, &str)> = vec![
         ("متغير س = 5", "valid_simple"),
-        ("دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }", "valid_function"),
+        (
+            "دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }",
+            "valid_function",
+        ),
         ("متغير اسم = \"شاهر\"", "valid_string"),
         ("متغير صواب = صحيح", "valid_bool"),
         ("متغير س = 5 + 3 * 2", "valid_expression"),
@@ -262,8 +227,16 @@ fn parity_message_level_comparison() {
         let result = run_differential(source, label);
 
         // For valid programs, both should agree: no errors
-        let legacy_norm: Vec<String> = result.legacy_errors.iter().map(|m| normalize_message(m)).collect();
-        let arena_norm: Vec<String> = result.arena_errors.iter().map(|m| normalize_message(m)).collect();
+        let legacy_norm: Vec<String> = result
+            .legacy_errors
+            .iter()
+            .map(|m| normalize_message(m))
+            .collect();
+        let arena_norm: Vec<String> = result
+            .arena_errors
+            .iter()
+            .map(|m| normalize_message(m))
+            .collect();
 
         if legacy_norm != arena_norm {
             report.push(format!(
@@ -274,10 +247,7 @@ fn parity_message_level_comparison() {
     }
 
     if !report.is_empty() {
-        panic!(
-            "Message-level parity failures:\n{}",
-            report.join("\n\n")
-        );
+        panic!("Message-level parity failures:\n{}", report.join("\n\n"));
     }
 }
 
@@ -357,7 +327,10 @@ fn parity_catalog_report() {
             .collect();
 
         let agree = legacy_norm.len() == arena_norm.len()
-            && legacy_norm.iter().zip(arena_norm.iter()).all(|(l, a)| l == a);
+            && legacy_norm
+                .iter()
+                .zip(arena_norm.iter())
+                .all(|(l, a)| l == a);
 
         if agree {
             agreements += 1;
@@ -411,7 +384,10 @@ fn e032a_annotation_mismatch_arena_detects() {
         .find(|(_, l, _)| *l == "type_mismatch_assignment")
         .expect("PARITY_CORPUS must contain 'type_mismatch_assignment'");
 
-    assert!(expect_errors, "corpus entry must be declared error-producing");
+    assert!(
+        expect_errors,
+        "corpus entry must be declared error-producing"
+    );
 
     let result = run_differential(source, label);
     let arena_errs = &result.arena_errors;
@@ -454,7 +430,6 @@ fn e032a_valid_annotated_declarations_stay_clean() {
         );
     }
 }
-
 
 // ========== E0.3.2-B: Category-Based Parity Gate ==========
 
@@ -608,8 +583,7 @@ fn check_entry(
         out.push(format!(
             "[{}] VERDICT mismatch (expected errors={}): legacy={} arena={}\
              \n  legacy: {:?}\n  arena: {:?}",
-            label, expect_errors, legacy_has, arena_has,
-            result.legacy_errors, result.arena_errors
+            label, expect_errors, legacy_has, arena_has, result.legacy_errors, result.arena_errors
         ));
         return;
     }
@@ -631,8 +605,7 @@ fn check_entry(
         out.push(format!(
             "[{}] CATEGORY mismatch (expected {:?}): legacy_hit={} arena_hit={}\
              \n  legacy: {:?}\n  arena: {:?}",
-            label, category, legacy_in_cat, arena_in_cat,
-            result.legacy_errors, result.arena_errors
+            label, category, legacy_in_cat, arena_in_cat, result.legacy_errors, result.arena_errors
         ));
     }
 }

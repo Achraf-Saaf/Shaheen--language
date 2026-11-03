@@ -1,3 +1,4 @@
+use shahin::const_eval::{ConstExpr, ConstValue};
 /// C3.1 — TypeTerm Completion
 ///
 /// Proves all ShahinType variants have proper TypeTerm representation,
@@ -18,18 +19,19 @@
 ///   C3.1-G11  Determinism
 ///   C3.1-G12  Zero Unknown for known types
 ///   C3.1-G13  Regression (C3.0 + C2.6 pass)
-
 use shahin::semantic::ShahinType;
 use shahin::type_inference::constraint_generator::shahin_type_to_term;
-use shahin::type_inference::pipeline_bridge::term_to_shahin_type;
-use shahin::type_inference::{CompoundType, PrimitiveType, TypeTerm, TypeVarKind};
 use shahin::type_inference::constraint_solver::{ConstraintSolver, Solution};
 use shahin::type_inference::error::{ConstraintOrigin, TypeConstraint};
-use shahin::const_eval::{ConstExpr, ConstValue};
+use shahin::type_inference::pipeline_bridge::term_to_shahin_type;
+use shahin::type_inference::{CompoundType, PrimitiveType, TypeTerm, TypeVarKind};
 use std::collections::HashMap;
 
 fn empty_solution() -> Solution {
-    Solution { substitutions: HashMap::new(), success: true }
+    Solution {
+        substitutions: HashMap::new(),
+        success: true,
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -40,24 +42,33 @@ fn empty_solution() -> Solution {
 fn g31_g0_struct_ne_enum() {
     let s = ShahinType::Struct("نقطة".into(), vec![("س".into(), ShahinType::Number)]);
     let e = ShahinType::Enum("نقطة".into(), vec![]);
-    assert_ne!(shahin_type_to_term(&s), shahin_type_to_term(&e),
-        "Struct and Enum with same name MUST produce different TypeTerms");
+    assert_ne!(
+        shahin_type_to_term(&s),
+        shahin_type_to_term(&e),
+        "Struct and Enum with same name MUST produce different TypeTerms"
+    );
 }
 
 #[test]
 fn g31_g0_struct_ne_generic() {
     let s = ShahinType::Struct("قائمة".into(), vec![]);
     let g = ShahinType::Generic("قائمة".into(), vec![ShahinType::Number]);
-    assert_ne!(shahin_type_to_term(&s), shahin_type_to_term(&g),
-        "Struct and Generic MUST produce different TypeTerms");
+    assert_ne!(
+        shahin_type_to_term(&s),
+        shahin_type_to_term(&g),
+        "Struct and Generic MUST produce different TypeTerms"
+    );
 }
 
 #[test]
 fn g31_g0_enum_ne_generic() {
     let e = ShahinType::Enum("قائمة".into(), vec![]);
     let g = ShahinType::Generic("قائمة".into(), vec![ShahinType::Number]);
-    assert_ne!(shahin_type_to_term(&e), shahin_type_to_term(&g),
-        "Enum and Generic MUST produce different TypeTerms");
+    assert_ne!(
+        shahin_type_to_term(&e),
+        shahin_type_to_term(&g),
+        "Enum and Generic MUST produce different TypeTerms"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -97,7 +108,10 @@ fn g31_g1_future_nested() {
 fn g31_g2_enum_variant_basic() {
     let ev = shahin_type_to_term(&ShahinType::EnumVariant("شكل".into(), "دائرة".into()));
     match &ev {
-        TypeTerm::Compound(CompoundType::EnumVariant { enum_name, variant_name }) => {
+        TypeTerm::Compound(CompoundType::EnumVariant {
+            enum_name,
+            variant_name,
+        }) => {
             assert_eq!(enum_name, "شكل");
             assert_eq!(variant_name, "دائرة");
         }
@@ -184,10 +198,13 @@ fn g31_g4_region_roundtrip() {
 
 #[test]
 fn g31_g5_struct_preserves_fields() {
-    let original = ShahinType::Struct("نقطة".into(), vec![
-        ("س".into(), ShahinType::Float64),
-        ("ص".into(), ShahinType::Float64),
-    ]);
+    let original = ShahinType::Struct(
+        "نقطة".into(),
+        vec![
+            ("س".into(), ShahinType::Float64),
+            ("ص".into(), ShahinType::Float64),
+        ],
+    );
     let term = shahin_type_to_term(&original);
     match &term {
         TypeTerm::Compound(CompoundType::NamedStruct { name, fields }) => {
@@ -202,10 +219,13 @@ fn g31_g5_struct_preserves_fields() {
 
 #[test]
 fn g31_g5_struct_roundtrip() {
-    let original = ShahinType::Struct("نقطة".into(), vec![
-        ("س".into(), ShahinType::Float64),
-        ("ص".into(), ShahinType::Float64),
-    ]);
+    let original = ShahinType::Struct(
+        "نقطة".into(),
+        vec![
+            ("س".into(), ShahinType::Float64),
+            ("ص".into(), ShahinType::Float64),
+        ],
+    );
     let back = term_to_shahin_type(&shahin_type_to_term(&original));
     match &back {
         ShahinType::Struct(name, fields) => {
@@ -338,30 +358,50 @@ fn unify(a: TypeTerm, b: TypeTerm) -> Result<Solution, shahin::type_inference::e
         rhs: a,
         origin: ConstraintOrigin::Unknown,
     }]);
-    let _ = solver.unify_terms(&TypeTerm::Var(TypeVarKind::InferenceVar(0)), &b, &ConstraintOrigin::Unknown);
+    let _ = solver.unify_terms(
+        &TypeTerm::Var(TypeVarKind::InferenceVar(0)),
+        &b,
+        &ConstraintOrigin::Unknown,
+    );
     solver.solve()
 }
 
 #[test]
 fn g31_g10_unify_future() {
-    let a = TypeTerm::Compound(CompoundType::Future(Box::new(TypeTerm::Primitive(PrimitiveType::Number))));
-    let b = TypeTerm::Compound(CompoundType::Future(Box::new(TypeTerm::Primitive(PrimitiveType::Number))));
+    let a = TypeTerm::Compound(CompoundType::Future(Box::new(TypeTerm::Primitive(
+        PrimitiveType::Number,
+    ))));
+    let b = TypeTerm::Compound(CompoundType::Future(Box::new(TypeTerm::Primitive(
+        PrimitiveType::Number,
+    ))));
     let result = unify(a, b);
     assert!(result.is_ok());
 }
 
 #[test]
 fn g31_g10_unify_enum_variant() {
-    let a = TypeTerm::Compound(CompoundType::EnumVariant { enum_name: "شكل".into(), variant_name: "دائرة".into() });
-    let b = TypeTerm::Compound(CompoundType::EnumVariant { enum_name: "شكل".into(), variant_name: "دائرة".into() });
+    let a = TypeTerm::Compound(CompoundType::EnumVariant {
+        enum_name: "شكل".into(),
+        variant_name: "دائرة".into(),
+    });
+    let b = TypeTerm::Compound(CompoundType::EnumVariant {
+        enum_name: "شكل".into(),
+        variant_name: "دائرة".into(),
+    });
     let result = unify(a, b);
     assert!(result.is_ok());
 }
 
 #[test]
 fn g31_g10_unify_enum_variant_mismatch() {
-    let a = TypeTerm::Compound(CompoundType::EnumVariant { enum_name: "شكل".into(), variant_name: "دائرة".into() });
-    let b = TypeTerm::Compound(CompoundType::EnumVariant { enum_name: "شكل".into(), variant_name: "مستطيل".into() });
+    let a = TypeTerm::Compound(CompoundType::EnumVariant {
+        enum_name: "شكل".into(),
+        variant_name: "دائرة".into(),
+    });
+    let b = TypeTerm::Compound(CompoundType::EnumVariant {
+        enum_name: "شكل".into(),
+        variant_name: "مستطيل".into(),
+    });
     let result = unify(a, b);
     assert!(result.is_err());
 }
@@ -384,8 +424,12 @@ fn g31_g10_unify_marker_mismatch() {
 
 #[test]
 fn g31_g10_unify_region() {
-    let a = TypeTerm::Compound(CompoundType::Region(Box::new(TypeTerm::Primitive(PrimitiveType::Number))));
-    let b = TypeTerm::Compound(CompoundType::Region(Box::new(TypeTerm::Primitive(PrimitiveType::Number))));
+    let a = TypeTerm::Compound(CompoundType::Region(Box::new(TypeTerm::Primitive(
+        PrimitiveType::Number,
+    ))));
+    let b = TypeTerm::Compound(CompoundType::Region(Box::new(TypeTerm::Primitive(
+        PrimitiveType::Number,
+    ))));
     let result = unify(a, b);
     assert!(result.is_ok());
 }
@@ -447,9 +491,17 @@ fn g31_g11_deterministic() {
 #[test]
 fn g31_g12_zero_unknown_for_known() {
     let all_known: Vec<ShahinType> = vec![
-        ShahinType::Number, ShahinType::Float, ShahinType::Int32, ShahinType::Int64,
-        ShahinType::Float32, ShahinType::Float64, ShahinType::Boolean, ShahinType::Char,
-        ShahinType::Byte, ShahinType::Str, ShahinType::Void,
+        ShahinType::Number,
+        ShahinType::Float,
+        ShahinType::Int32,
+        ShahinType::Int64,
+        ShahinType::Float32,
+        ShahinType::Float64,
+        ShahinType::Boolean,
+        ShahinType::Char,
+        ShahinType::Byte,
+        ShahinType::Str,
+        ShahinType::Void,
         ShahinType::TypeVar(0),
         ShahinType::Function(vec![], Box::new(ShahinType::Void)),
         ShahinType::Array(Box::new(ShahinType::Number), None),
@@ -468,7 +520,11 @@ fn g31_g12_zero_unknown_for_known() {
     ];
     for input in &all_known {
         let term = shahin_type_to_term(input);
-        assert_ne!(term, TypeTerm::Unknown,
-            "C3.1 VIOLATION: {:?} maps to Unknown", input);
+        assert_ne!(
+            term,
+            TypeTerm::Unknown,
+            "C3.1 VIOLATION: {:?} maps to Unknown",
+            input
+        );
     }
 }

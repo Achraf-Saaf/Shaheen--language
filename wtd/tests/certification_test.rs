@@ -9,17 +9,15 @@
 
 use shahin::certification;
 
-const CRITICAL: &[certification::Stage] = &[
-    certification::Stage::Parser,
-    certification::Stage::Semantic,
-];
+const CRITICAL: &[certification::Stage] =
+    &[certification::Stage::Parser, certification::Stage::Semantic];
 
 /// Programs known to have semantic differences (different error messages/coverage)
 /// These are tracked but do NOT block CI.
 const KNOWN_SEMANTIC_DIFFERENCES: &[&str] = &[
-    "method_call",   // Arena semantic doesn't resolve `ذات` as struct reference
-    "trait_impl",    // Arena semantic doesn't parse trait syntax identically
-    "not_prefix",    // Error message format differs between Old and Arena
+    "method_call", // Arena semantic doesn't resolve `ذات` as struct reference
+    "trait_impl",  // Arena semantic doesn't parse trait syntax identically
+    "not_prefix",  // Error message format differs between Old and Arena
 ];
 
 /// Core programs that MUST pass critical stages
@@ -59,12 +57,17 @@ fn check_critical(report: &certification::CertificationReport) {
     if is_known {
         // Track but don't block
         if !report.critical_match {
-            eprintln!("[INFO] Known semantic difference in '{}' — see E1 tracking", report.source_name);
+            eprintln!(
+                "[INFO] Known semantic difference in '{}' — see E1 tracking",
+                report.source_name
+            );
         }
     } else {
-        assert!(report.critical_match,
+        assert!(
+            report.critical_match,
             "CRITICAL FAILURE: Parser/Semantic mismatch for '{}': {:?}",
-            report.source_name, report.layer_localization);
+            report.source_name, report.layer_localization
+        );
     }
 }
 
@@ -80,14 +83,28 @@ fn print_summary(suite: &certification::CertificationSuite, label: &str) {
     let total = suite.reports.len();
     let critical_pass = suite.reports.iter().filter(|r| r.critical_match).count();
     let overall_pass = suite.total_passed();
-    let mir_pass = suite.reports.iter().filter(|r| {
-        r.stages.iter().find(|s| matches!(s.stage, certification::Stage::MIR))
-            .map(|s| s.matched).unwrap_or(false)
-    }).count();
-    let llvm_pass = suite.reports.iter().filter(|r| {
-        r.stages.iter().find(|s| matches!(s.stage, certification::Stage::LLVM))
-            .map(|s| s.matched).unwrap_or(false)
-    }).count();
+    let mir_pass = suite
+        .reports
+        .iter()
+        .filter(|r| {
+            r.stages
+                .iter()
+                .find(|s| matches!(s.stage, certification::Stage::MIR))
+                .map(|s| s.matched)
+                .unwrap_or(false)
+        })
+        .count();
+    let llvm_pass = suite
+        .reports
+        .iter()
+        .filter(|r| {
+            r.stages
+                .iter()
+                .find(|s| matches!(s.stage, certification::Stage::LLVM))
+                .map(|s| s.matched)
+                .unwrap_or(false)
+        })
+        .count();
 
     println!("\n── {} ──", label);
     println!("   Critical (Parser+Semantic): {}/{}", critical_pass, total);
@@ -97,11 +114,18 @@ fn print_summary(suite: &certification::CertificationSuite, label: &str) {
 
     for r in &suite.reports {
         if !r.critical_match {
-            println!("   [SEMANTIC] '{}' — {:?}", r.source_name, r.layer_localization);
+            println!(
+                "   [SEMANTIC] '{}' — {:?}",
+                r.source_name, r.layer_localization
+            );
         } else if !r.overall {
             let first = r.stages.iter().find(|s| !s.matched);
             if let Some(s) = first {
-                println!("   [PROGRESS] '{}' — {} stage differs", r.source_name, s.stage.label());
+                println!(
+                    "   [PROGRESS] '{}' — {} stage differs",
+                    r.source_name,
+                    s.stage.label()
+                );
             }
         }
     }
@@ -126,7 +150,11 @@ fn test_certify_extended_programs() {
         if !report.overall && report.critical_match {
             let first = report.stages.iter().find(|s| !s.matched);
             if let Some(s) = first {
-                eprintln!("[PROGRESS] '{}' — {} stage differs", report.source_name, s.stage.label());
+                eprintln!(
+                    "[PROGRESS] '{}' — {} stage differs",
+                    report.source_name,
+                    s.stage.label()
+                );
             }
         }
     }
@@ -159,7 +187,7 @@ fn test_certify_let_number() {
 fn test_certify_if_else() {
     let report = certification::certify_source(
         "دالة foo() { متغير س = 1; إذا (س == 1) { متغير ص = 2; } وإلا { متغير ع = 3; } }",
-        "if_else"
+        "if_else",
     );
     check_critical(&report);
 }
@@ -169,7 +197,7 @@ fn test_certify_if_else() {
 fn test_certify_for_loop() {
     let report = certification::certify_source(
         "دالة foo() { لكل س من 1 إلى 5 { متغير ص = س; } }",
-        "for_loop"
+        "for_loop",
     );
     check_critical(&report);
 }
@@ -179,7 +207,7 @@ fn test_certify_for_loop() {
 fn test_certify_struct() {
     let report = certification::certify_source(
         "هيكل نقطة { س: عدد, }\nدالة foo() { متغير ن = نقطة { س: 1 }; }",
-        "struct_literal"
+        "struct_literal",
     );
     check_critical(&report);
 }
@@ -201,8 +229,12 @@ fn test_certify_layer_localization() {
     let source = "دالة foo() { متغير س = !1; }";
     let report = certification::certify_source(source, "not_prefix");
     if let Some((stage, _)) = &report.layer_localization {
-        assert_eq!(*stage, certification::Stage::Semantic,
-            "not_prefix should fail at Semantic stage, not {:?}", stage);
+        assert_eq!(
+            *stage,
+            certification::Stage::Semantic,
+            "not_prefix should fail at Semantic stage, not {:?}",
+            stage
+        );
     } else {
         panic!("not_prefix should have layer localization (Semantic error differs)");
     }

@@ -1,4 +1,4 @@
-﻿pub use shahin::intern;
+pub use shahin::intern;
 
 pub use shahin::ast_arena;
 
@@ -80,8 +80,6 @@ pub use shahin::stdlib_loader;
 
 pub use shahin::token;
 
-
-
 pub use shahin::visitor;
 
 pub use shahin::normalizer;
@@ -89,8 +87,6 @@ pub use shahin::normalizer;
 pub use shahin::pass_manager;
 
 pub use shahin::verifier;
-
-
 
 pub use shahin::compiler_session;
 
@@ -115,8 +111,6 @@ pub mod error_reporter;
 pub mod effect_system;
 
 mod phase2;
-
-
 
 use ast_to_mir::generate_mir_from_program;
 
@@ -144,10 +138,7 @@ use stdlib_loader::load_stdlib;
 
 use shahin::diagnostic_renderer::DiagnosticRenderer;
 
-
-
 fn main() {
-
     // The parser and arena walkers are recursive; run the whole CLI on a
 
     // dedicated thread with a large stack so deep user programs do not
@@ -155,242 +146,157 @@ fn main() {
     // abort with a native stack overflow (STATUS_STACK_OVERFLOW).
 
     let child = std::thread::Builder::new()
-
         .name("shahin-cli".to_string())
-
         .stack_size(512 * 1024 * 1024)
-
         .spawn(real_main)
-
         .expect("failed to spawn compiler worker thread");
 
     match child.join() {
-
         Ok(()) => {}
 
         Err(payload) => std::panic::resume_unwind(payload),
-
     }
-
 }
 
-
-
 fn real_main() {
-
     let raw_args: Vec<String> = std::env::args().collect();
-
-
 
     // Handle --explain flag
 
     if let Some(idx) = raw_args.iter().position(|a| a == "--explain") {
-
         if let Some(error_code) = raw_args.get(idx + 1) {
-
             let explainer = diagnostic_explainer::ErrorExplainer::new();
 
             match explainer.format_for_terminal(error_code) {
-
                 Ok(explanation) => {
-
                     println!("{}", explanation);
 
                     std::process::exit(0);
-
                 }
 
                 Err(e) => {
-
                     eprintln!("âŒ Failed to explain error: {}", e);
 
                     std::process::exit(1);
-
                 }
-
             }
-
         } else {
-
             eprintln!("âŒ --explain requires an error code");
 
             eprintln!("   Usage: shahin --explain E20001");
 
             std::process::exit(1);
-
         }
-
     }
-
-
 
     // Handle --list-errors flag
 
     if raw_args.iter().any(|a| a == "--list-errors") {
-
         let explainer = diagnostic_explainer::ErrorExplainer::new();
 
         match explainer.list_available() {
-
             Ok(codes) => {
-
                 println!("Available error explanations:");
 
                 for code in codes {
-
                     println!("  - {}", code);
-
                 }
 
                 std::process::exit(0);
-
             }
 
             Err(e) => {
-
                 eprintln!("âŒ Failed to list errors: {}", e);
 
                 std::process::exit(1);
-
             }
-
         }
-
     }
-
-
 
     // Handle --determinism flag
 
     if raw_args.iter().any(|a| a == "--determinism") {
-
-        let iterations: usize = raw_args.iter()
-
+        let iterations: usize = raw_args
+            .iter()
             .position(|a| a == "--iterations")
-
             .and_then(|i| raw_args.get(i + 1))
-
             .and_then(|v| v.parse().ok())
-
             .unwrap_or(20);
 
-
-
         let source = if let Some(path) = raw_args.iter().skip(1).find(|a| !a.starts_with("--")) {
-
             std::fs::read_to_string(path).unwrap_or_default()
-
         } else {
-
             r#"Ø¯Ø§Ù„Ø© Ø±Ø¦ÙŠØ³ÙŠ() { Ø§Ø·Ø¨Ø¹("Ø³Ù„Ø§Ù…") }"#.to_string()
-
         };
 
-
-
         if source.is_empty() {
-
             eprintln!("âŒ Ù„Ø§ ÙŠÙˆØ¬Ø¯ ÙƒÙˆØ¯ Ù…ØµØ¯Ø± Ù„Ù„ØªØ¬Ù…ÙŠØ¹");
 
             std::process::exit(1);
-
         }
 
-
-
-        eprint!("ðŸ” Ø¬Ø§Ø±ÙŠ Ø§Ø®ØªØ¨Ø§Ø± Determinism ({} ØªÙƒØ±Ø§Ø±)... ", iterations);
+        eprint!(
+            "ðŸ” Ø¬Ø§Ø±ÙŠ Ø§Ø®ØªØ¨Ø§Ø± Determinism ({} ØªÙƒØ±Ø§Ø±)... ",
+            iterations
+        );
 
         let first = shahin::determinism::run_determinism_pipeline(&source);
 
         let mut all_equal = true;
 
         for _ in 1..iterations {
-
             let next = shahin::determinism::run_determinism_pipeline(&source);
 
-            match (first.ast_hash == next.ast_hash,
+            match (
+                first.ast_hash == next.ast_hash,
+                first.mir_hash == next.mir_hash,
+                first.llvm_ir_hash == next.llvm_ir_hash,
+            ) {
+                (true, true, true) => {}
 
-                   first.mir_hash == next.mir_hash,
-
-                   first.llvm_ir_hash == next.llvm_ir_hash) {
-
-                (true, true, true) => {},
-
-                _ => { all_equal = false; break; }
-
+                _ => {
+                    all_equal = false;
+                    break;
+                }
             }
-
         }
-
-
 
         if all_equal {
-
             println!("âœ… PASS");
-
         } else {
-
             println!("âŒ FAIL");
-
         }
-
-
 
         let fingerprint = shahin::compiler_fingerprint::collect_fingerprint();
 
         let report = shahin::certification_center::CertificationReport::new(
-
             fingerprint,
-
             first,
-
             iterations,
-
             all_equal,
-
         );
-
-
 
         println!("{}", report.display());
 
-
-
         if std::fs::write("determinism.json", report.to_json()).is_ok() {
-
             println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ determinism.json");
-
         }
 
-
-
         return;
-
     }
-
-
 
     // Handle --build-fingerprint flag (E2.5c)
 
     if raw_args.iter().any(|a| a == "--build-fingerprint") {
-
         let source = if let Some(path) = raw_args.iter().skip(1).find(|a| !a.starts_with("--")) {
-
             std::fs::read_to_string(path).unwrap_or_default()
-
         } else {
-
             r#"Ø¯Ø§Ù„Ø© Ø±Ø¦ÙŠØ³ÙŠ() { Ø§Ø·Ø¨Ø¹("Ø³Ù„Ø§Ù…") }"#.to_string()
-
         };
-
-
 
         let report = shahin::determinism::run_determinism_pipeline(&source);
 
         let deterministic = true; // single run is internally consistent
-
-
 
         let fingerprint = shahin::build_fingerprint::collect_fingerprint(&report, deterministic);
 
@@ -399,44 +305,27 @@ fn real_main() {
         println!("{}", json);
 
         if std::fs::write("compiler_build.json", &json).is_ok() {
-
             println!("âœ… ØªÙ… Ø­ÙØ¸ Ø¨ØµÙ…Ø© Ø§Ù„Ø¨Ù†Ø§Ø¡ ÙÙŠ compiler_build.json");
-
         }
 
         return;
-
     }
-
-
 
     // Handle --reproducible-check flag (E2.5b)
 
     if raw_args.iter().any(|a| a == "--reproducible-check") {
-
-        let iterations: usize = raw_args.iter()
-
+        let iterations: usize = raw_args
+            .iter()
             .position(|a| a == "--iterations")
-
             .and_then(|i| raw_args.get(i + 1))
-
             .and_then(|v| v.parse().ok())
-
             .unwrap_or(20);
 
-
-
         let source = if let Some(path) = raw_args.iter().skip(1).find(|a| !a.starts_with("--")) {
-
             std::fs::read_to_string(path).unwrap_or_default()
-
         } else {
-
             r#"Ø¯Ø§Ù„Ø© Ø±Ø¦ÙŠØ³ÙŠ() { Ø§Ø·Ø¨Ø¹("Ø³Ù„Ø§Ù…") }"#.to_string()
-
         };
-
-
 
         let mut results = Vec::new();
 
@@ -444,270 +333,221 @@ fn real_main() {
 
         results.push(first.clone());
 
-
-
         for i in 1..iterations {
-
             let report = shahin::determinism::run_determinism_pipeline(&source);
 
             results.push(report);
 
             eprint!("\rðŸ” Reproducibility check: {}/{}", i + 1, iterations);
-
         }
 
         eprintln!();
-
-
 
         let baseline = &results[0];
 
         let mut mismatches = Vec::new();
 
         for (i, r) in results.iter().enumerate().skip(1) {
+            if r.input_hash != baseline.input_hash {
+                mismatches.push((i, "input_hash"));
+            }
 
-            if r.input_hash != baseline.input_hash { mismatches.push((i, "input_hash")); }
+            if r.ast_hash != baseline.ast_hash {
+                mismatches.push((i, "ast_hash"));
+            }
 
-            if r.ast_hash != baseline.ast_hash { mismatches.push((i, "ast_hash")); }
+            if r.normalized_ast_hash != baseline.normalized_ast_hash {
+                mismatches.push((i, "normalized_ast_hash"));
+            }
 
-            if r.normalized_ast_hash != baseline.normalized_ast_hash { mismatches.push((i, "normalized_ast_hash")); }
+            if r.semantic_hash != baseline.semantic_hash {
+                mismatches.push((i, "semantic_hash"));
+            }
 
-            if r.semantic_hash != baseline.semantic_hash { mismatches.push((i, "semantic_hash")); }
+            if r.mir_hash != baseline.mir_hash {
+                mismatches.push((i, "mir_hash"));
+            }
 
-            if r.mir_hash != baseline.mir_hash { mismatches.push((i, "mir_hash")); }
+            if r.mir_opt_hash != baseline.mir_opt_hash {
+                mismatches.push((i, "mir_opt_hash"));
+            }
 
-            if r.mir_opt_hash != baseline.mir_opt_hash { mismatches.push((i, "mir_opt_hash")); }
-
-            if r.llvm_ir_hash != baseline.llvm_ir_hash { mismatches.push((i, "llvm_ir_hash")); }
-
+            if r.llvm_ir_hash != baseline.llvm_ir_hash {
+                mismatches.push((i, "llvm_ir_hash"));
+            }
         }
-
-
 
         let reproducible = mismatches.is_empty();
 
         if reproducible {
-
-            println!("âœ… ALL {} RUNS REPRODUCIBLE â€” Ø¬Ù…ÙŠØ¹ Ø§Ù„Ø­Ø³Ø§Ø¨Ø§Øª Ù…ØªÙ…Ø§Ø«Ù„Ø©", iterations);
-
+            println!(
+                "âœ… ALL {} RUNS REPRODUCIBLE â€” Ø¬Ù…ÙŠØ¹ Ø§Ù„Ø­Ø³Ø§Ø¨Ø§Øª Ù…ØªÙ…Ø§Ø«Ù„Ø©",
+                iterations
+            );
         } else {
-
-            println!("âŒ MISMATCHES FOUND ÙÙŠ {} ØªØ´ØºÙŠÙ„Ø§Øª", mismatches.len());
+            println!(
+                "âŒ MISMATCHES FOUND ÙÙŠ {} ØªØ´ØºÙŠÙ„Ø§Øª",
+                mismatches.len()
+            );
 
             for (run, stage) in &mismatches {
-
                 println!("   Run #{} â€” {} diff", run, stage);
-
             }
-
         }
-
-
 
         // Check environment variables that could affect reproducibility
 
-        let env_vars = ["PATH", "TMP", "TEMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH"];
+        let env_vars = [
+            "PATH",
+            "TMP",
+            "TEMP",
+            "USERPROFILE",
+            "HOMEDRIVE",
+            "HOMEPATH",
+        ];
 
         println!("\nðŸ“‹ Environment snapshot for reproducibility:");
 
         for var in &env_vars {
-
             if let Ok(val) = std::env::var(var) {
-
                 let display = if var == &"PATH" {
-
                     let paths: Vec<&str> = val.split(';').collect();
 
                     format!("<{} entries>", paths.len())
-
                 } else {
-
                     val
-
                 };
 
                 println!("   {} = {}", var, display);
-
             }
-
         }
-
-
 
         let fingerprint = shahin::build_fingerprint::collect_fingerprint(baseline, reproducible);
 
         let json = serde_json::to_string_pretty(&fingerprint).unwrap_or_default();
 
         if std::fs::write("compiler_build.json", &json).is_ok() {
-
             println!("âœ… ØªÙ… Ø­ÙØ¸ Ø¨ØµÙ…Ø© Ø§Ù„Ø¨Ù†Ø§Ø¡ ÙÙŠ compiler_build.json");
-
         }
 
         return;
-
     }
-
-
 
     // Handle --quality flag
 
     if raw_args.iter().any(|a| a == "--quality") {
-
-        let source_dir = raw_args.iter()
-
+        let source_dir = raw_args
+            .iter()
             .position(|a| a == "--quality")
-
             .and_then(|i| raw_args.get(i + 1))
-
             .filter(|v| !v.starts_with("--"))
-
             .map(|s| s.clone())
-
             .unwrap_or_else(|| "src".to_string());
-
-
 
         let report = shahin::quality_report::generate_quality_report(&source_dir);
 
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
 
         if shahin::quality_report::save_quality_report(&report, "quality_report.json").is_ok() {
-
             println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ quality_report.json");
-
         }
 
         return;
-
     }
-
-
 
     // Handle --panic-audit flag
 
     if raw_args.iter().any(|a| a == "--panic-audit") {
-
-        let source_dir = raw_args.iter()
-
+        let source_dir = raw_args
+            .iter()
             .position(|a| a == "--panic-audit")
-
             .and_then(|i| raw_args.get(i + 1))
-
             .filter(|v| !v.starts_with("--"))
-
             .map(|s| s.clone())
-
             .unwrap_or_else(|| "src".to_string());
-
-
 
         let report = shahin::panic_audit::run_panic_audit(&source_dir);
 
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
 
         if shahin::panic_audit::save_panic_audit(&report, "panic_audit.json").is_ok() {
-
             println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ panic_audit.json");
-
         }
 
         return;
-
     }
-
-
 
     // Handle --dead-code-audit flag
 
     if raw_args.iter().any(|a| a == "--dead-code-audit") {
-
-        let source_dir = raw_args.iter()
-
+        let source_dir = raw_args
+            .iter()
             .position(|a| a == "--dead-code-audit")
-
             .and_then(|i| raw_args.get(i + 1))
-
             .filter(|v| !v.starts_with("--"))
-
             .map(|s| s.clone())
-
             .unwrap_or_else(|| "src".to_string());
-
-
 
         let report = shahin::dead_code_audit::run_dead_code_audit(&source_dir);
 
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
 
         if shahin::dead_code_audit::save_dead_code_report(&report, "dead_code_audit.json").is_ok() {
-
             println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ dead_code_audit.json");
-
         }
 
         return;
-
     }
-
-
 
     // Handle --unsafe-audit flag
 
     if raw_args.iter().any(|a| a == "--unsafe-audit") {
-
-        let source_dir = raw_args.iter()
-
+        let source_dir = raw_args
+            .iter()
             .position(|a| a == "--unsafe-audit")
-
             .and_then(|i| raw_args.get(i + 1))
-
             .filter(|v| !v.starts_with("--"))
-
             .map(|s| s.clone())
-
             .unwrap_or_else(|| "src".to_string());
-
-
 
         let report = shahin::unsafe_audit::run_unsafe_audit(&source_dir);
 
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
 
         if shahin::unsafe_audit::save_unsafe_audit(&report, "unsafe_audit.json").is_ok() {
-
             println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ unsafe_audit.json");
-
         }
 
         return;
-
     }
-
-
 
     // Handle --health-dashboard flag
 
     if raw_args.iter().any(|a| a == "--health-dashboard") {
-
         let html = shahin::health_dashboard::generate_dashboard();
 
         println!("{}", html);
 
         if shahin::health_dashboard::save_dashboard("health_dashboard.html").is_ok() {
-
             println!("âœ… ØªÙ… Ø­ÙØ¸ Ø§Ù„ØªÙ‚Ø±ÙŠØ± ÙÙŠ health_dashboard.html");
-
         }
 
         return;
-
     }
 
-
-
     if raw_args.iter().any(|a| a == "--fuzz" || a == "fuzz") {
-
         let mut iterations = 100;
 
         let mut save_crashes = false;
@@ -718,68 +558,41 @@ fn real_main() {
 
         let mut corpus_dir = "fuzz_corpus".to_string();
 
-
-
         let args_clone: Vec<String> = raw_args.iter().map(|s| s.clone()).collect();
 
-
-
         if let Some(idx) = args_clone.iter().position(|a| a == "--iterations") {
-
             if let Some(val) = args_clone.get(idx + 1) {
-
                 if let Ok(n) = val.parse::<usize>() {
-
                     iterations = n;
-
                 }
-
             }
-
         }
 
         if let Some(idx) = args_clone.iter().position(|a| a == "--corpus") {
-
             save_crashes = false; // Don't save crashes, generate corpus
 
             generate_corpus = true;
 
             if let Some(val) = args_clone.get(idx + 1) {
-
                 if let Ok(n) = val.parse::<usize>() {
-
                     corpus_count = n;
-
                 }
-
             }
-
         }
 
         if let Some(idx) = args_clone.iter().position(|a| a == "--crash-dir") {
-
             if let Some(val) = args_clone.get(idx + 1) {
-
                 corpus_dir = val.clone();
-
             }
-
         }
 
-
-
         if generate_corpus {
-
             fuzzer::generate_crash_corpus(corpus_count, &corpus_dir);
-
         } else {
-
             fuzzer::run_fuzz_with_options(iterations, save_crashes, &corpus_dir);
-
         }
 
         return;
-
     }
 
     let use_arena = raw_args.iter().any(|a| a == "--arena");
@@ -794,122 +607,131 @@ fn real_main() {
 
     let use_metrics_json = raw_args.iter().any(|a| a == "--metrics-json");
 
-
-
     let verify_level: Option<Vec<shahin::verifier::VerifierLevel>> = {
-
         let mut level = None;
 
         let mut i = 0;
 
         while i < raw_args.len() {
-
             if raw_args[i] == "--verify" && i + 1 < raw_args.len() {
-
                 level = shahin::verifier::VerifierLevel::from_str(&raw_args[i + 1]);
 
                 break;
-
             }
 
             i += 1;
-
         }
 
         level
-
     };
-
-
 
     // Debug flags for pass manager
 
     let mut debug_flags = pass_manager::DebugFlags::default();
+
+    let mut dump_gate_report = false;
+
+    let mut dump_gate_records = false;
 
     let mut i = 0;
 
     let raw_vec: Vec<String> = raw_args.iter().cloned().collect();
 
     while i < raw_vec.len() {
-
         let a = &raw_vec[i];
 
         if a == "--dump-before" && i + 1 < raw_vec.len() {
-
             debug_flags.dump_before = Some(raw_vec[i + 1].clone());
 
-            i += 2; continue;
-
+            i += 2;
+            continue;
         }
 
         if a == "--dump-after" && i + 1 < raw_vec.len() {
-
             debug_flags.dump_after = Some(raw_vec[i + 1].clone());
 
-            i += 2; continue;
-
+            i += 2;
+            continue;
         }
 
         if a == "--stop-after" && i + 1 < raw_vec.len() {
-
             debug_flags.stop_after = Some(raw_vec[i + 1].clone());
 
-            i += 2; continue;
+            i += 2;
+            continue;
+        }
 
+        if a == "--dump-gate-report" {
+            dump_gate_report = true;
+
+            i += 1;
+            continue;
+        }
+
+        if a == "--dump-gate-records" {
+            dump_gate_records = true;
+
+            i += 1;
+            continue;
         }
 
         i += 1;
-
     }
-
-
 
     // Filter out flags and their values from args
 
     let mut skip_next = false;
 
-    let args: Vec<String> = raw_args.into_iter().enumerate().filter(|(_, a)| {
+    let args: Vec<String> = raw_args
+        .into_iter()
+        .enumerate()
+        .filter(|(_, a)| {
+            if skip_next {
+                skip_next = false;
+                return false;
+            }
 
-        if skip_next { skip_next = false; return false; }
+            if a == "--verify"
+                || a == "--dump-before"
+                || a == "--dump-after"
+                || a == "--stop-after"
+                || a == "--iterations"
+            {
+                skip_next = true;
 
-        if a == "--verify" || a == "--dump-before" || a == "--dump-after" || a == "--stop-after" || a == "--iterations" {
+                return false;
+            }
 
-            skip_next = true;
-
-            return false;
-
-        }
-
-        a != "--arena" && a != "--force" && a != "--compare" && a != "--verbose"
-
-            && a != "--profile" && a != "--metrics-json" && a != "--determinism"
-
-            && a != "--quality" && a != "--panic-audit" && a != "--dead-code-audit"
-
-            && a != "--unsafe-audit" && a != "--health-dashboard"
-
-            && a != "--build-fingerprint" && a != "--reproducible-check"
-
-    }).map(|(_, a)| a).collect();
-
-
+            a != "--arena"
+                && a != "--force"
+                && a != "--compare"
+                && a != "--verbose"
+                && a != "--profile"
+                && a != "--metrics-json"
+                && a != "--determinism"
+                && a != "--quality"
+                && a != "--panic-audit"
+                && a != "--dead-code-audit"
+                && a != "--unsafe-audit"
+                && a != "--health-dashboard"
+                && a != "--build-fingerprint"
+                && a != "--reproducible-check"
+                && a != "--dump-gate-report"
+                && a != "--dump-gate-records"
+        })
+        .map(|(_, a)| a)
+        .collect();
 
     if args.get(1) == Some(&"--phase2".to_string()) {
-
         phase2::run_phase2();
 
         return;
-
     }
 
-
-
     if use_compare {
-
         let input = args.get(1).cloned().unwrap_or_default();
 
         let source = if input.is_empty() || input == "--compare" {
-
             // Read from stdin
 
             let mut buf = String::new();
@@ -917,93 +739,65 @@ fn real_main() {
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf).ok();
 
             buf
-
         } else {
-
             std::fs::read_to_string(&input).unwrap_or_else(|_| {
-
                 eprintln!("âŒ Cannot read file: {}", input);
 
                 std::process::exit(1);
-
             })
-
         };
-
-
 
         println!("ðŸ” Running dual-pipeline comparison...");
 
         println!();
 
-
-
         let report = shahin::regression_harness::compare_pipelines(&source);
 
         report.print_report();
 
-
-
         if !report.overall_match {
-
             std::process::exit(1);
-
         }
 
         return;
-
     }
 
-
-
     let input = if args.len() > 1 {
-
         let test_paths = [
-
             args[1].clone(),
-
             format!("{}.sha", args[1]),
-
             format!("tests/{}", args[1]),
-
             format!("tests/{}.wtd", args[1]),
-
             format!("tests/{}.sha", args[1]),
-
             format!("{}.wtd", args[1]),
-
         ];
 
         let mut content = None;
 
         for path in &test_paths {
-
             if let Ok(c) = std::fs::read_to_string(path) {
-
                 content = Some(c);
 
                 break;
-
             }
-
         }
 
         content.unwrap_or_else(|| {
-
-            eprintln!("âŒ Ù„Ù… ÙŠØªÙ… Ø§Ù„Ø¹Ø«ÙˆØ± Ø¹Ù„Ù‰ Ù…Ù„Ù Ø§Ù„Ø§Ø®ØªØ¨Ø§Ø±: {}", args[1]);
+            eprintln!(
+                "âŒ Ù„Ù… ÙŠØªÙ… Ø§Ù„Ø¹Ø«ÙˆØ± Ø¹Ù„Ù‰ Ù…Ù„Ù Ø§Ù„Ø§Ø®ØªØ¨Ø§Ø±: {}",
+                args[1]
+            );
 
             eprintln!("   Ø§Ù„Ù…Ø³Ø§Ø±Ø§Øª Ø§Ù„ØªÙŠ ØªÙ… ØªØ¬Ø±Ø¨ØªÙ‡Ø§:");
 
-            for p in &test_paths { eprintln!("     - {}", p); }
+            for p in &test_paths {
+                eprintln!("     - {}", p);
+            }
 
             std::process::exit(1);
-
         })
-
     } else {
-
         std::fs::read_to_string("test_structs.sha").unwrap_or_else(|_| {
-
             r#"
 
             Ø§Ø·Ø¨Ø¹("--- Ø§Ø®ØªØ¨Ø§Ø± Ø§Ù„Ù‡ÙŠØ§ÙƒÙ„ ÙˆØ§Ù„Ø·Ø±Ù‚ (Ø§ÙØªØ±Ø§Ø¶ÙŠ) ---")
@@ -1021,14 +815,9 @@ fn real_main() {
             Ø§Ø¨Ø¯Ø£()
 
             "#
-
             .to_string()
-
         })
-
     };
-
-
 
     // ===== ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…ÙƒØªØ¨Ø© Ø§Ù„Ù‚ÙŠØ§Ø³ÙŠØ© =====
 
@@ -1039,74 +828,64 @@ fn real_main() {
     let stdlib_result = load_stdlib(&input, source_file_arg.as_deref());
 
     if !stdlib_result.loaded_files.is_empty() {
-
-        println!("   âœ… ØªÙ… ØªØ­Ù…ÙŠÙ„: {}", stdlib_result.loaded_files.join("ØŒ "));
-
+        println!(
+            "   âœ… ØªÙ… ØªØ­Ù…ÙŠÙ„: {}",
+            stdlib_result.loaded_files.join("ØŒ ")
+        );
     }
 
     if !stdlib_result.missing_files.is_empty() {
-
-        println!("   âš ï¸  ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯Ø©: {}", stdlib_result.missing_files.join("ØŒ "));
-
+        println!(
+            "   âš ï¸  ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯Ø©: {}",
+            stdlib_result.missing_files.join("ØŒ ")
+        );
     }
 
     let input = stdlib_result.combined_source;
 
     if std::env::var("SH_PARSER_DBG").is_ok() {
-
         eprintln!("[SH-DBG] combined_source.len={} bytes", input.len());
-
     }
 
     let stdlib_header = stdlib_loader::get_stdlib_header(source_file_arg.as_deref());
 
-
-
     // Initialize incremental compilation cache
 
     let mut incremental = {
-
-        let project_dir = source_file_arg.as_ref().and_then(|_| {
-
-            std::path::Path::new("target/cache").parent().map(|p| p.to_path_buf())
-
-        }).unwrap_or_else(|| std::path::PathBuf::from("."));
+        let project_dir = source_file_arg
+            .as_ref()
+            .and_then(|_| {
+                std::path::Path::new("target/cache")
+                    .parent()
+                    .map(|p| p.to_path_buf())
+            })
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
 
         shahin::incremental::IncrementalCompiler::new(project_dir)
-
     };
 
     if let Some(source_path) = source_file_arg.as_ref() {
-
         let path = std::path::Path::new(source_path);
 
         if !incremental.get_cache().needs_recompilation(path) {
-
             println!("â­ï¸  Ù„Ù… ÙŠØªØºÙŠØ± Ø§Ù„Ù…Ù„ÙØŒ Ø§Ø³ØªØ®Ø¯Ù… Ø§Ù„Ù†Ø§ØªØ¬ Ø§Ù„Ù…Ø®Ø¨Ø£.");
 
             if let Some(artifact) = incremental.get_cache().get_compiled_artifact(path) {
-
                 if artifact.output_path.exists() {
-
-                    println!("âœ… Ø§Ù„Ù…Ù„Ù Ø§Ù„ØªÙ†ÙÙŠØ°ÙŠ Ù…ÙØ®Ø¨Ø£: {:?}", artifact.output_path);
-
+                    println!(
+                        "âœ… Ø§Ù„Ù…Ù„Ù Ø§Ù„ØªÙ†ÙÙŠØ°ÙŠ Ù…ÙØ®Ø¨Ø£: {:?}",
+                        artifact.output_path
+                    );
                 }
-
             }
-
         }
-
     }
-
-
 
     // Initialize compiler metrics
 
     let mut metrics = CompilerMetrics::new();
 
     let total_sw = Stopwatch::start();
-
-
 
     println!("========================================");
 
@@ -1122,8 +901,6 @@ fn real_main() {
 
     println!("---");
 
-
-
     // Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù†Ø­ÙˆÙŠ (Lexing + Parsing)
 
     println!("1ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù†Ø­ÙˆÙŠ...");
@@ -1134,7 +911,12 @@ fn real_main() {
 
     let mut session = CompilerSession::default();
 
-    let file_id = session.diagnostics.register_file(input.clone(), args.get(1).cloned().unwrap_or_else(|| "[Ù…Ø¯Ø®Ù„]".to_string()));
+    let file_id = session.diagnostics.register_file(
+        input.clone(),
+        args.get(1)
+            .cloned()
+            .unwrap_or_else(|| "[Ù…Ø¯Ø®Ù„]".to_string()),
+    );
 
     let mut p = Parser::new(l, &mut session, FileId::from_u32(file_id as u32));
 
@@ -1142,22 +924,36 @@ fn real_main() {
 
     metrics.timers.parser_ms = parse_sw.elapsed_ms();
 
+    // Parser recovery is for producing diagnostics and a usable partial AST for
+    // tooling. It is not permission to compile a recovered tree: doing so can turn
+    // malformed source into an executable that the ownership gate never saw as
+    // syntactically valid. Keep the complete parser diagnostics, release the parser's
+    // borrow, then fail closed before semantic analysis, MIR, or code generation.
+    let parse_errors: Vec<String> = p.errors().clone();
+
     drop(p); // release borrow on session
 
-
+    if !parse_errors.is_empty() {
+        eprintln!(
+            "[PARSE] {} syntax error(s); refusing to compile a recovered AST:",
+            parse_errors.len()
+        );
+        for error in parse_errors.iter().take(20) {
+            eprintln!("  - {}", error);
+        }
+        if parse_errors.len() > 20 {
+            eprintln!("  ... and {} more", parse_errors.len() - 20);
+        }
+        std::process::exit(1);
+    }
 
     // Update diagnostics with file_id
 
     for diag in session.diagnostics.diagnostics_mut() {
-
         diag.file_id = Some(file_id);
-
     }
 
-
-
     if session.diagnostics.has_errors() {
-
         println!("âŒ ÙˆØ§Ø¬Ù‡ Ø§Ù„Ù…Ø­Ù„Ù„ Ø§Ù„Ù†Ø­ÙˆÙŠ Ø£Ø®Ø·Ø§Ø¡:");
 
         let renderer = DiagnosticRenderer::new(session.diagnostics.clone());
@@ -1165,14 +961,14 @@ fn real_main() {
         renderer.render().unwrap();
 
         std::process::exit(1);
-
     }
 
     println!("âœ… ØªÙ… Ø¨Ù†Ø§Ø¡ Ø´Ø¬Ø±Ø© Ø§Ù„Ù†Ø­Ùˆ (AST) Ø¨Ù†Ø¬Ø§Ø­!");
 
-    println!("   Ø§Ù„Ø¬Ù…Ù„ Ø§Ù„Ù…ÙˆØ¬ÙˆØ¯Ø©: {}", program.statements.len());
-
-
+    println!(
+        "   Ø§Ù„Ø¬Ù…Ù„ Ø§Ù„Ù…ÙˆØ¬ÙˆØ¯Ø©: {}",
+        program.statements.len()
+    );
 
     // Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© Ø§Ù„Ø´Ø¬Ø±Ø©
 
@@ -1183,32 +979,22 @@ fn real_main() {
     let validate_sw = Stopwatch::start();
 
     match validate_ast(&program) {
-
         Ok(_) => println!("âœ… Ø§Ù„Ø´Ø¬Ø±Ø© Ø³Ù„ÙŠÙ…Ø©!"),
 
         Err(errors) => {
-
             println!("âŒ Ø£Ø®Ø·Ø§Ø¡ ÙÙŠ Ø§Ù„Ø´Ø¬Ø±Ø©:");
 
             for e in errors {
-
                 println!("  - {}", e);
-
             }
-
         }
-
     }
 
     metrics.timers.ast_validation_ms = validate_sw.elapsed_ms();
 
-
-
     // Collect AST counters
 
     metrics.collect_from_program(&program);
-
-
 
     // Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª Ø§Ù„Ø´Ø¬Ø±Ø©
 
@@ -1230,8 +1016,6 @@ fn real_main() {
 
     println!("   - Ø¹Ù…Ù‚ Ø§Ù„Ø´Ø¬Ø±Ø©: {}", stats.depth);
 
-
-
     // ØªØ­ÙˆÙŠÙ„ Ø¥Ù„Ù‰ JSON
 
     println!();
@@ -1243,24 +1027,16 @@ fn real_main() {
     // Show first 500 chars (use char boundaries for Unicode safety)
 
     if json.len() > 500 {
-
         match json.char_indices().nth(500) {
-
             Some((idx, _)) => println!("{}...", &json[..idx]),
 
             None => println!("{}", json),
-
         }
-
     } else {
-
         println!("{}", json);
-
     }
 
     println!("-----------------------------------------");
-
-
 
     // ØªØ­ÙˆÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¥Ù„Ù‰ Ø§Ù„Ø´ÙƒÙ„ Ø§Ù„Ù…ÙˆØ­Ø¯ (Normalization)
 
@@ -1276,12 +1052,9 @@ fn real_main() {
 
     println!("âœ… ØªÙ… ØªÙˆØ­ÙŠØ¯ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨Ù†Ø¬Ø§Ø­!");
 
-
-
     // Arena AST path (experimental)
 
     if use_arena {
-
         println!();
 
         println!("ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨Ù†Ø¸Ø§Ù… Arena (ØªØ¬Ø±ÙŠØ¨ÙŠ)...");
@@ -1290,39 +1063,44 @@ fn real_main() {
 
         let mut spans = crate::intern::SpanTable::new();
 
-        let (arena, root) = crate::convert::convert_program(
-
-            &normalized_program, &mut session.interner, &mut spans,
-
-        );
-
-
+        let (arena, root) =
+            crate::convert::convert_program(&normalized_program, &mut session.interner, &mut spans);
 
         // C2.5-B: Shadow mode â€” run new Type Engine BEFORE pool moves to SemanticArena
 
         println!("ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ´ØºÙŠÙ„ Type Engine Ø§Ù„Ø¬Ø¯ÙŠØ¯ (Shadow Mode)...");
 
-        let mut shadow_registry = shahin::type_inference::trait_registry::build_std_trait_registry();
+        let mut shadow_registry =
+            shahin::type_inference::trait_registry::build_std_trait_registry();
 
-        let shadow_result = shahin::shadow_mode::run_shadow(&arena, root, &session.interner, &mut shadow_registry);
+        let shadow_result =
+            shahin::shadow_mode::run_shadow(&arena, root, &session.interner, &mut shadow_registry);
 
-        println!("   âœ… Type Engine Ø§Ù„Ø¬Ø¯ÙŠØ¯ Ø£ÙƒÙ…Ù„: {} Ø­Ù‚Ø§Ø¦Ù‚", shadow_result.new_facts.len());
-
-
+        println!(
+            "   âœ… Type Engine Ø§Ù„Ø¬Ø¯ÙŠØ¯ Ø£ÙƒÙ…Ù„: {} Ø­Ù‚Ø§Ø¦Ù‚",
+            shadow_result.new_facts.len()
+        );
 
         let mut sema = crate::semantic_arena::SemanticArena::new();
 
-        sema.set_pool(std::mem::replace(&mut session.interner, crate::intern::InternPool::new()));
+        sema.set_pool(std::mem::replace(
+            &mut session.interner,
+            crate::intern::InternPool::new(),
+        ));
+
+        // `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: same stdlib authority as the
+        // legacy analyzer, so the shadow/arena engine reports unsupported
+        // prelude operations rather than undefined variables.
+        sema.set_stdlib_prelude(&stdlib_header);
 
         sema.analyze(&arena, root);
-
-
 
         // C2.5-B: Compare old vs new engine results
 
         let old_facts = shahin::shadow_mode::extract_old_facts(&sema, &shadow_registry);
 
-        let comparison = shahin::shadow_mode::compare_and_report(&old_facts, &shadow_result.new_facts);
+        let comparison =
+            shahin::shadow_mode::compare_and_report(&old_facts, &shadow_result.new_facts);
 
         shahin::shadow_mode::print_shadow_report(&comparison);
 
@@ -1331,40 +1109,31 @@ fn real_main() {
         metrics.collect_from_arena(&arena);
 
         if sema.valid {
-
             println!("âœ… Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Arena) Ù†Ø§Ø¬Ø­!");
-
         } else {
-
             println!("âŒ Ø£Ø®Ø·Ø§Ø¡ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Arena):");
 
             for d in &sema.diagnostics {
-
                 match d.code {
-
                     Some(c) => println!("  - [{}] {}", c, d.message),
 
                     None => println!("  - {}", d.message),
-
                 }
-
             }
 
             if !use_force {
-
                 println!("âš ï¸  Ø§Ø³ØªØ®Ø¯Ù… --force Ù„ØªØ¬Ø§Ù‡Ù„ Ø£Ø®Ø·Ø§Ø¡ Arena ÙˆØ§Ù„Ø§Ø³ØªÙ…Ø±Ø§Ø±");
 
                 std::process::exit(1);
-
             }
-
         }
 
-        println!("   Ø§Ù„Ù†Ø·Ø§Ù‚Ø§Øª: {}, Ø§Ù„ØªØµØ±ÙŠØ­Ø§Øª: {}, Ø§Ù„Ø£Ù†ÙˆØ§Ø¹: {}",
-
-            sema.scopes.len(), sema.declarations.len(), sema.types.len());
-
-
+        println!(
+            "   Ø§Ù„Ù†Ø·Ø§Ù‚Ø§Øª: {}, Ø§Ù„ØªØµØ±ÙŠØ­Ø§Øª: {}, Ø§Ù„Ø£Ù†ÙˆØ§Ø¹: {}",
+            sema.scopes.len(),
+            sema.declarations.len(),
+            sema.types.len()
+        );
 
         // Ownership phase (Phase 4)
 
@@ -1380,47 +1149,54 @@ fn real_main() {
 
         // Feed nodeâ†’type_id mapping for variable type resolution
 
-        let node_type_ids: std::collections::HashMap<_, _> = sema.iter_node_type_ids()
-
+        let node_type_ids: std::collections::HashMap<_, _> = sema
+            .iter_node_type_ids()
             .map(|(n, tid)| (n, tid.0))
-
             .collect();
 
         ownership.set_node_type_ids(node_type_ids);
 
+        // AO-OWNERSHIP-SIGNATURE-AXIS-01: the call axis (builtins from the
+        // shared registry, user functions/externs from their annotations).
+        ownership.set_ownership_signatures(sema.ownership_signatures.clone());
+
         // Build symbolâ†’string mapping for debug messages
 
-        let mut symbol_strings: std::collections::HashMap<SymbolId, String> = std::collections::HashMap::new();
+        let mut symbol_strings: std::collections::HashMap<SymbolId, String> =
+            std::collections::HashMap::new();
 
         for i in 0..sema.pool().len() {
-
             let sym = SymbolId(i);
 
             let s = sema.pool().get(sym).to_string();
 
             symbol_strings.insert(sym, s);
-
         }
 
         ownership.run(&arena, root, symbol_strings);
 
         if ownership.valid() {
-
             println!("âœ… ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ© Ù†Ø§Ø¬Ø­!");
-
         } else {
-
             println!("âš ï¸  Ù†ØªØ§Ø¦Ø¬ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ©:");
 
             for d in ownership.diagnostics() {
-
                 println!("  - {}", d.message);
-
             }
-
         }
 
-
+        // AO-ARENA-OWNERSHIP-FAIL-CLOSED-01: the ownership phase is the borrow
+        // checker. Its diagnostics used to be printed and ignored, so the arena
+        // CLI could link and run a program the pass had rejected (the gate's
+        // canonical tables do not carry every call-scoped borrow). Compilation
+        // stops here, exactly like the default pipeline; `--force` keeps the
+        // pre-existing diagnostic-only behaviour.
+        if !ownership.valid() && !use_force {
+            eprintln!(
+                "❌ فشل تحليل الملكية (Arena). استخدم --force للتجاهل والاستمرار."
+            );
+            std::process::exit(1);
+        }
 
         // Arena AST â†’ MIR (Phase 5)
 
@@ -1433,40 +1209,40 @@ fn real_main() {
         let mut arena_to_mir = crate::arena_to_mir::ArenaToMir::new(&sema);
 
         let (arena_mir_functions, arena_mir_errors) =
-
             arena_to_mir.generate_mir(&arena, &sema, root);
 
         metrics.timers.arena_to_mir_ms = arena_to_mir_sw.elapsed_ms();
 
         if arena_mir_errors.is_empty() {
-
-            println!("âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ {} Ø¯Ø§Ù„Ø© MIR Ù…Ù† Arena", arena_mir_functions.len());
-
+            println!(
+                "âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ {} Ø¯Ø§Ù„Ø© MIR Ù…Ù† Arena",
+                arena_mir_functions.len()
+            );
         } else {
-
             println!("âŒ Ø£Ø®Ø·Ø§Ø¡ ÙÙŠ ØªØ­ÙˆÙŠÙ„ Arena AST Ø¥Ù„Ù‰ MIR:");
 
             for e in &arena_mir_errors {
-
                 println!("  - {}", e);
-
             }
-
         }
 
-
+        // AO-ARENA-OWNERSHIP-FAIL-CLOSED-01: a generation error means the MIR
+        // below is incomplete. Do not hand a partial module to the gate and the
+        // backend; `--force` keeps the diagnostic-only behaviour.
+        if !arena_mir_errors.is_empty() && !use_force {
+            eprintln!(
+                "❌ فشل تحويل Arena AST إلى MIR. استخدم --force للتجاهل والاستمرار."
+            );
+            std::process::exit(1);
+        }
 
         println!();
 
         println!("ðŸ“Š MIR Summary (JSON):");
 
         for func in &arena_mir_functions {
-
             println!("{}", func.to_json());
-
         }
-
-
 
         // Use arena-generated MIR for the rest of the pipeline
 
@@ -1474,27 +1250,83 @@ fn real_main() {
 
         let mir_errors = arena_mir_errors;
 
-
-
         if !mir_errors.is_empty() {
-
             println!();
 
             println!("âŒ Ø£Ø®Ø·Ø§Ø¡ ÙÙŠ MIR:");
 
             for e in &mir_errors {
-
                 println!("  - {}", e);
-
             }
 
             std::process::exit(1);
-
         }
 
         println!("âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ {} Ø¯Ø§Ù„Ø© MIR", mir_functions.len());
 
+        // SH-OWNSEC-NLL-ARENA-03: isolated NLL validation for Arena MIR.
+        {
+            use crate::nll;
+            let mut nll_errors: Vec<String> = Vec::new();
+            for func in &mir_functions {
+                let mut adapted = func.clone();
+                nll::insert_automatic_drops(&mut adapted, &sema);
+                let errs = nll::validate_nll(&adapted, &sema);
+                nll_errors.extend(errs);
+                // `validate_nll` no longer carries use-after-move (it has its own
+                // typed detector for the E30003 channel); the arena probe prints
+                // strings, so take the message adapter here.
+                nll_errors.extend(nll::validate_moves(&adapted));
+            }
+            if !nll_errors.is_empty() {
+                eprintln!("NLL validation failed on Arena MIR:");
+                for e in &nll_errors {
+                    eprintln!("  - {}", e);
+                }
+                std::process::exit(1);
+            }
+        }
 
+        // [MANDATE] AO-DROP-ELAB-ARENA-01: run the shared drop-elaboration pass
+        // on Arena MIR, then commit the destruction schedule at the authoritative
+        // point `S*` — exactly the discipline the legacy path applies at
+        // `ast_to_mir.rs:1037` + `:1113`.
+        //
+        // Before this, the arena shipped UN-elaborated MIR: every scheduled
+        // destruction was an unconditional whole-root `Drop`. That is what forced
+        // a projected (partial-field) move to be rejected at lowering — the root
+        // drop of a partially moved aggregate IS a covering destroy of the
+        // moved-out cell, and the ratified DBLFREE table gives projection moves
+        // no exemption (`ownership_gate.rs:257`, "cell NOT vacated"). With
+        // elaboration the evidence changes shape instead of the rule: the
+        // covering `Drop(س)` is rewritten into the residual per-field drops
+        // (`Drop(س.العمر)`), and the moved cell is never destroyed a second time.
+        // `commit_drop_schedule` re-mints `drop_records` from the emitted drops so
+        // OGA-DROP's 1:1 invariant (INV-D-I-3) holds on the rewritten body; the
+        // committed types need field identity, so the arena layouts are attached
+        // first (the legacy path does the same at `ast_to_mir.rs:1054`).
+        //
+        // Elaboration failures are fatal, never dropped: an unscheduled
+        // destruction is a leak or a double free, and the arena has no second
+        // elaboration pass to resolve it.
+        {
+            let bool_type = sema.boolean_type();
+            let mut elaboration_errors: Vec<String> = Vec::new();
+            for func in &mut mir_functions {
+                crate::arena_to_mir::attach_struct_layouts_from_arena(func, &sema);
+                for e in crate::drop_elaboration::elaborate_drops(func, &sema, bool_type) {
+                    elaboration_errors.push(e);
+                }
+                func.commit_drop_schedule(bool_type);
+            }
+            if !elaboration_errors.is_empty() {
+                eprintln!("Drop elaboration failed on Arena MIR:");
+                for e in &elaboration_errors {
+                    eprintln!("  - {}", e);
+                }
+                std::process::exit(1);
+            }
+        }
 
         // Validate MIR
 
@@ -1507,87 +1339,69 @@ fn real_main() {
         let mut has_validation_errors = false;
 
         for (name_opt, result) in &mir_results {
-
             let name = name_opt.as_deref().unwrap_or("<unknown>");
 
             if !result.valid && !result.errors.is_empty() {
-
-                println!("  âŒ MIR Validation Failed: {} ({} Ø®Ø·Ø£)", name, result.errors.len());
+                println!(
+                    "  âŒ MIR Validation Failed: {} ({} Ø®Ø·Ø£)",
+                    name,
+                    result.errors.len()
+                );
 
                 for e in &result.errors {
-
                     println!("      - {}", e.message);
-
                 }
 
                 has_validation_errors = true;
-
             }
 
             if !result.warnings.is_empty() {
-
                 println!("      {} ØªØ­Ø°ÙŠØ±: {}", name, result.warnings.len());
 
                 for w in &result.warnings {
-
                     println!("      - ØªØ­Ø°ÙŠØ±: {}", w);
-
                 }
-
             }
-
         }
 
         if has_validation_errors && !use_force {
-
             eprintln!("âŒ ÙØ´Ù„Øª Ø¹Ù…Ù„ÙŠØ© Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© MIR. ØªÙ… Ø¥ÙŠÙ‚Ø§Ù Ø§Ù„ØªØ¬Ù…ÙŠØ¹.");
 
             std::process::exit(1);
-
         }
-
-
 
         // Multi-level MIR verification (arena path)
 
         if let Some(levels) = &verify_level {
-
             println!();
 
-            println!("ðŸ” Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…ØªØ¹Ø¯Ø¯ Ø§Ù„Ù…Ø³ØªÙˆÙŠØ§Øª (MIR Verification)...");
+            println!(
+                "ðŸ” Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…ØªØ¹Ø¯Ø¯ Ø§Ù„Ù…Ø³ØªÙˆÙŠØ§Øª (MIR Verification)..."
+            );
 
-            let v_results = shahin::verifier::validate_all_at_levels(mir_functions.as_slice(), levels);
+            let v_results =
+                shahin::verifier::validate_all_at_levels(mir_functions.as_slice(), levels);
 
             let mut has_failure = false;
 
             for (name_opt, func_results) in &v_results {
-
                 shahin::verifier::print_validation_results(name_opt.as_deref(), func_results);
 
                 if !shahin::verifier::all_levels_valid(func_results) {
-
                     has_failure = true;
-
                 }
-
             }
 
             if has_failure && !use_force {
-
                 eprintln!("âŒ ÙØ´Ù„ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† MIR. Ø§Ø³ØªØ®Ø¯Ù… --force Ù„Ù„ØªØ¬Ø§Ù‡Ù„.");
 
                 std::process::exit(1);
-
             }
-
         }
-
-
 
         // Build CFG + Dominators + Loop Detection
 
         for func in &mir_functions {
-
             let cfg = crate::mir_cfg::MirCfg::build(func);
 
             let name = func.name.as_deref().unwrap_or("<unknown>");
@@ -1601,24 +1415,20 @@ fn real_main() {
             let loop_count = cfg.loops.len();
 
             if use_force {
-
-                println!("  ðŸ“Š CFG {}: {}/{} reachable, {} loops, max depth {}",
-
-                    name, reachable, total, loop_count,
-
-                    cfg.loop_depth.values().max().copied().unwrap_or(0));
+                println!(
+                    "  ðŸ“Š CFG {}: {}/{} reachable, {} loops, max depth {}",
+                    name,
+                    reachable,
+                    total,
+                    loop_count,
+                    cfg.loop_depth.values().max().copied().unwrap_or(0)
+                );
 
                 if dead > 0 {
-
                     println!("    âš ï¸  {} blocks dead", dead);
-
                 }
-
             }
-
         }
-
-
 
         // Collect MIR counters
 
@@ -1628,8 +1438,6 @@ fn real_main() {
 
         metrics.opt_after(&mir_functions);
 
-
-
         // Run the PassManager pipeline (mirroring the non-arena path)
 
         println!();
@@ -1637,7 +1445,6 @@ fn real_main() {
         println!("ðŸ“Š Ø¬Ø§Ø±ÙŠ ØªØ´ØºÙŠÙ„ Pass Manager (Arena)...");
 
         {
-
             let mut pass_mgr = pass_manager::PassManager::new(mir_functions.len());
 
             pass_mgr.register_default_pipelines();
@@ -1645,29 +1452,25 @@ fn real_main() {
             let mut diagnostics: Vec<String> = Vec::new();
 
             let mut pm_ctx = pass_manager::PassContext::new(
-
                 &mut mir_functions,
-
                 &mut metrics,
-
                 &mut diagnostics,
-
                 &debug_flags,
-
             );
 
             pm_ctx.pipeline_stage = "mir-pipeline".to_string();
 
-
-
             // Run the MIR canonicalizer
 
             {
+                let msg = pass_mgr
+                    .run_pass("canonicalize", &mut pm_ctx)
+                    .stats
+                    .format("canonicalize");
 
-                let msg = pass_mgr.run_pass("canonicalize", &mut pm_ctx).stats.format("canonicalize");
-
-                if is_verbose { println!("  {}", msg); }
-
+                if is_verbose {
+                    println!("  {}", msg);
+                }
             }
 
             // Run the MIR validation pass (exactly once)
@@ -1675,57 +1478,63 @@ fn real_main() {
             let pre_val = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
 
             if !pre_val.success && !use_force {
-
                 eprintln!("âŒ ÙØ´Ù„Øª Ø¹Ù…Ù„ÙŠØ© Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© MIR.");
 
-                for e in &pre_val.errors { eprintln!("  - {}", e); }
+                for e in &pre_val.errors {
+                    eprintln!("  - {}", e);
+                }
 
                 std::process::exit(1);
-
             }
 
             // Run optimization passes
 
             {
+                let msg = pass_mgr
+                    .run_pass("constant-fold", &mut pm_ctx)
+                    .stats
+                    .format("constant-fold");
 
-                let msg = pass_mgr.run_pass("constant-fold", &mut pm_ctx).stats.format("constant-fold");
-
-                if is_verbose { println!("  {}", msg); }
-
+                if is_verbose {
+                    println!("  {}", msg);
+                }
             }
 
             {
-
                 let msg = pass_mgr.run_pass("dce", &mut pm_ctx).stats.format("dce");
 
-                if is_verbose { println!("  {}", msg); }
-
+                if is_verbose {
+                    println!("  {}", msg);
+                }
             }
 
             {
+                let msg = pass_mgr
+                    .run_pass("copy-propagation", &mut pm_ctx)
+                    .stats
+                    .format("copy-propagation");
 
-                let msg = pass_mgr.run_pass("copy-propagation", &mut pm_ctx).stats.format("copy-propagation");
-
-                if is_verbose { println!("  {}", msg); }
-
+                if is_verbose {
+                    println!("  {}", msg);
+                }
             }
 
             // Run advanced optimization passes
 
             {
-
                 let msg = pass_mgr.run_pass("gvn", &mut pm_ctx).stats.format("gvn");
 
-                if is_verbose { println!("  {}", msg); }
-
+                if is_verbose {
+                    println!("  {}", msg);
+                }
             }
 
             {
-
                 let msg = pass_mgr.run_pass("licm", &mut pm_ctx).stats.format("licm");
 
-                if is_verbose { println!("  {}", msg); }
-
+                if is_verbose {
+                    println!("  {}", msg);
+                }
             }
 
             // Post-optimization validation
@@ -1733,13 +1542,13 @@ fn real_main() {
             let post_val = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
 
             if !post_val.success && !use_force {
-
                 eprintln!("âŒ ÙØ´Ù„ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© MIR Ø¨Ø¹Ø¯ Ø§Ù„ØªØ­Ø³ÙŠÙ†.");
 
-                for e in &post_val.errors { eprintln!("  - {}", e); }
+                for e in &post_val.errors {
+                    eprintln!("  - {}", e);
+                }
 
                 std::process::exit(1);
-
             }
 
             // Build analyses via analysis manager
@@ -1755,39 +1564,28 @@ fn real_main() {
             pass_mgr.run_analysis(pass_manager::AnalysisKind::EscapeAnalysis, &mut pm_ctx);
 
             if is_verbose {
-
                 for (i, func) in mir_functions.iter().enumerate() {
-
                     if let Some(cfg) = pass_mgr.analyses.get_cfg(i) {
-
                         let name = func.name.as_deref().unwrap_or("<unknown>");
 
-                        println!("  ðŸ“Š CFG {}: {}/{} reachable, {} loops",
-
-                            name, cfg.reachable.len(), func.blocks.len(),
-
-                            cfg.loops.len());
-
+                        println!(
+                            "  ðŸ“Š CFG {}: {}/{} reachable, {} loops",
+                            name,
+                            cfg.reachable.len(),
+                            func.blocks.len(),
+                            cfg.loops.len()
+                        );
                     }
-
                 }
-
             }
-
         } // pm_ctx and pass_mgr dropped here
-
-
 
         // Build function_return_types from Arena's function_registry (SSOT)
 
-        let mut arena_fn_ret_types:
-
-            std::collections::HashMap<String, crate::semantic::ShahinType> =
-
+        let mut arena_fn_ret_types: std::collections::HashMap<String, crate::semantic::ShahinType> =
             std::collections::HashMap::new();
 
         for (sym, sig) in sema.iter_function_registry() {
-
             let name = sema.pool().get(*sym).to_string();
 
             let ret_type = sema.type_id_to_shahin_type(sig.return_type);
@@ -1795,45 +1593,67 @@ fn real_main() {
             arena_fn_ret_types.insert(name.clone(), ret_type.clone());
 
             arena_fn_ret_types.insert(format!("@{}", name), ret_type);
-
         }
 
         // Build instantiated_struct_types from Arena's named_types
 
-        let mut arena_inst_struct_types:
-
-            std::collections::HashMap<String, crate::semantic::ShahinType> =
-
-            std::collections::HashMap::new();
+        let mut arena_inst_struct_types: std::collections::HashMap<
+            String,
+            crate::semantic::ShahinType,
+        > = std::collections::HashMap::new();
 
         for (sym, type_id) in &sema.named_types {
-
             let name = sema.pool().get(*sym).to_string();
 
             if name.contains('<') {
-
                 let shahin_ty = sema.type_id_to_shahin_type(*type_id);
 
                 arena_inst_struct_types.insert(name, shahin_ty);
-
             }
-
         }
 
         println!();
 
         println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
+        // [MANDATE] Arena borrow-conflict check (fail-closed) — before gate
+        {
+            use crate::borrow_check::ArenaBorrowConflictResult;
+            for func in &mir_functions {
+                match crate::borrow_check::check_arena_borrow_conflicts(func) {
+                    ArenaBorrowConflictResult::Pass => {}
+                    ArenaBorrowConflictResult::Conflict { location, message } => {
+                        eprintln!(
+                            "[ARENA BORROW CONFLICT] CONFLICT at {}: {}",
+                            location.describe_ar(),
+                            message
+                        );
+                        std::process::exit(1);
+                    }
+                    ArenaBorrowConflictResult::Unavailable { reason } => {
+                        eprintln!("[ARENA BORROW CONFLICT] UNAVAILABLE: {}", reason);
+                        std::process::exit(2);
+                    }
+                }
+            }
+        }
+
         // [MANDATE] Ownership gate enforcement
         {
-            use crate::ownership_gate::{OwnershipForward, OwnershipInput, CanonicalBorrowTable, CanonicalMoveTable, GateVerdict};
-            use std::collections::HashMap;
             use crate::intern::SymbolId;
+            use crate::ownership_gate::{
+                CanonicalBorrowTable, CanonicalMoveTable, GateVerdict, OwnershipForward,
+                OwnershipInput,
+            };
+            use std::collections::HashMap;
             let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
             for i in 0..sema.pool().len() {
                 let sym = SymbolId(i);
                 symbol_strings.insert(sym, sema.pool().get(sym).to_string());
             }
-            let node_type_ids: HashMap<_, _> = sema.iter_node_type_ids().map(|(n,tid)|(n,tid.0)).collect();
+            let node_type_ids: HashMap<_, _> = sema
+                .iter_node_type_ids()
+                .map(|(n, tid)| (n, tid.0))
+                .collect();
             let input = OwnershipInput {
                 type_props: sema.type_prop_map.clone(),
                 receiver_kinds: HashMap::new(),
@@ -1842,38 +1662,115 @@ fn real_main() {
                 symbol_strings: Some(symbol_strings),
                 node_type_ids: Some(node_type_ids),
                 spans: None,
-                canonical: Some(CanonicalBorrowTable { borrow_facts: sema.borrow_facts.clone(), borrow_fact_ids: sema.borrow_fact_ids.clone() }),
-                canonical_move: Some(CanonicalMoveTable { move_facts: sema.move_facts.clone(), move_fact_ids: sema.move_fact_ids.clone(), materialized: sema.move_facts_materialized }),
+                canonical: Some(CanonicalBorrowTable {
+                    borrow_facts: sema.borrow_facts.clone(),
+                    borrow_fact_ids: sema.borrow_fact_ids.clone(),
+                }),
+                canonical_move: Some(CanonicalMoveTable {
+                    move_facts: sema.move_facts.clone(),
+                    move_fact_ids: sema.move_fact_ids.clone(),
+                    materialized: sema.move_facts_materialized,
+                }),
             };
             let gate = OwnershipForward::new(input);
             let report = gate.evaluate(&mir_functions);
+            // SH-AO-B6: mirror the default path's --dump-gate-report/--dump-gate-records
+            // emission (main.rs:2472-2523) onto the arena path. Same schema, same
+            // tag lines, same content source (`report`), emitted here — after the
+            // actual gate decision — so an arena Accept is observable and never
+            // inferred from reaching a later stage. Pure observability: the verdict
+            // handling below is byte-identical to before.
+            if dump_gate_report {
+                eprintln!("[GATE-REPORT] verdict={:?}", report.verdict);
+                for o in &report.obligations {
+                    eprintln!(
+                        "[GATE-OBL] code={} name={} status={:?} reason={}",
+                        o.code, o.name, o.status, o.reason
+                    );
+                }
+                for d in &report.diagnostics {
+                    let tag = if d.code == "OGA-DROP-RETIRED" {
+                        "[GATE-INFO]"
+                    } else {
+                        "[GATE-DIAG]"
+                    };
+                    eprintln!("{} {}", tag, d.render());
+                }
+                eprintln!(
+                    "[GATE-STATS] borrows_checked={} uam_checked={} uam_unresolved={} false_move={} false_copy={} oga07={} moves_classified={} move_unresolved={} move_false_move={} move_false_copy={} borrows_classified={} borrow_unresolved={} borrow_false_record={} borrow_false_promise={} borrow_false_identity={} nll_checked={} nll_uncovered={} nll_violation={} drop_sites_checked={} drop_gap={} drop_violation={} dblfree_sites_checked={} dblfree_gap={} dblfree_violation={} dblfree_unanchored={} dblfree_unanchored_reasons={}",
+                    report.borrows_checked, report.uam_checked, report.uam_unresolved_count, report.false_move_count, report.false_copy_count, report.oga_07_count,
+                    report.moves_classified, report.move_unresolved_count, report.move_false_move_count, report.move_false_copy_count,
+                    report.borrows_classified, report.borrow_unresolved_count, report.borrow_false_record_count, report.borrow_false_promise_count, report.borrow_false_identity_count,
+                    report.nll_checked, report.nll_uncovered_count, report.nll_violation_count,
+                    report.drop_sites_checked, report.drop_gap_count, report.drop_violation_count,
+                    report.dblfree_sites_checked, report.dblfree_gap_count, report.dblfree_violation_count,
+                    report.dblfree_unanchored_count,
+                    report.dblfree_unanchored_reasons.iter().map(|(reason, count)| format!("{}:{}", reason, count)).collect::<Vec<_>>().join(","),
+                );
+            }
+            if dump_gate_records {
+                eprintln!("[GATE-REC-SRC] phase=shipping");
+                for f in &mir_functions {
+                    eprintln!(
+                        "[GATE-REC] fn={:?} locals={} blocks={} drop_records={} move_records={}",
+                        f.name,
+                        f.locals.len(),
+                        f.blocks.len(),
+                        f.drop_records.len(),
+                        f.move_records.len()
+                    );
+                    for (idx, b) in f.blocks.iter().enumerate() {
+                        eprintln!(
+                            "[GATE-BLK] fn={:?} idx={} id={} self_stmts={}",
+                            f.name,
+                            idx,
+                            b.id,
+                            b.instructions.len()
+                        );
+                    }
+                    for r in &f.drop_records {
+                        eprintln!("[GATE-REC-DROP] fn={:?} place={:?} ty={} block={} stmt={} terminal={} fact={:?} retired={:?}", f.name, r.place, r.ty.0, r.location.block, r.location.statement, r.terminal, r.fact, r.retired);
+                    }
+                    for r in &f.move_records {
+                        eprintln!("[GATE-REC-MOVE] fn={:?} place={:?} ty={} block={} stmt={} terminal={} fact={:?}", f.name, r.place, r.ty.0, r.location.block, r.location.statement, r.terminal, r.fact);
+                    }
+                }
+            }
             match report.verdict {
-                GateVerdict::Accept => {},
-                GateVerdict::Reject => { eprintln!("[OWNERSHIP GATE] REJECT"); std::process::exit(1); },
-                GateVerdict::Unavailable => { eprintln!("[OWNERSHIP GATE] UNAVAILABLE"); std::process::exit(2); }
+                GateVerdict::Accept => {}
+                GateVerdict::Reject => {
+                    eprintln!("[OWNERSHIP GATE] REJECT");
+                    for d in &report.diagnostics {
+                        eprintln!("  - {}", d.render());
+                    }
+                    std::process::exit(1);
+                }
+                GateVerdict::Unavailable => {
+                    eprintln!("[OWNERSHIP GATE] UNAVAILABLE");
+                    std::process::exit(2);
+                }
             }
         }
+
         println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
 
         let mir_to_ir_sw = Stopwatch::start();
 
-        let mir_ir = generate_ir_from_mir(
-
+        let mir_ir = match generate_ir_from_mir(
             &mir_functions,
-
             "mir_module",
-
             &mut sema,
-
             &arena_inst_struct_types,
-
             &arena_fn_ret_types,
-
-        );
+        ) {
+            Ok(ir) => ir,
+            Err(e) => {
+                eprintln!("✗ Backend error: {}", e);
+                std::process::exit(1);
+            }
+        };
 
         metrics.timers.mir_to_ir_ms = mir_to_ir_sw.elapsed_ms();
-
-
 
         println!("--- ÙƒÙˆØ¯ MIR IR ---");
 
@@ -1881,57 +1778,39 @@ fn real_main() {
 
         println!("--------------------");
 
-
-
         println!();
 
         println!("5ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªÙˆÙ„ÙŠØ¯ ÙƒÙˆØ¯ LLVM IR (Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… MIR)...");
 
-
-
         let ir_code = mir_ir;
-
-
 
         println!();
 
         println!("--- ÙƒÙˆØ¯ LLVM IR ---");
 
         if ir_code.chars().count() > 5000 {
-
             let truncated: String = ir_code.chars().take(5000).collect();
 
             println!("{}...", truncated);
-
         } else {
-
             println!("{}", ir_code);
-
         }
 
         println!("-----------------------------------------");
 
-
-
         println!();
 
         println!("6ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬...");
-
-
 
         let exe_path = "output.exe";
 
         let compile_sw = Stopwatch::start();
 
         match compile_to_exe(&ir_code, exe_path, true) {
-
             Ok(_) => {
-
                 metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
 
                 println!("âœ… ØªÙ… ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ù…Ù„Ù Ø§Ù„ØªÙ†ÙÙŠØ°ÙŠ Ø¨Ù†Ø¬Ø§Ø­!");
-
-
 
                 println!();
 
@@ -1940,48 +1819,38 @@ fn real_main() {
                 println!("==================");
 
                 match run_exe(exe_path) {
-
                     Ok(output) => {
-
                         println!("{}", output);
-
                     }
 
                     Err(e) => {
-
                         println!("âŒ Ø®Ø·Ø£ ÙÙŠ Ø§Ù„ØªØ´ØºÙŠÙ„: {}", e);
 
                         std::process::exit(1);
-
                     }
-
                 }
 
                 println!("==================");
-
             }
 
             Err(e) => {
-
                 metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
 
                 println!("âŒ Ø®Ø·Ø£ ÙÙŠ Ø§Ù„ØªØ¬Ù…ÙŠØ¹: {}", e);
 
                 std::process::exit(1);
-
             }
-
         }
-
-
 
         metrics.set_total(&total_sw);
 
-        if use_profile { print!("{}", metrics.profile()); }
+        if use_profile {
+            print!("{}", metrics.profile());
+        }
 
-        if use_metrics_json { println!("{}", metrics.to_json()); }
-
-
+        if use_metrics_json {
+            println!("{}", metrics.to_json());
+        }
 
         println!();
 
@@ -1994,10 +1863,7 @@ fn real_main() {
         session.interner = sema.take_pool();
 
         return;
-
     }
-
-    
 
     // Ø§Ù„ØªØ­Ù‚Ù‚ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Semantic Analysis) â€” old path
 
@@ -2007,32 +1873,35 @@ fn real_main() {
 
     let sema_sw = Stopwatch::start();
 
-    let mut analyzer = SemanticAnalyzer::with_stdlib(stdlib_header);
+    let mut analyzer = SemanticAnalyzer::with_stdlib(stdlib_header.clone());
 
     let mut sema_arena = crate::semantic_arena::SemanticArena::new();
 
-    sema_arena.set_pool(std::mem::replace(&mut session.interner, crate::intern::InternPool::new()));
+    // `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: the arena analyzes only the unit's own
+    // AST, so a stdlib declaration reaches it as an unknown identifier. Handing it
+    // the same header the legacy analyzer received is what lets both pipelines say
+    // "declared but not implemented by this build" instead of two different wrong
+    // things (`E30010` = compiler registration gap, `متغير غير معرّف` = bad spelling).
+    sema_arena.set_stdlib_prelude(&stdlib_header);
+
+    sema_arena.set_pool(std::mem::replace(
+        &mut session.interner,
+        crate::intern::InternPool::new(),
+    ));
 
     analyzer.analyze_with_arena(&normalized_program, &mut sema_arena);
 
     metrics.timers.semantic_ms = sema_sw.elapsed_ms();
-
-
 
     // Flush semantic diagnostics into session
 
     analyzer.flush_to_session(&mut session);
 
     for diag in session.diagnostics.diagnostics_mut() {
-
         diag.file_id = Some(file_id);
-
     }
 
-
-
     if session.diagnostics.has_errors() {
-
         println!();
 
         println!("âŒ Ø£Ø®Ø·Ø§Ø¡ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ:");
@@ -2041,13 +1910,18 @@ fn real_main() {
 
         renderer.render().unwrap();
 
-        std::process::exit(1);
-
+        // `--force` is the owner-level continue switch and already lets MIR/NLL
+        // errors through (below). The ownership gate is a verification
+        // instrument: a CLI witness of a genuine use-after-move must still be
+        // able to reach it, otherwise the front end's correct early rejection
+        // hides the `[GATE-REPORT]` line the witness asserts on. Without the
+        // flag the build stays fail-closed here.
+        if !use_force {
+            std::process::exit(1);
+        }
+    } else {
+        println!("âœ… Ø§Ù„ÙƒÙˆØ¯ Ø³Ù„ÙŠÙ… Ø¯Ù„Ø§Ù„ÙŠØ§Ù‹!");
     }
-
-    println!("âœ… Ø§Ù„ÙƒÙˆØ¯ Ø³Ù„ÙŠÙ… Ø¯Ù„Ø§Ù„ÙŠØ§Ù‹!");
-
-
 
     // ØªØ­ÙˆÙŠÙ„ AST Ø¥Ù„Ù‰ MIR (Mid-level Intermediate Representation)
 
@@ -2055,30 +1929,26 @@ fn real_main() {
 
     println!("4bï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ AST Ø¥Ù„Ù‰ MIR...");
 
-
-
     // Build transitional views from SemanticArena (production path)
 
-    let structs_view: std::collections::HashMap<String, Vec<(String, crate::semantic::ShahinType)>> =
-
-        sema_arena.iter_structs_legacy().into_iter().collect();
+    let structs_view: std::collections::HashMap<
+        String,
+        Vec<(String, crate::semantic::ShahinType)>,
+    > = sema_arena.iter_structs_legacy().into_iter().collect();
 
     let enums_view: std::collections::HashMap<String, Vec<crate::semantic::EnumVariantInfo>> =
-
         sema_arena.iter_enums_legacy().into_iter().collect();
 
     // Build function_return_types from Arena's function_registry (SSOT)
 
     // Also add @-prefixed entries needed by ast_to_mir internal lookups
 
-    let mut function_return_types_view:
-
-        std::collections::HashMap<String, crate::semantic::ShahinType> =
-
-        std::collections::HashMap::new();
+    let mut function_return_types_view: std::collections::HashMap<
+        String,
+        crate::semantic::ShahinType,
+    > = std::collections::HashMap::new();
 
     for (sym, sig) in sema_arena.iter_function_registry() {
-
         let name = sema_arena.pool().get(*sym).to_string();
 
         let ret_type = sema_arena.type_id_to_shahin_type(sig.return_type);
@@ -2086,13 +1956,9 @@ fn real_main() {
         function_return_types_view.insert(name.clone(), ret_type.clone());
 
         function_return_types_view.insert(format!("@{}", name), ret_type);
-
     }
 
-
-
     let (mut mir_functions, mut mir_diagnostics) = {
-
         // Collect all imported program references
 
         // Process imported programs FIRST so their function signatures are available
@@ -2102,9 +1968,7 @@ fn real_main() {
         let mut all_programs = Vec::new();
 
         for imported in &analyzer.imported_programs {
-
             all_programs.push(imported);
-
         }
 
         all_programs.push(&program);
@@ -2112,46 +1976,54 @@ fn real_main() {
         // Materialize the canonical move carrier from the analyzed AST (Path B, no Arena<Node>)
         let _ = sema_arena.materialize_move_facts_ast(&all_programs[..]);
 
+        // Materialize the canonical borrow carrier from the analyzed AST (Path B,
+        // no Arena<Node>) so `ast_to_mir` can anchor each source borrow's
+        // `BorrowData` to a `BorrowFact` (OGA-PROV / OGA-BORROW).
+        let _ = sema_arena.materialize_borrow_facts_ast(&all_programs[..]);
+
+        // `--dump-before <path>`: forwarded to the lowering through this variable
+        // (documented there) and consumed by the dump hook.
+        if let Some(path) = debug_flags.dump_before.clone() {
+            std::env::set_var("SHAHIN_DUMP_MIR_BEFORE", path);
+        }
+
         generate_mir_from_program(
-
             &all_programs[..],
-
             &structs_view,
-
             &enums_view,
-
             &analyzer.get_required_instantiations_snapshot(),
-
             &analyzer.get_instantiated_struct_types_snapshot(),
-
             &mut sema_arena,
-
         )
-
     };
-
-
 
     // Merge MIR diagnostics into session
 
     session.diagnostics.extend(&mut mir_diagnostics);
 
     for diag in session.diagnostics.diagnostics_mut() {
-
         diag.file_id = Some(file_id);
-
     }
-
-
 
     println!("âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ {} Ø¯Ø§Ù„Ø© MIR", mir_functions.len());
 
-
-
     // Check for MIR/NLL errors
 
-    if session.diagnostics.has_errors() {
+    // P0-a: a fatal diagnostic is a compiler-invariant violation (e.g. a store
+    // into an unaddressable place) and must stop the build even under `--force`.
+    if session.diagnostics.has_fatal() {
+        println!();
 
+        println!("❌ خطأ قاطع في المترجم:");
+
+        let renderer = DiagnosticRenderer::new(session.diagnostics.clone());
+
+        renderer.render().unwrap();
+
+        std::process::exit(1);
+    }
+
+    if session.diagnostics.has_errors() {
         println!();
 
         println!("âŒ Ø£Ø®Ø·Ø§Ø¡ ÙÙŠ MIR/NLL:");
@@ -2161,20 +2033,13 @@ fn real_main() {
         renderer.render().unwrap();
 
         if !use_force {
-
             std::process::exit(1);
-
         }
-
     }
-
-
 
     // Collect MIR counters
 
     metrics.collect_from_mir(&mir_functions);
-
-
 
     // Use PassManager for MIR pipeline (runs validate + optimize + validate)
 
@@ -2183,7 +2048,6 @@ fn real_main() {
     println!("ðŸ“Š Ø¬Ø§Ø±ÙŠ ØªØ´ØºÙŠÙ„ Pass Manager...");
 
     {
-
         let mut pass_mgr = pass_manager::PassManager::new(mir_functions.len());
 
         pass_mgr.register_default_pipelines();
@@ -2191,32 +2055,26 @@ fn real_main() {
         let mut diagnostics: Vec<String> = Vec::new();
 
         let mut pm_ctx = pass_manager::PassContext::new(
-
             &mut mir_functions,
-
             &mut metrics,
-
             &mut diagnostics,
-
             &debug_flags,
-
         );
 
         pm_ctx.pipeline_stage = "mir-pipeline".to_string();
 
-
-
         // Run the MIR canonicalizer (normalize form, not optimize)
 
         {
+            let msg = pass_mgr
+                .run_pass("canonicalize", &mut pm_ctx)
+                .stats
+                .format("canonicalize");
 
-            let msg = pass_mgr.run_pass("canonicalize", &mut pm_ctx).stats.format("canonicalize");
-
-            if is_verbose { println!("  {}", msg); }
-
+            if is_verbose {
+                println!("  {}", msg);
+            }
         }
-
-
 
         // Run the MIR validation pass
 
@@ -2229,60 +2087,60 @@ fn real_main() {
         let pre_val = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
 
         if !pre_val.success && !use_force {
-
-            for e in &pre_val.errors { eprintln!("  âš  ØªØ­Ø°ÙŠØ± Ø¨Ø¹Ø¯ canonicalize: {}", e); }
-
+            for e in &pre_val.errors {
+                eprintln!("  âš  ØªØ­Ø°ÙŠØ± Ø¨Ø¹Ø¯ canonicalize: {}", e);
+            }
         }
-
-        
 
         // Run optimization passes
 
         {
+            let msg = pass_mgr
+                .run_pass("constant-fold", &mut pm_ctx)
+                .stats
+                .format("constant-fold");
 
-            let msg = pass_mgr.run_pass("constant-fold", &mut pm_ctx).stats.format("constant-fold");
-
-            if is_verbose { println!("  {}", msg); }
-
+            if is_verbose {
+                println!("  {}", msg);
+            }
         }
 
         {
-
             let msg = pass_mgr.run_pass("dce", &mut pm_ctx).stats.format("dce");
 
-            if is_verbose { println!("  {}", msg); }
-
+            if is_verbose {
+                println!("  {}", msg);
+            }
         }
 
         {
+            let msg = pass_mgr
+                .run_pass("copy-propagation", &mut pm_ctx)
+                .stats
+                .format("copy-propagation");
 
-            let msg = pass_mgr.run_pass("copy-propagation", &mut pm_ctx).stats.format("copy-propagation");
-
-            if is_verbose { println!("  {}", msg); }
-
+            if is_verbose {
+                println!("  {}", msg);
+            }
         }
-
-
 
         // Run advanced optimization passes
 
         {
-
             let msg = pass_mgr.run_pass("gvn", &mut pm_ctx).stats.format("gvn");
 
-            if is_verbose { println!("  {}", msg); }
-
+            if is_verbose {
+                println!("  {}", msg);
+            }
         }
 
         {
-
             let msg = pass_mgr.run_pass("licm", &mut pm_ctx).stats.format("licm");
 
-            if is_verbose { println!("  {}", msg); }
-
+            if is_verbose {
+                println!("  {}", msg);
+            }
         }
-
-
 
         // Run post-optimization validation (downgrade to warning since
 
@@ -2291,12 +2149,10 @@ fn real_main() {
         let post_val = pass_mgr.run_pass("mir-validate", &mut pm_ctx);
 
         if !post_val.success && !use_force {
-
-            for e in &post_val.errors { eprintln!("  âš  ØªØ­Ø°ÙŠØ± Ø¨Ø¹Ø¯ optimizations: {}", e); }
-
+            for e in &post_val.errors {
+                eprintln!("  âš  ØªØ­Ø°ÙŠØ± Ø¨Ø¹Ø¯ optimizations: {}", e);
+            }
         }
-
-
 
         // Build analyses via analysis manager
 
@@ -2311,33 +2167,25 @@ fn real_main() {
         pass_mgr.run_analysis(pass_manager::AnalysisKind::EscapeAnalysis, &mut pm_ctx);
 
         if is_verbose {
-
             for (i, func) in mir_functions.iter().enumerate() {
-
                 if let Some(cfg) = pass_mgr.analyses.get_cfg(i) {
-
                     let name = func.name.as_deref().unwrap_or("<unknown>");
 
-                    println!("  ðŸ“Š CFG {}: {}/{} reachable, {} loops",
-
-                        name, cfg.reachable.len(), func.blocks.len(),
-
-                        cfg.loops.len());
-
+                    println!(
+                        "  ðŸ“Š CFG {}: {}/{} reachable, {} loops",
+                        name,
+                        cfg.reachable.len(),
+                        func.blocks.len(),
+                        cfg.loops.len()
+                    );
                 }
-
             }
-
         }
-
     } // pm_ctx and pass_mgr dropped here â€” mir_functions released
-
-
 
     // Multi-level MIR verification
 
     if let Some(levels) = &verify_level {
-
         println!();
 
         println!("ðŸ” Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…ØªØ¹Ø¯Ø¯ Ø§Ù„Ù…Ø³ØªÙˆÙŠØ§Øª (MIR Verification)...");
@@ -2347,45 +2195,48 @@ fn real_main() {
         let mut has_failure = false;
 
         for (name_opt, func_results) in &v_results {
-
             shahin::verifier::print_validation_results(name_opt.as_deref(), func_results);
 
             if !shahin::verifier::all_levels_valid(func_results) {
-
                 has_failure = true;
-
             }
-
         }
 
         if has_failure && !use_force {
-
             eprintln!("âŒ ÙØ´Ù„ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† MIR. Ø§Ø³ØªØ®Ø¯Ù… --force Ù„Ù„ØªØ¬Ø§Ù‡Ù„.");
 
             std::process::exit(1);
-
         }
-
     }
-
-
 
     // ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ IR
 
     println!();
 
     println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
+    // TEST-ONLY (debug builds): CLI non-vacuity fault injection for
+    // `tests/cli_drop_loss_injection.rs`. Inert unless `SHAHIN_INJECT_DROP_LOSS`
+    // is set; compiled out entirely in release (`cfg(debug_assertions)`), so the
+    // shipped compiler cannot be affected.
+    #[cfg(debug_assertions)]
+    inject_drop_loss_for_test(&mut mir_functions);
+
     // [MANDATE] Ownership gate enforcement (Path B) - evaluate exact MIR before backend
     {
-        use crate::ownership_gate::{OwnershipForward, OwnershipInput, CanonicalBorrowTable, CanonicalMoveTable, GateVerdict};
-        use std::collections::HashMap;
         use crate::intern::SymbolId;
+        use crate::ownership_gate::{
+            CanonicalBorrowTable, CanonicalMoveTable, GateVerdict, OwnershipForward, OwnershipInput,
+        };
+        use std::collections::HashMap;
         let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
         for i in 0..sema_arena.pool().len() {
             let sym = SymbolId(i);
             symbol_strings.insert(sym, sema_arena.pool().get(sym).to_string());
         }
-        let node_type_ids: HashMap<_, _> = sema_arena.iter_node_type_ids().map(|(n,tid)|(n,tid.0)).collect();
+        let node_type_ids: HashMap<_, _> = sema_arena
+            .iter_node_type_ids()
+            .map(|(n, tid)| (n, tid.0))
+            .collect();
         let input = OwnershipInput {
             type_props: sema_arena.type_prop_map.clone(),
             receiver_kinds: HashMap::new(),
@@ -2394,34 +2245,154 @@ fn real_main() {
             symbol_strings: Some(symbol_strings),
             node_type_ids: Some(node_type_ids),
             spans: None,
-            canonical: Some(CanonicalBorrowTable { borrow_facts: sema_arena.borrow_facts.clone(), borrow_fact_ids: sema_arena.borrow_fact_ids.clone() }),
-            canonical_move: Some(CanonicalMoveTable { move_facts: sema_arena.move_facts.clone(), move_fact_ids: sema_arena.move_fact_ids.clone(), materialized: sema_arena.move_facts_materialized }),
+            canonical: Some(CanonicalBorrowTable {
+                borrow_facts: sema_arena.borrow_facts.clone(),
+                borrow_fact_ids: sema_arena.borrow_fact_ids.clone(),
+            }),
+            canonical_move: Some(CanonicalMoveTable {
+                move_facts: sema_arena.move_facts.clone(),
+                move_fact_ids: sema_arena.move_fact_ids.clone(),
+                materialized: sema_arena.move_facts_materialized,
+            }),
         };
         let gate = OwnershipForward::new(input);
         let report = gate.evaluate(&mir_functions);
-        match report.verdict {
-            GateVerdict::Accept => {},
-            GateVerdict::Reject => { eprintln!("[OWNERSHIP GATE] REJECT"); std::process::exit(1); },
-            GateVerdict::Unavailable => { eprintln!("[OWNERSHIP GATE] UNAVAILABLE"); std::process::exit(2); }
+        if dump_gate_report {
+            eprintln!("[GATE-REPORT] verdict={:?}", report.verdict);
+            for o in &report.obligations {
+                eprintln!(
+                    "[GATE-OBL] code={} name={} status={:?} reason={}",
+                    o.code, o.name, o.status, o.reason
+                );
+            }
+            for d in &report.diagnostics {
+                // `OGA-DROP-RETIRED` is an *auditability* record, not a finding: it is
+                // emitted for every legitimately retired destruction site (R-2, "never
+                // silent") and therefore also appears on programs the gate ACCEPTS. It
+                // used to be printed as `[GATE-DIAG]`, which made a successful compile
+                // look like a diagnostic dump. The record is kept in the report (and the
+                // R-2 regression test pins it); only the CLI tag distinguishes it.
+                let tag = if d.code == "OGA-DROP-RETIRED" {
+                    "[GATE-INFO]"
+                } else {
+                    "[GATE-DIAG]"
+                };
+                eprintln!("{} {}", tag, d.render());
+            }
+            eprintln!(
+                "[GATE-STATS] borrows_checked={} uam_checked={} uam_unresolved={} false_move={} false_copy={} oga07={} moves_classified={} move_unresolved={} move_false_move={} move_false_copy={} borrows_classified={} borrow_unresolved={} borrow_false_record={} borrow_false_promise={} borrow_false_identity={} nll_checked={} nll_uncovered={} nll_violation={} drop_sites_checked={} drop_gap={} drop_violation={} dblfree_sites_checked={} dblfree_gap={} dblfree_violation={} dblfree_unanchored={} dblfree_unanchored_reasons={}",
+                report.borrows_checked, report.uam_checked, report.uam_unresolved_count, report.false_move_count, report.false_copy_count, report.oga_07_count,
+                report.moves_classified, report.move_unresolved_count, report.move_false_move_count, report.move_false_copy_count,
+                report.borrows_classified, report.borrow_unresolved_count, report.borrow_false_record_count, report.borrow_false_promise_count, report.borrow_false_identity_count,
+                report.nll_checked, report.nll_uncovered_count, report.nll_violation_count,
+                report.drop_sites_checked, report.drop_gap_count, report.drop_violation_count,
+                report.dblfree_sites_checked, report.dblfree_gap_count, report.dblfree_violation_count,
+                report.dblfree_unanchored_count,
+                report.dblfree_unanchored_reasons.iter().map(|(reason, count)| format!("{}:{}", reason, count)).collect::<Vec<_>>().join(","),
+            );
         }
+        if dump_gate_records {
+            // AO-B1A-NEXT-OBS-MINIMAL-CONTRACT-01 (C-B7-b): self-identification
+            // of this artifact's phase. It prints committed records from the
+            // SHIPPING MIR (after the pass pipeline), which can legitimately
+            // differ from the pre-optimization dump (retirements happen in
+            // between) — the label makes C-5 dump provenance machine-checkable.
+            eprintln!("[GATE-REC-SRC] phase=shipping");
+            for f in &mir_functions {
+                eprintln!(
+                    "[GATE-REC] fn={:?} locals={} blocks={} drop_records={} move_records={}",
+                    f.name,
+                    f.locals.len(),
+                    f.blocks.len(),
+                    f.drop_records.len(),
+                    f.move_records.len()
+                );
+                for (local_id, local) in f.locals.iter().enumerate() {
+                    let ty = local.ty.0;
+                    let kind = sema_arena.types.get(ty);
+                    let props = sema_arena.type_prop_map.get(ty);
+                    eprintln!("[GATE-LOCAL] fn={:?} local={} name={:?} ty={} kind={:?} copy={} move={} drop={} zero_sized={} trivial={}", f.name, local_id, local.name, ty, kind, props.is_copy, props.is_move, props.is_drop, props.is_zero_sized, props.is_trivial);
+                }
+                for (idx, b) in f.blocks.iter().enumerate() {
+                    eprintln!(
+                        "[GATE-BLK] fn={:?} idx={} id={} self_stmts={}",
+                        f.name,
+                        idx,
+                        b.id,
+                        b.instructions.len()
+                    );
+                }
+                for r in &f.drop_records {
+                    // C-B7-a: retirement status is an existing record field
+                    // (MirDropRecord.retired, src/mir.rs); a retired site must
+                    // not look identical to an active one in this artifact.
+                    eprintln!("[GATE-REC-DROP] fn={:?} place={:?} ty={} block={} stmt={} terminal={} fact={:?} retired={:?}", f.name, r.place, r.ty.0, r.location.block, r.location.statement, r.terminal, r.fact, r.retired);
+                }
+                for r in &f.move_records {
+                    eprintln!("[GATE-REC-MOVE] fn={:?} place={:?} ty={} block={} stmt={} terminal={} fact={:?}", f.name, r.place, r.ty.0, r.location.block, r.location.statement, r.terminal, r.fact);
+                }
+            }
+        }
+        match report.verdict {
+            GateVerdict::Accept => {}
+            GateVerdict::Reject => {
+                eprintln!("[OWNERSHIP GATE] REJECT");
+                for d in &report.diagnostics {
+                    eprintln!("  - {}", d.render());
+                }
+                // A rejected program still has a shipping MIR worth inspecting.
+                // Honor the explicit dump request before the gate's early exit.
+                if let Some(path) = debug_flags.dump_after.as_deref() {
+                    match write_mir_dump(
+                        path,
+                        &mir_functions,
+                        "shipping MIR, after the pass pipeline (ownership rejected)",
+                    ) {
+                        Ok(n) => eprintln!("[DUMP-AFTER] wrote {} MIR function(s) to {}", n, path),
+                        Err(e) => eprintln!("WARN --dump-after: could not write {}: {}", path, e),
+                    }
+                }
+                std::process::exit(1);
+            }
+            GateVerdict::Unavailable => {
+                eprintln!("[OWNERSHIP GATE] UNAVAILABLE");
+                std::process::exit(2);
+            }
+        }
+    }
+
+    // --dump-after: the SHIPPING MIR (after the pass pipeline and the gate).
+    if let Some(path) = debug_flags.dump_after.as_deref() {
+        match write_mir_dump(
+            path,
+            &mir_functions,
+            "shipping MIR, after the pass pipeline",
+        ) {
+            Ok(n) => eprintln!("[DUMP-AFTER] wrote {} MIR function(s) to {}", n, path),
+            Err(e) => eprintln!("WARN --dump-after: could not write {}: {}", path, e),
+        }
+    }
+    if requested_stop_stage(&debug_flags) == Some(StopStage::Mir) {
+        println!("[STOP-AFTER mir] stopping before LLVM IR generation");
+        return;
     }
     println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
 
     let mir_to_ir_sw = Stopwatch::start();
 
-    let mir_ir = generate_ir_from_mir(
-
+    let mir_ir = match generate_ir_from_mir(
         &mir_functions,
-
         "mir_module",
-
         &mut sema_arena,
-
         &analyzer.get_instantiated_struct_types_snapshot(),
-
         &function_return_types_view,
-
-    );
+    ) {
+        Ok(ir) => ir,
+        Err(e) => {
+            eprintln!("✗ Backend error: {}", e);
+            std::process::exit(1);
+        }
+    };
 
     metrics.timers.mir_to_ir_ms = mir_to_ir_sw.elapsed_ms();
 
@@ -2431,49 +2402,40 @@ fn real_main() {
 
     println!("--------------------");
 
-
-
     // Ø§Ø³ØªØ®Ø¯Ø§Ù… MIRâ†’IR Ù„Ù„ØªØ¬Ù…ÙŠØ¹ (Ø¨Ø¯ÙŠÙ„ Ø¹Ù† qamar)
 
     println!();
 
     println!("5ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªÙˆÙ„ÙŠØ¯ ÙƒÙˆØ¯ LLVM IR (Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… MIR)...");
 
-
-
     // Ø§Ø³ØªØ®Ø¯Ø§Ù… MIR IR Ø§Ù„Ø¬Ø¯ÙŠØ¯ Ø¨Ø¯Ù„Ø§Ù‹ Ù…Ù† qamar
 
     let ir_code = mir_ir;
 
-
+    if requested_stop_stage(&debug_flags) == Some(StopStage::Ir) {
+        println!("[STOP-AFTER ir] stopping before the link step");
+        return;
+    }
 
     println!();
 
     println!("--- ÙƒÙˆØ¯ LLVM IR ---");
 
     if ir_code.chars().count() > 5000 {
-
         let truncated: String = ir_code.chars().take(5000).collect();
 
         println!("{}...", truncated);
-
     } else {
-
         println!("{}", ir_code);
-
     }
 
     println!("-----------------------------------------");
-
-
 
     // ØªØ¬Ù…ÙŠØ¹ ÙˆØªØ´ØºÙŠÙ„ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬
 
     println!();
 
     println!("6ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬...");
-
-
 
     // ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ù€ IR Ø¥Ù„Ù‰ Ù…Ù„Ù ØªÙ†ÙÙŠØ°ÙŠ
 
@@ -2482,14 +2444,10 @@ fn real_main() {
     let compile_sw = Stopwatch::start();
 
     match compile_to_exe(&ir_code, exe_path, true) {
-
         Ok(_) => {
-
             metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
 
             println!("âœ… ØªÙ… ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ù…Ù„Ù Ø§Ù„ØªÙ†ÙÙŠØ°ÙŠ Ø¨Ù†Ø¬Ø§Ø­!");
-
-
 
             // ØªØ´ØºÙŠÙ„ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬
 
@@ -2500,66 +2458,60 @@ fn real_main() {
             println!("==================");
 
             match run_exe(exe_path) {
-
                 Ok(output) => {
-
                     println!("{}", output);
-
                 }
 
                 Err(e) => {
-
                     println!("âŒ Ø®Ø·Ø£ ÙÙŠ Ø§Ù„ØªØ´ØºÙŠÙ„: {}", e);
 
                     std::process::exit(1);
-
                 }
-
             }
 
             println!("==================");
-
         }
 
         Err(e) => {
-
             metrics.timers.llvm_compile_ms = compile_sw.elapsed_ms();
 
             println!("âŒ Ø®Ø·Ø£ ÙÙŠ Ø§Ù„ØªØ¬Ù…ÙŠØ¹: {}", e);
 
             std::process::exit(1);
-
         }
-
     }
-
-
 
     // Save incremental compilation cache
 
     if let Some(source_path) = source_file_arg.as_ref() {
+        if incremental
+            .get_cache_mut()
+            .get_compiled_artifact(std::path::Path::new(source_path))
+            .is_some()
+        {
+            incremental.update_cache(
+                std::path::Path::new(source_path),
+                std::collections::HashSet::new(),
+            );
 
-        if incremental.get_cache_mut().get_compiled_artifact(std::path::Path::new(source_path)).is_some() {
-
-            incremental.update_cache(std::path::Path::new(source_path), std::collections::HashSet::new());
-
-            incremental.mark_compiled(std::path::Path::new(source_path), std::path::Path::new("output.exe"));
-
+            incremental.mark_compiled(
+                std::path::Path::new(source_path),
+                std::path::Path::new("output.exe"),
+            );
         }
 
         let _ = incremental.save_cache();
-
     }
-
-
 
     metrics.set_total(&total_sw);
 
-    if use_profile { print!("{}", metrics.profile()); }
+    if use_profile {
+        print!("{}", metrics.profile());
+    }
 
-    if use_metrics_json { println!("{}", metrics.to_json()); }
-
-
+    if use_metrics_json {
+        println!("{}", metrics.to_json());
+    }
 
     println!();
 
@@ -2570,6 +2522,161 @@ fn real_main() {
     println!("========================================");
 
     session.interner = sema_arena.take_pool();
-
 }
 
+/// TEST-ONLY fault injection for the CLI non-vacuity harness
+/// (`tests/cli_drop_loss_injection.rs`).
+///
+/// Simulates a **silent** post-`S*` loss: an emitted `Instruction::Drop`
+/// disappears from a block that is still present, while its committed
+/// `MirDropRecord` stays. The ownership gate must then fail closed
+/// (`Unavailable` + `OGA-DROP-RECORD-GAP`) — proving the drop evidence check is
+/// non-vacuous on a *real* compiled program, not just a constructed unit fixture.
+///
+/// Gated by `#[cfg(debug_assertions)]` at the call site, so release builds omit
+/// it; when present it is inert unless `SHAHIN_INJECT_DROP_LOSS` is set.
+#[cfg(debug_assertions)]
+fn inject_drop_loss_for_test(funcs: &mut [mir::MirFunction]) {
+    let mode = match std::env::var("SHAHIN_INJECT_DROP_LOSS") {
+        Ok(m) if !m.is_empty() => m,
+        _ => return,
+    };
+    match mode.as_str() {
+        // Intra-block loss: the block survives, only its Drop instruction goes.
+        "intra-block" => {
+            for f in funcs.iter_mut() {
+                for b in f.blocks.iter_mut() {
+                    if let Some(pos) = b
+                        .instructions
+                        .iter()
+                        .position(|i| matches!(i, mir::Instruction::Drop(..)))
+                    {
+                        b.instructions.remove(pos);
+                        eprintln!(
+                            "[INJECT] SHAHIN_INJECT_DROP_LOSS=intra-block: removed Drop stmt {} in block {} (fn={:?})",
+                            pos, b.id, f.name
+                        );
+                        return;
+                    }
+                }
+            }
+            eprintln!("[INJECT] intra-block: no emitted Drop found; nothing injected");
+        }
+        // Whole-block loss: remove a non-entry block together with its Drop, and
+        // do NOT retire it. This hook runs *after* the pass pipeline, so the
+        // executor's guard (which only wraps passes) cannot have retired it —
+        // the gate must therefore still fail closed on the vanished block.
+        "whole-block" => {
+            for f in funcs.iter_mut() {
+                // Prefer a CFG-safe target (an unreachable, Drop-bearing,
+                // non-entry block) so no dangling terminator edge is left; fall
+                // back to any non-entry Drop-bearing block otherwise.
+                let candidate = {
+                    let cfg = f.build_cfg();
+                    let entry = f.blocks.first().map(|b| b.id);
+                    let has_drop = |b: &mir::BasicBlock| {
+                        b.instructions
+                            .iter()
+                            .any(|i| matches!(i, mir::Instruction::Drop(..)))
+                    };
+                    f.blocks
+                        .iter()
+                        .position(|b| {
+                            Some(b.id) != entry && cfg.predecessors(b.id).is_empty() && has_drop(b)
+                        })
+                        .or_else(|| {
+                            f.blocks
+                                .iter()
+                                .position(|b| Some(b.id) != entry && has_drop(b))
+                        })
+                };
+                if let Some(idx) = candidate {
+                    // C1-1: capture the target's predecessors from the canonical
+                    // CFG (built BEFORE removal) so dangling edges still pointing at
+                    // the removed id can be spliced out, keeping the MIR well-formed.
+                    // The old silent CFG edge-drop masked exactly this dangling edge.
+                    let preds = f.build_cfg().predecessors(f.blocks[idx].id).to_vec();
+                    let removed = f.blocks.remove(idx);
+                    for p in preds {
+                        if let Some(pb) = f.blocks.iter_mut().find(|b| b.id == p) {
+                            pb.terminator = mir::Terminator::Unreachable;
+                        }
+                    }
+                    // Design-C invariant (C1-3): removing a block shifts every
+                    // later coordinate, so the `blocks[i].id == i` contract MUST be
+                    // restored before the gate builds a CFG — C1-1 now makes a
+                    // violation a hard ICE instead of a silent edge drop. The
+                    // vanished block's committed `MirDropRecord` is orphaned by
+                    // `renumber_blocks` (never re-pointed): exactly the silent loss
+                    // this hook simulates, so the gate still fails closed on it
+                    // (the 1:1 audit matches on identity + place, not on the block
+                    // coordinate).
+                    crate::mir_canonicalize::renumber_blocks(f);
+                    eprintln!(
+                        "[INJECT] SHAHIN_INJECT_DROP_LOSS=whole-block: removed block id {} ({} stmts, fn={:?})",
+                        removed.id, removed.instructions.len(), f.name
+                    );
+                    return;
+                }
+            }
+            eprintln!(
+                "[INJECT] whole-block: no non-entry Drop-bearing block found; nothing injected"
+            );
+        }
+        other => eprintln!(
+            "[INJECT] SHAHIN_INJECT_DROP_LOSS={:?} is not a known mode (expected \"intra-block\" or \"whole-block\"); nothing injected",
+            other
+        ),
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Debug hooks: `--dump-before` / `--dump-after` / `--stop-after`.
+//
+// These three flags were parsed into `DebugFlags` and then never consumed, so the
+// CLI advertised a debugging surface it did not have. They are now wired:
+//
+//   --dump-before <path>  MIR exactly as lowered (before the pass pipeline)
+//   --dump-after  <path>  the shipping MIR (after the pipeline + the gate)
+//   --stop-after  <stage> stop after `mir` or `ir` (default/exe = no stop)
+// -----------------------------------------------------------------------------
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum StopStage {
+    Mir,
+    Ir,
+}
+
+/// Interpret `--stop-after`. An unknown value is reported and ignored rather than
+/// silently stopping at an unexpected point.
+fn requested_stop_stage(flags: &pass_manager::DebugFlags) -> Option<StopStage> {
+    let raw = flags.stop_after.as_deref()?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "mir" => Some(StopStage::Mir),
+        "ir" | "llvm" => Some(StopStage::Ir),
+        "" | "exe" | "link" => None,
+        other => {
+            eprintln!(
+                "WARN --stop-after: unknown stage '{}' (expected mir | ir | exe); ignoring.",
+                other
+            );
+            None
+        }
+    }
+}
+
+/// Write the MIR of `funcs` to `path`. Returns the number of functions written.
+fn write_mir_dump(
+    path: &str,
+    funcs: &[crate::mir::MirFunction],
+    label: &str,
+) -> std::io::Result<usize> {
+    let mut out = String::new();
+    out.push_str(&format!("; Shahin MIR dump -- {}\n", label));
+    out.push_str(&format!("; functions: {}\n\n", funcs.len()));
+    for f in funcs {
+        out.push_str(&format!("{:#?}\n", f));
+    }
+    std::fs::write(path, out)?;
+    Ok(funcs.len())
+}

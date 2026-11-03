@@ -41,7 +41,8 @@ fn compile(src: &str) -> Out {
     // Run the ownership pass (Phase 4) — same as main.rs pipeline.
     let mut ownership = OwnershipPass::new();
     ownership.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: std::collections::HashMap<_, _> = sema.iter_node_type_ids()
+    let node_type_ids: std::collections::HashMap<_, _> = sema
+        .iter_node_type_ids()
         .map(|(n, tid)| (n, tid.0))
         .collect();
     ownership.set_node_type_ids(node_type_ids);
@@ -117,7 +118,11 @@ fn adv02_copy_payload_allows_rematch() {
         "ارجع م }"
     );
     let out = compile(src);
-    assert!(out.errors.is_empty(), "copy semantics must permit rematch: {:?}", out.errors);
+    assert!(
+        out.errors.is_empty(),
+        "copy semantics must permit rematch: {:?}",
+        out.errors
+    );
 }
 
 /// CONTRACT: nested طابق destructures exactly one layer per step;
@@ -147,7 +152,10 @@ fn adv03_nested_option_two_discriminants() {
 fn adv04_wrong_payload_type_diagnosed() {
     let src = concat!("متغير س: خيار<عدد> = بعض(\"abc\"); ارجع 0 }");
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "payload type mismatch must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "payload type mismatch must be diagnosed"
+    );
 }
 
 /// CONTRACT: calling a generic fn whose T cannot be inferred, without
@@ -169,7 +177,10 @@ fn adv06_branch_type_divergence_diagnosed() {
         "طابق س { بعض(ق) => { ارجع ق } لا_شيء => { ارجع \"نص\" } } }"
     );
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "divergent arm types must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "divergent arm types must be diagnosed"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -224,7 +235,10 @@ fn adv09_tagged_layout_without_panic_paths() {
     let src = concat!("متغير س = بعض(5); ارجع 0 }");
     let out = compile(src);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    assert!(out.dump.contains("enum_خيار"), "tagged layout must exist even if unused arm dead");
+    assert!(
+        out.dump.contains("enum_خيار"),
+        "tagged layout must exist even if unused arm dead"
+    );
     assert!(
         !out.names.iter().any(|n| n.contains("panic")),
         "no panic paths expected in ok-only flow"
@@ -241,7 +255,10 @@ fn adv09_tagged_layout_without_panic_paths() {
 fn adv01b_sibling_double_arg_consumption() {
     let src = "دالة main() -> عدد { متغير س = بعض(\"م\"); اطبع(س); اطبع(س); ارجع 0 }";
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "double use of non-Copy var across calls must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "double use of non-Copy var across calls must be diagnosed"
+    );
 }
 
 /// Sibling 2: a non-Copy variable consumed via call argument then used
@@ -250,7 +267,10 @@ fn adv01b_sibling_double_arg_consumption() {
 fn adv01b_sibling_let_after_call_consumption() {
     let src = "دالة main() -> عدد { متغير س = بعض(\"م\"); اطبع(س); متغير خ = س; ارجع 0 }";
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "let-binding after call-arg consumption must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "let-binding after call-arg consumption must be diagnosed"
+    );
 }
 
 /// Sibling 3: خيار<عدد> is an enum (non-Copy) — second match on س is UseAfterMove.
@@ -263,7 +283,11 @@ fn adv01b_sibling_let_after_call_consumption() {
 fn adv01b_sibling_copy_exemption_still_valid() {
     let src = "دالة main() -> عدد { متغير س = بعض(99); طابق س { بعض(ق) => { اطبع(ق) } لا_شيء => {} }; طابق س { بعض(ق) => { اطبع(ق) } لا_شيء => {} }; ارجع 0 }";
     let out = compile(src);
-    assert!(out.errors.is_empty(), "Copy-type option rematch must remain legal: {:?}", out.errors);
+    assert!(
+        out.errors.is_empty(),
+        "Copy-type option rematch must remain legal: {:?}",
+        out.errors
+    );
 }
 
 // ===========================================================================
@@ -278,7 +302,10 @@ fn adv05b_sibling_wrong_arity_diagnosed() {
         "دالة main() -> عدد { ارجع هوية::<عدد, نص>(42) }"
     );
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "wrong generic arity must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "wrong generic arity must be diagnosed"
+    );
 }
 
 /// Sibling 2: partial inference — function with 2 type params called with
@@ -290,7 +317,10 @@ fn adv05b_sibling_partial_inference_diagnosed() {
         "دالة main() -> عدد { ارجع زوج(42) }"
     );
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "partial generic inference must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "partial generic inference must be diagnosed"
+    );
 }
 
 /// Sibling 3: well-typed generic call with correct arity and full inference
@@ -302,7 +332,11 @@ fn adv05b_sibling_valid_generic_call_passes() {
         "دالة main() -> عدد { ارجع هوية(42) }"
     );
     let out = compile(src);
-    assert!(out.errors.is_empty(), "valid generic call must pass: {:?}", out.errors);
+    assert!(
+        out.errors.is_empty(),
+        "valid generic call must pass: {:?}",
+        out.errors
+    );
 }
 
 // ===========================================================================
@@ -315,7 +349,10 @@ fn adv05b_sibling_valid_generic_call_passes() {
 fn adv_own02_assignment_consumes_rhs() {
     let src = "دالة main() -> عدد { متغير س = بعض(\"م\"); متغير ص = 0; ص = س; اطبع(س); ارجع 0 }";
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "use after plain-assignment-move must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "use after plain-assignment-move must be diagnosed"
+    );
 }
 
 /// OWN-08: two assignments from the same non-Copy variable must be diagnosed
@@ -324,7 +361,10 @@ fn adv_own02_assignment_consumes_rhs() {
 fn adv_own08_double_assignment_consumes() {
     let src = "دالة main() -> عدد { متغير س = بعض(\"م\"); متغير ص = 0; متغير ط = 0; ص = س; ط = س; ارجع 0 }";
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "second assignment from moved variable must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "second assignment from moved variable must be diagnosed"
+    );
 }
 
 /// Negative control: Copy types remain exempt from assignment consumption.
@@ -333,7 +373,11 @@ fn adv_own08_double_assignment_consumes() {
 fn adv_own_copy_assignment_exemption() {
     let src = "دالة main() -> عدد { متغير ع = 5; متغير ص = 0; ص = ع; ص = ع; ارجع ص }";
     let out = compile(src);
-    assert!(out.errors.is_empty(), "Copy assignment must not consume: {:?}", out.errors);
+    assert!(
+        out.errors.is_empty(),
+        "Copy assignment must not consume: {:?}",
+        out.errors
+    );
 }
 
 // ===========================================================================
@@ -346,7 +390,10 @@ fn adv_own_copy_assignment_exemption() {
 fn adv_p0b_empty_body_with_return_type() {
     let src = "دالة جري() -> عدد { }";
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "empty body with declared return type must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "empty body with declared return type must be diagnosed"
+    );
 }
 
 /// P0-B Case 2: function with declared return type but body ends with a
@@ -355,7 +402,10 @@ fn adv_p0b_empty_body_with_return_type() {
 fn adv_p0b_let_only_body_with_return_type() {
     let src = "دالة جري() -> عدد { متغير س = 1 }";
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "let-only body with return type must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "let-only body with return type must be diagnosed"
+    );
 }
 
 /// Negative control: function with declared return type and a valid implicit
@@ -364,7 +414,11 @@ fn adv_p0b_let_only_body_with_return_type() {
 fn adv_p0b_implicit_return_still_valid() {
     let src = "دالة جري() -> عدد { 42 }";
     let out = compile(src);
-    assert!(out.errors.is_empty(), "implicit return must be valid: {:?}", out.errors);
+    assert!(
+        out.errors.is_empty(),
+        "implicit return must be valid: {:?}",
+        out.errors
+    );
 }
 
 /// Negative control: function with Void return type and empty body is fine.
@@ -372,7 +426,11 @@ fn adv_p0b_implicit_return_still_valid() {
 fn adv_p0b_void_return_empty_body_valid() {
     let src = "دالة جري() { }";
     let out = compile(src);
-    assert!(out.errors.is_empty(), "void-return empty body must be valid: {:?}", out.errors);
+    assert!(
+        out.errors.is_empty(),
+        "void-return empty body must be valid: {:?}",
+        out.errors
+    );
 }
 
 // ===========================================================================
@@ -395,7 +453,11 @@ fn gate_a_s01_assignment_then_match_original() {
     );
     let out = compile(src);
     let has_uam = out.errors.iter().any(|e| e.contains("UseAfterMove"));
-    assert!(has_uam, "s01: match on moved original must produce UseAfterMove, got: {:?}", out.errors);
+    assert!(
+        has_uam,
+        "s01: match on moved original must produce UseAfterMove, got: {:?}",
+        out.errors
+    );
 }
 
 /// s02: move into function arg → match-reuse of ORIGINAL variable.
@@ -415,7 +477,11 @@ fn gate_a_s02_move_into_arg_then_match_original() {
     );
     let out = compile(src);
     let has_uam = out.errors.iter().any(|e| e.contains("UseAfterMove"));
-    assert!(has_uam, "s02: match after move-into-arg must produce UseAfterMove, got: {:?}", out.errors);
+    assert!(
+        has_uam,
+        "s02: match after move-into-arg must produce UseAfterMove, got: {:?}",
+        out.errors
+    );
 }
 
 /// s03: inner value consumed via match arm, then outer wrapper reused.
@@ -438,7 +504,11 @@ fn gate_a_s03_nested_inner_consume_outer_reuse() {
     );
     let out = compile(src);
     let has_uam = out.errors.iter().any(|e| e.contains("UseAfterMove"));
-    assert!(has_uam, "s03: match on moved outer must produce UseAfterMove, got: {:?}", out.errors);
+    assert!(
+        has_uam,
+        "s03: match on moved outer must produce UseAfterMove, got: {:?}",
+        out.errors
+    );
 }
 
 // ===========================================================================
@@ -453,7 +523,10 @@ fn gate_b_s06_arity_overflow() {
         "دالة main() -> عدد { ارجع هوية(1, 2) }"
     );
     let out = compile(src);
-    assert!(!out.errors.is_empty(), "s06: arity overflow must be diagnosed");
+    assert!(
+        !out.errors.is_empty(),
+        "s06: arity overflow must be diagnosed"
+    );
 }
 
 // ===========================================================================
@@ -479,7 +552,8 @@ fn compile_full_pipeline(src: &str) -> (Vec<String>, String) {
 
     let mut ownership = OwnershipPass::new();
     ownership.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: std::collections::HashMap<_, _> = sema.iter_node_type_ids()
+    let node_type_ids: std::collections::HashMap<_, _> = sema
+        .iter_node_type_ids()
         .map(|(n, tid)| (n, tid.0))
         .collect();
     ownership.set_node_type_ids(node_type_ids);
@@ -518,7 +592,14 @@ fn compile_full_pipeline(src: &str) -> (Vec<String>, String) {
     let ir = if fns.is_empty() || !mir_errors.is_empty() {
         String::new()
     } else {
-        generate_ir_from_mir(&fns, "gate_c_test", &mut sema, &inst_struct_types, &fn_ret_types)
+        generate_ir_from_mir(
+            &fns,
+            "gate_c_test",
+            &mut sema,
+            &inst_struct_types,
+            &fn_ret_types,
+        )
+        .expect("generate LLVM IR for gate-C fixture")
     };
     (errors, ir)
 }
@@ -541,7 +622,10 @@ fn gate_c_use_after_move_no_backend_crash() {
     );
     let (errors, ir) = compile_full_pipeline(src);
     assert!(!errors.is_empty(), "use-after-move must produce errors");
-    assert!(!ir.is_empty(), "LLVM IR must still be generated (no backend crash)");
+    assert!(
+        !ir.is_empty(),
+        "LLVM IR must still be generated (no backend crash)"
+    );
 }
 
 /// Gate C: arity overflow program must produce errors and block LLVM IR generation.
@@ -553,7 +637,10 @@ fn gate_c_arity_overflow_no_backend_crash() {
     );
     let (errors, ir) = compile_full_pipeline(src);
     assert!(!errors.is_empty(), "arity overflow must produce errors");
-    assert!(ir.is_empty(), "LLVM IR must NOT be generated when MIR has errors (pipeline must stop)");
+    assert!(
+        ir.is_empty(),
+        "LLVM IR must NOT be generated when MIR has errors (pipeline must stop)"
+    );
 }
 
 /// Gate C: missing return value program must produce errors but NOT crash LLVM IR generation.
@@ -562,5 +649,8 @@ fn gate_c_missing_return_no_backend_crash() {
     let src = "دالة جري() -> عدد { }";
     let (errors, ir) = compile_full_pipeline(src);
     assert!(!errors.is_empty(), "missing return must produce errors");
-    assert!(!ir.is_empty(), "LLVM IR must still be generated (no backend crash)");
+    assert!(
+        !ir.is_empty(),
+        "LLVM IR must still be generated (no backend crash)"
+    );
 }

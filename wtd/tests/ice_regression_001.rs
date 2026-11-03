@@ -11,7 +11,10 @@ fn test_inv_s1_ice001_struct_storage_no_panic() {
 
     analyzer.add_struct(
         "نقطة".to_string(),
-        vec![("س".to_string(), ShahinType::Number), ("ص".to_string(), ShahinType::Number)]
+        vec![
+            ("س".to_string(), ShahinType::Number),
+            ("ص".to_string(), ShahinType::Number),
+        ],
     );
 
     let fields = analyzer.get_structs_snapshot().get("نقطة").cloned();
@@ -27,10 +30,22 @@ fn test_inv_s1_ice001_enum_storage_no_panic() {
     analyzer.add_enum(
         "لون".to_string(),
         vec![
-            EnumVariantInfo { name: "أحمر".to_string(), fields: vec![], discriminant: 0 },
-            EnumVariantInfo { name: "أخضر".to_string(), fields: vec![], discriminant: 1 },
-            EnumVariantInfo { name: "أزرق".to_string(), fields: vec![], discriminant: 2 },
-        ]
+            EnumVariantInfo {
+                name: "أحمر".to_string(),
+                fields: vec![],
+                discriminant: 0,
+            },
+            EnumVariantInfo {
+                name: "أخضر".to_string(),
+                fields: vec![],
+                discriminant: 1,
+            },
+            EnumVariantInfo {
+                name: "أزرق".to_string(),
+                fields: vec![],
+                discriminant: 2,
+            },
+        ],
     );
 
     let variants = analyzer.get_enum("لون");
@@ -56,7 +71,10 @@ fn test_inv_s1_ice001_arabic_struct_resolution() {
 
     analyzer.add_struct(
         "مستطيل".to_string(),
-        vec![("طول".to_string(), ShahinType::Number), ("عرض".to_string(), ShahinType::Number)]
+        vec![
+            ("طول".to_string(), ShahinType::Number),
+            ("عرض".to_string(), ShahinType::Number),
+        ],
     );
 
     let fields = analyzer.get_structs_snapshot().get("مستطيل").cloned();

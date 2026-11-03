@@ -107,7 +107,11 @@ fn prod_infix_types(source: &str) -> Vec<(String, String, String)> {
     })
 }
 
-fn kind_name(id: shahin::semantic_arena::TypeId, bool_id: shahin::semantic_arena::TypeId, num_id: shahin::semantic_arena::TypeId) -> String {
+fn kind_name(
+    id: shahin::semantic_arena::TypeId,
+    bool_id: shahin::semantic_arena::TypeId,
+    num_id: shahin::semantic_arena::TypeId,
+) -> String {
     if id == bool_id {
         "boolean".to_string()
     } else if id == num_id {
@@ -122,13 +126,8 @@ fn prod_ir(source: &str) -> String {
     let source = source.to_owned();
     shahin::with_compiler_stack(move || {
         let (mir, mut sema) = lower_production(&source);
-        generate_ir_from_mir(
-            &mir,
-            "ao05_d1",
-            &mut sema,
-            &HashMap::new(),
-            &HashMap::new(),
-        )
+        generate_ir_from_mir(&mir, "ao05_d1", &mut sema, &HashMap::new(), &HashMap::new())
+            .expect("generate LLVM IR for type-propagation fixture")
     })
 }
 
@@ -137,7 +136,10 @@ fn prod_mir_json(source: &str) -> String {
     let source = source.to_owned();
     shahin::with_compiler_stack(move || {
         let (mir, _sema) = lower_production(&source);
-        mir.iter().map(|f| f.to_json()).collect::<Vec<_>>().join("\n")
+        mir.iter()
+            .map(|f| f.to_json())
+            .collect::<Vec<_>>()
+            .join("\n")
     })
 }
 
@@ -225,8 +227,8 @@ fn d1_static_comparisons_are_boolean_others_number() {
     }
 
     for op in [
-        "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Add", "Sub", "Mul", "Div", "Mod", "And", "Or",
-        "Xor", "Shl", "Shr",
+        "Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Add", "Sub", "Mul", "Div", "Mod", "And", "Or", "Xor",
+        "Shl", "Shr",
     ] {
         assert!(seen.contains_key(op), "operator {} was never observed", op);
     }
@@ -242,8 +244,16 @@ fn d1_static_comparisons_are_boolean_others_number() {
 fn d1_ir_boolean_return_is_direct_i1() {
     // The exact documented function: `دالة ف(أ: عدد) -> منطقي { ارجع أ == 1 }`.
     let ir = prod_ir("دالة ف(أ: عدد) -> منطقي { ارجع أ == 1 }\n");
-    assert!(ir.contains("icmp eq i64"), "comparison must be an i64 icmp:\n{}", ir);
-    assert!(ir.contains("ret i1"), "boolean return must be `ret i1`:\n{}", ir);
+    assert!(
+        ir.contains("icmp eq i64"),
+        "comparison must be an i64 icmp:\n{}",
+        ir
+    );
+    assert!(
+        ir.contains("ret i1"),
+        "boolean return must be `ret i1`:\n{}",
+        ir
+    );
     assert!(
         !ir.contains("zext i1"),
         "the Boolean comparison result must NOT be widened back to i64:\n{}",
@@ -254,7 +264,11 @@ fn d1_ir_boolean_return_is_direct_i1() {
 #[test]
 fn d1_ir_comparison_in_if_uses_i1_discriminant() {
     let ir = prod_ir("دالة ف(أ: عدد) -> عدد { اذا أ == 1 { ارجع 5 }\n ارجع 9 }\n");
-    assert!(ir.contains("icmp eq i64"), "comparison must be an i64 icmp:\n{}", ir);
+    assert!(
+        ir.contains("icmp eq i64"),
+        "comparison must be an i64 icmp:\n{}",
+        ir
+    );
     assert!(
         ir.contains("switch i1"),
         "an `اذا` over a comparison must branch on an i1 discriminant:\n{}",
@@ -283,8 +297,16 @@ fn d1_exec_boolean_return_comparison() {
 "#;
     let out = prod_compile_and_run(src, "ao05_d1_bool_ret.exe")
         .expect("boolean-returning comparison program must compile and run");
-    assert!(out.contains("111"), "true branch must run; stdout={:?}", out);
-    assert!(!out.contains("222"), "false branch must not run; stdout={:?}", out);
+    assert!(
+        out.contains("111"),
+        "true branch must run; stdout={:?}",
+        out
+    );
+    assert!(
+        !out.contains("222"),
+        "false branch must not run; stdout={:?}",
+        out
+    );
 }
 
 #[test]
@@ -301,7 +323,11 @@ fn d1_exec_comparison_in_if_no_regression() {
 "#;
     let out = prod_compile_and_run(src, "ao05_d1_if_cmp.exe")
         .expect("comparison inside `اذا` must compile and run");
-    assert!(out.contains("909"), "`==` branch must run; stdout={:?}", out);
+    assert!(
+        out.contains("909"),
+        "`==` branch must run; stdout={:?}",
+        out
+    );
     assert!(out.contains("919"), "`<` branch must run; stdout={:?}", out);
 }
 
@@ -317,7 +343,11 @@ fn d1_exec_o1_arithmetic_shift_comparison() {
 "#;
     let out = prod_compile_and_run(src, "ao05_d1_o1.exe")
         .expect("arithmetic-shift comparison program must compile and run");
-    assert!(out.contains("310"), "(-8) >> 1 must equal -4; stdout={:?}", out);
+    assert!(
+        out.contains("310"),
+        "(-8) >> 1 must equal -4; stdout={:?}",
+        out
+    );
 }
 
 #[test]
@@ -334,8 +364,8 @@ fn d1_o3_shl_63_folds_to_i64_min_in_production_mir() {
 #[test]
 fn d1_exec_o3_shl_63_runtime() {
     let src = "دالة main() -> عدد { اطبع_عدد(1 << 63)\n ارجع 0 }\n";
-    let out = prod_compile_and_run(src, "ao05_d1_o3.exe")
-        .expect("shl program must compile and run");
+    let out =
+        prod_compile_and_run(src, "ao05_d1_o3.exe").expect("shl program must compile and run");
     assert!(
         out.contains("-9223372036854775808"),
         "`1 << 63` must print i64::MIN at runtime; stdout={:?}",

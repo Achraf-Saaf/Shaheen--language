@@ -29,7 +29,12 @@ fn parse(src: &str) -> Parsed {
     let program = parser.parse_program();
     let parser_errors = parser.errors().len();
     let normalized_count = normalize_program(&program).statements.len();
-    Parsed { session, program, normalized_count, parser_errors }
+    Parsed {
+        session,
+        program,
+        normalized_count,
+        parser_errors,
+    }
 }
 
 fn var_decls(program: &shahin::ast::Program) -> Vec<(String, String, bool)> {
@@ -38,7 +43,10 @@ fn var_decls(program: &shahin::ast::Program) -> Vec<(String, String, bool)> {
         if let Some(v) = s.as_any().downcast_ref::<VarStatement>() {
             out.push((
                 v.name.value.clone(),
-                v.var_type.as_ref().map(|t| t.value.clone()).unwrap_or_default(),
+                v.var_type
+                    .as_ref()
+                    .map(|t| t.value.clone())
+                    .unwrap_or_default(),
                 v.value.is_some(),
             ));
         }
@@ -57,12 +65,18 @@ fn g1_nested_optional_parses_without_loss() {
     let decls = var_decls(&p.program);
     assert_eq!(decls.len(), 2, "second statement must NOT be swallowed");
     assert_eq!(decls[0].0, "م", "first var name");
-    assert_eq!(decls[0].1, "خيار<خيار<عدد>>", "nested annotation must be intact");
+    assert_eq!(
+        decls[0].1, "خيار<خيار<عدد>>",
+        "nested annotation must be intact"
+    );
     assert!(decls[0].2, "initializer must survive (no AST truncation)");
     assert_eq!(decls[1].0, "ص", "second var preserved");
     assert_eq!(decls[1].1, "عدد");
     assert!(decls[1].2, "second var initializer preserved");
-    assert!(p.normalized_count >= 2, "normalized statement count must not collapse");
+    assert!(
+        p.normalized_count >= 2,
+        "normalized statement count must not collapse"
+    );
 }
 
 #[test]
@@ -75,7 +89,11 @@ fn g1_nested_array_parses_without_loss() {
     // verified by structure (balanced `>>` close, no swallow) rather than spelling.
     assert!(decls[0].1.starts_with("مصفوف"), "got: {}", decls[0].1);
     assert!(decls[0].1.ends_with("<عدد>>"), "got: {}", decls[0].1);
-    assert_eq!(decls[0].1.matches('>').count(), 2, "two closers, one level pair each");
+    assert_eq!(
+        decls[0].1.matches('>').count(),
+        2,
+        "two closers, one level pair each"
+    );
     assert!(decls[0].2, "array initializer preserved");
 }
 
@@ -89,20 +107,33 @@ fn g1_nested_depth3_and4_parse() {
     let dp3 = parse(depth3);
     let d3 = var_decls(&dp3.program);
     assert_eq!(d3.len(), 1);
-    assert_eq!(d3[0].1, "خيار<خيار<خيار<عدد>>>", "3-level annotation intact");
+    assert_eq!(
+        d3[0].1, "خيار<خيار<خيار<عدد>>>",
+        "3-level annotation intact"
+    );
     assert!(d3[0].2);
 
     let depth4 = "متغير أ: خيار<خيار<خيار<خيار<عدد>>>> = بعض(1); متغير ت: نص = \"x\"";
     let dp4 = parse(depth4);
     let d4 = var_decls(&dp4.program);
-    assert_eq!(d4.len(), 2, "following statement must survive 4-level nesting");
-    assert_eq!(d4[0].1, "خيار<خيار<خيار<خيار<عدد>>>>", "4-level annotation intact");
+    assert_eq!(
+        d4.len(),
+        2,
+        "following statement must survive 4-level nesting"
+    );
+    assert_eq!(
+        d4[0].1, "خيار<خيار<خيار<خيار<عدد>>>>",
+        "4-level annotation intact"
+    );
 
     // spaced closers `> >` must still close cleanly (pre-existing valid form)
     let spaced = "متغير أ: خيار<خيار<عدد> > = بعض(1)";
     let sp = parse(spaced);
     let ds = var_decls(&sp.program);
-    assert_eq!(ds[0].1, "خيار<خيار<عدد>>", "spaced closers normalize to nested annotation");
+    assert_eq!(
+        ds[0].1, "خيار<خيار<عدد>>",
+        "spaced closers normalize to nested annotation"
+    );
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -114,7 +145,11 @@ fn g1_trailing_statements_survive() {
     let src = "متغير أ: خيار<خيار<عدد>> = بعض(1); دالة ف() -> عدد { ارجع 5 } متغير ب = 3;";
     let p = parse(src);
     let decls = var_decls(&p.program);
-    assert_eq!(decls.len(), 2, "var decls after the nested annotation must survive");
+    assert_eq!(
+        decls.len(),
+        2,
+        "var decls after the nested annotation must survive"
+    );
     assert_eq!(p.program.statements.len(), 3, "fn stmt must survive");
 }
 
@@ -154,7 +189,11 @@ fn g1_bracket_form_keeps_shift_text() {
     let p = parse(src);
     let d = var_decls(&p.program);
     assert!(d[0].1.starts_with("مصفوف"), "got: {}", d[0].1);
-    assert!(d[0].1.ends_with("<عدد, 1>>2>"), ">> must stay text in bracket form: got: {}", d[0].1);
+    assert!(
+        d[0].1.ends_with("<عدد, 1>>2>"),
+        ">> must stay text in bracket form: got: {}",
+        d[0].1
+    );
     assert!(d[0].2, "bracket-form initializer preserved");
 }
 

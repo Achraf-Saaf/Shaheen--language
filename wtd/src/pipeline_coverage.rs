@@ -102,7 +102,10 @@ impl PipelineCoverageTracker {
     pub fn print_report(&self) {
         let (covered, total, percentage) = self.report();
         println!("=== Pipeline Coverage ===\n");
-        println!("Stages Covered: {} / {} ({:.1}%)", covered, total, percentage);
+        println!(
+            "Stages Covered: {} / {} ({:.1}%)",
+            covered, total, percentage
+        );
 
         println!("\n--- Covered Stages ---");
         for stage in PipelineStage::all() {

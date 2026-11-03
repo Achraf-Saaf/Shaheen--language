@@ -75,7 +75,11 @@ impl Ord for Location {
 
 impl Location {
     pub fn new(line: usize, column: usize) -> Self {
-        Location { line, column, seq: 0 }
+        Location {
+            line,
+            column,
+            seq: 0,
+        }
     }
 
     pub fn new_with_seq(line: usize, column: usize, seq: usize) -> Self {
@@ -85,7 +89,11 @@ impl Location {
     /// Synthetic location used when no real source span is available.
     /// Preserves the old conservative behaviour (everything compares live).
     pub fn dummy() -> Self {
-        Location { line: 0, column: 0, seq: 0 }
+        Location {
+            line: 0,
+            column: 0,
+            seq: 0,
+        }
     }
 
     /// The start point of a span (source positions are 1-based).
@@ -981,7 +989,7 @@ impl OwnershipSystem {
         copy_types.insert("مجمع_تشخيصات".to_string());
         copy_types.insert("محلل".to_string());
         // "نص" is deliberately NOT a copy type — strings are move types with heap allocation
- 
+
         OwnershipSystem {
             owners: HashMap::new(),
             id_to_name: HashMap::new(),
@@ -2150,7 +2158,10 @@ impl OwnershipSystem {
     /// تحديث موقع آخر استخدام لمتغير (لـ NLL)
     pub fn update_last_use(&mut self, local_id: LocalId, location: Location) {
         let stamped = if location.line == 0 && location.column == 0 && location.seq == 0 {
-            Location { seq: self.next_seq, ..location }
+            Location {
+                seq: self.next_seq,
+                ..location
+            }
         } else {
             location
         };
@@ -2480,10 +2491,16 @@ impl OwnershipSystem {
         let start = Location::from_span(&borrow.location);
         if let Some(holder) = borrow.holder {
             // With a holder, the borrow lifetime is the holder's live range.
-            self.last_use.get(&holder).copied().filter(|&loc| loc > start)
+            self.last_use
+                .get(&holder)
+                .copied()
+                .filter(|&loc| loc > start)
         } else {
             // Without a holder, fall back to the borrowed variable's last use.
-            self.last_use.get(&borrow.place.root_variable()).copied().filter(|&loc| loc > start)
+            self.last_use
+                .get(&borrow.place.root_variable())
+                .copied()
+                .filter(|&loc| loc > start)
         }
     }
 
@@ -2500,7 +2517,8 @@ impl OwnershipSystem {
         if held.is_empty() {
             return true;
         }
-        held.iter().any(|&bid| self.is_borrow_live_at(bid, &location))
+        held.iter()
+            .any(|&bid| self.is_borrow_live_at(bid, &location))
     }
 
     /// R3-B.4: associate a borrow with its reference-variable holder.
@@ -3560,7 +3578,8 @@ impl OwnershipSystem {
             .into_iter()
             .filter(|(_, field_type)| !self.copy_types.contains(field_type.as_str()))
             .collect();
-        self.struct_fields.insert(struct_name.to_string(), owned_fields);
+        self.struct_fields
+            .insert(struct_name.to_string(), owned_fields);
     }
 
     /// Get the struct field definitions for a given struct name
@@ -3757,6 +3776,63 @@ pub enum ParamOwnership {
     MutBorrow,
     /// الدالة تنسخ القيمة (لأنواع Copy فقط)
     Copy,
+}
+
+impl ParamOwnership {
+    /// Derive a parameter's ownership mode from its type annotation text.
+    ///
+    /// AO-OWNERSHIP-SIGNATURE-AXIS-01: this is the **single** derivation rule,
+    /// shared by the legacy analyzer (`pre_register_function_signature`) and the
+    /// arena (`pre_register_ownership_signature`). Two copies of this rule is
+    /// exactly how the two engines would start disagreeing about what a call
+    /// does to its arguments.
+    ///
+    /// * `&mut …` / `&متحرك …` → `MutBorrow` (the parser normalizes `&مت` to
+    ///   `&متحرك`), and any other `&…` → `Borrow`.
+    /// * a primitive / `نص` / `مؤشر` name → `Copy` (spec 04_ownership.md §3.6).
+    /// * everything else (structs, arrays, dictionaries, generics, an absent
+    ///   annotation) → `Move`, the conservative answer.
+    pub fn from_type_annotation(annotation: &str) -> ParamOwnership {
+        let s = annotation.trim();
+        if s.starts_with("&mut ") || s.starts_with("&متحرك ") {
+            ParamOwnership::MutBorrow
+        } else if s.starts_with('&') {
+            ParamOwnership::Borrow
+        } else if matches!(
+            s,
+            "عدد"
+                | "صحيح"
+                | "صحيح32"
+                | "صحيح64"
+                | "عشري"
+                | "عشري32"
+                | "عشري64"
+                | "منطقي"
+                | "حرف"
+                | "بايت"
+                | "فارغ"
+                | "فراغ"
+                | "نص"
+                | "مؤشر"
+                | "Number"
+                | "Int32"
+                | "Int64"
+                | "Float"
+                | "Float32"
+                | "Float64"
+                | "Boolean"
+                | "Char"
+                | "Byte"
+                | "Str"
+                | "Void"
+                | "Pointer"
+                | "pointer"
+        ) {
+            ParamOwnership::Copy
+        } else {
+            ParamOwnership::Move
+        }
+    }
 }
 
 /// توقيع ملكية دالة - يحدد كيف تتعامل الدالة مع ملكية كل معامل
@@ -5329,13 +5405,15 @@ mod tests {
             instructions: vec![
                 crate::mir::Instruction::Assign(
                     crate::mir::Place::local_only(0),
-                    crate::mir::Rvalue::Use(TypeId(0), crate::mir::Operand::Constant(TypeId(0), 
-                        crate::mir::Constant::Int(5),
-                    )),
+                    crate::mir::Rvalue::Use(
+                        TypeId(0),
+                        crate::mir::Operand::Constant(TypeId(0), crate::mir::Constant::Int(5)),
+                    ),
                 ),
                 crate::mir::Instruction::Assign(
                     crate::mir::Place::local_only(1),
-                    crate::mir::Rvalue::Borrow(TypeId(0), 
+                    crate::mir::Rvalue::Borrow(
+                        TypeId(0),
                         crate::mir::BorrowKind::Shared,
                         crate::mir::Place::local_only(0),
                     ),

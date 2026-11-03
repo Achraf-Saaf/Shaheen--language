@@ -138,16 +138,13 @@ fn scan_all_src(
 
 /// Check violations against known violations list.
 /// Returns only NEW violations (not in the known list).
-fn filter_known_violations(
-    violations: &[Violation],
-    known: &[(&str, usize)],
-) -> Vec<Violation> {
+fn filter_known_violations(violations: &[Violation], known: &[(&str, usize)]) -> Vec<Violation> {
     violations
         .iter()
         .filter(|v| {
-            !known.iter().any(|(file, line)| {
-                v.file.contains(file) && v.line == *line
-            })
+            !known
+                .iter()
+                .any(|(file, line)| v.file.contains(file) && v.line == *line)
         })
         .cloned()
         .collect()
@@ -158,7 +155,12 @@ fn filter_known_violations(
 #[test]
 fn inv10_no_intern_type_outside_allowed() {
     let (violations, files_scanned) = scan_all_src(
-        &["semantic_arena.rs", "ast_to_mir.rs", "drop_elaboration.rs", "arena_to_mir.rs"],
+        &[
+            "semantic_arena.rs",
+            "ast_to_mir.rs",
+            "drop_elaboration.rs",
+            "arena_to_mir.rs",
+        ],
         &[(
             "intern_type(",
             "INV-10: intern_type() call outside allowed files",
@@ -170,7 +172,11 @@ fn inv10_no_intern_type_outside_allowed() {
             "INV-10 VIOLATION: intern_type() called outside allowed files\n\
              Scanned {} files.\n{}",
             files_scanned,
-            violations.iter().map(|v| format!("{}", v)).collect::<Vec<_>>().join("\n")
+            violations
+                .iter()
+                .map(|v| format!("{}", v))
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 }
@@ -188,10 +194,7 @@ fn inv10_no_typeid_allocation_outside_type_context() {
         ),
     ];
 
-    let (violations, files_scanned) = scan_all_src(
-        &["semantic_arena.rs"],
-        &forbidden_patterns,
-    );
+    let (violations, files_scanned) = scan_all_src(&["semantic_arena.rs"], &forbidden_patterns);
 
     if !violations.is_empty() {
         panic!(
@@ -199,7 +202,11 @@ fn inv10_no_typeid_allocation_outside_type_context() {
              (Only type_context.rs and semantic_arena.rs should allocate new TypeIds)\n\
              Scanned {} files.\n{}",
             files_scanned,
-            violations.iter().map(|v| format!("{}", v)).collect::<Vec<_>>().join("\n")
+            violations
+                .iter()
+                .map(|v| format!("{}", v))
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 }
@@ -242,7 +249,11 @@ fn inv07_no_direct_arena_field_mutation() {
             "INV-07 VIOLATION: Direct mutation of SemanticArena internals from outside\n\
              Scanned {} files.\n{}",
             files_scanned,
-            violations.iter().map(|v| format!("{}", v)).collect::<Vec<_>>().join("\n")
+            violations
+                .iter()
+                .map(|v| format!("{}", v))
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 }
@@ -256,10 +267,7 @@ fn inv08_no_direct_node_types_access() {
             ".node_types.",
             "INV-08: Direct access to node_types storage",
         ),
-        (
-            ".node_types[",
-            "INV-08: Direct index access to node_types",
-        ),
+        (".node_types[", "INV-08: Direct index access to node_types"),
         (
             ".node_type_ids.",
             "INV-08: Direct access to node_type_ids storage",
@@ -280,10 +288,7 @@ fn inv08_no_direct_node_types_access() {
             ".node_decls.",
             "INV-08: Direct access to node_decls storage",
         ),
-        (
-            ".node_decls[",
-            "INV-08: Direct index access to node_decls",
-        ),
+        (".node_decls[", "INV-08: Direct index access to node_decls"),
     ];
 
     let (violations, files_scanned) = scan_all_src(&["semantic_arena.rs"], &forbidden);
@@ -304,18 +309,28 @@ fn inv08_no_direct_node_types_access() {
              (Known violations are tracked for migration)\n\
              Scanned {} files.\n{}",
             files_scanned,
-            new_violations.iter().map(|v| format!("{}", v)).collect::<Vec<_>>().join("\n")
+            new_violations
+                .iter()
+                .map(|v| format!("{}", v))
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 
     // Print known violations as warnings
-    let remaining_known: Vec<&Violation> = violations.iter().filter(|v| {
-        known_violations.iter().any(|(file, line)| {
-            v.file.contains(file) && v.line == *line
+    let remaining_known: Vec<&Violation> = violations
+        .iter()
+        .filter(|v| {
+            known_violations
+                .iter()
+                .any(|(file, line)| v.file.contains(file) && v.line == *line)
         })
-    }).collect();
+        .collect();
     if !remaining_known.is_empty() {
-        eprintln!("INV-08: {} known violations tracked for migration:", remaining_known.len());
+        eprintln!(
+            "INV-08: {} known violations tracked for migration:",
+            remaining_known.len()
+        );
         for v in &remaining_known {
             eprintln!("  {}", v);
         }
@@ -358,7 +373,8 @@ fn inv11_no_shahin_type_to_typeid_chain() {
 
     // Known violation: map_semantic_type is the legitimate ShahinType→TypeId bridge
     // in arena_to_mir.rs. This is the expected conversion point.
-    let known_violations: Vec<(&str, usize)> = violations.iter()
+    let known_violations: Vec<(&str, usize)> = violations
+        .iter()
         .filter(|v| v.file.contains("arena_to_mir.rs"))
         .map(|v| ("arena_to_mir.rs", v.line))
         .collect();
@@ -369,7 +385,11 @@ fn inv11_no_shahin_type_to_typeid_chain() {
         panic!(
             "INV-11 VIOLATION: NEW type reconstruction pattern detected\n\
              (Known patterns in arena_to_mir.rs are the legitimate ShahinType→TypeId bridge)\n{}",
-            new_violations.iter().map(|v| format!("{}", v)).collect::<Vec<_>>().join("\n")
+            new_violations
+                .iter()
+                .map(|v| format!("{}", v))
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 }
@@ -417,8 +437,9 @@ fn inv09_no_new_shahin_type_storage_in_semantic_arena() {
                     file: "src/semantic_arena.rs".to_string(),
                     line: line_num + 1,
                     pattern: "ShahinType field in SemanticArena struct".to_string(),
-                    context: "INV-09: New ShahinType storage field detected in SemanticArena struct"
-                        .to_string(),
+                    context:
+                        "INV-09: New ShahinType storage field detected in SemanticArena struct"
+                            .to_string(),
                 });
             }
         }
@@ -427,7 +448,11 @@ fn inv09_no_new_shahin_type_storage_in_semantic_arena() {
     if !violations.is_empty() {
         panic!(
             "INV-09 VIOLATION: ShahinType storage detected in SemanticArena struct\n{}",
-            violations.iter().map(|v| format!("{}", v)).collect::<Vec<_>>().join("\n")
+            violations
+                .iter()
+                .map(|v| format!("{}", v))
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 }
@@ -459,17 +484,18 @@ fn inv05_no_direct_semantic_analyzer_struct_access() {
         ),
     ];
 
-    let (violations, files_scanned) = scan_all_src(
-        &["semantic.rs", "lib.rs"],
-        &forbidden,
-    );
+    let (violations, files_scanned) = scan_all_src(&["semantic.rs", "lib.rs"], &forbidden);
 
     if !violations.is_empty() {
         panic!(
             "INV-05 VIOLATION: Direct access to SemanticAnalyzer fields from outside\n\
              Scanned {} files.\n{}",
             files_scanned,
-            violations.iter().map(|v| format!("{}", v)).collect::<Vec<_>>().join("\n")
+            violations
+                .iter()
+                .map(|v| format!("{}", v))
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 }
@@ -503,7 +529,11 @@ fn inv06_no_overwrite_of_registered_semantic_knowledge() {
     if !violations.is_empty() {
         panic!(
             "INV-06 VIOLATION: Overwrite of registered semantic knowledge\n{}",
-            violations.iter().map(|v| format!("{}", v)).collect::<Vec<_>>().join("\n")
+            violations
+                .iter()
+                .map(|v| format!("{}", v))
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 }
@@ -556,11 +586,7 @@ fn inv14_canonical_public_type_identity() {
         ),
     ];
 
-    let allowed_files = &[
-        "type_id.rs",
-        "semantic_arena.rs",
-        "mir.rs",
-    ];
+    let allowed_files = &["type_id.rs", "semantic_arena.rs", "mir.rs"];
 
     let (violations, files_scanned) = scan_all_src(allowed_files, &forbidden);
 
@@ -570,7 +596,11 @@ fn inv14_canonical_public_type_identity() {
              All inter-module APIs must use CompilerTypeId.\n\
              Scanned {} files.\n{}",
             files_scanned,
-            violations.iter().map(|v| format!("{}", v)).collect::<Vec<_>>().join("\n")
+            violations
+                .iter()
+                .map(|v| format!("{}", v))
+                .collect::<Vec<_>>()
+                .join("\n")
         );
     }
 }
@@ -616,8 +646,14 @@ fn inv15_typeinterner_is_query_facade() {
 fn canonical_type_flow_kpi() {
     let content = read_source("src/arena_to_mir.rs");
     let forbidden = [
-        ("TypeContext::new_with_interner", "Legacy TypeContext creation in canonical pipeline"),
-        ("TypeInterner", "Direct TypeInterner access in canonical pipeline"),
+        (
+            "TypeContext::new_with_interner",
+            "Legacy TypeContext creation in canonical pipeline",
+        ),
+        (
+            "TypeInterner",
+            "Direct TypeInterner access in canonical pipeline",
+        ),
     ];
 
     let mut violations = Vec::new();
@@ -659,7 +695,8 @@ fn inv14_mir_typeid_not_pub() {
     let lines: Vec<&str> = content.lines().collect();
     for (i, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
-        if trimmed.contains("use crate::semantic_arena::TypeId") && !trimmed.contains("pub(crate)") {
+        if trimmed.contains("use crate::semantic_arena::TypeId") && !trimmed.contains("pub(crate)")
+        {
             panic!(
                 "INV-14 VIOLATION: mir::TypeId re-export at line {} is not pub(crate)\n\
                  Found: {}",
@@ -751,7 +788,10 @@ fn typed_mir_arena_first_resolution() {
         );
     }
 
-    assert_eq!(lookup_count, 0, "TYPED MIR: type_context.lookup() should be fully eliminated (Phase D)");
+    assert_eq!(
+        lookup_count, 0,
+        "TYPED MIR: type_context.lookup() should be fully eliminated (Phase D)"
+    );
     println!("TYPED MIR: Arena-only type resolution in mir_to_ir.rs ✓ (0 direct lookups, zero fallbacks)");
 }
 
@@ -828,25 +868,47 @@ fn phase_e_no_new_primitive_interns() {
     let ast = read_source("src/ast_to_mir.rs");
 
     // E0: SemanticArena must have primitive helpers
-    assert!(helpers.contains("fn number_type(&self) -> TypeId"),
-        "E0 VIOLATION: SemanticArena::number_type() not found");
-    assert!(helpers.contains("fn boolean_type(&self) -> TypeId"),
-        "E0 VIOLATION: SemanticArena::boolean_type() not found");
-    assert!(helpers.contains("fn float_type(&self) -> TypeId"),
-        "E0 VIOLATION: SemanticArena::float_type() not found");
-    assert!(helpers.contains("fn string_type(&self) -> TypeId"),
-        "E0 VIOLATION: SemanticArena::string_type() not found");
-    assert!(helpers.contains("fn void_type(&self) -> TypeId"),
-        "E0 VIOLATION: SemanticArena::void_type() not found");
+    assert!(
+        helpers.contains("fn number_type(&self) -> TypeId"),
+        "E0 VIOLATION: SemanticArena::number_type() not found"
+    );
+    assert!(
+        helpers.contains("fn boolean_type(&self) -> TypeId"),
+        "E0 VIOLATION: SemanticArena::boolean_type() not found"
+    );
+    assert!(
+        helpers.contains("fn float_type(&self) -> TypeId"),
+        "E0 VIOLATION: SemanticArena::float_type() not found"
+    );
+    assert!(
+        helpers.contains("fn string_type(&self) -> TypeId"),
+        "E0 VIOLATION: SemanticArena::string_type() not found"
+    );
+    assert!(
+        helpers.contains("fn void_type(&self) -> TypeId"),
+        "E0 VIOLATION: SemanticArena::void_type() not found"
+    );
 
     // E1: Count primitive intern_type() calls in ast_to_mir.rs
     // Baseline after E1: 9 pre-registration calls in new() (one per primitive)
     let primitives = [
-        ("Number", ast.matches("intern_type(ShahinType::Number)").count()),
-        ("Boolean", ast.matches("intern_type(ShahinType::Boolean)").count()),
+        (
+            "Number",
+            ast.matches("intern_type(ShahinType::Number)").count(),
+        ),
+        (
+            "Boolean",
+            ast.matches("intern_type(ShahinType::Boolean)").count(),
+        ),
         ("Str", ast.matches("intern_type(ShahinType::Str)").count()),
-        ("Float", ast.matches("intern_type(ShahinType::Float)").count()),
-        ("Unknown", ast.matches("intern_type(ShahinType::Unknown)").count()),
+        (
+            "Float",
+            ast.matches("intern_type(ShahinType::Float)").count(),
+        ),
+        (
+            "Unknown",
+            ast.matches("intern_type(ShahinType::Unknown)").count(),
+        ),
     ];
 
     let total: usize = primitives.iter().map(|(_, c)| c).sum();
@@ -856,12 +918,21 @@ fn phase_e_no_new_primitive_interns() {
     println!("=== INV-TM4: Phase E Primitive Migration Status ===");
     for (name, count) in &primitives {
         if *count > 0 {
-            println!("  {}::intern_type(ShahinType::{}) = {}", "self.type_context", name, count);
+            println!(
+                "  {}::intern_type(ShahinType::{}) = {}",
+                "self.type_context", name, count
+            );
         } else {
-            println!("  {}::intern_type(ShahinType::{}) = 0 ✓", "self.type_context", name);
+            println!(
+                "  {}::intern_type(ShahinType::{}) = 0 ✓",
+                "self.type_context", name
+            );
         }
     }
-    println!("  Total: {} / {} (E1 target: {})", total, baseline, e1_target);
+    println!(
+        "  Total: {} / {} (E1 target: {})",
+        total, baseline, e1_target
+    );
     println!("================================================");
 
     // Gate: after E1, only pre-registration calls remain (≤ e1_target)
@@ -879,9 +950,15 @@ fn phase_e_no_new_primitive_interns() {
     );
 
     if total <= e1_target {
-        println!("INV-TM4: E1 complete — only {} pre-registration calls remain ✓", total);
+        println!(
+            "INV-TM4: E1 complete — only {} pre-registration calls remain ✓",
+            total
+        );
     } else {
-        println!("INV-TM4: {} primitive calls remaining (E1 target: {})", total, e1_target);
+        println!(
+            "INV-TM4: {} primitive calls remaining (E1 target: {})",
+            total, e1_target
+        );
     }
 }
 
@@ -980,28 +1057,28 @@ fn e032_c_arena_authority_guard() {
     // Rule 1: check() must call SemanticArena::analyze
     if !check_text.contains("semantic_arena.analyze(") {
         violations.push(
-            "check() must call SemanticArena::analyze() — Arena is the authority".to_string()
+            "check() must call SemanticArena::analyze() — Arena is the authority".to_string(),
         );
     }
 
     // Rule 2: check() must push Arena diagnostics into DiagnosticCollector
     if !check_text.contains("session.diagnostics.push_message(") {
-        violations.push(
-            "check() must push Arena diagnostics into DiagnosticCollector".to_string()
-        );
+        violations.push("check() must push Arena diagnostics into DiagnosticCollector".to_string());
     }
 
     // Rule 3: In the (true, true) agreement case, check() must return arena_error_messages
     // (not legacy_errors)
     if !check_text.contains("return Err(arena_error_messages)") {
         violations.push(
-            "check() must return arena_error_messages in the agreement case (not legacy_errors)".to_string()
+            "check() must return arena_error_messages in the agreement case (not legacy_errors)"
+                .to_string(),
         );
     }
 
     // Rule 4: check() must NOT use eprintln as a diagnostics return path
     // (eprintln is only allowed for parity logging, not for returning errors)
-    let in_check_eprintln_returns: Vec<(usize, &str)> = check_body.iter()
+    let in_check_eprintln_returns: Vec<(usize, &str)> = check_body
+        .iter()
         .enumerate()
         .filter(|(_, line)| line.contains("eprintln!") && line.contains("return"))
         .map(|(i, &line)| (start + i + 1, line.trim()))
@@ -1020,9 +1097,8 @@ fn e032_c_arena_authority_guard() {
     let legacy_analyze_pos = check_text.find("legacy_analyzer.analyze(");
     match (arena_analyze_pos, legacy_analyze_pos) {
         (Some(a), Some(l)) if a >= l => {
-            violations.push(
-                "Arena must run BEFORE legacy in check() (authority ordering)".to_string()
-            );
+            violations
+                .push("Arena must run BEFORE legacy in check() (authority ordering)".to_string());
         }
         (None, _) => {
             // Already caught by Rule 1
@@ -1070,9 +1146,7 @@ fn e033_c_mir_validator_activation_guard() {
 
     // Rule 1: generate_mir() must call validate_all_mir
     if !content.contains("validate_all_mir") {
-        violations.push(
-            "arena_to_mir.rs must call validate_all_mir() after lowering".to_string()
-        );
+        violations.push("arena_to_mir.rs must call validate_all_mir() after lowering".to_string());
     }
 
     // Rule 2: The call must be inside generate_mir, not inside #[cfg(test)] mod tests
@@ -1098,18 +1172,16 @@ fn e033_c_mir_validator_activation_guard() {
 
     // Rule 3: Validation errors must be merged into the error list
     // (not silently ignored)
-    let has_error_merge = content.contains("errors.push(format!(") && 
-        content.contains("MIR validation error");
+    let has_error_merge =
+        content.contains("errors.push(format!(") && content.contains("MIR validation error");
     if !has_error_merge {
-        violations.push(
-            "Validation errors must be merged into generate_mir() error list".to_string()
-        );
+        violations
+            .push("Validation errors must be merged into generate_mir() error list".to_string());
     }
 
     // Rule 4: mir_validator module must exist
-    let validator_content = std::fs::read_to_string(
-        format!("{}/src/mir_validator.rs", workspace_root())
-    );
+    let validator_content =
+        std::fs::read_to_string(format!("{}/src/mir_validator.rs", workspace_root()));
     if validator_content.is_err() {
         violations.push("src/mir_validator.rs must exist".to_string());
     }

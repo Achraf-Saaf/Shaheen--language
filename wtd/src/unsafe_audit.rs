@@ -1,6 +1,6 @@
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
-use serde::{Serialize, Deserialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UnsafeAuditReport {
@@ -45,24 +45,43 @@ fn check_safety_comment(lines: &[&str], index: usize) -> (bool, String) {
 }
 
 fn classify_unsafe(_file: &str, code: &str) -> (String, String) {
-
     if code.contains("CStr::from_ptr") {
-        return ("FFI".into(), "Document that the pointer originates from a valid C string with null terminator".into());
+        return (
+            "FFI".into(),
+            "Document that the pointer originates from a valid C string with null terminator"
+                .into(),
+        );
     }
     if code.contains("GlobalAlloc") || code.contains("GlobalAlloc for") {
-        return ("Allocator".into(), "Document that the allocator implementation is thread-safe and correct".into());
+        return (
+            "Allocator".into(),
+            "Document that the allocator implementation is thread-safe and correct".into(),
+        );
     }
     if code.contains("&*self.pool") || code.contains("(*self.pool") {
-        return ("Arena pool".into(), "Document lifetime guarantees: pool outlives all references, single-thread access".into());
+        return (
+            "Arena pool".into(),
+            "Document lifetime guarantees: pool outlives all references, single-thread access"
+                .into(),
+        );
     }
     if code.contains("&*type_context") {
-        return ("Type context".into(), "Document that TypeContext outlives AstToMir, exclusive access during lowering".into());
+        return (
+            "Type context".into(),
+            "Document that TypeContext outlives AstToMir, exclusive access during lowering".into(),
+        );
     }
     if code.contains("self.pool.map") && code.contains("&*p") {
-        return ("Arena pool".into(), "Document that Option<NonNull<T>> is safely unwrapped and dereferenced".into());
+        return (
+            "Arena pool".into(),
+            "Document that Option<NonNull<T>> is safely unwrapped and dereferenced".into(),
+        );
     }
 
-    ("Needs review".into(), "Classify unsafe block and add SAFETY: comment".into())
+    (
+        "Needs review".into(),
+        "Classify unsafe block and add SAFETY: comment".into(),
+    )
 }
 
 pub fn run_unsafe_audit(source_dir: &str) -> UnsafeAuditReport {
@@ -82,7 +101,11 @@ pub fn run_unsafe_audit(source_dir: &str) -> UnsafeAuditReport {
     let total = report.total_unsafe_blocks;
     let with = report.with_safety_comment;
     let without = report.without_safety_comment;
-    let compliance = if total > 0 { (with as f64 / total as f64) * 100.0 } else { 100.0 };
+    let compliance = if total > 0 {
+        (with as f64 / total as f64) * 100.0
+    } else {
+        100.0
+    };
     report.summary = format!(
         "Unsafe blocks: {} total, {} with SAFETY comment ({:.1}% compliance), {} without",
         total, with, compliance, without
@@ -148,7 +171,11 @@ fn scan_file(path: &Path, report: &mut UnsafeAuditReport) {
                 line: i + 1,
                 code: trimmed.into(),
                 has_safety_comment: has_safety,
-                safety_comment: if has_safety { safety_comment } else { String::new() },
+                safety_comment: if has_safety {
+                    safety_comment
+                } else {
+                    String::new()
+                },
                 classification: cls,
                 required_action: action,
             });

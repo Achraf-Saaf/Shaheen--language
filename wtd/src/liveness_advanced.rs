@@ -5,9 +5,7 @@
 //! بدلاً من تحليل على مستوى الكتلة، نحلل كل متغير على حدة
 //! بـ DFS عكسي من كل استخدام.
 
-use crate::mir::{
-    Instruction, LocalId, MirFunction, Rvalue,
-};
+use crate::mir::{Instruction, LocalId, MirFunction, Rvalue};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// نتيجة تحليل الحياة لكل متغير
@@ -82,7 +80,7 @@ impl LivenessAnalyzer {
                                 .push(moved_place.local());
                         }
                     }
-                    Instruction::Drop(place) => {
+                    Instruction::Drop(place, _) => {
                         self.kills_at_point
                             .entry(point)
                             .or_default()
@@ -229,10 +227,18 @@ fn collect_used_locals_rvalue(rvalue: &Rvalue) -> Vec<LocalId> {
         Rvalue::Cast(_, op, _) => {
             collect_used_locals_operand(op, &mut locals);
         }
-        Rvalue::FieldAccess { result_ty: _, object, .. } => {
+        Rvalue::FieldAccess {
+            result_ty: _,
+            object,
+            ..
+        } => {
             collect_used_locals_operand(object, &mut locals);
         }
-        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+        Rvalue::StructConstruct {
+            result_ty: _,
+            fields,
+            ..
+        } => {
             for (_, op) in fields {
                 collect_used_locals_operand(op, &mut locals);
             }
@@ -240,7 +246,12 @@ fn collect_used_locals_rvalue(rvalue: &Rvalue) -> Vec<LocalId> {
         Rvalue::Dereference(_, place) => {
             locals.push(place.local());
         }
-        Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+        Rvalue::VirtualCall {
+            receiver,
+            vtable,
+            args,
+            ..
+        } => {
             locals.push(receiver.local());
             locals.push(vtable.local());
             for arg in args {
@@ -306,8 +317,7 @@ pub fn compute_drop_tracking(mir: &MirFunction, liveness: &LivenessAnalyzer) -> 
 fn is_primitive_type(type_str: &str) -> bool {
     matches!(
         type_str,
-        "_"
-            | "TypeId(1)"
+        "_" | "TypeId(1)"
             | "TypeId(2)"
             | "TypeId(3)"
             | "TypeId(4)"
@@ -336,7 +346,10 @@ mod tests {
             id: 0,
             instructions: vec![Instruction::Assign(
                 crate::mir::Place::local_only(0),
-                Rvalue::Use(TypeId(0), crate::mir::Operand::Constant(TypeId(0), crate::mir::Constant::Int(5))),
+                Rvalue::Use(
+                    TypeId(0),
+                    crate::mir::Operand::Constant(TypeId(0), crate::mir::Constant::Int(5)),
+                ),
             )],
             terminator: crate::mir::Terminator::Return { value: None },
         });

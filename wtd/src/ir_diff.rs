@@ -98,10 +98,7 @@ pub fn diff_mir_functions(before: &MirFunction, after: &MirFunction, _name: &str
 }
 
 /// مقارنة جميع الدوال بين مرحلتين
-pub fn diff_mir_pipeline(
-    before: &[MirFunction],
-    after: &[MirFunction],
-) -> Vec<(String, IrDiff)> {
+pub fn diff_mir_pipeline(before: &[MirFunction], after: &[MirFunction]) -> Vec<(String, IrDiff)> {
     let mut results = Vec::new();
     let total = before.len().max(after.len());
     for i in 0..total {

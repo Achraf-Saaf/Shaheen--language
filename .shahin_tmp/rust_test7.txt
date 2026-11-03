@@ -1,0 +1,36 @@
+
+> shahin_ide@0.1.0 test:tauri
+> powershell -NoProfile -ExecutionPolicy Bypass -File scripts/rust-env.ps1 test --message-format short
+
+   Compiling shahin_ide v0.1.0 (A:\wtd\wtd\shahin_ide\src-tauri)
+    Finished `test` profile [unoptimized] target(s) in 8.44s
+     Running unittests src\lib.rs (target\x86_64-pc-windows-msvc\debug\deps\shahin_ide_lib-e748ac334a384bd6.exe)
+
+running 9 tests
+test run_tests::a_longer_rule_is_not_a_delimiter ... ok
+test run_tests::crlf_console_logs_do_not_leak_carriage_returns ... ok
+test run_tests::an_unterminated_section_is_reported_as_a_failed_program ... ok
+test run_tests::a_real_success_log_splits_into_compiler_and_program ... ok
+test run_tests::a_real_failure_log_keeps_the_compilers_report_visible ... ok
+test run_tests::extra_delimiters_are_counted_instead_of_silently_truncating ... ok
+test run_tests::a_live_log_carries_the_programs_arabic_untouched ... FAILED
+test run_tests::mojibake_arabic_is_named_and_real_arabic_is_not ... ok
+test run_tests::program_section_is_the_bytes_between_the_pair ... ok
+
+failures:
+
+---- run_tests::a_live_log_carries_the_programs_arabic_untouched stdout ----
+
+thread 'run_tests::a_live_log_carries_the_programs_arabic_untouched' (22412) panicked at src\lib.rs:1017:17:
+assertion `left == right` failed
+  left: "مرحبا\u{64b} بك في بيئة تطوير شاهين!\n"
+ right: "مرحبا\u{64b} بك في بيئة تطوير شاهين!"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    run_tests::a_live_log_carries_the_programs_arabic_untouched
+
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+error: test failed, to rerun pass `--lib`

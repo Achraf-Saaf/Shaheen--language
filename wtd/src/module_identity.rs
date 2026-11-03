@@ -182,7 +182,10 @@ mod tests {
         assert_eq!(module_id, ModuleId::from_symbol_id(symbol_id));
 
         // SymbolId can be converted back
-        assert_eq!(symbol_id, ModuleId::from_symbol_id(symbol_id).to_symbol_id());
+        assert_eq!(
+            symbol_id,
+            ModuleId::from_symbol_id(symbol_id).to_symbol_id()
+        );
     }
 
     #[test]

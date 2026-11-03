@@ -202,7 +202,10 @@ impl ClosureCaptureAnalyzer {
             }
         }
         for actual in actual {
-            if !expected_captures.iter().any(|e| e.local_id == actual.local_id) {
+            if !expected_captures
+                .iter()
+                .any(|e| e.local_id == actual.local_id)
+            {
                 mismatches.push(format!(
                     "المتغير {} مستخدم في الـ MIR لكنه غير مُلتقط دلالياً",
                     actual.local_id
@@ -221,7 +224,7 @@ impl ClosureCaptureAnalyzer {
                 // قراءة من rvalue
                 self.analyze_rvalue(rvalue);
             }
-            crate::mir::Instruction::Drop(place) => {
+            crate::mir::Instruction::Drop(place, _) => {
                 self.record_move(place.local());
             }
             _ => {}
@@ -243,13 +246,22 @@ impl ClosureCaptureAnalyzer {
             crate::mir::Rvalue::UnaryOp(_, _, operand) => {
                 self.analyze_operand(operand);
             }
-            crate::mir::Rvalue::FieldAccess { result_ty: _, object, .. } => {
-                if let crate::mir::Operand::Copy(_, place) | crate::mir::Operand::Move(_, place) = object
+            crate::mir::Rvalue::FieldAccess {
+                result_ty: _,
+                object,
+                ..
+            } => {
+                if let crate::mir::Operand::Copy(_, place) | crate::mir::Operand::Move(_, place) =
+                    object
                 {
                     self.record_read(place.local());
                 }
             }
-            crate::mir::Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+            crate::mir::Rvalue::StructConstruct {
+                result_ty: _,
+                fields,
+                ..
+            } => {
                 for (_, op) in fields {
                     self.analyze_operand(op);
                 }

@@ -60,13 +60,8 @@ fn ir_text(source: &str, module_name: &str) -> String {
         let mut a2m = ArenaToMir::new(&sema);
         let (mir_fns, _mir_errs) = a2m.generate_mir(&arena, &sema, root);
 
-        generate_ir_from_mir(
-            &mir_fns,
-            &name,
-            &mut sema,
-            &HashMap::new(),
-            &HashMap::new(),
-        )
+        generate_ir_from_mir(&mir_fns, &name, &mut sema, &HashMap::new(), &HashMap::new())
+            .expect("generate IR for bitwise typing fixture")
     })
 }
 
@@ -82,7 +77,11 @@ fn r1_d2_integral_bitwise_produces_mir_ok() {
         }
     "#;
     let (functions, mir_errors, _sem_errors) = lower_mir(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
 }
 
@@ -95,7 +94,11 @@ fn r1_d2_chained_preserves_number() {
         }
     "#;
     let (functions, mir_errors, _sem_errors) = lower_mir(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
 }
 
@@ -112,7 +115,11 @@ fn r1_d2_comparisons_still_boolean() {
         }
     "#;
     let (functions, mir_errors, _sem_errors) = lower_mir(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
 }
 
@@ -125,7 +132,11 @@ fn r1_d2_logical_still_boolean() {
         }
     "#;
     let (functions, mir_errors, _sem_errors) = lower_mir(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
 }
 
@@ -167,7 +178,11 @@ fn r1_d2_ir_no_illegal_zext_i64_to_i32_for_integral_ops() {
         ir
     );
     assert!(
-        ir.contains("and ") || ir.contains("or ") || ir.contains("xor ") || ir.contains("shl ") || ir.contains("ashr "),
+        ir.contains("and ")
+            || ir.contains("or ")
+            || ir.contains("xor ")
+            || ir.contains("shl ")
+            || ir.contains("ashr "),
         "IR missing integer ops: {}",
         ir
     );
@@ -176,14 +191,22 @@ fn r1_d2_ir_no_illegal_zext_i64_to_i32_for_integral_ops() {
 #[test]
 fn r1_d2_ir_shift_guard_present() {
     let source = r#"
-        دالة f(س, ص) -> عدد {
+        دالة f(س: عدد, ص: عدد) -> عدد {
             متغير أ = س >> ص
             ارجع أ
         }
     "#;
     let ir = ir_text(source, "r1_d2_shiftguard");
-    assert!(ir.contains("icmp slt") && ir.contains("icmp uge"), "shift guard missing: {}", ir);
-    assert!(ir.contains("call void @llvm.trap()") || ir.contains("shift_trap"), "shift trap path missing: {}", ir);
+    assert!(
+        ir.contains("icmp slt") && ir.contains("icmp uge"),
+        "shift guard missing: {}",
+        ir
+    );
+    assert!(
+        ir.contains("call void @llvm.trap()") || ir.contains("shift_trap"),
+        "shift trap path missing: {}",
+        ir
+    );
 }
 
 #[test]
@@ -214,8 +237,19 @@ fn r1_d2_main_entry_present_arena_path() {
         }
     "#;
     let (functions, mir_errors, _sem_errors) = lower_mir(source);
-    assert!(mir_errors.is_empty(), "unexpected MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
-    let fnames: Vec<_> = functions.iter().map(|f| f.name.clone().unwrap_or_default()).collect();
-    assert!(fnames.iter().any(|n| n == "shahin_main"), "expected shahin_main, got: {:?}", fnames);
+    let fnames: Vec<_> = functions
+        .iter()
+        .map(|f| f.name.clone().unwrap_or_default())
+        .collect();
+    assert!(
+        fnames.iter().any(|n| n == "shahin_main"),
+        "expected shahin_main, got: {:?}",
+        fnames
+    );
 }

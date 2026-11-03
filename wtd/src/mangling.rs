@@ -58,7 +58,10 @@ pub fn mangle_name(fn_key: &str, types: &[ShahinType]) -> String {
 pub fn mangle_name_from_map(fn_key: &str, typevar_map: &HashMap<usize, ShahinType>) -> String {
     let mut sorted: Vec<_> = typevar_map.iter().collect();
     sorted.sort_by_key(|(k, _)| *k);
-    let suffix: Vec<String> = sorted.iter().map(|(_, t)| shahin_type_encoding(t)).collect();
+    let suffix: Vec<String> = sorted
+        .iter()
+        .map(|(_, t)| shahin_type_encoding(t))
+        .collect();
     format!("{}__{}", fn_key, suffix.join("_"))
 }
 
@@ -84,7 +87,12 @@ pub fn mangle_const_expr(expr: &ConstExpr) -> String {
                 crate::const_eval::ConstBinaryOp::Gt => "gt",
                 crate::const_eval::ConstBinaryOp::Ge => "ge",
             };
-            format!("{}_{}_{}", op_str, mangle_const_expr(left), mangle_const_expr(right))
+            format!(
+                "{}_{}_{}",
+                op_str,
+                mangle_const_expr(left),
+                mangle_const_expr(right)
+            )
         }
     }
 }
@@ -347,7 +355,7 @@ mod tests {
         );
         let arr_name_then_value = ShahinType::Array(
             Box::new(ShahinType::Number),
-            Some(ConstExpr::Literal(ConstValue::Int(8))),  // same after substitution
+            Some(ConstExpr::Literal(ConstValue::Int(8))), // same after substitution
         );
         assert_eq!(
             shahin_type_encoding(&arr_direct),
@@ -362,9 +370,6 @@ mod tests {
             Box::new(ShahinType::Number),
             Some(ConstExpr::Literal(ConstValue::Int(8))),
         );
-        assert_ne!(
-            shahin_type_encoding(&dynamic),
-            shahin_type_encoding(&fixed)
-        );
+        assert_ne!(shahin_type_encoding(&dynamic), shahin_type_encoding(&fixed));
     }
 }

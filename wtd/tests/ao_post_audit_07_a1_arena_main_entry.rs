@@ -47,13 +47,20 @@ fn a1_main_becomes_shahin_main_and_entry() {
         }
     "#;
     let (functions, mir_errors) = lower_arena_mir(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
     let main_fn = functions
         .iter()
         .find(|f| f.name.as_deref() == Some("shahin_main"))
         .expect("expected shahin_main entry function");
-    assert!(main_fn.is_entry, "shahin_main must be marked FunctionKind::Entry (is_entry)");
+    assert!(
+        main_fn.is_entry,
+        "shahin_main must be marked FunctionKind::Entry (is_entry)"
+    );
 }
 
 #[test]
@@ -64,7 +71,11 @@ fn a1_arabic_variant_rasmiya_entry() {
         }
     "#;
     let (functions, mir_errors) = lower_arena_mir(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     let main_fn = functions
         .iter()
         .find(|f| f.name.as_deref() == Some("shahin_main"))
@@ -80,7 +91,11 @@ fn a1_raseeha_variant_entry() {
         }
     "#;
     let (functions, mir_errors) = lower_arena_mir(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     let main_fn = functions
         .iter()
         .find(|f| f.name.as_deref() == Some("shahin_main"))

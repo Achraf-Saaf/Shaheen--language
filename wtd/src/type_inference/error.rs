@@ -83,23 +83,22 @@ pub enum CompoundType {
         params: Vec<TypeTerm>,
         ret: Box<TypeTerm>,
     },
+    /// Extern function type; call-site safety is part of its type identity.
+    UnsafeFunction {
+        params: Vec<TypeTerm>,
+        ret: Box<TypeTerm>,
+    },
     /// Array type: [element; optional_length]
     Array {
         element: Box<TypeTerm>,
         len: Option<usize>,
     },
     /// Reference type: &T or &mut T
-    Reference {
-        inner: Box<TypeTerm>,
-        mutable: bool,
-    },
+    Reference { inner: Box<TypeTerm>, mutable: bool },
     /// Optional type (nullable)
     Optional(Box<TypeTerm>),
     /// Named type with optional type arguments (struct, enum, generic)
-    Named {
-        name: String,
-        args: Vec<TypeTerm>,
-    },
+    Named { name: String, args: Vec<TypeTerm> },
     /// Pointer type: *T
     Pointer(Box<TypeTerm>),
     /// Trait object: dyn Trait
@@ -167,6 +166,9 @@ impl TypeTerm {
             TypeTerm::Compound(CompoundType::Function { params, ret }) => {
                 ret.occurs(var_id) || params.iter().any(|p| p.occurs(var_id))
             }
+            TypeTerm::Compound(CompoundType::UnsafeFunction { params, ret }) => {
+                ret.occurs(var_id) || params.iter().any(|p| p.occurs(var_id))
+            }
             TypeTerm::Compound(CompoundType::Array { element, .. }) => element.occurs(var_id),
             TypeTerm::Compound(CompoundType::Reference { inner, .. }) => inner.occurs(var_id),
             TypeTerm::Compound(CompoundType::Optional(inner)) => inner.occurs(var_id),
@@ -180,9 +182,9 @@ impl TypeTerm {
             TypeTerm::Compound(CompoundType::NamedStruct { fields, .. }) => {
                 fields.iter().any(|(_, t)| t.occurs(var_id))
             }
-            TypeTerm::Compound(CompoundType::NamedEnum { variants, .. }) => {
-                variants.iter().any(|(_, ts)| ts.iter().any(|t| t.occurs(var_id)))
-            }
+            TypeTerm::Compound(CompoundType::NamedEnum { variants, .. }) => variants
+                .iter()
+                .any(|(_, ts)| ts.iter().any(|t| t.occurs(var_id))),
             _ => false,
         }
     }
@@ -206,6 +208,12 @@ impl TypeTerm {
             }
             TypeTerm::Compound(CompoundType::Function { params, ret }) => {
                 TypeTerm::Compound(CompoundType::Function {
+                    params: params.iter().map(|p| p.apply_subst(subst)).collect(),
+                    ret: Box::new(ret.apply_subst(subst)),
+                })
+            }
+            TypeTerm::Compound(CompoundType::UnsafeFunction { params, ret }) => {
+                TypeTerm::Compound(CompoundType::UnsafeFunction {
                     params: params.iter().map(|p| p.apply_subst(subst)).collect(),
                     ret: Box::new(ret.apply_subst(subst)),
                 })
@@ -237,27 +245,34 @@ impl TypeTerm {
             TypeTerm::Compound(CompoundType::Future(inner)) => {
                 TypeTerm::Compound(CompoundType::Future(Box::new(inner.apply_subst(subst))))
             }
-            TypeTerm::Compound(CompoundType::EnumVariant { enum_name, variant_name }) => {
-                TypeTerm::Compound(CompoundType::EnumVariant {
-                    enum_name: enum_name.clone(),
-                    variant_name: variant_name.clone(),
-                })
-            }
+            TypeTerm::Compound(CompoundType::EnumVariant {
+                enum_name,
+                variant_name,
+            }) => TypeTerm::Compound(CompoundType::EnumVariant {
+                enum_name: enum_name.clone(),
+                variant_name: variant_name.clone(),
+            }),
             TypeTerm::Compound(CompoundType::Region(inner)) => {
                 TypeTerm::Compound(CompoundType::Region(Box::new(inner.apply_subst(subst))))
             }
             TypeTerm::Compound(CompoundType::NamedStruct { name, fields }) => {
                 TypeTerm::Compound(CompoundType::NamedStruct {
                     name: name.clone(),
-                    fields: fields.iter().map(|(n, t)| (n.clone(), t.apply_subst(subst))).collect(),
+                    fields: fields
+                        .iter()
+                        .map(|(n, t)| (n.clone(), t.apply_subst(subst)))
+                        .collect(),
                 })
             }
             TypeTerm::Compound(CompoundType::NamedEnum { name, variants }) => {
                 TypeTerm::Compound(CompoundType::NamedEnum {
                     name: name.clone(),
-                    variants: variants.iter().map(|(n, ts)| {
-                        (n.clone(), ts.iter().map(|t| t.apply_subst(subst)).collect())
-                    }).collect(),
+                    variants: variants
+                        .iter()
+                        .map(|(n, ts)| {
+                            (n.clone(), ts.iter().map(|t| t.apply_subst(subst)).collect())
+                        })
+                        .collect(),
                 })
             }
             TypeTerm::Marker(_) => self.clone(),
@@ -274,6 +289,16 @@ impl fmt::Display for TypeTerm {
             TypeTerm::Unknown => write!(f, "?"),
             TypeTerm::Compound(CompoundType::Function { params, ret }) => {
                 write!(f, "داله(")?;
+                for (i, p) in params.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", p)?;
+                }
+                write!(f, ") -> {}", ret)
+            }
+            TypeTerm::Compound(CompoundType::UnsafeFunction { params, ret }) => {
+                write!(f, "UnsafeFn(")?;
                 for (i, p) in params.iter().enumerate() {
                     if i > 0 {
                         write!(f, ", ")?;
@@ -318,7 +343,10 @@ impl fmt::Display for TypeTerm {
             TypeTerm::Compound(CompoundType::Future(inner)) => {
                 write!(f, "مستقبل[{}]", inner)
             }
-            TypeTerm::Compound(CompoundType::EnumVariant { enum_name, variant_name }) => {
+            TypeTerm::Compound(CompoundType::EnumVariant {
+                enum_name,
+                variant_name,
+            }) => {
                 write!(f, "{}::{}", enum_name, variant_name)
             }
             TypeTerm::Compound(CompoundType::Region(inner)) => {
@@ -327,7 +355,9 @@ impl fmt::Display for TypeTerm {
             TypeTerm::Compound(CompoundType::NamedStruct { name, fields }) => {
                 write!(f, "هيكل {} {{ ", name)?;
                 for (i, (n, t)) in fields.iter().enumerate() {
-                    if i > 0 { write!(f, ", ")?; }
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
                     write!(f, "{}: {}", n, t)?;
                 }
                 write!(f, " }}")
@@ -335,12 +365,16 @@ impl fmt::Display for TypeTerm {
             TypeTerm::Compound(CompoundType::NamedEnum { name, variants }) => {
                 write!(f, "نوع {} {{ ", name)?;
                 for (i, (n, ts)) in variants.iter().enumerate() {
-                    if i > 0 { write!(f, ", ")?; }
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
                     write!(f, "{}", n)?;
                     if !ts.is_empty() {
                         write!(f, "(")?;
                         for (j, t) in ts.iter().enumerate() {
-                            if j > 0 { write!(f, ", ")?; }
+                            if j > 0 {
+                                write!(f, ", ")?;
+                            }
                             write!(f, "{}", t)?;
                         }
                         write!(f, ")")?;
@@ -431,10 +465,7 @@ pub enum TypeError {
     /// Unsolved type variable
     UnsolvedTypeVar(usize),
     /// Occurs check failure (infinite type)
-    OccursCheck {
-        var_id: usize,
-        occurs_in: TypeTerm,
-    },
+    OccursCheck { var_id: usize, occurs_in: TypeTerm },
     /// Trait not implemented
     TraitNotImplemented {
         type_name: String,
@@ -453,8 +484,16 @@ pub enum TypeError {
 impl fmt::Display for TypeError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            TypeError::Mismatch { expected, found, origin } => {
-                write!(f, "نوع غير متطابق في {}: متوقع {}, وجد {}", origin, expected, found)
+            TypeError::Mismatch {
+                expected,
+                found,
+                origin,
+            } => {
+                write!(
+                    f,
+                    "نوع غير متطابق في {}: متوقع {}, وجد {}",
+                    origin, expected, found
+                )
             }
             TypeError::UnsolvedTypeVar(id) => {
                 write!(f, "لا يمكن استنتاج نوع المتغير α{}", id)
@@ -466,7 +505,10 @@ impl fmt::Display for TypeError {
                     var_id, occurs_in
                 )
             }
-            TypeError::TraitNotImplemented { type_name, trait_name } => {
+            TypeError::TraitNotImplemented {
+                type_name,
+                trait_name,
+            } => {
                 write!(f, "النوع {} لا يطبق السمة {}", type_name, trait_name)
             }
             TypeError::CyclicTypeVar(vars) => {

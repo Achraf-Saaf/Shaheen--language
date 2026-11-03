@@ -13,9 +13,11 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 use crate::ast::Span;
-use crate::diagnostic::{Diagnostic, DiagnosticCategory, ErrorCode, Label, LabelStyle, Severity, error_codes};
-use crate::lsp::analysis::{ToolingDiagnostic, ToolingRange, ToolingSeverity, ToolingRelatedInfo};
-use crate::type_inference::error::{ConstraintOrigin, TypeTerm, TypeError};
+use crate::diagnostic::{
+    error_codes, Diagnostic, DiagnosticCategory, ErrorCode, Label, LabelStyle, Severity,
+};
+use crate::lsp::analysis::{ToolingDiagnostic, ToolingRange, ToolingRelatedInfo, ToolingSeverity};
+use crate::type_inference::error::{ConstraintOrigin, TypeError, TypeTerm};
 use std::fmt;
 
 // ── Stable Diagnostic Codes ────────────────────────────────────────────
@@ -170,11 +172,15 @@ impl TypeDiagnosticCode {
             Self::AssociatedTypeNotResolved => SemanticClassification::AssociatedTypeNotResolved,
             Self::MethodNotFound => SemanticClassification::MethodNotFound,
             Self::MultipleApplicableMethods => SemanticClassification::MultipleApplicableMethods,
-            Self::TraitMethodExistsButBoundUnsatisfied => SemanticClassification::TraitMethodExistsButBoundUnsatisfied,
+            Self::TraitMethodExistsButBoundUnsatisfied => {
+                SemanticClassification::TraitMethodExistsButBoundUnsatisfied
+            }
             Self::GenericArityMismatch => SemanticClassification::GenericArityMismatch,
             Self::GenericBoundNotSatisfied => SemanticClassification::GenericBoundNotSatisfied,
             Self::CannotInferGeneric => SemanticClassification::CannotInferGeneric,
-            Self::UnknownIsGenuinelyUnresolved => SemanticClassification::UnknownGenuinelyUnresolved,
+            Self::UnknownIsGenuinelyUnresolved => {
+                SemanticClassification::UnknownGenuinelyUnresolved
+            }
             Self::UnsolvedTypeVar => SemanticClassification::UnsolvedTypeVar,
             Self::OccursCheck => SemanticClassification::OccursCheck,
             Self::CyclicTypeVar => SemanticClassification::CyclicTypeVar,
@@ -256,7 +262,12 @@ impl TypeDiagnostic {
         self
     }
 
-    pub fn with_related(mut self, span: Span, message: impl Into<String>, style: RelatedSpanStyle) -> Self {
+    pub fn with_related(
+        mut self,
+        span: Span,
+        message: impl Into<String>,
+        style: RelatedSpanStyle,
+    ) -> Self {
         self.related.push(RelatedSpan {
             span,
             message: message.into(),
@@ -288,7 +299,11 @@ impl fmt::Display for TypeDiagnostic {
 impl From<TypeError> for TypeDiagnostic {
     fn from(err: TypeError) -> Self {
         match err {
-            TypeError::Mismatch { expected, found, origin } => {
+            TypeError::Mismatch {
+                expected,
+                found,
+                origin,
+            } => {
                 let msg = format!(
                     "نوع غير متطابق في {}: متوقع `{}`، وجد `{}`",
                     origin, expected, found
@@ -309,7 +324,10 @@ impl From<TypeError> for TypeDiagnostic {
                 );
                 TypeDiagnostic::new(TypeDiagnosticCode::OccursCheck, msg)
             }
-            TypeError::TraitNotImplemented { type_name, trait_name } => {
+            TypeError::TraitNotImplemented {
+                type_name,
+                trait_name,
+            } => {
                 let msg = format!(
                     "النوع `{}` لا يطبق السمة `{}` المطلوبة",
                     type_name, trait_name
@@ -381,17 +399,22 @@ impl TypeDiagnostic {
             Severity::Help => ToolingSeverity::Help,
         };
 
-        let range = self.primary_span.map(|s| {
-            ToolingRange::new(
-                (s.start.line as u32).saturating_sub(1), // 1-based → 0-based
-                (s.start.column as u32).saturating_sub(1),
-                (s.end.line as u32).saturating_sub(1),
-                (s.end.column as u32).saturating_sub(1),
-            )
-        }).unwrap_or_else(|| ToolingRange::new(0, 0, 0, 0));
+        let range = self
+            .primary_span
+            .map(|s| {
+                ToolingRange::new(
+                    (s.start.line as u32).saturating_sub(1), // 1-based → 0-based
+                    (s.start.column as u32).saturating_sub(1),
+                    (s.end.line as u32).saturating_sub(1),
+                    (s.end.column as u32).saturating_sub(1),
+                )
+            })
+            .unwrap_or_else(|| ToolingRange::new(0, 0, 0, 0));
 
-        let related = self.related.iter().map(|r| {
-            ToolingRelatedInfo {
+        let related = self
+            .related
+            .iter()
+            .map(|r| ToolingRelatedInfo {
                 message: r.message.clone(),
                 range: ToolingRange::new(
                     (r.span.start.line as u32).saturating_sub(1),
@@ -399,8 +422,8 @@ impl TypeDiagnostic {
                     (r.span.end.line as u32).saturating_sub(1),
                     (r.span.end.column as u32).saturating_sub(1),
                 ),
-            }
-        }).collect();
+            })
+            .collect();
 
         let mut diag = ToolingDiagnostic {
             severity,
@@ -435,7 +458,11 @@ impl TypeDiagnostic {
         TypeDiagnostic::new(TypeDiagnosticCode::TraitNotImplemented, msg)
     }
 
-    pub fn trait_method_missing(trait_name: String, method_name: String, type_name: String) -> Self {
+    pub fn trait_method_missing(
+        trait_name: String,
+        method_name: String,
+        type_name: String,
+    ) -> Self {
         let msg = format!(
             "الدالة `{}` مطلوبة في السمة `{}` لكنها غير موجودة في النوع `{}`",
             method_name, trait_name, type_name
@@ -448,8 +475,10 @@ impl TypeDiagnostic {
             "النوع `{}` لا يطبق السمة الأم `{}` المطلوبة للسمة `{}`",
             type_name, super_trait, trait_name
         );
-        TypeDiagnostic::new(TypeDiagnosticCode::SuperTraitMissing, msg)
-            .with_note(format!("السمة `{}` تتطلب `{}` كحد أدنى", trait_name, super_trait))
+        TypeDiagnostic::new(TypeDiagnosticCode::SuperTraitMissing, msg).with_note(format!(
+            "السمة `{}` تتطلب `{}` كحد أدنى",
+            trait_name, super_trait
+        ))
     }
 
     pub fn associated_type_missing(trait_name: String, assoc_name: String) -> Self {
@@ -460,7 +489,12 @@ impl TypeDiagnostic {
         TypeDiagnostic::new(TypeDiagnosticCode::AssociatedTypeMissing, msg)
     }
 
-    pub fn associated_type_mismatch(trait_name: String, assoc_name: String, expected: String, found: String) -> Self {
+    pub fn associated_type_mismatch(
+        trait_name: String,
+        assoc_name: String,
+        expected: String,
+        found: String,
+    ) -> Self {
         let msg = format!(
             "عدم تطابق النوع المرتبط `{}` في السمة `{}`: متوقع `{}`، وجد `{}`",
             assoc_name, trait_name, expected, found
@@ -470,7 +504,11 @@ impl TypeDiagnostic {
             .with_note(format!("النوع الموجود: {}", found))
     }
 
-    pub fn associated_type_not_resolved(trait_name: String, type_name: String, assoc_name: String) -> Self {
+    pub fn associated_type_not_resolved(
+        trait_name: String,
+        type_name: String,
+        assoc_name: String,
+    ) -> Self {
         let msg = format!(
             "تعذر حل النوع المرتبط `{}::` `{}` — لا يوجد تطبيق صالح",
             type_name, assoc_name
@@ -487,7 +525,11 @@ impl TypeDiagnostic {
         TypeDiagnostic::new(TypeDiagnosticCode::MethodNotFound, msg)
     }
 
-    pub fn method_found_via_super_trait(type_name: String, method_name: String, via_trait: String) -> Self {
+    pub fn method_found_via_super_trait(
+        type_name: String,
+        method_name: String,
+        via_trait: String,
+    ) -> Self {
         let msg = format!(
             "الدالة `{}` موجودة في النوع `{}` عبر السمة الأم `{}`",
             method_name, type_name, via_trait
@@ -504,10 +546,7 @@ impl TypeDiagnostic {
     }
 
     pub fn generic_bound_not_satisfied(type_name: String, bound: String) -> Self {
-        let msg = format!(
-            "الحد `{}` غير محقق للنوع `{}`",
-            bound, type_name
-        );
+        let msg = format!("الحد `{}` غير محقق للنوع `{}`", bound, type_name);
         TypeDiagnostic::new(TypeDiagnosticCode::GenericBoundNotSatisfied, msg)
     }
 
@@ -534,7 +573,7 @@ impl TypeDiagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::type_inference::error::{PrimitiveType, TypeTerm, ConstraintOrigin};
+    use crate::type_inference::error::{ConstraintOrigin, PrimitiveType, TypeTerm};
 
     #[test]
     fn test_code_stability() {
@@ -600,13 +639,20 @@ mod tests {
     fn test_unknown_is_genuinely_unresolved() {
         let td = TypeDiagnostic::unknown_genuinely_unresolved("Future غير مدعوم".into());
         assert_eq!(td.code, TypeDiagnosticCode::UnknownIsGenuinelyUnresolved);
-        assert_eq!(td.classification(), SemanticClassification::UnknownGenuinelyUnresolved);
+        assert_eq!(
+            td.classification(),
+            SemanticClassification::UnknownGenuinelyUnresolved
+        );
         assert!(td.notes.iter().any(|n| n.contains("ليس خطأ داخليًا")));
     }
 
     #[test]
     fn test_method_found_via_super_trait_is_note() {
-        let td = TypeDiagnostic::method_found_via_super_trait("person".into(), "print".into(), "Printable".into());
+        let td = TypeDiagnostic::method_found_via_super_trait(
+            "person".into(),
+            "print".into(),
+            "Printable".into(),
+        );
         assert_eq!(td.severity, Severity::Note);
         assert_eq!(td.code, TypeDiagnosticCode::MethodFoundViaSuperTrait);
     }
@@ -667,7 +713,8 @@ mod tests {
             TypeTerm::Primitive(PrimitiveType::Number),
             TypeTerm::Primitive(PrimitiveType::Str),
             ConstraintOrigin::Assignment,
-        ).with_span(span);
+        )
+        .with_span(span);
 
         assert_eq!(td.primary_span, Some(span));
 

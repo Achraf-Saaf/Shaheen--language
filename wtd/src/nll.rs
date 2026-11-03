@@ -95,7 +95,7 @@ impl NllAnalyzer {
                         // Uses in rvalue
                         self.collect_rvalue_uses(rvalue, &mut gen[i], &kill[i]);
                     }
-                    Instruction::Drop(place) => {
+                    Instruction::Drop(place, _) => {
                         let use_id = place.local();
                         if !kill[i].contains(&use_id) {
                             gen[i].insert(use_id);
@@ -117,10 +117,27 @@ impl NllAnalyzer {
             changed = false;
             // Iterate backwards for faster convergence in liveness
             for i in (0..num_blocks).rev() {
+                let block = &mir.blocks[i];
                 // LiveOut[i] = Union(LiveIn[succ] for all succ in successors(i))
                 let mut new_live_out = HashSet::new();
                 for &succ in cfg.successors(i) {
-                    new_live_out.extend(live_in[succ].iter().cloned());
+                    let mut successor_live = live_in[succ].clone();
+                    // A call destination becomes initialized only on its
+                    // normal-return edge. It is therefore a definition for
+                    // liveness on that edge (but not on a distinct unwind
+                    // edge). Without this edge kill, a later use of the result
+                    // flows backward through its defining call and suppresses
+                    // last-use drops for the result's later Copy uses.
+                    if let Terminator::Call {
+                        destination: Some((place, target)),
+                        ..
+                    } = &block.terminator
+                    {
+                        if *target == succ && place.is_simple() {
+                            successor_live.remove(&place.local());
+                        }
+                    }
+                    new_live_out.extend(successor_live);
                 }
 
                 if new_live_out != live_out[i] {
@@ -166,10 +183,18 @@ impl NllAnalyzer {
                     gen.insert(id);
                 }
             }
-            Rvalue::FieldAccess { result_ty: _, object, .. } => {
+            Rvalue::FieldAccess {
+                result_ty: _,
+                object,
+                ..
+            } => {
                 self.collect_operand_uses(object, gen, kill);
             }
-            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+            Rvalue::StructConstruct {
+                result_ty: _,
+                fields,
+                ..
+            } => {
                 for (_, op) in fields {
                     self.collect_operand_uses(op, gen, kill);
                 }
@@ -181,7 +206,12 @@ impl NllAnalyzer {
                     gen.insert(id);
                 }
             }
-            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            Rvalue::VirtualCall {
+                receiver,
+                vtable,
+                args,
+                ..
+            } => {
                 self.collect_place_uses(receiver, gen, kill);
                 self.collect_place_uses(vtable, gen, kill);
                 for arg in args {
@@ -358,7 +388,7 @@ impl NllAnalyzer {
                 // Add uses to live set
                 live.extend(used_locals);
             }
-            Instruction::Drop(place) => {
+            Instruction::Drop(place, _) => {
                 let id = place.local();
                 self.update_last_use(id, loc);
                 live.insert(id);
@@ -379,10 +409,18 @@ impl NllAnalyzer {
             Rvalue::Borrow(_, _, place) => {
                 locals.push(place.local());
             }
-            Rvalue::FieldAccess { result_ty: _, object, .. } => {
+            Rvalue::FieldAccess {
+                result_ty: _,
+                object,
+                ..
+            } => {
                 Self::collect_used_locals_from_operand(object, locals);
             }
-            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+            Rvalue::StructConstruct {
+                result_ty: _,
+                fields,
+                ..
+            } => {
                 for (_, op) in fields {
                     Self::collect_used_locals_from_operand(op, locals);
                 }
@@ -390,7 +428,12 @@ impl NllAnalyzer {
             Rvalue::Dereference(_, place) => {
                 locals.push(place.local());
             }
-            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            Rvalue::VirtualCall {
+                receiver,
+                vtable,
+                args,
+                ..
+            } => {
                 locals.push(receiver.local());
                 locals.push(vtable.local());
                 for arg in args {
@@ -426,10 +469,18 @@ impl NllAnalyzer {
                 self.update_last_use(id, loc);
                 live.insert(id);
             }
-            Rvalue::FieldAccess { result_ty: _, object, .. } => {
+            Rvalue::FieldAccess {
+                result_ty: _,
+                object,
+                ..
+            } => {
                 self.track_operand_last_uses(object, loc, live);
             }
-            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+            Rvalue::StructConstruct {
+                result_ty: _,
+                fields,
+                ..
+            } => {
                 for (_, op) in fields {
                     self.track_operand_last_uses(op, loc, live);
                 }
@@ -440,7 +491,12 @@ impl NllAnalyzer {
                 self.update_last_use(id, loc);
                 live.insert(id);
             }
-            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            Rvalue::VirtualCall {
+                receiver,
+                vtable,
+                args,
+                ..
+            } => {
                 let id = receiver.local();
                 self.update_last_use(id, loc);
                 live.insert(id);
@@ -506,27 +562,48 @@ impl NllAnalyzer {
                 }
             }
 
-            if let Some(holder_local) = ref_holder {
-                // Borrow ends at the last use of the reference holder
-                if let Some(last_use) = self.last_use.get(&holder_local) {
-                    self.borrow_ends.insert(borrow_id, *last_use);
-                } else if let Some(last_use) = self.last_use.get(&borrow.place.local()) {
-                    // Fallback: last use of borrowed variable
-                    self.borrow_ends.insert(borrow_id, *last_use);
-                } else {
-                    // No use found — borrow ends at scope end
-                    if let Some(last_block) = mir.blocks.last() {
-                        self.borrow_ends.insert(
-                            borrow_id,
-                            Location {
-                                block: last_block.id,
-                                statement: last_block.instructions.len(),
-                            },
-                        );
+            // If the borrow result is copied into a user-visible local, track
+            // that local's lifetime instead of the short-lived temporary.
+            let mut ref_holder = ref_holder;
+            if let Some(temp) = ref_holder {
+                for (bid, block) in mir.blocks.iter().enumerate() {
+                    if bid != borrow.location.block {
+                        continue;
+                    }
+                    for (si, instr) in block.instructions.iter().enumerate() {
+                        if si <= borrow.location.statement {
+                            continue;
+                        }
+                        if let Instruction::Assign(place, rvalue) = instr {
+                            if let Rvalue::Use(_, op) = rvalue {
+                                let src_local = match op {
+                                    Operand::Copy(_, pl) | Operand::Move(_, pl) => Some(pl.local()),
+                                    _ => None,
+                                };
+                                if src_local == Some(temp) && place.local() != temp {
+                                    ref_holder = Some(place.local());
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if ref_holder != Some(temp) {
+                        break;
                     }
                 }
+            }
+
+            if let Some(holder_local) = ref_holder {
+                // Borrow ends at the last use of the reference holder.
+                // An unused borrow ends at its creation site (NLL last-use),
+                // never at the borrowed variable's own Drop.
+                if let Some(last_use) = self.last_use.get(&holder_local) {
+                    self.borrow_ends.insert(borrow_id, *last_use);
+                } else {
+                    self.borrow_ends.insert(borrow_id, borrow.location);
+                }
             } else {
-                // Could not find ref holder — fallback to last use of borrowed var
+                // Could not find ref holder — conservative: borrowed var's last use.
                 if let Some(last_use) = self.last_use.get(&borrow.place.local()) {
                     self.borrow_ends.insert(borrow_id, *last_use);
                 } else if let Some(last_block) = mir.blocks.last() {
@@ -686,45 +763,162 @@ impl NllAnalyzer {
 // Standalone Ownership Validation Functions
 // ========================================================================
 
+/// Where the second use of a moved place happened. One wording per host, so
+/// the same condition reads the same way wherever the MIR shape differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveUseContext {
+    Assignment,
+    CallArgument,
+    TailCallArgument,
+    ReturnValue,
+}
+
+/// A use-after-move found on MIR.
+///
+/// MIR instructions and `LocalDecl` carry no source spans, so the report names
+/// the place and the two MIR locations and deliberately carries **no** span —
+/// an honest absence, not a fabricated offset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveViolation {
+    pub local: LocalId,
+    /// The source name when lowering recorded one. `None` is a compiler
+    /// temporary, and the message says so instead of inventing a name.
+    pub name: Option<String>,
+    pub context: MoveUseContext,
+    pub used_at: Location,
+    /// Where the place was moved out. `None` when the detector knows the move
+    /// happened but not its site (the Polonius move state records only the
+    /// second use), which the message states plainly.
+    pub moved_at: Option<Location>,
+}
+
+impl MoveViolation {
+    pub fn message_ar(&self) -> String {
+        let subject = match &self.name {
+            Some(name) => format!("'{}'", name),
+            None => format!("قيمة مؤقتة للمترجم (#{})", self.local),
+        };
+        let host = match self.context {
+            MoveUseContext::Assignment => "استُخدم في تعليمة إسناد",
+            MoveUseContext::CallArgument => "مُرِّر وسيطًا لنداء",
+            MoveUseContext::TailCallArgument => "مُرِّر في نداء ذيلي",
+            MoveUseContext::ReturnValue => "أُعيد كقيمة إرجاع",
+        };
+        let prefix = format!(
+            "خطأ ملكية: استخدام متغير منقول (Moved Value) {} — {} في الكتلة {}/التعليمة {}",
+            subject, host, self.used_at.block, self.used_at.statement
+        );
+        match self.moved_at {
+            Some(moved_at) if moved_at == self.used_at => {
+                // A loop-carried move: the fixpoint re-enters the block with the
+                // move already in the IN set, and the move was made by this same
+                // MIR instruction on an earlier iteration.
+                format!(
+                    "{}، وهو الموضع نفسه الذي نُقل فيه في تكرار سابق من الحلقة",
+                    prefix
+                )
+            }
+            Some(moved_at) => format!(
+                "{} بعد نقله في الكتلة {}/التعليمة {}",
+                prefix, moved_at.block, moved_at.statement
+            ),
+            None => format!("{} بعد نقله سابقًا", prefix),
+        }
+    }
+}
+
+/// Register a second use of `local` when it was already moved at this point.
+fn push_use_after_move(
+    violations: &mut Vec<MoveViolation>,
+    moved_locals: &HashMap<LocalId, Location>,
+    local: LocalId,
+    context: MoveUseContext,
+    used_at: Location,
+) {
+    if let Some(moved_at) = moved_locals.get(&local) {
+        violations.push(MoveViolation {
+            local,
+            name: None,
+            context,
+            used_at,
+            moved_at: Some(*moved_at),
+        });
+    }
+}
+
 /// Helper to check operand for moved values
 fn check_operand_for_moves(
     rvalue: &Rvalue,
     moved_locals: &HashMap<LocalId, Location>,
     location: Location,
-    errors: &mut Vec<String>,
+    context: MoveUseContext,
+    violations: &mut Vec<MoveViolation>,
 ) {
     match rvalue {
         Rvalue::Use(_, op) => {
             if let Operand::Move(_, place) = op {
-                let local = place.local();
-                if let Some(move_loc) = moved_locals.get(&local) {
-                    errors.push(format!(
-                        "Use of moved value: local {} at {:?} was moved at {:?}",
-                        local, location, move_loc
-                    ));
-                }
+                push_use_after_move(violations, moved_locals, place.local(), context, location);
             }
         }
         Rvalue::BinaryOp(_, _, lhs, rhs) => {
-            check_operand_for_moves(&Rvalue::Use(operand_type_id(lhs), lhs.clone()), moved_locals, location, errors);
-            check_operand_for_moves(&Rvalue::Use(operand_type_id(rhs), rhs.clone()), moved_locals, location, errors);
+            check_operand_for_moves(
+                &Rvalue::Use(operand_type_id(lhs), lhs.clone()),
+                moved_locals,
+                location,
+                context,
+                violations,
+            );
+            check_operand_for_moves(
+                &Rvalue::Use(operand_type_id(rhs), rhs.clone()),
+                moved_locals,
+                location,
+                context,
+                violations,
+            );
         }
         Rvalue::UnaryOp(_, _, op) => {
-            check_operand_for_moves(&Rvalue::Use(operand_type_id(op), op.clone()), moved_locals, location, errors);
+            check_operand_for_moves(
+                &Rvalue::Use(operand_type_id(op), op.clone()),
+                moved_locals,
+                location,
+                context,
+                violations,
+            );
         }
         Rvalue::Cast(_, op, _) => {
-            check_operand_for_moves(&Rvalue::Use(operand_type_id(op), op.clone()), moved_locals, location, errors);
+            check_operand_for_moves(
+                &Rvalue::Use(operand_type_id(op), op.clone()),
+                moved_locals,
+                location,
+                context,
+                violations,
+            );
         }
-        Rvalue::FieldAccess { result_ty: _, object, .. } => {
-            check_operand_for_moves(&Rvalue::Use(operand_type_id(object), object.clone()), moved_locals, location, errors);
+        Rvalue::FieldAccess {
+            result_ty: _,
+            object,
+            ..
+        } => {
+            check_operand_for_moves(
+                &Rvalue::Use(operand_type_id(object), object.clone()),
+                moved_locals,
+                location,
+                context,
+                violations,
+            );
         }
-        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+        Rvalue::StructConstruct {
+            result_ty: _,
+            fields,
+            ..
+        } => {
             for (_, field_op) in fields {
                 check_operand_for_moves(
                     &Rvalue::Use(operand_type_id(field_op), field_op.clone()),
                     moved_locals,
                     location,
-                    errors,
+                    context,
+                    violations,
                 );
             }
         }
@@ -734,7 +928,8 @@ fn check_operand_for_moves(
                 &Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), place.clone())),
                 moved_locals,
                 location,
-                errors,
+                context,
+                violations,
             );
         }
         Rvalue::VirtualCall { receiver, args, .. } => {
@@ -743,13 +938,36 @@ fn check_operand_for_moves(
                 &Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), receiver.clone())),
                 moved_locals,
                 location,
-                errors,
+                context,
+                violations,
             );
             // Check args for moves
             for arg in args {
-                check_operand_for_moves(&Rvalue::Use(operand_type_id(arg), arg.clone()), moved_locals, location, errors);
+                check_operand_for_moves(
+                    &Rvalue::Use(operand_type_id(arg), arg.clone()),
+                    moved_locals,
+                    location,
+                    context,
+                    violations,
+                );
             }
         }
+    }
+}
+
+/// Record a WHOLE-local move into the legacy `moved_locals` map. Projected
+/// (`x.f`) moves are intentionally NOT recorded here: this map is keyed by
+/// `LocalId`, so recording a partial move would falsely mark the whole local
+/// moved and reject subsequent legal reads of sibling fields (F-PMF3). The
+/// projection-level obligations are adjudicated by the projection-aware
+/// ownership Gate (OGA-UAM / DBLFREE).
+fn record_whole_local_move(
+    moved_locals: &mut HashMap<LocalId, Location>,
+    place: &Place,
+    location: Location,
+) {
+    if place.projection().is_empty() {
+        moved_locals.insert(place.local(), location);
     }
 }
 
@@ -762,36 +980,44 @@ fn record_moves_in_rvalue(
     match rvalue {
         Rvalue::Use(_, op) => {
             if let Operand::Move(_, src_place) = op {
-                moved_locals.insert(src_place.local(), location);
+                record_whole_local_move(moved_locals, src_place, location);
             }
         }
         Rvalue::BinaryOp(_, _, lhs, rhs) => {
             if let Operand::Move(_, p) = lhs {
-                moved_locals.insert(p.local(), location);
+                record_whole_local_move(moved_locals, p, location);
             }
             if let Operand::Move(_, p) = rhs {
-                moved_locals.insert(p.local(), location);
+                record_whole_local_move(moved_locals, p, location);
             }
         }
         Rvalue::UnaryOp(_, _, op) => {
             if let Operand::Move(_, p) = op {
-                moved_locals.insert(p.local(), location);
+                record_whole_local_move(moved_locals, p, location);
             }
         }
         Rvalue::Cast(_, op, _) => {
             if let Operand::Move(_, p) = op {
-                moved_locals.insert(p.local(), location);
+                record_whole_local_move(moved_locals, p, location);
             }
         }
-        Rvalue::FieldAccess { result_ty: _, object, .. } => {
+        Rvalue::FieldAccess {
+            result_ty: _,
+            object,
+            ..
+        } => {
             if let Operand::Move(_, p) = object {
-                moved_locals.insert(p.local(), location);
+                record_whole_local_move(moved_locals, p, location);
             }
         }
-        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+        Rvalue::StructConstruct {
+            result_ty: _,
+            fields,
+            ..
+        } => {
             for (_, op) in fields {
                 if let Operand::Move(_, p) = op {
-                    moved_locals.insert(p.local(), location);
+                    record_whole_local_move(moved_locals, p, location);
                 }
             }
         }
@@ -799,21 +1025,95 @@ fn record_moves_in_rvalue(
         Rvalue::VirtualCall { receiver, args, .. } => {
             // VirtualCall may move the receiver
             if let Operand::Move(_, p) = &Operand::Move(TypeId(0), receiver.clone()) {
-                moved_locals.insert(p.local(), location);
+                record_whole_local_move(moved_locals, p, location);
             }
             // Check args for moves
             for arg in args {
                 if let Operand::Move(_, p) = arg {
-                    moved_locals.insert(p.local(), location);
+                    record_whole_local_move(moved_locals, p, location);
                 }
             }
         }
     }
 }
 
-/// التحقق من استخدام القيم المنقولة - Validate move semantics
-pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
-    let mut errors = Vec::new();
+/// التحقق من استخدام القيم المنقولة — Detect every second use of a moved place.
+///
+/// This is the single detector for the condition "a place was used after it was
+/// moved". Two analyses answer it today: this module's whole-local fixpoint and
+/// the Polonius projection-aware move state; [`validate_move_violations`] merges
+/// both, so callers see ONE condition with ONE code (`OWN_USE_AFTER_MOVE`,
+/// `E30003`) and one Arabic wording. [`validate_moves`] is only a message
+/// adapter for APIs that still speak `Vec<String>`.
+pub fn validate_move_violations(mir: &MirFunction) -> Vec<MoveViolation> {
+    let db = FactDatabase::build_from_mir(mir);
+    validate_move_violations_with_db(mir, &db)
+}
+
+/// Same as [`validate_move_violations`] with an already-built fact database.
+pub fn validate_move_violations_with_db(
+    mir: &MirFunction,
+    db: &FactDatabase,
+) -> Vec<MoveViolation> {
+    let mut violations = dataflow_move_violations(mir);
+
+    // The Polonius pass tracks moves by PLACE, so it sees a whole read after a
+    // field move (and a field read after a whole move) that the whole-local map
+    // cannot. It records only the second use, so `moved_at` stays `None`.
+    for error in PoloniusEngine::new(db).analyze(mir) {
+        if error.kind != crate::polonius::PoloniusErrorKind::UseAfterMove {
+            continue;
+        }
+        if violations
+            .iter()
+            .any(|v| v.local == error.variable && v.used_at == error.location)
+        {
+            continue;
+        }
+        violations.push(MoveViolation {
+            local: error.variable,
+            name: None,
+            context: move_context_at(mir, error.location),
+            used_at: error.location,
+            moved_at: None,
+        });
+    }
+
+    // Deterministic report order, one entry per (place, second-use site), then
+    // names resolved once. The dedup also collapses a place used twice inside
+    // one instruction (`move(z) + move(z)`) into one reported condition.
+    violations.sort_by_key(|v| (v.used_at.block, v.used_at.statement, v.local));
+    violations.dedup_by_key(|v| (v.used_at.block, v.used_at.statement, v.local));
+    for violation in &mut violations {
+        violation.name = mir
+            .locals
+            .get(violation.local)
+            .and_then(|decl| decl.name.clone());
+    }
+
+    violations
+}
+
+/// The host that carried the second use, read off the MIR position.
+fn move_context_at(mir: &MirFunction, location: Location) -> MoveUseContext {
+    let Some(block) = mir.blocks.get(location.block) else {
+        return MoveUseContext::Assignment;
+    };
+    if location.statement < block.instructions.len() {
+        return MoveUseContext::Assignment;
+    }
+    match &block.terminator {
+        Terminator::Call { .. } => MoveUseContext::CallArgument,
+        Terminator::TailCall { .. } => MoveUseContext::TailCallArgument,
+        Terminator::Return { .. } => MoveUseContext::ReturnValue,
+        _ => MoveUseContext::Assignment,
+    }
+}
+
+/// The whole-local fixpoint. Projected moves are deliberately not recorded
+/// here (see [`record_whole_local_move`]); the Polonius merge covers them.
+fn dataflow_move_violations(mir: &MirFunction) -> Vec<MoveViolation> {
+    let mut violations = Vec::new();
 
     let cfg = mir.build_cfg();
     let n_blocks = mir.blocks.len();
@@ -843,7 +1143,13 @@ pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
 
                     // Validate operands before recording moves so the current move source is not
                     // reported as already moved at the same location.
-                    check_operand_for_moves(rvalue, &moved_locals, location, &mut errors);
+                    check_operand_for_moves(
+                        rvalue,
+                        &moved_locals,
+                        location,
+                        MoveUseContext::Assignment,
+                        &mut violations,
+                    );
 
                     // Record moves from Rvalue
                     record_moves_in_rvalue(rvalue, &mut moved_locals, location);
@@ -851,7 +1157,7 @@ pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
                     // Assignment removes the move
                     moved_locals.remove(&dest_local);
                 }
-                Instruction::Drop(_place) => {}
+                Instruction::Drop(_place, _) => {}
                 _ => {}
             }
         }
@@ -868,13 +1174,14 @@ pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
                 for arg in args {
                     if let Operand::Move(_, src_place) = arg {
                         let src_local = src_place.local();
-                        if let Some(prev_move) = moved_locals.get(&src_local) {
-                            errors.push(format!(
-                                "Use of moved value: local {} at {:?} (call arg) was already moved at {:?}",
-                                src_local, term_loc, prev_move
-                            ));
-                        }
-                        moved_locals.insert(src_local, term_loc);
+                        push_use_after_move(
+                            &mut violations,
+                            &moved_locals,
+                            src_local,
+                            MoveUseContext::CallArgument,
+                            term_loc,
+                        );
+                        record_whole_local_move(&mut moved_locals, src_place, term_loc);
                     }
                 }
                 if let Some((place, _)) = destination {
@@ -885,13 +1192,14 @@ pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
                 for op in std::iter::once(func).chain(args.iter()) {
                     if let Operand::Move(_, src_place) = op {
                         let src_local = src_place.local();
-                        if let Some(prev_move) = moved_locals.get(&src_local) {
-                            errors.push(format!(
-                                "Use of moved value: local {} at {:?} (tail call arg) was already moved at {:?}",
-                                src_local, term_loc, prev_move
-                            ));
-                        }
-                        moved_locals.insert(src_local, term_loc);
+                        push_use_after_move(
+                            &mut violations,
+                            &moved_locals,
+                            src_local,
+                            MoveUseContext::TailCallArgument,
+                            term_loc,
+                        );
+                        record_whole_local_move(&mut moved_locals, src_place, term_loc);
                     }
                 }
             }
@@ -942,7 +1250,17 @@ pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
         }
     }
 
-    errors
+    // Names are resolved by [`validate_move_violations_with_db`] after the merge.
+    violations
+}
+
+/// String adapter over [`validate_move_violations`] for the legacy APIs and
+/// callers that only consume messages.
+pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
+    validate_move_violations(mir)
+        .iter()
+        .map(MoveViolation::message_ar)
+        .collect()
 }
 
 /// التحقق من صحة الاستعارات - Validate borrows (NLL-aware)
@@ -1053,15 +1371,15 @@ pub fn validate_borrows(mir: &MirFunction) -> Vec<String> {
             match (kind_i, kind_j) {
                 (BorrowKind::Mutable, BorrowKind::Mutable) => {
                     errors.push(format!(
-                        "تعارض استعارة: لا يمكن إنشاء استعارة متغيرة مزدوجة للمكان (الأولى at {:?}, الثانية at {:?})",
-                        start_i, start_j
+                        "تعارض استعارة: لا يمكن إنشاء استعارة متغيرة مزدوجة للمكان (الأولى في {}، الثانية في {})",
+                        start_i.describe_ar(), start_j.describe_ar()
                     ));
                 }
                 (BorrowKind::Mutable, BorrowKind::Shared)
                 | (BorrowKind::Shared, BorrowKind::Mutable) => {
                     errors.push(format!(
-                        "تعارض استعارة: لا يمكن استعارة المكان كمتغير ومشترك في نفس الوقت (الأولى at {:?}, الثانية at {:?})",
-                        start_i, start_j
+                        "تعارض استعارة: لا يمكن استعارة المكان كمتغير ومشترك في نفس الوقت (الأولى في {}، الثانية في {})",
+                        start_i.describe_ar(), start_j.describe_ar()
                     ));
                 }
                 // Multiple shared borrows are OK
@@ -1078,7 +1396,7 @@ pub fn validate_borrows(mir: &MirFunction) -> Vec<String> {
                 statement: stmt_idx,
             };
 
-            if let Instruction::Drop(place) = instr {
+            if let Instruction::Drop(place, _) = instr {
                 let local = place.local();
                 for (_, borrow_local, _, borrow_start, borrow_end, _borrow_place) in &all_borrows {
                     if *borrow_local == local {
@@ -1092,8 +1410,13 @@ pub fn validate_borrows(mir: &MirFunction) -> Vec<String> {
                         };
                         if still_alive {
                             errors.push(format!(
-                                "لا يمكن حذف المتغير '{}' بينما هو مُعار (استعارة at {:?}, حذف at {:?})",
-                                local, borrow_start, location
+                                "لا يمكن حذف المتغير {} بينما هو مُعار (الاستعارة في {}، الحذف في {})",
+                                local_subject_ar(
+                                    mir.locals.get(local).and_then(|d| d.name.as_ref()),
+                                    local
+                                ),
+                                borrow_start.describe_ar(),
+                                location.describe_ar()
                             ));
                         }
                     }
@@ -1164,8 +1487,10 @@ fn validate_nll_for_ownership(mir: &MirFunction) -> Vec<String> {
 
                     if borrow_active_at_mutation && borrow_before_mutation {
                         errors.push(format!(
-                            "خطأ ملكية: لا يمكن تعديل المتغير '{}' بينما توجد استعارة نشطة (استعارة at {:?}, تعديل at {:?})",
-                            assigned_local, borrow_start, location
+                            "خطأ ملكية: لا يمكن تعديل المتغير {} بينما توجد استعارة نشطة (الاستعارة في {}، التعديل في {})",
+                            local_subject_ar(mir.locals.get(assigned_local).and_then(|d| d.name.as_ref()), assigned_local),
+                            borrow_start.describe_ar(),
+                            location.describe_ar()
                         ));
                     }
                 }
@@ -1188,7 +1513,7 @@ fn validate_nll_for_ownership(mir: &MirFunction) -> Vec<String> {
             };
 
             match instr {
-                Instruction::Drop(place) => {
+                Instruction::Drop(place, _) => {
                     dropped_locals.insert(place.local());
                 }
                 Instruction::Assign(place, rvalue) => {
@@ -1197,8 +1522,12 @@ fn validate_nll_for_ownership(mir: &MirFunction) -> Vec<String> {
                     for used_local in used_locals {
                         if dropped_locals.contains(&used_local) {
                             errors.push(format!(
-                                "خطأ ملكية: استخدام المتغير '{}' بعد حذفه at {:?}",
-                                used_local, location
+                                "خطأ ملكية: استخدام المتغير {} بعد حذفه في {}",
+                                local_subject_ar(
+                                    mir.locals.get(used_local).and_then(|d| d.name.as_ref()),
+                                    used_local
+                                ),
+                                location.describe_ar()
                             ));
                         }
                     }
@@ -1229,10 +1558,18 @@ fn collect_rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
         Rvalue::Borrow(_, _, place) => {
             locals.push(place.local());
         }
-        Rvalue::FieldAccess { result_ty: _, object, .. } => {
+        Rvalue::FieldAccess {
+            result_ty: _,
+            object,
+            ..
+        } => {
             collect_operand_locals(object, &mut locals);
         }
-        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+        Rvalue::StructConstruct {
+            result_ty: _,
+            fields,
+            ..
+        } => {
             for (_, op) in fields {
                 collect_operand_locals(op, &mut locals);
             }
@@ -1274,7 +1611,6 @@ pub fn validate_ownership(mir: &MirFunction) -> Vec<String> {
 /// Check if a type needs dropping (non-primitive types)
 /// Types that need dropping:
 /// - Strings (Str) - heap allocated
-/// - Pointers - heap allocated
 /// - Arrays - heap allocated
 /// - Structs with heap fields - needs special handling
 /// - Enums with heap fields - needs special handling
@@ -1282,8 +1618,172 @@ pub fn validate_ownership(mir: &MirFunction) -> Vec<String> {
 /// Types that DON'T need dropping:
 /// - i64, i32, f32, f64 (primitives)
 /// - bool, char, byte (small primitives)
-/// - References (just pointers, no ownership)
+/// - References and raw pointers (non-owning; spec 04_ownership.md §3.6)
 /// E3.3: Uses SemanticArena instead of TypeContext.
+fn needs_drop_dbg(ty: &TypeId, semantic: &crate::semantic_arena::SemanticArena) -> String {
+    let sh = semantic.type_id_to_shahin_type_opt(*ty);
+    let reg = match &sh {
+        Some(crate::semantic::ShahinType::Struct(name, _)) => {
+            format!("{:?}", semantic.lookup_struct_legacy(name.as_str()))
+        }
+        _ => "-".to_string(),
+    };
+    format!(
+        "ty={} shahin={:?} reg={} needs={}\n",
+        ty.0,
+        sh,
+        reg,
+        needs_drop(ty, semantic)
+    )
+}
+
+/// True when an anonymous `Str` compiler temporary hands its allocation to a
+/// named string binding through a shallow whole-place `Copy`. The call wrote
+/// the fresh allocation into the temporary and the binding now owns it; a
+/// scheduled drop of the temporary would free the allocation out from under the
+/// owner (use-after-free, and a double free across a loop back-edge). AST
+/// lowering already marks the temporary consumed for its own scope sweeps;
+/// this pass rebuilds the same judgement from the MIR shape, since the
+/// lowering bookkeeping does not travel to it.
+/// True when an UNNAMED owning temporary is copied into a NAMED owning binding.
+/// The copy shares one runtime handle: the binding becomes the owner and the
+/// temporary is dead after the store. Scheduling a destruction for the
+/// temporary as well would free the allocation the binding now owns (double
+/// free / use-after-free). The same shape arises for `نص` (`ع = س.اسم`), for an
+/// array field read (`ع = س.أسماء`) and for any other owned aggregate whose
+/// duplicate the backend materialises at the read site.
+fn transfers_owned_value_into_destination(
+    mir: &MirFunction,
+    semantic: &crate::semantic_arena::SemanticArena,
+    local_id: LocalId,
+) -> bool {
+    let Some(decl) = mir.locals.get(local_id) else {
+        return false;
+    };
+    if decl.name.is_some() {
+        return false;
+    }
+    if !needs_drop(&decl.ty, semantic) {
+        return false;
+    }
+    mir.blocks.iter().any(|block| {
+        block.instructions.iter().any(|instruction| {
+            // A struct literal takes its owned field values by transfer: the
+            // backend loads the temporary's handle into the field and nulls the
+            // temporary slot, so a drop scheduled for that temporary is a no-op
+            // alias. Leaving it scheduled made the release axis treat it as a
+            // second release once the field's own overwrite release was added
+            // (measured: false DBLFREE-RELEASE-R1 on a struct parameter field
+            // copied into a literal, then overwritten).
+            if let Instruction::Assign(_, Rvalue::StructConstruct { fields, .. }) = instruction {
+                return fields.iter().any(|(_, op)| {
+                    matches!(op, Operand::Copy(_, src) if src.is_simple() && src.local() == local_id)
+                });
+            }
+            let Instruction::Assign(dest, Rvalue::Use(value_ty, Operand::Copy(_, src))) =
+                instruction
+            else {
+                return false;
+            };
+            if !src.is_simple() || src.local() != local_id {
+                return false;
+            }
+            let dest_takes_ownership = if dest.is_simple() {
+                true
+            } else {
+                // A store into an owned field of a named aggregate transfers
+                // the value into that aggregate exactly like a binding: the
+                // aggregate's own drop releases the field later, so a drop
+                // scheduled for the materialisation temporary is the second
+                // release (measured: STATUS_HEAP_CORRUPTION on `ب.أ = س.أ`,
+                // false DBLFREE-RELEASE-R1 on `ب.اسم = عدد_الي_نص(5)`).
+                matches!(dest.projection().last(), Some(Projection::Field(_)))
+                    && needs_drop(value_ty, semantic)
+            };
+            dest_takes_ownership
+                && mir.locals.get(dest.local()).is_some_and(|owner| {
+                    owner.name.is_some() && needs_drop(&owner.ty, semantic)
+                })
+        })
+    })
+}
+
+/// True when `local_id` is the consumed first argument of a consume-plus-mint
+/// allocator call (`shahin_str_merge(a, b)` frees `a`). The callee destroys the
+/// allocation, so a drop scheduled here would be a second release. The lowering
+/// already retires the caller-side drop (`mark_consumed_allocator_args`); this
+/// pass rebuilds the same judgement from the MIR shape.
+fn consumed_by_consuming_allocator(mir: &MirFunction, local_id: LocalId) -> bool {
+    mir.blocks.iter().any(|block| {
+        let Terminator::Call { func, args, .. } = &block.terminator else {
+            return false;
+        };
+        let Operand::Constant(_, Constant::String(sym)) = func else {
+            return false;
+        };
+        if !crate::ownership_gate::DBLFREE_CONSUMING_ALLOC_SYMBOLS.contains(&sym.as_str()) {
+            return false;
+        }
+        matches!(
+            args.first(),
+            Some(Operand::Copy(_, place) | Operand::Move(_, place))
+                if place.is_simple() && place.local() == local_id
+        )
+    })
+}
+
+/// True when `local_id` is the destination temporary of a `شاهين_array_push`
+/// call whose array argument is a DIFFERENT place. The runtime returns the same
+/// descriptor, so the temporary is a borrowed view of the argument's allocation:
+/// a drop scheduled for it frees the array the argument still owns (double free
+/// at scope exit). When the call writes into the argument's own local
+/// (`س = مصفوفة_اضف(س, x)`), that local's drop is the single release and no
+/// exemption applies.
+fn call_result_aliases_array_argument(mir: &MirFunction, local_id: LocalId) -> bool {
+    mir.blocks.iter().any(|block| {
+        let Terminator::Call {
+            func: Operand::Constant(_, Constant::String(symbol)),
+            args,
+            destination: Some((place, _)),
+            ..
+        } = &block.terminator
+        else {
+            return false;
+        };
+        if symbol != "shahin_array_push" || !place.is_simple() || place.local() != local_id {
+            return false;
+        }
+        matches!(
+            args.first(),
+            Some(Operand::Copy(_, source) | Operand::Move(_, source))
+                if source.local() != local_id
+        )
+    })
+}
+
+/// True when `local_id` is the destination of a runtime element-lvalue
+/// primitive (`shahin_array_element_handle` / `shahin_array_element_box`).
+/// Both return memory the CONTAINER owns (a nested descriptor or an aggregate
+/// box stored in the element slot), so the temporary is a borrowed view: a
+/// scheduled drop would free the container's allocation twice.
+fn call_result_is_borrowed_element_handle(mir: &MirFunction, local_id: LocalId) -> bool {
+    mir.blocks.iter().any(|block| {
+        let Terminator::Call {
+            func: Operand::Constant(_, Constant::String(symbol)),
+            destination: Some((place, _)),
+            ..
+        } = &block.terminator
+        else {
+            return false;
+        };
+        matches!(
+            symbol.as_str(),
+            "shahin_array_element_handle" | "shahin_array_element_box"
+        ) && place.is_simple()
+            && place.local() == local_id
+    })
+}
+
 fn needs_drop(ty: &TypeId, semantic: &crate::semantic_arena::SemanticArena) -> bool {
     // Look up the actual type from SemanticArena
     if let Some(shahin_ty) = semantic.type_id_to_shahin_type_opt(*ty) {
@@ -1300,19 +1800,21 @@ fn needs_drop(ty: &TypeId, semantic: &crate::semantic_arena::SemanticArena) -> b
             // Strings - YES, heap allocated
             ShahinType::Str => true,
 
-            // Pointers - YES, point to heap
-            ShahinType::Pointer(_) => true,
+            // Raw pointers - NO drop. Spec §3.6: `مؤشر` is a non-owning
+            // address value (Copy). The allocator/C owner releases it; an
+            // automatic free here is the FFI double-free path.
+            ShahinType::Pointer(_) => false,
 
             // Arrays - YES, heap allocated
             ShahinType::Array(..) => true,
-            // Optional - YES, may contain heap data
-            ShahinType::Optional(_) => true,
+            // Optional - owns exactly what its payload owns
+            ShahinType::Optional(inner) => needs_drop_field(inner.as_ref(), semantic),
 
             // Futures - YES, heap allocated
             ShahinType::Future(_) => true,
 
             // Functions - treat as move (rarely needs explicit drop)
-            ShahinType::Function(_, _) => false,
+            ShahinType::Function(_, _) | ShahinType::UnsafeFunction(_, _) => false,
 
             // Region - YES, manages heap
             ShahinType::Region(_) => true,
@@ -1326,20 +1828,36 @@ fn needs_drop(ty: &TypeId, semantic: &crate::semantic_arena::SemanticArena) -> b
             // TypeVar/Generic - assume no drop (conservative)
             ShahinType::TypeVar(_) | ShahinType::Generic(_, _) => false,
 
-            // Structs/Enums - check if they have heap fields
+            // Structs/Enums - a type that owns anything needs a drop.
+            //
+            // The field list must come from the authority's registry: a
+            // `Struct(name, [])` converted back from a TypeId carries the name
+            // but no fields, so walking this `ShahinType` alone claims "owns
+            // nothing" for a struct whose text field is heap data — and the
+            // value is then never destroyed. A struct whose fields cannot be
+            // reached at all fails closed (owns, so it is destroyed).
             ShahinType::Struct(name, fields) => {
-                // Check if struct name indicates heap allocation
-                // or has heap-allocated fields
                 if name.contains("String") || name.contains("Vec") || name.contains("Box") {
                     return true;
                 }
-                // Check each field
-                for (_, field_ty) in fields {
-                    if needs_drop_field(&field_ty, semantic) {
+                let declared = semantic.lookup_struct_legacy(name.as_str());
+                let registry_fields: Vec<ShahinType> = declared
+                    .as_ref()
+                    .map(|list| list.iter().map(|(_, ty)| ty.clone()).collect())
+                    .unwrap_or_default();
+                for field_ty in registry_fields.iter() {
+                    if needs_drop_field(field_ty, semantic) {
                         return true;
                     }
                 }
-                false
+                if registry_fields.is_empty() && fields.is_empty() {
+                    // No field list anywhere: treat as owning (fail closed).
+                    return true;
+                }
+                // The copied list is authoritative when the registry is empty.
+                fields
+                    .iter()
+                    .any(|(_, field_ty)| needs_drop_field(field_ty, semantic))
             }
 
             ShahinType::Enum(name, variants) => {
@@ -1372,9 +1890,10 @@ fn needs_drop(ty: &TypeId, semantic: &crate::semantic_arena::SemanticArena) -> b
 fn needs_drop_field(ty: &ShahinType, semantic: &crate::semantic_arena::SemanticArena) -> bool {
     match ty {
         ShahinType::Str => true,
-        ShahinType::Pointer(_) => true,
+        // Spec §3.6: a raw pointer field is a non-owning address (Copy).
+        ShahinType::Pointer(_) => false,
         ShahinType::Array(..) => true,
-        ShahinType::Optional(_) => true,
+        ShahinType::Optional(inner) => needs_drop_field(inner.as_ref(), semantic),
         ShahinType::Future(_) => true,
         ShahinType::Region(_) => true,
         ShahinType::Struct(name, fields) => {
@@ -1408,53 +1927,304 @@ fn needs_drop_field(ty: &ShahinType, semantic: &crate::semantic_arena::SemanticA
 /// Insert automatic Drop instructions at the last use of each variable
 /// This implements automatic memory management without GC
 /// E3.3: Uses SemanticArena instead of TypeContext.
-pub fn insert_automatic_drops(mir: &mut MirFunction, semantic: &crate::semantic_arena::SemanticArena) {
+pub fn insert_automatic_drops(
+    mir: &mut MirFunction,
+    semantic: &crate::semantic_arena::SemanticArena,
+) {
     let mut analyzer = NllAnalyzer::new();
     let cfg = mir.build_cfg();
     analyzer.analyze(mir, &cfg);
 
+    // (1B/D2) Track the live statement index of every pre-existing instruction
+    // so records anchored at lowering time can be re-anchored after the inserts
+    // below shift them. `pos[b][o]` is the current index of the instruction that
+    // was originally at index `o` of block `b`.
+    let mut pos: Vec<Vec<usize>> = mir
+        .blocks
+        .iter()
+        .map(|b| (0..b.instructions.len()).collect())
+        .collect();
+
+    if std::env::var_os("SHAHIN_NLL_DBG").is_some() {
+        let mut r = String::new();
+        for (l, d) in mir.locals.iter().enumerate() {
+            r.push_str(&format!(
+                "local {} ty={} needs_drop={} last_use={:?}\n",
+                l,
+                d.ty.0,
+                needs_drop(&d.ty, semantic),
+                analyzer.last_use.get(&l)
+            ));
+        }
+        r.push_str(&format!("fn={:?}\n", mir.name));
+        std::fs::write("nll_dbg.txt", r).ok();
+    }
     for (local_id, local_decl) in mir.locals.iter().enumerate() {
         if !needs_drop(&local_decl.ty, semantic) {
             continue;
         }
+        // A by-value parameter is CALLER memory (continuations 22–23): this
+        // frame owns none of it, and `Instruction::Drop` never frees a param.
+        // A scheduled drop here would only tell the release axis this frame
+        // released the caller's allocation (DBLFREE-RELEASE-R1 on a legal
+        // `أرجع ن.الحالة`).
+        if local_id < mir.param_count {
+            continue;
+        }
+        if transfers_owned_value_into_destination(mir, semantic, local_id) {
+            continue;
+        }
+        // The callee frees this argument's allocation; a drop here is the
+        // second release.
+        if consumed_by_consuming_allocator(mir, local_id) {
+            continue;
+        }
+        // `مصفوفة_اضف` returns (an alias of) the array it appended to; the
+        // call-result temporary owns nothing.
+        if call_result_aliases_array_argument(mir, local_id) {
+            continue;
+        }
+        // A `shahin_array_element_handle` result is a word borrowed from the
+        // element slot (a nested array handle, or the box of an aggregate
+        // element). The container owns it; a drop scheduled for the temporary
+        // would release the container's allocation a second time.
+        if call_result_is_borrowed_element_handle(mir, local_id) {
+            continue;
+        }
 
         if let Some(last_use) = analyzer.last_use.get(&local_id) {
-            // Skip if last use is in the terminator — the terminator Move
-            // transfers ownership, so no Drop is needed by the caller
-            let block_len = mir.blocks[last_use.block].instructions.len();
-            if last_use.statement >= block_len {
+            // (F-MOVE2) `last_use` is an ORIGINAL coordinate, so compare it with the
+            // ORIGINAL block width (`pos` rows are sized to the pre-insert block); the
+            // current width grows as this loop inserts drops and would defeat the guard.
+            if last_use.statement >= pos[last_use.block].len() {
+                let Some(block) = mir.blocks.get(last_use.block) else {
+                    continue;
+                };
+                // A Move in a call/return transfers ownership. A Copy call
+                // argument is only a borrow/use; an owning temporary remains
+                // ours and must be destroyed on the normal return edge.
+                if let Terminator::Call {
+                    args,
+                    destination: Some((_, target)),
+                    ..
+                } = &block.terminator
+                {
+                    let is_copy_argument = args.iter().any(|arg| {
+                        matches!(arg, Operand::Copy(_, place) if place.is_simple() && place.local() == local_id)
+                    });
+                    if !is_copy_argument || *target >= mir.blocks.len() {
+                        continue;
+                    }
+                    let target_id = *target;
+                    let already_dropped = mir.blocks[target_id].instructions.iter().any(|instruction| {
+                        matches!(instruction, Instruction::Drop(place, _) if place.is_simple() && place.local() == local_id)
+                    });
+                    if already_dropped {
+                        continue;
+                    }
+                    let insert_idx = mir.blocks[target_id]
+                        .instructions
+                        .iter()
+                        .position(|instruction| matches!(instruction, Instruction::StorageDead(local) if *local == local_id))
+                        .unwrap_or(mir.blocks[target_id].instructions.len());
+                    // Keep the candidate drop even when the normal target is
+                    // shared with other predecessors. Drop elaboration has the
+                    // CFG initialization state and will retain/guard/remove it
+                    // path-correctly; omitting it here leaks the call-local.
+                    mir.blocks[target_id].instructions.insert(
+                        insert_idx,
+                        Instruction::Drop(
+                            Place::local_only(local_id),
+                            crate::mir::DROP_ID_UNASSIGNED,
+                        ),
+                    );
+                    for position in &mut pos[target_id] {
+                        if *position >= insert_idx {
+                            *position += 1;
+                        }
+                    }
+                }
                 continue;
             }
 
-            // Insert Drop instruction after the last instruction use
+            // Insert Drop instruction after the last instruction use.
+            //
+            // If that use was the block's LAST statement, the position "after
+            // it" is the terminator boundary, not a statement: clamp to the
+            // current width so the drop lands at the end of the block instead of
+            // at an index past it (and `pos` stays a true original->current map).
             let drop_location = Location {
                 block: last_use.block,
-                statement: last_use.statement + 1,
+                statement: (pos[last_use.block][last_use.statement] + 1)
+                    .min(mir.blocks[last_use.block].instructions.len()),
             };
 
             if drop_location.block < mir.blocks.len() {
                 let block = &mut mir.blocks[drop_location.block];
                 let place = Place::local_only(local_id);
-                let drop_instr = Instruction::Drop(place);
+                let drop_instr = Instruction::Drop(place, crate::mir::DROP_ID_UNASSIGNED);
 
-                let insert_idx = drop_location.statement.min(block.instructions.len());
+                // (F-MOVE2) `last_use.statement` is an ORIGINAL coordinate and this
+                // block has already been mutated by earlier iterations of this loop, so
+                // translate it through `pos` (original index -> current index) before
+                // inserting. Otherwise a later Drop lands one slot early -- on top of the
+                // very instruction that was its last use (e.g. the consuming Move) --
+                // scheduling the drop of a still-live local and causing a false Reject.
+                // Never place a drop past the block's own storage markers: the
+                // values are still alive here (that is why they are dropped),
+                // so the drop belongs before the `StorageDead` run that closes
+                // the scope.
+                let storage_dead_start = block
+                    .instructions
+                    .iter()
+                    .position(|instruction| {
+                        matches!(instruction, Instruction::StorageDead(local) if *local == local_id)
+                    })
+                    .unwrap_or(block.instructions.len());
+                let insert_idx = drop_location.statement.min(storage_dead_start);
+                // F-MOVE2 invariant, applied to the clamped position: a candidate
+                // drop must never land at or before the instruction that uses the
+                // value. The clamp is what breaks it for a branch arm — the arm's
+                // scope-exit sweep writes `StorageDead(ص)` first and the branch
+                // result `Assign(نتيجة, Move(ص))` lands *after* it, so clamping to
+                // the storage end would schedule the destruction ahead of the very
+                // Move that consumes the local (measured: `اذا` / `طابق` arms and
+                // `متغير س = اذا (…)`, each reported as `E40001` use-after-drop).
+                // No valid site exists in that block, and the slot is transferred
+                // at its last use, so nothing is scheduled.
+                if insert_idx <= pos[last_use.block][last_use.statement] {
+                    continue;
+                }
                 block.instructions.insert(insert_idx, drop_instr);
+                // Mirror that `Vec::insert`: everything at or after `insert_idx`
+                // moved one slot down.
+                for p in pos[drop_location.block].iter_mut() {
+                    if *p >= insert_idx {
+                        *p += 1;
+                    }
+                }
             }
         } else {
-            // No last use found — variable is never used after init.
-            // Insert Drop at the end of the first block that returns.
-            for block in &mut mir.blocks {
-                if matches!(block.terminator, Terminator::Return { .. }) {
-                    let place = Place::local_only(local_id);
-                    block.instructions.push(Instruction::Drop(place));
-                    break;
+            // No liveness point was recorded. That is the normal outcome for a
+            // local that is only ever TRANSFERRED: its last use is a whole-place
+            // move, which leaves it uninitialized, so it owns nothing to destroy
+            // and no site is scheduled. It still needs a destruction record of
+            // its own: the gate decides "moved only" from `move_records`, so a
+            // local that is moved but never dropped must be reported as such.
+            //
+            // Without this, the only site the pass could find was the return
+            // block, where the value is already moved out — a drop that can
+            // never be correct (and used to be pruned, leaving the owner with
+            // neither a drop nor a move record).
+            // (Move records committed later in the pipeline are not visible
+            // here, so "consumed" is read from the MIR itself.)
+            let only_moved = analyzer.last_use.get(&local_id).is_none()
+                && mir.blocks.iter().any(|block| {
+                    let moved_by_instr =
+                        block
+                            .instructions
+                            .iter()
+                            .any(|instruction| match instruction {
+                                Instruction::Assign(dest, rvalue) => {
+                                    dest.local() != local_id && rvalue_moves_local(rvalue, local_id)
+                                }
+                                _ => false,
+                            });
+                    let moved_by_call = match &block.terminator {
+                        Terminator::Call { args, .. } | Terminator::TailCall { args, .. } => {
+                            args.iter().any(|arg| {
+                                matches!(arg, Operand::Move(_, place)
+                                    if place.is_simple() && place.local() == local_id)
+                            })
+                        }
+                        Terminator::Return {
+                            value: Some(Operand::Move(_, place)),
+                        } => place.is_simple() && place.local() == local_id,
+                        _ => false,
+                    };
+                    moved_by_instr || moved_by_call
+                });
+            if only_moved {
+                continue;
+            }
+            // An unused owning temporary still needs destruction, but only on
+            // return paths where it was initialized. The previous first-return
+            // fallback emitted unconditional drops for values created in sibling
+            // branches (and could repeat them across loop exits).
+            let return_blocks: Vec<usize> = mir
+                .blocks
+                .iter()
+                .filter(|block| matches!(block.terminator, Terminator::Return { .. }))
+                .map(|block| block.id)
+                .collect();
+            for block_id in return_blocks {
+                let Some(block) = mir.blocks.get(block_id) else {
+                    continue;
+                };
+                if block.instructions.iter().any(|instruction| {
+                    matches!(instruction, Instruction::Drop(place, _) if place.is_simple() && place.local() == local_id)
+                }) {
+                    continue;
+                }
+                let insert_idx = block
+                    .instructions
+                    .iter()
+                    .position(|instruction| matches!(instruction, Instruction::StorageDead(local) if *local == local_id))
+                    .unwrap_or(block.instructions.len());
+                let initialized = crate::ast_to_mir::definitely_initialized_locals_before_statement(
+                    mir, block_id, insert_idx,
+                );
+                if !initialized.contains(&local_id) {
+                    continue;
+                }
+                let block = &mut mir.blocks[block_id];
+                block.instructions.insert(
+                    insert_idx,
+                    Instruction::Drop(Place::local_only(local_id), crate::mir::DROP_ID_UNASSIGNED),
+                );
+                for position in &mut pos[block_id] {
+                    if *position >= insert_idx {
+                        *position += 1;
+                    }
                 }
             }
         }
     }
+
+    // Re-anchor records to the post-insert coordinates.
+    let remap: Vec<(crate::mir::BlockId, Vec<Option<usize>>)> = mir
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(bi, b)| {
+            let mut map: Vec<Option<usize>> = pos[bi].iter().map(|&p| Some(p)).collect();
+            // A location at the old instruction count denotes the terminator
+            // boundary (including call-argument MoveFacts). Inserted drops can
+            // move that boundary even though it is not an instruction index.
+            map.push(Some(b.instructions.len()));
+            (b.id, map)
+        })
+        .collect();
+    mir.apply_statement_remap(&remap);
 }
 
-/// Validate NLL constraints - returns errors for violations
+/// Does `rvalue` transfer the whole value of `local` out (a move)?
+fn rvalue_moves_local(rvalue: &Rvalue, local: LocalId) -> bool {
+    let is_own_move = |op: &Operand| matches!(op, Operand::Move(_, place) if place.is_simple() && place.local() == local);
+    match rvalue {
+        Rvalue::Use(_, op) => is_own_move(op),
+        Rvalue::BinaryOp(_, _, a, b) => is_own_move(a) || is_own_move(b),
+        Rvalue::UnaryOp(_, _, a) => is_own_move(a),
+        Rvalue::Cast(_, op, _) => is_own_move(op),
+        Rvalue::StructConstruct { fields, .. } => fields.iter().any(|(_, op)| is_own_move(op)),
+        Rvalue::VirtualCall { args, .. } => args.iter().any(is_own_move),
+        _ => false,
+    }
+}
+
+/// Validate NLL constraints - returns errors for violations.
+/// Use-after-move is deliberately not included: callers that emit diagnostics
+/// take it from [`validate_move_violations`] so it keeps `E30003`.
 pub fn validate_nll(
     mir: &MirFunction,
     semantic: &crate::semantic_arena::SemanticArena,
@@ -1477,8 +2247,13 @@ pub fn validate_nll_with_db(
     let mut polonius_engine = PoloniusEngine::new(db);
     let polonius_errors = polonius_engine.analyze(mir);
 
-    // Convert Polonius errors to string errors
+    // Convert Polonius errors to string errors. Use-after-move is excluded: it
+    // is reported by [`validate_move_violations_with_db`] under E30003, so this
+    // generic channel never carries the same condition under E40001.
     for perr in polonius_errors {
+        if perr.kind == crate::polonius::PoloniusErrorKind::UseAfterMove {
+            continue;
+        }
         let mut msg = perr.message.clone();
         if !perr.suggestions.is_empty() {
             msg.push_str("\n  اقتراحات:");
@@ -1520,9 +2295,11 @@ pub fn validate_nll_with_db(
     }
 
     // 2. Comprehensive Ownership System Validation
+    // Use-after-move is NOT reported here: it has its own typed detector,
+    // [`validate_move_violations`], so the condition keeps one code
+    // (`OWN_USE_AFTER_MOVE`, E30003) and one Arabic wording at every host.
     errors.extend(validate_borrows(mir));
     errors.extend(validate_nll_for_ownership(mir));
-    errors.extend(validate_moves(mir));
     errors.extend(validate_dangling_references(mir, semantic));
 
     errors
@@ -1693,8 +2470,10 @@ pub fn validate_dangling_references(
 
                             if died_before_deref {
                                 errors.push(format!(
-                                    "✨مؤشر معلق (Dangling Reference)✨: المتغير المقترض '{}' انتهت صلاحيته وتم حذفه من الذاكرة (at {:?})، لكنك لا تزال تحاول استخدام المؤشر الخاص به (at {:?})! هذا غير آمن.",
-                                    borrowed_local, die_loc, deref_loc
+                                    "مؤشر معلق (Dangling Reference): المتغير المقترض {} انتهت صلاحيته وتم حذفه من الذاكرة (في {})، لكنك لا تزال تحاول استخدام المؤشر الخاص به (في {})! هذا غير آمن.",
+                                    local_subject_ar(mir.locals.get(borrowed_local).and_then(|d| d.name.as_ref()), borrowed_local),
+                                    die_loc.describe_ar(),
+                                    deref_loc.describe_ar()
                                 ));
                             }
                         }
@@ -1761,8 +2540,10 @@ pub fn validate_dangling_references(
                             if dies_after_borrow && dies_at_or_before_return {
                                 errors.push(format!(
                                     "مؤشر معلق (Dangling Reference): لا يمكن إرجاع مرجع لمتغير محلي! \
-                                    المتغير (LocalId {}) يموت at {:?} لكن يتم إرجاع مرجع له at {:?}",
-                                    borrowed_local, die_loc, return_loc
+                                    المتغير {} يموت في {} لكن يُرجَع مرجع له في {}",
+                                    local_subject_ar(mir.locals.get(borrowed_local).and_then(|d| d.name.as_ref()), borrowed_local),
+                                    die_loc.describe_ar(),
+                                    return_loc.describe_ar()
                                 ));
                             }
                         }
@@ -1818,9 +2599,14 @@ pub fn validate_dangling_references(
 
                     if borrow_still_active {
                         errors.push(format!(
-                            "خطأ ملكية: لا يمكن تعديل المتغير '{}' بينما توجد استعارة نشطة! \
-                            تم إنشاء الاستعارة at {:?} but يتم التعديل at {:?}",
-                            assigned_local, borrow_loc, assign_loc
+                            "خطأ ملكية: لا يمكن تعديل المتغير {} بينما توجد استعارة نشطة! \
+                            تم إنشاء الاستعارة في {} ويتم التعديل في {}",
+                            local_subject_ar(
+                                mir.locals.get(assigned_local).and_then(|d| d.name.as_ref()),
+                                assigned_local
+                            ),
+                            borrow_loc.describe_ar(),
+                            assign_loc.describe_ar()
                         ));
                     }
                 }
@@ -1839,6 +2625,309 @@ mod tests {
     fn test_nll_analyzer_creation() {
         let analyzer = NllAnalyzer::new();
         assert!(analyzer.borrow_ends.is_empty());
+    }
+
+    /// Does `instr` read (use) `local`?
+    fn instr_uses_local(instr: &Instruction, local: LocalId) -> bool {
+        match instr {
+            Instruction::Assign(_, rv) => {
+                let mut used = Vec::new();
+                NllAnalyzer::collect_used_locals_from_rvalue(rv, &mut used);
+                used.contains(&local)
+            }
+            Instruction::Drop(place, _) => place.local() == local,
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn copy_argument_last_use_drops_on_normal_call_successor() {
+        let sa = crate::semantic_arena::SemanticArena::new();
+        let str_ty = sa.string_type();
+        let mut mir = MirFunction::new();
+        mir.add_local(str_ty, Mutability::Mutable, Some("temporary".into()));
+        mir.add_local(sa.number_type(), Mutability::Mutable, None);
+        let entry = mir.add_block();
+        let consume = mir.add_block();
+        let normal = mir.add_block();
+        mir.entry = entry;
+        mir.blocks[entry].terminator = Terminator::Call {
+            func: Operand::Constant(sa.number_type(), Constant::String("make_owned".into())),
+            args: Vec::new(),
+            destination: Some((Place::local_only(0), consume)),
+            target: consume,
+            unwind: consume,
+            return_type: Some(str_ty),
+        };
+        mir.blocks[consume].terminator = Terminator::Call {
+            func: Operand::Constant(sa.number_type(), Constant::String("consume_borrow".into())),
+            args: vec![Operand::Copy(str_ty, Place::local_only(0))],
+            destination: Some((Place::local_only(1), normal)),
+            target: normal,
+            unwind: normal,
+            return_type: Some(sa.number_type()),
+        };
+        mir.blocks[normal].push_instruction(Instruction::StorageDead(0));
+        mir.blocks[normal].terminator = Terminator::Return { value: None };
+
+        let mut analyzer = NllAnalyzer::new();
+        let cfg = mir.build_cfg();
+        analyzer.analyze(&mir, &cfg);
+        assert_eq!(
+            analyzer.last_use.get(&0),
+            Some(&Location {
+                block: consume,
+                statement: 0
+            })
+        );
+
+        insert_automatic_drops(&mut mir, &sa);
+        assert!(matches!(
+            mir.blocks[normal].instructions.as_slice(),
+            [Instruction::Drop(place, _), Instruction::StorageDead(0)] if place.is_simple() && place.local() == 0
+        ));
+    }
+
+    #[test]
+    fn automatic_drop_insertion_reanchors_call_terminator_boundary() {
+        let sa = crate::semantic_arena::SemanticArena::new();
+        let str_ty = sa.string_type();
+        let mut mir = MirFunction::new();
+        for name in ["l0", "l1", "l2", "l3", "call_arg"] {
+            mir.add_local(str_ty, Mutability::Mutable, Some(name.into()));
+        }
+        let block = mir.add_block();
+        let normal = mir.add_block();
+        mir.entry = block;
+        mir.blocks[block].push_instruction(Instruction::StorageLive(0));
+        mir.blocks[block].push_instruction(Instruction::StorageLive(1));
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            Place::local_only(1),
+            Rvalue::Use(str_ty, Operand::Move(str_ty, Place::local_only(0))),
+        ));
+        mir.blocks[block].push_instruction(Instruction::StorageLive(2));
+        mir.blocks[block].push_instruction(Instruction::StorageLive(3));
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            Place::local_only(3),
+            Rvalue::Use(str_ty, Operand::Move(str_ty, Place::local_only(2))),
+        ));
+        mir.blocks[block].push_instruction(Instruction::StorageLive(4));
+        mir.blocks[block].terminator = Terminator::Call {
+            func: Operand::Constant(sa.number_type(), Constant::String("take".into())),
+            args: vec![Operand::Move(str_ty, Place::local_only(4))],
+            destination: None,
+            target: normal,
+            unwind: normal,
+            return_type: Some(sa.number_type()),
+        };
+        mir.blocks[normal].terminator = Terminator::Return { value: None };
+        mir.move_records.push(crate::mir::MirMoveRecord {
+            place: Place::local_only(4),
+            ty: str_ty,
+            location: Location {
+                block,
+                statement: 7,
+            },
+            terminal: false,
+            fact: Some(crate::semantic_arena::FactId(0)),
+        });
+
+        insert_automatic_drops(&mut mir, &sa);
+
+        assert!(mir.blocks[block].instructions.iter().any(
+            |instruction| matches!(instruction, Instruction::Drop(place, _) if place.local() == 2)
+        ));
+        assert_eq!(
+            mir.move_records[0].location,
+            Location {
+                block,
+                statement: mir.blocks[block].instructions.len()
+            },
+            "call-argument MoveFact must remain at the terminator boundary after an inserted Drop"
+        );
+    }
+
+    #[test]
+    fn string_temp_transferred_into_a_named_binding_is_not_dropped() {
+        let sa = crate::semantic_arena::SemanticArena::new();
+        let str_ty = sa.string_type();
+
+        // A call result reaches a named binding through an anonymous temporary
+        // and a shallow whole-place Copy. The binding owns the allocation; the
+        // temporary must not be dropped (that would free the owner's value).
+        let mut mir = MirFunction::new();
+        mir.name = Some("string_transfer".to_string());
+        mir.add_local(str_ty, Mutability::Mutable, Some("مالك".into()));
+        mir.add_local(str_ty, Mutability::Mutable, None);
+        let b = mir.add_block();
+        mir.entry = b;
+        mir.blocks[b].push_instruction(Instruction::Assign(
+            Place::local_only(0),
+            Rvalue::Use(str_ty, Operand::Copy(str_ty, Place::local_only(1))),
+        ));
+        mir.blocks[b].push_instruction(Instruction::StorageDead(1));
+        mir.blocks[b].terminator = Terminator::Return { value: None };
+
+        insert_automatic_drops(&mut mir, &sa);
+
+        assert!(
+            !mir.blocks[b].instructions.iter().any(
+                |instruction| matches!(instruction, Instruction::Drop(place, _)
+                    if place.is_simple() && place.local() == 1)
+            ),
+            "the anonymous temporary handed its allocation to the named binding"
+        );
+
+        // Control: a NAMED source is not a compiler temporary; it keeps its own
+        // destruction (the copy is an alias, not a transfer).
+        let mut named = MirFunction::new();
+        named.name = Some("string_alias".to_string());
+        named.add_local(str_ty, Mutability::Mutable, Some("مالك".into()));
+        named.add_local(str_ty, Mutability::Mutable, Some("مصدر".into()));
+        let b = named.add_block();
+        named.entry = b;
+        named.blocks[b].push_instruction(Instruction::Assign(
+            Place::local_only(0),
+            Rvalue::Use(str_ty, Operand::Copy(str_ty, Place::local_only(1))),
+        ));
+        named.blocks[b].push_instruction(Instruction::StorageDead(1));
+        named.blocks[b].terminator = Terminator::Return { value: None };
+
+        insert_automatic_drops(&mut named, &sa);
+
+        assert!(
+            named.blocks[b].instructions.iter().any(
+                |instruction| matches!(instruction, Instruction::Drop(place, _)
+                    if place.is_simple() && place.local() == 1)
+            ),
+            "a named source still owns its allocation"
+        );
+    }
+
+    /// `نص_دمج(أ, ب)` consumes `أ`: the front end retires the handle, so the
+    /// automatic drop scheduler must not free it a second time at scope exit.
+    /// The destination owns the fresh allocation and is dropped exactly once.
+    #[test]
+    fn consumed_allocator_argument_is_not_dropped_again() {
+        let sa = crate::semantic_arena::SemanticArena::new();
+        let str_ty = sa.string_type();
+        let mut mir = MirFunction::new();
+        mir.name = Some("merge_consumes".to_string());
+        mir.add_local(str_ty, Mutability::Mutable, Some("أ".into()));
+        mir.add_local(str_ty, Mutability::Mutable, Some("ب".into()));
+        let b = mir.add_block();
+        let normal = mir.add_block();
+        mir.entry = b;
+        mir.blocks[b].terminator = Terminator::Call {
+            func: Operand::Constant(
+                sa.number_type(),
+                Constant::String("shahin_str_merge".into()),
+            ),
+            args: vec![
+                Operand::Copy(str_ty, Place::local_only(0)),
+                Operand::Constant(str_ty, Constant::String("ب".into())),
+            ],
+            destination: Some((Place::local_only(1), normal)),
+            target: normal,
+            unwind: normal,
+            return_type: Some(str_ty),
+        };
+        mir.blocks[normal].push_instruction(Instruction::StorageDead(0));
+        mir.blocks[normal].push_instruction(Instruction::StorageDead(1));
+        mir.blocks[normal].terminator = Terminator::Return { value: None };
+
+        insert_automatic_drops(&mut mir, &sa);
+
+        let dropped = |local: LocalId| {
+            mir.blocks
+                .iter()
+                .flat_map(|b| &b.instructions)
+                .any(|instruction| {
+                    matches!(instruction, Instruction::Drop(place, _)
+                    if place.is_simple() && place.local() == local)
+                })
+        };
+        assert!(
+            !dropped(0),
+            "the merged handle was consumed by the allocator"
+        );
+        assert!(dropped(1), "the destination owns the fresh allocation");
+    }
+
+    /// F-MOVE2 regression -- two moves in ONE basic block.
+    ///
+    /// `insert_automatic_drops` computes `last_use` once, on the pre-insert MIR, and
+    /// then inserts into the block it is mutating. Before the fix it inserted at those
+    /// stale coordinates, so the first insertion shifted the block and the *second*
+    /// drop landed on top of the instruction that was its last use -- the consuming
+    /// `Move`. `drop_style_at` then saw the local as still initialised, kept the drop,
+    /// and the following move was reported as a use-after-drop (a false Reject).
+    #[test]
+    fn f_move2_drop_of_second_move_is_not_scheduled_before_it() {
+        let sa = crate::semantic_arena::SemanticArena::new();
+        let str_ty = sa.string_type();
+
+        let mut mir = MirFunction::new();
+        mir.name = Some("f_move2".to_string());
+        for name in ["l0", "l1", "l2", "l3"] {
+            mir.add_local(str_ty, Mutability::Immutable, Some(name.to_string()));
+        }
+        let b = mir.add_block();
+        mir.entry = b;
+        // Mirrors `let l0 = ...; let l1 = l0; let l2 = ...; let l3 = l2;` -- the two
+        // value-producing `Assign`s are omitted: drop insertion consults only reads.
+        mir.blocks[b].push_instruction(Instruction::StorageLive(0));
+        mir.blocks[b].push_instruction(Instruction::StorageLive(1));
+        mir.blocks[b].push_instruction(Instruction::Assign(
+            Place::local_only(1),
+            Rvalue::Use(str_ty, Operand::Move(str_ty, Place::local_only(0))),
+        ));
+        mir.blocks[b].push_instruction(Instruction::StorageLive(2));
+        mir.blocks[b].push_instruction(Instruction::StorageLive(3));
+        mir.blocks[b].push_instruction(Instruction::Assign(
+            Place::local_only(3),
+            Rvalue::Use(str_ty, Operand::Move(str_ty, Place::local_only(2))),
+        ));
+        mir.blocks[b].terminator = Terminator::Return { value: None };
+
+        insert_automatic_drops(&mut mir, &sa);
+
+        // (1) The general invariant: no `Drop(L)` may be followed by a later use of L.
+        for (i, instr) in mir.blocks[b].instructions.iter().enumerate() {
+            if let Instruction::Drop(place, _) = instr {
+                let l = place.local();
+                assert!(
+                    !mir.blocks[b].instructions[i + 1..]
+                        .iter()
+                        .any(|later| instr_uses_local(later, l)),
+                    "F-MOVE2: Drop(local {}) at index {} is scheduled BEFORE a later use",
+                    l,
+                    i
+                );
+            }
+        }
+
+        // (2) The explicit shape: the drop of local 2 must come after the move that
+        // consumes it (index 5 before insertion; idx 6 after the earlier drop shifted it).
+        let move2 = mir.blocks[b]
+            .instructions
+            .iter()
+            .position(|i| {
+                matches!(i, Instruction::Assign(d, Rvalue::Use(_, Operand::Move(_, s)))
+                    if d.local() == 3 && s.local() == 2)
+            })
+            .expect("the Move(local 2 -> local 3) must survive insertion");
+        let drop2 = mir.blocks[b]
+            .instructions
+            .iter()
+            .position(|i| matches!(i, Instruction::Drop(p, _) if p.local() == 2))
+            .expect("a Drop of local 2 is expected");
+        assert!(
+            drop2 > move2,
+            "F-MOVE2: Drop(local 2) at index {} must come AFTER its last use (the Move at index {})",
+            drop2,
+            move2
+        );
     }
 
     #[test]
@@ -1884,6 +2973,7 @@ mod tests {
                 statement: 0,
             },
             fact: None,
+            origin: BorrowOrigin::Source,
         };
         mir.add_borrow(borrow_data);
 
@@ -1990,6 +3080,42 @@ mod tests {
         let errors = validate_moves(&mir);
         // Should detect the use after move
         assert!(!errors.is_empty(), "Should detect use after move");
+        // WP-D1: the condition speaks Arabic, names the place, and carries no
+        // MIR `Debug` dump of the locations.
+        assert!(
+            errors[0].contains("استخدام متغير منقول") && errors[0].contains("'z'"),
+            "unexpected wording: {}",
+            errors[0]
+        );
+        assert!(
+            !errors[0].contains("Location {"),
+            "no Rust debug leak: {}",
+            errors[0]
+        );
+
+        let violations = validate_move_violations(&mir);
+        assert_eq!(
+            violations.len(),
+            1,
+            "one condition, one violation: {violations:?}"
+        );
+        assert_eq!(violations[0].name.as_deref(), Some("z"));
+        assert_eq!(violations[0].context, MoveUseContext::Assignment);
+        assert_eq!(
+            violations[0].used_at,
+            Location {
+                block: 0,
+                statement: 1
+            }
+        );
+        assert_eq!(
+            violations[0].moved_at,
+            Some(Location {
+                block: 0,
+                statement: 0
+            }),
+            "straight-line: the move site is known"
+        );
     }
 
     #[test]
@@ -2023,6 +3149,7 @@ mod tests {
                 statement: 0,
             },
             fact: None,
+            origin: BorrowOrigin::Source,
         });
 
         let errors = validate_borrows(&mir);
@@ -2072,7 +3199,10 @@ mod tests {
         // Assign a string (constant)
         mir.blocks[block].push_instruction(Instruction::Assign(
             place.clone(),
-            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::String("hello".to_string()))),
+            Rvalue::Use(
+                TypeId(0),
+                Operand::Constant(TypeId(0), Constant::String("hello".to_string())),
+            ),
         ));
 
         // Move the string
@@ -2223,5 +3353,343 @@ mod tests {
                 statement: 0
             }
         ));
+    }
+}
+
+/// Schedule destruction for a destructor-bearing local whose last write is
+/// followed only by the `StorageDead` run that closes its scope.
+///
+/// `insert_automatic_drops` places a drop (or none, when the value is
+/// transferred) after the local's last USE. Two shapes escape that:
+///  * the value is written inside a guarded scope (`اذا`/loop) into a local
+///    declared outside it, so the walk's last-use point is not the path that
+///    initialized it;
+///  * the value is never read at all, so it has no last-use point and the
+///    fallback only looks at return blocks.
+///
+/// Both end with the local's own `StorageDead` closing the scope while the value
+/// is still there. That statement is therefore the candidate site. Whether the
+/// local is really initialized on that path is drop elaboration's question, not
+/// this pass's: the scheduled site is pruned where the per-point state says the
+/// local holds nothing.
+pub fn insert_escape_drops(mir: &mut MirFunction, semantic: &crate::semantic_arena::SemanticArena) {
+    // Only a drop STATEMENT placed by the last-use walk counts as a schedule;
+    // `drop_records` are the consumer's committed view and do not exist yet.
+    let mut scheduled: std::collections::HashSet<LocalId> = std::collections::HashSet::new();
+    for block in &mir.blocks {
+        for instruction in &block.instructions {
+            if let Instruction::Drop(place, _) = instruction {
+                let local = place.local();
+                scheduled.insert(local);
+            }
+        }
+    }
+
+    let mut candidates: Vec<LocalId> = Vec::new();
+    for (local, declaration) in mir.locals.iter().enumerate() {
+        if scheduled.contains(&local) || !needs_drop(&declaration.ty, semantic) {
+            continue;
+        }
+        // By-value parameters are CALLER memory: the caller destroys them, not
+        // this frame (see `insert_automatic_drops`).
+        if local < mir.param_count {
+            continue;
+        }
+        // An owning temporary copied into a named binding is not a leave-scope
+        // destruction candidate: the binding owns the shared handle. This is
+        // the same ownership-transfer judgement `insert_automatic_drops` makes;
+        // without it the escape pass re-creates the temporary's drop that the
+        // last-use walk deliberately skipped (a double free of `ع = س.اسم`).
+        if transfers_owned_value_into_destination(mir, semantic, local) {
+            continue;
+        }
+        // A `مصفوفة_اضف` result temporary aliases the array argument; it is a
+        // view, not an owner, so the scope sweep must not destroy it.
+        if call_result_aliases_array_argument(mir, local) {
+            continue;
+        }
+        let written = mir.blocks.iter().any(|block| {
+            block
+                .instructions
+                .iter()
+                .any(|instruction| match instruction {
+                    Instruction::Assign(place, _)
+                        if place.local() == local && place.is_simple() =>
+                    {
+                        true
+                    }
+                    // A projected field store of a MOVED value installs ownership
+                    // into this local: the aggregate now owns the value it holds
+                    // (the source is nulled by the emitter), so the local is a
+                    // destruction candidate even though it was never assigned as a
+                    // whole.
+                    Instruction::Assign(place, Rvalue::Use(_, Operand::Move(_, source)))
+                        if place.local() == local
+                            && !place.projection().is_empty()
+                            && source.local() != local =>
+                    {
+                        true
+                    }
+                    _ => false,
+                })
+        });
+        if std::env::var_os("SHAHIN_CAND_DBG").is_some() {
+            let mut t = std::fs::read_to_string("cand_dbg.txt").unwrap_or_default();
+            t.push_str(&format!(
+                "fn={:?} local={} ty={} needs={} written={} scheduled={}\n",
+                mir.name,
+                local,
+                declaration.ty.0,
+                needs_drop(&declaration.ty, semantic),
+                written,
+                scheduled.contains(&local)
+            ));
+            std::fs::write("cand_dbg.txt", t).ok();
+        }
+        if written {
+            candidates.push(local);
+        }
+    }
+
+    // Elaboration sees the executable END of each block as the terminator
+    // boundary, i.e. index == instruction count, so a drop appended to the end
+    // of a block is exactly what its state machine evaluates.
+    for local in candidates {
+        // Site: the END of the last block (in layout order) that reads the value.
+        //
+        // That block consumes the value: the read is where it is still live, and
+        // the destruction belongs immediately after it. Using a block that only
+        // writes the value would destroy it while a later block still reads it.
+        // "After the last read" is exactly the address the last-use walk would
+        // have chosen — it simply did not reach this path.
+        // A terminator operand read is still a read: `Return Expr(local)` — for
+        // example a `Move` back to the caller — is the value's LAST use, and a
+        // drop placed among the block's instructions would run before it.
+        let read_blocks: Vec<usize> = mir
+            .blocks
+            .iter()
+            .filter(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .any(|instruction| match instruction {
+                        Instruction::Assign(place, rvalue) => {
+                            place.local() != local && rvalue_reads(rvalue, local)
+                        }
+                        _ => false,
+                    })
+                    || terminator_reads_local(&block.terminator, local)
+            })
+            .map(|block| block.id)
+            .collect();
+        let last_block_mentioning = mir
+            .blocks
+            .iter()
+            .rev()
+            .find(|block| {
+                block
+                    .instructions
+                    .iter()
+                    .any(|instruction| match instruction {
+                        Instruction::Assign(place, rvalue) => {
+                            place.local() == local || rvalue_reads(rvalue, local)
+                        }
+                        Instruction::Drop(place, _) => place.local() == local,
+                        _ => false,
+                    })
+                    || terminator_reads_local(&block.terminator, local)
+            })
+            .map(|block| block.id);
+        // A value that is written but never read is destroyed at the end of the
+        // block that leaves its scope.
+        let target = read_blocks.iter().copied().max().or(last_block_mentioning);
+        let Some(block) = target else {
+            continue;
+        };
+
+        // A block whose TERMINATOR transfers the value (a `Return` of the local,
+        // or the local passed by value to a call) hands ownership to the
+        // caller/callee. The value escapes; a drop appended before that
+        // terminator would destroy storage the receiver still owns — exactly the
+        // double free this pass exists to prevent.
+        if let Some(target_block) = mir.blocks.get(block) {
+            if terminator_transfers_local(&target_block.terminator, local) {
+                continue;
+            }
+        }
+
+        // The chosen block's terminator itself reads the value (a by-value call
+        // argument, a condition, ...). An in-block drop would run BEFORE that
+        // read, destroying a value the terminator still uses. When the read is a
+        // call argument the value survives the call and the normal continuation
+        // is the correct destruction site (the same site the last-use walk uses);
+        // any other read keeps the value owned past the block, where this pass
+        // has no statement to anchor a site to.
+        let terminator_reads = mir
+            .blocks
+            .get(block)
+            .is_some_and(|b| terminator_reads_local(&b.terminator, local));
+        if terminator_reads {
+            let call_target = match mir.blocks.get(block).map(|b| &b.terminator) {
+                Some(Terminator::Call { target, .. }) => Some(*target),
+                _ => None,
+            };
+            let Some(target_block) = call_target.filter(|&t| t < mir.blocks.len()) else {
+                continue;
+            };
+            let Some(target) = mir.blocks.get(target_block) else {
+                continue;
+            };
+            if target.instructions.iter().any(|instruction| {
+                matches!(instruction, Instruction::Drop(place, _) if place.local() == local)
+            }) {
+                continue;
+            }
+            let existing_len = target.instructions.len();
+            let block_ref = mir.blocks.get_mut(target_block).expect("block exists");
+            block_ref.instructions.insert(
+                0,
+                Instruction::Drop(Place::local_only(local), crate::mir::DROP_ID_UNASSIGNED),
+            );
+            // The continuation may be shared with paths that never initialized
+            // the local; elaboration prunes the site there.
+            mir.escape_drop_sites
+                .entry(local)
+                .or_default()
+                .push((target_block, 0));
+            let map: Vec<Option<usize>> = (0..existing_len)
+                .map(|original| Some(original + 1))
+                .chain(std::iter::once(Some(existing_len + 1)))
+                .collect();
+            mir.apply_statement_remap(&[(target_block, map)]);
+            continue;
+        }
+
+        // Within that block the site is the first statement after the last read.
+        let Some(current) = mir.blocks.get(block) else {
+            continue;
+        };
+        let after_last_read = current
+            .instructions
+            .iter()
+            .enumerate()
+            .filter(|(_, instruction)| match instruction {
+                Instruction::Assign(place, rvalue) => {
+                    place.local() != local && rvalue_reads(rvalue, local)
+                }
+                _ => false,
+            })
+            .map(|(idx, _)| idx + 1)
+            .max();
+        let existing_len = current.instructions.len();
+        let idx = after_last_read.unwrap_or(existing_len);
+        if current
+            .instructions
+            .iter()
+            .any(|instruction| matches!(instruction, Instruction::Drop(place, _) if place.local() == local))
+        {
+            continue;
+        }
+        let block_ref = mir.blocks.get_mut(block).expect("block exists");
+        block_ref.instructions.insert(
+            idx,
+            Instruction::Drop(Place::local_only(local), crate::mir::DROP_ID_UNASSIGNED),
+        );
+        // A site this pass scheduled may prune itself where the path holds
+        // nothing; a last-use site never can.
+        mir.escape_drop_sites
+            .entry(local)
+            .or_default()
+            .push((block, idx));
+        let map: Vec<Option<usize>> = (0..existing_len)
+            .map(|original| {
+                Some(if original >= idx {
+                    original + 1
+                } else {
+                    original
+                })
+            })
+            .chain(std::iter::once(Some(existing_len + 1)))
+            .collect();
+        mir.apply_statement_remap(&[(block, map)]);
+    }
+}
+
+/// Does this terminator move `local` out of the function's ownership — either
+/// back to the caller (`Return`) or into a callee (by-value argument)?
+fn terminator_transfers_local(terminator: &Terminator, local: LocalId) -> bool {
+    let transfers = |op: &Operand| matches!(op, Operand::Move(_, place) if place.local() == local && place.is_simple());
+    let consumes_first = |func: &Operand| {
+        // A consume-plus-mint allocator (`shahin_str_merge`) frees its first
+        // argument. The operand stays a `Copy` (a fact-less `Move` would be a
+        // false Move at the Gate), but ownership leaves the caller all the same:
+        // the backend passes the local's own pointer and the callee destroys it.
+        matches!(
+            func,
+            Operand::Constant(_, Constant::String(sym))
+                if crate::ownership_gate::DBLFREE_CONSUMING_ALLOC_SYMBOLS
+                    .contains(&sym.as_str())
+        )
+    };
+    let consumed = |args: &[Operand]| {
+        matches!(
+            args.first(),
+            Some(Operand::Copy(_, place) | Operand::Move(_, place))
+                if place.local() == local && place.is_simple()
+        )
+    };
+    match terminator {
+        Terminator::Return { value: Some(value) } => transfers(value),
+        Terminator::Call { func, args, .. } => {
+            args.iter().any(transfers) || (consumes_first(func) && consumed(args))
+        }
+        Terminator::TailCall { args, .. } => args.iter().any(transfers),
+        _ => false,
+    }
+}
+
+/// Does this terminator read `local` (any operand, copy or move)?
+fn terminator_reads_local(terminator: &Terminator, local: LocalId) -> bool {
+    let reads = |op: &Operand| matches!(op, Operand::Copy(_, p) | Operand::Move(_, p) if p.local() == local);
+    match terminator {
+        Terminator::SwitchInt { discr, .. } => reads(discr),
+        Terminator::Call { func, args, .. } | Terminator::TailCall { func, args, .. } => {
+            reads(func) || args.iter().any(reads)
+        }
+        Terminator::Return { value: Some(value) }
+        | Terminator::Throw { value, .. }
+        | Terminator::Yield { value, .. } => reads(value),
+        Terminator::DropAndContinue(place, _) => place.local() == local,
+        Terminator::InlineAsm { operands, .. } => operands.iter().any(|operand| match operand {
+            InlineAsmOperand::In { value, .. }
+            | InlineAsmOperand::InOut {
+                in_value: value, ..
+            } => reads(value),
+            InlineAsmOperand::Out {
+                place: Some(place), ..
+            } => place.local() == local,
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+/// A plain `dest = source` copy/move (no aggregate rebuild, no arithmetic).
+fn rvalue_is_plain_use(rvalue: &Rvalue) -> bool {
+    matches!(rvalue, Rvalue::Use(_, _) | Rvalue::FieldAccess { .. })
+}
+
+/// Does `rvalue` read `local` anywhere (any operand, including moves)?
+fn rvalue_reads(rvalue: &Rvalue, local: LocalId) -> bool {
+    let reads = |op: &Operand| matches!(op, Operand::Copy(_, p) | Operand::Move(_, p) if p.local() == local);
+    match rvalue {
+        Rvalue::Use(_, op) => reads(op),
+        Rvalue::BinaryOp(_, _, a, b) => reads(a) || reads(b),
+        Rvalue::UnaryOp(_, _, a) => reads(a),
+        Rvalue::Cast(_, op, _) => reads(op),
+        Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => place.local() == local,
+        Rvalue::FieldAccess { object, .. } => reads(object),
+        Rvalue::StructConstruct { fields, .. } => fields.iter().any(|(_, op)| reads(op)),
+        Rvalue::VirtualCall { args, .. } => args.iter().any(|op| reads(op)),
     }
 }

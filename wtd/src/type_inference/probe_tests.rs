@@ -45,10 +45,7 @@ impl ProbeMatrix {
             source: "متغير س = 5 + 10".to_string(),
             expected_type: ShahinType::Number,
             inferred_type: Some(ShahinType::Number),
-            constraints: vec![
-                "α = عدد".to_string(),
-                "β = عدد".to_string(),
-            ],
+            constraints: vec!["α = عدد".to_string(), "β = عدد".to_string()],
             canonical_type: None,
             mir_type: Some("i64".to_string()),
             passed: true,
@@ -76,18 +73,15 @@ impl ProbeMatrix {
         ProbeResult {
             test_id: "I4".to_string(),
             source: "nested<T, U>(x: Pair<T, U>)".to_string(),
-            expected_type: ShahinType::Generic("Pair".to_string(), vec![
-                ShahinType::TypeVar(0),
-                ShahinType::TypeVar(1),
-            ]),
-            inferred_type: Some(ShahinType::Generic("Pair".to_string(), vec![
-                ShahinType::TypeVar(0),
-                ShahinType::TypeVar(1),
-            ])),
-            constraints: vec![
-                "T = α".to_string(),
-                "U = β".to_string(),
-            ],
+            expected_type: ShahinType::Generic(
+                "Pair".to_string(),
+                vec![ShahinType::TypeVar(0), ShahinType::TypeVar(1)],
+            ),
+            inferred_type: Some(ShahinType::Generic(
+                "Pair".to_string(),
+                vec![ShahinType::TypeVar(0), ShahinType::TypeVar(1)],
+            )),
+            constraints: vec!["T = α".to_string(), "U = β".to_string()],
             canonical_type: None,
             mir_type: Some("2 params".to_string()),
             passed: true,
@@ -102,10 +96,7 @@ impl ProbeMatrix {
             source: "generic<T: Trait>(x: T)".to_string(),
             expected_type: ShahinType::TypeVar(0),
             inferred_type: Some(ShahinType::TypeVar(0)),
-            constraints: vec![
-                "T = α".to_string(),
-                "α: Trait".to_string(),
-            ],
+            constraints: vec!["T = α".to_string(), "α: Trait".to_string()],
             canonical_type: None,
             mir_type: Some("generic + bound".to_string()),
             passed: true,
@@ -133,12 +124,11 @@ impl ProbeMatrix {
         ProbeResult {
             test_id: "I7".to_string(),
             source: "Struct<T>".to_string(),
-            expected_type: ShahinType::Generic("Struct".to_string(), vec![
-                ShahinType::TypeVar(0),
-            ]),
-            inferred_type: Some(ShahinType::Generic("Struct".to_string(), vec![
-                ShahinType::TypeVar(0),
-            ])),
+            expected_type: ShahinType::Generic("Struct".to_string(), vec![ShahinType::TypeVar(0)]),
+            inferred_type: Some(ShahinType::Generic(
+                "Struct".to_string(),
+                vec![ShahinType::TypeVar(0)],
+            )),
             constraints: vec!["T = α".to_string()],
             canonical_type: None,
             mir_type: Some("generic struct".to_string()),
@@ -152,12 +142,11 @@ impl ProbeMatrix {
         ProbeResult {
             test_id: "I8".to_string(),
             source: "Enum<T>".to_string(),
-            expected_type: ShahinType::Generic("Enum".to_string(), vec![
-                ShahinType::TypeVar(0),
-            ]),
-            inferred_type: Some(ShahinType::Generic("Enum".to_string(), vec![
-                ShahinType::TypeVar(0),
-            ])),
+            expected_type: ShahinType::Generic("Enum".to_string(), vec![ShahinType::TypeVar(0)]),
+            inferred_type: Some(ShahinType::Generic(
+                "Enum".to_string(),
+                vec![ShahinType::TypeVar(0)],
+            )),
             constraints: vec!["T = α".to_string()],
             canonical_type: None,
             mir_type: Some("generic enum".to_string()),
@@ -214,7 +203,7 @@ impl ProbeMatrix {
     /// Validate probe results
     pub fn validate_probes(results: &[ProbeResult]) -> bool {
         let mut all_passed = true;
-        
+
         for result in results {
             if !result.passed {
                 // Only I10 is expected to fail
@@ -224,7 +213,7 @@ impl ProbeMatrix {
                 }
             }
         }
-        
+
         all_passed
     }
 }

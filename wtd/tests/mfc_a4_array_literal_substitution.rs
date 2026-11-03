@@ -51,7 +51,10 @@ fn normalize_name(n: &str) -> String {
 
 fn count_specializations(names: &[String], fn_name: &str) -> usize {
     let prefix = format!("{}__", normalize_name(fn_name));
-    names.iter().filter(|n| normalize_name(n).starts_with(&prefix)).count()
+    names
+        .iter()
+        .filter(|n| normalize_name(n).starts_with(&prefix))
+        .count()
 }
 
 fn compile(source: &str) -> Output {
@@ -85,11 +88,20 @@ fn compile(source: &str) -> Output {
         Err(_) => (Vec::new(), true),
     };
     let mir_names = fns.iter().filter_map(|f| f.name.clone()).collect();
-    Output { fns, sem: sema, mir_names, sema_codes, sema_messages, iced }
+    Output {
+        fns,
+        sem: sema,
+        mir_names,
+        sema_codes,
+        sema_messages,
+        iced,
+    }
 }
 
 fn has_e20018(out: &Output) -> bool {
-    out.sema_codes.iter().any(|c| *c == Some(error_codes::SEM_GENERIC_INFERENCE))
+    out.sema_codes
+        .iter()
+        .any(|c| *c == Some(error_codes::SEM_GENERIC_INFERENCE))
 }
 
 /// E0.3.1 boundary assertion: no TypeVar survives into produced MIR.
@@ -98,12 +110,15 @@ fn assert_no_typevar_leaks(out: &Output) {
     assert!(
         leaks.is_empty(),
         "A4: TypeVar(s) survived into MIR: {:?}",
-        leaks.iter().map(|l| format!(
-            "{} @ {} ids={:?}",
-            l.function.as_deref().unwrap_or("<anon>"),
-            l.location,
-            l.typevar_ids
-        )).collect::<Vec<_>>()
+        leaks
+            .iter()
+            .map(|l| format!(
+                "{} @ {} ids={:?}",
+                l.function.as_deref().unwrap_or("<anon>"),
+                l.location,
+                l.typevar_ids
+            ))
+            .collect::<Vec<_>>()
     );
 }
 
@@ -118,8 +133,17 @@ fn a4_01_v1_boxed_list_return_still_lowers() {
          دالة main() -> عدد { متغير م = يكبّر(5); ارجع 0 }",
     );
     assert!(!out.iced, "V1 must not ICE");
-    assert!(!has_e20018(&out), "V1 is fully resolved, no E20018: {:?}", out.sema_messages);
-    assert_eq!(count_specializations(&out.mir_names, "يكبّر"), 1, "{:?}", out.mir_names);
+    assert!(
+        !has_e20018(&out),
+        "V1 is fully resolved, no E20018: {:?}",
+        out.sema_messages
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "يكبّر"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
 }
 
@@ -130,8 +154,17 @@ fn a4_02_v2_boxed_array_annotation_return_still_lowers() {
          دالة main() -> عدد { متغير م = ضع(5); ارجع 0 }",
     );
     assert!(!out.iced, "V2 must not ICE");
-    assert!(!has_e20018(&out), "V2 is fully resolved, no E20018: {:?}", out.sema_messages);
-    assert_eq!(count_specializations(&out.mir_names, "ضع"), 1, "{:?}", out.mir_names);
+    assert!(
+        !has_e20018(&out),
+        "V2 is fully resolved, no E20018: {:?}",
+        out.sema_messages
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "ضع"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
 }
 
@@ -143,7 +176,11 @@ fn a4_03_v4_non_generic_list_return_still_lowers() {
     );
     assert!(!out.iced, "V4 must not ICE");
     assert!(!has_e20018(&out), "V4 no E20018: {:?}", out.sema_messages);
-    assert!(out.mir_names.iter().any(|n| normalize_name(n) == "ثابته"), "{:?}", out.mir_names);
+    assert!(
+        out.mir_names.iter().any(|n| normalize_name(n) == "ثابته"),
+        "{:?}",
+        out.mir_names
+    );
 }
 
 #[test]
@@ -154,7 +191,13 @@ fn a4_04_v5_non_generic_array_int_return_still_lowers() {
     );
     assert!(!out.iced, "V5 must not ICE");
     assert!(!has_e20018(&out), "V5 no E20018: {:?}", out.sema_messages);
-    assert!(out.mir_names.iter().any(|n| normalize_name(n) == "مصفوفه_عدد"), "{:?}", out.mir_names);
+    assert!(
+        out.mir_names
+            .iter()
+            .any(|n| normalize_name(n) == "مصفوفه_عدد"),
+        "{:?}",
+        out.mir_names
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -168,7 +211,11 @@ fn a4_05_v6_nested_growth_still_e20018() {
          دالة main() -> عدد { متغير م = يكبّر(يكبّر(5)); ارجع 0 }",
     );
     assert!(!out.iced, "V6 must not ICE");
-    assert!(has_e20018(&out), "V6 must stay E20018: {:?}", out.sema_messages);
+    assert!(
+        has_e20018(&out),
+        "V6 must stay E20018: {:?}",
+        out.sema_messages
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
 }
 
@@ -183,9 +230,21 @@ fn a4_06_v3_local_binding_array_of_typevar_no_ice() {
         "دالة ادمج<ت>(س: ت) { متغير م = [س] }
          دالة main() -> عدد { ادمج(5); ارجع 0 }",
     );
-    assert!(!out.iced, "A4 V3: the array-literal ICE must be gone (E0.3.1)");
-    assert!(!has_e20018(&out), "V3 is fully resolved, no E20018: {:?}", out.sema_messages);
-    assert_eq!(count_specializations(&out.mir_names, "ادمج"), 1, "{:?}", out.mir_names);
+    assert!(
+        !out.iced,
+        "A4 V3: the array-literal ICE must be gone (E0.3.1)"
+    );
+    assert!(
+        !has_e20018(&out),
+        "V3 is fully resolved, no E20018: {:?}",
+        out.sema_messages
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "ادمج"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
     assert_no_typevar_leaks(&out);
 }
@@ -197,8 +256,17 @@ fn a4_07_v3_specialized_and_return_type_concrete() {
          دالة main() -> عدد { ادمج(5); ارجع 0 }",
     );
     assert!(!out.iced, "A4 V3+return must not ICE");
-    assert!(!has_e20018(&out), "V3+return fully resolved: {:?}", out.sema_messages);
-    assert_eq!(count_specializations(&out.mir_names, "ادمج"), 1, "{:?}", out.mir_names);
+    assert!(
+        !has_e20018(&out),
+        "V3+return fully resolved: {:?}",
+        out.sema_messages
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "ادمج"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
     assert_no_typevar_leaks(&out);
 }
 
@@ -213,8 +281,17 @@ fn a4_08_v3_nested_array_literal_no_ice() {
          دالة main() -> عدد { يكي(5); ارجع 0 }",
     );
     assert!(!out.iced, "nested array literal must not ICE");
-    assert!(!has_e20018(&out), "nested array is fully resolved: {:?}", out.sema_messages);
-    assert_eq!(count_specializations(&out.mir_names, "يكي"), 1, "{:?}", out.mir_names);
+    assert!(
+        !has_e20018(&out),
+        "nested array is fully resolved: {:?}",
+        out.sema_messages
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "يكي"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
     assert_no_typevar_leaks(&out);
 }
 
@@ -225,7 +302,12 @@ fn a4_09_v3_array_literal_in_branch_no_ice() {
          دالة main() -> عدد { دف(5); ارجع 0 }",
     );
     assert!(!out.iced, "array literal inside a branch must not ICE");
-    assert_eq!(count_specializations(&out.mir_names, "دف"), 1, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "دف"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
 }
 
 #[test]
@@ -235,5 +317,10 @@ fn a4_10_two_type_params_one_in_element_no_ice() {
          دالة main() -> عدد { اثنين(5, 7); ارجع 0 }",
     );
     assert!(!out.iced, "two-param (one in element) must not ICE");
-    assert_eq!(count_specializations(&out.mir_names, "اثنين"), 1, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "اثنين"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
 }

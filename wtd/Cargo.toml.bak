@@ -1,0 +1,114 @@
+[package]
+
+name = "shahin"
+
+version = "0.1.0"
+
+edition = "2021"
+
+authors = ["اشرف سعاف"]
+
+description = "Shahin (شاهين) - The Arabic Programming Language Compiler"
+
+
+
+[dependencies]
+
+# inkwell - يحتاج LLVM 17 (غير متوفر - لدينا LLVM 18.1.0)
+
+# للتبديل: ثبت LLVM 17 أو استخدم qamar
+
+# inkwell = { git = "https://github.com/TheDan64/inkwell.git", branch = "master", default-features = false, features = ["llvm17-0"] }
+
+# qamar - يعمل مع LLVM 18.1.0
+
+either = "1.9"
+
+serde = { version = "1.0", features = ["derive"] }
+
+serde_json = "1.0"
+
+tokio = { version = "1.0", features = ["full"] }
+
+lsp-types = "0.95"
+
+async-trait = "0.1"
+
+toml = "0.8"
+
+dirs = "5.0"
+
+md-5 = "0.10"
+
+digest = "0.10"
+
+crossbeam-channel = "0.5"
+
+num_cpus = "1.16"
+
+
+
+# cc is not used in build.rs - it's called directly via std::process::Command at runtime
+
+
+
+[[bin]]
+
+name = "shahin"
+
+path = "src/main.rs"
+
+
+
+[[bin]]
+
+name = "check_chars"
+
+path = "src/bin/check_ast_to_mir_chars.rs"
+
+
+
+[[bin]]
+
+name = "xtask"
+
+path = "src/bin/xtask.rs"
+
+
+
+[lib]
+
+name = "shahin"
+
+path = "src/lib.rs"
+
+
+
+[[test]]
+
+name = "lang_validation"
+
+path = "tests/lang_validation/mod.rs"
+
+
+
+[[test]]
+
+name = "certification"
+
+path = "tests/certification_tests.rs"
+
+
+
+[dev-dependencies]
+
+tempfile = "3.8"
+
+
+
+[profile.release]
+
+opt-level = 3
+
+lto = "thin"
+

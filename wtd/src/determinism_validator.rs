@@ -2,7 +2,7 @@
 // Validates INV-DET-01 to INV-DET-16 from DETERMINISTIC_BUILD_PROOF.md
 
 use crate::error_model::{
-    CompilerError, ErrorCollection, ErrorSeverity, ErrorStage, ErrorSource, RecoveryConfidence,
+    CompilerError, ErrorCollection, ErrorSeverity, ErrorSource, ErrorStage, RecoveryConfidence,
     RecoveryStrategy,
 };
 
@@ -47,19 +47,23 @@ impl DeterminismValidator {
         if self.violations.is_empty() {
             Ok(())
         } else {
-            let errors = self.violations.iter().map(|v| {
-                CompilerError::new(
-                    format!("DET-{}", v.invariant),
-                    format!("DETERMINISM_INVARIANT"),
-                    ErrorStage::Compilation,
-                    ErrorSeverity::Error,
-                    ErrorSource::DeterminismValidator,
-                    v.description.clone(),
-                    RecoveryStrategy::None,
-                    RecoveryConfidence::High,
-                    format!("docs/compiler/INVARIANTS.md#INV-DET"),
-                )
-            }).collect();
+            let errors = self
+                .violations
+                .iter()
+                .map(|v| {
+                    CompilerError::new(
+                        format!("DET-{}", v.invariant),
+                        format!("DETERMINISM_INVARIANT"),
+                        ErrorStage::Compilation,
+                        ErrorSeverity::Error,
+                        ErrorSource::DeterminismValidator,
+                        v.description.clone(),
+                        RecoveryStrategy::None,
+                        RecoveryConfidence::High,
+                        format!("docs/compiler/INVARIANTS.md#INV-DET"),
+                    )
+                })
+                .collect();
             Err(ErrorCollection { errors })
         }
     }

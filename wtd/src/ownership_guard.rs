@@ -17,16 +17,20 @@
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use crate::intern::{InternPool, SymbolId};
     use crate::ownership_pass::OwnershipPass;
     use crate::source_manager::FileId;
+    use std::collections::HashMap;
 
     /// Runs the ownership pass on a source string and returns the pass result.
     fn run_ownership_pass(source: &str) -> OwnershipPass {
         let id = FileId::new();
         let mut sm = crate::source_manager::SourceManager::new();
-        sm.add_file_with_id(id, std::path::PathBuf::from("guard.sha"), source.to_string());
+        sm.add_file_with_id(
+            id,
+            std::path::PathBuf::from("guard.sha"),
+            source.to_string(),
+        );
         let lexer = crate::lexer::Lexer::new(source);
         let mut _session = crate::compiler_session::CompilerSession::default();
         let mut parser = crate::parser::Parser::new(lexer, &mut _session, id);
@@ -37,14 +41,27 @@ mod tests {
         let (arena, root) = {
             struct R<'a>(&'a crate::source_manager::SourceManager);
             impl<'a> crate::convert::SourceSpanResolver for R<'a> {
-                fn resolve(&self, span: crate::source_manager::SourceSpan) -> Option<(usize, usize, usize, usize)> {
+                fn resolve(
+                    &self,
+                    span: crate::source_manager::SourceSpan,
+                ) -> Option<(usize, usize, usize, usize)> {
                     let file = self.0.get(span.file)?;
                     let sl = file.line_col(span.start)?;
                     let el = file.line_col(span.end).unwrap_or(sl);
-                    Some((sl.line as usize, sl.column as usize, el.line as usize, el.column as usize))
+                    Some((
+                        sl.line as usize,
+                        sl.column as usize,
+                        el.line as usize,
+                        el.column as usize,
+                    ))
                 }
             }
-            crate::convert::convert_program_with_resolver(&normalized, &mut pool, &mut spans, &R(&sm))
+            crate::convert::convert_program_with_resolver(
+                &normalized,
+                &mut pool,
+                &mut spans,
+                &R(&sm),
+            )
         };
 
         let mut sema = crate::semantic_arena::SemanticArena::new();
@@ -54,7 +71,9 @@ mod tests {
 
         let mut pass = OwnershipPass::new();
         pass.set_type_props(sema.type_prop_map.clone());
-        let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+        let node_type_ids: HashMap<_, _> = sema
+            .node_type_ids
+            .iter()
             .map(|(&n, &tid)| (n, tid.0))
             .collect();
         pass.set_node_type_ids(node_type_ids);
@@ -82,13 +101,21 @@ mod tests {
                 eprintln!("  {:?}", d.message);
             }
         }
-        assert!(pass.valid(), "Expected VALID ownership, got INVALID:\n{}", source);
+        assert!(
+            pass.valid(),
+            "Expected VALID ownership, got INVALID:\n{}",
+            source
+        );
     }
 
     /// Asserts that the ownership pass rejects (invalid) the given source.
     fn assert_invalid(source: &str) {
         let pass = run_ownership_pass(source);
-        assert!(!pass.valid(), "Expected INVALID ownership, got VALID:\n{}", source);
+        assert!(
+            !pass.valid(),
+            "Expected INVALID ownership, got VALID:\n{}",
+            source
+        );
     }
 
     // ============================================================================
@@ -135,7 +162,9 @@ mod tests {
     fn inv_mem_04_deterministic_destruction() {
         // Values dropped in reverse declaration order — no errors
         assert_valid("دالة foo() { متغير أ = \"أول\"; متغير ب = \"ثاني\"; }");
-        assert_valid("هيكل شخص { اسم: نص عمر: عدد } دالة foo() { متغير ش = شخص { اسم: \"أ\" عمر: 1 }; }");
+        assert_valid(
+            "هيكل شخص { اسم: نص عمر: عدد } دالة foo() { متغير ش = شخص { اسم: \"أ\" عمر: 1 }; }",
+        );
     }
 
     // ============================================================================
@@ -270,7 +299,9 @@ mod tests {
         // Moving a value while borrowed — invalid
         assert_invalid("دالة foo() { متغير أ = \"نص\"; متغير ب = &أ; متغير ج = أ; }");
         // Moving after borrow ends — valid
-        assert_valid("دالة foo() { متغير أ = \"نص\"; { متغير ب = &أ; اطبع_نص(*ب); } متغير ج = أ; }");
+        assert_valid(
+            "دالة foo() { متغير أ = \"نص\"; { متغير ب = &أ; اطبع_نص(*ب); } متغير ج = أ; }",
+        );
     }
 
     // ============================================================================
@@ -342,7 +373,9 @@ mod tests {
     #[test]
     fn inv_drop_01_deterministic_drop() {
         // Struct fields dropped in reverse declaration order — no errors
-        assert_valid("هيكل شخص { اسم: نص عمر: عدد } دالة foo() { متغير ش = شخص { اسم: \"أ\" عمر: 1 }; }");
+        assert_valid(
+            "هيكل شخص { اسم: نص عمر: عدد } دالة foo() { متغير ش = شخص { اسم: \"أ\" عمر: 1 }; }",
+        );
         // Nested structs — no errors
         assert_valid("هيكل شخص { اسم: نص } هيكل شركة { مدير: شخص } دالة foo() { متغير ش = شركة { مدير: شخص { اسم: \"أ\" } }; }");
         // Arrays of structs — no errors
@@ -364,7 +397,8 @@ mod tests {
         // Borrow in loop
         assert_valid("دالة foo() { متغير أ = 5; متغير ي = 0; طالما ي < 10 { متغير ب = &أ; اطبع_عدد(*ب); ي = ي + 1; } }");
         // Shadowing
-        assert_valid("دالة foo() { متغير أ = 5; إذا صحيح { متغير أ = 10; اطبع_عدد(أ); } اطبع_عدد(أ); }");
+        assert_valid(
+            "دالة foo() { متغير أ = 5; إذا صحيح { متغير أ = 10; اطبع_عدد(أ); } اطبع_عدد(أ); }",
+        );
     }
 }
-

@@ -1,17 +1,17 @@
-mod runner;
-mod variables;
-mod functions;
-mod structs_enums;
-mod operators;
-mod ownership;
-mod loops;
-mod strings;
 mod arrays;
-mod traits_generics;
 mod control_flow;
+mod functions;
+mod fuzz;
 mod generated;
 mod llvm_ir;
-mod fuzz;
+mod loops;
+mod operators;
+mod ownership;
+mod runner;
+mod strings;
+mod structs_enums;
+mod traits_generics;
+mod variables;
 
 use runner::ValidationRunner;
 use std::time::Instant;
@@ -58,8 +58,25 @@ fn test_grammar_certification() {
 
     let total = runner.results().len();
     let all_pass = runner.results().iter().filter(|r| r.is_all_pass()).count();
-    let partial = runner.results().iter().filter(|r| !r.is_all_pass() && r.stages.values().any(|s| matches!(s, runner::StageStatus::Pass))).count();
-    let failed = runner.results().iter().filter(|r| r.stages.values().all(|s| matches!(s, runner::StageStatus::Fail(_)))).count();
+    let partial = runner
+        .results()
+        .iter()
+        .filter(|r| {
+            !r.is_all_pass()
+                && r.stages
+                    .values()
+                    .any(|s| matches!(s, runner::StageStatus::Pass))
+        })
+        .count();
+    let failed = runner
+        .results()
+        .iter()
+        .filter(|r| {
+            r.stages
+                .values()
+                .all(|s| matches!(s, runner::StageStatus::Fail(_)))
+        })
+        .count();
 
     println!("\n  ═══════════════════════════════════════");
     println!("  ⏱  Elapsed: {:?}", elapsed);

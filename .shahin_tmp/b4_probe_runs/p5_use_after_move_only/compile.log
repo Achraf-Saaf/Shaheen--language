@@ -1,0 +1,521 @@
+ðŸ“š Ø¬Ø§Ø±ÙŠ ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…ÙƒØªØ¨Ø© Ø§Ù„Ù‚ÙŠØ§Ø³ÙŠØ©...
+   âš ï¸  ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯Ø©: نظام.shaØŒ نصوص.shaØŒ مصفوفة.shaØŒ قاموس.shaØŒ اخطاء.shaØŒ ملفات.shaØŒ رياضيات.shaØŒ وقت.shaØŒ عشوائي.sha
+========================================
+      Ù…ØªØ±Ø¬Ù… Ù„ØºØ© Ø´Ø§Ù‡ÙŠÙ† (Shahin Compiler)
+========================================
+
+Ø§Ù„ÙƒÙˆØ¯ Ø§Ù„Ù…ØµØ¯Ø±:
+﻿دالة رئيسي() -> عدد {
+    متغير ج = 0
+    بينما ج < 1 {
+        متغير س = "نص"
+        متغير ص = س
+        اطبع_نص(س)
+        ج = ج + 1
+    }
+    ارجع 0
+}
+
+---
+1ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù†Ø­ÙˆÙŠ...
+âœ… ØªÙ… Ø¨Ù†Ø§Ø¡ Ø´Ø¬Ø±Ø© Ø§Ù„Ù†Ø­Ùˆ (AST) Ø¨Ù†Ø¬Ø§Ø­!
+   Ø§Ù„Ø¬Ù…Ù„ Ø§Ù„Ù…ÙˆØ¬ÙˆØ¯Ø©: 1
+
+2ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© Ø§Ù„Ø´Ø¬Ø±Ø©...
+âœ… Ø§Ù„Ø´Ø¬Ø±Ø© Ø³Ù„ÙŠÙ…Ø©!
+
+ðŸ“Š Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª Ø§Ù„Ø´Ø¬Ø±Ø©:
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ø¬Ù…Ù„: 1
+   - Ø¹Ø¯Ø¯ Ø§Ù„ØªØ¹Ø¨ÙŠØ±Ø§Øª: 0
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ø¯ÙˆØ§Ù„: 1
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ù‡ÙŠØ§ÙƒÙ„: 0
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ù…ØªØºÙŠØ±Ø§Øª: 0
+   - Ø¹Ù…Ù‚ Ø§Ù„Ø´Ø¬Ø±Ø©: 1
+
+3ï¸âƒ£  ØªÙ…Ø«ÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨ØµÙŠØºØ© JSON:
+{
+  "type": "Program",
+  "statements": [
+  {
+      "type": "FunctionStatement",
+      "name": "رئيسي",
+      "parameters": [],
+      "return_type": "عدد",
+      "body": {
+        "type": "BlockStatement",
+        "statements": [
+          {
+              "type": "VarStatement",
+              "name": "ج",
+              "value": {"type": "IntegerLiteral", "value": 0}
+            },
+          {
+              "type": "ExpressionStatement",
+              "expression": {"type": "WhileExpression", "con...
+-----------------------------------------
+
+3.5ï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªÙˆØ­ÙŠØ¯ Ø´ÙƒÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© (Normalization)...
+âœ… ØªÙ… ØªÙˆØ­ÙŠØ¯ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨Ù†Ø¬Ø§Ø­!
+
+ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨Ù†Ø¸Ø§Ù… Arena (ØªØ¬Ø±ÙŠØ¨ÙŠ)...
+ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ´ØºÙŠÙ„ Type Engine Ø§Ù„Ø¬Ø¯ÙŠØ¯ (Shadow Mode)...
+   âœ… Type Engine Ø§Ù„Ø¬Ø¯ÙŠØ¯ Ø£ÙƒÙ…Ù„: 4 Ø­Ù‚Ø§Ø¦Ù‚
+
+═══ C2.5-B Shadow Comparison Report ═══
+  Same facts:       4
+  Different facts:  149
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:منطق
+    old: TraitImpl { type_name: "منطق", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_أس
+    old: FunctionSignature { name: "رياضيات_أس", param_types: ["Unknown", "Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مقارنه_نصوص
+    old: FunctionSignature { name: "مقارنه_نصوص", param_types: ["Unknown", "Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:حرف
+    old: TraitImpl { type_name: "حرف", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:بايت
+    old: TraitImpl { type_name: "بايت", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_اعاده
+    old: FunctionSignature { name: "ذاكره_اعاده", param_types: ["Unknown", "Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_الي_عشري
+    old: FunctionSignature { name: "نص_الي_عشري", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:حرف
+    old: TraitImpl { type_name: "حرف", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_دمج
+    old: FunctionSignature { name: "نص_دمج", param_types: ["Unknown", "Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_احصل
+    old: FunctionSignature { name: "ذاكره_احصل", param_types: ["Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اطبع_عدد
+    old: FunctionSignature { name: "اطبع_عدد", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_اعادة
+    old: FunctionSignature { name: "ذاكرة_اعادة", param_types: ["Unknown", "Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_ظل
+    old: FunctionSignature { name: "رياضيات_ظل", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حرر_ذاكره
+    old: FunctionSignature { name: "حرر_ذاكره", param_types: ["Unknown"], return_type: "Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:طول_نص
+    old: FunctionSignature { name: "طول_نص", param_types: ["Unknown"], return_type: "Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفه_طول
+    old: FunctionSignature { name: "مصفوفه_طول", param_types: ["Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_بدايه_بيان
+    old: FunctionSignature { name: "هل_بدايه_بيان", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_اقصي
+    old: FunctionSignature { name: "رياضيات_اقصي", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفة_احصل
+    old: FunctionSignature { name: "مصفوفة_احصل", param_types: ["Unknown", "Unknown"], return_type: "Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:نص
+    old: TraitImpl { type_name: "نص", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفه_احصل
+    old: FunctionSignature { name: "مصفوفه_احصل", param_types: ["Unknown", "Unknown"], return_type: "Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:منطق
+    old: TraitImpl { type_name: "منطق", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_بدايه_تعبير
+    old: FunctionSignature { name: "هل_بدايه_تعبير", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حجم
+    old: FunctionSignature { name: "حجم", param_types: ["Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اولويه_المفرده
+    old: FunctionSignature { name: "اولويه_المفرده", param_types: ["Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حرف_في_موضع
+    old: FunctionSignature { name: "حرف_في_موضع", param_types: ["Unknown", "Unknown"], return_type: "Char" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:نص
+    old: TraitImpl { type_name: "نص", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اطبع_نص
+    old: FunctionSignature { name: "اطبع_نص", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:طول_النص
+    old: FunctionSignature { name: "طول_النص", param_types: ["Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:منطق
+    old: TraitImpl { type_name: "منطق", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_ارجع
+    old: FunctionSignature { name: "ذاكرة_ارجع", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_بدايه_تعبير_سبق
+    old: FunctionSignature { name: "هل_بدايه_تعبير_سبق", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:بايت
+    old: TraitImpl { type_name: "بايت", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_الي_عدد
+    old: FunctionSignature { name: "نص_الي_عدد", param_types: ["Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_نهايه_بيان
+    old: FunctionSignature { name: "هل_نهايه_بيان", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:حرف
+    old: TraitImpl { type_name: "حرف", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:بايت
+    old: TraitImpl { type_name: "بايت", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اس
+    old: FunctionSignature { name: "اس", param_types: ["Unknown", "Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_انسخ
+    old: FunctionSignature { name: "ذاكره_انسخ", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_إلى_عشري
+    old: FunctionSignature { name: "نص_إلى_عشري", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:نص
+    old: TraitImpl { type_name: "نص", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:جيب_تمام
+    old: FunctionSignature { name: "جيب_تمام", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_ابحث
+    old: FunctionSignature { name: "نص_ابحث", param_types: ["Unknown", "Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_احصل
+    old: FunctionSignature { name: "ذاكرة_احصل", param_types: ["Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_فرعي
+    old: FunctionSignature { name: "نص_فرعي", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ادخل
+    old: FunctionSignature { name: "ادخل", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_أرجع
+    old: FunctionSignature { name: "ذاكرة_أرجع", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_حرف_معرف
+    old: FunctionSignature { name: "هل_حرف_معرف", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:جذر
+    old: FunctionSignature { name: "جذر", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:حرف
+    old: TraitImpl { type_name: "حرف", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_امحح
+    old: FunctionSignature { name: "ذاكره_امحح", param_types: ["Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:وقت_حالي_ملي
+    old: FunctionSignature { name: "وقت_حالي_ملي", param_types: [], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:عشوائي_عشري
+    old: FunctionSignature { name: "عشوائي_عشري", param_types: [], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_حرف_نص
+    old: FunctionSignature { name: "هل_حرف_نص", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:منطقي_الي_نص
+    old: FunctionSignature { name: "منطقي_الي_نص", param_types: ["Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:استبدال_نص
+    old: FunctionSignature { name: "استبدال_نص", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:قيمه_نص_المفرده
+    old: FunctionSignature { name: "قيمه_نص_المفرده", param_types: [], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حرف_الي_نص
+    old: FunctionSignature { name: "حرف_الي_نص", param_types: ["Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفة_اضف
+    old: FunctionSignature { name: "مصفوفة_اضف", param_types: ["Unknown", "Unknown"], return_type: "[Number; _]" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:عشوائي_بذره
+    old: FunctionSignature { name: "عشوائي_بذره", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_حرف_رقم
+    old: FunctionSignature { name: "هل_حرف_رقم", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_جيب
+    old: FunctionSignature { name: "رياضيات_جيب", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ظل
+    old: FunctionSignature { name: "ظل", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:بايت
+    old: TraitImpl { type_name: "بايت", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:انشئ_قائمه
+    old: FunctionSignature { name: "انشئ_قائمه", param_types: [], return_type: "[Number; _]" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نسخ_ذاكره
+    old: FunctionSignature { name: "نسخ_ذاكره", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_لاحقه
+    old: FunctionSignature { name: "هل_لاحقه", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:منطق
+    old: TraitImpl { type_name: "منطق", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفه_اضف
+    old: FunctionSignature { name: "مصفوفه_اضف", param_types: ["Unknown", "Unknown"], return_type: "[Number; _]" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_اس
+    old: FunctionSignature { name: "رياضيات_اس", param_types: ["Unknown", "Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نسخ_ذاكرة
+    old: FunctionSignature { name: "نسخ_ذاكرة", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفة_أضف
+    old: FunctionSignature { name: "مصفوفة_أضف", param_types: ["Unknown", "Unknown"], return_type: "[Number; _]" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:وقت_نوم
+    old: FunctionSignature { name: "وقت_نوم", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_قارن
+    old: FunctionSignature { name: "ذاكرة_قارن", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:عشوائي_صحيح
+    old: FunctionSignature { name: "عشوائي_صحيح", param_types: ["Unknown", "Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:احذف
+    old: FunctionSignature { name: "احذف", param_types: ["Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:نص
+    old: TraitImpl { type_name: "نص", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفة_عين
+    old: FunctionSignature { name: "مصفوفة_عين", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفه_عين
+    old: FunctionSignature { name: "مصفوفه_عين", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:عدد_الي_نص
+    old: FunctionSignature { name: "عدد_الي_نص", param_types: ["Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:منطق
+    old: TraitImpl { type_name: "منطق", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفه_جديده
+    old: FunctionSignature { name: "مصفوفه_جديده", param_types: [], return_type: "[Number; _]" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:بايت
+    old: TraitImpl { type_name: "بايت", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اضف
+    old: FunctionSignature { name: "اضف", param_types: ["Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_قارن
+    old: FunctionSignature { name: "ذاكره_قارن", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_مطلق
+    old: FunctionSignature { name: "رياضيات_مطلق", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_امحح
+    old: FunctionSignature { name: "ذاكرة_امحح", param_types: ["Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:عشوائي_بذرة
+    old: FunctionSignature { name: "عشوائي_بذرة", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ربط_نصوص
+    old: FunctionSignature { name: "ربط_نصوص", param_types: ["Unknown", "Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:حرف
+    old: TraitImpl { type_name: "حرف", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_تقريب
+    old: FunctionSignature { name: "رياضيات_تقريب", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_ارجع
+    old: FunctionSignature { name: "ذاكره_ارجع", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:خصص_ذاكره
+    old: FunctionSignature { name: "خصص_ذاكره", param_types: ["Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اطبع_عشري
+    old: FunctionSignature { name: "اطبع_عشري", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حرف_في_موضع_م
+    old: FunctionSignature { name: "حرف_في_موضع_م", param_types: ["Unknown", "Unknown"], return_type: "Char" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اطبع_رقم
+    old: FunctionSignature { name: "اطبع_رقم", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:تحرير
+    old: FunctionSignature { name: "تحرير", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_تجيب
+    old: FunctionSignature { name: "رياضيات_تجيب", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_أدنى
+    old: FunctionSignature { name: "رياضيات_أدنى", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_جذر
+    old: FunctionSignature { name: "رياضيات_جذر", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_إعادة
+    old: FunctionSignature { name: "ذاكرة_إعادة", param_types: ["Unknown", "Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_نسخ
+    old: FunctionSignature { name: "نص_نسخ", param_types: ["Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:وقت_الحالي
+    old: FunctionSignature { name: "وقت_الحالي", param_types: [], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حجز
+    old: FunctionSignature { name: "حجز", param_types: ["Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:خصص_ذاكرة
+    old: FunctionSignature { name: "خصص_ذاكرة", param_types: ["Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_ادني
+    old: FunctionSignature { name: "رياضيات_ادني", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حرر_ذاكرة
+    old: FunctionSignature { name: "حرر_ذاكرة", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_انسخ
+    old: FunctionSignature { name: "ذاكرة_انسخ", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_حرف_منطقي
+    old: FunctionSignature { name: "هل_حرف_منطقي", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_أقصى
+    old: FunctionSignature { name: "رياضيات_أقصى", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اطبع
+    old: FunctionSignature { name: "اطبع", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:جيب
+    old: FunctionSignature { name: "جيب", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_فارغ
+    old: FunctionSignature { name: "نص_فارغ", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+═══════════════════════════════════════════
+âœ… Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Arena) Ù†Ø§Ø¬Ø­!
+   Ø§Ù„Ù†Ø·Ø§Ù‚Ø§Øª: 3, Ø§Ù„ØªØµØ±ÙŠØ­Ø§Øª: 4, Ø§Ù„Ø£Ù†ÙˆØ§Ø¹: 14
+
+ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ© (Ownership Phase)...
+âš ï¸  Ù†ØªØ§Ø¦Ø¬ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ©:
+  - لا يمكن استخدام المتغير: UseAfterMove { variable: "س", move_location: Span { start: Position { line: 0, column: 0 }, end: Position { line: 0, column: 0 } }, use_location: Span { start: Position { line: 0, column: 0 }, end: Position { line: 0, column: 0 } } }
+❌ فشل تحليل الملكية (Arena). استخدم --force للتجاهل والاستمرار.

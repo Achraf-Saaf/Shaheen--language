@@ -1,6 +1,6 @@
 # 04 Ownership Specification (Frozen Contract)
 
-> **Status:** 🧊 FROZEN — v1.0.0 (LS-1.0.0)
+> **Status:** 🧊 FROZEN — v1.1.0 (LS-1.1.0) — amendment LS-1.1.0 (2026-11-02, C3): by-value call arguments are reads; see §4.2 and §12
 > **Freeze Date:** 2026-07-20
 > **Owner:** Shahin Compiler Engineering
 > **Change Procedure:** See §9 (Change Management) — any deviation requires ADR approval + regression test + certification re-run.
@@ -122,7 +122,7 @@ Built-in copy types: `عدد`, `صحيح32`, `صحيح64`, `عائم`, `عائم
 
 ### 4.1 Default Behavior
 
-All values are moved by default when assigned or passed as arguments, **unless** the type implements `نسخ_مباشر`.
+All values are moved by default when assigned, returned, or stored into a struct-literal field, **unless** the type implements `نسخ_مباشر`. A call argument is **not** a transfer (§4.2, §12).
 
 ```shahin
 متغير أ = "نص"
@@ -134,7 +134,7 @@ All values are moved by default when assigned or passed as arguments, **unless**
 
 | Context | Behavior |
 |---------|----------|
-| Function arguments | Moved into function unless parameter is a reference |
+| Function arguments | **Read of caller memory** — a by-value argument is not moved; the caller keeps ownership and may reuse, re-pass, borrow or move it afterwards. The callee receives caller memory, never drops it, and duplicates into every owning destination it fills. (`ADR-OWNERSHIP-ARGUMENT-TRANSFER-01`, C3, 2026-11-02) |
 | Return values | Moved out of function |
 | Struct fields | Moving a struct moves all its fields |
 | Arrays/Slices | Moving an array moves all its elements |
@@ -366,3 +366,42 @@ This contract is **enforced** by:
 ---
 
 *"الاستقرار قبل التوسع. الملكية المجمّدة هي العقد الذي لا يُكسر."*
+
+---
+
+## 12. Amendment LS-1.1.0 (2026-11-02) — A by-value call argument is a read
+
+**Class:** C3 (§9.1). **ADR:** `docs/compiler/decisions/ADR-OWNERSHIP-ARGUMENT-TRANSFER-01.md`.
+**Regression tests:** `tests/golden/ownership/argument_read_is_legal.sha`,
+`tests/golden/ownership/error_function_transfer.sha`, `tests/ownsec_function_namespace.rs`.
+
+§4.1 and the §4.2 "Function arguments" row previously read "moved by default when assigned
+**or passed as arguments**" / "Moved into function unless parameter is a reference". That
+wording is **unimplementable** under this language's calling convention and is corrected:
+
+1. **A by-value argument is a read of caller memory.** The call site records no move fact,
+   the lowered MIR keeps the argument operand `Copy`, and the caller may reuse, re-pass,
+   borrow or move the value after the call.
+2. **The callee must not null or drop a parameter**, whole or projected: it was handed a
+   copy of the caller's representation — for an aggregate containing a `نص`, a copy of the
+   pointer into the caller's allocation. Freeing it frees caller memory (measured
+   `0xc0000005` / `0xc0000374`). Every owning destination the callee fills from a parameter
+   receives its own duplicate (`strdup` / deep copy).
+3. **The transfer hosts are exactly three:** `=` assignment, a struct-literal field, `رجع`.
+4. **Nothing is weakened:** an explicit `تحرير(س)` on a parameter inside the callee remains
+   release-axis counter-evidence and the gate still `REJECT`s (`DBLFREE-RELEASE-U1` / `-R1`).
+5. **§4.3 partial moves are unchanged and remain authoritative** — moving a `نص` field does
+   invalidate that field. The front end does not yet enforce this (open work item WP-L2);
+   the carrier already records the `StructField` host, so the MIR models it.
+6. An explicit **consuming parameter** (a transferring call) is not part of this amendment;
+   it requires a new ADR plus an ABI change.
+
+Invariants §2 are satisfied: INV-MEM-02 (the caller is the single owner; each duplicate is a
+distinct value), INV-MEM-05 (no move is recorded, so no use-after-move is claimed),
+INV-MEM-08 (the caller's exactly-once drop stays exactly-once), INV-MEM-09 (the callee must
+not release caller memory).
+
+**Certification re-run (§9.2 step 4):** tracked in
+`docs/compiler/AO-OWNERSHIP-PROGRAM-01-STATE-AND-PLAN.md`; the corpus gate over
+`compiler/combined.sha` is `Accept` with unchanged counters (see the ADR §6).
+

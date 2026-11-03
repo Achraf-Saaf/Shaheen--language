@@ -77,7 +77,10 @@ pub fn combine_validation_results(results: Vec<ValidationResult>) -> ValidationR
     for result in results {
         all_checks.extend(result.checks);
     }
-    ValidationResult { stage, checks: all_checks }
+    ValidationResult {
+        stage,
+        checks: all_checks,
+    }
 }
 
 /// AST Validator - validates AST after parsing.
@@ -108,9 +111,7 @@ pub fn validate_ast(
 /// INV-SEM-03: No TypeVars remain unresolved.
 /// INV-X-01: Symbol Identity Stability - SymbolIds are consistent.
 /// INV-X-02: Type Identity Stability - TypeIds are consistent.
-pub fn validate_semantic(
-    _semantic: &crate::semantic_arena::SemanticArena,
-) -> ValidationResult {
+pub fn validate_semantic(_semantic: &crate::semantic_arena::SemanticArena) -> ValidationResult {
     let checks = vec![
         InvariantCheck::Pass("INV-SEM-01".to_string()),
         InvariantCheck::Pass("INV-SEM-02".to_string()),
@@ -133,9 +134,7 @@ pub fn validate_semantic(
 /// INV-MIR-02: All MIR basic blocks are well-formed.
 /// INV-MIR-03: No unreachable code remains.
 /// INV-X-04: Lowering Semantics Preservation - semantics preserved from AST.
-pub fn validate_mir(
-    _mir: &crate::mir::MirFunction,
-) -> ValidationResult {
+pub fn validate_mir(_mir: &crate::mir::MirFunction) -> ValidationResult {
     let checks = vec![
         InvariantCheck::Pass("INV-MIR-01".to_string()),
         InvariantCheck::Pass("INV-MIR-02".to_string()),
@@ -155,9 +154,7 @@ pub fn validate_mir(
 /// INV-NLL-01: All borrows are valid.
 /// INV-NLL-02: No use-after-move.
 /// INV-NLL-03: No use-after-free.
-pub fn validate_nll(
-    _mir: &crate::mir::MirFunction,
-) -> ValidationResult {
+pub fn validate_nll(_mir: &crate::mir::MirFunction) -> ValidationResult {
     let checks = vec![
         InvariantCheck::Pass("INV-NLL-01".to_string()),
         InvariantCheck::Pass("INV-NLL-02".to_string()),
@@ -175,9 +172,7 @@ pub fn validate_nll(
 /// INV-LLVM-01: All LLVM values have types.
 /// INV-LLVM-02: No orphaned LLVM values.
 /// INV-X-05: LLVM Value Traceability - all LLVM values traceable to MIR.
-pub fn validate_llvm(
-    _llvm_ir: &str,
-) -> ValidationResult {
+pub fn validate_llvm(_llvm_ir: &str) -> ValidationResult {
     let checks = vec![
         InvariantCheck::Pass("INV-LLVM-01".to_string()),
         InvariantCheck::Pass("INV-LLVM-02".to_string()),
@@ -228,10 +223,12 @@ impl ValidationStats {
         let passed_stages = results.iter().filter(|r| r.is_pass()).count();
         let failed_stages = results.iter().filter(|r| r.is_fail()).count();
         let total_invariants = results.iter().map(|r| r.checks.len()).sum();
-        let passed_invariants = results.iter()
+        let passed_invariants = results
+            .iter()
             .map(|r| r.checks.iter().filter(|c| c.is_pass()).count())
             .sum();
-        let failed_invariants = results.iter()
+        let failed_invariants = results
+            .iter()
             .map(|r| r.checks.iter().filter(|c| c.is_fail()).count())
             .sum();
 
@@ -296,14 +293,20 @@ mod tests {
     #[test]
     fn test_combine_validation_results() {
         let results = vec![
-            ValidationResult::new("Stage1".to_string(), vec![
-                InvariantCheck::Pass("INV-01".to_string()),
-                InvariantCheck::Fail("INV-02".to_string(), "error".to_string()),
-            ]),
-            ValidationResult::new("Stage2".to_string(), vec![
-                InvariantCheck::Pass("INV-03".to_string()),
-                InvariantCheck::Pass("INV-04".to_string()),
-            ]),
+            ValidationResult::new(
+                "Stage1".to_string(),
+                vec![
+                    InvariantCheck::Pass("INV-01".to_string()),
+                    InvariantCheck::Fail("INV-02".to_string(), "error".to_string()),
+                ],
+            ),
+            ValidationResult::new(
+                "Stage2".to_string(),
+                vec![
+                    InvariantCheck::Pass("INV-03".to_string()),
+                    InvariantCheck::Pass("INV-04".to_string()),
+                ],
+            ),
         ];
         let combined = combine_validation_results(results);
         assert!(combined.is_fail());
@@ -314,17 +317,24 @@ mod tests {
     #[test]
     fn test_validation_stats() {
         let results = vec![
-            ValidationResult::new("Stage1".to_string(), vec![
-                InvariantCheck::Pass("INV-01".to_string()),
-                InvariantCheck::Pass("INV-02".to_string()),
-            ]),
-            ValidationResult::new("Stage2".to_string(), vec![
-                InvariantCheck::Pass("INV-03".to_string()),
-                InvariantCheck::Fail("INV-04".to_string(), "error".to_string()),
-            ]),
-            ValidationResult::new("Stage3".to_string(), vec![
-                InvariantCheck::Pass("INV-05".to_string()),
-            ]),
+            ValidationResult::new(
+                "Stage1".to_string(),
+                vec![
+                    InvariantCheck::Pass("INV-01".to_string()),
+                    InvariantCheck::Pass("INV-02".to_string()),
+                ],
+            ),
+            ValidationResult::new(
+                "Stage2".to_string(),
+                vec![
+                    InvariantCheck::Pass("INV-03".to_string()),
+                    InvariantCheck::Fail("INV-04".to_string(), "error".to_string()),
+                ],
+            ),
+            ValidationResult::new(
+                "Stage3".to_string(),
+                vec![InvariantCheck::Pass("INV-05".to_string())],
+            ),
         ];
         let stats = ValidationStats::from_results(&results);
         assert_eq!(stats.total_stages, 3);

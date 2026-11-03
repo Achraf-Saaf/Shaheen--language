@@ -16,7 +16,6 @@
 //! deterministic-bootstrap gate (byte-identical self-host artifacts) rather
 //! than on two in-process pipelines. See `legacy_pipeline_reference.md`.
 
-use std::collections::HashMap;
 use crate::arena_to_mir::ArenaToMir;
 use crate::convert::convert_program;
 use crate::intern::{InternPool, SpanTable};
@@ -27,6 +26,7 @@ use crate::normalizer::normalize_program;
 use crate::parser::Parser;
 use crate::semantic::SemanticAnalyzer;
 use crate::semantic_arena::SemanticArena;
+use std::collections::HashMap;
 
 // ── Stage Enum ───────────────────────────────────────────
 
@@ -100,7 +100,11 @@ impl CertificationReport {
         println!("║     Cross-Pipeline Certification Report          ║");
         println!("╚══════════════════════════════════════════════════╝");
         println!();
-        println!(" Source: {} ({} chars)", self.source_name, self.source.len());
+        println!(
+            " Source: {} ({} chars)",
+            self.source_name,
+            self.source.len()
+        );
         println!();
 
         for sr in &self.stages {
@@ -117,7 +121,10 @@ impl CertificationReport {
         } else {
             println!(" ✘ CERTIFICATION FAILED");
             if let Some((stage, reason)) = &self.layer_localization {
-                println!("    Layer Localization: Problem detected at {}", stage.label());
+                println!(
+                    "    Layer Localization: Problem detected at {}",
+                    stage.label()
+                );
                 println!("    Reason: {}", reason);
             }
         }
@@ -126,7 +133,11 @@ impl CertificationReport {
 
     /// Return JSON-like status string
     pub fn status_string(&self) -> String {
-        if self.overall { "PASS".to_string() } else { "FAIL".to_string() }
+        if self.overall {
+            "PASS".to_string()
+        } else {
+            "FAIL".to_string()
+        }
     }
 }
 
@@ -134,116 +145,133 @@ impl CertificationReport {
 
 /// Normalize MIR for comparison: renumber block IDs and local IDs
 pub fn normalize_mir(functions: &[MirFunction]) -> Vec<MirFunction> {
-    functions.iter().map(|f| {
-        let mut normalized = f.clone();
+    functions
+        .iter()
+        .map(|f| {
+            let mut normalized = f.clone();
 
-        // Renumber blocks: maintain a mapping from old ID → new sequential ID
-        let mut block_map: HashMap<usize, usize> = HashMap::new();
-        let mut new_blocks = Vec::with_capacity(f.blocks.len());
+            // Renumber blocks: maintain a mapping from old ID → new sequential ID
+            let mut block_map: HashMap<usize, usize> = HashMap::new();
+            let mut new_blocks = Vec::with_capacity(f.blocks.len());
 
-        // Sort blocks by their original order
-        let mut sorted_blocks: Vec<_> = f.blocks.iter().enumerate().collect();
-        sorted_blocks.sort_by_key(|(i, _)| *i);
+            // Sort blocks by their original order
+            let mut sorted_blocks: Vec<_> = f.blocks.iter().enumerate().collect();
+            sorted_blocks.sort_by_key(|(i, _)| *i);
 
-        for (new_id, (_, _block)) in sorted_blocks.iter().enumerate() {
-            block_map.insert(_block.id, new_id);
-            let mut b = (*_block).clone();
-            b.id = new_id;
-            new_blocks.push(b);
-        }
+            for (new_id, (_, _block)) in sorted_blocks.iter().enumerate() {
+                block_map.insert(_block.id, new_id);
+                let mut b = (*_block).clone();
+                b.id = new_id;
+                new_blocks.push(b);
+            }
 
-        normalized.blocks = new_blocks;
-        normalized.entry = block_map.get(&f.entry).copied().unwrap_or(0);
-        normalized.return_block = f.return_block.and_then(|r| block_map.get(&r).copied());
+            normalized.blocks = new_blocks;
+            normalized.entry = block_map.get(&f.entry).copied().unwrap_or(0);
+            normalized.return_block = f.return_block.and_then(|r| block_map.get(&r).copied());
 
-        // Renumber block references in terminators
-        for block in &mut normalized.blocks {
-            match &mut block.terminator {
-                crate::mir::Terminator::Goto(target) => {
-                    if let Some(&new_target) = block_map.get(target) {
-                        *target = new_target;
-                    }
-                }
-                crate::mir::Terminator::SwitchInt { targets, otherwise, .. } => {
-                    for (_, target) in targets.iter_mut() {
+            // Renumber block references in terminators
+            for block in &mut normalized.blocks {
+                match &mut block.terminator {
+                    crate::mir::Terminator::Goto(target) => {
                         if let Some(&new_target) = block_map.get(target) {
                             *target = new_target;
                         }
                     }
-                    if let Some(&new_otherwise) = block_map.get(otherwise) {
-                        *otherwise = new_otherwise;
-                    }
-                }
-                crate::mir::Terminator::Call { destination, target, unwind, .. } => {
-                    if let Some((_, ref mut place_block)) = destination {
-                        if let Some(&new_t) = block_map.get(place_block) {
-                            *place_block = new_t;
+                    crate::mir::Terminator::SwitchInt {
+                        targets, otherwise, ..
+                    } => {
+                        for (_, target) in targets.iter_mut() {
+                            if let Some(&new_target) = block_map.get(target) {
+                                *target = new_target;
+                            }
+                        }
+                        if let Some(&new_otherwise) = block_map.get(otherwise) {
+                            *otherwise = new_otherwise;
                         }
                     }
-                    if let Some(&new_target) = block_map.get(target) {
-                        *target = new_target;
-                    }
-                    if let Some(&new_unwind) = block_map.get(unwind) {
-                        *unwind = new_unwind;
-                    }
-                }
-                crate::mir::Terminator::DropAndContinue(_, target) => {
-                    if let Some(&new_t) = block_map.get(target) {
-                        *target = new_t;
-                    }
-                }
-                crate::mir::Terminator::Throw { catch_block, cleanup_block, .. } => {
-                    if let Some(&new_c) = block_map.get(catch_block) {
-                        *catch_block = new_c;
-                    }
-                    if let Some(&new_cl) = block_map.get(cleanup_block) {
-                        *cleanup_block = new_cl;
-                    }
-                }
-                crate::mir::Terminator::Yield { resume, drop, .. } => {
-                    if let Some(&new_r) = block_map.get(resume) {
-                        *resume = new_r;
-                    }
-                    if let Some(drop_target) = drop {
-                        if let Some(&new_d) = block_map.get(drop_target) {
-                            *drop_target = new_d;
+                    crate::mir::Terminator::Call {
+                        destination,
+                        target,
+                        unwind,
+                        ..
+                    } => {
+                        if let Some((_, ref mut place_block)) = destination {
+                            if let Some(&new_t) = block_map.get(place_block) {
+                                *place_block = new_t;
+                            }
+                        }
+                        if let Some(&new_target) = block_map.get(target) {
+                            *target = new_target;
+                        }
+                        if let Some(&new_unwind) = block_map.get(unwind) {
+                            *unwind = new_unwind;
                         }
                     }
-                }
-                crate::mir::Terminator::InlineAsm { target, unwind, .. } => {
-                    if let Some(&new_t) = block_map.get(target) {
-                        *target = new_t;
-                    }
-                    if let Some(unwind_target) = unwind {
-                        if let Some(&new_u) = block_map.get(unwind_target) {
-                            *unwind_target = new_u;
+                    crate::mir::Terminator::DropAndContinue(_, target) => {
+                        if let Some(&new_t) = block_map.get(target) {
+                            *target = new_t;
                         }
                     }
-                }
-                crate::mir::Terminator::CoroutineDrop { continue_target, unwind_target } => {
-                    if let Some(&new_c) = block_map.get(continue_target) {
-                        *continue_target = new_c;
-                    }
-                    if let Some(unwind_t) = unwind_target {
-                        if let Some(&new_u) = block_map.get(unwind_t) {
-                            *unwind_t = new_u;
+                    crate::mir::Terminator::Throw {
+                        catch_block,
+                        cleanup_block,
+                        ..
+                    } => {
+                        if let Some(&new_c) = block_map.get(catch_block) {
+                            *catch_block = new_c;
+                        }
+                        if let Some(&new_cl) = block_map.get(cleanup_block) {
+                            *cleanup_block = new_cl;
                         }
                     }
-                }
-                crate::mir::Terminator::Break { target }
-                | crate::mir::Terminator::Continue { target } => {
-                    if let Some(&new_t) = block_map.get(target) {
-                        *target = new_t;
+                    crate::mir::Terminator::Yield { resume, drop, .. } => {
+                        if let Some(&new_r) = block_map.get(resume) {
+                            *resume = new_r;
+                        }
+                        if let Some(drop_target) = drop {
+                            if let Some(&new_d) = block_map.get(drop_target) {
+                                *drop_target = new_d;
+                            }
+                        }
                     }
+                    crate::mir::Terminator::InlineAsm { target, unwind, .. } => {
+                        if let Some(&new_t) = block_map.get(target) {
+                            *target = new_t;
+                        }
+                        if let Some(unwind_target) = unwind {
+                            if let Some(&new_u) = block_map.get(unwind_target) {
+                                *unwind_target = new_u;
+                            }
+                        }
+                    }
+                    crate::mir::Terminator::CoroutineDrop {
+                        continue_target,
+                        unwind_target,
+                    } => {
+                        if let Some(&new_c) = block_map.get(continue_target) {
+                            *continue_target = new_c;
+                        }
+                        if let Some(unwind_t) = unwind_target {
+                            if let Some(&new_u) = block_map.get(unwind_t) {
+                                *unwind_t = new_u;
+                            }
+                        }
+                    }
+                    crate::mir::Terminator::Break { target }
+                    | crate::mir::Terminator::Continue { target } => {
+                        if let Some(&new_t) = block_map.get(target) {
+                            *target = new_t;
+                        }
+                    }
+                    crate::mir::Terminator::TailCall { .. }
+                    | crate::mir::Terminator::Return { .. }
+                    | crate::mir::Terminator::Unreachable => {}
                 }
-                crate::mir::Terminator::TailCall { .. }
-                | crate::mir::Terminator::Return { .. }
-                | crate::mir::Terminator::Unreachable => {}
             }
-        }
 
-        normalized
-    }).collect()
+            normalized
+        })
+        .collect()
 }
 
 // ── LLVM IR Canonicalizer ────────────────────────────────
@@ -317,11 +345,34 @@ fn remove_align(s: &str) -> String {
 
 fn remove_optional_flags(s: &str) -> String {
     let mut s = s.to_string();
-    for flag in &["nuw", "nsw", "exact", "inbounds", "uwtable", "nobuiltin", "noundef",
-                   "nonnull", "readnone", "readonly", "writeonly", "argmemonly",
-                   "nounwind", "willreturn", "mustprogress", "noinline", "alwaysinline",
-                   "optnone", "optsize", "minsize", "noreturn", "returns_twice",
-                   "safestack", "sanitize_address", "sanitize_memory", "sanitize_thread"] {
+    for flag in &[
+        "nuw",
+        "nsw",
+        "exact",
+        "inbounds",
+        "uwtable",
+        "nobuiltin",
+        "noundef",
+        "nonnull",
+        "readnone",
+        "readonly",
+        "writeonly",
+        "argmemonly",
+        "nounwind",
+        "willreturn",
+        "mustprogress",
+        "noinline",
+        "alwaysinline",
+        "optnone",
+        "optsize",
+        "minsize",
+        "noreturn",
+        "returns_twice",
+        "safestack",
+        "sanitize_address",
+        "sanitize_memory",
+        "sanitize_thread",
+    ] {
         // Match whole word
         let pattern = format!(r"\b{}\b", flag);
         let re = regex_lite::Regex::new(&pattern);
@@ -358,7 +409,13 @@ fn normalize_ssa_line(
             i += 1;
             // Extract the SSA value name (alphanumeric + underscore)
             let mut name = String::new();
-            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_' || chars[i] == '.' || chars[i] == '-' || chars[i] == '"') {
+            while i < chars.len()
+                && (chars[i].is_alphanumeric()
+                    || chars[i] == '_'
+                    || chars[i] == '.'
+                    || chars[i] == '-'
+                    || chars[i] == '"')
+            {
                 name.push(chars[i]);
                 i += 1;
             }
@@ -382,7 +439,12 @@ fn normalize_ssa_line(
             // Global references: @name — keep as-is
             i += 1;
             let mut name = String::new();
-            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_' || chars[i] == '.' || chars[i] == '-') {
+            while i < chars.len()
+                && (chars[i].is_alphanumeric()
+                    || chars[i] == '_'
+                    || chars[i] == '.'
+                    || chars[i] == '-')
+            {
                 name.push(chars[i]);
                 i += 1;
             }
@@ -455,12 +517,20 @@ pub fn run_old_pipeline(source: &str) -> OldPipelineOutput {
     let mut analyzer = SemanticAnalyzer::with_stdlib(String::new());
     analyzer.analyze(&normalized);
     let semantic_valid = analyzer.errors().is_empty();
-    let semantic_errors: Vec<String> = analyzer.errors().iter()
+    let semantic_errors: Vec<String> = analyzer
+        .errors()
+        .iter()
         .map(|e| format!("{:?}", e))
         .collect();
 
+    // The arena that produces the MIR `TypeId`s is the only authority that can
+    // read them back. It is created here, not inside the lowering branch, so
+    // the backend below receives the SAME table the front end interned into —
+    // handing it a fresh arena would resolve `TypeId(14)` against an unrelated
+    // table (the M1-ABI-AUTHORITY ICE on `نتيجة<..>` returns).
+    let mut semantic = crate::semantic_arena::SemanticArena::new();
+
     let (mir_functions, mut mir_errors) = if parser_ok && semantic_valid {
-        let mut semantic = crate::semantic_arena::SemanticArena::new();
         let (fns, dc) = crate::ast_to_mir::generate_mir_from_program(
             &[&normalized],
             &analyzer.get_structs_snapshot(),
@@ -476,7 +546,10 @@ pub fn run_old_pipeline(source: &str) -> OldPipelineOutput {
         };
         (fns, errs)
     } else {
-        (Vec::new(), vec!["Semantic errors, skipping MIR".to_string()])
+        (
+            Vec::new(),
+            vec!["Semantic errors, skipping MIR".to_string()],
+        )
     };
 
     if mir_errors.is_empty() && !mir_functions.is_empty() {
@@ -484,7 +557,11 @@ pub fn run_old_pipeline(source: &str) -> OldPipelineOutput {
         for (name, res) in validation_res {
             if !res.valid {
                 for err in res.errors {
-                    mir_errors.push(format!("MIR Validation error in {}: {}", name.as_deref().unwrap_or("<unnamed>"), err.message));
+                    mir_errors.push(format!(
+                        "MIR Validation error in {}: {}",
+                        name.as_deref().unwrap_or("<unnamed>"),
+                        err.message
+                    ));
                 }
             }
         }
@@ -492,17 +569,22 @@ pub fn run_old_pipeline(source: &str) -> OldPipelineOutput {
 
     let mir_ok = mir_errors.is_empty();
 
-    let llvm_ir = if mir_ok && !mir_functions.is_empty() {
-        let mut type_arena = SemanticArena::new();
-        Some(generate_ir_from_mir(
+    let (llvm_ir, llvm_ir_error) = if mir_ok && !mir_functions.is_empty() {
+        // Pass the arena that interned the MIR `TypeId`s (see above), never a
+        // fresh one: the backend resolves return types and local types through
+        // it, and a foreign table turns a valid `TypeId` into a bogus one.
+        match generate_ir_from_mir(
             &mir_functions,
             "old_module",
-            &mut type_arena,
+            &mut semantic,
             &HashMap::new(),
             &HashMap::new(),
-        ))
+        ) {
+            Ok(ir) => (Some(ir), None),
+            Err(e) => (None, Some(e)),
+        }
     } else {
-        None
+        (None, None)
     };
 
     OldPipelineOutput {
@@ -513,6 +595,7 @@ pub fn run_old_pipeline(source: &str) -> OldPipelineOutput {
         mir_functions,
         mir_errors,
         llvm_ir,
+        llvm_ir_error,
     }
 }
 
@@ -527,7 +610,11 @@ pub fn run_arena_pipeline(source: &str) -> ArenaPipelineOutput {
 
     let parser_ok = parser_errors.is_empty();
 
-    let normalized = if parser_ok { normalize_program(&program) } else { program };
+    let normalized = if parser_ok {
+        normalize_program(&program)
+    } else {
+        program
+    };
 
     let mut pool = InternPool::new();
     let mut spans = SpanTable::new();
@@ -550,7 +637,10 @@ pub fn run_arena_pipeline(source: &str) -> ArenaPipelineOutput {
         let (fns, errs) = a2m.generate_mir(&arena, &sema, root);
         (fns, errs)
     } else {
-        (Vec::new(), vec!["Semantic errors, skipping MIR".to_string()])
+        (
+            Vec::new(),
+            vec!["Semantic errors, skipping MIR".to_string()],
+        )
     };
 
     if mir_errors.is_empty() && !mir_functions.is_empty() {
@@ -558,7 +648,11 @@ pub fn run_arena_pipeline(source: &str) -> ArenaPipelineOutput {
         for (name, res) in validation_res {
             if !res.valid {
                 for err in res.errors {
-                    mir_errors.push(format!("MIR Validation error in {}: {}", name.as_deref().unwrap_or("<unnamed>"), err.message));
+                    mir_errors.push(format!(
+                        "MIR Validation error in {}: {}",
+                        name.as_deref().unwrap_or("<unnamed>"),
+                        err.message
+                    ));
                 }
             }
         }
@@ -566,17 +660,21 @@ pub fn run_arena_pipeline(source: &str) -> ArenaPipelineOutput {
 
     let mir_ok = mir_errors.is_empty();
 
-    let llvm_ir = if mir_ok && !mir_functions.is_empty() {
-        let mut type_arena = SemanticArena::new();
-        Some(generate_ir_from_mir(
+    let (llvm_ir, llvm_ir_error) = if mir_ok && !mir_functions.is_empty() {
+        // Same rule as the legacy branch: the arena that analysed the program
+        // owns the `TypeId` space the MIR refers to.
+        match generate_ir_from_mir(
             &mir_functions,
             "arena_module",
-            &mut type_arena,
+            &mut sema,
             &HashMap::new(),
             &HashMap::new(),
-        ))
+        ) {
+            Ok(ir) => (Some(ir), None),
+            Err(e) => (None, Some(e)),
+        }
     } else {
-        None
+        (None, None)
     };
 
     ArenaPipelineOutput {
@@ -587,6 +685,7 @@ pub fn run_arena_pipeline(source: &str) -> ArenaPipelineOutput {
         mir_functions,
         mir_errors,
         llvm_ir,
+        llvm_ir_error,
     }
 }
 
@@ -600,6 +699,7 @@ pub struct OldPipelineOutput {
     pub mir_functions: Vec<MirFunction>,
     pub mir_errors: Vec<String>,
     pub llvm_ir: Option<String>,
+    pub llvm_ir_error: Option<String>,
 }
 
 pub struct ArenaPipelineOutput {
@@ -610,6 +710,7 @@ pub struct ArenaPipelineOutput {
     pub mir_functions: Vec<MirFunction>,
     pub mir_errors: Vec<String>,
     pub llvm_ir: Option<String>,
+    pub llvm_ir_error: Option<String>,
 }
 
 // ── Certification Core ───────────────────────────────────
@@ -644,7 +745,8 @@ pub fn certify_source(source: &str, name: &str) -> CertificationReport {
     let overall = stages.iter().all(|s| s.matched);
 
     // Critical match: only Parser + Semantic (MIR/LLVM/Runtime may differ during migration)
-    let critical_match = stages.iter()
+    let critical_match = stages
+        .iter()
         .filter(|s| matches!(s.stage, Stage::Parser | Stage::Semantic))
         .all(|s| s.matched);
 
@@ -689,7 +791,12 @@ fn compare_parser(old: &OldPipelineOutput, arena: &ArenaPipelineOutput) -> Stage
 
     if old.parser_errors != arena.parser_errors {
         // Compare error messages
-        for (i, (o, a)) in old.parser_errors.iter().zip(arena.parser_errors.iter()).enumerate() {
+        for (i, (o, a)) in old
+            .parser_errors
+            .iter()
+            .zip(arena.parser_errors.iter())
+            .enumerate()
+        {
             if o != a {
                 diffs.push(StageDiff {
                     stage: Stage::Parser,
@@ -816,6 +923,26 @@ fn compare_mir(old: &OldPipelineOutput, arena: &ArenaPipelineOutput) -> StageRes
 fn compare_llvm(old: &OldPipelineOutput, arena: &ArenaPipelineOutput) -> StageResult {
     let mut diffs = Vec::new();
 
+    if old.llvm_ir_error.is_some() || arena.llvm_ir_error.is_some() {
+        diffs.push(StageDiff {
+            stage: Stage::LLVM,
+            description: "Backend IR generation failed".to_string(),
+            old_value: old
+                .llvm_ir_error
+                .clone()
+                .unwrap_or_else(|| "ok".to_string()),
+            new_value: arena
+                .llvm_ir_error
+                .clone()
+                .unwrap_or_else(|| "ok".to_string()),
+        });
+        return StageResult {
+            stage: Stage::LLVM,
+            matched: false,
+            diffs,
+        };
+    }
+
     match (&old.llvm_ir, &arena.llvm_ir) {
         (Some(old_ir), Some(arena_ir)) => {
             let old_canon = canonicalize_llvm_ir(old_ir);
@@ -835,16 +962,19 @@ fn compare_llvm(old: &OldPipelineOutput, arena: &ArenaPipelineOutput) -> StageRe
                     match (have_old, have_arena) {
                         (true, true) => {
                             if old_lines[i] != arena_lines[i] {
-                                first_diff_line = Some((i, old_lines[i].to_string(), arena_lines[i].to_string()));
+                                first_diff_line =
+                                    Some((i, old_lines[i].to_string(), arena_lines[i].to_string()));
                                 break;
                             }
                         }
                         (true, false) => {
-                            first_diff_line = Some((i, old_lines[i].to_string(), "<missing>".to_string()));
+                            first_diff_line =
+                                Some((i, old_lines[i].to_string(), "<missing>".to_string()));
                             break;
                         }
                         (false, true) => {
-                            first_diff_line = Some((i, "<missing>".to_string(), arena_lines[i].to_string()));
+                            first_diff_line =
+                                Some((i, "<missing>".to_string(), arena_lines[i].to_string()));
                             break;
                         }
                         _ => {}
@@ -937,7 +1067,9 @@ pub struct CertificationSuite {
 
 impl CertificationSuite {
     pub fn new() -> Self {
-        CertificationSuite { reports: Vec::new() }
+        CertificationSuite {
+            reports: Vec::new(),
+        }
     }
 
     pub fn certify(&mut self, source: &str, name: &str) -> &CertificationReport {
@@ -952,7 +1084,10 @@ impl CertificationSuite {
         let failed = total - passed;
 
         let mut output = String::new();
-        output.push_str(&format!("\n Certification Suite Summary — {} programs\n", total));
+        output.push_str(&format!(
+            "\n Certification Suite Summary — {} programs\n",
+            total
+        ));
         output.push_str(&format!("   ✔ Passed: {}\n", passed));
         output.push_str(&format!("   ✘ Failed: {}\n", failed));
 
@@ -960,7 +1095,11 @@ impl CertificationSuite {
             output.push_str("\n   Failed programs:\n");
             for r in &self.reports {
                 if !r.overall {
-                    let stage = r.layer_localization.as_ref().map(|(s, _)| s.label()).unwrap_or("Unknown");
+                    let stage = r
+                        .layer_localization
+                        .as_ref()
+                        .map(|(s, _)| s.label())
+                        .unwrap_or("Unknown");
                     output.push_str(&format!("     ✘ {} — failed at {}\n", r.source_name, stage));
                 }
             }
@@ -987,7 +1126,9 @@ mod regex_lite {
 
     impl Regex {
         pub fn new(pattern: &str) -> Self {
-            Regex { pattern: pattern.to_string() }
+            Regex {
+                pattern: pattern.to_string(),
+            }
         }
 
         pub fn replace_all(&self, text: &str, replacement: &str) -> String {

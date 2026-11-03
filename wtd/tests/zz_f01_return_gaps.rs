@@ -8,7 +8,10 @@ fn run(label: &str, src: &str) {
         Err(errs) => {
             println!("[{}] RESULT = Err", label);
             for e in errs {
-                println!("    CODEPOINTS={:?}", e.chars().map(|c| c as u32).collect::<Vec<_>>());
+                println!(
+                    "    CODEPOINTS={:?}",
+                    e.chars().map(|c| c as u32).collect::<Vec<_>>()
+                );
             }
         }
     }
@@ -17,10 +20,16 @@ fn run(label: &str, src: &str) {
 #[test]
 fn zz_f01_return_gaps() {
     run("non-void fn NO return", "دالة foo() -> عدد { اطبع(\"أ\") }");
-    run("non-void fn if-only no final return", "دالة foo() -> عدد { اذا(صحيح) { ارجع 1 } }");
+    run(
+        "non-void fn if-only no final return",
+        "دالة foo() -> عدد { اذا(صحيح) { ارجع 1 } }",
+    );
     run("void fn returning value", "دالة foo() { ارجع 42 }");
     run("void fn bare return", "دالة foo() { ارجع }");
-    run("non-void fn while-only no return (infinite)", "دالة foo() -> عدد { بينما(صحيح) { ارجع 1 } }");
+    run(
+        "non-void fn while-only no return (infinite)",
+        "دالة foo() -> عدد { بينما(صحيح) { ارجع 1 } }",
+    );
     run("control: valid num return", "دالة foo() -> عدد { ارجع 42 }");
     run("control: valid void", "دالة foo() { اطبع(\"أ\") }");
 }

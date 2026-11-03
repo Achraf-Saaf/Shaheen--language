@@ -327,7 +327,10 @@ impl CanonicalSymbolTable {
             name: name.to_string(),
             kind: SymbolKind::Trait,
         };
-        self.lookup.borrow().get(&key).map(|&symbol_id| TraitId::from_symbol_id(symbol_id))
+        self.lookup
+            .borrow()
+            .get(&key)
+            .map(|&symbol_id| TraitId::from_symbol_id(symbol_id))
     }
 
     /// Register a function in the canonical table.
@@ -370,7 +373,10 @@ impl CanonicalSymbolTable {
             name: name.to_string(),
             kind: SymbolKind::Function,
         };
-        self.lookup.borrow().get(&key).map(|&symbol_id| FunctionId::from_symbol_id(symbol_id))
+        self.lookup
+            .borrow()
+            .get(&key)
+            .map(|&symbol_id| FunctionId::from_symbol_id(symbol_id))
     }
 
     /// Look up a type by name.
@@ -382,7 +388,10 @@ impl CanonicalSymbolTable {
             name: name.to_string(),
             kind: SymbolKind::Type,
         };
-        self.lookup.borrow().get(&key).map(|&symbol_id| TypeId::from_symbol_id(symbol_id))
+        self.lookup
+            .borrow()
+            .get(&key)
+            .map(|&symbol_id| TypeId::from_symbol_id(symbol_id))
     }
 
     /// Register a constant in the canonical table.
@@ -422,13 +431,21 @@ impl CanonicalSymbolTable {
             name: name.to_string(),
             kind: SymbolKind::Constant,
         };
-        self.lookup.borrow().get(&key).map(|&symbol_id| ConstantId::from_symbol_id(symbol_id))
+        self.lookup
+            .borrow()
+            .get(&key)
+            .map(|&symbol_id| ConstantId::from_symbol_id(symbol_id))
     }
 
     /// Look up a symbol by (parent, name, kind).
     ///
     /// Returns None if the symbol is not registered.
-    pub fn lookup(&self, name: &str, kind: SymbolKind, parent: Option<SymbolId>) -> Option<SymbolId> {
+    pub fn lookup(
+        &self,
+        name: &str,
+        kind: SymbolKind,
+        parent: Option<SymbolId>,
+    ) -> Option<SymbolId> {
         let key = SymbolKey {
             parent,
             name: name.to_string(),

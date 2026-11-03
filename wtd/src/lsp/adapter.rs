@@ -38,11 +38,7 @@ pub fn convert_diagnostic(diag: &ToolingDiagnostic, source: &str) -> LspDiagnost
             .code
             .as_ref()
             .map(|c| NumberOrString::String(c.clone())),
-        source: Some(
-            diag.source
-                .clone()
-                .unwrap_or_else(|| source.to_string()),
-        ),
+        source: Some(diag.source.clone().unwrap_or_else(|| source.to_string())),
         message: diag.message.clone(),
         ..Default::default()
     };
@@ -53,14 +49,8 @@ pub fn convert_diagnostic(diag: &ToolingDiagnostic, source: &str) -> LspDiagnost
                 .iter()
                 .map(|ri| lsp_types::DiagnosticRelatedInformation {
                     location: lsp_types::Location {
-                        uri: lsp_types::Url::parse(
-                            diag.source
-                                .as_deref()
-                                .unwrap_or(source),
-                        )
-                        .unwrap_or_else(|_| {
-                            lsp_types::Url::parse("file:///input.sh").unwrap()
-                        }),
+                        uri: lsp_types::Url::parse(diag.source.as_deref().unwrap_or(source))
+                            .unwrap_or_else(|_| lsp_types::Url::parse("file:///input.sh").unwrap()),
                         range: tooling_range_to_lsp(&ri.range),
                     },
                     message: ri.message.clone(),

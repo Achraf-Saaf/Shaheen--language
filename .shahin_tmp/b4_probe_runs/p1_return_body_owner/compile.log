@@ -1,0 +1,978 @@
+ðŸ“š Ø¬Ø§Ø±ÙŠ ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…ÙƒØªØ¨Ø© Ø§Ù„Ù‚ÙŠØ§Ø³ÙŠØ©...
+   âš ï¸  ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯Ø©: نظام.shaØŒ نصوص.shaØŒ مصفوفة.shaØŒ قاموس.shaØŒ اخطاء.shaØŒ ملفات.shaØŒ رياضيات.shaØŒ وقت.shaØŒ عشوائي.sha
+========================================
+      Ù…ØªØ±Ø¬Ù… Ù„ØºØ© Ø´Ø§Ù‡ÙŠÙ† (Shahin Compiler)
+========================================
+
+Ø§Ù„ÙƒÙˆØ¯ Ø§Ù„Ù…ØµØ¯Ø±:
+دالة رئيسي() -> عدد {
+    متغير ن = اصنع()
+    اطبع_نص(ن)
+    ارجع 0
+}
+دالة اصنع() -> نص {
+    متغير ج = 0
+    بينما ج < 1 {
+        متغير س = "returned from loop"
+        متغير ص = "discarded owner"
+        ارجع س
+    }
+    ارجع "fallback"
+}
+
+---
+1ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù†Ø­ÙˆÙŠ...
+âœ… ØªÙ… Ø¨Ù†Ø§Ø¡ Ø´Ø¬Ø±Ø© Ø§Ù„Ù†Ø­Ùˆ (AST) Ø¨Ù†Ø¬Ø§Ø­!
+   Ø§Ù„Ø¬Ù…Ù„ Ø§Ù„Ù…ÙˆØ¬ÙˆØ¯Ø©: 2
+
+2ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© Ø§Ù„Ø´Ø¬Ø±Ø©...
+âœ… Ø§Ù„Ø´Ø¬Ø±Ø© Ø³Ù„ÙŠÙ…Ø©!
+
+ðŸ“Š Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª Ø§Ù„Ø´Ø¬Ø±Ø©:
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ø¬Ù…Ù„: 2
+   - Ø¹Ø¯Ø¯ Ø§Ù„ØªØ¹Ø¨ÙŠØ±Ø§Øª: 0
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ø¯ÙˆØ§Ù„: 2
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ù‡ÙŠØ§ÙƒÙ„: 0
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ù…ØªØºÙŠØ±Ø§Øª: 0
+   - Ø¹Ù…Ù‚ Ø§Ù„Ø´Ø¬Ø±Ø©: 1
+
+3ï¸âƒ£  ØªÙ…Ø«ÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨ØµÙŠØºØ© JSON:
+{
+  "type": "Program",
+  "statements": [
+  {
+      "type": "FunctionStatement",
+      "name": "رئيسي",
+      "parameters": [],
+      "return_type": "عدد",
+      "body": {
+        "type": "BlockStatement",
+        "statements": [
+          {
+              "type": "VarStatement",
+              "name": "ن",
+              "value": {"type": "CallExpression", "function": {"type": "Identifier", "value": "اصنع"}, "arguments": []}
+            },
+          {
+              "type": "ExpressionStatement",
+  ...
+-----------------------------------------
+
+3.5ï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªÙˆØ­ÙŠØ¯ Ø´ÙƒÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© (Normalization)...
+âœ… ØªÙ… ØªÙˆØ­ÙŠØ¯ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨Ù†Ø¬Ø§Ø­!
+
+ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨Ù†Ø¸Ø§Ù… Arena (ØªØ¬Ø±ÙŠØ¨ÙŠ)...
+ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ´ØºÙŠÙ„ Type Engine Ø§Ù„Ø¬Ø¯ÙŠØ¯ (Shadow Mode)...
+   âœ… Type Engine Ø§Ù„Ø¬Ø¯ÙŠØ¯ Ø£ÙƒÙ…Ù„: 6 Ø­Ù‚Ø§Ø¦Ù‚
+
+═══ C2.5-B Shadow Comparison Report ═══
+  Same facts:       5
+  Different facts:  150
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_دمج
+    old: FunctionSignature { name: "نص_دمج", param_types: ["Unknown", "Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_لاحقه
+    old: FunctionSignature { name: "هل_لاحقه", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:حرف
+    old: TraitImpl { type_name: "حرف", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_قارن
+    old: FunctionSignature { name: "ذاكرة_قارن", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:خصص_ذاكره
+    old: FunctionSignature { name: "خصص_ذاكره", param_types: ["Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_ادني
+    old: FunctionSignature { name: "رياضيات_ادني", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:احذف
+    old: FunctionSignature { name: "احذف", param_types: ["Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:حرف
+    old: TraitImpl { type_name: "حرف", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_ارجع
+    old: FunctionSignature { name: "ذاكرة_ارجع", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_إلى_عشري
+    old: FunctionSignature { name: "نص_إلى_عشري", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اطبع_رقم
+    old: FunctionSignature { name: "اطبع_رقم", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:وقت_نوم
+    old: FunctionSignature { name: "وقت_نوم", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:قيمه_نص_المفرده
+    old: FunctionSignature { name: "قيمه_نص_المفرده", param_types: [], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_أقصى
+    old: FunctionSignature { name: "رياضيات_أقصى", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_اعاده
+    old: FunctionSignature { name: "ذاكره_اعاده", param_types: ["Unknown", "Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:نص
+    old: TraitImpl { type_name: "نص", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:بايت
+    old: TraitImpl { type_name: "بايت", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:جيب
+    old: FunctionSignature { name: "جيب", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ظل
+    old: FunctionSignature { name: "ظل", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:نص
+    old: TraitImpl { type_name: "نص", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حرف_في_موضع
+    old: FunctionSignature { name: "حرف_في_موضع", param_types: ["Unknown", "Unknown"], return_type: "Char" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "حذف" }
+    new: MISSING
+  [UNCLASSIFIED: engines disagree on this fact — requires classification] var:ن
+    old: VariableType { name: "ن", type_str: "Str" }
+    new: VariableType { name: "ن", type_str: "Var(InferenceVar(1))" }
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_الي_عدد
+    old: FunctionSignature { name: "نص_الي_عدد", param_types: ["Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:عدد_الي_نص
+    old: FunctionSignature { name: "عدد_الي_نص", param_types: ["Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:حرف
+    old: TraitImpl { type_name: "حرف", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اطبع_عدد
+    old: FunctionSignature { name: "اطبع_عدد", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:خصص_ذاكرة
+    old: FunctionSignature { name: "خصص_ذاكرة", param_types: ["Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:منطق
+    old: TraitImpl { type_name: "منطق", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_إعادة
+    old: FunctionSignature { name: "ذاكرة_إعادة", param_types: ["Unknown", "Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:حرف
+    old: TraitImpl { type_name: "حرف", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اطبع_نص
+    old: FunctionSignature { name: "اطبع_نص", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفة_أضف
+    old: FunctionSignature { name: "مصفوفة_أضف", param_types: ["Unknown", "Unknown"], return_type: "[Number; _]" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_نهايه_بيان
+    old: FunctionSignature { name: "هل_نهايه_بيان", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:وقت_الحالي
+    old: FunctionSignature { name: "وقت_الحالي", param_types: [], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_بدايه_تعبير_سبق
+    old: FunctionSignature { name: "هل_بدايه_تعبير_سبق", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حرر_ذاكرة
+    old: FunctionSignature { name: "حرر_ذاكرة", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_حرف_معرف
+    old: FunctionSignature { name: "هل_حرف_معرف", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:عشوائي_بذرة
+    old: FunctionSignature { name: "عشوائي_بذرة", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_ظل
+    old: FunctionSignature { name: "رياضيات_ظل", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:منطقي_الي_نص
+    old: FunctionSignature { name: "منطقي_الي_نص", param_types: ["Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حجز
+    old: FunctionSignature { name: "حجز", param_types: ["Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_حرف_رقم
+    old: FunctionSignature { name: "هل_حرف_رقم", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_ارجع
+    old: FunctionSignature { name: "ذاكره_ارجع", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفه_احصل
+    old: FunctionSignature { name: "مصفوفه_احصل", param_types: ["Unknown", "Unknown"], return_type: "Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_بدايه_تعبير
+    old: FunctionSignature { name: "هل_بدايه_تعبير", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:تحرير
+    old: FunctionSignature { name: "تحرير", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:منطق
+    old: TraitImpl { type_name: "منطق", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفة_احصل
+    old: FunctionSignature { name: "مصفوفة_احصل", param_types: ["Unknown", "Unknown"], return_type: "Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_انسخ
+    old: FunctionSignature { name: "ذاكره_انسخ", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفه_اضف
+    old: FunctionSignature { name: "مصفوفه_اضف", param_types: ["Unknown", "Unknown"], return_type: "[Number; _]" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حرف_الي_نص
+    old: FunctionSignature { name: "حرف_الي_نص", param_types: ["Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_حرف_نص
+    old: FunctionSignature { name: "هل_حرف_نص", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:عشوائي_عشري
+    old: FunctionSignature { name: "عشوائي_عشري", param_types: [], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نسخ_ذاكرة
+    old: FunctionSignature { name: "نسخ_ذاكرة", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مقارنه_نصوص
+    old: FunctionSignature { name: "مقارنه_نصوص", param_types: ["Unknown", "Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_اقصي
+    old: FunctionSignature { name: "رياضيات_اقصي", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_فارغ
+    old: FunctionSignature { name: "نص_فارغ", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:حرف
+    old: TraitImpl { type_name: "حرف", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_فرعي
+    old: FunctionSignature { name: "نص_فرعي", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للجمع:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "قابل_للجمع" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_احصل
+    old: FunctionSignature { name: "ذاكره_احصل", param_types: ["Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:عشري
+    old: TraitImpl { type_name: "عشري", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:منطق
+    old: TraitImpl { type_name: "منطق", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:عشوائي_صحيح
+    old: FunctionSignature { name: "عشوائي_صحيح", param_types: ["Unknown", "Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ادخل
+    old: FunctionSignature { name: "ادخل", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفه_عين
+    old: FunctionSignature { name: "مصفوفه_عين", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_جيب
+    old: FunctionSignature { name: "رياضيات_جيب", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفة_اضف
+    old: FunctionSignature { name: "مصفوفة_اضف", param_types: ["Unknown", "Unknown"], return_type: "[Number; _]" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفة_عين
+    old: FunctionSignature { name: "مصفوفة_عين", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_قارن
+    old: FunctionSignature { name: "ذاكره_قارن", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_تجيب
+    old: FunctionSignature { name: "رياضيات_تجيب", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حرر_ذاكره
+    old: FunctionSignature { name: "حرر_ذاكره", param_types: ["Unknown"], return_type: "Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حجم
+    old: FunctionSignature { name: "حجم", param_types: ["Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:نص
+    old: TraitImpl { type_name: "نص", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_ابحث
+    old: FunctionSignature { name: "نص_ابحث", param_types: ["Unknown", "Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكره_امحح
+    old: FunctionSignature { name: "ذاكره_امحح", param_types: ["Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفه_جديده
+    old: FunctionSignature { name: "مصفوفه_جديده", param_types: [], return_type: "[Number; _]" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_احصل
+    old: FunctionSignature { name: "ذاكرة_احصل", param_types: ["Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:قابل_للطباعة:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "قابل_للطباعة" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:صحيح32
+    old: TraitImpl { type_name: "صحيح32", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نسخ_ذاكره
+    old: FunctionSignature { name: "نسخ_ذاكره", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:منطق
+    old: TraitImpl { type_name: "منطق", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_أرجع
+    old: FunctionSignature { name: "ذاكرة_أرجع", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:نص
+    old: TraitImpl { type_name: "نص", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ربط_نصوص
+    old: FunctionSignature { name: "ربط_نصوص", param_types: ["Unknown", "Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:حرف_في_موضع_م
+    old: FunctionSignature { name: "حرف_في_موضع_م", param_types: ["Unknown", "Unknown"], return_type: "Char" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_امحح
+    old: FunctionSignature { name: "ذاكرة_امحح", param_types: ["Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_تقريب
+    old: FunctionSignature { name: "رياضيات_تقريب", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_نسخ
+    old: FunctionSignature { name: "نص_نسخ", param_types: ["Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:استبدال_نص
+    old: FunctionSignature { name: "استبدال_نص", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Str" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:بايت
+    old: TraitImpl { type_name: "بايت", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_اعادة
+    old: FunctionSignature { name: "ذاكرة_اعادة", param_types: ["Unknown", "Unknown"], return_type: "*Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_أس
+    old: FunctionSignature { name: "رياضيات_أس", param_types: ["Unknown", "Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:بايت
+    old: TraitImpl { type_name: "بايت", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:جيب_تمام
+    old: FunctionSignature { name: "جيب_تمام", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_جذر
+    old: FunctionSignature { name: "رياضيات_جذر", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_بدايه_بيان
+    old: FunctionSignature { name: "هل_بدايه_بيان", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:بايت
+    old: TraitImpl { type_name: "بايت", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اولويه_المفرده
+    old: FunctionSignature { name: "اولويه_المفرده", param_types: ["Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اضف
+    old: FunctionSignature { name: "اضف", param_types: ["Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اطبع
+    old: FunctionSignature { name: "اطبع", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:جذر
+    old: FunctionSignature { name: "جذر", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:طول_النص
+    old: FunctionSignature { name: "طول_النص", param_types: ["Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:بايت
+    old: TraitImpl { type_name: "بايت", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اس
+    old: FunctionSignature { name: "اس", param_types: ["Unknown", "Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_أدنى
+    old: FunctionSignature { name: "رياضيات_أدنى", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:نص_الي_عشري
+    old: FunctionSignature { name: "نص_الي_عشري", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:تصحيح:عدد
+    old: TraitImpl { type_name: "عدد", trait_name: "تصحيح" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:عشري64
+    old: TraitImpl { type_name: "عشري64", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:اطبع_عشري
+    old: FunctionSignature { name: "اطبع_عشري", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:حذف:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "حذف" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_مطلق
+    old: FunctionSignature { name: "رياضيات_مطلق", param_types: ["Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:عشري32
+    old: TraitImpl { type_name: "عشري32", trait_name: "نسخ_مباشر" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:طول_نص
+    old: FunctionSignature { name: "طول_نص", param_types: ["Unknown"], return_type: "Unknown" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ:منطق
+    old: TraitImpl { type_name: "منطق", trait_name: "نسخ" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:انشئ_قائمه
+    old: FunctionSignature { name: "انشئ_قائمه", param_types: [], return_type: "[Number; _]" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:رياضيات_اس
+    old: FunctionSignature { name: "رياضيات_اس", param_types: ["Unknown", "Unknown"], return_type: "Float" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:هل_حرف_منطقي
+    old: FunctionSignature { name: "هل_حرف_منطقي", param_types: ["Unknown"], return_type: "Boolean" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:وقت_حالي_ملي
+    old: FunctionSignature { name: "وقت_حالي_ملي", param_types: [], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:عشوائي_بذره
+    old: FunctionSignature { name: "عشوائي_بذره", param_types: ["Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:مصفوفه_طول
+    old: FunctionSignature { name: "مصفوفه_طول", param_types: ["Unknown"], return_type: "Number" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] fn:ذاكرة_انسخ
+    old: FunctionSignature { name: "ذاكرة_انسخ", param_types: ["Unknown", "Unknown", "Unknown"], return_type: "Void" }
+    new: MISSING
+  [UNSUPPORTED: new engine does not extract this fact] trait:نسخ_مباشر:صحيح64
+    old: TraitImpl { type_name: "صحيح64", trait_name: "نسخ_مباشر" }
+    new: MISSING
+═══════════════════════════════════════════
+âœ… Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Arena) Ù†Ø§Ø¬Ø­!
+   Ø§Ù„Ù†Ø·Ø§Ù‚Ø§Øª: 4, Ø§Ù„ØªØµØ±ÙŠØ­Ø§Øª: 6, Ø§Ù„Ø£Ù†ÙˆØ§Ø¹: 14
+
+ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ© (Ownership Phase)...
+âœ… ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ© Ù†Ø§Ø¬Ø­!
+
+ðŸ”„ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ Arena AST Ø¥Ù„Ù‰ MIR...
+[DEBUG] Monomorphization loop: 0 required_instantiations
+âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ 2 Ø¯Ø§Ù„Ø© MIR Ù…Ù† Arena
+
+ðŸ“Š MIR Summary (JSON):
+{
+  "name": "رئيسي",
+  "entry": 0,
+  "param_count": 0,
+  "locals": [
+    "0": {"ty": 7}
+  ],
+  "blocks": [
+    {
+      "id": 0,
+      "instructions": ["StorageLive(0)"],
+      "terminator": Call(func=String("w_x627x635x646x639"), args=[], target=1)
+    },
+    {
+      "id": 1,
+      "instructions": [],
+      "terminator": Call(func=String("print_str"), args=[copy(0)], target=2)
+    },
+    {
+      "id": 2,
+      "instructions": ["Drop(0)", "StorageDead(0)"],
+      "terminator": Return(Some(Int(0)))
+    }
+  ],
+  "is_entry": false
+}
+
+{
+  "name": "اصنع",
+  "entry": 0,
+  "param_count": 0,
+  "locals": [
+    "0": {"ty": 0},
+    "1": {"ty": 6},
+    "2": {"ty": 7},
+    "3": {"ty": 7}
+  ],
+  "blocks": [
+    {
+      "id": 0,
+      "instructions": ["StorageLive(0)", "Assign(0, use(Int(0)))"],
+      "terminator": Goto(1)
+    },
+    {
+      "id": 1,
+      "instructions": ["Assign(1, binop(Lt, copy(0), Int(1)))"],
+      "terminator": SwitchInt(discr=copy(1), targets=[(1,2)], otherwise=3)
+    },
+    {
+      "id": 2,
+      "instructions": ["StorageLive(2)", "Assign(2, use(String("returned from loop")))", "StorageLive(3)", "Assign(3, use(String("discarded owner")))", "Drop(3)", "StorageDead(3)", "StorageDead(0)"],
+      "terminator": Return(Some(move(2)))
+    },
+    {
+      "id": 3,
+      "instructions": ["StorageDead(2)"],
+      "terminator": Return(Some(String("fallback")))
+    }
+  ],
+  "is_entry": false
+}
+
+âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ 2 Ø¯Ø§Ù„Ø© MIR
+      رئيسي ØªØ­Ø°ÙŠØ±: 4
+      - ØªØ­Ø°ÙŠØ±: Critical edge from b0 to b1 (may prevent some optimizations)
+      - ØªØ­Ø°ÙŠØ±: Critical edge from b1 to b2 (may prevent some optimizations)
+      - ØªØ­Ø°ÙŠØ±: Call in block 0 has destination but no arguments
+      - ØªØ­Ø°ÙŠØ±: Return in block 2 has placeholder TypeId(0) — type may be unresolved
+
+ðŸ“Š Ø¬Ø§Ø±ÙŠ ØªØ´ØºÙŠÙ„ Pass Manager (Arena)...
+
+4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...
+[GATE-REPORT] verdict=Accept
+[GATE-OBL] code=OGA-PROV name=canonical provenance status=Satisfied reason=every borrow record carries a valid anchored FactId provenance (0 borrow end-points cross-checked, OGA-07); 0 implicit receiver auto-borrow(s) are execution-synthetic and carry no source promise
+[GATE-OBL] code=OGA-UAM name=use-after-move status=Satisfied reason=authority-grade UAM: 1 emitted Move end-point(s) cross-checked; 0 use-after-move; 0 false-Move(s); 0 false-Copy(s); 0 Derived-MIR resolution(s); 0 evidence gap(s)
+[GATE-OBL] code=OGA-MOVE name=move semantics status=Satisfied reason=move semantics: 1 true Move(s) class-verified (0 Derived-MIR); 0 false-Move(s); 0 false-Copy(s); 0 evidence gap(s)
+[GATE-OBL] code=OGA-BORROW name=borrow validity status=Satisfied reason=borrow validity: 0 authentic borrowed end-point(s); 0 false-record(s); 0 false-promise(s); 0 false-identity(ies); 0 evidence-gap(s)
+[GATE-OBL] code=OGA-NLL name=NLL/liveness status=Satisfied reason=0 emitted borrow variable(s) verified: every read occurs within the target's StorageLive..StorageDead storage lifetime
+[GATE-OBL] code=OGA-DROP name=drop correctness status=Satisfied reason=2 drop site(s) verified: every emitted Drop carries a matching MirDropRecord, its dropped type classifies is_drop, no double-drop and no missing drop
+[GATE-OBL] code=OGA-DBLFREE name=double-free status=Satisfied reason=4 destruction/release/access/escape site(s) verified: every destroy is exactly-once on every structurally-reachable path (R1/R2/R3-clean, projection-aware, whole-local sweep no-op honored; every allocator-anchored release is at most once and no access reaches a released allocation)
+[GATE-STATS] borrows_checked=0 uam_checked=1 uam_unresolved=0 false_move=0 false_copy=0 oga07=0 moves_classified=1 move_unresolved=0 move_false_move=0 move_false_copy=0 borrows_classified=0 borrow_unresolved=0 borrow_false_record=0 borrow_false_promise=0 borrow_false_identity=0 nll_checked=0 nll_uncovered=0 nll_violation=0 drop_sites_checked=2 drop_gap=0 drop_violation=0 dblfree_sites_checked=4 dblfree_gap=0 dblfree_violation=0 dblfree_unanchored=0 dblfree_unanchored_reasons=
+[GATE-REC-SRC] phase=shipping
+[GATE-REC] fn=Some("رئيسي") locals=1 blocks=3 drop_records=1 move_records=0
+[GATE-BLK] fn=Some("رئيسي") idx=0 id=0 self_stmts=1
+[GATE-BLK] fn=Some("رئيسي") idx=1 id=1 self_stmts=0
+[GATE-BLK] fn=Some("رئيسي") idx=2 id=2 self_stmts=2
+[GATE-REC-DROP] fn=Some("رئيسي") place=Local { local: 0, projection: [] } ty=7 block=2 stmt=0 terminal=false fact=None retired=None
+[GATE-REC] fn=Some("اصنع") locals=4 blocks=3 drop_records=1 move_records=1
+[GATE-BLK] fn=Some("اصنع") idx=0 id=0 self_stmts=3
+[GATE-BLK] fn=Some("اصنع") idx=1 id=1 self_stmts=7
+[GATE-BLK] fn=Some("اصنع") idx=2 id=2 self_stmts=1
+[GATE-REC-DROP] fn=Some("اصنع") place=Local { local: 3, projection: [] } ty=7 block=1 stmt=4 terminal=false fact=None retired=None
+[GATE-REC-MOVE] fn=Some("اصنع") place=Local { local: 2, projection: [] } ty=7 block=1 stmt=4 terminal=true fact=Some(FactId(0))
+4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...
+--- ÙƒÙˆØ¯ MIR IR ---
+; Module: mir_module
+source_filename = "mir_module"
+
+declare void @print_i64(i64)
+declare void @print_double(double)
+declare void @print_str(i8*)
+declare i64 @read_i64()
+declare double @read_double()
+declare i8* @read_str()
+declare void @exit(i32)
+declare void @llvm.trap()
+declare i8* @shahin_malloc(i64)
+declare void @shahin_free(i8*)
+declare void @shahin_copy_memory(i8*, i8*, i64)
+declare i8* @shahin_strdup(i8*)
+declare i64 @shahin_file_write(i8*, i8*)
+declare i8* @shahin_file_read(i8*)
+declare i64 @shahin_file_exists(i8*)
+declare i64 @shahin_char_at(i8*, i64)
+declare i8* @shahin_array_new(i64)
+declare void @shahin_array_free(i8*)
+declare void @shahin_array_free_with_drop(i8*, i8*)
+declare i64 @shahin_array_push_move(i8*, i8*, i64)
+declare i64 @shahin_array_replace_move(i8*, i64, i8*, i64, i8*)
+declare i64 @shahin_array_take(i8*, i64, i8*, i64)
+declare i64 @shahin_array_remove_drop(i8*, i64, i64, i8*)
+declare i8* @shahin_array_element_ptr(i8*, i64)
+declare i8* @shahin_array_element_handle(i8*, i64)
+declare i8* @shahin_array_element_box(i8*, i64, i64)
+declare void @shahin_dict_free(i8*)
+declare i8* @shahin_array_get(i8*, i64)
+declare void @shahin_array_set(i8*, i64, i8*)
+declare void @shahin_array_set_owned(i8*, i64, i8*)
+declare i64 @shahin_array_length(i8*)
+declare i64 @shahin_array_element_size(i8*)
+declare i8* @shahin_array_new_typed(i64, i64)
+declare void @shahin_array_copy_in(i8*, i64, i8*, i64)
+declare i8* @shahin_array_push(i8*, i8*)
+declare i8* @shahin_array2d_new(i64, i64)
+declare i64 @shahin_array2d_get(i8*, i64, i64)
+declare i64 @shahin_array2d_set(i8*, i64, i64, i64)
+declare i64 @shahin_array2d_rows(i8*)
+declare i64 @shahin_array2d_cols(i8*)
+declare i64 @shahin_array2d_free(i8*)
+declare void @shahin_bounds_check(i64, i64, i8*)
+declare i8* @shahin_dict_new()
+declare i8* @shahin_dict_new_owned(i8*)
+declare void @shahin_dict_add(i8*, i8*, i8*)
+declare i64 @shahin_dict_add_owned(i8*, i8*, i8*, i8*)
+declare i8* @shahin_dict_get(i8*, i8*)
+declare i1 @shahin_dict_contains(i8*, i8*)
+declare void @shahin_dict_delete(i8*, i8*)
+declare i64 @shahin_dict_count(i8*)
+declare i64 @shahin_strlen(i8*)
+declare i8* @shahin_string_substring(i8*, i64, i64)
+declare i8* @shahin_string_concat(i8*, i8*)
+declare i64 @shahin_string_empty(i8*)
+declare i64 @shahin_string_find(i8*, i8*)
+declare i8* @shahin_string_replace(i8*, i8*, i8*)
+declare i64 @shahin_string_to_number(i8*)
+declare i8* @shahin_number_to_string(i64)
+declare i8* @shahin_bool_to_string(i64)
+declare i64 @shahin_get_time()
+declare i64 @shahin_get_time_ms()
+declare void @shahin_time_sleep(i64)
+declare double @shahin_math_sin(double)
+declare double @shahin_math_cos(double)
+declare double @shahin_math_tan(double)
+declare double @shahin_math_sqrt(double)
+declare double @shahin_math_abs(double)
+declare double @shahin_math_pow(double, double)
+declare double @shahin_math_round(double)
+declare double @shahin_math_floor(double)
+declare double @shahin_math_ceil(double)
+declare void @shahin_random_seed(i64)
+declare double @shahin_random_float()
+declare i64 @shahin_random_int(i64, i64)
+declare i8* @shahin_char_to_string(i64)
+declare i1 @shahin_str_compare(i8*, i8*)
+declare i8* @shahin_str_merge(i8*, i8*)
+declare i8* @shahin_str_copy(i8*)
+declare void @shahin_show_error(i8*)
+declare double @shahin_string_to_double(i8*)
+declare i8* @w_x642x64ax645x647_x646x635_x627x644x645x641x631x62fx647(i64)
+
+; Arabic stdlib function implementations
+define void @w_x627x637x628x639_x639x62fx62f(i64 %value) {
+entry:
+  call void @print_i64(i64 %value)
+  ret void
+}
+
+define i64 @w_x631x626x64ax633x64a() {
+entry:
+  %0 = alloca i8*, align 8
+  store i8* null, i8** %0
+  %1 = getelementptr i8*, i8** %0 , i32 0
+  store i8* null, i8** %1
+  br label %block_0
+  block_0:
+  %tmp_2 = call i8* @w_x627x635x646x639()
+  store i8* %tmp_2, i8** %0
+  br label %block_1
+  block_1:
+  %3 = load i8*, i8** %0
+  call void @print_str(i8* %3)
+  br label %block_2
+  block_2:
+  %4 = getelementptr i8*, i8** %0 , i32 0
+  %5 = load i8*, i8** %4
+  %6 = bitcast i8* %5 to i8*
+  %7 = icmp eq i8* %6, null
+  br i1 %7, label %fdrop_skip_8, label %fdrop_free_8
+fdrop_free_8:
+  call void @shahin_free(i8* %6)
+  br label %fdrop_skip_8
+fdrop_skip_8:
+  store i8* null, i8** %4
+  ret i64 0
+
+}
+define i8* @w_x627x635x646x639() {
+entry:
+  %0 = alloca i64, align 8
+  %1 = alloca i1, align 1
+  %2 = alloca i8*, align 8
+  %3 = alloca i8*, align 8
+  store i8* null, i8** %2
+  store i8* null, i8** %3
+  %4 = getelementptr i8*, i8** %2 , i32 0
+  store i8* null, i8** %4
+  %5 = getelementptr i8*, i8** %3 , i32 0
+  store i8* null, i8** %5
+  br label %block_0
+  block_0:
+  store i64 0, i64* %0
+  %6 = load i64, i64* %0
+  %7 = icmp slt i64 %6, 1
+  store i1 %7, i1* %1
+  %8 = load i1, i1* %1
+  switch i1 %8, label %block_2 [
+    i1 1, label %block_1
+  ]
+  block_1:
+  %9 = getelementptr inbounds [19 x i8], [19 x i8]* @.str.0, i32 0, i32 0
+  %ptr_145 = getelementptr [19 x i8], [19 x i8]* @.str.1, i32 0, i32 0
+  %heap_str_146 = call i8* @shahin_strdup(i8* %ptr_145)
+  store i8* %heap_str_146, i8** %2
+  %10 = getelementptr inbounds [16 x i8], [16 x i8]* @.str.2, i32 0, i32 0
+  %ptr_149 = getelementptr [16 x i8], [16 x i8]* @.str.3, i32 0, i32 0
+  %heap_str_150 = call i8* @shahin_strdup(i8* %ptr_149)
+  store i8* %heap_str_150, i8** %3
+  %11 = getelementptr i8*, i8** %3 , i32 0
+  %12 = load i8*, i8** %11
+  %13 = bitcast i8* %12 to i8*
+  %14 = icmp eq i8* %13, null
+  br i1 %14, label %fdrop_skip_15, label %fdrop_free_15
+fdrop_free_15:
+  call void @shahin_free(i8* %13)
+  br label %fdrop_skip_15
+fdrop_skip_15:
+  store i8* null, i8** %11
+  %16 = load i8*, i8** %2
+  ret i8* %16
+  block_2:
+  %17 = getelementptr [9 x i8], [9 x i8]* @.str.ret.4, i32 0, i32 0
+  %18 = call i8* @shahin_strdup(i8* %17)
+  ret i8* %18
+
+}
+
+; Main wrapper function
+define i32 @main() {
+entry:
+  %result = call i64 @w_x631x626x64ax633x64a()
+  %result_i32 = trunc i64 %result to i32
+  ret i32 %result_i32
+}
+@.str.0 = private constant [19 x i8] c"\72\65\74\75\72\6e\65\64\20\66\72\6f\6d\20\6c\6f\6f\70\00"
+@.str.1 = private constant [19 x i8] c"\72\65\74\75\72\6e\65\64\20\66\72\6f\6d\20\6c\6f\6f\70\00"
+@.str.2 = private constant [16 x i8] c"\64\69\73\63\61\72\64\65\64\20\6f\77\6e\65\72\00"
+@.str.3 = private constant [16 x i8] c"\64\69\73\63\61\72\64\65\64\20\6f\77\6e\65\72\00"
+@.str.ret.4 = private constant [9 x i8] c"\66\61\6c\6c\62\61\63\6b\00"
+
+--------------------
+
+5ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªÙˆÙ„ÙŠØ¯ ÙƒÙˆØ¯ LLVM IR (Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… MIR)...
+
+--- ÙƒÙˆØ¯ LLVM IR ---
+; Module: mir_module
+source_filename = "mir_module"
+
+declare void @print_i64(i64)
+declare void @print_double(double)
+declare void @print_str(i8*)
+declare i64 @read_i64()
+declare double @read_double()
+declare i8* @read_str()
+declare void @exit(i32)
+declare void @llvm.trap()
+declare i8* @shahin_malloc(i64)
+declare void @shahin_free(i8*)
+declare void @shahin_copy_memory(i8*, i8*, i64)
+declare i8* @shahin_strdup(i8*)
+declare i64 @shahin_file_write(i8*, i8*)
+declare i8* @shahin_file_read(i8*)
+declare i64 @shahin_file_exists(i8*)
+declare i64 @shahin_char_at(i8*, i64)
+declare i8* @shahin_array_new(i64)
+declare void @shahin_array_free(i8*)
+declare void @shahin_array_free_with_drop(i8*, i8*)
+declare i64 @shahin_array_push_move(i8*, i8*, i64)
+declare i64 @shahin_array_replace_move(i8*, i64, i8*, i64, i8*)
+declare i64 @shahin_array_take(i8*, i64, i8*, i64)
+declare i64 @shahin_array_remove_drop(i8*, i64, i64, i8*)
+declare i8* @shahin_array_element_ptr(i8*, i64)
+declare i8* @shahin_array_element_handle(i8*, i64)
+declare i8* @shahin_array_element_box(i8*, i64, i64)
+declare void @shahin_dict_free(i8*)
+declare i8* @shahin_array_get(i8*, i64)
+declare void @shahin_array_set(i8*, i64, i8*)
+declare void @shahin_array_set_owned(i8*, i64, i8*)
+declare i64 @shahin_array_length(i8*)
+declare i64 @shahin_array_element_size(i8*)
+declare i8* @shahin_array_new_typed(i64, i64)
+declare void @shahin_array_copy_in(i8*, i64, i8*, i64)
+declare i8* @shahin_array_push(i8*, i8*)
+declare i8* @shahin_array2d_new(i64, i64)
+declare i64 @shahin_array2d_get(i8*, i64, i64)
+declare i64 @shahin_array2d_set(i8*, i64, i64, i64)
+declare i64 @shahin_array2d_rows(i8*)
+declare i64 @shahin_array2d_cols(i8*)
+declare i64 @shahin_array2d_free(i8*)
+declare void @shahin_bounds_check(i64, i64, i8*)
+declare i8* @shahin_dict_new()
+declare i8* @shahin_dict_new_owned(i8*)
+declare void @shahin_dict_add(i8*, i8*, i8*)
+declare i64 @shahin_dict_add_owned(i8*, i8*, i8*, i8*)
+declare i8* @shahin_dict_get(i8*, i8*)
+declare i1 @shahin_dict_contains(i8*, i8*)
+declare void @shahin_dict_delete(i8*, i8*)
+declare i64 @shahin_dict_count(i8*)
+declare i64 @shahin_strlen(i8*)
+declare i8* @shahin_string_substring(i8*, i64, i64)
+declare i8* @shahin_string_concat(i8*, i8*)
+declare i64 @shahin_string_empty(i8*)
+declare i64 @shahin_string_find(i8*, i8*)
+declare i8* @shahin_string_replace(i8*, i8*, i8*)
+declare i64 @shahin_string_to_number(i8*)
+declare i8* @shahin_number_to_string(i64)
+declare i8* @shahin_bool_to_string(i64)
+declare i64 @shahin_get_time()
+declare i64 @shahin_get_time_ms()
+declare void @shahin_time_sleep(i64)
+declare double @shahin_math_sin(double)
+declare double @shahin_math_cos(double)
+declare double @shahin_math_tan(double)
+declare double @shahin_math_sqrt(double)
+declare double @shahin_math_abs(double)
+declare double @shahin_math_pow(double, double)
+declare double @shahin_math_round(double)
+declare double @shahin_math_floor(double)
+declare double @shahin_math_ceil(double)
+declare void @shahin_random_seed(i64)
+declare double @shahin_random_float()
+declare i64 @shahin_random_int(i64, i64)
+declare i8* @shahin_char_to_string(i64)
+declare i1 @shahin_str_compare(i8*, i8*)
+declare i8* @shahin_str_merge(i8*, i8*)
+declare i8* @shahin_str_copy(i8*)
+declare void @shahin_show_error(i8*)
+declare double @shahin_string_to_double(i8*)
+declare i8* @w_x642x64ax645x647_x646x635_x627x644x645x641x631x62fx647(i64)
+
+; Arabic stdlib function implementations
+define void @w_x627x637x628x639_x639x62fx62f(i64 %value) {
+entry:
+  call void @print_i64(i64 %value)
+  ret void
+}
+
+define i64 @w_x631x626x64ax633x64a() {
+entry:
+  %0 = alloca i8*, align 8
+  store i8* null, i8** %0
+  %1 = getelementptr i8*, i8** %0 , i32 0
+  store i8* null, i8** %1
+  br label %block_0
+  block_0:
+  %tmp_2 = call i8* @w_x627x635x646x639()
+  store i8* %tmp_2, i8** %0
+  br label %block_1
+  block_1:
+  %3 = load i8*, i8** %0
+  call void @print_str(i8* %3)
+  br label %block_2
+  block_2:
+  %4 = getelementptr i8*, i8** %0 , i32 0
+  %5 = load i8*, i8** %4
+  %6 = bitcast i8* %5 to i8*
+  %7 = icmp eq i8* %6, null
+  br i1 %7, label %fdrop_skip_8, label %fdrop_free_8
+fdrop_free_8:
+  call void @shahin_free(i8* %6)
+  br label %fdrop_skip_8
+fdrop_skip_8:
+  store i8* null, i8** %4
+  ret i64 0
+
+}
+define i8* @w_x627x635x646x639() {
+entry:
+  %0 = alloca i64, align 8
+  %1 = alloca i1, align 1
+  %2 = alloca i8*, align 8
+  %3 = alloca i8*, align 8
+  store i8* null, i8** %2
+  store i8* null, i8** %3
+  %4 = getelementptr i8*, i8** %2 , i32 0
+  store i8* null, i8** %4
+  %5 = getelementptr i8*, i8** %3 , i32 0
+  store i8* null, i8** %5
+  br label %block_0
+  block_0:
+  store i64 0, i64* %0
+  %6 = load i64, i64* %0
+  %7 = icmp slt i64 %6, 1
+  store i1 %7, i1* %1
+  %8 = load i1, i1* %1
+  switch i1 %8, label %block_2 [
+    i1 1, label %block_1
+  ]
+  block_1:
+  %9 = getelementptr inbounds [19 x i8], [19 x i8]* @.str.0, i32 0, i32 0
+  %ptr_145 = getelementptr [19 x i8], [19 x i8]* @.str.1, i32 0, i32 0
+  %heap_str_146 = call i8* @shahin_strdup(i8* %ptr_145)
+  s...
+-----------------------------------------
+
+6ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬...
+âœ… ØªÙ… ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ù…Ù„Ù Ø§Ù„ØªÙ†ÙÙŠØ°ÙŠ Ø¨Ù†Ø¬Ø§Ø­!
+
+ðŸ“º Ù…Ø®Ø±Ø¬Ø§Øª Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬:
+==================
+returned from loop
+
+==================
+
+========================================
+         Ø§ÙƒØªÙ…Ù„ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø¨Ù†Ø¬Ø§Ø­!
+========================================

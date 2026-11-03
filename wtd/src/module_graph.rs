@@ -10,8 +10,8 @@
 // - INV-MD23: Import Resolution Does Not Own Symbols
 // - INV-MD24: Import Cycles Are Detected Before Semantic Resolution
 
-use std::collections::{HashMap, HashSet};
 use crate::module_identity::ModuleId;
+use std::collections::{HashMap, HashSet};
 
 /// Error type for import cycles.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +74,10 @@ impl ModuleGraph {
     pub fn add_dependency(&mut self, from: ModuleId, to: ModuleId) {
         self.modules.insert(from);
         self.modules.insert(to);
-        self.dependencies.entry(from).or_insert_with(Vec::new).push(to);
+        self.dependencies
+            .entry(from)
+            .or_insert_with(Vec::new)
+            .push(to);
     }
 
     /// Get all dependencies of a module.
@@ -85,7 +88,8 @@ impl ModuleGraph {
     /// # Returns
     /// Iterator over dependencies, or empty iterator if module not found
     pub fn dependencies_of(&self, module_id: ModuleId) -> impl Iterator<Item = &ModuleId> {
-        self.dependencies.get(&module_id)
+        self.dependencies
+            .get(&module_id)
             .into_iter()
             .flat_map(|deps| deps.iter())
     }
@@ -101,7 +105,9 @@ impl ModuleGraph {
 
         for &module_id in &self.modules {
             if !visited.contains(&module_id) {
-                if let Some(cycle) = self.dfs_detect_cycle(module_id, &mut visited, &mut recursion_stack) {
+                if let Some(cycle) =
+                    self.dfs_detect_cycle(module_id, &mut visited, &mut recursion_stack)
+                {
                     return Err(CycleError { cycle });
                 }
             }
@@ -173,7 +179,8 @@ impl ModuleGraph {
         }
 
         // Find all modules with in-degree 0 (no dependencies)
-        let mut queue: Vec<ModuleId> = in_degree.iter()
+        let mut queue: Vec<ModuleId> = in_degree
+            .iter()
             .filter(|(_, &deg)| deg == 0)
             .map(|(&id, _)| id)
             .collect();

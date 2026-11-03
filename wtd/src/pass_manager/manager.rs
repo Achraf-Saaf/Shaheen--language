@@ -46,12 +46,10 @@ impl PassManager {
     }
 
     /// Run a named pipeline
-    pub fn run_pipeline(
-        &mut self,
-        name: &str,
-        ctx: &mut PassContext,
-    ) -> PipelineResult {
-        let pass_names: Vec<String> = self.pipelines.get(name)
+    pub fn run_pipeline(&mut self, name: &str, ctx: &mut PassContext) -> PipelineResult {
+        let pass_names: Vec<String> = self
+            .pipelines
+            .get(name)
             .unwrap_or_else(|| panic!("Pipeline '{}' not found", name))
             .passes()
             .iter()
@@ -76,27 +74,21 @@ impl PassManager {
     }
 
     /// Run a single named pass
-    pub fn run_pass(
-        &mut self,
-        name: &str,
-        ctx: &mut PassContext,
-    ) -> PassResult {
+    pub fn run_pass(&mut self, name: &str, ctx: &mut PassContext) -> PassResult {
         self.analyses.resize(ctx.mir_functions.len());
         self.run_pass_internal(name, ctx)
     }
 
     /// Internal: run a single pass by name (borrow-safe)
-    fn run_pass_internal(
-        &mut self,
-        name: &str,
-        ctx: &mut PassContext,
-    ) -> PassResult {
+    fn run_pass_internal(&mut self, name: &str, ctx: &mut PassContext) -> PassResult {
         // Clone the pass name for ctx
         ctx.current_pass = name.to_string();
 
         // Look up dependencies and invalidations from the registered pass
         let (deps, invalid) = {
-            let pass = self.passes.get(name)
+            let pass = self
+                .passes
+                .get(name)
                 .unwrap_or_else(|| panic!("Pass '{}' not found", name));
             (pass.dependencies().to_vec(), pass.invalidates().to_vec())
         };
@@ -114,14 +106,27 @@ impl PassManager {
             ctx.dump_mir();
         }
 
+        // Generic whole-block-removal guard (owner condition 3): snapshot every
+        // function's destruction sites before the pass, so a site removed with
+        // its (now gone) block can be retired explicitly — never silently. The
+        // guard lives on `PassContext` so EVERY executor shares one definition
+        // (G1); an intra-block instruction loss is NOT retired and stays a gap.
+        let drop_before = ctx.snapshot_drop_sites();
+
         // Execute pass
         let start = Instant::now();
         let mut pass_result = {
-            let pass = self.passes.get(name)
+            let pass = self
+                .passes
+                .get(name)
                 .unwrap_or_else(|| panic!("Pass '{}' not found", name));
             pass.run_pass(ctx, &mut self.analyses)
         };
         pass_result.stats.elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+
+        // Retire the whole-block removals this pass observed (idempotent with
+        // any explicit retirement the pass performed itself).
+        ctx.retire_whole_block_removals(&drop_before);
 
         // Invalidate analyses that this pass modifies
         if pass_result.changed {
@@ -135,17 +140,14 @@ impl PassManager {
         }
 
         // Record in metrics
-        ctx.metrics.record_timing_for_pass(name, pass_result.stats.elapsed_ms);
+        ctx.metrics
+            .record_timing_for_pass(name, pass_result.stats.elapsed_ms);
         self.run_count += 1;
         pass_result
     }
 
     /// Run an analysis pass (auto-cached)
-    pub fn run_analysis(
-        &mut self,
-        kind: AnalysisKind,
-        ctx: &mut PassContext,
-    ) {
+    pub fn run_analysis(&mut self, kind: AnalysisKind, ctx: &mut PassContext) {
         match kind {
             AnalysisKind::Cfg | AnalysisKind::Dominators | AnalysisKind::LoopInfo => {
                 for i in 0..ctx.mir_functions.len() {
@@ -160,7 +162,11 @@ impl PassManager {
                 for (i, func) in ctx.mir_functions.iter().enumerate() {
                     for block in &func.blocks {
                         if let crate::mir::Terminator::Call { ref func, .. } = &block.terminator {
-                            if let crate::mir::Operand::Constant(_, crate::mir::Constant::String(n)) = func {
+                            if let crate::mir::Operand::Constant(
+                                _,
+                                crate::mir::Constant::String(n),
+                            ) = func
+                            {
                                 edges.push((i, n.clone()));
                             }
                         }
@@ -195,7 +201,7 @@ impl PassManager {
             AnalysisKind::MemorySSA => {
                 // MemorySSA depends on CFG and Dominators
                 self.run_analysis(AnalysisKind::Cfg, ctx);
-                
+
                 for i in 0..ctx.mir_functions.len() {
                     if !self.analyses.is_valid_kind(AnalysisKind::MemorySSA, i) {
                         let func = &ctx.mir_functions[i];
@@ -217,7 +223,9 @@ impl PassManager {
         }
     }
 
-    pub fn run_count(&self) -> usize { self.run_count }
+    pub fn run_count(&self) -> usize {
+        self.run_count
+    }
 
     /// Register built-in passes and pipelines
     pub fn register_default_pipelines(&mut self) {

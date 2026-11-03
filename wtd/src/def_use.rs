@@ -209,7 +209,7 @@ impl DefUseClassifier {
                 // Use: operandات Rvalue
                 self.classify_rvalue(rvalue, block_id, stmt_idx);
             }
-            Instruction::Drop(place) => {
+            Instruction::Drop(place, _) => {
                 self.add_context(
                     place.clone(),
                     PlaceContext::MutatingUse(MutatingUseContext::Drop),
@@ -264,10 +264,18 @@ impl DefUseClassifier {
                 self.add_context(place.clone(), ctx, block_id, stmt_idx);
                 self.uses.push((block_id, stmt_idx, place.local()));
             }
-            Rvalue::FieldAccess { result_ty: _, object, .. } => {
+            Rvalue::FieldAccess {
+                result_ty: _,
+                object,
+                ..
+            } => {
                 self.classify_operand(object, block_id, stmt_idx, false);
             }
-            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+            Rvalue::StructConstruct {
+                result_ty: _,
+                fields,
+                ..
+            } => {
                 for (_, operand) in fields {
                     self.classify_operand(operand, block_id, stmt_idx, false);
                 }
@@ -284,7 +292,12 @@ impl DefUseClassifier {
                 );
                 self.uses.push((block_id, stmt_idx, place.local()));
             }
-            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            Rvalue::VirtualCall {
+                receiver,
+                vtable,
+                args,
+                ..
+            } => {
                 self.add_context(
                     receiver.clone(),
                     PlaceContext::NonMutatingUse(NonMutatingUseContext::Inspect),
@@ -525,7 +538,10 @@ mod tests {
         mir.add_local(TypeId(0), Mutability::Mutable, Some("x".to_string()));
 
         let block = mir.add_block();
-        mir.blocks[block].push_instruction(Instruction::Drop(Place::local_only(0)));
+        mir.blocks[block].push_instruction(Instruction::Drop(
+            Place::local_only(0),
+            crate::mir::DROP_ID_UNASSIGNED,
+        ));
 
         let mut classifier = DefUseClassifier::new();
         classifier.classify_mir(&mir);

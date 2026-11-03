@@ -502,7 +502,7 @@ impl DataflowAnalysis for OwnershipAnalysis {
                 state.places.set(dest, PlaceState::Init);
                 self.apply_rvalue(state, rvalue);
             }
-            Instruction::Drop(place) => {
+            Instruction::Drop(place, _) => {
                 // AMEND-C: purely representational propagation of an explicit
                 // MIR drop event. No NLL lifetime/legality decision is made.
                 state.places.set(place, PlaceState::Dropped);
@@ -653,9 +653,9 @@ fn collect_mir_places(func: &MirFunction) -> Vec<Place> {
 
     fn rvalue_places(rv: &Rvalue) -> Vec<Place> {
         match rv {
-            Rvalue::Use(_, op)
-            | Rvalue::UnaryOp(_, _, op)
-            | Rvalue::Cast(_, op, _) => operand_places(op),
+            Rvalue::Use(_, op) | Rvalue::UnaryOp(_, _, op) | Rvalue::Cast(_, op, _) => {
+                operand_places(op)
+            }
             Rvalue::Borrow(_, _, p) => vec![p.clone()],
             Rvalue::BinaryOp(_, _, a, b) => {
                 let mut ps = operand_places(a);
@@ -668,7 +668,12 @@ fn collect_mir_places(func: &MirFunction) -> Vec<Place> {
                 .flat_map(|(_, op)| operand_places(op))
                 .collect(),
             Rvalue::Dereference(..) => Vec::new(),
-            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            Rvalue::VirtualCall {
+                receiver,
+                vtable,
+                args,
+                ..
+            } => {
                 let mut ps = vec![receiver.clone(), vtable.clone()];
                 for a in args {
                     ps.extend(operand_places(a));
@@ -694,12 +699,17 @@ fn collect_mir_places(func: &MirFunction) -> Vec<Place> {
                         push(p);
                     }
                 }
-                Instruction::Drop(p) => push(p.clone()),
+                Instruction::Drop(p, _) => push(p.clone()),
                 _ => {}
             }
         }
         match &block.terminator {
-            Terminator::Call { func, args, destination: Some((place, _)), .. } => {
+            Terminator::Call {
+                func,
+                args,
+                destination: Some((place, _)),
+                ..
+            } => {
                 push(place.clone());
                 for p in operand_places(func) {
                     push(p);
@@ -759,7 +769,11 @@ fn collect_mir_places(func: &MirFunction) -> Vec<Place> {
                                 push(p);
                             }
                         }
-                        InlineAsmOperand::InOut { in_value, out_place, .. } => {
+                        InlineAsmOperand::InOut {
+                            in_value,
+                            out_place,
+                            ..
+                        } => {
                             for p in operand_places(in_value) {
                                 push(p);
                             }
@@ -860,9 +874,18 @@ mod tests {
     #[test]
     fn test_partial_move_preserved_simultaneously() {
         let mut map = PlaceStateMap::new();
-        let root = Place::Local { local: 1, projection: vec![] };
-        let field_a = Place::Local { local: 1, projection: vec![Projection::Field(0)] };
-        let field_b = Place::Local { local: 1, projection: vec![Projection::Field(1)] };
+        let root = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
+        let field_a = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(0)],
+        };
+        let field_b = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(1)],
+        };
 
         map.set(&root, PlaceState::Init);
         assert_eq!(map.get(&root), PlaceState::Init);
@@ -880,8 +903,14 @@ mod tests {
     #[test]
     fn test_whole_place_move_is_whole() {
         let mut map = PlaceStateMap::new();
-        let root = Place::Local { local: 1, projection: vec![] };
-        let field_a = Place::Local { local: 1, projection: vec![Projection::Field(0)] };
+        let root = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
+        let field_a = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(0)],
+        };
 
         map.set(&root, PlaceState::Moved);
         assert_eq!(map.get(&root), PlaceState::Moved);
@@ -892,8 +921,14 @@ mod tests {
     #[test]
     fn test_projection_set_adds_to_inherited() {
         let mut map = PlaceStateMap::new();
-        let root = Place::Local { local: 1, projection: vec![] };
-        let field_a = Place::Local { local: 1, projection: vec![Projection::Field(0)] };
+        let root = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
+        let field_a = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(0)],
+        };
 
         map.set(&root, PlaceState::Init);
         map.set(&field_a, PlaceState::Moved);
@@ -910,9 +945,18 @@ mod tests {
     fn test_projection_join_keeps_per_field_state() {
         let mut left = PlaceStateMap::new();
         let mut right = PlaceStateMap::new();
-        let root = Place::Local { local: 1, projection: vec![] };
-        let field_a = Place::Local { local: 1, projection: vec![Projection::Field(0)] };
-        let field_b = Place::Local { local: 1, projection: vec![Projection::Field(1)] };
+        let root = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
+        let field_a = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(0)],
+        };
+        let field_b = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(1)],
+        };
 
         left.set(&root, PlaceState::Init);
         left.set(&field_a, PlaceState::Moved); // left: {root PM, a Moved, b Init}
@@ -937,7 +981,10 @@ mod tests {
         // Independent transition tests. The analysis result is a BORROW-STATE
         // MAP only — there is no rejection/verdict type to even receive, so no
         // Gate rejection can be produced here (AMEND-D).
-        let field_a = Place::Local { local: 2, projection: vec![Projection::Field(0)] };
+        let field_a = Place::Local {
+            local: 2,
+            projection: vec![Projection::Field(0)],
+        };
 
         let mut shared = BorrowStateMap::new();
         shared.set(&field_a, BorrowState::NotBorrowed);
@@ -963,9 +1010,18 @@ mod tests {
     #[test]
     fn test_borrow_state_per_projection_not_collapsed() {
         let mut map = BorrowStateMap::new();
-        let root = Place::Local { local: 2, projection: vec![] };
-        let field_a = Place::Local { local: 2, projection: vec![Projection::Field(0)] };
-        let field_b = Place::Local { local: 2, projection: vec![Projection::Field(1)] };
+        let root = Place::Local {
+            local: 2,
+            projection: vec![],
+        };
+        let field_a = Place::Local {
+            local: 2,
+            projection: vec![Projection::Field(0)],
+        };
+        let field_b = Place::Local {
+            local: 2,
+            projection: vec![Projection::Field(1)],
+        };
 
         assert_eq!(map.get(&root), BorrowState::NotBorrowed);
 
@@ -987,14 +1043,29 @@ mod tests {
         // transfer + terminator wiring, and that storage of states is the ONLY
         // output (no verdict anywhere).
         let mut st = OwnershipState::default();
-        let s = Place::Local { local: 1, projection: vec![] };
-        let r = Place::Local { local: 2, projection: vec![] };
+        let s = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
+        let r = Place::Local {
+            local: 2,
+            projection: vec![],
+        };
         let analysis = OwnershipAnalysis;
 
-        analysis.transfer(&mut st, &Instruction::Assign(s.clone(), Rvalue::Borrow(ty0(), BorrowKind::Shared, r.clone())));
+        analysis.transfer(
+            &mut st,
+            &Instruction::Assign(
+                s.clone(),
+                Rvalue::Borrow(ty0(), BorrowKind::Shared, r.clone()),
+            ),
+        );
         assert_eq!(st.borrows.get(&r), BorrowState::Shared);
 
-        analysis.transfer(&mut st, &Instruction::Drop(r.clone()));
+        analysis.transfer(
+            &mut st,
+            &Instruction::Drop(r.clone(), crate::mir::DROP_ID_UNASSIGNED),
+        );
         assert_eq!(st.borrows.get(&r), BorrowState::Expired);
         assert_eq!(st.places.get(&r), PlaceState::Dropped);
     }
@@ -1017,7 +1088,10 @@ mod tests {
         cfg.add_edge(b2, b3);
 
         // A: root = 0 (init)
-        let root = Place::Local { local: 1, projection: vec![] };
+        let root = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
         mir.block_mut(b0).push_instruction(Instruction::Assign(
             root.clone(),
             Rvalue::Use(ty0(), Operand::Constant(ty0(), Constant::Int(0))),
@@ -1025,7 +1099,10 @@ mod tests {
         mir.block_mut(b0).terminator = Terminator::Goto(b1);
 
         // B: move root
-        let dest = Place::Local { local: 2, projection: vec![] };
+        let dest = Place::Local {
+            local: 2,
+            projection: vec![],
+        };
         mir.block_mut(b1).push_instruction(Instruction::Assign(
             dest.clone(),
             Rvalue::Use(ty0(), Operand::Move(ty0(), root.clone())),
@@ -1034,7 +1111,10 @@ mod tests {
 
         // C: reads root (copy), no move
         mir.block_mut(b2).push_instruction(Instruction::Assign(
-            Place::Local { local: 3, projection: vec![] },
+            Place::Local {
+                local: 3,
+                projection: vec![],
+            },
             Rvalue::Use(ty0(), Operand::Copy(ty0(), root.clone())),
         ));
         mir.block_mut(b2).terminator = Terminator::Goto(b3);
@@ -1050,7 +1130,10 @@ mod tests {
         let solver = DataflowSolver::new(OwnershipAnalysis);
         let states = solver.solve(&mir, &cfg);
 
-        let root = Place::Local { local: 1, projection: vec![] };
+        let root = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
         // B moves root, C keeps it Init → D joins to PartiallyMoved.
         // states[n] is the IN state of block n (the join fixpoint value).
         assert_eq!(states[1].places.get(&root), PlaceState::Init);
@@ -1083,7 +1166,10 @@ mod tests {
         cfg.add_edge(body, head); // back-edge
         cfg.add_edge(body, exit);
 
-        let root = Place::Local { local: 1, projection: vec![] };
+        let root = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
         // head still init, body moves root → back-edge must re-converge.
         mir.block_mut(head).push_instruction(Instruction::Assign(
             root.clone(),
@@ -1091,7 +1177,10 @@ mod tests {
         ));
         mir.block_mut(head).terminator = Terminator::Goto(body);
 
-        let dest = Place::Local { local: 2, projection: vec![] };
+        let dest = Place::Local {
+            local: 2,
+            projection: vec![],
+        };
         mir.block_mut(body).push_instruction(Instruction::Assign(
             dest.clone(),
             Rvalue::Use(ty0(), Operand::Move(ty0(), root.clone())),
@@ -1111,11 +1200,17 @@ mod tests {
     // ----------------------------------------------------------------------
 
     fn snapshot_kind(snap: &GateStateSnapshot, place: &Place) -> Option<PlaceKind> {
-        snap.places.iter().find(|f| f.place == *place).map(|f| f.kind)
+        snap.places
+            .iter()
+            .find(|f| f.place == *place)
+            .map(|f| f.kind)
     }
 
     fn snapshot_phase(snap: &GateStateSnapshot, place: &Place) -> Option<BorrowPhase> {
-        snap.borrows.iter().find(|f| f.place == *place).map(|f| f.phase)
+        snap.borrows
+            .iter()
+            .find(|f| f.place == *place)
+            .map(|f| f.phase)
     }
 
     /// `whole == true`: move the WHOLE place; `false`: move only `s.field_a`
@@ -1123,8 +1218,14 @@ mod tests {
     fn build_move_mir(whole: bool) -> MirFunction {
         let mut mir = MirFunction::new();
         let b0 = mir.add_block();
-        let s = Place::Local { local: 1, projection: vec![] };
-        let dest = Place::Local { local: 2, projection: vec![] };
+        let s = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
+        let dest = Place::Local {
+            local: 2,
+            projection: vec![],
+        };
         mir.block_mut(b0).push_instruction(Instruction::Assign(
             s.clone(),
             Rvalue::Use(ty0(), Operand::Constant(ty0(), Constant::Int(0))),
@@ -1136,23 +1237,41 @@ mod tests {
             ));
             // Name both projections so the snapshot carries their rows (copies
             // do not change state): a whole move must leave NO Init rows.
-            let fa = Place::Local { local: 1, projection: vec![Projection::Field(0)] };
-            let fb = Place::Local { local: 1, projection: vec![Projection::Field(1)] };
+            let fa = Place::Local {
+                local: 1,
+                projection: vec![Projection::Field(0)],
+            };
+            let fb = Place::Local {
+                local: 1,
+                projection: vec![Projection::Field(1)],
+            };
             mir.block_mut(b0).push_instruction(Instruction::Assign(
-                Place::Local { local: 3, projection: vec![] },
+                Place::Local {
+                    local: 3,
+                    projection: vec![],
+                },
                 Rvalue::Use(ty0(), Operand::Copy(ty0(), fa.clone())),
             ));
             mir.block_mut(b0).push_instruction(Instruction::Assign(
-                Place::Local { local: 4, projection: vec![] },
+                Place::Local {
+                    local: 4,
+                    projection: vec![],
+                },
                 Rvalue::Use(ty0(), Operand::Copy(ty0(), fb.clone())),
             ));
         } else {
-            let fa = Place::Local { local: 1, projection: vec![Projection::Field(0)] };
+            let fa = Place::Local {
+                local: 1,
+                projection: vec![Projection::Field(0)],
+            };
             mir.block_mut(b0).push_instruction(Instruction::Assign(
                 dest.clone(),
                 Rvalue::Use(ty0(), Operand::Move(ty0(), fa.clone())),
             ));
-            let fb = Place::Local { local: 1, projection: vec![Projection::Field(1)] };
+            let fb = Place::Local {
+                local: 1,
+                projection: vec![Projection::Field(1)],
+            };
             mir.block_mut(b0).push_instruction(Instruction::Assign(
                 fb.clone(),
                 Rvalue::Use(ty0(), Operand::Constant(ty0(), Constant::Int(1))),
@@ -1171,8 +1290,14 @@ mod tests {
         let snap2 = GateStateSnapshot::from_mir(&[mir]);
 
         assert!(!snap1.places.is_empty(), "E1: snapshot must project places");
-        let root = Place::Local { local: 1, projection: vec![] };
-        assert_eq!(snapshot_kind(&snap1, &root), Some(PlaceKind::PartiallyMoved));
+        let root = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
+        assert_eq!(
+            snapshot_kind(&snap1, &root),
+            Some(PlaceKind::PartiallyMoved)
+        );
         // E8: same MIR → identical snapshot (deterministic collection + fixpoint).
         assert_eq!(snap1, snap2);
     }
@@ -1181,9 +1306,18 @@ mod tests {
     // moves the whole subtree (no residual Init fields).
     #[test]
     fn e2_snapshot_partial_vs_full_move_projection() {
-        let s = Place::Local { local: 1, projection: vec![] };
-        let fa = Place::Local { local: 1, projection: vec![Projection::Field(0)] };
-        let fb = Place::Local { local: 1, projection: vec![Projection::Field(1)] };
+        let s = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
+        let fa = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(0)],
+        };
+        let fb = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(1)],
+        };
 
         let partial = GateStateSnapshot::from_mir(&[build_move_mir(false)]);
         assert_eq!(snapshot_kind(&partial, &s), Some(PlaceKind::PartiallyMoved));
@@ -1202,9 +1336,18 @@ mod tests {
     fn e3_snapshot_reinit_resets_subtree() {
         let mut mir = MirFunction::new();
         let b0 = mir.add_block();
-        let s = Place::Local { local: 1, projection: vec![] };
-        let dest = Place::Local { local: 2, projection: vec![] };
-        let fa = Place::Local { local: 1, projection: vec![Projection::Field(0)] };
+        let s = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
+        let dest = Place::Local {
+            local: 2,
+            projection: vec![],
+        };
+        let fa = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(0)],
+        };
 
         mir.block_mut(b0).push_instruction(Instruction::Assign(
             s.clone(),
@@ -1231,15 +1374,33 @@ mod tests {
     fn e4_snapshot_borrow_per_projection() {
         let mut mir = MirFunction::new();
         let b0 = mir.add_block();
-        let r = Place::Local { local: 2, projection: vec![] };
-        let r2 = Place::Local { local: 3, projection: vec![] };
-        let fa = Place::Local { local: 1, projection: vec![Projection::Field(0)] };
-        let fb = Place::Local { local: 1, projection: vec![Projection::Field(1)] };
+        let r = Place::Local {
+            local: 2,
+            projection: vec![],
+        };
+        let r2 = Place::Local {
+            local: 3,
+            projection: vec![],
+        };
+        let fa = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(0)],
+        };
+        let fb = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(1)],
+        };
 
         // Name the root `s` with a non-borrowing copy so its row exists.
-        let s = Place::Local { local: 1, projection: vec![] };
+        let s = Place::Local {
+            local: 1,
+            projection: vec![],
+        };
         mir.block_mut(b0).push_instruction(Instruction::Assign(
-            Place::Local { local: 4, projection: vec![] },
+            Place::Local {
+                local: 4,
+                projection: vec![],
+            },
             Rvalue::Use(ty0(), Operand::Copy(ty0(), s.clone())),
         ));
         mir.block_mut(b0).push_instruction(Instruction::Assign(
@@ -1269,14 +1430,23 @@ mod tests {
     fn e5_snapshot_drop_expired_representation_only() {
         let mut mir = MirFunction::new();
         let b0 = mir.add_block();
-        let r = Place::Local { local: 2, projection: vec![] };
-        let fa = Place::Local { local: 1, projection: vec![Projection::Field(0)] };
+        let r = Place::Local {
+            local: 2,
+            projection: vec![],
+        };
+        let fa = Place::Local {
+            local: 1,
+            projection: vec![Projection::Field(0)],
+        };
 
         mir.block_mut(b0).push_instruction(Instruction::Assign(
             r.clone(),
             Rvalue::Borrow(ty0(), BorrowKind::Shared, fa.clone()),
         ));
-        mir.block_mut(b0).push_instruction(Instruction::Drop(fa.clone()));
+        mir.block_mut(b0).push_instruction(Instruction::Drop(
+            fa.clone(),
+            crate::mir::DROP_ID_UNASSIGNED,
+        ));
         mir.block_mut(b0).terminator = Terminator::Return { value: None };
 
         let snap = GateStateSnapshot::from_mir(&[mir]);
@@ -1285,5 +1455,197 @@ mod tests {
         let row = snap.borrows.iter().find(|r| r.place == fa).unwrap();
         assert_eq!(row.borrow_kind, None, "Expired is not an active borrow");
         assert_eq!(row.phase, BorrowPhase::Expired);
+    }
+
+    // ----------------------------------------------------------------------
+    // WP-D — partial move / re-initialisation / use-after-move state matrix
+    // (AO-OWNERSHIP-PROGRAM-01 section 3.D). Every cell is a lattice-level
+    // assertion; the verdict-level counterpart is OGA-UAM in the gate.
+    // ----------------------------------------------------------------------
+
+    fn wpd_place(local: usize, fields: &[usize]) -> Place {
+        Place::Local {
+            local,
+            projection: fields
+                .iter()
+                .map(|f| Projection::Field(*f as u32))
+                .collect(),
+        }
+    }
+
+    fn wpd_assign(dest: Place, rv: Rvalue) -> Instruction {
+        Instruction::Assign(dest, rv)
+    }
+
+    fn wpd_const(v: i64) -> Rvalue {
+        Rvalue::Use(ty0(), Operand::Constant(ty0(), Constant::Int(v)))
+    }
+
+    fn wpd_move(src: Place) -> Rvalue {
+        Rvalue::Use(ty0(), Operand::Move(ty0(), src))
+    }
+
+    fn wpd_copy(src: Place) -> Rvalue {
+        Rvalue::Use(ty0(), Operand::Copy(ty0(), src))
+    }
+
+    /// D3 — re-initialising the *moved field itself* restores that projection to
+    /// Init and clears the root's `PartiallyMoved` (lossless field re-init).
+    #[test]
+    fn wpd_d3_reinit_moved_field_restores_projection_and_root() {
+        let mut mir = MirFunction::new();
+        let b0 = mir.add_block();
+        let s = wpd_place(1, &[]);
+        let fa = wpd_place(1, &[0]);
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(s.clone(), wpd_const(0)));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(2, &[]), wpd_move(fa.clone())));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(fa.clone(), wpd_const(7)));
+        mir.block_mut(b0).terminator = Terminator::Return { value: None };
+
+        let snap = GateStateSnapshot::from_mir(&[mir]);
+        assert_eq!(
+            snapshot_kind(&snap, &fa),
+            Some(PlaceKind::Init),
+            "the re-initialised field is Init"
+        );
+        assert_eq!(
+            snapshot_kind(&snap, &s),
+            Some(PlaceKind::Init),
+            "no field remains moved -> root is Init"
+        );
+    }
+
+    /// D4 — moving *every* field leaves per-field `Moved` and no `Init` field.
+    /// The root is the (conservative) join of its fields, i.e. `PartiallyMoved`;
+    /// the lattice cannot distinguish "all fields moved" from "some fields
+    /// moved", which is safe for the gate (both are non-usable as a whole).
+    #[test]
+    fn wpd_d4_move_all_fields_leaves_no_init_field() {
+        let mut mir = MirFunction::new();
+        let b0 = mir.add_block();
+        let fa = wpd_place(1, &[0]);
+        let fb = wpd_place(1, &[1]);
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(1, &[]), wpd_const(0)));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(2, &[]), wpd_move(fa.clone())));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(3, &[]), wpd_move(fb.clone())));
+        // Name both projections so the snapshot carries their rows (reads do not
+        // change state).
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(4, &[]), wpd_copy(fa.clone())));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(5, &[]), wpd_copy(fb.clone())));
+        mir.block_mut(b0).terminator = Terminator::Return { value: None };
+
+        let snap = GateStateSnapshot::from_mir(&[mir]);
+        assert_eq!(snapshot_kind(&snap, &fa), Some(PlaceKind::Moved));
+        assert_eq!(snapshot_kind(&snap, &fb), Some(PlaceKind::Moved));
+        assert_eq!(
+            snapshot_kind(&snap, &wpd_place(1, &[])),
+            Some(PlaceKind::PartiallyMoved),
+            "the root is the conservative join of its moved fields"
+        );
+    }
+
+    /// D5 — a whole-place move followed by a whole-place re-init is fully
+    /// reversible: the root returns to Init.
+    #[test]
+    fn wpd_d5_whole_move_then_whole_reinit_is_lossless() {
+        let mut mir = MirFunction::new();
+        let b0 = mir.add_block();
+        let s = wpd_place(1, &[]);
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(s.clone(), wpd_const(0)));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(2, &[]), wpd_move(s.clone())));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(s.clone(), wpd_const(9)));
+        mir.block_mut(b0).terminator = Terminator::Return { value: None };
+
+        let snap = GateStateSnapshot::from_mir(&[mir]);
+        assert_eq!(snapshot_kind(&snap, &s), Some(PlaceKind::Init));
+    }
+
+    /// D6 — a second move of the same place is idempotent at the lattice level:
+    /// the place stays `Moved`. (The *legality* of the double move is the Gate's
+    /// concern, not the lattice's.)
+    #[test]
+    fn wpd_d6_double_move_stays_moved() {
+        let mut mir = MirFunction::new();
+        let b0 = mir.add_block();
+        let fa = wpd_place(1, &[0]);
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(1, &[]), wpd_const(0)));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(2, &[]), wpd_move(fa.clone())));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(3, &[]), wpd_move(fa.clone())));
+        mir.block_mut(b0).terminator = Terminator::Return { value: None };
+
+        let snap = GateStateSnapshot::from_mir(&[mir]);
+        assert_eq!(snapshot_kind(&snap, &fa), Some(PlaceKind::Moved));
+    }
+
+    /// D7 — a *read* through `Copy` after a move must never revive the place.
+    /// This is the lattice-level counterpart of OGA-UAM: the state stays Moved.
+    #[test]
+    fn wpd_d7_copy_read_after_move_does_not_revive() {
+        let mut mir = MirFunction::new();
+        let b0 = mir.add_block();
+        let fa = wpd_place(1, &[0]);
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(1, &[]), wpd_const(0)));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(2, &[]), wpd_move(fa.clone())));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(3, &[]), wpd_copy(fa.clone())));
+        mir.block_mut(b0).terminator = Terminator::Return { value: None };
+
+        let snap = GateStateSnapshot::from_mir(&[mir]);
+        assert_eq!(
+            snapshot_kind(&snap, &fa),
+            Some(PlaceKind::Moved),
+            "a Copy read must not revive a moved place"
+        );
+        assert_eq!(
+            snapshot_kind(&snap, &wpd_place(1, &[])),
+            Some(PlaceKind::PartiallyMoved)
+        );
+    }
+
+    /// D9 — dropping one field of a partially-moved struct marks *that* field
+    /// Dropped, leaves the moved field Moved, and keeps the root PartiallyMoved.
+    #[test]
+    fn wpd_d9_drop_field_of_partially_moved_struct() {
+        let mut mir = MirFunction::new();
+        let b0 = mir.add_block();
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(1, &[]), wpd_const(0)));
+        mir.block_mut(b0)
+            .push_instruction(wpd_assign(wpd_place(2, &[]), wpd_move(wpd_place(1, &[0]))));
+        mir.block_mut(b0).push_instruction(Instruction::Drop(
+            wpd_place(1, &[1]),
+            crate::mir::DROP_ID_UNASSIGNED,
+        ));
+        mir.block_mut(b0).terminator = Terminator::Return { value: None };
+
+        let snap = GateStateSnapshot::from_mir(&[mir]);
+        assert_eq!(
+            snapshot_kind(&snap, &wpd_place(1, &[0])),
+            Some(PlaceKind::Moved)
+        );
+        assert_eq!(
+            snapshot_kind(&snap, &wpd_place(1, &[1])),
+            Some(PlaceKind::Dropped)
+        );
+        assert_eq!(
+            snapshot_kind(&snap, &wpd_place(1, &[])),
+            Some(PlaceKind::PartiallyMoved)
+        );
     }
 }

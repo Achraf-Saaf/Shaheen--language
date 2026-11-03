@@ -2,7 +2,7 @@
 // Validates INV-SEC-01 to INV-SEC-25 from SECURITY_MODEL.md
 
 use crate::error_model::{
-    CompilerError, ErrorCollection, ErrorSeverity, ErrorStage, ErrorSource, RecoveryConfidence,
+    CompilerError, ErrorCollection, ErrorSeverity, ErrorSource, ErrorStage, RecoveryConfidence,
     RecoveryStrategy,
 };
 use std::collections::HashMap;
@@ -57,19 +57,23 @@ impl SecurityValidator {
         if self.violations.is_empty() {
             Ok(())
         } else {
-            let errors = self.violations.iter().map(|v| {
-                CompilerError::new(
-                    format!("SEC-{}", v.invariant),
-                    format!("SECURITY_INVARIANT"),
-                    ErrorStage::Compilation,
-                    ErrorSeverity::Error,
-                    ErrorSource::SecurityValidator,
-                    v.description.clone(),
-                    RecoveryStrategy::None,
-                    RecoveryConfidence::High,
-                    format!("docs/compiler/INVARIANTS.md#INV-SEC"),
-                )
-            }).collect();
+            let errors = self
+                .violations
+                .iter()
+                .map(|v| {
+                    CompilerError::new(
+                        format!("SEC-{}", v.invariant),
+                        format!("SECURITY_INVARIANT"),
+                        ErrorStage::Compilation,
+                        ErrorSeverity::Error,
+                        ErrorSource::SecurityValidator,
+                        v.description.clone(),
+                        RecoveryStrategy::None,
+                        RecoveryConfidence::High,
+                        format!("docs/compiler/INVARIANTS.md#INV-SEC"),
+                    )
+                })
+                .collect();
             Err(ErrorCollection { errors })
         }
     }

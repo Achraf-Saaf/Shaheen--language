@@ -107,7 +107,12 @@ fn run_diff(src: &str) -> DiffVerdict {
         sema.diagnostics.iter().map(|d| d.message.clone()).collect()
     }))
     .ok();
-    DiffVerdict { parse_err, parse_errors, legacy, arena }
+    DiffVerdict {
+        parse_err,
+        parse_errors,
+        legacy,
+        arena,
+    }
 }
 
 fn check_verdict(src: &str) -> &'static str {
@@ -164,10 +169,15 @@ fn pin_annotation_and_value(src: &str) {
     let mut spans = SpanTable::new();
     let (arena_nodes, root) = convert_program(&prog, &mut pool, &mut spans);
     let mut ann_rows: Vec<(NodeId, String, String)> = Vec::new(); // (ta_id, ann_str, node_dbg)
-    let mut val_rows: Vec<(NodeId, String)> = Vec::new();         // (value_id, node_dbg)
+    let mut val_rows: Vec<(NodeId, String)> = Vec::new(); // (value_id, node_dbg)
     if let Node::Program { statements, .. } = arena_nodes.get(root) {
         for &s in statements {
-            if let Node::LetStatement { value, type_annotation, .. } = arena_nodes.get(s) {
+            if let Node::LetStatement {
+                value,
+                type_annotation,
+                ..
+            } = arena_nodes.get(s)
+            {
                 if let Some(ta) = type_annotation {
                     if let Node::TypeAnnotation { name: tname, .. } = arena_nodes.get(*ta) {
                         ann_rows.push((
@@ -186,10 +196,19 @@ fn pin_annotation_and_value(src: &str) {
     sema.analyze(&arena_nodes, root);
     eprintln!("  MECH-PIN src={}", src);
     for (ta_id, ann_str, node_dbg) in &ann_rows {
-        eprintln!("      ann_str={} node={} ann_arena_type={:?}", ann_str, node_dbg, sema.node_types.get(ta_id));
+        eprintln!(
+            "      ann_str={} node={} ann_arena_type={:?}",
+            ann_str,
+            node_dbg,
+            sema.node_types.get(ta_id)
+        );
     }
     for (value_id, node_dbg) in &val_rows {
-        eprintln!("      value_node={} value_arena_type={:?}", node_dbg, sema.node_types.get(value_id));
+        eprintln!(
+            "      value_node={} value_arena_type={:?}",
+            node_dbg,
+            sema.node_types.get(value_id)
+        );
     }
 }
 
@@ -412,7 +431,11 @@ fn run_audit() {
             check_panics.push(p);
         }
 
-        let parse_repr = if dv.parse_err { "PARSE_ERR" } else { "parse-ok" };
+        let parse_repr = if dv.parse_err {
+            "PARSE_ERR"
+        } else {
+            "parse-ok"
+        };
         eprintln!(
             "[{}] check={} legacy={} arena={} expect={} {}\n      src={}\n      note={}",
             p.name,
@@ -445,7 +468,10 @@ fn run_audit() {
         check_rej,
         check_panic
     );
-    eprintln!("--- LEGACY vs ARENA DISAGREEMENTS ({}): ---", disagree.len());
+    eprintln!(
+        "--- LEGACY vs ARENA DISAGREEMENTS ({}): ---",
+        disagree.len()
+    );
     for p in &disagree {
         eprintln!(
             "  [{}] src={} | expect={} | note={}",
@@ -460,7 +486,11 @@ fn run_audit() {
     }
 
     // Structural sanity ONLY — the matrix is print-only; the report declares the contract.
-    assert!(probes.len() > 30, "probe suite must exceed 30 probes (got {})", probes.len());
+    assert!(
+        probes.len() > 30,
+        "probe suite must exceed 30 probes (got {})",
+        probes.len()
+    );
 }
 
 #[test]

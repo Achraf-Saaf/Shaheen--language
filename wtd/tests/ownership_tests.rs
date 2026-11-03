@@ -10,14 +10,14 @@
 //!   functions/ — Function parameter ownership
 //!   returns/  — Return value ownership
 
-use std::collections::HashMap;
 use shahin::ast_arena::Node;
 use shahin::intern::{Arena, InternPool, Span, SpanId, SymbolId};
-use shahin::source_manager::FileId;
-use shahin::ownership_context::OwnershipContext;
 use shahin::ownership::Location;
+use shahin::ownership_context::OwnershipContext;
 use shahin::ownership_pass::OwnershipPass;
+use shahin::source_manager::FileId;
 use shahin::type_properties::TypeProperties;
+use std::collections::HashMap;
 
 // ── Helper: create a dummy SpanId ──────────────────────────────────
 
@@ -38,7 +38,16 @@ fn test_ctx_declare_and_use_variable() {
     let node = arena.alloc(Node::NumberLiteral { value: 42, span });
     let name = pool.intern("س");
 
-    let var_id = ctx.declare_variable(name, node, 0, 0, span, false, "س", TypeProperties::copy_type());
+    let var_id = ctx.declare_variable(
+        name,
+        node,
+        0,
+        0,
+        span,
+        false,
+        "س",
+        TypeProperties::copy_type(),
+    );
 
     assert!(ctx.valid);
     assert!(ctx.check_use_variable(var_id, node, Location::dummy()));
@@ -56,7 +65,16 @@ fn test_ctx_move_variable() {
     let node = arena.alloc(Node::NumberLiteral { value: 1, span });
     let name = pool.intern("س");
 
-    let var_id = ctx.declare_variable(name, node, 1, 0, span, false, "س", TypeProperties::move_type());
+    let var_id = ctx.declare_variable(
+        name,
+        node,
+        1,
+        0,
+        span,
+        false,
+        "س",
+        TypeProperties::move_type(),
+    );
 
     // Move the variable
     assert!(ctx.move_variable(var_id, 100, node, Location::dummy()));
@@ -75,7 +93,16 @@ fn test_ctx_borrow_variable() {
     let node = arena.alloc(Node::NumberLiteral { value: 1, span });
     let name = pool.intern("س");
 
-    let var_id = ctx.declare_variable(name, node, 0, 0, span, true, "س", TypeProperties::copy_type());
+    let var_id = ctx.declare_variable(
+        name,
+        node,
+        0,
+        0,
+        span,
+        true,
+        "س",
+        TypeProperties::copy_type(),
+    );
 
     // Shared borrow should succeed
     assert!(ctx.borrow_shared(var_id, node, Location::dummy()));
@@ -94,7 +121,16 @@ fn test_ctx_scope_management() {
     let name = pool.intern("س");
 
     ctx.enter_scope();
-    let _var_id = ctx.declare_variable(name, node, 0, 1, span, false, "س", TypeProperties::copy_type());
+    let _var_id = ctx.declare_variable(
+        name,
+        node,
+        0,
+        1,
+        span,
+        false,
+        "س",
+        TypeProperties::copy_type(),
+    );
     ctx.exit_scope();
     assert!(ctx.valid);
 }
@@ -119,7 +155,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -190,12 +228,18 @@ fn test_ownership_pass_let_statement() {
 fn test_shadowing_in_inner_scope() {
     // Variable shadowed in inner scope should not conflict with outer
     let pass = run_ownership_pass("دالة foo() { متغير س = 1; { متغير س = 2; } }");
-    assert!(pass.valid(), "Shadowed variable in inner scope should be valid");
+    assert!(
+        pass.valid(),
+        "Shadowed variable in inner scope should be valid"
+    );
 }
 
 #[test]
 fn test_shadowed_outer_still_usable_after_inner_scope() {
     // Outer variable should still be usable after inner scope shadows it
     let pass = run_ownership_pass("دالة foo() { متغير س = 1; { متغير س = 2; } متغير ص = س + 3; }");
-    assert!(pass.valid(), "Outer variable must remain usable after inner scope");
+    assert!(
+        pass.valid(),
+        "Outer variable must remain usable after inner scope"
+    );
 }

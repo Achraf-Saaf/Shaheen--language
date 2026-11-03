@@ -20,7 +20,7 @@ pub fn count_typevars(ty: &ShahinType) -> usize {
         ShahinType::Float32 => 0,
         ShahinType::Float64 => 0,
         ShahinType::Str => 0,
-        ShahinType::Function(params, ret) => {
+        ShahinType::Function(params, ret) | ShahinType::UnsafeFunction(params, ret) => {
             params.iter().map(count_typevars).sum::<usize>() + count_typevars(ret)
         }
         ShahinType::Future(inner) => count_typevars(inner),
@@ -28,18 +28,18 @@ pub fn count_typevars(ty: &ShahinType) -> usize {
         ShahinType::Pointer(inner) => count_typevars(inner),
         ShahinType::Ref(inner, _) => count_typevars(inner),
         ShahinType::Optional(inner) => count_typevars(inner),
-        ShahinType::Struct(_, fields) => {
-            fields.iter().map(|(_, t)| count_typevars(t)).sum()
-        }
-        ShahinType::Enum(_, variants) => {
-            variants.iter().map(|v| {
-                v.fields.iter().map(|(_, t)| count_typevars(t)).sum::<usize>()
-            }).sum()
-        }
+        ShahinType::Struct(_, fields) => fields.iter().map(|(_, t)| count_typevars(t)).sum(),
+        ShahinType::Enum(_, variants) => variants
+            .iter()
+            .map(|v| {
+                v.fields
+                    .iter()
+                    .map(|(_, t)| count_typevars(t))
+                    .sum::<usize>()
+            })
+            .sum(),
         ShahinType::EnumVariant(_, _) => 0,
-        ShahinType::Generic(_, args) => {
-            args.iter().map(count_typevars).sum()
-        }
+        ShahinType::Generic(_, args) => args.iter().map(count_typevars).sum(),
         ShahinType::Region(inner) => count_typevars(inner),
         ShahinType::TraitObject(_) => 0,
         ShahinType::Send => 0,
@@ -52,8 +52,11 @@ pub fn count_typevars(ty: &ShahinType) -> usize {
 pub fn collect_typevar_ids(ty: &ShahinType) -> Vec<usize> {
     match ty {
         ShahinType::TypeVar(id) => vec![*id],
-        ShahinType::Function(params, ret) => {
-            let mut ids = params.iter().flat_map(collect_typevar_ids).collect::<Vec<_>>();
+        ShahinType::Function(params, ret) | ShahinType::UnsafeFunction(params, ret) => {
+            let mut ids = params
+                .iter()
+                .flat_map(collect_typevar_ids)
+                .collect::<Vec<_>>();
             ids.extend(collect_typevar_ids(ret));
             ids
         }
@@ -62,18 +65,21 @@ pub fn collect_typevar_ids(ty: &ShahinType) -> Vec<usize> {
         ShahinType::Pointer(inner) => collect_typevar_ids(inner),
         ShahinType::Ref(inner, _) => collect_typevar_ids(inner),
         ShahinType::Optional(inner) => collect_typevar_ids(inner),
-        ShahinType::Struct(_, fields) => {
-            fields.iter().flat_map(|(_, t)| collect_typevar_ids(t)).collect()
-        }
-        ShahinType::Enum(_, variants) => {
-            variants.iter().flat_map(|v| {
-                v.fields.iter().flat_map(|(_, t)| collect_typevar_ids(t)).collect::<Vec<_>>()
-            }).collect()
-        }
+        ShahinType::Struct(_, fields) => fields
+            .iter()
+            .flat_map(|(_, t)| collect_typevar_ids(t))
+            .collect(),
+        ShahinType::Enum(_, variants) => variants
+            .iter()
+            .flat_map(|v| {
+                v.fields
+                    .iter()
+                    .flat_map(|(_, t)| collect_typevar_ids(t))
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
         ShahinType::EnumVariant(_, _) => vec![],
-        ShahinType::Generic(_, args) => {
-            args.iter().flat_map(collect_typevar_ids).collect()
-        }
+        ShahinType::Generic(_, args) => args.iter().flat_map(collect_typevar_ids).collect(),
         ShahinType::Region(inner) => collect_typevar_ids(inner),
         ShahinType::TraitObject(_) => vec![],
         ShahinType::Send => vec![],
@@ -111,7 +117,10 @@ impl TypeVarAuditResult {
 /// Validate INV-MD40: No unresolved TypeVar may reach LLVM IR generation
 pub fn validate_inv_md40(stage: &str, typevar_count: usize) -> bool {
     if typevar_count > 0 {
-        eprintln!("INV-MD40 VIOLATION: {} TypeVar(s) found at stage '{}'", typevar_count, stage);
+        eprintln!(
+            "INV-MD40 VIOLATION: {} TypeVar(s) found at stage '{}'",
+            typevar_count, stage
+        );
         eprintln!("This violates the TypeVar Resolution invariant (INV-MD40)");
         return false;
     }
@@ -148,19 +157,20 @@ pub fn scan_mir_typevars_detailed(
 
     let mut leaks: Vec<TypeVarLeak> = Vec::new();
 
-    let mut push = |function: Option<String>, location: String, ty: crate::type_id::CompilerTypeId| {
-        if let Some(shahin_ty) = sem.type_id_to_shahin_type_opt(ty) {
-            let n = count_typevars(&shahin_ty);
-            if n > 0 {
-                leaks.push(TypeVarLeak {
-                    function,
-                    location,
-                    typevar_count: n,
-                    typevar_ids: collect_typevar_ids(&shahin_ty),
-                });
+    let mut push =
+        |function: Option<String>, location: String, ty: crate::type_id::CompilerTypeId| {
+            if let Some(shahin_ty) = sem.type_id_to_shahin_type_opt(ty) {
+                let n = count_typevars(&shahin_ty);
+                if n > 0 {
+                    leaks.push(TypeVarLeak {
+                        function,
+                        location,
+                        typevar_count: n,
+                        typevar_ids: collect_typevar_ids(&shahin_ty),
+                    });
+                }
             }
-        }
-    };
+        };
 
     for func in functions {
         let fname = func.name.clone();
@@ -196,13 +206,18 @@ pub fn scan_mir_typevars_detailed(
             let tloc = |what: &str| format!("bb{} terminator {}", block.id, what);
             match &block.terminator {
                 Terminator::Return { value: Some(op) } => {
-                    if let Operand::Constant(ty, _) | Operand::Copy(ty, _) | Operand::Move(ty, _) = op {
+                    if let Operand::Constant(ty, _) | Operand::Copy(ty, _) | Operand::Move(ty, _) =
+                        op
+                    {
                         push(fname.clone(), tloc("Return"), *ty);
                     }
                 }
                 Terminator::Call { args, .. } => {
                     for arg in args {
-                        if let Operand::Constant(ty, _) | Operand::Copy(ty, _) | Operand::Move(ty, _) = arg {
+                        if let Operand::Constant(ty, _)
+                        | Operand::Copy(ty, _)
+                        | Operand::Move(ty, _) = arg
+                        {
                             push(fname.clone(), tloc("Call arg"), *ty);
                         }
                     }

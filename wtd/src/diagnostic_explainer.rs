@@ -63,7 +63,8 @@ impl ErrorExplainer {
             .map_err(|e| ExplainError::ReadError(docs_path.to_string_lossy().to_string(), e))?;
 
         for entry in entries {
-            let entry = entry.map_err(|e| ExplainError::ReadError(docs_path.to_string_lossy().to_string(), e))?;
+            let entry = entry
+                .map_err(|e| ExplainError::ReadError(docs_path.to_string_lossy().to_string(), e))?;
             let path = entry.path();
 
             if path.extension().map_or(false, |ext| ext == "md") {
@@ -124,7 +125,9 @@ impl ErrorExplainer {
             // Format headers
             if line.starts_with("# ") {
                 output.push_str("\n");
-                output.push_str(&format!("═══════════════════════════════════════════════════════════\n"));
+                output.push_str(&format!(
+                    "═══════════════════════════════════════════════════════════\n"
+                ));
                 output.push_str(&format!("{}\n", &line[2..]));
                 output.push_str("═══════════════════════════════════════════════════════════\n");
             } else if line.starts_with("## ") {
@@ -210,7 +213,11 @@ impl StageExplainer {
     }
 
     /// Explain error with focus on specific compiler stage
-    pub fn explain_stage(&self, error_code: &str, stage: CompilerStage) -> Result<String, ExplainError> {
+    pub fn explain_stage(
+        &self,
+        error_code: &str,
+        stage: CompilerStage,
+    ) -> Result<String, ExplainError> {
         let content = self.base.explain(error_code)?;
         Ok(self.extract_stage_info(&content, stage))
     }

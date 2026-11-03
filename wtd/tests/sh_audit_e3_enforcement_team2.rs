@@ -31,7 +31,6 @@
 //! HARNESS: prints per-probe, asserts nothing. `expect_ok` encodes MY derived
 //! oracle; the coordinator compares against actual results.
 
-use std::collections::HashMap;
 use shahin::arena_to_mir::ArenaToMir;
 use shahin::compiler_session::CompilerSession;
 use shahin::convert::convert_program;
@@ -43,6 +42,7 @@ use shahin::parser::Parser;
 use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::FileId;
 use shahin::type_inference::trait_registry::build_std_trait_registry;
+use std::collections::HashMap;
 
 struct Probe {
     name: &'static str,
@@ -68,7 +68,10 @@ fn full_pipeline(src: &str) -> Vec<String> {
     sema.analyze(&arena, root);
     let mut ownership = OwnershipPass::new();
     ownership.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.iter_node_type_ids().map(|(n, tid)| (n, tid.0)).collect();
+    let node_type_ids: HashMap<_, _> = sema
+        .iter_node_type_ids()
+        .map(|(n, tid)| (n, tid.0))
+        .collect();
     ownership.set_node_type_ids(node_type_ids);
     let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
     for i in 0..sema.pool().len() {
@@ -364,7 +367,10 @@ fn sh_audit_e3_enforcement_team2() {
     // semantic-only check (the exact `shahin::check` authority the test uses).
     let authoritative = "دالة قدِّر(x: عدد) -> نتيجه<عدد، نص> { نجاح(x) } دالة main() -> عدد { متغير ر = قدِّر(1); متغير س = ر == ر; ارجع 0 }";
     let gate_errs = sem_only(authoritative);
-    eprintln!("--- AUTHORITY GATE (sem_only, e3_c15 root): {} errors", gate_errs.len());
+    eprintln!(
+        "--- AUTHORITY GATE (sem_only, e3_c15 root): {} errors",
+        gate_errs.len()
+    );
     for m in gate_errs {
         eprintln!("    sem diag: {}", m);
     }

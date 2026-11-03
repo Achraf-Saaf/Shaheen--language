@@ -5,14 +5,14 @@
 // TypeTerm, solve via unification, verify substitutions. No strings.
 // ═══════════════════════════════════════════════════════════════════════
 
-use crate::type_inference::{
-    ConstraintGenerator, ConstraintSolver, TraitAwareSolver, TypeResolver,
-    constraint_generator::shahin_type_to_term,
-    error::{ConstraintOrigin, PrimitiveType, TypeConstraint, TypeTerm, TypeVarKind},
-    build_std_trait_registry,
-};
 use crate::semantic::ShahinType;
 use crate::semantic_arena::SemanticArena;
+use crate::type_inference::{
+    build_std_trait_registry,
+    constraint_generator::shahin_type_to_term,
+    error::{ConstraintOrigin, PrimitiveType, TypeConstraint, TypeTerm, TypeVarKind},
+    ConstraintGenerator, ConstraintSolver, TraitAwareSolver, TypeResolver,
+};
 
 fn num() -> TypeTerm {
     TypeTerm::Primitive(PrimitiveType::Number)
@@ -199,11 +199,7 @@ fn test_integration_var_to_var() {
     let mut generator = ConstraintGenerator::new();
 
     // α0 = α1
-    generator.emit_equality(
-        var(0),
-        TypeTerm::Var(var(1)),
-        ConstraintOrigin::Assignment,
-    );
+    generator.emit_equality(var(0), TypeTerm::Var(var(1)), ConstraintOrigin::Assignment);
     // α1 = عدد
     generator.emit_equality(var(1), num(), ConstraintOrigin::Assignment);
 

@@ -87,9 +87,7 @@ impl ConstraintSolver {
         origin: &ConstraintOrigin,
     ) -> Result<(), TypeError> {
         match var {
-            TypeVarKind::InferenceVar(id) => {
-                self.unify_inference_var(*id, term, origin)
-            }
+            TypeVarKind::InferenceVar(id) => self.unify_inference_var(*id, term, origin),
             TypeVarKind::GenericParam(id) => {
                 // Generic params unify like inference vars but without cycle tracking.
                 if let Some(existing) = self.substitutions.get(id) {
@@ -199,6 +197,12 @@ impl ConstraintSolver {
                     ret: Box::new(self.resolve_term(ret)),
                 })
             }
+            TypeTerm::Compound(CompoundType::UnsafeFunction { params, ret }) => {
+                TypeTerm::Compound(CompoundType::UnsafeFunction {
+                    params: params.iter().map(|p| self.resolve_term(p)).collect(),
+                    ret: Box::new(self.resolve_term(ret)),
+                })
+            }
             TypeTerm::Compound(CompoundType::Array { element, len }) => {
                 TypeTerm::Compound(CompoundType::Array {
                     element: Box::new(self.resolve_term(element)),
@@ -232,15 +236,21 @@ impl ConstraintSolver {
             TypeTerm::Compound(CompoundType::NamedStruct { name, fields }) => {
                 TypeTerm::Compound(CompoundType::NamedStruct {
                     name: name.clone(),
-                    fields: fields.iter().map(|(n, t)| (n.clone(), self.resolve_term(t))).collect(),
+                    fields: fields
+                        .iter()
+                        .map(|(n, t)| (n.clone(), self.resolve_term(t)))
+                        .collect(),
                 })
             }
             TypeTerm::Compound(CompoundType::NamedEnum { name, variants }) => {
                 TypeTerm::Compound(CompoundType::NamedEnum {
                     name: name.clone(),
-                    variants: variants.iter().map(|(n, ts)| {
-                        (n.clone(), ts.iter().map(|t| self.resolve_term(t)).collect())
-                    }).collect(),
+                    variants: variants
+                        .iter()
+                        .map(|(n, ts)| {
+                            (n.clone(), ts.iter().map(|t| self.resolve_term(t)).collect())
+                        })
+                        .collect(),
                 })
             }
             other => other.clone(),
@@ -273,8 +283,14 @@ impl ConstraintSolver {
 
             // Both are compound with same shape → unify recursively
             (
-                TypeTerm::Compound(CompoundType::Function { params: p1, ret: r1 }),
-                TypeTerm::Compound(CompoundType::Function { params: p2, ret: r2 }),
+                TypeTerm::Compound(CompoundType::Function {
+                    params: p1,
+                    ret: r1,
+                }),
+                TypeTerm::Compound(CompoundType::Function {
+                    params: p2,
+                    ret: r2,
+                }),
             ) => {
                 if p1.len() != p2.len() {
                     return Err(TypeError::Mismatch {
@@ -291,10 +307,12 @@ impl ConstraintSolver {
 
             (
                 TypeTerm::Compound(CompoundType::Array {
-                    element: e1, len: l1,
+                    element: e1,
+                    len: l1,
                 }),
                 TypeTerm::Compound(CompoundType::Array {
-                    element: e2, len: l2,
+                    element: e2,
+                    len: l2,
                 }),
             ) => {
                 if l1 != l2 {
@@ -309,10 +327,12 @@ impl ConstraintSolver {
 
             (
                 TypeTerm::Compound(CompoundType::Reference {
-                    inner: i1, mutable: m1,
+                    inner: i1,
+                    mutable: m1,
                 }),
                 TypeTerm::Compound(CompoundType::Reference {
-                    inner: i2, mutable: m2,
+                    inner: i2,
+                    mutable: m2,
                 }),
             ) => {
                 if m1 != m2 {
@@ -356,8 +376,14 @@ impl ConstraintSolver {
 
             // C3.1: EnumVariant unification
             (
-                TypeTerm::Compound(CompoundType::EnumVariant { enum_name: e1, variant_name: v1 }),
-                TypeTerm::Compound(CompoundType::EnumVariant { enum_name: e2, variant_name: v2 }),
+                TypeTerm::Compound(CompoundType::EnumVariant {
+                    enum_name: e1,
+                    variant_name: v1,
+                }),
+                TypeTerm::Compound(CompoundType::EnumVariant {
+                    enum_name: e2,
+                    variant_name: v2,
+                }),
             ) => {
                 if e1 == e2 && v1 == v2 {
                     Ok(())
@@ -372,8 +398,14 @@ impl ConstraintSolver {
 
             // C3.1: NamedStruct unification
             (
-                TypeTerm::Compound(CompoundType::NamedStruct { name: n1, fields: f1 }),
-                TypeTerm::Compound(CompoundType::NamedStruct { name: n2, fields: f2 }),
+                TypeTerm::Compound(CompoundType::NamedStruct {
+                    name: n1,
+                    fields: f1,
+                }),
+                TypeTerm::Compound(CompoundType::NamedStruct {
+                    name: n2,
+                    fields: f2,
+                }),
             ) => {
                 if n1 != n2 || f1.len() != f2.len() {
                     return Err(TypeError::Mismatch {
@@ -397,8 +429,14 @@ impl ConstraintSolver {
 
             // C3.1: NamedEnum unification
             (
-                TypeTerm::Compound(CompoundType::NamedEnum { name: n1, variants: v1 }),
-                TypeTerm::Compound(CompoundType::NamedEnum { name: n2, variants: v2 }),
+                TypeTerm::Compound(CompoundType::NamedEnum {
+                    name: n1,
+                    variants: v1,
+                }),
+                TypeTerm::Compound(CompoundType::NamedEnum {
+                    name: n2,
+                    variants: v2,
+                }),
             ) => {
                 if n1 != n2 || v1.len() != v2.len() {
                     return Err(TypeError::Mismatch {
@@ -539,12 +577,31 @@ mod tests {
 
         assert!(result.is_err());
         match result.unwrap_err() {
-            TypeError::Mismatch { expected, found, .. } => {
+            TypeError::Mismatch {
+                expected, found, ..
+            } => {
                 assert_eq!(expected, num());
                 assert_eq!(found, string());
             }
             _ => panic!("Expected TypeError::Mismatch"),
         }
+    }
+
+    #[test]
+    fn safe_and_unsafe_function_types_do_not_unify() {
+        let safe = TypeTerm::Compound(CompoundType::Function {
+            params: vec![num()],
+            ret: Box::new(num()),
+        });
+        let unsafe_fn = TypeTerm::Compound(CompoundType::UnsafeFunction {
+            params: vec![num()],
+            ret: Box::new(num()),
+        });
+        let mut solver = ConstraintSolver::new(Vec::new());
+
+        assert!(solver
+            .unify_terms(&safe, &unsafe_fn, &ConstraintOrigin::Assignment)
+            .is_err());
     }
 
     #[test]
@@ -666,7 +723,9 @@ mod tests {
         let a = TypeTerm::Var(var(0));
         let b = num();
 
-        solver.unify_terms(&a, &b, &ConstraintOrigin::Assignment).unwrap();
+        solver
+            .unify_terms(&a, &b, &ConstraintOrigin::Assignment)
+            .unwrap();
 
         assert_eq!(solver.resolve_term(&a), num());
     }

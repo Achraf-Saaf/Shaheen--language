@@ -62,42 +62,42 @@ impl Ice {
             pipeline: CompilerPipeline::Arena,
         }
     }
-    
+
     /// Set the source file
     pub fn with_source_file(mut self, file: impl Into<PathBuf>) -> Self {
         self.source_file = Some(file.into());
         self
     }
-    
+
     /// Set the span
     pub fn with_span(mut self, span: IceSpan) -> Self {
         self.span = Some(span);
         self
     }
-    
+
     /// Set a suggestion
     pub fn with_suggestion(mut self, suggestion: impl Into<String>) -> Self {
         self.suggestion = Some(suggestion.into());
         self
     }
-    
+
     /// Set the bug report URL
     pub fn with_bug_report_url(mut self, url: impl Into<String>) -> Self {
         self.bug_report_url = Some(url.into());
         self
     }
-    
+
     /// Set the compiler pipeline
     pub fn with_pipeline(mut self, pipeline: CompilerPipeline) -> Self {
         self.pipeline = pipeline;
         self
     }
-    
+
     /// Get the formatted ICE code
     pub fn code_str(&self) -> String {
         self.code.as_str()
     }
-    
+
     /// Get the stage name
     pub fn stage_name(&self) -> &'static str {
         match self.stage {
@@ -110,7 +110,7 @@ impl Ice {
             CompilerStage::General => "General",
         }
     }
-    
+
     /// Get the pipeline name
     pub fn pipeline_name(&self) -> &'static str {
         match self.pipeline {
@@ -122,7 +122,13 @@ impl Ice {
 
 impl IceSpan {
     /// Create a new span
-    pub fn new(start_line: usize, end_line: usize, start_column: usize, end_column: usize, source_snippet: impl Into<String>) -> Self {
+    pub fn new(
+        start_line: usize,
+        end_line: usize,
+        start_column: usize,
+        end_column: usize,
+        source_snippet: impl Into<String>,
+    ) -> Self {
         IceSpan {
             start_line,
             end_line,
@@ -139,8 +145,12 @@ mod tests {
 
     #[test]
     fn test_ice_creation() {
-        let ice = Ice::new(IceCode::UnexpectedTypeId, CompilerStage::SemanticAnalysis, "Type ID not found");
-        
+        let ice = Ice::new(
+            IceCode::UnexpectedTypeId,
+            CompilerStage::SemanticAnalysis,
+            "Type ID not found",
+        );
+
         assert_eq!(ice.code_str(), "ICE0200");
         assert_eq!(ice.stage_name(), "Semantic Analysis");
         assert_eq!(ice.reason, "Type ID not found");
@@ -148,12 +158,16 @@ mod tests {
 
     #[test]
     fn test_ice_builder() {
-        let ice = Ice::new(IceCode::UnexpectedToken, CompilerStage::Lexer, "Unexpected token")
-            .with_source_file("test.sha")
-            .with_span(IceSpan::new(1, 1, 0, 5, "hello"))
-            .with_suggestion("Check your syntax")
-            .with_pipeline(CompilerPipeline::Arena);
-        
+        let ice = Ice::new(
+            IceCode::UnexpectedToken,
+            CompilerStage::Lexer,
+            "Unexpected token",
+        )
+        .with_source_file("test.sha")
+        .with_span(IceSpan::new(1, 1, 0, 5, "hello"))
+        .with_suggestion("Check your syntax")
+        .with_pipeline(CompilerPipeline::Arena);
+
         assert!(ice.source_file.is_some());
         assert!(ice.span.is_some());
         assert!(ice.suggestion.is_some());
@@ -163,7 +177,7 @@ mod tests {
     #[test]
     fn test_ice_span() {
         let span = IceSpan::new(10, 15, 5, 10, "let x = 5");
-        
+
         assert_eq!(span.start_line, 10);
         assert_eq!(span.end_line, 15);
         assert_eq!(span.source_snippet, "let x = 5");

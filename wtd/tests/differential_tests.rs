@@ -1,13 +1,13 @@
-use shahin::lexer::Lexer;
-use shahin::parser::Parser;
-use shahin::normalizer::normalize_program;
-use shahin::convert::convert_program;
-use shahin::semantic_arena::SemanticArena;
 use shahin::arena_to_mir::ArenaToMir;
-use shahin::mir_to_ir::generate_ir_from_mir;
 use shahin::compiler_session::CompilerSession;
-use shahin::source_manager::FileId;
+use shahin::convert::convert_program;
 use shahin::intern::{InternPool, SpanTable};
+use shahin::lexer::Lexer;
+use shahin::mir_to_ir::generate_ir_from_mir;
+use shahin::normalizer::normalize_program;
+use shahin::parser::Parser;
+use shahin::semantic_arena::SemanticArena;
+use shahin::source_manager::FileId;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
@@ -45,9 +45,14 @@ impl PipelineSnapshot {
         let (mir, _) = a2m.generate_mir(&arena, &sema, root);
         let mir_functions = mir.len();
 
-        let ir = generate_ir_from_mir(&mir, "diff_test", &mut sema,
+        let ir = generate_ir_from_mir(
+            &mir,
+            "diff_test",
+            &mut sema,
             &std::collections::HashMap::new(),
-            &std::collections::HashMap::new());
+            &std::collections::HashMap::new(),
+        )
+        .expect("generate LLVM IR for differential snapshot");
 
         let mut hasher = DefaultHasher::new();
         ir.hash(&mut hasher);
@@ -72,7 +77,10 @@ impl PipelineSnapshot {
     }
 }
 
-fn count_arena_nodes(arena: &shahin::intern::Arena<shahin::ast_arena::Node>, _root: shahin::intern::NodeId) -> usize {
+fn count_arena_nodes(
+    arena: &shahin::intern::Arena<shahin::ast_arena::Node>,
+    _root: shahin::intern::NodeId,
+) -> usize {
     arena.len()
 }
 
@@ -85,20 +93,26 @@ fn differential_equivalent_sources_produce_same_pipeline() {
     let snap_a = PipelineSnapshot::from_source(source_a);
     let snap_b = PipelineSnapshot::from_source(source_b);
 
-    assert!(snap_a.equivalent_to(&snap_b),
-        "Equivalent sources should produce same pipeline: {:?} vs {:?}", snap_a, snap_b);
+    assert!(
+        snap_a.equivalent_to(&snap_b),
+        "Equivalent sources should produce same pipeline: {:?} vs {:?}",
+        snap_a,
+        snap_b
+    );
 }
 
 #[test]
 fn differential_different_sources_produce_different_pipeline() {
-    let source_a = "دالة جمع(س, ص) { ارجع س + ص }";
-    let source_b = "دالة جمع(س, ص) { ارجع س - ص }";
+    let source_a = "دالة جمع(س: عدد, ص: عدد) -> عدد { ارجع س + ص }";
+    let source_b = "دالة جمع(س: عدد, ص: عدد) -> عدد { ارجع س - ص }";
 
     let snap_a = PipelineSnapshot::from_source(source_a);
     let snap_b = PipelineSnapshot::from_source(source_b);
 
-    assert!(!snap_a.equivalent_to(&snap_b),
-        "Different sources should produce different pipelines");
+    assert!(
+        !snap_a.equivalent_to(&snap_b),
+        "Different sources should produce different pipelines"
+    );
 }
 
 #[test]
@@ -118,7 +132,10 @@ fn differential_empty_program_stable() {
     let snap1 = PipelineSnapshot::from_source("");
     let snap2 = PipelineSnapshot::from_source("");
 
-    assert!(snap1.equivalent_to(&snap2), "Empty program not deterministic");
+    assert!(
+        snap1.equivalent_to(&snap2),
+        "Empty program not deterministic"
+    );
 }
 
 #[test]
@@ -129,6 +146,10 @@ fn differential_comments_dont_affect_semantics() {
     let snap_a = PipelineSnapshot::from_source(source_a);
     let snap_b = PipelineSnapshot::from_source(source_b);
 
-    assert!(snap_a.equivalent_to(&snap_b),
-        "Comments should not affect semantics: {:?} vs {:?}", snap_a, snap_b);
+    assert!(
+        snap_a.equivalent_to(&snap_b),
+        "Comments should not affect semantics: {:?} vs {:?}",
+        snap_a,
+        snap_b
+    );
 }

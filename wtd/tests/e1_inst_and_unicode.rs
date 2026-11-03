@@ -8,8 +8,8 @@
 //! EXISTING monomorphization (no new machinery): dedup via instance cache,
 //! and distinct instantiations per concrete type.
 
-use shahin::ast::{FunctionStatement, Identifier, Statement};
 use shahin::arena_to_mir::ArenaToMir;
+use shahin::ast::{FunctionStatement, Identifier, Statement};
 use shahin::ast_arena::{get_node_name, Node};
 use shahin::compiler_session::CompilerSession;
 use shahin::convert::convert_program;
@@ -31,11 +31,21 @@ fn parse(src: &str) -> shahin::ast::Program {
     let file_id = FileId::new();
     let mut parser = Parser::new(lexer, &mut session, file_id);
     let program = parser.parse_program();
-    assert!(parser.errors().is_empty(), "parser errors: {:?}", parser.errors());
+    assert!(
+        parser.errors().is_empty(),
+        "parser errors: {:?}",
+        parser.errors()
+    );
     program
 }
 
-fn analyze(src: &str) -> (shahin::intern::Arena<Node>, shahin::intern::NodeId, InternPool) {
+fn analyze(
+    src: &str,
+) -> (
+    shahin::intern::Arena<Node>,
+    shahin::intern::NodeId,
+    InternPool,
+) {
     let program = parse(src);
     let normalized = normalize_program(&program);
     let mut pool = InternPool::new();
@@ -74,7 +84,10 @@ fn a1_fold_happens_exactly_once_at_lexer() {
     // Raw source uses ة أ ى spellings; the parser-visible name is the folded form.
     let program = parse("دالة مكتبة<ت>(قيمة: ت) -> ت { رجع قيمة }");
     let f = first_function(&program);
-    assert_eq!(f.name.value, "مكتبه", "ة must fold to ه at the lexer (single fold point)");
+    assert_eq!(
+        f.name.value, "مكتبه",
+        "ة must fold to ه at the lexer (single fold point)"
+    );
 }
 
 #[test]
@@ -87,11 +100,20 @@ fn a2_variant_spellings_collide_to_one_identifier_text() {
     // After lexing their names must be byte-identical ⇒ one SymbolId on intern.
     let src2 = "دالة مكتبة(س: عدد) -> عدد { رجع س } دالة مكتبه(س: عددي) -> عددي { رجع س }";
     let prog2 = parse(src2);
-    let names: Vec<String> = prog2.statements.iter().filter_map(|s| {
-        s.as_any().downcast_ref::<FunctionStatement>().map(|f| f.name.value.clone())
-    }).collect();
+    let names: Vec<String> = prog2
+        .statements
+        .iter()
+        .filter_map(|s| {
+            s.as_any()
+                .downcast_ref::<FunctionStatement>()
+                .map(|f| f.name.value.clone())
+        })
+        .collect();
     assert_eq!(names.len(), 2);
-    assert_eq!(names[0], names[1], "variant spellings must fold to identical identifier text");
+    assert_eq!(
+        names[0], names[1],
+        "variant spellings must fold to identical identifier text"
+    );
     let _ = first_function(&prog2);
 }
 
@@ -111,7 +133,10 @@ fn a4_harakat_inside_identifiers_are_preserved_today() {
     let program = parse(src);
     let f = first_function(&program);
     assert!(
-        f.name.value.chars().any(|c| ('\u{64B}'..='\u{65F}').contains(&c)),
+        f.name
+            .value
+            .chars()
+            .any(|c| ('\u{64B}'..='\u{65F}').contains(&c)),
         "harakat expected to survive inside identifiers under current policy"
     );
 }
@@ -137,7 +162,10 @@ fn a6_arena_symbol_uses_folded_form() {
             }
         }
     }
-    assert!(saw, "arena must register the function under the FOLDED symbol");
+    assert!(
+        saw,
+        "arena must register the function under the FOLDED symbol"
+    );
 }
 
 // =====================================================================
@@ -162,7 +190,12 @@ fn identity_variants(src: &str) -> Vec<String> {
 fn b1_same_type_calls_instantiate_once() {
     // Director's golden test #1: هوية(5) + هوية(10) ⇒ ONE identity<i64>.
     let variants = identity_variants("دالة البداية() -> عددي { هوية(5) + هوية(10) }");
-    assert_eq!(variants.len(), 1, "instance cache must dedup: {:?}", variants);
+    assert_eq!(
+        variants.len(),
+        1,
+        "instance cache must dedup: {:?}",
+        variants
+    );
     assert!(
         variants[0].contains("ad"),
         "concrete type must be Number/i64 encoding 'ad': {:?}",
@@ -173,11 +206,21 @@ fn b1_same_type_calls_instantiate_once() {
 #[test]
 fn b2_distinct_types_instantiate_distinctly() {
     // Director's golden test #2: هوية(5) + هوية("abc") ⇒ identity<i64> AND identity<نص>.
-    let variants = identity_variants("دالة البداية() -> عدد { هوية(5) } دالة ثانية() -> نص { هوية(\"abc\") }");
-    assert_eq!(variants.len(), 2, "distinct concrete types need distinct instances: {:?}", variants);
+    let variants =
+        identity_variants("دالة البداية() -> عدد { هوية(5) } دالة ثانية() -> نص { هوية(\"abc\") }");
+    assert_eq!(
+        variants.len(),
+        2,
+        "distinct concrete types need distinct instances: {:?}",
+        variants
+    );
     let has_int = variants.iter().any(|v| v.contains("ad"));
     let has_str = variants.iter().any(|v| v.contains("ns"));
-    assert!(has_int && has_str, "expected one i64 and one Str instance: {:?}", variants);
+    assert!(
+        has_int && has_str,
+        "expected one i64 and one Str instance: {:?}",
+        variants
+    );
 }
 
 #[test]
@@ -212,10 +255,19 @@ fn c1_external_pipeline_monomorphizes_generics() {
     // Acceptance: identical source must produce foo__<enc> through the PUBLIC
     // pipeline exactly like the internal cfg(test) channel does today.
     let variants = {
-        let fns = to_mir("دالة هوية<ت>(قيمة: ت) -> ت { رجع قيمة } دالة البداية() -> عددي { هوية(42) }");
-        fns.iter().filter_map(|f| f.name.clone()).filter(|n| n.starts_with("هويه__")).collect::<Vec<_>>()
+        let fns =
+            to_mir("دالة هوية<ت>(قيمة: ت) -> ت { رجع قيمة } دالة البداية() -> عددي { هوية(42) }");
+        fns.iter()
+            .filter_map(|f| f.name.clone())
+            .filter(|n| n.starts_with("هويه__"))
+            .collect::<Vec<_>>()
     };
-    assert_eq!(variants.len(), 1, "public pipeline must instantiate once: {:?}", variants);
+    assert_eq!(
+        variants.len(),
+        1,
+        "public pipeline must instantiate once: {:?}",
+        variants
+    );
 }
 // =====================================================================
 // SECTION D — E1-INST-3: Production Generic Proof (acceptance gates)
@@ -228,8 +280,17 @@ fn c1_external_pipeline_monomorphizes_generics() {
 #[test]
 fn d1_inferred_call_specializes_in_production() {
     let fns = to_mir("دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية(42) }");
-    let inst: Vec<_> = fns.iter().filter_map(|f| f.name.clone()).filter(|n| n.starts_with("الهويه__")).collect();
-    assert_eq!(inst.len(), 1, "T=عددی must yield exactly identity<number>: {:?}", inst);
+    let inst: Vec<_> = fns
+        .iter()
+        .filter_map(|f| f.name.clone())
+        .filter(|n| n.starts_with("الهويه__"))
+        .collect();
+    assert_eq!(
+        inst.len(),
+        1,
+        "T=عددی must yield exactly identity<number>: {:?}",
+        inst
+    );
 }
 
 #[test]
@@ -239,30 +300,61 @@ fn d2_explicit_and_inferred_share_one_instance_key() {
     // قانونياً (canonical هو "عدد" — انظر LANGUAGE_GRAMMAR.md و language_dictionary).
     // per director: لا alias لـ عددی؛ صُحّح الاختبار إلى الاسم canonical.
     let a = {
-        let fns = to_mir("دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية::<عدد>(42) }");
-        let mut v: Vec<_> = fns.iter().filter_map(|f| f.name.clone()).filter(|n| n.starts_with("الهويه__")).collect();
-        v.sort(); v
+        let fns = to_mir(
+            "دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية::<عدد>(42) }",
+        );
+        let mut v: Vec<_> = fns
+            .iter()
+            .filter_map(|f| f.name.clone())
+            .filter(|n| n.starts_with("الهويه__"))
+            .collect();
+        v.sort();
+        v
     };
     let b = {
-        let fns = to_mir("دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية(42) }");
-        let mut v: Vec<_> = fns.iter().filter_map(|f| f.name.clone()).filter(|n| n.starts_with("الهويه__")).collect();
-        v.sort(); v
+        let fns =
+            to_mir("دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية(42) }");
+        let mut v: Vec<_> = fns
+            .iter()
+            .filter_map(|f| f.name.clone())
+            .filter(|n| n.starts_with("الهويه__"))
+            .collect();
+        v.sort();
+        v
     };
-    assert_eq!(a, b, "explicit and inferred must reach identical instance identity");
-    assert_eq!(a, vec!["الهويه__ad"], "explicit+inferred must converge to number instance");
+    assert_eq!(
+        a, b,
+        "explicit and inferred must reach identical instance identity"
+    );
+    assert_eq!(
+        a,
+        vec!["الهويه__ad"],
+        "explicit+inferred must converge to number instance"
+    );
 }
 
 #[test]
 fn d3_production_dedup_and_distinct_types() {
     let src = "دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية(42) + الهوية(7) + الهوية(100) }";
     let mir1 = to_mir(src);
-    let ints = mir1.iter().filter_map(|f| f.name.clone()).filter(|n| n.starts_with("الهويه__")).count();
+    let ints = mir1
+        .iter()
+        .filter_map(|f| f.name.clone())
+        .filter(|n| n.starts_with("الهويه__"))
+        .count();
     assert_eq!(ints, 1, "three same-type calls => ONE cached instance");
     // src2 combines the number call (from the first fn) with a text call so a
     // second, distinct instance is expected alongside the number one.
-    let src2 = format!("{} دالة البداية() -> عددي {{ الهوية(42) }} دالة ثانية() -> نص {{ الهوية(\"a\") }}", "دالة الهوية<ت>(س: ت) -> ت { رجع س } ");
+    let src2 = format!(
+        "{} دالة البداية() -> عددي {{ الهوية(42) }} دالة ثانية() -> نص {{ الهوية(\"a\") }}",
+        "دالة الهوية<ت>(س: ت) -> ت { رجع س } "
+    );
     let mir2 = to_mir(&src2);
-    let both = mir2.iter().filter_map(|f| f.name.clone()).filter(|n| n.starts_with("الهويه__")).count();
+    let both = mir2
+        .iter()
+        .filter_map(|f| f.name.clone())
+        .filter(|n| n.starts_with("الهويه__"))
+        .count();
     assert_eq!(both, 2, "text call adds a second distinct instance");
 }
 
@@ -275,8 +367,16 @@ fn d3_production_dedup_and_distinct_types() {
 fn t1_turbofish_explicit_number_parses() {
     let src = "دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية::<عدد>(42) }";
     let fns = to_mir(src);
-    let inst: Vec<_> = fns.iter().filter_map(|f| f.name.clone()).filter(|n| n.starts_with("الهويه__")).collect();
-    assert_eq!(inst, vec!["الهويه__ad"], "explicit ::<عدد> must produce number instance");
+    let inst: Vec<_> = fns
+        .iter()
+        .filter_map(|f| f.name.clone())
+        .filter(|n| n.starts_with("الهويه__"))
+        .collect();
+    assert_eq!(
+        inst,
+        vec!["الهويه__ad"],
+        "explicit ::<عدد> must produce number instance"
+    );
 }
 
 // Requirement (2): inferred الهوية(42) still works.
@@ -284,8 +384,16 @@ fn t1_turbofish_explicit_number_parses() {
 fn t2_turbofish_inferred_still_works() {
     let src = "دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية(42) }";
     let fns = to_mir(src);
-    let inst: Vec<_> = fns.iter().filter_map(|f| f.name.clone()).filter(|n| n.starts_with("الهويه__")).collect();
-    assert_eq!(inst, vec!["الهويه__ad"], "inferred must produce number instance");
+    let inst: Vec<_> = fns
+        .iter()
+        .filter_map(|f| f.name.clone())
+        .filter(|n| n.starts_with("الهويه__"))
+        .collect();
+    assert_eq!(
+        inst,
+        vec!["الهويه__ad"],
+        "inferred must produce number instance"
+    );
 }
 
 // Requirement (3): explicit ::<عدد> and inferred الهوية(42) reach the SAME
@@ -293,16 +401,32 @@ fn t2_turbofish_inferred_still_works() {
 #[test]
 fn t3_turbofish_explicit_equals_inferred_key() {
     let explicit = {
-        let fns = to_mir("دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية::<عدد>(42) }");
-        let mut v: Vec<_> = fns.iter().filter_map(|f| f.name.clone()).filter(|n| n.starts_with("الهويه__")).collect();
-        v.sort(); v
+        let fns = to_mir(
+            "دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية::<عدد>(42) }",
+        );
+        let mut v: Vec<_> = fns
+            .iter()
+            .filter_map(|f| f.name.clone())
+            .filter(|n| n.starts_with("الهويه__"))
+            .collect();
+        v.sort();
+        v
     };
     let inferred = {
-        let fns = to_mir("دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية(42) }");
-        let mut v: Vec<_> = fns.iter().filter_map(|f| f.name.clone()).filter(|n| n.starts_with("الهويه__")).collect();
-        v.sort(); v
+        let fns =
+            to_mir("دالة الهوية<ت>(س: ت) -> ت { رجع س } دالة البداية() -> عددي { الهوية(42) }");
+        let mut v: Vec<_> = fns
+            .iter()
+            .filter_map(|f| f.name.clone())
+            .filter(|n| n.starts_with("الهويه__"))
+            .collect();
+        v.sort();
+        v
     };
-    assert_eq!(explicit, inferred, "explicit and inferred must yield identical instance identity");
+    assert_eq!(
+        explicit, inferred,
+        "explicit and inferred must yield identical instance identity"
+    );
     assert_eq!(explicit, vec!["الهويه__ad"]);
 }
 

@@ -11,67 +11,74 @@ pub enum TraitError {
         type_name: String,
         trait_name: String,
     },
-    
+
     /// Ambiguous trait implementation
     AmbiguousImpl {
         goal: String,
         candidates: Vec<String>,
     },
-    
+
     /// Projection not found
     ProjectionNotFound {
         trait_name: String,
         assoc_name: String,
     },
-    
+
     /// Normalization failed
-    NormalizationFailed {
-        goal: String,
-        reason: String,
-    },
-    
+    NormalizationFailed { goal: String, reason: String },
+
     /// Candidate selection failed
-    CandidateSelectionFailed {
-        goal: String,
-        reason: String,
-    },
-    
+    CandidateSelectionFailed { goal: String, reason: String },
+
     /// Recursive trait obligation
-    RecursiveObligation {
-        goal: String,
-        stack: Vec<String>,
-    },
-    
+    RecursiveObligation { goal: String, stack: Vec<String> },
+
     /// Invalid trait reference
-    InvalidTraitRef {
-        trait_name: String,
-        reason: String,
-    },
-    
+    InvalidTraitRef { trait_name: String, reason: String },
+
     /// Generic parameter mismatch
-    GenericParamMismatch {
-        expected: String,
-        found: String,
-    },
+    GenericParamMismatch { expected: String, found: String },
 }
 
 impl fmt::Display for TraitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TraitError::TraitNotImplemented { type_name, trait_name } => {
-                write!(f, "Type '{}' does not implement trait '{}'", type_name, trait_name)
+            TraitError::TraitNotImplemented {
+                type_name,
+                trait_name,
+            } => {
+                write!(
+                    f,
+                    "Type '{}' does not implement trait '{}'",
+                    type_name, trait_name
+                )
             }
             TraitError::AmbiguousImpl { goal, candidates } => {
-                write!(f, "Ambiguous implementation for goal '{}': {:?}", goal, candidates)
+                write!(
+                    f,
+                    "Ambiguous implementation for goal '{}': {:?}",
+                    goal, candidates
+                )
             }
-            TraitError::ProjectionNotFound { trait_name, assoc_name } => {
-                write!(f, "Associated type '{}' not found in trait '{}'", assoc_name, trait_name)
+            TraitError::ProjectionNotFound {
+                trait_name,
+                assoc_name,
+            } => {
+                write!(
+                    f,
+                    "Associated type '{}' not found in trait '{}'",
+                    assoc_name, trait_name
+                )
             }
             TraitError::NormalizationFailed { goal, reason } => {
                 write!(f, "Failed to normalize goal '{}': {}", goal, reason)
             }
             TraitError::CandidateSelectionFailed { goal, reason } => {
-                write!(f, "Failed to select candidate for goal '{}': {}", goal, reason)
+                write!(
+                    f,
+                    "Failed to select candidate for goal '{}': {}",
+                    goal, reason
+                )
             }
             TraitError::RecursiveObligation { goal, stack } => {
                 write!(f, "Recursive obligation for goal '{}': {:?}", goal, stack)
@@ -80,7 +87,11 @@ impl fmt::Display for TraitError {
                 write!(f, "Invalid trait reference '{}': {}", trait_name, reason)
             }
             TraitError::GenericParamMismatch { expected, found } => {
-                write!(f, "Generic parameter mismatch: expected '{}', found '{}'", expected, found)
+                write!(
+                    f,
+                    "Generic parameter mismatch: expected '{}', found '{}'",
+                    expected, found
+                )
             }
         }
     }
@@ -134,17 +145,21 @@ impl TraitGoal {
             params: Vec::new(),
         }
     }
-    
+
     /// Add a generic parameter
     pub fn with_params(mut self, params: Vec<String>) -> Self {
         self.params = params;
         self
     }
-    
+
     /// Get the goal as a string key
     pub fn as_key(&self) -> String {
-        format!("{}::<{}>({})", self.trait_name, 
-            self.params.join(", "), self.self_type)
+        format!(
+            "{}::<{}>({})",
+            self.trait_name,
+            self.params.join(", "),
+            self.self_type
+        )
     }
 }
 
@@ -168,7 +183,7 @@ impl Solution {
             substitutions: Vec::new(),
         }
     }
-    
+
     /// Create an unsatisfied solution
     pub fn unsatisfied() -> Self {
         Self {
@@ -177,7 +192,7 @@ impl Solution {
             substitutions: Vec::new(),
         }
     }
-    
+
     /// Add a substitution
     pub fn with_substitution(mut self, from: String, to: String) -> Self {
         self.substitutions.push((from, to));
@@ -197,10 +212,7 @@ pub struct TraitRef {
 impl TraitRef {
     /// Create a new trait reference
     pub fn new(trait_name: String, params: Vec<String>) -> Self {
-        Self {
-            trait_name,
-            params,
-        }
+        Self { trait_name, params }
     }
 }
 
@@ -254,26 +266,26 @@ impl Candidate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_trait_error_display() {
         let err = TraitError::TraitNotImplemented {
             type_name: "Number".to_string(),
             trait_name: "قابل_للطباعة".to_string(),
         };
-        
+
         let msg = format!("{}", err);
         assert!(msg.contains("Number"));
         assert!(msg.contains("قابل_للطباعة"));
     }
-    
+
     #[test]
     fn test_trait_goal() {
         let goal = TraitGoal::new("قابل_للطباعة".to_string(), "Number".to_string());
         assert_eq!(goal.trait_name, "قابل_للطباعة");
         assert_eq!(goal.self_type, "Number");
     }
-    
+
     #[test]
     fn test_trait_goal_with_params() {
         let goal = TraitGoal::new("Iterator".to_string(), "Vec".to_string())
@@ -281,47 +293,59 @@ mod tests {
         assert_eq!(goal.params.len(), 1);
         assert_eq!(goal.params[0], "T");
     }
-    
+
     #[test]
     fn test_solution_satisfied() {
         let sol = Solution::satisfied("impl_1".to_string());
         assert!(sol.satisfied);
         assert_eq!(sol.impl_name, Some("impl_1".to_string()));
     }
-    
+
     #[test]
     fn test_solution_unsatisfied() {
         let sol = Solution::unsatisfied();
         assert!(!sol.satisfied);
         assert_eq!(sol.impl_name, None);
     }
-    
+
     #[test]
     fn test_solution_with_substitution() {
         let sol = Solution::satisfied("impl_1".to_string())
             .with_substitution("T".to_string(), "Number".to_string());
         assert_eq!(sol.substitutions.len(), 1);
-        assert_eq!(sol.substitutions[0], ("T".to_string(), "Number".to_string()));
+        assert_eq!(
+            sol.substitutions[0],
+            ("T".to_string(), "Number".to_string())
+        );
     }
-    
+
     #[test]
     fn test_trait_ref() {
         let trait_ref = TraitRef::new("Iterator".to_string(), vec!["T".to_string()]);
         assert_eq!(trait_ref.trait_name, "Iterator");
         assert_eq!(trait_ref.params.len(), 1);
     }
-    
+
     #[test]
     fn test_associated_type() {
-        let assoc = AssociatedType::new("Iterator".to_string(), "Item".to_string(), "Vec".to_string());
+        let assoc = AssociatedType::new(
+            "Iterator".to_string(),
+            "Item".to_string(),
+            "Vec".to_string(),
+        );
         assert_eq!(assoc.trait_name, "Iterator");
         assert_eq!(assoc.assoc_name, "Item");
         assert_eq!(assoc.self_type, "Vec");
     }
-    
+
     #[test]
     fn test_candidate() {
-        let candidate = Candidate::new("impl_1".to_string(), "قابل_للطباعة".to_string(), "Number".to_string(), 1);
+        let candidate = Candidate::new(
+            "impl_1".to_string(),
+            "قابل_للطباعة".to_string(),
+            "Number".to_string(),
+            1,
+        );
         assert_eq!(candidate.impl_name, "impl_1");
         assert_eq!(candidate.specificity, 1);
     }

@@ -23,16 +23,24 @@ pub enum SideEffect {
     Drop,
     /// Involves memory borrow (shared or mutable).
     Borrow,
+    /// Consumes ownership of a place (a `Move`). Affects drop scheduling and
+    /// must never be treated as removable. (C1-6 / C2)
+    Move,
 }
 
 /// Classify the side effect of an rvalue.
 ///
 /// This is the single source of truth for optimizer safety decisions.
-pub fn classify_rvalue_side_effect(
-    rvalue: &crate::mir::Rvalue,
-) -> SideEffect {
-    use crate::mir::Rvalue;
+pub fn classify_rvalue_side_effect(rvalue: &crate::mir::Rvalue) -> SideEffect {
+    use crate::mir::{Operand, Rvalue};
     match rvalue {
+        // A `Move` is an ownership transfer — never pure. Classifying it as
+        // pure lets `dead_code_elimination` delete the move, which orphans its
+        // carrier record (OGA-MOVE false-Move) and silently changes drop
+        // semantics. This contradicts this very contract's rules ("never change
+        // move/copy/drop rules"; "never remove side-effecting instructions
+        // whose results are unused"). `Copy` remains pure. (C1-6 / C2)
+        Rvalue::Use(_, Operand::Move(..)) => SideEffect::Move,
         Rvalue::Use(..) | Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) | Rvalue::Cast(..) => {
             SideEffect::Pure
         }
@@ -44,12 +52,12 @@ pub fn classify_rvalue_side_effect(
 }
 
 /// Classify the side effect of a terminator.
-pub fn classify_terminator_side_effect(
-    terminator: &crate::mir::Terminator,
-) -> SideEffect {
+pub fn classify_terminator_side_effect(terminator: &crate::mir::Terminator) -> SideEffect {
     use crate::mir::Terminator;
     match terminator {
-        Terminator::Goto(..) | Terminator::SwitchInt { .. } | Terminator::Break { .. }
+        Terminator::Goto(..)
+        | Terminator::SwitchInt { .. }
+        | Terminator::Break { .. }
         | Terminator::Continue { .. } => SideEffect::Pure,
         Terminator::Call { .. } | Terminator::TailCall { .. } | Terminator::Throw { .. } => {
             SideEffect::Write
@@ -104,20 +112,29 @@ mod tests {
     #[test]
     fn c30_pure_rvalues_are_foldable() {
         use crate::mir::TypeId;
-        assert_eq!(classify_rvalue_side_effect(&crate::mir::Rvalue::BinaryOp(
-            TypeId(0), crate::mir::BinaryOp::Add,
-            crate::mir::Operand::Constant(TypeId(0), crate::mir::Constant::Int(1)),
-            crate::mir::Operand::Constant(TypeId(0), crate::mir::Constant::Int(2)),
-        )), SideEffect::Pure);
+        assert_eq!(
+            classify_rvalue_side_effect(&crate::mir::Rvalue::BinaryOp(
+                TypeId(0),
+                crate::mir::BinaryOp::Add,
+                crate::mir::Operand::Constant(TypeId(0), crate::mir::Constant::Int(1)),
+                crate::mir::Operand::Constant(TypeId(0), crate::mir::Constant::Int(2)),
+            )),
+            SideEffect::Pure
+        );
     }
 
     #[test]
     fn c30_borrow_is_not_pure() {
-        use crate::mir::{TypeId, Place};
-        let place = Place::Local { local: 0, projection: vec![] };
+        use crate::mir::{Place, TypeId};
+        let place = Place::Local {
+            local: 0,
+            projection: vec![],
+        };
         assert_ne!(
             classify_rvalue_side_effect(&crate::mir::Rvalue::Borrow(
-                TypeId(0), crate::mir::BorrowKind::Shared, place,
+                TypeId(0),
+                crate::mir::BorrowKind::Shared,
+                place,
             )),
             SideEffect::Pure
         );

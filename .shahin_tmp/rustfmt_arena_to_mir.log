@@ -1,0 +1,121 @@
+﻿Diff in \\?\A:\wtd\wtd\src\arena_to_mir.rs:832:
+                     .iter()
+                     .any(|instruction| matches!(instruction, Instruction::StorageDead(id) if *id == local_id))
+             });
+[31m-            if has_storage_live
+[0m[31m-                && !has_storage_dead_here
+[0m[31m-                && returned_local != Some(local_id)
+[0m[31m-            {
+[0m[32m+            if has_storage_live && !has_storage_dead_here && returned_local != Some(local_id) {
+[0m                 if let Some(bb) = mir.blocks.get_mut(block) {
+                     bb.push_instruction(Instruction::StorageDead(local_id));
+                 }
+Diff in \\?\A:\wtd\wtd\src\arena_to_mir.rs:1115:
+                 // B5: only close a local that was actually opened. A temporary
+                 // with no `StorageLive` must not contribute an unmatched
+                 // `StorageDead`.
+[31m-                if live_count[local_id] > dead_count[local_id]
+[0m[31m-                    && !is_returned_whole_local
+[0m[31m-                {
+[0m[32m+                if live_count[local_id] > dead_count[local_id] && !is_returned_whole_local {
+[0m                     b.push_instruction(Instruction::StorageDead(local_id));
+                 }
+             }
+Diff in \\?\A:\wtd\wtd\src\arena_to_mir.rs:3996:
+                     }
+                     Operand::Constant(_, _) => None,
+                 };
+[31m-                let value_ty = node_ty
+[0m[31m-                    .or(operand_ty)
+[0m[31m-                    .unwrap_or_else(|| self.number_type());
+[0m[32m+                let value_ty = node_ty.or(operand_ty).unwrap_or_else(|| self.number_type());
+[0m 
+                 if local_id < mir.locals.len()
+                     && !self.type_is_resolved(semantic, mir.locals[local_id].ty)
+Diff in \\?\A:\wtd\wtd\src\arena_to_mir.rs:4491:
+                     }
+                     Operand::Constant(_, _) => None,
+                 };
+[31m-                let value_ty = node_ty
+[0m[31m-                    .or(operand_ty)
+[0m[31m-                    .unwrap_or_else(|| self.number_type());
+[0m[32m+                let value_ty = node_ty.or(operand_ty).unwrap_or_else(|| self.number_type());
+[0m 
+                 if local_id < mir.locals.len()
+                     && !self.type_is_resolved(semantic, mir.locals[local_id].ty)
+Diff in \\?\A:\wtd\wtd\src\arena_to_mir.rs:5713:
+                         {
+                             // AO-ARENA-TRAIT-PRINT-01: concrete aggregate display
+                             // calls lower to the selected Type#method implementation.
+[31m-                            let concrete_trait_target = semantic
+[0m[31m-                                .type_of(arguments[0])
+[0m[31m-                                .and_then(|arg_tid| {
+[0m[32m+                            let concrete_trait_target =
+[0m[32m+                                semantic.type_of(arguments[0]).and_then(|arg_tid| {
+[0m                                     match self.map_semantic_type(semantic, arg_tid) {
+                                         ShahinType::Struct(type_name, _) => semantic
+[31m-                                            .lookup_trait_impl_legacy(
+[0m[31m-                                                "┘éÏºÏ¿┘ä_┘ä┘äÏÀÏ¿ÏºÏ╣Ï®",
+[0m[31m-                                                &type_name,
+[0m[31m-                                            )
+[0m[32m+                                            .lookup_trait_impl_legacy("┘éÏºÏ¿┘ä_┘ä┘äÏÀÏ¿ÏºÏ╣Ï®", &type_name)
+[0m                                             .and_then(|methods| {
+[31m-                                                methods.get(&fn_str).map(|(params, _)| {
+[0m[31m-                                                    (type_name, params.len())
+[0m[31m-                                                })
+[0m[32m+                                                methods
+[0m[32m+                                                    .get(&fn_str)
+[0m[32m+                                                    .map(|(params, _)| (type_name, params.len()))
+[0m                                             }),
+                                         _ => None,
+                                     }
+Diff in \\?\A:\wtd\wtd\src\arena_to_mir.rs:5751:
+                                     )
+                                 }
+                             } else {
+[31m-                                let displayable = semantic
+[0m[31m-                                    .type_of(arguments[0])
+[0m[31m-                                    .map_or(false, |arg_tid| {
+[0m[31m-                                        is_displayable_primitive(&self.map_semantic_type(
+[0m[31m-                                            semantic, arg_tid,
+[0m[31m-                                        ))
+[0m[32m+                                let displayable =
+[0m[32m+                                    semantic.type_of(arguments[0]).map_or(false, |arg_tid| {
+[0m[32m+                                        is_displayable_primitive(
+[0m[32m+                                            &self.map_semantic_type(semantic, arg_tid),
+[0m[32m+                                        )
+[0m                                     });
+ 
+                                 if displayable {
+Diff in \\?\A:\wtd\wtd\src\arena_to_mir.rs:6928:
+                     if let Some(struct_tid) =
+                         self.semantic().lookup_type_id_by_name(&struct_type_name)
+                     {
+[31m-                        if let Some(ShahinType::Struct(_, fields)) =
+[0m[31m-                            self.shahin_type_of(struct_tid)
+[0m[32m+                        if let Some(ShahinType::Struct(_, fields)) = self.shahin_type_of(struct_tid)
+[0m                         {
+                             if let Some(field_idx) =
+                                 fields.iter().position(|(n, _)| *n == field_name_str)
+Diff in \\?\A:\wtd\wtd\src\arena_to_mir.rs:6966:
+                         Rvalue::Use(self.number_type(), rhs),
+                     ));
+ 
+[31m-                    return (
+[0m[31m-                        Operand::Constant(self.number_type(), Constant::Int(0)),
+[0m[31m-                        cur,
+[0m[31m-                    );
+[0m[32m+                    return (Operand::Constant(self.number_type(), Constant::Int(0)), cur);
+[0m                 }
+ 
+                 let local_id = self.fresh_local_typed(mir, self.number_type());
+Diff in \\?\A:\wtd\wtd\src\arena_to_mir.rs:7318:
+ 
+                 for (i, &arg_id) in args.iter().enumerate() {
+                     if let Node::PatternIdentifier { name: arg_name, .. } = arena.get(arg_id) {
+[31m-                        let Some(payload_ty) =
+[0m[31m-                            self.require_pattern_binding_type(semantic, arg_id)
+[0m[32m+                        let Some(payload_ty) = self.require_pattern_binding_type(semantic, arg_id)
+[0m                         else {
+                             continue;
+                         };

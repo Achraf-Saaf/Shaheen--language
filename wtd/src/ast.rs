@@ -1,5 +1,5 @@
-use crate::token::Token;
 use crate::source_manager::SourceSpan;
+use crate::token::Token;
 
 // ==================== ???? ???? ?????? ?? ????? ??????? ====================
 
@@ -21,7 +21,11 @@ impl Span {
 
 impl std::fmt::Display for Span {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}:{}-{}:{}", self.start.line, self.start.column, self.end.line, self.end.column)
+        write!(
+            f,
+            "{}:{}-{}:{}",
+            self.start.line, self.start.column, self.end.line, self.end.column
+        )
     }
 }
 
@@ -118,12 +122,12 @@ impl Node for VarStatement {
         out.push_str("?????");
         out.push_str(" ");
         out.push_str(&self.name.string());
-        
+
         if let Some(ty) = &self.var_type {
             out.push_str(": ");
             out.push_str(&ty.string());
         }
-        
+
         out.push_str(" = ");
 
         if let Some(val) = &self.value {
@@ -377,10 +381,10 @@ impl Expression for PrefixExpression {
 /// Using `??` keyword for explicit type conversion
 #[derive(Clone)]
 pub struct CastExpression {
-    pub token: Token,      // The `??` token
-    pub expression: Box<dyn Expression>,  // The value to cast
-    pub target_type: Identifier,  // The target type
-    pub is_unsafe: bool,   // Whether this is an unsafe cast (??_???_???)
+    pub token: Token,                    // The `??` token
+    pub expression: Box<dyn Expression>, // The value to cast
+    pub target_type: Identifier,         // The target type
+    pub is_unsafe: bool,                 // Whether this is an unsafe cast (??_???_???)
     pub span: SourceSpan,
 }
 
@@ -391,9 +395,17 @@ impl Node for CastExpression {
 
     fn string(&self) -> String {
         if self.is_unsafe {
-            format!("({} ??_???_??? {})", self.expression.string(), self.target_type.string())
+            format!(
+                "({} ??_???_??? {})",
+                self.expression.string(),
+                self.target_type.string()
+            )
         } else {
-            format!("({} ?? {})", self.expression.string(), self.target_type.string())
+            format!(
+                "({} ?? {})",
+                self.expression.string(),
+                self.target_type.string()
+            )
         }
     }
 
@@ -435,7 +447,12 @@ impl Node for InfixExpression {
     }
 
     fn string(&self) -> String {
-        format!("({} {} {})", self.left.string(), self.operator, self.right.string())
+        format!(
+            "({} {} {})",
+            self.left.string(),
+            self.operator,
+            self.right.string()
+        )
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -673,13 +690,17 @@ impl Node for FunctionStatement {
 
     fn string(&self) -> String {
         let mut out = String::new();
-        let params: Vec<String> = self.parameters.iter().map(|p| {
-            if let Some(ty) = &p.param_type {
-                format!("{}: {}", p.name.string(), ty.string())
-            } else {
-                p.name.string()
-            }
-        }).collect();
+        let params: Vec<String> = self
+            .parameters
+            .iter()
+            .map(|p| {
+                if let Some(ty) = &p.param_type {
+                    format!("{}: {}", p.name.string(), ty.string())
+                } else {
+                    p.name.string()
+                }
+            })
+            .collect();
         out.push_str(&self.token_literal());
         out.push_str(" ");
         out.push_str(&self.name.string());
@@ -715,7 +736,7 @@ pub struct ExternStatement {
     pub parameters: Vec<Identifier>,
     pub parameter_types: Vec<Identifier>,
     pub return_type: Option<Identifier>,
-    pub is_inline: bool,  // ?????? ??? Inlining
+    pub is_inline: bool, // ?????? ??? Inlining
     pub span: SourceSpan,
 }
 
@@ -726,13 +747,18 @@ impl Node for ExternStatement {
 
     fn string(&self) -> String {
         let mut out = String::new();
-        let params: Vec<String> = self.parameters.iter().enumerate().map(|(i, p)| {
-            if i < self.parameter_types.len() {
-                format!("{}: {}", p.string(), self.parameter_types[i].string())
-            } else {
-                p.string()
-            }
-        }).collect();
+        let params: Vec<String> = self
+            .parameters
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if i < self.parameter_types.len() {
+                    format!("{}: {}", p.string(), self.parameter_types[i].string())
+                } else {
+                    p.string()
+                }
+            })
+            .collect();
         out.push_str("????? ");
         out.push_str(&self.name.string());
         out.push_str("(");
@@ -982,8 +1008,8 @@ impl Expression for IndexExpression {
 pub struct SliceExpression {
     pub token: Token,
     pub array: Box<dyn Expression>,
-    pub start: Option<Box<dyn Expression>>,  // None means from beginning
-    pub end: Option<Box<dyn Expression>>,    // None means to end
+    pub start: Option<Box<dyn Expression>>, // None means from beginning
+    pub end: Option<Box<dyn Expression>>,   // None means to end
     pub span: SourceSpan,
 }
 
@@ -993,12 +1019,8 @@ impl Node for SliceExpression {
     }
 
     fn string(&self) -> String {
-        let start_str = self.start.as_ref()
-            .map(|s| s.string())
-            .unwrap_or_default();
-        let end_str = self.end.as_ref()
-            .map(|e| e.string())
-            .unwrap_or_default();
+        let start_str = self.start.as_ref().map(|s| s.string()).unwrap_or_default();
+        let end_str = self.end.as_ref().map(|e| e.string()).unwrap_or_default();
         format!("({}[{}:{}])", self.array.string(), start_str, end_str)
     }
 
@@ -1031,11 +1053,13 @@ impl Node for ForStatement {
     }
 
     fn string(&self) -> String {
-        format!("??? {} ?? {} ??? {} {{ {} }}", 
-            self.variable.string(), 
-            self.start.string(), 
-            self.end.string(), 
-            self.body.string())
+        format!(
+            "??? {} ?? {} ??? {} {{ {} }}",
+            self.variable.string(),
+            self.start.string(),
+            self.end.string(),
+            self.body.string()
+        )
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -1264,7 +1288,7 @@ impl Expression for FieldAccess {
 pub struct ImplStatement {
     pub token: Token,
     pub struct_name: Identifier,
-    pub methods: Vec<Box<dyn Statement>>,  // Store as boxed statements
+    pub methods: Vec<Box<dyn Statement>>, // Store as boxed statements
     pub span: SourceSpan,
 }
 
@@ -1485,7 +1509,7 @@ impl Expression for MatchExpression {
 pub struct TryCatchExpression {
     pub token: Token,
     pub try_block: BlockStatement,
-    pub catch_var: Identifier,      // Variable to hold the error
+    pub catch_var: Identifier, // Variable to hold the error
     pub catch_block: BlockStatement,
     pub span: SourceSpan,
 }
@@ -1496,10 +1520,12 @@ impl Node for TryCatchExpression {
     }
 
     fn string(&self) -> String {
-        format!("??? {} ?????({}) {}", 
+        format!(
+            "??? {} ?????({}) {}",
             self.try_block.string(),
             self.catch_var.string(),
-            self.catch_block.string())
+            self.catch_block.string()
+        )
     }
 
     fn as_any(&self) -> &dyn std::any::Any {
@@ -1666,7 +1692,8 @@ impl Node for TraitStatement {
         out.push_str(&self.name.string());
         if !self.bounds.is_empty() {
             out.push_str(": ");
-            let bound_strs: Vec<String> = self.bounds.iter().map(|b| b.trait_name.clone()).collect();
+            let bound_strs: Vec<String> =
+                self.bounds.iter().map(|b| b.trait_name.clone()).collect();
             out.push_str(&bound_strs.join(" + "));
             out.push_str(" ");
         }
@@ -1678,13 +1705,17 @@ impl Node for TraitStatement {
             out.push_str("???? ");
             out.push_str(&method.name.string());
             out.push_str("(");
-            let params: Vec<String> = method.parameters.iter().map(|p| {
-                if let Some(ty) = &p.param_type {
-                    format!("{}: {}", p.name.string(), ty.string())
-                } else {
-                    p.name.string()
-                }
-            }).collect();
+            let params: Vec<String> = method
+                .parameters
+                .iter()
+                .map(|p| {
+                    if let Some(ty) = &p.param_type {
+                        format!("{}: {}", p.name.string(), ty.string())
+                    } else {
+                        p.name.string()
+                    }
+                })
+                .collect();
             out.push_str(&params.join(", "));
             out.push_str(")");
             if let Some(ret) = &method.return_type {
@@ -1832,11 +1863,23 @@ impl Node for CForStatement {
     }
     fn string(&self) -> String {
         let init_str = self.init.as_ref().map(|s| s.string()).unwrap_or_default();
-        let cond_str = self.condition.as_ref().map(|e| e.string()).unwrap_or_default();
+        let cond_str = self
+            .condition
+            .as_ref()
+            .map(|e| e.string())
+            .unwrap_or_default();
         let update_str = self.update.as_ref().map(|e| e.string()).unwrap_or_default();
-        format!("({}; {}; {}) {{ {} }}", init_str, cond_str, update_str, self.body.string())
+        format!(
+            "({}; {}; {}) {{ {} }}",
+            init_str,
+            cond_str,
+            update_str,
+            self.body.string()
+        )
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Statement for CForStatement {
@@ -1854,9 +1897,15 @@ pub struct BreakStatement {
 }
 
 impl Node for BreakStatement {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
-    fn string(&self) -> String { "????".to_string() }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
+    fn string(&self) -> String {
+        "????".to_string()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Statement for BreakStatement {
@@ -1874,9 +1923,15 @@ pub struct ContinueStatement {
 }
 
 impl Node for ContinueStatement {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
-    fn string(&self) -> String { "?????".to_string() }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
+    fn string(&self) -> String {
+        "?????".to_string()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Statement for ContinueStatement {
@@ -1902,7 +1957,9 @@ pub struct ImplTraitStatement {
 }
 
 impl Node for ImplTraitStatement {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
     fn string(&self) -> String {
         let mut out = String::new();
         out.push_str("implements ");
@@ -1910,11 +1967,15 @@ impl Node for ImplTraitStatement {
         out.push_str(" ?? ");
         out.push_str(&self.struct_name.string());
         out.push_str(" { ");
-        for method in &self.methods { out.push_str(&method.string()); }
+        for method in &self.methods {
+            out.push_str(&method.string());
+        }
         out.push_str(" }");
         out
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Statement for ImplTraitStatement {
@@ -1942,7 +2003,9 @@ pub struct SwitchStatement {
 }
 
 impl Node for SwitchStatement {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
     fn string(&self) -> String {
         let mut out = String::new();
         out.push_str("????? ");
@@ -1961,7 +2024,9 @@ impl Node for SwitchStatement {
         out.push_str(" }");
         out
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Statement for SwitchStatement {
@@ -1982,12 +2047,21 @@ pub struct EnumConstructor {
 }
 
 impl Node for EnumConstructor {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
     fn string(&self) -> String {
         let args: Vec<String> = self.arguments.iter().map(|a| a.string()).collect();
-        format!("{}.{}({})", self.enum_name.string(), self.variant_name.string(), args.join(", "))
+        format!(
+            "{}.{}({})",
+            self.enum_name.string(),
+            self.variant_name.string(),
+            args.join(", ")
+        )
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for EnumConstructor {
@@ -2005,9 +2079,15 @@ pub struct NoneExpression {
 }
 
 impl Node for NoneExpression {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
-    fn string(&self) -> String { "?? ???".to_string() }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
+    fn string(&self) -> String {
+        "?? ???".to_string()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for NoneExpression {
@@ -2025,9 +2105,15 @@ pub struct NullExpression {
 }
 
 impl Node for NullExpression {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
-    fn string(&self) -> String { "????".to_string() }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
+    fn string(&self) -> String {
+        "????".to_string()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for NullExpression {
@@ -2047,7 +2133,9 @@ pub struct ReferenceExpression {
 }
 
 impl Node for ReferenceExpression {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
     fn string(&self) -> String {
         if self.is_mutable {
             format!("&mut {}", self.expression.string())
@@ -2055,7 +2143,9 @@ impl Node for ReferenceExpression {
             format!("&{}", self.expression.string())
         }
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for ReferenceExpression {
@@ -2074,9 +2164,15 @@ pub struct DereferenceExpression {
 }
 
 impl Node for DereferenceExpression {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
-    fn string(&self) -> String { format!("*{}", self.expression.string()) }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
+    fn string(&self) -> String {
+        format!("*{}", self.expression.string())
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for DereferenceExpression {
@@ -2098,19 +2194,29 @@ pub struct ClosureLiteral {
 }
 
 impl Node for ClosureLiteral {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
     fn string(&self) -> String {
         let mut out = String::new();
-        if self.is_move { out.push_str("??? "); }
+        if self.is_move {
+            out.push_str("??? ");
+        }
         out.push_str("|");
         let params: Vec<String> = self.parameters.iter().map(|p| p.string()).collect();
         out.push_str(&params.join(", "));
         out.push_str("| ");
-        if let Some(ref ret) = self.return_type { out.push_str("?? "); out.push_str(&ret.string()); out.push_str(" "); }
+        if let Some(ref ret) = self.return_type {
+            out.push_str("?? ");
+            out.push_str(&ret.string());
+            out.push_str(" ");
+        }
         out.push_str(&self.body.string());
         out
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for ClosureLiteral {
@@ -2166,29 +2272,46 @@ pub struct ConditionalExpression {
 }
 
 impl Node for ConditionalExpression {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
     fn string(&self) -> String {
         let mut out = String::new();
         out.push_str("????? ");
-        if let Some(ref disc) = self.discriminant { out.push_str(&disc.string()); }
+        if let Some(ref disc) = self.discriminant {
+            out.push_str(&disc.string());
+        }
         out.push_str(" { ");
         for branch in &self.branches {
             match &branch.kind {
                 ConditionalBranchKind::Condition(c) => out.push_str(&c.string()),
-                ConditionalBranchKind::IfLet(p, i) => { out.push_str("???_?? "); out.push_str(&p.string()); out.push_str(" = "); out.push_str(&i.string()); }
+                ConditionalBranchKind::IfLet(p, i) => {
+                    out.push_str("???_?? ");
+                    out.push_str(&p.string());
+                    out.push_str(" = ");
+                    out.push_str(&i.string());
+                }
                 ConditionalBranchKind::Pattern(p) => out.push_str(&p.string()),
-                ConditionalBranchKind::SwitchValue(v) => { out.push_str("???? "); out.push_str(&v.string()); }
+                ConditionalBranchKind::SwitchValue(v) => {
+                    out.push_str("???? ");
+                    out.push_str(&v.string());
+                }
                 ConditionalBranchKind::Default => out.push_str("???????"),
             }
             out.push_str(" => ");
             out.push_str(&branch.consequence.string());
             out.push_str(", ");
         }
-        if let Some(ref default) = self.default { out.push_str("??????? => "); out.push_str(&default.string()); }
+        if let Some(ref default) = self.default {
+            out.push_str("??????? => ");
+            out.push_str(&default.string());
+        }
         out.push_str(" }");
         out
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for ConditionalExpression {
@@ -2234,28 +2357,58 @@ impl Node for Pattern {
             Pattern::BoolLiteral(b) => b.to_string(),
             Pattern::Binding(name) => name.clone(),
             Pattern::EnumUnit { enum_name, variant } => format!("{}::{}", enum_name, variant),
-            Pattern::EnumTuple { enum_name, variant, bindings } => {
+            Pattern::EnumTuple {
+                enum_name,
+                variant,
+                bindings,
+            } => {
                 format!("{}::{}({})", enum_name, variant, bindings.join(", "))
             }
-            Pattern::Struct { struct_name, fields } => {
-                let fields_str: Vec<String> = fields.iter().map(|f| format!("{}: {}", f.name, f.pattern.string())).collect();
+            Pattern::Struct {
+                struct_name,
+                fields,
+            } => {
+                let fields_str: Vec<String> = fields
+                    .iter()
+                    .map(|f| format!("{}: {}", f.name, f.pattern.string()))
+                    .collect();
                 format!("{} {{ {} }}", struct_name, fields_str.join(", "))
             }
             Pattern::Array { patterns, rest } => {
-                let mut s = patterns.iter().map(|p| p.string()).collect::<Vec<_>>().join(", ");
+                let mut s = patterns
+                    .iter()
+                    .map(|p| p.string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 if let Some(rest_name) = rest {
-                    if !s.is_empty() { s.push_str(", "); }
+                    if !s.is_empty() {
+                        s.push_str(", ");
+                    }
                     s.push_str(&format!("..{}", rest_name));
                 }
                 format!("[{}]", s)
             }
-            Pattern::Range { start, end, inclusive } => {
-                if *inclusive { format!("{}..={}", start, end) } else { format!("{}..{}", start, end) }
+            Pattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                if *inclusive {
+                    format!("{}..={}", start, end)
+                } else {
+                    format!("{}..{}", start, end)
+                }
             }
-            Pattern::Or(patterns) => patterns.iter().map(|p| p.string()).collect::<Vec<_>>().join(" | "),
+            Pattern::Or(patterns) => patterns
+                .iter()
+                .map(|p| p.string())
+                .collect::<Vec<_>>()
+                .join(" | "),
         }
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for Pattern {
@@ -2273,11 +2426,28 @@ pub enum Pattern {
     StrLiteral(String),
     BoolLiteral(bool),
     Binding(String),
-    EnumUnit { enum_name: String, variant: String },
-    EnumTuple { enum_name: String, variant: String, bindings: Vec<String> },
-    Struct { struct_name: String, fields: Vec<StructPatternField> },
-    Array { patterns: Vec<Pattern>, rest: Option<String> },
-    Range { start: i64, end: i64, inclusive: bool },
+    EnumUnit {
+        enum_name: String,
+        variant: String,
+    },
+    EnumTuple {
+        enum_name: String,
+        variant: String,
+        bindings: Vec<String>,
+    },
+    Struct {
+        struct_name: String,
+        fields: Vec<StructPatternField>,
+    },
+    Array {
+        patterns: Vec<Pattern>,
+        rest: Option<String>,
+    },
+    Range {
+        start: i64,
+        end: i64,
+        inclusive: bool,
+    },
     Or(Vec<Pattern>),
 }
 
@@ -2296,18 +2466,38 @@ impl Pattern {
             Pattern::BoolLiteral(b) => b.to_string(),
             Pattern::Binding(name) => name.clone(),
             Pattern::EnumUnit { enum_name, variant } => format!("{}.{}", enum_name, variant),
-            Pattern::EnumTuple { enum_name, variant, bindings } => format!("{}.{}({})", enum_name, variant, bindings.join(", ")),
-            Pattern::Struct { struct_name, fields } => {
-                let fs: Vec<String> = fields.iter().map(|f| format!("{}: {}", f.name, f.pattern.string())).collect();
+            Pattern::EnumTuple {
+                enum_name,
+                variant,
+                bindings,
+            } => format!("{}.{}({})", enum_name, variant, bindings.join(", ")),
+            Pattern::Struct {
+                struct_name,
+                fields,
+            } => {
+                let fs: Vec<String> = fields
+                    .iter()
+                    .map(|f| format!("{}: {}", f.name, f.pattern.string()))
+                    .collect();
                 format!("{} {{ {} }}", struct_name, fs.join(", "))
             }
             Pattern::Array { patterns, rest } => {
                 let mut parts: Vec<String> = patterns.iter().map(|p| p.string()).collect();
-                if let Some(r) = rest { parts.push(format!("..{}", r)); }
+                if let Some(r) = rest {
+                    parts.push(format!("..{}", r));
+                }
                 format!("[{}]", parts.join(", "))
             }
-            Pattern::Range { start, end, inclusive } => {
-                if *inclusive { format!("{}..={}", start, end) } else { format!("{}..{}", start, end) }
+            Pattern::Range {
+                start,
+                end,
+                inclusive,
+            } => {
+                if *inclusive {
+                    format!("{}..={}", start, end)
+                } else {
+                    format!("{}..{}", start, end)
+                }
             }
             Pattern::Or(patterns) => {
                 let ps: Vec<String> = patterns.iter().map(|p| p.string()).collect();
@@ -2331,14 +2521,22 @@ pub struct LoopExpression {
 }
 
 impl Node for LoopExpression {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
     fn string(&self) -> String {
         match &self.kind {
-            LoopKind::While(cond) => format!("????? {} {{ {} }}", cond.string(), self.body.string()),
-            LoopKind::Repeat(count) => format!("??? {} {{ {} }}", count.string(), self.body.string()),
+            LoopKind::While(cond) => {
+                format!("????? {} {{ {} }}", cond.string(), self.body.string())
+            }
+            LoopKind::Repeat(count) => {
+                format!("??? {} {{ {} }}", count.string(), self.body.string())
+            }
         }
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for LoopExpression {
@@ -2377,9 +2575,15 @@ pub struct SomeExpression {
 }
 
 impl Node for SomeExpression {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
-    fn string(&self) -> String { format!("???({})", self.value.string()) }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
+    fn string(&self) -> String {
+        format!("???({})", self.value.string())
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for SomeExpression {
@@ -2398,9 +2602,15 @@ pub struct QuestionExpression {
 }
 
 impl Node for QuestionExpression {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
-    fn string(&self) -> String { format!("{}?", self.expression.string()) }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
+    fn string(&self) -> String {
+        format!("{}?", self.expression.string())
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for QuestionExpression {
@@ -2422,7 +2632,9 @@ pub struct IfLetExpression {
 }
 
 impl Node for IfLetExpression {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
     fn string(&self) -> String {
         let mut out = String::new();
         out.push_str("???_?? ");
@@ -2432,10 +2644,15 @@ impl Node for IfLetExpression {
         out.push_str(" { ");
         out.push_str(&self.consequence.string());
         out.push_str(" }");
-        if let Some(ref alt) = self.alternative { out.push_str(" ???? "); out.push_str(&alt.string()); }
+        if let Some(ref alt) = self.alternative {
+            out.push_str(" ???? ");
+            out.push_str(&alt.string());
+        }
         out
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for IfLetExpression {
@@ -2456,7 +2673,9 @@ pub struct WhileLetExpression {
 }
 
 impl Node for WhileLetExpression {
-    fn token_literal(&self) -> String { self.token.clone().into_string() }
+    fn token_literal(&self) -> String {
+        self.token.clone().into_string()
+    }
     fn string(&self) -> String {
         let mut out = String::new();
         out.push_str("?????_?? ");
@@ -2468,7 +2687,9 @@ impl Node for WhileLetExpression {
         out.push_str(" }");
         out
     }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Expression for WhileLetExpression {
@@ -2513,9 +2734,15 @@ pub struct StructMethod {
 }
 
 impl Node for StructMethod {
-    fn token_literal(&self) -> String { self.name.token_literal() }
-    fn string(&self) -> String { self.name.string() }
-    fn as_any(&self) -> &dyn std::any::Any { self }
+    fn token_literal(&self) -> String {
+        self.name.token_literal()
+    }
+    fn string(&self) -> String {
+        self.name.string()
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
 }
 
 impl Statement for StructMethod {
@@ -2524,4 +2751,3 @@ impl Statement for StructMethod {
         Box::new(self.clone())
     }
 }
-

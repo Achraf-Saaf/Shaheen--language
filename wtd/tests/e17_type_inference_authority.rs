@@ -49,7 +49,11 @@ fn compile(source: &str) -> Output {
     }
     let mir_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
     let cache_keys = a2m.instantiation_cache_keys();
-    Output { mir_names, errors, cache_keys }
+    Output {
+        mir_names,
+        errors,
+        cache_keys,
+    }
 }
 
 fn normalize_name(n: &str) -> String {
@@ -87,7 +91,12 @@ fn e17_01_the_e03_program_compiles_to_specialized_mir() {
         .iter()
         .filter(|n| normalize_name(n).starts_with("جمع__"))
         .collect();
-    assert_eq!(specs.len(), 1, "exactly one specialization expected: {:?}", out.mir_names);
+    assert_eq!(
+        specs.len(),
+        1,
+        "exactly one specialization expected: {:?}",
+        out.mir_names
+    );
     assert!(
         normalize_name(specs[0]).contains("__ad"),
         "solved type must be عدد (encoded __ad): {:?}",
@@ -106,7 +115,12 @@ fn e17_02_inference_chain_reaches_monomorphization_cache() {
     "#,
     );
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
-    assert_eq!(out.cache_keys.len(), 1, "one implicit instantiation in cache: {:?}", out.cache_keys);
+    assert_eq!(
+        out.cache_keys.len(),
+        1,
+        "one implicit instantiation in cache: {:?}",
+        out.cache_keys
+    );
     let key = &out.cache_keys[0];
     assert!(
         key.starts_with("مضاعف") && key.contains("Number"),
@@ -132,9 +146,19 @@ fn e17_03_polymorphic_calls_two_solutions() {
     "#,
     );
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
-    let ad = out.mir_names.iter().any(|n| normalize_name(n).contains("اقترن__ad"));
-    let ns = out.mir_names.iter().any(|n| normalize_name(n).contains("اقترن__ns"));
-    assert!(ad && ns, "عدد and نص solutions both required: {:?}", out.mir_names);
+    let ad = out
+        .mir_names
+        .iter()
+        .any(|n| normalize_name(n).contains("اقترن__ad"));
+    let ns = out
+        .mir_names
+        .iter()
+        .any(|n| normalize_name(n).contains("اقترن__ns"));
+    assert!(
+        ad && ns,
+        "عدد and نص solutions both required: {:?}",
+        out.mir_names
+    );
     assert_eq!(out.cache_keys.len(), 2, "{:?}", out.cache_keys);
 }
 
@@ -172,7 +196,11 @@ fn e17_05_solved_return_type_propagates() {
         دالة main() { متغير ن: عدد = جمع(10، 20) }
     "#,
     );
-    assert!(good.errors.is_empty(), "عدd annotation must accept: {:?}", good.errors);
+    assert!(
+        good.errors.is_empty(),
+        "عدd annotation must accept: {:?}",
+        good.errors
+    );
 
     let bad = compile(
         r#"
@@ -215,9 +243,14 @@ fn e17_06_single_param_identity_matches_declared_generic_shape() {
             .cloned()
             .unwrap_or_default()
     };
-    assert!(!name_of(&inferred).is_empty(), "inferred form missing: {:?}", inferred.mir_names);
+    assert!(
+        !name_of(&inferred).is_empty(),
+        "inferred form missing: {:?}",
+        inferred.mir_names
+    );
     assert_eq!(
-        name_of(&inferred), name_of(&declared),
+        name_of(&inferred),
+        name_of(&declared),
         "same solution must share identity across inferred/declared forms"
     );
 }
@@ -235,8 +268,14 @@ fn e17_07_same_fn_two_types_two_instances() {
     );
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
     assert_eq!(out.cache_keys.len(), 2, "{:?}", out.cache_keys);
-    let ad = out.mir_names.iter().any(|n| normalize_name(n).ends_with("__ad"));
-    let ns = out.mir_names.iter().any(|n| normalize_name(n).ends_with("__ns"));
+    let ad = out
+        .mir_names
+        .iter()
+        .any(|n| normalize_name(n).ends_with("__ad"));
+    let ns = out
+        .mir_names
+        .iter()
+        .any(|n| normalize_name(n).ends_with("__ns"));
     assert!(ad && ns, "{:?}", out.mir_names);
 }
 
@@ -256,7 +295,11 @@ fn e17_08_annotated_functions_keep_legacy_emission() {
         "annotated fn must be emitted under its plain name: {:?}",
         out.mir_names
     );
-    assert!(out.cache_keys.is_empty(), "no instantiation machinery involved: {:?}", out.cache_keys);
+    assert!(
+        out.cache_keys.is_empty(),
+        "no instantiation machinery involved: {:?}",
+        out.cache_keys
+    );
 }
 
 #[test]

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use shahin::arena_to_mir::ArenaToMir;
 use shahin::ast::TypeParameterKind;
 use shahin::convert::convert_program;
@@ -9,9 +8,16 @@ use shahin::normalizer::normalize_program;
 use shahin::parser::Parser;
 use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 /// Helper: run arena semantic analysis and return the arena with diagnostics.
-fn analyze_arena(source: &str) -> (shahin::intern::Arena<shahin::ast_arena::Node>, shahin::intern::NodeId, SemanticArena) {
+fn analyze_arena(
+    source: &str,
+) -> (
+    shahin::intern::Arena<shahin::ast_arena::Node>,
+    shahin::intern::NodeId,
+    SemanticArena,
+) {
     let mut pool = InternPool::new();
     let mut span_table = SpanTable::new();
     let file_id = FileId::new();
@@ -62,7 +68,8 @@ fn compile_arena_to_ir(source: &str) -> Result<String, Vec<String>> {
         &mut sema,
         &HashMap::new(),
         &HashMap::new(),
-    );
+    )
+    .map_err(|error| vec![format!("LLVM generation failed: {error}")])?;
 
     Ok(ir)
 }
@@ -71,7 +78,11 @@ fn compile_arena_to_ir(source: &str) -> Result<String, Vec<String>> {
 fn test_arena_empty_function() {
     let source = "دالة foo() { }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("w_foo"), "IR should contain function name 'w_foo'\n{}", ir);
+    assert!(
+        ir.contains("w_foo"),
+        "IR should contain function name 'w_foo'\n{}",
+        ir
+    );
 }
 
 #[test]
@@ -133,7 +144,11 @@ fn test_arena_if_statement() {
     }
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("switch i64") || ir.contains("br label"), "IR should contain switch i64 or br label\n{}", ir);
+    assert!(
+        ir.contains("switch i64") || ir.contains("br label"),
+        "IR should contain switch i64 or br label\n{}",
+        ir
+    );
 }
 
 #[test]
@@ -148,7 +163,11 @@ fn test_arena_if_else_statement() {
     }
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("switch i64") || ir.contains("br label"), "if-else: IR should contain switch i64 or br label\n{}", ir);
+    assert!(
+        ir.contains("switch i64") || ir.contains("br label"),
+        "if-else: IR should contain switch i64 or br label\n{}",
+        ir
+    );
 }
 
 #[test]
@@ -229,7 +248,11 @@ fn test_arena_not_prefix() {
     متغير س = !صحيح;
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("xor i64 1, -1"), "not/! should generate xor i64 1, -1\n{}", ir);
+    assert!(
+        ir.contains("xor i64 1, -1"),
+        "not/! should generate xor i64 1, -1\n{}",
+        ir
+    );
 }
 
 #[test]
@@ -239,7 +262,11 @@ fn test_arena_not_arabic() {
     متغير س = ليس صحيح;
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("xor i64"), "Arabic ليس should generate xor\n{}", ir);
+    assert!(
+        ir.contains("xor i64"),
+        "Arabic ليس should generate xor\n{}",
+        ir
+    );
 }
 
 #[test]
@@ -252,7 +279,11 @@ fn test_arena_if_with_not() {
     }
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("switch i64") || ir.contains("br label"), "if-not should contain switch or br\n{}", ir);
+    assert!(
+        ir.contains("switch i64") || ir.contains("br label"),
+        "if-not should contain switch or br\n{}",
+        ir
+    );
 }
 
 #[test]
@@ -264,12 +295,29 @@ fn test_arena_for_loop() {
     }
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("icmp slt"), "for-loop should contain icmp slt (<) — exclusive upper bound\n{}", ir);
-    assert!(ir.contains("add i64"), "for-loop should contain add i64 (increment)\n{}", ir);
+    // AO-FOR-BOUND-CONTRACT-01: `spec/contract.md` §14.1 freezes the numeric range
+    // as ASCENDING WITH AN INCLUSIVE UPPER BOUND ("الحد الأعلى شامل (inclusive):
+    // من 0 إلى 3 تُنفِّذ 4 دورات"), and `spec/02_syntax.md` says the same. These cells
+    // used to assert `icmp slt` — the opposite of the contract — because they were
+    // written against Rust's `0..n` intuition. Measured under the contract
+    // (`.temp/probe61/range.shahin`, `لكل س من 0 إلى 3 { اطبع(س) }`) the compiler runs
+    // FOUR iterations (0,1,2,3), and the arena lowers the condition with
+    // `icmp sle` (`.temp/probe61/forloop.shahin`). So the lowering is conformant and
+    // the expectation is what was wrong.
+    assert!(
+        ir.contains("icmp sle"),
+        "for-loop should contain icmp sle (<=) — inclusive upper bound per contract §14.1\n{}",
+        ir
+    );
+    assert!(
+        ir.contains("add i64"),
+        "for-loop should contain add i64 (increment)\n{}",
+        ir
+    );
 }
 
 #[test]
-fn test_arena_for_loop_exclusive_upper_bound() {
+fn test_arena_for_loop_inclusive_upper_bound() {
     let source = "\
 دالة foo() {
     لكل س من 0 إلى 10 {
@@ -277,8 +325,19 @@ fn test_arena_for_loop_exclusive_upper_bound() {
     }
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("icmp slt"), "exclusive upper bound requires slt, not sle\n{}", ir);
-    assert!(!ir.contains("icmp sle"), "exclusive upper bound must NOT use sle\n{}", ir);
+    // Companion of `test_arena_for_loop`: the bound is inclusive, so the back-edge
+    // test is `i <= end`, never `i < end`. Renamed from
+    // `test_arena_for_loop_exclusive_upper_bound`, which pinned the rejected reading.
+    assert!(
+        ir.contains("icmp sle"),
+        "inclusive upper bound requires sle\n{}",
+        ir
+    );
+    assert!(
+        !ir.contains("icmp slt"),
+        "inclusive upper bound must NOT use slt\n{}",
+        ir
+    );
 }
 
 #[test]
@@ -292,7 +351,11 @@ fn test_arena_struct_literal() {
     متغير ن = نقطة { س: 1, ص: 2 };
 }";
     let ir = compile_arena_to_ir(source).unwrap();
-    assert!(ir.contains("alloca"), "struct literal should have alloca\n{}", ir);
+    assert!(
+        ir.contains("alloca"),
+        "struct literal should have alloca\n{}",
+        ir
+    );
 }
 
 #[test]
@@ -310,7 +373,11 @@ fn test_arena_field_access() {
         panic!("compile_arena_to_ir failed: {:?}", e);
     });
     eprintln!("IR for field_access:\n{}", ir);
-    assert!(ir.contains("getelementptr"), "field access should contain getelementptr\n{}", ir);
+    assert!(
+        ir.contains("getelementptr"),
+        "field access should contain getelementptr\n{}",
+        ir
+    );
 }
 
 // ── I6.5d.3 Stress / Integration Tests ──────────────────────────────
@@ -452,8 +519,12 @@ fn test_syntax_generic_trait_bound() {
         Ok(_) => { /* Might work after G-TYPE-001 is fixed */ }
         Err(e) => {
             // Expected to fail until trait-bound method call resolution is implemented
-            assert!(e.iter().any(|msg| msg.contains("Str") && msg.contains("Void")),
-                "Expected G-TYPE-001 failure, got: {:?}", e);
+            assert!(
+                e.iter()
+                    .any(|msg| msg.contains("Str") && msg.contains("Void")),
+                "Expected G-TYPE-001 failure, got: {:?}",
+                e
+            );
         }
     }
 }
@@ -562,10 +633,19 @@ fn test_trait_diagnostic_code_and_message() {
         type_name: "شخص".into(),
     };
     let td: shahin::trait_diagnostics::TraitDiagnostic = (&ce).into();
-    assert_eq!(td.id, shahin::trait_diagnostics::TraitDiagnosticId::DuplicateImpl);
-    assert_eq!(td.code(), shahin::diagnostic::ErrorCode::type_error(5),
-        "DuplicateImpl should map to E61005");
-    assert!(td.message().contains("مكرر"), "Message should contain Arabic for 'duplicate'");
+    assert_eq!(
+        td.id,
+        shahin::trait_diagnostics::TraitDiagnosticId::DuplicateImpl
+    );
+    assert_eq!(
+        td.code(),
+        shahin::diagnostic::ErrorCode::type_error(5),
+        "DuplicateImpl should map to E61005"
+    );
+    assert!(
+        td.message().contains("مكرر"),
+        "Message should contain Arabic for 'duplicate'"
+    );
 
     let ce2 = shahin::trait_checker::CoherenceError::Overlap {
         trait_name: "قابل_للحركة".into(),
@@ -573,10 +653,19 @@ fn test_trait_diagnostic_code_and_message() {
         second_type: "حيوان".into(),
     };
     let td2: shahin::trait_diagnostics::TraitDiagnostic = ce2.into();
-    assert_eq!(td2.id, shahin::trait_diagnostics::TraitDiagnosticId::OverlappingImpl);
-    assert_eq!(td2.code(), shahin::diagnostic::ErrorCode::type_error(6),
-        "OverlappingImpl should map to E61006");
-    assert!(td2.message().contains("تداخل"), "Message should contain Arabic for 'overlap'");
+    assert_eq!(
+        td2.id,
+        shahin::trait_diagnostics::TraitDiagnosticId::OverlappingImpl
+    );
+    assert_eq!(
+        td2.code(),
+        shahin::diagnostic::ErrorCode::type_error(6),
+        "OverlappingImpl should map to E61006"
+    );
+    assert!(
+        td2.message().contains("تداخل"),
+        "Message should contain Arabic for 'overlap'"
+    );
 }
 
 #[test]
@@ -594,8 +683,10 @@ fn test_arena_unresolved_trait_call_emits_error() {
 }
 ";
     // Should fail — foo<عدد> requires قابل_للتحويل which عدد doesn't implement
-    assert!(compile_arena_to_ir(source).is_err(),
-        "Should fail when trait bound is not satisfied");
+    assert!(
+        compile_arena_to_ir(source).is_err(),
+        "Should fail when trait bound is not satisfied"
+    );
 }
 
 // ── I7.1: Const Generic Parameters ─────────────────────────────────
@@ -608,22 +699,38 @@ fn test_const_generic_struct_parses() {
     let mut session = shahin::compiler_session::CompilerSession::default();
     let mut parser = Parser::new(lexer, &mut session, FileId::new());
     let program = parser.parse_program();
-    assert!(parser.errors().is_empty(), "Parser errors: {:?}", parser.errors());
+    assert!(
+        parser.errors().is_empty(),
+        "Parser errors: {:?}",
+        parser.errors()
+    );
 
     // Find the struct statement and check its type params
     for stmt in &program.statements {
         if let Some(s) = stmt.as_any().downcast_ref::<shahin::ast::StructStatement>() {
             assert_eq!(s.type_params.len(), 2, "Should have 2 generic params");
             // First param is a type param
-            assert_eq!(s.type_params[0].name.value, "ت", "First param should be 'ت'");
-            assert!(matches!(s.type_params[0].kind, TypeParameterKind::Type),
-                "First param should be Type");
+            assert_eq!(
+                s.type_params[0].name.value, "ت",
+                "First param should be 'ت'"
+            );
+            assert!(
+                matches!(s.type_params[0].kind, TypeParameterKind::Type),
+                "First param should be Type"
+            );
             // Second param is a const param
-            assert_eq!(s.type_params[1].name.value, "ن", "Second param should be 'ن'");
+            assert_eq!(
+                s.type_params[1].name.value, "ن",
+                "Second param should be 'ن'"
+            );
             match &s.type_params[1].kind {
                 TypeParameterKind::Const { ty } => {
                     assert!(ty.is_some(), "Const param should have type annotation");
-                    assert_eq!(ty.as_ref().unwrap().value, "عدد", "Const param type should be 'عدد'");
+                    assert_eq!(
+                        ty.as_ref().unwrap().value,
+                        "عدد",
+                        "Const param type should be 'عدد'"
+                    );
                 }
                 _ => panic!("Second param should be Const"),
             }
@@ -674,9 +781,11 @@ fn test_i10_crown_runtime_dispatch_pipeline() {
 
     // Verify INV-VC1: VirtualCall doesn't re-enter compile-time resolution
     // The IR should NOT contain compile-time trait mangled names
-    assert!(!ir.contains("قابل_للطباعة@طباعة") && !ir.contains("Printable@print"), 
-        "IR should NOT contain compile-time trait mangled names (INV-VC1 violation)");
-    
+    assert!(
+        !ir.contains("قابل_للطباعة@طباعة") && !ir.contains("Printable@print"),
+        "IR should NOT contain compile-time trait mangled names (INV-VC1 violation)"
+    );
+
     // Verify IR was generated (non-empty)
     assert!(!ir.is_empty(), "IR should be non-empty");
 }
@@ -689,15 +798,26 @@ fn test_const_generic_function_parses() {
     let mut session = shahin::compiler_session::CompilerSession::default();
     let mut parser = Parser::new(lexer, &mut session, FileId::new());
     let program = parser.parse_program();
-    assert!(parser.errors().is_empty(), "Parser errors: {:?}", parser.errors());
+    assert!(
+        parser.errors().is_empty(),
+        "Parser errors: {:?}",
+        parser.errors()
+    );
 
     for stmt in &program.statements {
-        if let Some(s) = stmt.as_any().downcast_ref::<shahin::ast::FunctionStatement>() {
+        if let Some(s) = stmt
+            .as_any()
+            .downcast_ref::<shahin::ast::FunctionStatement>()
+        {
             assert_eq!(s.type_params.len(), 1, "Should have 1 generic param");
             match &s.type_params[0].kind {
                 TypeParameterKind::Const { ty } => {
                     assert!(ty.is_some(), "Const param should have type annotation");
-                    assert_eq!(ty.as_ref().unwrap().value, "عدد", "Const param type should be 'عدد'");
+                    assert_eq!(
+                        ty.as_ref().unwrap().value,
+                        "عدد",
+                        "Const param type should be 'عدد'"
+                    );
                 }
                 _ => panic!("Should be Const"),
             }
@@ -726,7 +846,11 @@ fn test_mixed_generic_params_parses() {
     let mut session = shahin::compiler_session::CompilerSession::default();
     let mut parser = Parser::new(lexer, &mut session, FileId::new());
     let program = parser.parse_program();
-    assert!(parser.errors().is_empty(), "Parser errors: {:?}", parser.errors());
+    assert!(
+        parser.errors().is_empty(),
+        "Parser errors: {:?}",
+        parser.errors()
+    );
 
     for stmt in &program.statements {
         if let Some(s) = stmt.as_any().downcast_ref::<shahin::ast::StructStatement>() {
@@ -734,10 +858,17 @@ fn test_mixed_generic_params_parses() {
             // Param 1: type
             assert!(matches!(s.type_params[0].kind, TypeParameterKind::Type));
             // Param 2: const
-            assert!(matches!(s.type_params[1].kind, TypeParameterKind::Const { .. }));
+            assert!(matches!(
+                s.type_params[1].kind,
+                TypeParameterKind::Const { .. }
+            ));
             // Param 3: type with trait bound
             assert!(matches!(s.type_params[2].kind, TypeParameterKind::Type));
-            assert_eq!(s.type_params[2].bounds.len(), 1, "Third param should have a trait bound");
+            assert_eq!(
+                s.type_params[2].bounds.len(),
+                1,
+                "Third param should have a trait bound"
+            );
             assert_eq!(s.type_params[2].bounds[0].value, "قابل_للطباعه");
             return;
         }

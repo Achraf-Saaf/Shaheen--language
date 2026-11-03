@@ -40,7 +40,11 @@ fn r4(refs: &[ReferenceInfo]) -> Vec<(u32, u32, u32, u32, char)> {
                 r.range.start_character,
                 r.range.end_line,
                 r.range.end_character,
-                if r.role == ReferenceRole::Declaration { 'D' } else { 'U' },
+                if r.role == ReferenceRole::Declaration {
+                    'D'
+                } else {
+                    'U'
+                },
             )
         })
         .collect()
@@ -56,11 +60,7 @@ fn every_usage_of_an_arabic_variable() {
     let refs = references(source, "file:///r1.sha", (1, 7), &[]);
     assert_eq!(
         r4(&refs),
-        vec![
-            (0, 6, 0, 10, 'D'),
-            (1, 5, 1, 9, 'U'),
-            (2, 5, 2, 9, 'U'),
-        ],
+        vec![(0, 6, 0, 10, 'D'), (1, 5, 1, 9, 'U'), (2, 5, 2, 9, 'U'),],
         "declaration + every usage, in source order"
     );
     assert_eq!(refs[0].name, "سرعه", "lexer normalization ة→ه");
@@ -76,11 +76,7 @@ fn every_usage_of_an_arabic_function() {
     let refs = references(source, "file:///r2.sha", (1, 7), &[]);
     assert_eq!(
         r4(&refs),
-        vec![
-            (0, 5, 0, 10, 'D'),
-            (1, 5, 1, 10, 'U'),
-            (2, 5, 2, 10, 'U'),
-        ]
+        vec![(0, 5, 0, 10, 'D'), (1, 5, 1, 10, 'U'), (2, 5, 2, 10, 'U'),]
     );
     assert_eq!(refs[0].kind, shahin::lsp::contract::SymbolKind::Function);
 }
@@ -92,13 +88,7 @@ fn parameter_declaration_and_body_usages() {
     let source = "داله اضافه(س: عدد) -> عدد { ارجع س }\n";
     // param س [11,12); body usage س spans [33,34) (one UTF-16 unit).
     let refs = references(source, "file:///r3.sha", (0, 33), &[]);
-    assert_eq!(
-        r4(&refs),
-        vec![
-            (0, 11, 0, 12, 'D'),
-            (0, 33, 0, 34, 'U'),
-        ]
-    );
+    assert_eq!(r4(&refs), vec![(0, 11, 0, 12, 'D'), (0, 33, 0, 34, 'U'),]);
     assert_eq!(refs[0].kind, shahin::lsp::contract::SymbolKind::Parameter);
 }
 
@@ -106,17 +96,14 @@ fn parameter_declaration_and_body_usages() {
 
 #[test]
 fn struct_field_declaration_literal_key_and_member_access() {
-    let source = "هيكل شخص { الاسم: نص, العمر: عدد }\nمتغير ضيف = شخص { الاسم: \"م\" }\nاطبع(ضيف.الاسم)\n";
+    let source =
+        "هيكل شخص { الاسم: نص, العمر: عدد }\nمتغير ضيف = شخص { الاسم: \"م\" }\nاطبع(ضيف.الاسم)\n";
     // field decl الاسم [11,16); literal key الاسم [18,23); `اطبع(ضيف.` = 9
     // units → member access الاسم [9,14).
     let refs = references(source, "file:///r4.sha", (2, 12), &[]);
     assert_eq!(
         r4(&refs),
-        vec![
-            (0, 11, 0, 16, 'D'),
-            (1, 18, 1, 23, 'U'),
-            (2, 9, 2, 14, 'U'),
-        ]
+        vec![(0, 11, 0, 16, 'D'), (1, 18, 1, 23, 'U'), (2, 9, 2, 14, 'U'),]
     );
     assert_eq!(refs[0].kind, shahin::lsp::contract::SymbolKind::Field);
 }
@@ -125,16 +112,13 @@ fn struct_field_declaration_literal_key_and_member_access() {
 
 #[test]
 fn struct_type_declaration_and_its_usages() {
-    let source = "هيكل شخص { الاسم: نص }\nمتغير ضيف = شخص { الاسم: \"م\" }\nمتغير اخر = شخص { الاسم: \"ب\" }\n";
+    let source =
+        "هيكل شخص { الاسم: نص }\nمتغير ضيف = شخص { الاسم: \"م\" }\nمتغير اخر = شخص { الاسم: \"ب\" }\n";
     // decl شخص [5,8); `متغير ضيف = ` = 12 units → type usages [12,15).
     let refs = references(source, "file:///r5.sha", (1, 13), &[]);
     assert_eq!(
         r4(&refs),
-        vec![
-            (0, 5, 0, 8, 'D'),
-            (1, 12, 1, 15, 'U'),
-            (2, 12, 2, 15, 'U'),
-        ]
+        vec![(0, 5, 0, 8, 'D'), (1, 12, 1, 15, 'U'), (2, 12, 2, 15, 'U'),]
     );
     assert_eq!(refs[0].kind, shahin::lsp::contract::SymbolKind::Struct);
 }
@@ -144,16 +128,25 @@ fn struct_type_declaration_and_its_usages() {
 #[test]
 fn cross_file_references_span_main_and_utils() {
     let source = "استورد \"utils\"\nاطبع(العمر)\nاطبع(العمر + 1)\n";
-    let others = vec![("file:///utils.sha".to_string(), "متغير العمر = 30\n".to_string())];
+    let others = vec![(
+        "file:///utils.sha".to_string(),
+        "متغير العمر = 30\n".to_string(),
+    )];
     // Cursor on the first usage in main; the declaration lives in utils.
     // العمر = 5 chars → usage [5,10); decl in utils `متغير العمر = 30` → [6,11).
     let refs = references(source, "file:///main.sha", (1, 7), &others);
     assert_eq!(refs.len(), 3, "2 usages in main + 1 declaration in utils");
     // Current document first, then the others in caller order.
-    assert_eq!(r4(&refs[0..2]), vec![(1, 5, 1, 10, 'U'), (2, 5, 2, 10, 'U')]);
+    assert_eq!(
+        r4(&refs[0..2]),
+        vec![(1, 5, 1, 10, 'U'), (2, 5, 2, 10, 'U')]
+    );
     assert_eq!(refs[0].uri, "file:///main.sha");
     assert_eq!(r4(&refs[2..3]), vec![(0, 6, 0, 11, 'D')]);
-    assert_eq!(refs[2].uri, "file:///utils.sha", "declaration is reported in its own file");
+    assert_eq!(
+        refs[2].uri, "file:///utils.sha",
+        "declaration is reported in its own file"
+    );
 }
 
 // ── 7: shadowing — النطاق المرئي فقط ───────────────────────────────────
@@ -165,20 +158,30 @@ fn shadowed_inner_binding_references_exclude_the_outer_binding() {
     let refs = references(source, "file:///r7.sha", (4, 8), &[]);
     assert_eq!(
         r4(&refs),
-        vec![
-            (3, 8, 3, 9, 'D'),
-            (4, 7, 4, 8, 'U'),
-        ],
+        vec![(3, 8, 3, 9, 'D'), (4, 7, 4, 8, 'U'),],
         "inner binding = inner declaration + inner usage ONLY"
     );
     // The global declaration (line 0) and the outer usage (line 6) belong to
     // a DIFFERENT binding and must never appear.
     let present: Vec<(u32, u32, u32, u32)> = refs
         .iter()
-        .map(|r| (r.range.start_line, r.range.start_character, r.range.end_line, r.range.end_character))
+        .map(|r| {
+            (
+                r.range.start_line,
+                r.range.start_character,
+                r.range.end_line,
+                r.range.end_character,
+            )
+        })
         .collect();
-    assert!(!present.contains(&(0, 6, 0, 7)), "outer declaration must be excluded");
-    assert!(!present.contains(&(6, 6, 6, 7)), "outer usage must be excluded");
+    assert!(
+        !present.contains(&(0, 6, 0, 7)),
+        "outer declaration must be excluded"
+    );
+    assert!(
+        !present.contains(&(6, 6, 6, 7)),
+        "outer usage must be excluded"
+    );
 }
 
 // ── 8: declaration = جزء من مجموعة المراجع دائمًا ──────────────────────
@@ -191,11 +194,7 @@ fn cursor_on_the_declaration_itself_returns_the_same_reference_set() {
     let refs = references(source, "file:///r8.sha", (0, 7), &[]);
     assert_eq!(
         r4(&refs),
-        vec![
-            (0, 6, 0, 10, 'D'),
-            (1, 5, 1, 9, 'U'),
-            (2, 5, 2, 9, 'U'),
-        ],
+        vec![(0, 6, 0, 10, 'D'), (1, 5, 1, 9, 'U'), (2, 5, 2, 9, 'U'),],
         "declaration is part of the reference set by contract"
     );
 }
@@ -266,10 +265,7 @@ fn broken_mid_typing_file_still_reports_references() {
     let refs = references(source, "file:///r12.sha", (1, 4), &[]);
     assert_eq!(
         r4(&refs),
-        vec![
-            (0, 6, 0, 11, 'D'),
-            (1, 4, 1, 9, 'U'),
-        ],
+        vec![(0, 6, 0, 11, 'D'), (1, 4, 1, 9, 'U'),],
         "broken files keep arena + lexical fallback symbols"
     );
 }
@@ -284,11 +280,7 @@ fn emoji_before_the_reference_keeps_exact_utf16_columns() {
     let refs = references(source, "file:///r13.sha", (0, 13), &[]);
     assert_eq!(
         r4(&refs),
-        vec![
-            (0, 11, 0, 16, 'U'),
-            (1, 5, 1, 10, 'U'),
-            (2, 6, 2, 11, 'D'),
-        ],
+        vec![(0, 11, 0, 16, 'U'), (1, 5, 1, 10, 'U'), (2, 6, 2, 11, 'D'),],
         "all three occurrences, UTF-16 exact across the surrogate pair"
     );
 }
@@ -323,11 +315,25 @@ fn the_two_rename_sets_are_disjoint() {
     let outer = references(SHADOW_SOURCE, "file:///r14.sha", (6, 6), &[]);
     let inner_keys: Vec<(u32, u32, u32, u32)> = inner
         .iter()
-        .map(|r| (r.range.start_line, r.range.start_character, r.range.end_line, r.range.end_character))
+        .map(|r| {
+            (
+                r.range.start_line,
+                r.range.start_character,
+                r.range.end_line,
+                r.range.end_character,
+            )
+        })
         .collect();
     let outer_keys: Vec<(u32, u32, u32, u32)> = outer
         .iter()
-        .map(|r| (r.range.start_line, r.range.start_character, r.range.end_line, r.range.end_character))
+        .map(|r| {
+            (
+                r.range.start_line,
+                r.range.start_character,
+                r.range.end_line,
+                r.range.end_character,
+            )
+        })
         .collect();
     for key in &inner_keys {
         assert!(

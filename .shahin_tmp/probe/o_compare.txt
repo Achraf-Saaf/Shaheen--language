@@ -1,0 +1,54 @@
+ðŸ” Running dual-pipeline comparison...
+
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+  ✓ تعريف دالة (البيان 1): الرئيسه : دالة() -> فارغ
+✅ التحليل الدلالي ناجح!
+[DEBUG] Monomorphization loop: 0 required_instantiations
+
+╔══════════════════════════════════════════╗
+║     Regression Harness — Comparison      ║
+╚══════════════════════════════════════════╝
+
+Source (88 chars):
+  │ دالة الرئيسه() -> فارغ {
+  │     متغير ن = 5
+  │     أطبع_عدد(ن)
+  │ }
+
+✅ Parser:
+   Old: []
+   New: []
+
+❌ AST:
+   Old: 8 nodes
+   New: 10 nodes
+  BlockStatement: old=0, new=1
+  FunctionDeclaration: old=0, new=1
+  FunctionStatement: old=1, new=0
+  IntegerLiteral: old=1, new=0
+  LetStatement: old=0, new=1
+  NumberLiteral: old=0, new=1
+  Program: old=0, new=1
+  VarStatement: old=1, new=0
+
+✅ Declarations:
+   Old: fns=1, structs=0, enums=0
+   New: fns=1, structs=0, enums=0
+
+✅ Semantic:
+   Old: valid=true, errors=0
+   New: valid=true, errors=0
+
+❌ MIR:
+   Old: 1 functions, 0 errors
+   New: 1 functions, 0 errors
+  Function #0 (w_x627x644x631x626x64ax633x647): blocks old=3 new=2
+  Function #0 (w_x627x644x631x626x64ax633x647): instructions old=4 new=3
+
+❌ LLVM IR:
+   Old: 3926 chars
+   New: 3899 chars
+
+✅ ALL SECTIONS MATCH
+

@@ -63,7 +63,7 @@ fn binary_ops(source: &str) -> Vec<BinaryOp> {
 #[test]
 fn slice2_all_five_operators_map_to_binary_op() {
     let source = r#"
-        دالة f(س, ص) {
+        دالة f(س: عدد, ص: عدد) {
             متغير أ = س & ص
             متغير ب = س | ص
             متغير ج = س ^ ص
@@ -94,7 +94,7 @@ fn slice2_precedence_bitwise_and_binds_tighter_than_or() {
     // `س | ص & ق` parses as `س | (ص & ق)`: the `And` is lowered first.
     let ops = binary_ops(
         r#"
-        دالة f(س, ص, ق) {
+        دالة f(س: عدد, ص: عدد, ق: عدد) {
             متغير أ = س | ص & ق
         }
     "#,
@@ -108,7 +108,7 @@ fn slice2_precedence_sum_binds_tighter_than_shift() {
     // `س << (ص + ق)`: the `Add` is lowered first.
     let ops = binary_ops(
         r#"
-        دالة f(س, ص, ق) {
+        دالة f(س: عدد, ص: عدد, ق: عدد) {
             متغير أ = س << ص + ق
         }
     "#,
@@ -232,7 +232,10 @@ fn slice2_unsupported_operator_is_diagnosed_not_silent_zero() {
         a2m.generate_mir(&arena, &sema, new_root)
     });
 
-    assert!(!functions.is_empty(), "lowering must still produce a function");
+    assert!(
+        !functions.is_empty(),
+        "lowering must still produce a function"
+    );
     assert!(
         errors
             .iter()

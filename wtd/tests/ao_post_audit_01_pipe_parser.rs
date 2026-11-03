@@ -32,7 +32,10 @@ fn parse(src: &str) -> Parsed {
     let mut parser = Parser::new(Lexer::new(src), &mut session, file_id);
     let program = parser.parse_program();
     let parser_errors = parser.errors().len();
-    Parsed { program, parser_errors }
+    Parsed {
+        program,
+        parser_errors,
+    }
 }
 
 /// Initializer expression of the first `متغير` declaration.
@@ -80,8 +83,14 @@ fn pipe_is_infix_bitwise_or() {
     assert_eq!(p.parser_errors, 0, "`1 | 2` must parse without errors");
     let top = as_infix(first_initializer(&p));
     assert_eq!(top.operator, "|", "top operator must be bitwise-or");
-    assert!(is_integer(top.left.as_ref()), "left operand must be integer 1");
-    assert!(is_integer(top.right.as_ref()), "right operand must be integer 2");
+    assert!(
+        is_integer(top.left.as_ref()),
+        "left operand must be integer 1"
+    );
+    assert!(
+        is_integer(top.right.as_ref()),
+        "right operand must be integer 2"
+    );
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -129,7 +138,11 @@ fn pipe_binds_looser_than_equality() {
     assert_eq!(p.parser_errors, 0);
     let top = as_infix(first_initializer(&p));
     assert_eq!(top.operator, "|");
-    assert_eq!(child_op(top.right.as_ref()), "==", "right groups as `2 == 3`");
+    assert_eq!(
+        child_op(top.right.as_ref()),
+        "==",
+        "right groups as `2 == 3`"
+    );
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -139,7 +152,10 @@ fn pipe_binds_looser_than_equality() {
 #[test]
 fn pipe_does_not_swallow_following_statement() {
     let p = parse("متغير س = 1 | 2 ; متغير ص = 3");
-    assert_eq!(p.parser_errors, 0, "no leftover `| 2` tokens after the expression");
+    assert_eq!(
+        p.parser_errors, 0,
+        "no leftover `| 2` tokens after the expression"
+    );
     assert_eq!(
         p.program.statements.len(),
         2,
@@ -156,7 +172,10 @@ fn pipe_works_inside_grouping() {
     let p = parse("متغير س = (1 | 2) + 3");
     assert_eq!(p.parser_errors, 0);
     let top = as_infix(first_initializer(&p));
-    assert_eq!(top.operator, "+", "grouping keeps `|` as the inner operation");
+    assert_eq!(
+        top.operator, "+",
+        "grouping keeps `|` as the inner operation"
+    );
     assert_eq!(child_op(top.left.as_ref()), "|");
 }
 
@@ -164,5 +183,8 @@ fn pipe_works_inside_grouping() {
 fn leading_pipe_still_parses_as_closure_prefix() {
     // Prefix `|` must remain a closure, not bitwise-or.
     let p = parse("متغير س = |ع| { ع }");
-    assert_eq!(p.parser_errors, 0, "prefix closure `|ع| {{ ع }}` must still parse");
+    assert_eq!(
+        p.parser_errors, 0,
+        "prefix closure `|ع| {{ ع }}` must still parse"
+    );
 }

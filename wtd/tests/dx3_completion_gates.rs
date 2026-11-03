@@ -37,13 +37,17 @@ fn returns_contract_completion_items() {
 
 #[test]
 fn arabic_function_and_variable_symbols() {
-    let source = "داله اجمع(س: عدد, ص: عدد) -> عدد {\n  ارجع س + ص\n}\n\nمتغير النتيجه = اجمع(1, 2)\n";
+    let source =
+        "داله اجمع(س: عدد, ص: عدد) -> عدد {\n  ارجع س + ص\n}\n\nمتغير النتيجه = اجمع(1, 2)\n";
     // Cursor inside the function body → the parameter is in scope; the
     // function and the top-level variable are global.
     let items = complete(source, 1, 2);
     let labs = labels(&items);
     assert!(labs.contains(&"اجمع"), "function symbol missing: {labs:?}");
-    assert!(labs.contains(&"النتيجه"), "variable symbol missing: {labs:?}");
+    assert!(
+        labs.contains(&"النتيجه"),
+        "variable symbol missing: {labs:?}"
+    );
     assert!(labs.contains(&"س"), "parameter symbol missing: {labs:?}");
 }
 
@@ -74,7 +78,10 @@ fn builtins_keywords_and_types_offered() {
     assert!(labs.contains(&"اطبع"), "builtin اطبع missing: {labs:?}");
     assert!(labs.contains(&"اذا"), "keyword اذا missing: {labs:?}");
     assert!(labs.contains(&"متغير"), "keyword متغير missing: {labs:?}");
-    assert!(labs.contains(&"عدد"), "primitive type عدد missing: {labs:?}");
+    assert!(
+        labs.contains(&"عدد"),
+        "primitive type عدد missing: {labs:?}"
+    );
     assert!(labs.contains(&"نص"), "primitive type نص missing: {labs:?}");
 }
 
@@ -130,13 +137,17 @@ fn member_completion_offers_struct_fields() {
 
 #[test]
 fn member_completion_field_kinds() {
-    let source = "هيكل عداد { القيمه: عدد, العدد: عدد }\n\nمتغير ع = عداد { القيمه: 0, العدد: 0 }\nع.";
+    let source =
+        "هيكل عداد { القيمه: عدد, العدد: عدد }\n\nمتغير ع = عداد { القيمه: 0, العدد: 0 }\nع.";
     // `ع .` = 2 UTF-16 units → cursor after the dot.
     let items = complete(source, 3, 2);
     assert!(
         items.iter().all(|i| i.kind == SymbolKind::Field),
         "all member items must be fields: {:?}",
-        items.iter().map(|i| (i.label.as_str(), i.kind.as_str())).collect::<Vec<_>>()
+        items
+            .iter()
+            .map(|i| (i.label.as_str(), i.kind.as_str()))
+            .collect::<Vec<_>>()
     );
 }
 
@@ -150,7 +161,10 @@ fn broken_document_still_completes() {
     let items = complete(source, 2, 99);
     let labs = labels(&items);
     assert!(labs.contains(&"شخص"), "fallback must find struct: {labs:?}");
-    assert!(labs.contains(&"زائر"), "fallback must find variable: {labs:?}");
+    assert!(
+        labs.contains(&"زائر"),
+        "fallback must find variable: {labs:?}"
+    );
 }
 
 // ── 7: UTF-16 safety (Arabic + emoji on one line) ──────────────────────

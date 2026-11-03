@@ -236,7 +236,8 @@ impl CompilationCache {
     }
 
     pub fn add_compiled_artifact(&mut self, source: &Path, artifact: CompiledArtifact) {
-        self.compiled_artifacts.insert(source.to_path_buf(), artifact);
+        self.compiled_artifacts
+            .insert(source.to_path_buf(), artifact);
     }
 
     pub fn get_compiled_artifact(&self, source: &Path) -> Option<&CompiledArtifact> {
@@ -317,18 +318,18 @@ impl IncrementalCompiler {
         Self { cache_dir, cache }
     }
 
-    pub fn analyze_dependencies(&mut self, _source: &Path) -> Result<HashSet<PathBuf>, std::io::Error> {
+    pub fn analyze_dependencies(
+        &mut self,
+        _source: &Path,
+    ) -> Result<HashSet<PathBuf>, std::io::Error> {
         // In a real implementation, this would parse the source and extract imports
         // For now, return empty
         Ok(HashSet::new())
     }
 
     pub fn update_cache(&mut self, source: &Path, dependencies: HashSet<PathBuf>) {
-        let file_hash = FileHash::compute(source).unwrap_or_else(|_| FileHash::new(
-            source.to_path_buf(),
-            "error".to_string(),
-            0,
-        ));
+        let file_hash = FileHash::compute(source)
+            .unwrap_or_else(|_| FileHash::new(source.to_path_buf(), "error".to_string(), 0));
 
         self.cache.update_file(file_hash);
 
@@ -364,7 +365,7 @@ impl IncrementalCompiler {
         let artifact = CompiledArtifact {
             output_path: output.to_path_buf(),
             hash: format!("{:x}", Md5::digest(output.to_string_lossy().as_bytes())),
-            compilation_time:	std::time::SystemTime::now()
+            compilation_time: std::time::SystemTime::now()
                 .duration_since(std::time::SystemTime::UNIX_EPOCH)
                 .unwrap()
                 .as_secs(),
@@ -397,7 +398,11 @@ impl DependencyVisualizer {
 
         for (path, node) in &graph.nodes {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            dot.push_str(&format!("    \"{}\" [label=\"{}\"];\n", path.display(), name));
+            dot.push_str(&format!(
+                "    \"{}\" [label=\"{}\"];\n",
+                path.display(),
+                name
+            ));
 
             for dep in &node.dependencies {
                 let _dep_name = dep.file_name().unwrap_or_default().to_string_lossy();
@@ -445,7 +450,11 @@ impl DependencyVisualizer {
         visited: &mut HashSet<PathBuf>,
     ) {
         if visited.contains(file) {
-            output.push_str(&format!("{}{} (circular)\n", "  ".repeat(depth), file.display()));
+            output.push_str(&format!(
+                "{}{} (circular)\n",
+                "  ".repeat(depth),
+                file.display()
+            ));
             return;
         }
 

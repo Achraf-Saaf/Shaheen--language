@@ -10,10 +10,36 @@ fn test_combined_self_host_full_pipeline() {
         Ok(msgs) => println!("✅ check() passed: {} messages", msgs.len()),
         Err(errors) => {
             // Categorize errors
-            let parser_errors: Vec<&String> = errors.iter().filter(|e| e.contains("Expected") || e.contains("معرب") || e.contains("نتوقع") || e.contains("Prefix")).collect();
-            let ownership_errors: Vec<&String> = errors.iter().filter(|e| e.contains("ملكية") || e.contains("Moved") || e.contains("استعارة")).collect();
-            let type_errors: Vec<&String> = errors.iter().filter(|e| e.contains("نوع") || e.contains("type") || e.contains("حقل") || e.contains("field")).collect();
-            let other_errors: Vec<&String> = errors.iter().filter(|e| !parser_errors.contains(e) && !ownership_errors.contains(e) && !type_errors.contains(e)).collect();
+            let parser_errors: Vec<&String> = errors
+                .iter()
+                .filter(|e| {
+                    e.contains("Expected")
+                        || e.contains("معرب")
+                        || e.contains("نتوقع")
+                        || e.contains("Prefix")
+                })
+                .collect();
+            let ownership_errors: Vec<&String> = errors
+                .iter()
+                .filter(|e| e.contains("ملكية") || e.contains("Moved") || e.contains("استعارة"))
+                .collect();
+            let type_errors: Vec<&String> = errors
+                .iter()
+                .filter(|e| {
+                    e.contains("نوع")
+                        || e.contains("type")
+                        || e.contains("حقل")
+                        || e.contains("field")
+                })
+                .collect();
+            let other_errors: Vec<&String> = errors
+                .iter()
+                .filter(|e| {
+                    !parser_errors.contains(e)
+                        && !ownership_errors.contains(e)
+                        && !type_errors.contains(e)
+                })
+                .collect();
 
             println!("❌ check() failed with {} errors:", errors.len());
             println!("   - {} parser errors (should be 0!)", parser_errors.len());
@@ -33,9 +59,17 @@ fn test_combined_self_host_full_pipeline() {
             for (i, e) in errors.iter().enumerate() {
                 if e.contains("ملكية") || e.contains("Moved") || e.contains("استعارة") {
                     println!("[O:{}] {}", i, e);
-                } else if e.contains("نوع") || e.contains("type") || e.contains("حقل") || e.contains("field") {
+                } else if e.contains("نوع")
+                    || e.contains("type")
+                    || e.contains("حقل")
+                    || e.contains("field")
+                {
                     println!("[T:{}] {}", i, e);
-                } else if e.contains("Expected") || e.contains("معرب") || e.contains("نتوقع") || e.contains("Prefix") {
+                } else if e.contains("Expected")
+                    || e.contains("معرب")
+                    || e.contains("نتوقع")
+                    || e.contains("Prefix")
+                {
                     println!("[P:{}] {}", i, e);
                 } else {
                     println!("[X:{}] {}", i, e);
@@ -49,8 +83,20 @@ fn test_combined_self_host_full_pipeline() {
     // because the self-hosted source was written without Shahin's ownership checker.
     match &check_result {
         Err(errors) => {
-            let parser_errors: Vec<&String> = errors.iter().filter(|e| e.contains("Expected") || e.contains("معرب") || e.contains("نتوقع") || e.contains("Prefix")).collect();
-            assert!(parser_errors.is_empty(), "There should be 0 parser errors, but found {}", parser_errors.len());
+            let parser_errors: Vec<&String> = errors
+                .iter()
+                .filter(|e| {
+                    e.contains("Expected")
+                        || e.contains("معرب")
+                        || e.contains("نتوقع")
+                        || e.contains("Prefix")
+                })
+                .collect();
+            assert!(
+                parser_errors.is_empty(),
+                "There should be 0 parser errors, but found {}",
+                parser_errors.len()
+            );
         }
         Ok(_) => {}
     }
@@ -59,6 +105,8 @@ fn test_combined_self_host_full_pipeline() {
     println!("   Lines: {}", user_code.lines().count());
     println!("   Characters: {}", user_code.len());
     println!("\n✅ PARSER: 0 errors (keyword/identifier conflict fixed)");
-    println!("⚠️  SEMANTIC: ownership errors expected (self-hosted code predates ownership checker)");
+    println!(
+        "⚠️  SEMANTIC: ownership errors expected (self-hosted code predates ownership checker)"
+    );
     println!("   See test_compiler_self_host_pipeline in lib.rs for the lexer-only subset test");
 }

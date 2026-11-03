@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-use std::io::Write;
 use shahin::arena_to_mir::ArenaToMir;
 use shahin::compiler_session::CompilerSession;
 use shahin::convert::convert_program;
@@ -11,6 +9,8 @@ use shahin::parser::Parser;
 use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::FileId;
 use shahin::type_inference::trait_registry::build_std_trait_registry;
+use std::collections::HashMap;
+use std::io::Write;
 
 fn dump_errors(src: &str) -> Vec<String> {
     let lexer = Lexer::new(src);
@@ -26,7 +26,10 @@ fn dump_errors(src: &str) -> Vec<String> {
     sema.analyze(&arena, root);
     let mut ownership = OwnershipPass::new();
     ownership.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.iter_node_type_ids().map(|(n, tid)| (n, tid.0)).collect();
+    let node_type_ids: HashMap<_, _> = sema
+        .iter_node_type_ids()
+        .map(|(n, tid)| (n, tid.0))
+        .collect();
     ownership.set_node_type_ids(node_type_ids);
     let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
     for i in 0..sema.pool().len() {
@@ -38,16 +41,26 @@ fn dump_errors(src: &str) -> Vec<String> {
     let mut a2m = ArenaToMir::new(&sema);
     a2m.set_authoritative_registry(&build_std_trait_registry());
     let (_fns, mut errs) = a2m.generate_mir(&arena, &sema, root);
-    for d in &sema.diagnostics { errs.push(d.message.clone()); }
-    for d in ownership.diagnostics() { errs.push(d.message.clone()); }
+    for d in &sema.diagnostics {
+        errs.push(d.message.clone());
+    }
+    for d in ownership.diagnostics() {
+        errs.push(d.message.clone());
+    }
     errs
 }
 
 #[test]
 fn dump_e3_gaps() {
     let probes = vec![
-        ("c2_5_match_arm_type_mismatch", "دالة main() -> عدد { طابق صحيح { صحيح => 1, خطأ => \"نص\" } ارجع 0 }"),
-        ("c3_4b_cfor_semantic", "دالة main() -> عدد { لكل (س = 0; س < 5; س = س + 1) { اطبع(س) }; ارجع 0 }"),
+        (
+            "c2_5_match_arm_type_mismatch",
+            "دالة main() -> عدد { طابق صحيح { صحيح => 1, خطأ => \"نص\" } ارجع 0 }",
+        ),
+        (
+            "c3_4b_cfor_semantic",
+            "دالة main() -> عدد { لكل (س = 0; س < 5; س = س + 1) { اطبع(س) }; ارجع 0 }",
+        ),
     ];
     let mut f = std::fs::File::create("A:\\wtd\\wtd\\diag_output4.txt").unwrap();
     for (name, src) in probes {

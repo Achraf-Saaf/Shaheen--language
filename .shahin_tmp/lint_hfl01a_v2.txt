@@ -1,0 +1,3 @@
+issues=[('CJK', '保', 99), ('CJK', '留', 99), ('CJK', '了', 99), ('Persian', 'ـ', 23), ('Persian', 'ـ', 28), ('Persian', 'ی', 33), ('Persian', 'ی', 33), ('Persian', 'ی', 33), ('Persian', 'ی', 33), ('Persian', 'ی', 47), ('Persian', 'ی', 47), ('Persian', 'ـ', 54), ('Persian', 'ـ', 55), ('Persian', 'ـ', 57), ('Persian', 'ـ', 61), ('Persian', 'ی', 67), ('Persian', 'ـ', 69), ('Persian', 'ـ', 71), ('Persian', 'ـ', 83), ('Persian', 'ـ', 84), ('Persian', 'ـ', 97), ('Persian', 'ـ', 98), ('Persian', 'ـ', 101), ('Persian', 'ـ', 109), ('Persian', 'ـ', 114), ('Persian', 'ـ', 119), ('Persian', 'ـ', 125), ('Persian', 'ـ', 128), ('Persian', 'ـ', 142)]
+rowpipe hist={9: 26}
+SH-026=True P13=True P14=True stats26=True

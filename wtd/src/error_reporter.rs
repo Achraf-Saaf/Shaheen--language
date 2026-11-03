@@ -65,6 +65,29 @@ impl ErrorCode {
                 title: "خطأ ملكية",
                 explanation: "استخدم '&' للاشارة: داله طباعة(نص: &نص)",
             },
+            // `AO-E30003-DIAGNOSTIC-CONTRACT-01`: the two cases that used to share the
+            // ownership code. `UnknownFunction` is a user-facing resolution error;
+            // `OwnershipSignatureMissing` is a compiler-internal registration gap and
+            // must never be shown as a user mistake.
+            SemanticErrorType::UnknownFunction => ErrorCode {
+                code: "E014",
+                title: "دالة غير معروفة",
+                explanation: "لا يوجد تعريف بهذا الاسم في البرنامج ولا في المكتبة القياسية: تحقّق من الإملاء ومن أن الدالة مُعرَّفة قبل الاستدعاء",
+            },
+            // `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: the name IS declared in the
+            // standard library; this build just has no implementation behind it.
+            // Saying "unknown function" would tell the user to fix a spelling that
+            // is already correct.
+            SemanticErrorType::UnsupportedStdlibOperation => ErrorCode {
+                code: "E024",
+                title: "عملية غير مدعومة من المكتبة القياسية",
+                explanation: "الاسم معلَن في المكتبة القياسية لكن لا تنفيذ مسجَّل له في هذه النسخة من المترجم: لا يمكن استعماله قبل إضافته، وهذا ليس خطأ في كتابة الاسم",
+            },
+            SemanticErrorType::OwnershipSignatureMissing => ErrorCode {
+                code: "E300",
+                title: "توقيع ملكية مفقود",
+                explanation: "خطأ داخلي في المترجم: دالة مُكتشَفة بلا توقيع ملكية مسجَّل. هذا ليس خطأً في برنامج المستخدم",
+            },
             // New error types
             SemanticErrorType::CannotDereference => ErrorCode {
                 code: "E010",
@@ -563,7 +586,10 @@ pub fn make_error_at(
         message: msg.into(),
         span: Some(Span {
             start: Position { line, column: col },
-            end: Position { line, column: col + 1 },
+            end: Position {
+                line,
+                column: col + 1,
+            },
         }),
         error_type: et,
     }

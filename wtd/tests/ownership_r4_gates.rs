@@ -4,10 +4,10 @@
 //! then turn GREEN after it. Every fix step also re-runs the full ownership
 //! regression suites (r3b, r3b6, ownership_*, --lib).
 
-use std::collections::HashMap;
 use shahin::intern::{InternPool, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 fn run_ownership_pass(source: &str) -> OwnershipPass {
     let lexer = shahin::lexer::Lexer::new(source);
@@ -27,7 +27,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -76,7 +78,10 @@ fn return_generic_param_identifier() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "return of a generic param identifier must be valid");
+    assert!(
+        pass.valid(),
+        "return of a generic param identifier must be valid"
+    );
 }
 
 // ============================================================================
@@ -94,7 +99,10 @@ fn return_local_ref_invalid() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "return of a local reference must be rejected");
+    assert!(
+        !pass.valid(),
+        "return of a local reference must be rejected"
+    );
 }
 
 #[test]
@@ -107,7 +115,10 @@ fn return_ref_param_valid() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "returning a reference to a parameter must stay valid");
+    assert!(
+        pass.valid(),
+        "returning a reference to a parameter must stay valid"
+    );
 }
 
 // ============================================================================
@@ -128,7 +139,10 @@ fn ref_holder_scope_exit() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "outer holder referencing an exiting-scope local must be rejected");
+    assert!(
+        !pass.valid(),
+        "outer holder referencing an exiting-scope local must be rejected"
+    );
 }
 
 #[test]
@@ -147,7 +161,10 @@ fn struct_ref_escape_scope() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "struct holding a reference to an exiting-scope local must be rejected");
+    assert!(
+        !pass.valid(),
+        "struct holding a reference to an exiting-scope local must be rejected"
+    );
 }
 
 // ============================================================================
@@ -166,7 +183,10 @@ fn mut_borrow_short_conflict() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "two short-form mutable borrows must conflict");
+    assert!(
+        !pass.valid(),
+        "two short-form mutable borrows must conflict"
+    );
 }
 
 #[test]
@@ -181,7 +201,10 @@ fn mut_borrow_short_then_mutate() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "mutation during a short-form mutable borrow must be rejected");
+    assert!(
+        !pass.valid(),
+        "mutation during a short-form mutable borrow must be rejected"
+    );
 }
 
 // ============================================================================
@@ -190,10 +213,19 @@ fn mut_borrow_short_then_mutate() {
 
 #[test]
 fn struct_of_copy_fields_copy() {
-    // A struct whose fields are all Copy types is itself Copy: assigning it
-    // copies, and the source stays usable. Must be VALID.
+    // A struct whose fields are all Copy types is Copy-ELIGIBLE (§3.8) and, with
+    // the `نسخ_مباشر` opt-in (§4.1), is Copy: assigning it copies and the source
+    // stays usable. Must be VALID.
+    //
+    // ADR-OWNERSHIP-COPY-AUTHORITY-01 (Option C, ACCEPTED 2026-10-30) rules that
+    // structural eligibility alone is NOT enough — `all_copy_struct_without_marker_is_move`
+    // in `tests/test_ownership_regression.rs` pins the unmarked case as Move on
+    // both paths. The pre-ADR version of this cell asserted Option A (eligibility
+    // alone), which the ruling superseded; the marker line is what the ruling
+    // requires for the behaviour this cell is about.
     let source = r#"
     هيكل بيانات { حقل1: عدد حقل2: عدد }
+    تطبيق نسخ_مباشر لـ بيانات { }
 
     دالة foo() {
         متغير ب = بيانات { حقل1: 1 حقل2: 2 };
@@ -202,16 +234,24 @@ fn struct_of_copy_fields_copy() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "struct of all-Copy fields must be Copy (usable after copy)");
+    assert!(
+        pass.valid(),
+        "marked struct of all-Copy fields must be Copy (usable after copy): {:?}",
+        pass.diagnostics()
+    );
 }
 
 #[test]
 fn nested_struct_of_copy_copy() {
-    // Copy-ness derives through nesting: a struct wrapping another struct of
-    // all-Copy fields is itself Copy. Must be VALID.
+    // Copy-ness derives through nesting: a struct wrapping another Copy struct is
+    // itself Copy-eligible, and with the marker it copies. Must be VALID.
+    // (Option C: the marker is required on every struct that must copy — see
+    // `struct_of_copy_fields_copy` above.)
     let source = r#"
     هيكل نقطة { س: عدد ص: عدد }
     هيكل مقطع { بداية: نقطة نهاية: نقطة }
+    تطبيق نسخ_مباشر لـ نقطة { }
+    تطبيق نسخ_مباشر لـ مقطع { }
 
     دالة foo() {
         متغير م = مقطع { بداية: نقطة { س: 1 ص: 2 } نهاية: نقطة { س: 3 ص: 4 } };
@@ -220,7 +260,11 @@ fn nested_struct_of_copy_copy() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "nested struct of all-Copy fields must be Copy");
+    assert!(
+        pass.valid(),
+        "nested marked struct of all-Copy fields must be Copy: {:?}",
+        pass.diagnostics()
+    );
 }
 
 // ============================================================================
@@ -249,7 +293,10 @@ fn enum_match_constructor_pattern_valid() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "match with enum constructor patterns must be valid");
+    assert!(
+        pass.valid(),
+        "match with enum constructor patterns must be valid"
+    );
 }
 
 #[test]
@@ -297,7 +344,10 @@ fn if_else_conditional_move_valid() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "moves along exclusive branches must not leak into each other");
+    assert!(
+        pass.valid(),
+        "moves along exclusive branches must not leak into each other"
+    );
 }
 
 #[test]
@@ -340,5 +390,8 @@ fn if_else_conditional_move_use_after_invalid() {
     }
     "#;
     let pass = run_ownership_pass(source);
-    assert!(!pass.valid(), "use of a conditionally-moved variable must be rejected");
+    assert!(
+        !pass.valid(),
+        "use of a conditionally-moved variable must be rejected"
+    );
 }

@@ -22,7 +22,10 @@ pub fn test_control_flow(runner: &mut ValidationRunner) {
     runner.add(r);
 
     let mut r = FeatureResult::new_with_spec("Control Flow", "return early", "SPEC-003");
-    run_pipeline_stages(&mut r, "داله foo(ن) { إذا ن == 0 { ارجع 0 } والا { ارجع ن } }");
+    run_pipeline_stages(
+        &mut r,
+        "داله foo(ن) { إذا ن == 0 { ارجع 0 } والا { ارجع ن } }",
+    );
     runner.add(r);
 }
 

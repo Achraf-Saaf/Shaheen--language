@@ -10,21 +10,20 @@
 // Full pipeline proof: source → parse → analyze → check() → success.
 // ═══════════════════════════════════════════════════════════════════════
 
-use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
 use shahin::ast_arena::Node;
+use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
 use shahin::semantic::ShahinType;
+use shahin::semantic_arena::SemanticArena;
+use shahin::shadow_mode::{extract_old_facts, run_shadow};
+use shahin::type_inference::trait_registry::build_std_trait_registry;
 use shahin::type_inference::{
-    error::{TypeTerm, PrimitiveType, CompoundType},
     constraint_gen::ConstraintGen,
+    error::{CompoundType, PrimitiveType, TypeTerm},
     pipeline_bridge::{
-        resolve_gen_result, extract_new_facts, resolve_with_solution,
-        term_to_shahin_type, normalize_type_str,
-        CanonicalFact, DiffClassification, compare_facts,
+        compare_facts, extract_new_facts, normalize_type_str, resolve_gen_result,
+        resolve_with_solution, term_to_shahin_type, CanonicalFact, DiffClassification,
     },
 };
-use shahin::shadow_mode::{run_shadow, extract_old_facts};
-use shahin::type_inference::trait_registry::build_std_trait_registry;
-use shahin::semantic_arena::SemanticArena;
 
 // ── Test Harness ───────────────────────────────────────────────────────
 
@@ -35,11 +34,11 @@ struct TestHarness {
 }
 
 fn parse_source(source: &str) -> TestHarness {
-    use shahin::lexer::Lexer;
-    use shahin::parser::Parser;
     use shahin::compiler_session::CompilerSession;
-    use shahin::normalizer::normalize_program;
     use shahin::convert::convert_program;
+    use shahin::lexer::Lexer;
+    use shahin::normalizer::normalize_program;
+    use shahin::parser::Parser;
 
     let mut session = CompilerSession::default();
     let file_id = shahin::source_manager::FileId::new();
@@ -73,16 +72,24 @@ fn run_both_engines_full(source: &str) -> (Vec<CanonicalFact>, Vec<CanonicalFact
 /// Note: stdlib functions produce UNSUPPORTED diffs (old engine picks them up,
 /// new engine doesn't extract them). These are expected, not bugs.
 fn count_unclassified(report: &shahin::type_inference::pipeline_bridge::ComparisonReport) -> usize {
-    report.diffs.iter()
+    report
+        .diffs
+        .iter()
         .filter(|d| matches!(&d.classification, DiffClassification::Unclassified(_)))
         .count()
 }
 
 /// Count actual bugs (BugNewEngine or BugOldEngine) in a ComparisonReport.
 fn count_bugs(report: &shahin::type_inference::pipeline_bridge::ComparisonReport) -> usize {
-    report.diffs.iter()
-        .filter(|d| matches!(&d.classification,
-            DiffClassification::BugNewEngine(_) | DiffClassification::BugOldEngine(_)))
+    report
+        .diffs
+        .iter()
+        .filter(|d| {
+            matches!(
+                &d.classification,
+                DiffClassification::BugNewEngine(_) | DiffClassification::BugOldEngine(_)
+            )
+        })
         .count()
 }
 
@@ -108,8 +115,13 @@ fn c44_bridge_all_primitives() {
     for (term, expected) in cases {
         let s = term_to_shahin_type(&term);
         let norm = format!("{:?}", s);
-        assert!(norm.contains(expected),
-            "bridge {:?} → {:?} should contain {}", term, s, expected);
+        assert!(
+            norm.contains(expected),
+            "bridge {:?} → {:?} should contain {}",
+            term,
+            s,
+            expected
+        );
     }
 }
 
@@ -123,7 +135,11 @@ fn c44_bridge_function_type() {
         ret: Box::new(TypeTerm::Primitive(PrimitiveType::Number)),
     });
     let s = term_to_shahin_type(&t);
-    assert!(matches!(s, ShahinType::Function(_, _)), "Function bridge: {:?}", s);
+    assert!(
+        matches!(s, ShahinType::Function(_, _)),
+        "Function bridge: {:?}",
+        s
+    );
 }
 
 #[test]
@@ -143,7 +159,11 @@ fn c44_bridge_array_type() {
         len: Some(5),
     });
     let s = term_to_shahin_type(&t);
-    assert!(matches!(s, ShahinType::Array(_, _)), "Array bridge: {:?}", s);
+    assert!(
+        matches!(s, ShahinType::Array(_, _)),
+        "Array bridge: {:?}",
+        s
+    );
 }
 
 #[test]
@@ -156,25 +176,37 @@ fn c44_bridge_named_struct() {
         ],
     });
     let s = term_to_shahin_type(&t);
-    assert!(matches!(s, ShahinType::Struct(_, _)), "Struct bridge: {:?}", s);
+    assert!(
+        matches!(s, ShahinType::Struct(_, _)),
+        "Struct bridge: {:?}",
+        s
+    );
 }
 
 #[test]
 fn c44_bridge_optional_type() {
-    let t = TypeTerm::Compound(CompoundType::Optional(
-        Box::new(TypeTerm::Primitive(PrimitiveType::Number)),
-    ));
+    let t = TypeTerm::Compound(CompoundType::Optional(Box::new(TypeTerm::Primitive(
+        PrimitiveType::Number,
+    ))));
     let s = term_to_shahin_type(&t);
-    assert!(matches!(s, ShahinType::Optional(_)), "Optional bridge: {:?}", s);
+    assert!(
+        matches!(s, ShahinType::Optional(_)),
+        "Optional bridge: {:?}",
+        s
+    );
 }
 
 #[test]
 fn c44_bridge_pointer_type() {
-    let t = TypeTerm::Compound(CompoundType::Pointer(
-        Box::new(TypeTerm::Primitive(PrimitiveType::Number)),
-    ));
+    let t = TypeTerm::Compound(CompoundType::Pointer(Box::new(TypeTerm::Primitive(
+        PrimitiveType::Number,
+    ))));
     let s = term_to_shahin_type(&t);
-    assert!(matches!(s, ShahinType::Pointer(_)), "Pointer bridge: {:?}", s);
+    assert!(
+        matches!(s, ShahinType::Pointer(_)),
+        "Pointer bridge: {:?}",
+        s
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -183,11 +215,7 @@ fn c44_bridge_pointer_type() {
 
 #[test]
 fn c44_e2e_all_primitives_bridge_without_panic() {
-    let sources = vec![
-        "متغير س = 5",
-        "متغير اسم = \"شاهر\"",
-        "متغير صواب = صحيح",
-    ];
+    let sources = vec!["متغير س = 5", "متغير اسم = \"شاهر\"", "متغير صواب = صحيح"];
     for source in &sources {
         let h = parse_source(source);
         let mut gen = ConstraintGen::new(&h.pool);
@@ -273,15 +301,13 @@ fn c44_agreement_void_function() {
 
 #[test]
 fn c44_agreement_no_new_engine_bugs() {
-    let programs = vec![
-        "متغير س = 5",
-        "متغير اسم = \"شاهر\"",
-        "متغير صواب = صحيح",
-    ];
+    let programs = vec!["متغير س = 5", "متغير اسم = \"شاهر\"", "متغير صواب = صحيح"];
     for source in &programs {
         let (new_facts, old_facts) = run_both_engines_full(source);
         let report = compare_facts(&old_facts, &new_facts);
-        let bugs: usize = report.diffs.iter()
+        let bugs: usize = report
+            .diffs
+            .iter()
             .filter(|d| matches!(&d.classification, DiffClassification::BugNewEngine(_)))
             .count();
         assert_eq!(bugs, 0, "new engine bugs in: {}", source);
@@ -328,37 +354,61 @@ fn c44_normalize_function_type() {
 #[test]
 fn c45_pipeline_valid_program_succeeds() {
     let result = shahin::check("متغير س = 5");
-    assert!(result.is_ok(), "valid program must succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "valid program must succeed: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn c45_pipeline_function_program_succeeds() {
     let result = shahin::check("دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }");
-    assert!(result.is_ok(), "function program must succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "function program must succeed: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn c45_pipeline_string_program_succeeds() {
     let result = shahin::check("متغير اسم = \"شاهر\"");
-    assert!(result.is_ok(), "string program must succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "string program must succeed: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn c45_pipeline_boolean_program_succeeds() {
     let result = shahin::check("متغير صواب = صحيح");
-    assert!(result.is_ok(), "boolean program must succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "boolean program must succeed: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn c45_pipeline_void_function_succeeds() {
     let result = shahin::check("دالة اطبع(ن: نص) -> فارغ { }");
-    assert!(result.is_ok(), "void function must succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "void function must succeed: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn c45_pipeline_multiple_variables_succeeds() {
     let result = shahin::check("متغير س = 5 متغير اسم = \"شاهر\" متغير صواب = صحيح");
-    assert!(result.is_ok(), "multiple variables must succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "multiple variables must succeed: {:?}",
+        result.err()
+    );
 }
 
 #[test]

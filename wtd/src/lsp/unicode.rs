@@ -53,9 +53,7 @@ impl LineIndex {
             .unwrap_or(source.len());
         // Strip trailing '\r' (CRLF) so the underline never covers it.
         let end = if end > start && source.as_bytes().get(end.wrapping_sub(1)) == Some(&b'\n') {
-            if end > start + 1
-                && source.as_bytes().get(end.wrapping_sub(2)) == Some(&b'\r')
-            {
+            if end > start + 1 && source.as_bytes().get(end.wrapping_sub(2)) == Some(&b'\r') {
                 end - 2
             } else {
                 end - 1
@@ -157,7 +155,12 @@ impl<'a> Utf16Converter<'a> {
 
     /// 1-based char column on a 1-based line → number of UTF-16 units of the
     /// token starting there, so a range end lands on the correct boundary.
-    pub fn char_col_range_utf16(&self, line1: u32, start_char_col1: u32, len_chars: u32) -> (u32, u32) {
+    pub fn char_col_range_utf16(
+        &self,
+        line1: u32,
+        start_char_col1: u32,
+        len_chars: u32,
+    ) -> (u32, u32) {
         let start = self.char_col_to_utf16(line1, start_char_col1);
         let end = self.char_col_to_utf16(line1, start_char_col1.saturating_add(len_chars));
         (start, end)

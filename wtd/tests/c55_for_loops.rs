@@ -2,18 +2,26 @@
 // Proves: for loops don't crash the new engine. Loop variable gets a fresh type var.
 // Documented gap: loop var not constrained to Number (old engine hardcodes Number).
 
+use shahin::semantic_arena::SemanticArena;
+use shahin::shadow_mode::{extract_old_facts, run_shadow};
 use shahin::type_inference::{
     constraint_gen::ConstraintGen,
-    pipeline_bridge::{resolve_gen_result, extract_new_facts, CanonicalFact, DiffClassification, compare_facts},
+    pipeline_bridge::{
+        compare_facts, extract_new_facts, resolve_gen_result, CanonicalFact, DiffClassification,
+    },
 };
-use shahin::shadow_mode::{run_shadow, extract_old_facts};
-use shahin::semantic_arena::SemanticArena;
 
-struct TH { arena: shahin::intern::Arena<shahin::ast_arena::Node>, pool: shahin::intern::InternPool, root: shahin::intern::NodeId }
+struct TH {
+    arena: shahin::intern::Arena<shahin::ast_arena::Node>,
+    pool: shahin::intern::InternPool,
+    root: shahin::intern::NodeId,
+}
 fn parse(s: &str) -> TH {
-    use shahin::lexer::Lexer; use shahin::parser::Parser;
-    use shahin::compiler_session::CompilerSession; use shahin::normalizer::normalize_program;
+    use shahin::compiler_session::CompilerSession;
     use shahin::convert::convert_program;
+    use shahin::lexer::Lexer;
+    use shahin::normalizer::normalize_program;
+    use shahin::parser::Parser;
     let mut sess = CompilerSession::default();
     let fid = shahin::source_manager::FileId::new();
     let mut p = Parser::new(Lexer::new(s), &mut sess, fid);
@@ -22,14 +30,21 @@ fn parse(s: &str) -> TH {
     let mut pool = shahin::intern::InternPool::new();
     let mut spans = shahin::intern::SpanTable::new();
     let (a, r) = convert_program(&norm, &mut pool, &mut spans);
-    TH { arena: a, pool, root: r }
+    TH {
+        arena: a,
+        pool,
+        root: r,
+    }
 }
 fn new_facts(s: &str) -> (Vec<CanonicalFact>, bool) {
     let h = parse(s);
     let mut gen = ConstraintGen::new(&h.pool);
     let gr = gen.generate(&h.arena, h.root);
     match ConstraintGen::solve(&gr) {
-        Ok(sol) => { let r = resolve_gen_result(&gr, &sol); (extract_new_facts(&r), true) }
+        Ok(sol) => {
+            let r = resolve_gen_result(&gr, &sol);
+            (extract_new_facts(&r), true)
+        }
         Err(_) => (vec![], false),
     }
 }

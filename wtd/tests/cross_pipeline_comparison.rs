@@ -13,9 +13,15 @@ const SHARED_PROGRAMS: &[(&str, &str)] = &[
     ("empty_main", "دالة main() { }"),
     ("return_number", "دالة main() -> عدد { ارجع 42 }"),
     ("variable_let", "دالة main() { متغير س = 5 }"),
-    ("if_else", "دالة main() { اذا (صحيح) { متغير س = 1 } والا { متغير س = 2 } }"),
+    (
+        "if_else",
+        "دالة main() { اذا (صحيح) { متغير س = 1 } والا { متغير س = 2 } }",
+    ),
     ("while_loop", "دالة main() { بينما (خطأ) { } }"),
-    ("struct_def", "هيكل نقطة { س: عدد }\nدالة main() { متغير ن = نقطة { س: 1 } }"),
+    (
+        "struct_def",
+        "هيكل نقطة { س: عدد }\nدالة main() { متغير ن = نقطة { س: 1 } }",
+    ),
 ];
 
 #[test]
@@ -27,7 +33,13 @@ fn test_cross_pipeline_comparison() {
         std::fs::write(&source_path, source).unwrap();
 
         let output = Command::new("cargo")
-            .args(["run", "--", "build", "--compare", source_path.to_str().unwrap()])
+            .args([
+                "run",
+                "--",
+                "build",
+                "--compare",
+                source_path.to_str().unwrap(),
+            ])
             .output();
 
         match output {
@@ -43,7 +55,10 @@ fn test_cross_pipeline_comparison() {
                 }
             }
             Err(e) => {
-                eprintln!("Skipping '{}': could not run pipeline comparison: {}", name, e);
+                eprintln!(
+                    "Skipping '{}': could not run pipeline comparison: {}",
+                    name, e
+                );
             }
         }
     }

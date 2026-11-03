@@ -1,0 +1,24 @@
+import sys
+
+# Write a simple Rust test to check lexer tokenization
+test_code = r"""
+use shahin::lexer::Lexer;
+
+fn main() {
+    let code = "متغير د = |س, ص| { ارجع س + ص };";
+    let mut lexer = Lexer::new(code);
+    for i in 0..20 {
+        let tok = lexer.next_token();
+        println!("{}: {:?}", i, tok);
+        if tok == shahin::token::Token::EOF {
+            break;
+        }
+    }
+}
+"""
+
+with open('test_lexer_closure.rs', 'w', encoding='utf-8') as f:
+    f.write(test_code)
+
+print("Wrote test_lexer_closure.rs")
+print("Run with: rustc test_lexer_closure.rs --extern shahin=target/debug/libshahin.rlib && ./test_lexer_closure")

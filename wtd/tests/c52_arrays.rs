@@ -10,29 +10,32 @@
 // Cycle: Probe → Constraint Gen → Solve → Agreement → Negative → Regression
 // ═══════════════════════════════════════════════════════════════════════
 
-use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
 use shahin::ast_arena::Node;
+use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
+use shahin::semantic_arena::SemanticArena;
+use shahin::shadow_mode::{extract_old_facts, run_shadow};
+use shahin::type_inference::trait_registry::build_std_trait_registry;
 use shahin::type_inference::{
-    error::{TypeTerm, PrimitiveType, CompoundType},
     constraint_gen::ConstraintGen,
+    error::{CompoundType, PrimitiveType, TypeTerm},
     pipeline_bridge::{
-        resolve_gen_result, resolve_with_solution,
-        term_to_shahin_type, normalize_type_str,
-        CanonicalFact, DiffClassification, compare_facts,
+        compare_facts, normalize_type_str, resolve_gen_result, resolve_with_solution,
+        term_to_shahin_type, CanonicalFact, DiffClassification,
     },
 };
-use shahin::shadow_mode::{run_shadow, extract_old_facts};
-use shahin::type_inference::trait_registry::build_std_trait_registry;
-use shahin::semantic_arena::SemanticArena;
 
-struct TestHarness { arena: Arena<Node>, pool: InternPool, root: NodeId }
+struct TestHarness {
+    arena: Arena<Node>,
+    pool: InternPool,
+    root: NodeId,
+}
 
 fn parse_source(source: &str) -> TestHarness {
-    use shahin::lexer::Lexer;
-    use shahin::parser::Parser;
     use shahin::compiler_session::CompilerSession;
-    use shahin::normalizer::normalize_program;
     use shahin::convert::convert_program;
+    use shahin::lexer::Lexer;
+    use shahin::normalizer::normalize_program;
+    use shahin::parser::Parser;
     let mut session = CompilerSession::default();
     let file_id = shahin::source_manager::FileId::new();
     let lexer = Lexer::new(source);
@@ -61,7 +64,12 @@ fn run_new_engine(source: &str) -> (Vec<CanonicalFact>, bool) {
 
 fn run_both_engines(source: &str) -> (Vec<CanonicalFact>, Vec<CanonicalFact>) {
     let h1 = parse_source(source);
-    let shadow = run_shadow(&h1.arena, h1.root, &h1.pool, &mut build_std_trait_registry());
+    let shadow = run_shadow(
+        &h1.arena,
+        h1.root,
+        &h1.pool,
+        &mut build_std_trait_registry(),
+    );
     let new_facts = shadow.new_facts;
     let h2 = parse_source(source);
     let mut sema = SemanticArena::new();
@@ -72,9 +80,15 @@ fn run_both_engines(source: &str) -> (Vec<CanonicalFact>, Vec<CanonicalFact>) {
 }
 
 fn count_bugs(report: &shahin::type_inference::pipeline_bridge::ComparisonReport) -> usize {
-    report.diffs.iter()
-        .filter(|d| matches!(&d.classification,
-            DiffClassification::BugNewEngine(_) | DiffClassification::BugOldEngine(_)))
+    report
+        .diffs
+        .iter()
+        .filter(|d| {
+            matches!(
+                &d.classification,
+                DiffClassification::BugNewEngine(_) | DiffClassification::BugOldEngine(_)
+            )
+        })
         .count()
 }
 
@@ -151,17 +165,29 @@ fn c52_negative_array_access_no_panic() {
 #[test]
 fn c52_pipeline_array_literal() {
     let result = shahin::check("متغير مصفوفة = [1, 2, 3]");
-    assert!(result.is_ok(), "array literal must compile: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "array literal must compile: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn c52_pipeline_array_string() {
     let result = shahin::check("متغير مصفوفة = [\"أ\", \"ب\"]");
-    assert!(result.is_ok(), "string array must compile: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "string array must compile: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn c52_pipeline_array_access() {
     let result = shahin::check("متغير مصفوفة = [1, 2, 3] متغير ع = مصفوفة[0]");
-    assert!(result.is_ok(), "array access must compile: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "array access must compile: {:?}",
+        result.err()
+    );
 }

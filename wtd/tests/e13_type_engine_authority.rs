@@ -27,11 +27,9 @@
 //!     committed history. Concrete TypeTerm/ShahinType round-trip is already covered by the
 //!     committed E12 contract (tests/e12_lossless_type_bridge.rs).
 
+use shahin::type_inference::pipeline_bridge::{compare_facts, CanonicalFact, ComparisonReport};
 use shahin::type_inference::TypeTerm;
 use shahin::type_inference::TypeVarKind;
-use shahin::type_inference::pipeline_bridge::{
-    CanonicalFact, ComparisonReport, compare_facts,
-};
 
 // ═══════════════════════════════════════════════════════════════════════
 // 0. Test-side policy: buckets + promotion_safe (no compiler involvement)
@@ -187,7 +185,10 @@ fn e13_classify_different_is_real_divergence() {
     let old = [vars("x", "Number")];
     let new = [vars("x", "Str")];
     let b = bucket(&old, &new);
-    assert_eq!(b.real_divergence_count, 1, "Number vs Str must block promotion");
+    assert_eq!(
+        b.real_divergence_count, 1,
+        "Number vs Str must block promotion"
+    );
     assert!(!b.promotion_safe());
 }
 
@@ -206,7 +207,10 @@ fn e13_classify_legacy_missing_is_engine_only() {
     let old = [];
     let new = [vars("x", "Number")];
     let b = bucket(&old, &new);
-    assert_eq!(b.engine_only_count, 1, "new-only facts are engine more precise");
+    assert_eq!(
+        b.engine_only_count, 1,
+        "new-only facts are engine more precise"
+    );
     assert_eq!(b.real_divergence_count, 0);
     assert!(b.promotion_safe());
 }
@@ -216,7 +220,10 @@ fn e13_classify_typevar_vs_alpha_is_semantic_equivalent() {
     let old = [vars("x", "Var(GenericParam(0))")];
     let new = [vars("x", "alpha0")];
     let b = bucket(&old, &new);
-    assert_eq!(b.semantic_equivalent_count, 1, "TypeVar(0) and alpha0 are the same meaning");
+    assert_eq!(
+        b.semantic_equivalent_count, 1,
+        "TypeVar(0) and alpha0 are the same meaning"
+    );
     assert!(b.promotion_safe());
 }
 
@@ -234,7 +241,10 @@ fn e13_classify_typevar_vs_inferencevar_is_semantic_equivalent() {
     let old = [vars("x", "Var(GenericParam(0))")];
     let new = [vars("x", "Var(InferenceVar(0))")];
     let b = bucket(&old, &new);
-    assert_eq!(b.semantic_equivalent_count, 1, "TypeVar and InferenceVar are surface aliases");
+    assert_eq!(
+        b.semantic_equivalent_count, 1,
+        "TypeVar and InferenceVar are surface aliases"
+    );
     assert!(b.promotion_safe());
 }
 
@@ -272,14 +282,8 @@ fn e13_all_matching() {
 
 #[test]
 fn e13_all_divergent() {
-    let old = [
-        vars("x", "Number"),
-        vars("y", "Boolean"),
-    ];
-    let new = [
-        vars("x", "Number"),
-        vars("y", "Str"),
-    ];
+    let old = [vars("x", "Number"), vars("y", "Boolean")];
+    let new = [vars("x", "Number"), vars("y", "Str")];
     let b = bucket(&old, &new);
     assert_eq!(b.match_count, 1);
     assert_eq!(b.real_divergence_count, 1);
@@ -312,21 +316,18 @@ fn e13_bucket_counts_are_exhaustive() {
     assert_eq!(b.engine_only_count, 1);
     assert_eq!(b.semantic_equivalent_count, 1);
     assert_eq!(b.real_divergence_count, 1);
-    assert_eq!(b.total(), report.same_count + report.diff_count,
-        "bucket sum must equal every committed classification (same + diffs)");
+    assert_eq!(
+        b.total(),
+        report.same_count + report.diff_count,
+        "bucket sum must equal every committed classification (same + diffs)"
+    );
     assert!(!b.promotion_safe());
 }
 
 #[test]
 fn e13_comparison_is_deterministic() {
-    let old = [
-        vars("x", "Var(GenericParam(0))"),
-        vars("y", "Number"),
-    ];
-    let new = [
-        vars("x", "alpha0"),
-        vars("y", "Str"),
-    ];
+    let old = [vars("x", "Var(GenericParam(0))"), vars("y", "Number")];
+    let new = [vars("x", "alpha0"), vars("y", "Str")];
     let r1 = bucket(&old, &new);
     let r2 = bucket(&old, &new);
     assert_eq!(r1, r2, "bucket counts must be deterministic");

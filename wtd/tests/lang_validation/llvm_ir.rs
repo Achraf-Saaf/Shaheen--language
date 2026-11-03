@@ -1,16 +1,21 @@
 use crate::runner::*;
-use shahin::lexer::Lexer;
-use shahin::parser::Parser;
-use shahin::source_manager::FileId;
-use shahin::compiler_session::CompilerSession;
-use shahin::normalizer;
-use shahin::semantic::SemanticAnalyzer;
-use shahin::ast_to_mir::generate_mir_from_program;
-use shahin::mir_to_ir::generate_ir_from_mir;
 use shahin::ast::Program;
+use shahin::ast_to_mir::generate_mir_from_program;
+use shahin::compiler_session::CompilerSession;
+use shahin::lexer::Lexer;
+use shahin::mir_to_ir::generate_ir_from_mir;
+use shahin::normalizer;
+use shahin::parser::Parser;
+use shahin::semantic::SemanticAnalyzer;
+use shahin::source_manager::FileId;
 
 /// Run pipeline and return LLVM IR string for inspection
 fn get_ir(source: &str) -> Result<String, String> {
+    let source = source.to_owned();
+    shahin::with_compiler_stack(move || get_ir_inner(&source))
+}
+
+fn get_ir_inner(source: &str) -> Result<String, String> {
     let lexer = Lexer::new(source);
     let mut session = CompilerSession::default();
     let mut parser = Parser::new(lexer, &mut session, FileId::new());
@@ -46,12 +51,17 @@ fn get_ir(source: &str) -> Result<String, String> {
         &mut test_arena,
         &analyzer.get_instantiated_struct_types_snapshot(),
         &analyzer.get_function_return_types_snapshot(),
-    );
+    )
+    .map_err(|error| format!("LLVM generation failed: {error}"))?;
     Ok(ir)
 }
 
 fn ir_contains<'a>(ir: &str, patterns: &'a [&str]) -> Vec<&'a str> {
-    patterns.iter().filter(|p| !ir.contains(*p)).copied().collect()
+    patterns
+        .iter()
+        .filter(|p| !ir.contains(*p))
+        .copied()
+        .collect()
 }
 
 pub fn test_llvm_ir(runner: &mut ValidationRunner) {
@@ -69,12 +79,18 @@ pub fn test_llvm_ir(runner: &mut ValidationRunner) {
                 r.note = "alloca+store verified".to_string();
             } else {
                 r.note = format!("missing IR patterns: {:?}", missing);
-                r.set("LLVM_IR", StageStatus::Fail(format!("missing: {:?}", missing)));
+                r.set(
+                    "LLVM_IR",
+                    StageStatus::Fail(format!("missing: {:?}", missing)),
+                );
             }
         }
-        Err(_e) => { r.note = "pipeline failed".to_string(); }
+        Err(_e) => {
+            r.note = "pipeline failed".to_string();
+        }
     }
-    r.spec = "SPEC-024"; runner.add(r);
+    r.spec = "SPEC-024";
+    runner.add(r);
 
     // LLVM IR: addition generates add instruction
     let mut r = FeatureResult::new("LLVM IR", "add: add instr");
@@ -91,7 +107,8 @@ pub fn test_llvm_ir(runner: &mut ValidationRunner) {
         }
         Err(_) => {}
     }
-    r.spec = "SPEC-024"; runner.add(r);
+    r.spec = "SPEC-024";
+    runner.add(r);
 
     // LLVM IR: function defines a function
     let mut r = FeatureResult::new("LLVM IR", "fn: define");
@@ -108,7 +125,8 @@ pub fn test_llvm_ir(runner: &mut ValidationRunner) {
         }
         Err(_) => {}
     }
-    r.spec = "SPEC-024"; runner.add(r);
+    r.spec = "SPEC-024";
+    runner.add(r);
 
     // LLVM IR: function call generates call instruction
     let mut r = FeatureResult::new("LLVM IR", "call: call instr");
@@ -125,11 +143,13 @@ pub fn test_llvm_ir(runner: &mut ValidationRunner) {
         }
         Err(_) => {}
     }
-    r.spec = "SPEC-024"; runner.add(r);
+    r.spec = "SPEC-024";
+    runner.add(r);
 
     // LLVM IR: struct field access generates getelementptr
     let mut r = FeatureResult::new("LLVM IR", "field: getelementptr");
-    match get_ir("هيكل ن { س: عدد }\nمتغير ن1 = ن { س: 5 }\nمتغير ص = ن1.س") {
+    match get_ir("هيكل ن { س: عدد }\nمتغير ن1 = ن { س: 5 }\nمتغير ص = ن1.س")
+    {
         Ok(ir) => {
             let patterns = ["getelementptr", "alloca", "store", "load"];
             let missing = ir_contains(&ir, &patterns);
@@ -141,12 +161,16 @@ pub fn test_llvm_ir(runner: &mut ValidationRunner) {
                 r.set("LLVM_IR", StageStatus::Pass);
                 r.note = "gep+alloca+store+load".to_string();
             } else {
-                r.set("LLVM_IR", StageStatus::Fail(format!("missing: {:?}", missing)));
+                r.set(
+                    "LLVM_IR",
+                    StageStatus::Fail(format!("missing: {:?}", missing)),
+                );
             }
         }
         Err(_) => {}
     }
-    r.spec = "SPEC-024"; runner.add(r);
+    r.spec = "SPEC-024";
+    runner.add(r);
 
     // LLVM IR: while loop generates br instruction
     let mut r = FeatureResult::new("LLVM IR", "loop: br/phi");
@@ -163,7 +187,8 @@ pub fn test_llvm_ir(runner: &mut ValidationRunner) {
         }
         Err(_) => {}
     }
-    r.spec = "SPEC-024"; runner.add(r);
+    r.spec = "SPEC-024";
+    runner.add(r);
 
     // LLVM IR: comparison generates icmp
     let mut r = FeatureResult::new("LLVM IR", "cmp: icmp");
@@ -180,7 +205,8 @@ pub fn test_llvm_ir(runner: &mut ValidationRunner) {
         }
         Err(_) => {}
     }
-    r.spec = "SPEC-024"; runner.add(r);
+    r.spec = "SPEC-024";
+    runner.add(r);
 
     // LLVM IR: string literal generates global constant
     let mut r = FeatureResult::new("LLVM IR", "string: global @");
@@ -197,7 +223,8 @@ pub fn test_llvm_ir(runner: &mut ValidationRunner) {
         }
         Err(_) => {}
     }
-    r.spec = "SPEC-024"; runner.add(r);
+    r.spec = "SPEC-024";
+    runner.add(r);
 
     // LLVM IR: return generates ret instruction
     let mut r = FeatureResult::new("LLVM IR", "return: ret");
@@ -214,7 +241,8 @@ pub fn test_llvm_ir(runner: &mut ValidationRunner) {
         }
         Err(_) => {}
     }
-    r.spec = "SPEC-024"; runner.add(r);
+    r.spec = "SPEC-024";
+    runner.add(r);
 
     // LLVM IR: reference generates ptr type
     let mut r = FeatureResult::new("LLVM IR", "ref: ptr type");
@@ -231,5 +259,6 @@ pub fn test_llvm_ir(runner: &mut ValidationRunner) {
         }
         Err(_) => {}
     }
-    r.spec = "SPEC-024"; runner.add(r);
+    r.spec = "SPEC-024";
+    runner.add(r);
 }

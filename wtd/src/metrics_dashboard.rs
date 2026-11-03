@@ -8,38 +8,38 @@ pub struct CompilerMetrics {
     // Safety metrics
     pub unsafe_blocks: usize,
     pub unsafe_functions: usize,
-    
+
     // Memory metrics
     pub arena_allocations: usize,
     pub arena_deallocations: usize,
     pub peak_arena_usage: usize,
-    
+
     // Type system metrics
     pub typevars_remaining: usize,
     pub typevars_resolved: usize,
     pub generic_depth_max: usize,
     pub generic_depth_avg: f64,
-    
+
     // ABI metrics
     pub abi_mismatches: usize,
     pub runtime_abi_version: String,
     pub compiler_abi_version: String,
-    
+
     // MIR metrics
     pub mir_instructions_total: usize,
     pub mir_functions_total: usize,
     pub mir_cfg_size_max: usize,
     pub mir_cfg_size_avg: f64,
-    
+
     // Borrow checker metrics
     pub borrow_chain_max: usize,
     pub borrow_chain_avg: f64,
     pub borrow_regions_total: usize,
-    
+
     // Monomorphization metrics
     pub monomorphizations_total: usize,
     pub monomorphizations_unique: usize,
-    
+
     // Compilation metrics
     pub compilation_time_ms: u64,
     pub peak_memory_mb: usize,
@@ -73,58 +73,61 @@ impl CompilerMetrics {
             peak_memory_mb: 0,
         }
     }
-    
+
     pub fn collect_from_codebase() -> Self {
         let mut metrics = Self::new();
-        
+
         // This would scan the codebase and collect actual metrics
         // For now, return placeholder metrics
         metrics
     }
-    
+
     pub fn display(&self) {
         println!("=== Compiler Metrics Dashboard ===\n");
-        
+
         println!("--- Safety Metrics ---");
         println!("Unsafe blocks: {}", self.unsafe_blocks);
         println!("Unsafe functions: {}", self.unsafe_functions);
-        
+
         println!("\n--- Memory Metrics ---");
         println!("Arena allocations: {}", self.arena_allocations);
         println!("Arena deallocations: {}", self.arena_deallocations);
         println!("Peak arena usage: {}", self.peak_arena_usage);
-        
+
         println!("\n--- Type System Metrics ---");
         println!("TypeVars remaining: {}", self.typevars_remaining);
         println!("TypeVars resolved: {}", self.typevars_resolved);
         println!("Generic depth (max): {}", self.generic_depth_max);
         println!("Generic depth (avg): {:.2}", self.generic_depth_avg);
-        
+
         println!("\n--- ABI Metrics ---");
         println!("ABI mismatches: {}", self.abi_mismatches);
         println!("Runtime ABI version: {}", self.runtime_abi_version);
         println!("Compiler ABI version: {}", self.compiler_abi_version);
-        
+
         println!("\n--- MIR Metrics ---");
         println!("MIR instructions total: {}", self.mir_instructions_total);
         println!("MIR functions total: {}", self.mir_functions_total);
         println!("CFG size (max): {}", self.mir_cfg_size_max);
         println!("CFG size (avg): {:.2}", self.mir_cfg_size_avg);
-        
+
         println!("\n--- Borrow Checker Metrics ---");
         println!("Borrow chain (max): {}", self.borrow_chain_max);
         println!("Borrow chain (avg): {:.2}", self.borrow_chain_avg);
         println!("Borrow regions total: {}", self.borrow_regions_total);
-        
+
         println!("\n--- Monomorphization Metrics ---");
         println!("Monomorphizations total: {}", self.monomorphizations_total);
-        println!("Monomorphizations unique: {}", self.monomorphizations_unique);
-        
+        println!(
+            "Monomorphizations unique: {}",
+            self.monomorphizations_unique
+        );
+
         println!("\n--- Compilation Metrics ---");
         println!("Compilation time: {} ms", self.compilation_time_ms);
         println!("Peak memory: {} MB", self.peak_memory_mb);
     }
-    
+
     pub fn to_markdown(&self) -> String {
         format!(
             r#"# Compiler Metrics Dashboard

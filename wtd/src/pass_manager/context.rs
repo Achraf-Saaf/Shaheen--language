@@ -1,5 +1,5 @@
 use crate::metrics::CompilerMetrics;
-use crate::mir::MirFunction;
+use crate::mir::{BlockId, DropId, MirFunction};
 use crate::ownership_gate::GateReport;
 
 /// Debug flags for controlling pass dumping and stopping
@@ -83,5 +83,36 @@ impl<'a> PassContext<'a> {
             .dump_after
             .as_ref()
             .is_some_and(|name| name == &self.current_pass)
+    }
+
+    /// Snapshot every function's emitted destruction sites as
+    /// `(DropId, BlockId)` for the generic whole-block-removal guard
+    /// (owner condition 3).
+    ///
+    /// This is the **single source of truth** shared by EVERY pass-execution
+    /// entry point (`PassManager::run_pass_internal` and `Pipeline::run`), so no
+    /// executor can silently omit the guard (G1). Take this immediately before
+    /// running a pass; pair it with [`Self::retire_whole_block_removals`] after.
+    pub fn snapshot_drop_sites(&self) -> Vec<Vec<(DropId, BlockId)>> {
+        self.mir_functions
+            .iter()
+            .map(|f| f.drop_block_map())
+            .collect()
+    }
+
+    /// Apply the generic whole-block-removal guard (owner condition 3) after a
+    /// pass has run, given the pre-pass snapshot from
+    /// [`Self::snapshot_drop_sites`].
+    ///
+    /// A site is retired **iff its identity AND its block both vanished**. An
+    /// intra-block loss (block still present) is deliberately NOT retired, so it
+    /// remains an evidence gap. Idempotent with any explicit retirement the pass
+    /// performed itself. Every executor must call this — see G1.
+    pub fn retire_whole_block_removals(&mut self, before: &[Vec<(DropId, BlockId)>]) {
+        for (func, snapshot) in self.mir_functions.iter_mut().zip(before.iter()) {
+            if !snapshot.is_empty() {
+                let _ = func.retire_whole_block_removals(snapshot);
+            }
+        }
     }
 }

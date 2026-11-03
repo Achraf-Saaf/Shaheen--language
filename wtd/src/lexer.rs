@@ -564,11 +564,22 @@ impl<'a> Lexer<'a> {
     fn read_identifier(&mut self) -> String {
         let mut result = String::new();
         while let Some(c) = self.current_char {
-            if Self::is_letter(c) || c.is_ascii_digit() || Self::is_haraka(c) {
-                if !Self::is_haraka(c) {
-                    result.push(Self::normalize_char(c));
-                } else {
+            if Self::is_letter(c)
+                || c.is_ascii_digit()
+                || Self::is_arabic_digit(c)
+                || Self::is_haraka(c)
+            {
+                if Self::is_haraka(c) {
                     result.push(c);
+                } else if Self::is_arabic_digit(c) {
+                    // Arabic-Indic digits are identifier-continuation, unified with
+                    // their ASCII form (mirroring `read_number`) so `نتيجة٢٣` and
+                    // `نتيجة23` denote the same identifier.
+                    result.push(
+                        char::from_u32((Self::arabic_digit_to_value(c) as u32) + 0x30).unwrap(),
+                    );
+                } else {
+                    result.push(Self::normalize_char(c));
                 }
                 self.read_char();
             } else {
@@ -588,7 +599,8 @@ impl<'a> Lexer<'a> {
                 self.read_char();
             } else if Self::is_arabic_digit(c) {
                 // Normalize Arabic-Indic digit to ASCII
-                result.push(char::from_u32((Self::arabic_digit_to_value(c) as u32) + 0x30).unwrap());
+                result
+                    .push(char::from_u32((Self::arabic_digit_to_value(c) as u32) + 0x30).unwrap());
                 self.read_char();
             } else if c == '.' && !is_float {
                 is_float = true;
@@ -837,14 +849,23 @@ impl<'a> Lexer<'a> {
                         let short_form = match after_meem {
                             None => true,
                             Some(c) => {
-                                let ws = c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u{feff}';
+                                let ws = c == ' '
+                                    || c == '\t'
+                                    || c == '\n'
+                                    || c == '\r'
+                                    || c == '\u{feff}';
                                 if ws {
                                     // Look past whitespace: require an identifier
                                     // start (or EOF) to confirm the short form.
                                     let mut ahead = after_meem_iter;
                                     let mut next = ahead.next();
                                     while let Some(c2) = next {
-                                        if c2 == ' ' || c2 == '\t' || c2 == '\n' || c2 == '\r' || c2 == '\u{feff}' {
+                                        if c2 == ' '
+                                            || c2 == '\t'
+                                            || c2 == '\n'
+                                            || c2 == '\r'
+                                            || c2 == '\u{feff}'
+                                        {
                                             next = ahead.next();
                                         } else {
                                             break;

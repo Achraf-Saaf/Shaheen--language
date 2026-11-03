@@ -8,4 +8,7 @@ pub mod unicode;
 pub mod workspace;
 
 pub use analysis::{AnalysisResult, ToolingDiagnostic, ToolingSeverity};
-pub use contract::{CompletionItem, DefinitionInfo, Documentation, HoverInfo, ReferenceInfo, ReferenceRole, SourceRange, Symbol, SymbolKind, TypeInfo};
+pub use contract::{
+    CompletionItem, DefinitionInfo, Documentation, HoverInfo, ReferenceInfo, ReferenceRole,
+    SourceRange, Symbol, SymbolKind, TypeInfo,
+};

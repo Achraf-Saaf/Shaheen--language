@@ -116,7 +116,9 @@ fn statement_to_json(stmt: &dyn Statement) -> String {
         json.push_str(&expression_to_json(sw.discriminant.as_ref()));
         json.push_str(",\n    \"arms\": [\n");
         for (i, arm) in sw.arms.iter().enumerate() {
-            if i > 0 { json.push_str(",\n"); }
+            if i > 0 {
+                json.push_str(",\n");
+            }
             json.push_str(&format!(
                 "      {{\"value\": {}, \"body\": {}}}",
                 expression_to_json(arm.value.as_ref()),
@@ -146,9 +148,16 @@ fn statement_to_json(stmt: &dyn Statement) -> String {
                 variant_json.push_str(&format!(", \"discriminant\": {}", d.string()));
             }
             if !variant.fields.is_empty() {
-                let field_strs: Vec<String> = variant.fields.iter().map(|f| {
-                    format!("{{\"name\": \"{}\", \"type\": \"{}\"}}", f.name.value, f.field_type.value)
-                }).collect();
+                let field_strs: Vec<String> = variant
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        format!(
+                            "{{\"name\": \"{}\", \"type\": \"{}\"}}",
+                            f.name.value, f.field_type.value
+                        )
+                    })
+                    .collect();
                 variant_json.push_str(&format!(", \"fields\": [{}]", field_strs.join(", ")));
             }
             variant_json.push_str("}");

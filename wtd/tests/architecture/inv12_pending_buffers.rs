@@ -60,8 +60,7 @@ fn inv12_complex_program_flushes_all_buffers() {
     let stderr = String::from_utf8_lossy(&output.stderr);
 
     assert!(
-        !stderr.contains("pending_structs")
-            && !stderr.contains("pending_functions"),
+        !stderr.contains("pending_structs") && !stderr.contains("pending_functions"),
         "INV-12 VIOLATION: Pending buffers not flushed after comprehensive compilation.\n{}",
         stderr
     );

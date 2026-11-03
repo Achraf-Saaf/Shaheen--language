@@ -82,8 +82,11 @@ fn e2_c1_shared_borrow_then_read() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C1: shared borrow then read original should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C1: shared borrow then read original should be accepted. errors: {:?}",
+        e
+    );
 }
 
 /// Two shared borrows — should be accepted.
@@ -100,8 +103,11 @@ fn e2_c1_two_shared_borrows() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C1: two shared borrows should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C1: two shared borrows should be accepted. errors: {:?}",
+        e
+    );
 }
 
 /// Shared borrow, use through borrow, then use original — should be accepted.
@@ -117,8 +123,11 @@ fn e2_c1_borrow_use_original() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C1: shared borrow, use through borrow, then use original should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C1: shared borrow, use through borrow, then use original should be accepted. errors: {:?}",
+        e
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -138,8 +147,11 @@ fn e2_c2_mut_borrow_use_through() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C2: mutable borrow then use through borrow should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C2: mutable borrow then use through borrow should be accepted. errors: {:?}",
+        e
+    );
 }
 
 /// Mutable borrow then use original — should be REJECTED.
@@ -154,8 +166,11 @@ fn e2_c2_mut_borrow_then_read_original() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "C2: mutable borrow then read original must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "C2: mutable borrow then read original must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Mutable borrow then write original — should be REJECTED.
@@ -170,8 +185,11 @@ fn e2_c2_mut_borrow_then_write_original() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "C2: mutable borrow then write original must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "C2: mutable borrow then write original must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Mutable borrow ends at last use — use original after should be accepted.
@@ -187,8 +205,11 @@ fn e2_c2_mut_borrow_ends_at_last_use() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C2: mutable borrow ends at last use, original accessible after. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C2: mutable borrow ends at last use, original accessible after. errors: {:?}",
+        e
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -209,8 +230,11 @@ fn e2_c3_shared_borrow_then_move() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "C3: shared borrow then move must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "C3: shared borrow then move must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Mutable borrow then move — should be REJECTED.
@@ -226,8 +250,11 @@ fn e2_c3_mut_borrow_then_move() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "C3: mutable borrow then move must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "C3: mutable borrow then move must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Borrow then move after borrow ends — should be accepted.
@@ -244,8 +271,11 @@ fn e2_c3_borrow_ends_then_move() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C3: borrow ends before move — should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C3: borrow ends before move — should be accepted. errors: {:?}",
+        e
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -265,8 +295,11 @@ fn e2_c4_two_mut_borrows_same() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "C4: two mutable borrows on same variable must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "C4: two mutable borrows on same variable must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Mutable borrow, use first, then create second — should be REJECTED (first still live).
@@ -282,8 +315,11 @@ fn e2_c4_sequential_mut_borrows() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "C4: sequential mutable borrows (first still live) must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "C4: sequential mutable borrows (first still live) must be rejected. errors: {:?}",
+        e
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -303,8 +339,11 @@ fn e2_c5_shared_then_mut() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "C5: shared borrow then create mutable must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "C5: shared borrow then create mutable must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Mutable borrow then create shared — should be REJECTED.
@@ -319,8 +358,11 @@ fn e2_c5_mut_then_shared() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "C5: mutable borrow then create shared must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "C5: mutable borrow then create shared must be rejected. errors: {:?}",
+        e
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -342,8 +384,11 @@ fn e2_c6_borrow_survives_into_branches() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C6: borrow should survive into both branches. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C6: borrow should survive into both branches. errors: {:?}",
+        e
+    );
 }
 
 /// Borrow in if-branch only — should not leak outside.
@@ -361,8 +406,11 @@ fn e2_c6_borrow_scoped_to_branch() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C6: borrow scoped to branch should not leak. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C6: borrow scoped to branch should not leak. errors: {:?}",
+        e
+    );
 }
 
 /// Move in one branch — other branch and after-if should see moved.
@@ -377,8 +425,11 @@ fn e2_c6_move_in_if_branch() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C6: move in if-branch — after-if sees moved, but function ends. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C6: move in if-branch — after-if sees moved, but function ends. errors: {:?}",
+        e
+    );
 }
 
 /// Move in both branches — should be accepted (definitely moved).
@@ -394,8 +445,11 @@ fn e2_c6_move_in_both_branches() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C6: move in both branches — definitely moved after. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C6: move in both branches — definitely moved after. errors: {:?}",
+        e
+    );
 }
 
 /// Mutable borrow in if-branch, use original after — borrow ended at branch exit.
@@ -413,8 +467,11 @@ fn e2_c6_mut_borrow_in_branch_only() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C6: mutable borrow scoped to branch, original accessible after. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C6: mutable borrow scoped to branch, original accessible after. errors: {:?}",
+        e
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -437,8 +494,11 @@ fn e2_c7_borrow_scoped_to_loop() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C7: borrow scoped to loop body, original accessible after. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C7: borrow scoped to loop body, original accessible after. errors: {:?}",
+        e
+    );
 }
 
 /// Mutable borrow inside loop body — original accessible after loop.
@@ -456,8 +516,11 @@ fn e2_c7_mut_borrow_scoped_to_loop() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C7: mutable borrow scoped to loop body, original accessible after. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C7: mutable borrow scoped to loop body, original accessible after. errors: {:?}",
+        e
+    );
 }
 
 /// Move inside loop body — after loop, variable is moved.
@@ -474,8 +537,11 @@ fn e2_c7_move_inside_loop() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C7: move inside loop — after loop, function ends. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C7: move inside loop — after loop, function ends. errors: {:?}",
+        e
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -495,8 +561,11 @@ fn e2_c8_partial_borrow_disjoint() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C8: mutable borrow field A, read field B — disjoint, should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C8: mutable borrow field A, read field B — disjoint, should be accepted. errors: {:?}",
+        e
+    );
 }
 
 /// Shared borrow field A, mutable borrow field B — should be accepted.
@@ -512,8 +581,11 @@ fn e2_c8_shared_mutable_different_fields() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C8: shared borrow field A, mutable borrow field B — disjoint. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C8: shared borrow field A, mutable borrow field B — disjoint. errors: {:?}",
+        e
+    );
 }
 
 /// Mutable borrow field A, mutable borrow field A — should be REJECTED.
@@ -528,8 +600,11 @@ fn e2_c8_partial_borrow_same_field() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "C8: two mutable borrows on same field must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "C8: two mutable borrows on same field must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Mutable borrow field A, move whole struct — should be REJECTED.
@@ -545,8 +620,11 @@ fn e2_c8_borrow_field_then_move_whole() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(!e.is_empty(),
-        "C8: borrow field then move whole struct must be rejected. errors: {:?}", e);
+    assert!(
+        !e.is_empty(),
+        "C8: borrow field then move whole struct must be rejected. errors: {:?}",
+        e
+    );
 }
 
 /// Move field A, then read field B — should be accepted (partial move).
@@ -561,6 +639,9 @@ fn e2_c8_move_field_a_read_field_b() {
         "ارجع 0 }"
     );
     let e = errors_of(src);
-    assert!(e.is_empty(),
-        "C8: move field A, read field B — partial move, should be accepted. errors: {:?}", e);
+    assert!(
+        e.is_empty(),
+        "C8: move field A, read field B — partial move, should be accepted. errors: {:?}",
+        e
+    );
 }

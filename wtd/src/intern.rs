@@ -119,7 +119,9 @@ impl<T> Arena<T> {
     }
 
     pub fn with_capacity(cap: usize) -> Self {
-        Arena { nodes: Vec::with_capacity(cap) }
+        Arena {
+            nodes: Vec::with_capacity(cap),
+        }
     }
 
     /// Allocate a node and return its `NodeId`.
@@ -158,10 +160,7 @@ impl<T> Arena<T> {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (NodeId, &T)> {
-        self.nodes
-            .iter()
-            .enumerate()
-            .map(|(i, n)| (NodeId(i), n))
+        self.nodes.iter().enumerate().map(|(i, n)| (NodeId(i), n))
     }
 }
 

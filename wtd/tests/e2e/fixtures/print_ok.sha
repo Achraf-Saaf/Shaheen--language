@@ -1,0 +1,9 @@
+// AO-E2E-SWEEP-01 witness: a valid program with an ARABIC entry point.
+// This is the shape that no e2e test in the repository used to cover — every
+// executable test entered through a Latin `main`, which sanitizes to itself and so
+// hid the entry-symbol defect (see tests/e2e_execution_sweep.rs).
+دالة رئيسي() {
+    متغير أ = 10
+    متغير ب = 20
+    اطبع(أ + ب)
+}

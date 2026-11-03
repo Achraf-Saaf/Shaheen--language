@@ -1,0 +1,33 @@
+// AO-ARENA-GENERIC-PRINT-01 witness: the generic display call for every
+// argument shape the runtime can print.
+//
+// The generic `اطبع` has no fixed runtime function: the legacy path lowers a print
+// statement to the `-1` sentinel (`src/ast_to_mir.rs:3749`) and codegen picks
+// `print_str` / `print_double` / `print_i64` from the *argument's* IR type
+// (`src/mir_to_ir.rs:6442`-`:6457`). The arena path never builds that sentinel —
+// `src/convert.rs:292` turns the statement into a call on the bare name `اطبع` and
+// `ast_to_mir::get_c_runtime_name` maps that name straight to `print_i64` — so
+// text printed an address and a float printed `0`, both with exit code 0.
+//
+// This cell is deliberately run against BOTH pipelines by
+// `tests/e2e_execution_sweep.rs::SMOKE_CELLS`, and the golden is the text the
+// default path produces: the two paths must print the same characters, not merely
+// exit 0. The explicit typed forms are included so a "fix" that only satisfies
+// the sentinel branch cannot regress them, and the boolean row is here because
+// `ShahinType::Boolean` reaches codegen as `i1` (`src/mir_to_ir.rs:1133`): any
+// change to how an operand's type is resolved must keep printing `1`, not hand an
+// `i1` to a function declared `void(i64)`.
+دالة رئيسي() {
+    متغير س = "مرحبا شاهين"
+    متغير د = 2.5
+    متغير أ = 7
+    متغير م = صحيح
+    اطبع(س)
+    اطبع_نص(س)
+    اطبع("نص مباشر")
+    اطبع(د)
+    اطبع_عشري(د)
+    اطبع(أ)
+    اطبع_عدد(أ)
+    اطبع(م)
+}

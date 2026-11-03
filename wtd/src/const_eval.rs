@@ -97,7 +97,11 @@ fn clone_value(val: &ConstValue) -> ConstValue {
     }
 }
 
-fn eval_binary(op: ConstBinaryOp, left: &ConstValue, right: &ConstValue) -> Result<ConstValue, ConstError> {
+fn eval_binary(
+    op: ConstBinaryOp,
+    left: &ConstValue,
+    right: &ConstValue,
+) -> Result<ConstValue, ConstError> {
     use ConstValue::*;
     match (left, right) {
         (Int(a), Int(b)) => match op {
@@ -267,10 +271,7 @@ mod tests {
             left: Box::new(ConstExpr::Literal(ConstValue::Int(5))),
             right: Box::new(ConstExpr::Literal(ConstValue::Bool(true))),
         };
-        assert_eq!(
-            evaluate(&expr, &empty_env()),
-            Err(ConstError::TypeMismatch)
-        );
+        assert_eq!(evaluate(&expr, &empty_env()), Err(ConstError::TypeMismatch));
     }
 
     #[test]
@@ -351,10 +352,7 @@ mod tests {
             left: Box::new(ConstExpr::Literal(ConstValue::Int(u64::MAX))),
             right: Box::new(ConstExpr::Literal(ConstValue::Int(2))),
         };
-        assert_eq!(
-            evaluate(&expr, &empty_env()),
-            Err(ConstError::Overflow)
-        );
+        assert_eq!(evaluate(&expr, &empty_env()), Err(ConstError::Overflow));
     }
 
     #[test]
@@ -364,10 +362,7 @@ mod tests {
             left: Box::new(ConstExpr::Literal(ConstValue::Int(0))),
             right: Box::new(ConstExpr::Literal(ConstValue::Int(1))),
         };
-        assert_eq!(
-            evaluate(&expr, &empty_env()),
-            Err(ConstError::Overflow)
-        );
+        assert_eq!(evaluate(&expr, &empty_env()), Err(ConstError::Overflow));
     }
 
     #[test]
@@ -403,10 +398,7 @@ mod tests {
             left: Box::new(ConstExpr::Literal(ConstValue::Char('أ'))),
             right: Box::new(ConstExpr::Literal(ConstValue::Char('ب'))),
         };
-        assert_eq!(
-            evaluate(&expr, &empty_env()),
-            Ok(ConstValue::Bool(true))
-        );
+        assert_eq!(evaluate(&expr, &empty_env()), Ok(ConstValue::Bool(true)));
     }
 
     #[test]
@@ -539,10 +531,18 @@ mod tests {
         let result = substitute_const_expr(&expr, &args);
         // All names preserved unchanged
         match &result {
-            ConstExpr::Binary { op: ConstBinaryOp::Add, left, right } => {
+            ConstExpr::Binary {
+                op: ConstBinaryOp::Add,
+                left,
+                right,
+            } => {
                 assert_eq!(**left, ConstExpr::Name("ن".to_string()));
                 match right.as_ref() {
-                    ConstExpr::Binary { op: ConstBinaryOp::Mul, left: rl, right: rr } => {
+                    ConstExpr::Binary {
+                        op: ConstBinaryOp::Mul,
+                        left: rl,
+                        right: rr,
+                    } => {
                         assert_eq!(**rl, ConstExpr::Literal(ConstValue::Int(4)));
                         assert_eq!(**rr, ConstExpr::Name("م".to_string()));
                     }

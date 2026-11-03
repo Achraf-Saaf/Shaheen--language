@@ -33,7 +33,7 @@ pub enum CandidateRelation {
 /// 3. No hidden tie breakers (source order, Vec index, etc.)
 pub fn compare_candidates(a: &Candidate, b: &Candidate) -> CandidateRelation {
     // First, compare by CandidateRank (linear order within each category)
-    // Note: CandidateRank enum ordering is: ExactConcrete < ConcreteWithSatisfiedBounds < 
+    // Note: CandidateRank enum ordering is: ExactConcrete < ConcreteWithSatisfiedBounds <
     // MoreSpecializedGeneric < LessSpecializedGeneric < DefaultMethod
     // So "less" in enum order means "more specific"
     match a.rank.cmp(&b.rank) {
@@ -94,7 +94,9 @@ fn find_maximal(dominance: &[Vec<bool>]) -> Vec<usize> {
 /// - Ok(winner) if there is a single maximal candidate
 /// - Err(Ambiguous) if there are multiple maximal candidates
 /// - Err(NoCandidates) if there are no candidates
-pub fn select_winner_partial_order(candidates: Vec<Candidate>) -> Result<Candidate, SelectionError> {
+pub fn select_winner_partial_order(
+    candidates: Vec<Candidate>,
+) -> Result<Candidate, SelectionError> {
     if candidates.is_empty() {
         return Err(SelectionError::NoCandidates);
     }
@@ -106,7 +108,8 @@ pub fn select_winner_partial_order(candidates: Vec<Candidate>) -> Result<Candida
         0 => Err(SelectionError::NoCandidates),
         1 => Ok(candidates[maximal_indices[0]].clone()),
         n => {
-            let names = maximal_indices.iter()
+            let names = maximal_indices
+                .iter()
                 .map(|&i| candidates[i].mir_name.clone())
                 .collect();
             Err(SelectionError::Ambiguous {
@@ -225,7 +228,7 @@ mod tests {
         // I9.4.3: impl<T: Printable> should beat impl<T> (bounded > unbounded)
         // For now, this is a placeholder test
         // Full implementation requires bound specificity analysis in compare_candidates
-        
+
         let unbounded = make_candidate(CandidateRank::LessSpecializedGeneric, "unbounded");
         let bounded = make_candidate(CandidateRank::MoreSpecializedGeneric, "bounded");
 
@@ -241,9 +244,10 @@ mod tests {
         // Should result in Ambiguous
         // For now, this is a placeholder test
         // Full implementation requires trait hierarchy analysis
-        
+
         let printable_bound = make_candidate(CandidateRank::LessSpecializedGeneric, "printable");
-        let displayable_bound = make_candidate(CandidateRank::LessSpecializedGeneric, "displayable");
+        let displayable_bound =
+            make_candidate(CandidateRank::LessSpecializedGeneric, "displayable");
 
         // Currently, same rank = Equivalent
         // This test will be extended when trait hierarchy is implemented

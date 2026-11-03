@@ -23,10 +23,10 @@
 use std::collections::HashMap;
 
 use shahin::symbol_identity::{SymbolId, TypeId};
-use shahin::type_inference::pipeline_bridge::{CanonicalFact, compare_facts, normalize_type_str};
+use shahin::type_inference::pipeline_bridge::{compare_facts, normalize_type_str, CanonicalFact};
 use shahin::type_inference::{
-    CompoundType, ConstraintGenerator, GenericContext, GenericSignature,
-    PrimitiveType, TypeTerm, TypeVarKind, instantiate_type,
+    instantiate_type, CompoundType, ConstraintGenerator, GenericContext, GenericSignature,
+    PrimitiveType, TypeTerm, TypeVarKind,
 };
 
 fn var_id(k: &TypeVarKind) -> usize {
@@ -50,7 +50,10 @@ fn subst_single(id: usize, ty: TypeTerm) -> HashMap<usize, TypeTerm> {
 #[test]
 fn e14_identity_function_full_pipeline_runs() {
     let result = shahin::check("دالة الهوية<ت>(س: ت) -> ت { ارجع س }");
-    assert!(result.is_ok(), "identity function must compile without errors");
+    assert!(
+        result.is_ok(),
+        "identity function must compile without errors"
+    );
 }
 
 #[test]
@@ -62,7 +65,10 @@ fn e14_generic_struct_pipeline_runs() {
 #[test]
 fn e14_swap_function_pipeline_runs() {
     let result = shahin::check("دالة تبادل<أ, ب>(س: أ، ص: ب) -> ب { ارجع ص }");
-    assert!(result.is_ok(), "two-parameter generic function must compile");
+    assert!(
+        result.is_ok(),
+        "two-parameter generic function must compile"
+    );
 }
 
 #[test]
@@ -107,10 +113,16 @@ fn e14_substitution_is_kind_selective() {
     let lv = instantiate_type(&TypeTerm::Var(TypeVarKind::LifetimeVar(0)), &subst);
 
     assert_eq!(gp, TypeTerm::Primitive(PrimitiveType::Number));
-    assert_eq!(iv, TypeTerm::Var(TypeVarKind::InferenceVar(0)),
-        "InferenceVar(0) must NOT be substituted — no false equivalence");
-    assert_eq!(lv, TypeTerm::Var(TypeVarKind::LifetimeVar(0)),
-        "LifetimeVar(0) must NOT be substituted — no false equivalence");
+    assert_eq!(
+        iv,
+        TypeTerm::Var(TypeVarKind::InferenceVar(0)),
+        "InferenceVar(0) must NOT be substituted — no false equivalence"
+    );
+    assert_eq!(
+        lv,
+        TypeTerm::Var(TypeVarKind::LifetimeVar(0)),
+        "LifetimeVar(0) must NOT be substituted — no false equivalence"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -139,8 +151,10 @@ fn e14_param_identity_shared_across_surface() {
         ret: Box::new(TypeTerm::Var(TypeVarKind::GenericParam(5))),
     });
     if let TypeTerm::Compound(CompoundType::Function { params, ret }) = &fn_ty {
-        assert_eq!(params[0], **ret,
-            "param ت and return ت are the SAME GenericParam id");
+        assert_eq!(
+            params[0], **ret,
+            "param ت and return ت are the SAME GenericParam id"
+        );
     }
 }
 
@@ -156,7 +170,9 @@ fn e14_struct_field_references_param_passthrough() {
     sig.add_param("أ".to_string(), TypeVarKind::GenericParam(3), vec![]);
 
     let ctx = GenericContext::new(sig);
-    let concrete = ctx.instantiate(&field_type).expect("instantiate must succeed");
+    let concrete = ctx
+        .instantiate(&field_type)
+        .expect("instantiate must succeed");
     // No explicit args set -> param passes through unresolved (template state)
     assert_eq!(concrete, field_type);
 }
@@ -179,10 +195,16 @@ fn e14_turbofish_substitution_via_context() {
 
     match &result {
         TypeTerm::Compound(CompoundType::Function { params, ret }) => {
-            assert_eq!(params[0], TypeTerm::Primitive(PrimitiveType::Number),
-                "param must be Number after turbofish instantiation");
-            assert_eq!(**ret, TypeTerm::Primitive(PrimitiveType::Number),
-                "return must be Number after turbofish instantiation");
+            assert_eq!(
+                params[0],
+                TypeTerm::Primitive(PrimitiveType::Number),
+                "param must be Number after turbofish instantiation"
+            );
+            assert_eq!(
+                **ret,
+                TypeTerm::Primitive(PrimitiveType::Number),
+                "return must be Number after turbofish instantiation"
+            );
         }
         other => panic!("expected Function type, got {:?}", other),
     }
@@ -210,8 +232,11 @@ fn e14_instantiation_replaces_generic_param() {
     let template = TypeTerm::Var(TypeVarKind::GenericParam(0));
     let concrete = instantiate_type(&template, &subst);
 
-    assert_eq!(concrete, TypeTerm::Primitive(PrimitiveType::Number),
-        "GenericParam(0) must become Number after substitution");
+    assert_eq!(
+        concrete,
+        TypeTerm::Primitive(PrimitiveType::Number),
+        "GenericParam(0) must become Number after substitution"
+    );
 }
 
 #[test]
@@ -221,8 +246,11 @@ fn e14_instantiation_preserves_unrelated_params() {
     let template = TypeTerm::Var(TypeVarKind::GenericParam(1));
     let concrete = instantiate_type(&template, &subst);
 
-    assert_eq!(concrete, TypeTerm::Var(TypeVarKind::GenericParam(1)),
-        "GenericParam(1) untouched when only 0 is substituted");
+    assert_eq!(
+        concrete,
+        TypeTerm::Var(TypeVarKind::GenericParam(1)),
+        "GenericParam(1) untouched when only 0 is substituted"
+    );
 }
 
 #[test]
@@ -233,7 +261,10 @@ fn e14_identity_fn_type_instantiated() {
         ret: Box::new(TypeTerm::Var(TypeVarKind::GenericParam(0))),
     });
 
-    let concrete = instantiate_type(&fn_type, &subst_single(0, TypeTerm::Primitive(PrimitiveType::Number)));
+    let concrete = instantiate_type(
+        &fn_type,
+        &subst_single(0, TypeTerm::Primitive(PrimitiveType::Number)),
+    );
     match &concrete {
         TypeTerm::Compound(CompoundType::Function { params, ret }) => {
             assert_eq!(params[0], TypeTerm::Primitive(PrimitiveType::Number));
@@ -261,7 +292,10 @@ fn e14_nested_compound_instantiation_mixed_kinds() {
         })],
     });
 
-    let concrete = instantiate_type(&nested, &subst_single(0, TypeTerm::Primitive(PrimitiveType::Number)));
+    let concrete = instantiate_type(
+        &nested,
+        &subst_single(0, TypeTerm::Primitive(PrimitiveType::Number)),
+    );
 
     assert_eq!(
         concrete,
@@ -284,8 +318,14 @@ fn e14_named_struct_instantiation_recurses_into_fields() {
     let struct_ty = TypeTerm::Compound(CompoundType::NamedStruct {
         name: "زوج".to_string(),
         fields: vec![
-            ("أول".to_string(), TypeTerm::Var(TypeVarKind::GenericParam(0))),
-            ("ثاني".to_string(), TypeTerm::Var(TypeVarKind::GenericParam(1))),
+            (
+                "أول".to_string(),
+                TypeTerm::Var(TypeVarKind::GenericParam(0)),
+            ),
+            (
+                "ثاني".to_string(),
+                TypeTerm::Var(TypeVarKind::GenericParam(1)),
+            ),
         ],
     });
 
@@ -299,7 +339,10 @@ fn e14_named_struct_instantiation_recurses_into_fields() {
         TypeTerm::Compound(CompoundType::NamedStruct {
             name: "زوج".to_string(),
             fields: vec![
-                ("أول".to_string(), TypeTerm::Primitive(PrimitiveType::Number)),
+                (
+                    "أول".to_string(),
+                    TypeTerm::Primitive(PrimitiveType::Number)
+                ),
                 ("ثاني".to_string(), TypeTerm::Primitive(PrimitiveType::Str)),
             ],
         })
@@ -334,15 +377,15 @@ fn e14_array_reference_optional_compound_instantiation() {
         })
     );
 
-    let optional = TypeTerm::Compound(CompoundType::Optional(Box::new(
-        TypeTerm::Var(TypeVarKind::GenericParam(1)),
-    )));
+    let optional = TypeTerm::Compound(CompoundType::Optional(Box::new(TypeTerm::Var(
+        TypeVarKind::GenericParam(1),
+    ))));
     let s = subst_single(1, TypeTerm::Primitive(PrimitiveType::Str));
     assert_eq!(
         instantiate_type(&optional, &s),
-        TypeTerm::Compound(CompoundType::Optional(Box::new(
-            TypeTerm::Primitive(PrimitiveType::Str)
-        )))
+        TypeTerm::Compound(CompoundType::Optional(Box::new(TypeTerm::Primitive(
+            PrimitiveType::Str
+        ))))
     );
 }
 
@@ -396,9 +439,16 @@ fn e14_constraint_gen_allocates_generic_param_kind() {
     let var = gen.fresh_generic_param();
     let after = gen.next_type_var_id();
 
-    assert!(matches!(var, TypeVarKind::GenericParam(_)),
-        "fresh_generic_param must yield GenericParam kind, got: {:?}", var);
-    assert_eq!(var_id(&var), before, "allocated id must be the pre-increment value");
+    assert!(
+        matches!(var, TypeVarKind::GenericParam(_)),
+        "fresh_generic_param must yield GenericParam kind, got: {:?}",
+        var
+    );
+    assert_eq!(
+        var_id(&var),
+        before,
+        "allocated id must be the pre-increment value"
+    );
     assert!(after > before, "allocation must consume an id");
 }
 
@@ -407,8 +457,11 @@ fn e14_constraint_gen_allocates_inference_var_kind() {
     let mut gen = ConstraintGenerator::new();
     let var = gen.fresh_type_var();
 
-    assert!(matches!(var, TypeVarKind::InferenceVar(_)),
-        "fresh_type_var must yield InferenceVar kind, got: {:?}", var);
+    assert!(
+        matches!(var, TypeVarKind::InferenceVar(_)),
+        "fresh_type_var must yield InferenceVar kind, got: {:?}",
+        var
+    );
 }
 
 #[test]
@@ -416,12 +469,20 @@ fn e14_generic_and_inference_vars_draw_distinct_ids() {
     let mut gen = ConstraintGenerator::new();
 
     let g1 = gen.fresh_generic_param(); // GenericParam(0)
-    let i1 = gen.fresh_type_var();      // InferenceVar(1)
+    let i1 = gen.fresh_type_var(); // InferenceVar(1)
     let g2 = gen.fresh_generic_param(); // GenericParam(2)
 
-    assert_ne!(var_id(&g1), var_id(&i1), "generic and inference ids must differ");
+    assert_ne!(
+        var_id(&g1),
+        var_id(&i1),
+        "generic and inference ids must differ"
+    );
     assert_ne!(var_id(&g1), var_id(&g2), "two generics must differ");
-    assert_ne!(var_id(&i1), var_id(&g2), "inference vs second generic must differ");
+    assert_ne!(
+        var_id(&i1),
+        var_id(&g2),
+        "inference vs second generic must differ"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -445,7 +506,10 @@ fn e14_e13_classification_unit_green() {
     }];
     let report = compare_facts(&old, &old);
     assert_eq!(report.same_count, 1);
-    assert!(report.diffs.is_empty(), "identical commitment must not diverge");
+    assert!(
+        report.diffs.is_empty(),
+        "identical commitment must not diverge"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════

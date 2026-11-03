@@ -14,8 +14,9 @@
 
 ## Key design decisions
 
-### D1: Three names, one runtime
-All three collections map to the **existing** `ShahinArray` struct in `runtime.c`:
+### D1: Three semantic types, shared runtime representation
+The compiler preserves three distinct semantic collection types. Their runtime
+representation may share the **existing** `ShahinArray` struct in `runtime.c`:
 ```c
 typedef struct {
     int64_t length;
@@ -24,27 +25,29 @@ typedef struct {
     uint8_t* data;
 } ShahinArray;
 ```
-- `مصفوفه<ت>` — primary; element_size = `sizeof(T)`
-- `قائمة<ت>` — alias; same runtime, different display name
-- `خريطة<ت، ق>` — element_size = `sizeof(Key) + sizeof(Val)` (tuple-like)
+- `مصفوفه<ت>` — array type; element_size = `sizeof(T)`
+- `قائمة<ت>` — distinct list type, not a semantic alias for Array
+- `خريطة<ت، ق>` — distinct map type; element_size = `sizeof(Key) + sizeof(Val)` (tuple-like)
 
 The compiler tracks the generic type parameters to compute correct element sizes. The C runtime sees only raw bytes.
 
-### D2: ArenaTypeKind reuse (no new variants)
+### D2: Dedicated semantic identity
 | Collection | ArenaTypeKind | Notes |
 |---|---|---|
 | `مصفوفه<عدد>` | `Array(Number, None)` | Existing variant, already dynamic |
-| `قائمة<نص>` | `Array(Str, None)` | Same variant, different display |
-| `خريطة<نص، عدد>` | `Array(Struct(key,val), None)` | Struct-valued elements |
+| `قائمة<نص>` | `List(Str)` | Dedicated list variant |
+| `خريطة<نص، عدد>` | `Map(Str, Number)` | Dedicated map variant |
 
-The `Generic` wrapper (`Generic(SymbolId("مصفوفه"), [Number])`) is used for the **user-facing named type** and for the `struct_type_args` lookup. But the **inner representation** is always `Array(element_tid, None)`.
+List and Map preserve their own semantic identity through type resolution.
+At the MIR boundary they are represented as named generic types, so later
+lowering must continue to distinguish them by normalized name and arity.
 
 ### D3: Registration pattern (mirrors enums)
 `register_builtin_generic_collections()` in `semantic_arena.rs`:
 1. Register generic params: `["ت"]` for مصفوفه/قائمة, `["ت","ق"]` for خريطة
 2. Register struct methods: `push`, `get`, `set`, `len`, `remove`
 3. Register type names: `"مصفوفه"`, `"قائمة"`, `"خريطة"` as SymbolKind::Type
-4. Register the `Array(element, None)` as the base type
+4. Register the appropriate dedicated collection type as the base type
 5. NO instantiation request pushed ([INV-E10-1]: collection instances generate NO instantiation requests — they have no user code to monomorphize)
 
 ### D4: Constructor dispatch (new path in visit_call_expression)
@@ -70,7 +73,7 @@ In `arena_to_mir.rs`, detect `MethodResolution::BuiltinCollectionMethod` and emi
 
 | Shahin call | C runtime call |
 |---|---|
-| `م.-push(قيمة)` | `shahin_array_push_copy(m, &value, element_size)` |
+| `م.-push(قيمة)` | `shahin_array_push_move(m, &value, element_size)` |
 | `م.-get(مؤشر)` | `shahin_array_copy_out(m, index, &dst, element_size)` |
 | `م-set(مؤشر, قيمة)` | `shahin_array_copy_in(m, index, &src, element_size)` |
 | `م-len()` | `shahin_array_length(m)` |
@@ -82,10 +85,17 @@ Element size is computed from the concrete type at MIR time:
 - `خيار<ت>` → 16 (tag + data slot)
 
 ### D7: Ownership for collection elements
-- **مصفوفه<عدد>**: elements are Copy — `get` returns a copy, `remove` drops the slot
-- **مصفوفه<نص>**: elements are owned — `get` returns a reference (borrow), `remove` drops the string
-- **مصفوفه<خيار< عدد>>**: enum instances are Copy (fixed-size struct) — returns by value
-- Drop of the array itself calls `shahin_array_drop_elements` (frees each owned element)
+- The runtime's copy-in, copy-out, push, and remove primitives move raw bytes; they do not implement `Copy`, move, borrow, or element-replacement drop semantics.
+- Array/List handle destruction now walks elements in compiler-generated IR and recursively drops owned fields before releasing the backing buffer. Borrowed `Ref` fields are not destroyed.
+- This final-handle destruction does not by itself make mutation or retrieval of owning elements safe. Those operations must remain unsupported for owning element types until the compiler enforces a move/borrow contract and drops replaced/removed values exactly once.
+- `shahin_array_drop_elements` cannot infer ownership from raw bytes and therefore only frees the array storage. Do not use it as a typed element destructor.
+- The runtime now also exposes explicit ownership primitives: `shahin_array_push_move`, `shahin_array_replace_move`, `shahin_array_take`, `shahin_array_remove_drop`, and `shahin_array_free_with_drop`. `push_move` reports success and clears the source only after a successful append; replacement/take/remove similarly report success and preserve the source on failure. Callers must pass a compiler-generated element destructor where applicable; legacy raw-copy primitives are only valid for `Copy` elements.
+- The direct `مصفوفه_اضف` builtin records an owning argument as a canonical `Move` and lowers it to `Operand::Move`. Its current pointer-sized runtime wrapper verifies that append succeeded and aborts on failure because this legacy ABI cannot report a recoverable transfer failure. The callback-aware typed push API remains the target for general typed lowering.
+- Semantic analysis rejects raw `مصفوفه_احصل` and `مصفوفه_عين` access when element ownership is required or the element type is unresolved. This is a safety gate, not a borrow/take/replace implementation; Copy elements remain supported by the legacy operations.
+- `shahin_dict_new_owned` installs a type-specific destructor used on replacement, deletion, and final dictionary destruction. `shahin_dict_add_owned` consumes the value on all paths, destroying it if insertion fails. The current `void*` value representation is limited to pointer-valued entries; generic non-pointer `Map<K,V>` operations are not yet wired to this ABI.
+- These callback-enabled APIs are a runtime contract, not yet the source-level Array/List/Map lowering path. Until lowering is connected to them, do not treat owning-element mutation or retrieval as supported.
+
+**Current limitation:** Map handles use the runtime dictionary destructor, which frees dictionary-owned keys and entries. Its values are opaque `void*` handles, so recursive value destruction remains unsupported until the Map value ownership and representation contract is implemented.
 
 ### D8: sret convention
 Collection methods that return elements use the **same sret convention** as structs/enums:
@@ -93,12 +103,10 @@ Collection methods that return elements use the **same sret convention** as stru
 - `م.push(v)` returns void
 - `م.len()` returns i64
 
-### D9: Instance dedup
-Collection types reuse the **existing** instance cache:
-- `مصفوفه<عدد>` and `مصفوفه<عدد>` → same TypeId (dedup via `named_types` map)
-- `مصفوفه<عدد>` and `مصفوفه<نص>` → different TypeIds
-
-No new dedup mechanism needed — `intern_type(Array(Number, None))` already deduplicates.
+### D9: Instance identity
+Concrete collection types retain their element/key/value types. Array, List,
+and Map remain distinct semantic types; identical annotations of the same
+collection and parameters should resolve consistently.
 
 ### D10: No unresolved TypeVars in MIR
 At IR emission time, every collection type must have all TypeVars resolved:

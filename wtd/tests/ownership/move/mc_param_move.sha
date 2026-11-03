@@ -1,0 +1,10 @@
+// Move coverage: a move through a call boundary (argument moved into a parameter).
+دالة bar(س: نص) -> عدد {
+    متغير ص = س
+    رجع 0
+}
+
+دالة foo() -> عدد {
+    متغير أ = "ج"
+    رجع bar(أ)
+}

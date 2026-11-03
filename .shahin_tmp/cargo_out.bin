@@ -1,0 +1,52 @@
+
+> shahin_ide@0.1.0 test:tauri
+> powershell -NoProfile -ExecutionPolicy Bypass -File scripts/rust-env.ps1 test --message-format short
+
+    Finished `test` profile [unoptimized] target(s) in 0.83s
+     Running unittests src\lib.rs (target\x86_64-pc-windows-msvc\debug\deps\shahin_ide_lib-e748ac334a384bd6.exe)
+
+running 22 tests
+test live_run_tests::a_broken_program_is_blamed_on_the_stage_that_actually_failed ... ignored, runs the real compiler and needs a built shahin binary
+test live_run_tests::a_valid_run_separates_the_program_and_writes_nothing_into_the_repo_root ... ignored, runs the real compiler end to end and needs a built shahin binary
+test problem_tests::a_coordinate_that_is_not_the_fallback_is_trusted ... ok
+test problem_tests::a_garbled_bullet_is_not_offered_as_a_statement_about_the_program ... ok
+test problem_tests::a_gate_line_that_reports_no_failure_is_noise ... ok
+test problem_tests::a_gate_rejection_is_a_problem_carrying_the_gates_own_code ... ok
+test problem_tests::a_log_the_extractor_cannot_read_is_not_reported_as_a_clean_program ... ok
+test problem_tests::a_successful_log_produces_no_problems ... ok
+test problem_tests::library_authority_noise_is_counted_instead_of_listing_hundreds_of_lines ... ok
+test problem_tests::repeated_identical_words_collapse_into_one_problem_with_a_count ... ok
+test problem_tests::the_arena_block_gives_words_without_a_code_or_a_place ... ok
+test problem_tests::a_legacy_report_line_keeps_its_code_and_its_words ... FAILED
+test problem_tests::the_one_to_one_coordinate_is_kept_but_never_trusted ... FAILED
+test run_tests::a_live_log_carries_the_programs_arabic_untouched ... ok
+test run_tests::a_longer_rule_is_not_a_delimiter ... ok
+test run_tests::a_real_failure_log_keeps_the_compilers_report_visible ... ok
+test run_tests::a_real_success_log_splits_into_compiler_and_program ... ok
+test run_tests::an_unterminated_section_is_reported_as_a_failed_program ... ok
+test run_tests::crlf_console_logs_do_not_leak_carriage_returns ... ok
+test run_tests::extra_delimiters_are_counted_instead_of_silently_truncating ... ok
+test run_tests::mojibake_arabic_is_named_and_real_arabic_is_not ... ok
+test run_tests::program_section_is_the_bytes_between_the_pair ... ok
+
+failures:
+
+---- problem_tests::a_legacy_report_line_keeps_its_code_and_its_words stdout ----
+
+thread 'problem_tests::a_legacy_report_line_keeps_its_code_and_its_words' (17856) panicked at src\lib.rs:1050:23:
+byte range starts at 1 but ends at 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- problem_tests::the_one_to_one_coordinate_is_kept_but_never_trusted stdout ----
+
+thread 'problem_tests::the_one_to_one_coordinate_is_kept_but_never_trusted' (22968) panicked at src\lib.rs:1050:23:
+byte range starts at 1 but ends at 0
+
+
+failures:
+    problem_tests::a_legacy_report_line_keeps_its_code_and_its_words
+    problem_tests::the_one_to_one_coordinate_is_kept_but_never_trusted
+
+test result: FAILED. 18 passed; 2 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`

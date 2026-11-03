@@ -29,7 +29,10 @@ fn inv_e1_1_canonical_typeid_is_symbol_identity() {
 
     // Round-trip: TypeId -> SymbolId -> TypeId preserves identity
     let round_trip = shahin::symbol_identity::TypeId::from_symbol_id(tid.to_symbol_id());
-    assert_eq!(tid, round_trip, "INV-E1-1: canonical TypeId round-trip must be lossless");
+    assert_eq!(
+        tid, round_trip,
+        "INV-E1-1: canonical TypeId round-trip must be lossless"
+    );
 }
 
 #[test]
@@ -39,16 +42,21 @@ fn inv_e1_1_arena_typeid_is_distinct_from_canonical() {
     //
     // If someone accidentally makes them the same type, this test will fail to compile.
     let arena_tid = shahin::semantic_arena::TypeId(7);
-    let symbol_tid = shahin::symbol_identity::TypeId::from_symbol_id(
-        shahin::symbol_identity::SymbolId(7)
-    );
+    let symbol_tid =
+        shahin::symbol_identity::TypeId::from_symbol_id(shahin::symbol_identity::SymbolId(7));
 
     // Both wrap a number, but they are structurally distinct types.
     // Verify arena TypeId is a simple index
-    assert_eq!(arena_tid.0, 7, "INV-E1-1: arena TypeId is an internal usize index");
+    assert_eq!(
+        arena_tid.0, 7,
+        "INV-E1-1: arena TypeId is an internal usize index"
+    );
 
     // Verify canonical TypeId wraps SymbolId
-    assert_eq!(symbol_tid.0 .0, 7u32, "INV-E1-1: canonical TypeId wraps SymbolId(u32)");
+    assert_eq!(
+        symbol_tid.0 .0, 7u32,
+        "INV-E1-1: canonical TypeId wraps SymbolId(u32)"
+    );
 }
 
 #[test]
@@ -77,8 +85,11 @@ fn inv_e1_2_generic_param_and_inference_var_are_distinct() {
 
     // Same numeric ID, different kinds
     assert_ne!(gp, iv, "INV-E1-2: GenericParam(0) != InferenceVar(0)");
-    assert_ne!(hash_kind(&gp), hash_kind(&iv),
-        "INV-E1-2: GenericParam and InferenceVar must hash differently");
+    assert_ne!(
+        hash_kind(&gp),
+        hash_kind(&iv),
+        "INV-E1-2: GenericParam and InferenceVar must hash differently"
+    );
 }
 
 #[test]
@@ -87,8 +98,11 @@ fn inv_e1_2_generic_param_and_lifetime_var_are_distinct() {
     let lv = shahin::type_inference::TypeVarKind::LifetimeVar(0);
 
     assert_ne!(gp, lv, "INV-E1-2: GenericParam(0) != LifetimeVar(0)");
-    assert_ne!(hash_kind(&gp), hash_kind(&lv),
-        "INV-E1-2: GenericParam and LifetimeVar must hash differently");
+    assert_ne!(
+        hash_kind(&gp),
+        hash_kind(&lv),
+        "INV-E1-2: GenericParam and LifetimeVar must hash differently"
+    );
 }
 
 #[test]
@@ -97,8 +111,11 @@ fn inv_e1_2_inference_var_and_lifetime_var_are_distinct() {
     let lv = shahin::type_inference::TypeVarKind::LifetimeVar(0);
 
     assert_ne!(iv, lv, "INV-E1-2: InferenceVar(0) != LifetimeVar(0)");
-    assert_ne!(hash_kind(&iv), hash_kind(&lv),
-        "INV-E1-2: InferenceVar and LifetimeVar must hash differently");
+    assert_ne!(
+        hash_kind(&iv),
+        hash_kind(&lv),
+        "INV-E1-2: InferenceVar and LifetimeVar must hash differently"
+    );
 }
 
 #[test]
@@ -106,15 +123,21 @@ fn inv_e1_2_same_kind_same_id_are_equal() {
     let a = shahin::type_inference::TypeVarKind::GenericParam(5);
     let b = shahin::type_inference::TypeVarKind::GenericParam(5);
     assert_eq!(a, b, "INV-E1-2: same kind + same id must be equal");
-    assert_eq!(hash_kind(&a), hash_kind(&b),
-        "INV-E1-2: same kind + same id must hash equally");
+    assert_eq!(
+        hash_kind(&a),
+        hash_kind(&b),
+        "INV-E1-2: same kind + same id must hash equally"
+    );
 }
 
 #[test]
 fn inv_e1_2_different_ids_same_kind_are_distinct() {
     let a = shahin::type_inference::TypeVarKind::InferenceVar(0);
     let b = shahin::type_inference::TypeVarKind::InferenceVar(1);
-    assert_ne!(a, b, "INV-E1-2: different IDs within same kind must be distinct");
+    assert_ne!(
+        a, b,
+        "INV-E1-2: different IDs within same kind must be distinct"
+    );
 }
 
 #[test]
@@ -127,14 +150,35 @@ fn inv_e1_2_display_distinction() {
     let iv_str = format!("{}", iv);
     let lv_str = format!("{}", lv);
 
-    assert_ne!(gp_str, iv_str, "INV-E1-2: GenericParam and InferenceVar display differently");
-    assert_ne!(gp_str, lv_str, "INV-E1-2: GenericParam and LifetimeVar display differently");
-    assert_ne!(iv_str, lv_str, "INV-E1-2: InferenceVar and LifetimeVar display differently");
+    assert_ne!(
+        gp_str, iv_str,
+        "INV-E1-2: GenericParam and InferenceVar display differently"
+    );
+    assert_ne!(
+        gp_str, lv_str,
+        "INV-E1-2: GenericParam and LifetimeVar display differently"
+    );
+    assert_ne!(
+        iv_str, lv_str,
+        "INV-E1-2: InferenceVar and LifetimeVar display differently"
+    );
 
     // GenericParam displays as T#, InferenceVar as α#, LifetimeVar as 'l#
-    assert!(gp_str.starts_with('T'), "INV-E1-2: GenericParam display should start with T, got: {}", gp_str);
-    assert!(iv_str.starts_with('α'), "INV-E1-2: InferenceVar display should start with α, got: {}", iv_str);
-    assert!(lv_str.starts_with('\''), "INV-E1-2: LifetimeVar display should start with ', got: {}", lv_str);
+    assert!(
+        gp_str.starts_with('T'),
+        "INV-E1-2: GenericParam display should start with T, got: {}",
+        gp_str
+    );
+    assert!(
+        iv_str.starts_with('α'),
+        "INV-E1-2: InferenceVar display should start with α, got: {}",
+        iv_str
+    );
+    assert!(
+        lv_str.starts_with('\''),
+        "INV-E1-2: LifetimeVar display should start with ', got: {}",
+        lv_str
+    );
 }
 
 // ── INV-E1-3: No Lossy Bridge ─────────────────────────────────────────
@@ -145,8 +189,8 @@ fn inv_e1_2_display_distinction() {
 
 #[test]
 fn inv_e1_3_bridge_lossy_generic_param_to_typevar() {
-    use shahin::type_inference::{TypeTerm, TypeVarKind};
     use shahin::type_inference::pipeline_bridge::term_to_shahin_type;
+    use shahin::type_inference::{TypeTerm, TypeVarKind};
 
     let term = TypeTerm::Var(TypeVarKind::GenericParam(42));
     let shahin_type = term_to_shahin_type(&term);
@@ -155,20 +199,25 @@ fn inv_e1_3_bridge_lossy_generic_param_to_typevar() {
     // This is classified as legacy. E1.2 must replace with lossless bridge.
     match shahin_type {
         shahin::semantic::ShahinType::TypeVar(id) => {
-            assert_eq!(id, 42,
+            assert_eq!(
+                id, 42,
                 "INV-E1-3: GenericParam(42) currently bridges to TypeVar(42) — lossy. \
-                 E1.2 must provide lossless bridge.");
+                 E1.2 must provide lossless bridge."
+            );
         }
         other => {
-            panic!("INV-E1-3: Expected TypeVar(42) from legacy bridge, got: {:?}", other);
+            panic!(
+                "INV-E1-3: Expected TypeVar(42) from legacy bridge, got: {:?}",
+                other
+            );
         }
     }
 }
 
 #[test]
 fn inv_e1_3_bridge_preserves_inference_var() {
-    use shahin::type_inference::{TypeTerm, TypeVarKind};
     use shahin::type_inference::pipeline_bridge::term_to_shahin_type;
+    use shahin::type_inference::{TypeTerm, TypeVarKind};
 
     let term = TypeTerm::Var(TypeVarKind::InferenceVar(7));
     let shahin_type = term_to_shahin_type(&term);
@@ -176,8 +225,10 @@ fn inv_e1_3_bridge_preserves_inference_var() {
     // InferenceVar also bridges to TypeVar — also lossy, same category
     match shahin_type {
         shahin::semantic::ShahinType::TypeVar(id) => {
-            assert_eq!(id, 7,
-                "INV-E1-3: InferenceVar(7) bridges to TypeVar(7) — lossy, same as GenericParam.");
+            assert_eq!(
+                id, 7,
+                "INV-E1-3: InferenceVar(7) bridges to TypeVar(7) — lossy, same as GenericParam."
+            );
         }
         other => {
             panic!("INV-E1-3: Expected TypeVar(7), got: {:?}", other);
@@ -187,15 +238,18 @@ fn inv_e1_3_bridge_preserves_inference_var() {
 
 #[test]
 fn inv_e1_3_bridge_lifetime_var_becomes_unknown() {
-    use shahin::type_inference::{TypeTerm, TypeVarKind};
     use shahin::type_inference::pipeline_bridge::term_to_shahin_type;
+    use shahin::type_inference::{TypeTerm, TypeVarKind};
 
     let term = TypeTerm::Var(TypeVarKind::LifetimeVar(0));
     let shahin_type = term_to_shahin_type(&term);
 
     // LifetimeVar bridges to Unknown — this is also lossy
-    assert_eq!(shahin_type, shahin::semantic::ShahinType::Unknown,
-        "INV-E1-3: LifetimeVar currently bridges to Unknown — lossy. Documented legacy.");
+    assert_eq!(
+        shahin_type,
+        shahin::semantic::ShahinType::Unknown,
+        "INV-E1-3: LifetimeVar currently bridges to Unknown — lossy. Documented legacy."
+    );
 }
 
 // ── INV-E1-4: Designated Substitution Authority ───────────────────────
@@ -205,8 +259,8 @@ fn inv_e1_3_bridge_lifetime_var_becomes_unknown() {
 
 #[test]
 fn inv_e1_4_instantiate_type_exists_and_operates() {
-    use shahin::type_inference::{TypeTerm, TypeVarKind, PrimitiveType};
     use shahin::type_inference::generics::instantiate_type;
+    use shahin::type_inference::{PrimitiveType, TypeTerm, TypeVarKind};
     use std::collections::HashMap;
 
     // T0 = number
@@ -217,14 +271,17 @@ fn inv_e1_4_instantiate_type_exists_and_operates() {
     let input = TypeTerm::Var(TypeVarKind::GenericParam(0));
     let result = instantiate_type(&input, &subst);
 
-    assert_eq!(result, TypeTerm::Primitive(PrimitiveType::Number),
-        "INV-E1-4: instantiate_type() must substitute GenericParam(0) with Number");
+    assert_eq!(
+        result,
+        TypeTerm::Primitive(PrimitiveType::Number),
+        "INV-E1-4: instantiate_type() must substitute GenericParam(0) with Number"
+    );
 }
 
 #[test]
 fn inv_e1_4_instantiate_type_preserves_compound() {
-    use shahin::type_inference::{TypeTerm, TypeVarKind, PrimitiveType, CompoundType};
     use shahin::type_inference::generics::instantiate_type;
+    use shahin::type_inference::{CompoundType, PrimitiveType, TypeTerm, TypeVarKind};
     use std::collections::HashMap;
 
     let mut subst = HashMap::new();
@@ -241,22 +298,26 @@ fn inv_e1_4_instantiate_type_preserves_compound() {
         params: vec![TypeTerm::Primitive(PrimitiveType::Number)],
         ret: Box::new(TypeTerm::Primitive(PrimitiveType::Void)),
     });
-    assert_eq!(result, expected,
-        "INV-E1-4: instantiate_type() must substitute inside compound types");
+    assert_eq!(
+        result, expected,
+        "INV-E1-4: instantiate_type() must substitute inside compound types"
+    );
 }
 
 #[test]
 fn inv_e1_4_instantiate_type_no_subst_returns_original() {
-    use shahin::type_inference::{TypeTerm, TypeVarKind};
     use shahin::type_inference::generics::instantiate_type;
+    use shahin::type_inference::{TypeTerm, TypeVarKind};
     use std::collections::HashMap;
 
     let subst = HashMap::new(); // empty substitution
     let input = TypeTerm::Var(TypeVarKind::GenericParam(0));
     let result = instantiate_type(&input, &subst);
 
-    assert_eq!(result, input,
-        "INV-E1-4: instantiate_type() with empty subst returns original term");
+    assert_eq!(
+        result, input,
+        "INV-E1-4: instantiate_type() with empty subst returns original term"
+    );
 }
 
 // ── INV-E1-5: Deterministic Instance Identity ─────────────────────────
@@ -270,8 +331,10 @@ fn inv_e1_5_same_inputs_produce_same_mangled_name() {
     // Two identical calls produce identical encoding
     let enc1 = shahin_type_encoding(&shahin::semantic::ShahinType::Number);
     let enc2 = shahin_type_encoding(&shahin::semantic::ShahinType::Number);
-    assert_eq!(enc1, enc2,
-        "INV-E1-5: same type must produce same encoding deterministically");
+    assert_eq!(
+        enc1, enc2,
+        "INV-E1-5: same type must produce same encoding deterministically"
+    );
 }
 
 #[test]
@@ -280,8 +343,10 @@ fn inv_e1_5_different_types_produce_different_encodings() {
 
     let enc_num = shahin_type_encoding(&shahin::semantic::ShahinType::Number);
     let enc_str = shahin_type_encoding(&shahin::semantic::ShahinType::Str);
-    assert_ne!(enc_num, enc_str,
-        "INV-E1-5: different types must produce different encodings");
+    assert_ne!(
+        enc_num, enc_str,
+        "INV-E1-5: different types must produce different encodings"
+    );
 }
 
 #[test]
@@ -294,8 +359,10 @@ fn inv_e1_5_generic_struct_encoding_deterministic() {
     );
     let enc1 = shahin_type_encoding(&generic);
     let enc2 = shahin_type_encoding(&generic);
-    assert_eq!(enc1, enc2,
-        "INV-E1-5: generic struct encoding must be deterministic");
+    assert_eq!(
+        enc1, enc2,
+        "INV-E1-5: generic struct encoding must be deterministic"
+    );
 }
 
 // ── INV-E1-6: No Unsolicited ICE at the MIR Boundary ──────────────────
@@ -344,8 +411,10 @@ fn inv_e1_6_untyped_params_reach_mir_without_ice() {
         });
     }));
 
-    assert!(result.is_ok(),
-        "INV-E1-6: untyped params must NOT ICE at the MIR boundary (documented legacy)");
+    assert!(
+        result.is_ok(),
+        "INV-E1-6: untyped params must NOT ICE at the MIR boundary (documented legacy)"
+    );
 }
 
 // ── INV-E1-7: Type Engine Remains Shadow ──────────────────────────────
@@ -358,16 +427,21 @@ fn inv_e1_7_check_errors_come_from_arena_not_type_engine() {
     // A clean program must pass check() successfully.
     // The type engine's shadow comparison is printed but not authoritative.
     let result = shahin::check("دالة foo() { متغير س = 42; }");
-    assert!(result.is_ok(),
-        "INV-E1-7: clean program must pass check(). Got errors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "INV-E1-7: clean program must pass check(). Got errors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn inv_e1_7_type_engine_does_not_override_arena() {
     // Arena detects error: type mismatch
     let result = shahin::check("دالة foo() { متغير س: عدد = \"نص\"; }");
-    assert!(result.is_err(),
-        "INV-E1-7: type mismatch must be caught by Arena authority");
+    assert!(
+        result.is_err(),
+        "INV-E1-7: type mismatch must be caught by Arena authority"
+    );
 }
 
 #[test]
@@ -375,8 +449,10 @@ fn inv_e1_7_shadow_mode_does_not_abort_clean_program() {
     // A program that passes Arena semantic must succeed,
     // even if the shadow type engine disagrees.
     let result = shahin::check("دالة foo() { }");
-    assert!(result.is_ok(),
-        "INV-E1-7: empty function must pass — shadow cannot override Arena");
+    assert!(
+        result.is_ok(),
+        "INV-E1-7: empty function must pass — shadow cannot override Arena"
+    );
 }
 
 // ── Cross-cutting: TypeTerm round-trip integrity ──────────────────────
@@ -384,8 +460,8 @@ fn inv_e1_7_shadow_mode_does_not_abort_clean_program() {
 #[test]
 fn typeterm_primitive_forward_mapping() {
     use shahin::semantic::ShahinType;
-    use shahin::type_inference::{TypeTerm, PrimitiveType};
     use shahin::type_inference::pipeline_bridge::term_to_shahin_type;
+    use shahin::type_inference::{PrimitiveType, TypeTerm};
 
     // Current API: only the forward bridge exists (term_to_shahin_type).
     // No reverse bridge (shahin_type_to_term) is provided/restored.
@@ -399,8 +475,8 @@ fn typeterm_primitive_forward_mapping() {
 #[test]
 fn typeterm_function_forward_mapping() {
     use shahin::semantic::ShahinType;
-    use shahin::type_inference::{TypeTerm, PrimitiveType, CompoundType};
     use shahin::type_inference::pipeline_bridge::term_to_shahin_type;
+    use shahin::type_inference::{CompoundType, PrimitiveType, TypeTerm};
 
     let input = TypeTerm::Compound(CompoundType::Function {
         params: vec![
@@ -413,6 +489,9 @@ fn typeterm_function_forward_mapping() {
         vec![ShahinType::Number, ShahinType::Str],
         Box::new(ShahinType::Boolean),
     );
-    assert_eq!(term_to_shahin_type(&input), expected,
-        "TypeTerm::Function must map element-wise to ShahinType::Function");
+    assert_eq!(
+        term_to_shahin_type(&input),
+        expected,
+        "TypeTerm::Function must map element-wise to ShahinType::Function"
+    );
 }

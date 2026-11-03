@@ -1,4 +1,10 @@
-use crate::ast::{Expression, Statement, Program, VarStatement, ReturnStatement, ExpressionStatement, BlockStatement, ForStatement, FunctionStatement, StructStatement, EnumStatement, Identifier, IntegerLiteral, FloatLiteral, StringLiteral, BooleanLiteral, PrefixExpression, InfixExpression, CallExpression, IfExpression, ArrayLiteral, IndexExpression, StructLiteral, FunctionLiteral, CForStatement, BlockExpression};
+use crate::ast::{
+    ArrayLiteral, BlockExpression, BlockStatement, BooleanLiteral, CForStatement, CallExpression,
+    EnumStatement, Expression, ExpressionStatement, FloatLiteral, ForStatement, FunctionLiteral,
+    FunctionStatement, Identifier, IfExpression, IndexExpression, InfixExpression, IntegerLiteral,
+    PrefixExpression, Program, ReturnStatement, Statement, StringLiteral, StructLiteral,
+    StructStatement, VarStatement,
+};
 use crate::ast_arena::Node;
 use crate::intern::Arena;
 use crate::mir::MirFunction;
@@ -115,11 +121,12 @@ impl CompilerCounters {
             for fv in &sl.fields {
                 self.count_expr_ref(&fv.value);
             }
-        } else if let Some(_) = any.downcast_ref::<Identifier>() {}
-        else if let Some(_) = any.downcast_ref::<IntegerLiteral>() {}
-        else if let Some(_) = any.downcast_ref::<FloatLiteral>() {}
-        else if let Some(_) = any.downcast_ref::<StringLiteral>() {}
-        else if let Some(_) = any.downcast_ref::<BooleanLiteral>() {}
+        } else if let Some(_) = any.downcast_ref::<Identifier>() {
+        } else if let Some(_) = any.downcast_ref::<IntegerLiteral>() {
+        } else if let Some(_) = any.downcast_ref::<FloatLiteral>() {
+        } else if let Some(_) = any.downcast_ref::<StringLiteral>() {
+        } else if let Some(_) = any.downcast_ref::<BooleanLiteral>() {
+        }
     }
 
     pub fn from_mir(functions: &[MirFunction]) -> Self {

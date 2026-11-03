@@ -1,14 +1,14 @@
-use std::collections::{HashMap, HashSet};
 use crate::semantic::{ShahinType, TraitInfo, TraitMethodInfo};
-use crate::symbol_identity::TraitId;
 use crate::symbol_function_registry::FunctionId;
+use crate::symbol_identity::TraitId;
 use crate::trait_checker::normalize_arabic_name;
 use crate::trait_checker::SymbolTraitInfoRegistry;
+use std::collections::{HashMap, HashSet};
 
 /// Result of resolving a method on a generic TypeVar through its trait bounds.
 pub struct TypeVarMethodResolution {
     pub typevar_id: usize,
-    pub trait_name: String, // For diagnostics during transition
+    pub trait_name: String,        // For diagnostics during transition
     pub trait_id: Option<TraitId>, // Canonical trait identifier (I11.0.5 Phase 4.1)
     pub method_name: String,
     pub method_id: Option<FunctionId>, // Canonical method identifier (I11.0.5 Phase 4.1)
@@ -34,9 +34,9 @@ fn resolve_super_trait_method<'a>(
         return Some(method);
     }
     for bound in &trait_info.bounds {
-        if let Some(method) = resolve_super_trait_method(
-            trait_registry, &bound.trait_name, method_name, visited,
-        ) {
+        if let Some(method) =
+            resolve_super_trait_method(trait_registry, &bound.trait_name, method_name, visited)
+        {
             return Some(method);
         }
     }
@@ -66,7 +66,13 @@ pub fn resolve_trait_method_canonical_with_lookup<'a>(
     // Convert trait_name to TraitId using symbol table
     let trait_id = symbol_table.lookup_trait_by_name(trait_name)?;
     let mut visited = HashSet::new();
-    resolve_super_trait_method_canonical(trait_registry, trait_id, method_name, &mut visited, Some(symbol_table))
+    resolve_super_trait_method_canonical(
+        trait_registry,
+        trait_id,
+        method_name,
+        &mut visited,
+        Some(symbol_table),
+    )
 }
 
 /// I11.0.5 Phase 4.4A.1: Legacy function - only used in tests
@@ -82,7 +88,8 @@ pub fn resolve_typevar_method(
     for bound in bounds {
         let normalized = normalize_arabic_name(bound);
         if let Some(method_info) = resolve_trait_method(trait_registry, &normalized, method_name) {
-            let trait_id = trait_registry.get(&normalized)
+            let trait_id = trait_registry
+                .get(&normalized)
                 .and_then(|info| info.trait_id);
             return Some(TypeVarMethodResolution {
                 typevar_id,
@@ -110,7 +117,12 @@ pub fn resolve_typevar_method_canonical_with_lookup(
     let bounds = type_bounds.get(&typevar_id)?;
     for bound in bounds {
         let normalized = normalize_arabic_name(bound);
-        if let Some(method_info) = resolve_trait_method_canonical_with_lookup(trait_registry, &normalized, method_name, symbol_table) {
+        if let Some(method_info) = resolve_trait_method_canonical_with_lookup(
+            trait_registry,
+            &normalized,
+            method_name,
+            symbol_table,
+        ) {
             let trait_id = symbol_table.lookup_trait_by_name(&normalized);
             return Some(TypeVarMethodResolution {
                 typevar_id,
@@ -140,12 +152,19 @@ fn resolve_super_trait_associated_type_name(
         return None;
     }
     let trait_info = trait_registry.get(&normalized)?;
-    if trait_info.associated_types.iter().any(|at| at.name == associated_name) {
+    if trait_info
+        .associated_types
+        .iter()
+        .any(|at| at.name == associated_name)
+    {
         return Some(normalized);
     }
     for bound in &trait_info.bounds {
         if let Some(found) = resolve_super_trait_associated_type_name(
-            trait_registry, &bound.trait_name, associated_name, visited,
+            trait_registry,
+            &bound.trait_name,
+            associated_name,
+            visited,
         ) {
             return Some(found);
         }
@@ -167,7 +186,10 @@ pub fn resolve_typevar_associated_type_name(
         let normalized = normalize_arabic_name(bound);
         let mut visited = HashSet::new();
         if let Some(found) = resolve_super_trait_associated_type_name(
-            trait_registry, &normalized, associated_name, &mut visited,
+            trait_registry,
+            &normalized,
+            associated_name,
+            &mut visited,
         ) {
             return Some(found);
         }
@@ -188,7 +210,11 @@ pub fn resolve_typevar_associated_type_name_canonical(
     for trait_id in bounds {
         let mut visited = HashSet::new();
         if let Some(found) = resolve_super_trait_associated_type_name_canonical(
-            trait_registry, *trait_id, associated_name, &mut visited, symbol_table,
+            trait_registry,
+            *trait_id,
+            associated_name,
+            &mut visited,
+            symbol_table,
         ) {
             return Some(found);
         }
@@ -208,7 +234,11 @@ fn resolve_super_trait_associated_type_name_canonical(
         return None;
     }
     let trait_info = trait_registry.get(&trait_id)?;
-    if trait_info.associated_types.iter().any(|at| at.name == associated_name) {
+    if trait_info
+        .associated_types
+        .iter()
+        .any(|at| at.name == associated_name)
+    {
         if let Some(entry) = symbol_table.get(trait_id.to_symbol_id()) {
             return Some(entry.name.clone());
         }
@@ -218,7 +248,11 @@ fn resolve_super_trait_associated_type_name_canonical(
         let bound_trait_id = symbol_table.lookup_trait_by_name(&bound.trait_name);
         if let Some(bound_id) = bound_trait_id {
             if let Some(found) = resolve_super_trait_associated_type_name_canonical(
-                trait_registry, bound_id, associated_name, visited, symbol_table,
+                trait_registry,
+                bound_id,
+                associated_name,
+                visited,
+                symbol_table,
             ) {
                 return Some(found);
             }
@@ -236,17 +270,23 @@ mod tests {
         TraitInfo {
             name: name.to_string(),
             trait_id: None,
-            methods: methods.into_iter().map(|m| TraitMethodInfo {
-                name: m.to_string(),
-                parameters: vec![],
-                return_type: ShahinType::Void,
-                has_default_impl: false,
-            }).collect(),
+            methods: methods
+                .into_iter()
+                .map(|m| TraitMethodInfo {
+                    name: m.to_string(),
+                    parameters: vec![],
+                    return_type: ShahinType::Void,
+                    has_default_impl: false,
+                })
+                .collect(),
             has_default_impl: false,
-            bounds: super_traits.into_iter().map(|t| crate::ast::TraitBound {
-                trait_name: t.to_string(),
-                generic_args: vec![],
-            }).collect(),
+            bounds: super_traits
+                .into_iter()
+                .map(|t| crate::ast::TraitBound {
+                    trait_name: t.to_string(),
+                    generic_args: vec![],
+                })
+                .collect(),
             where_clause: None,
             is_object_safe: true,
             associated_types: vec![],
@@ -268,7 +308,10 @@ mod tests {
         let mut registry = HashMap::new();
         registry.insert("ب".to_string(), make_trait_info("ب", vec!["صوت"], vec![]));
         registry.insert("ج".to_string(), make_trait_info("ج", vec!["حركة"], vec![]));
-        registry.insert("أ".to_string(), make_trait_info("أ", vec![], vec!["ب", "ج"]));
+        registry.insert(
+            "أ".to_string(),
+            make_trait_info("أ", vec![], vec!["ب", "ج"]),
+        );
         assert!(resolve_trait_method(&registry, "أ", "صوت").is_some());
         assert!(resolve_trait_method(&registry, "أ", "حركة").is_some());
     }
@@ -291,7 +334,10 @@ mod tests {
         registry.insert("د".to_string(), make_trait_info("د", vec!["صوت"], vec![]));
         registry.insert("ب".to_string(), make_trait_info("ب", vec![], vec!["د"]));
         registry.insert("ج".to_string(), make_trait_info("ج", vec![], vec!["د"]));
-        registry.insert("أ".to_string(), make_trait_info("أ", vec![], vec!["ب", "ج"]));
+        registry.insert(
+            "أ".to_string(),
+            make_trait_info("أ", vec![], vec!["ب", "ج"]),
+        );
         let result = resolve_trait_method(&registry, "أ", "صوت");
         assert!(result.is_some(), "Should resolve through diamond");
         assert_eq!(result.unwrap().name, "صوت");
@@ -307,7 +353,10 @@ mod tests {
         let mut type_bounds = HashMap::new();
         type_bounds.insert(0, vec!["أ".to_string()]);
         let result = resolve_typevar_method(0, "صوت", &type_bounds, &registry);
-        assert!(result.is_some(), "Should resolve default method from super trait via typevar bounds");
+        assert!(
+            result.is_some(),
+            "Should resolve default method from super trait via typevar bounds"
+        );
         assert_eq!(result.unwrap().method_name, "صوت");
     }
 
@@ -321,7 +370,11 @@ mod tests {
         assert!(cycle.is_some(), "Should detect cycle A→B→C→A");
         let path = cycle.unwrap();
         assert!(path.len() >= 2);
-        assert_eq!(path[0], path[path.len() - 1], "Cycle should return to start");
+        assert_eq!(
+            path[0],
+            path[path.len() - 1],
+            "Cycle should return to start"
+        );
     }
 
     #[test]
@@ -330,8 +383,14 @@ mod tests {
         registry.insert("د".to_string(), make_trait_info("د", vec![], vec![]));
         registry.insert("ج".to_string(), make_trait_info("ج", vec![], vec!["د"]));
         registry.insert("ب".to_string(), make_trait_info("ب", vec![], vec!["د"]));
-        registry.insert("أ".to_string(), make_trait_info("أ", vec![], vec!["ب", "ج"]));
-        assert!(detect_trait_cycle(&registry).is_none(), "DAG should have no cycles");
+        registry.insert(
+            "أ".to_string(),
+            make_trait_info("أ", vec![], vec!["ب", "ج"]),
+        );
+        assert!(
+            detect_trait_cycle(&registry).is_none(),
+            "DAG should have no cycles"
+        );
     }
 }
 
@@ -386,28 +445,32 @@ fn resolve_super_trait_method_canonical<'a>(
     if !visited.insert(trait_id) {
         return None; // Cycle detected
     }
-    
+
     let trait_info = trait_registry.get(&trait_id)?;
-    
+
     // Check current trait
     if let Some(method) = trait_info.methods.iter().find(|m| m.name == method_name) {
         return Some(method);
     }
-    
+
     // Search super traits if symbol_table is available
     if let Some(sym_table) = symbol_table {
         for bound in &trait_info.bounds {
             let bound_trait_id = sym_table.lookup_trait_by_name(&bound.trait_name);
             if let Some(bound_id) = bound_trait_id {
                 if let Some(method) = resolve_super_trait_method_canonical(
-                    trait_registry, bound_id, method_name, visited, symbol_table
+                    trait_registry,
+                    bound_id,
+                    method_name,
+                    visited,
+                    symbol_table,
                 ) {
                     return Some(method);
                 }
             }
         }
     }
-    
+
     None
 }
 
@@ -422,7 +485,9 @@ pub fn resolve_typevar_method_canonical(
 ) -> Option<TypeVarMethodResolution> {
     let bounds = canonical_type_bounds.get(&typevar_id)?;
     for trait_id in bounds {
-        if let Some(method_info) = resolve_trait_method_canonical(trait_registry, *trait_id, method_name) {
+        if let Some(method_info) =
+            resolve_trait_method_canonical(trait_registry, *trait_id, method_name)
+        {
             return Some(TypeVarMethodResolution {
                 typevar_id,
                 trait_name: String::new(),

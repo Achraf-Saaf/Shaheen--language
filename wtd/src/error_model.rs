@@ -213,23 +213,34 @@ impl ErrorCollection {
     }
 
     pub fn has_errors(&self) -> bool {
-        self.errors.iter().any(|e| e.severity == ErrorSeverity::Error)
+        self.errors
+            .iter()
+            .any(|e| e.severity == ErrorSeverity::Error)
     }
 
     pub fn has_warnings(&self) -> bool {
-        self.errors.iter().any(|e| e.severity == ErrorSeverity::Warning)
+        self.errors
+            .iter()
+            .any(|e| e.severity == ErrorSeverity::Warning)
     }
 
     pub fn error_count(&self) -> usize {
-        self.errors.iter().filter(|e| e.severity == ErrorSeverity::Error).count()
+        self.errors
+            .iter()
+            .filter(|e| e.severity == ErrorSeverity::Error)
+            .count()
     }
 
     pub fn warning_count(&self) -> usize {
-        self.errors.iter().filter(|e| e.severity == ErrorSeverity::Warning).count()
+        self.errors
+            .iter()
+            .filter(|e| e.severity == ErrorSeverity::Warning)
+            .count()
     }
 
     pub fn format(&self) -> String {
-        self.errors.iter()
+        self.errors
+            .iter()
             .map(|e| e.format())
             .collect::<Vec<_>>()
             .join("\n\n")
@@ -278,7 +289,8 @@ mod tests {
             RecoveryStrategy::ExplicitTypeAnnotation,
             RecoveryConfidence::High,
             "docs/errors/E20003.md".to_string(),
-        ).with_span(ErrorSpan {
+        )
+        .with_span(ErrorSpan {
             file: "test.sha".to_string(),
             start_line: 10,
             start_column: 5,
@@ -293,7 +305,7 @@ mod tests {
     #[test]
     fn test_error_collection() {
         let mut collection = ErrorCollection::new();
-        
+
         collection.add_error(CompilerError::new(
             "E20003".to_string(),
             "INV-SEM-02".to_string(),

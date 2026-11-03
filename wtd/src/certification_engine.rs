@@ -219,7 +219,12 @@ pub struct CheckResult {
 }
 
 impl CheckResult {
-    pub fn pass(name: &str, category: Category, detail: impl Into<String>, evidence: impl Into<String>) -> Self {
+    pub fn pass(
+        name: &str,
+        category: Category,
+        detail: impl Into<String>,
+        evidence: impl Into<String>,
+    ) -> Self {
         Self {
             name: name.to_string(),
             category,
@@ -230,7 +235,12 @@ impl CheckResult {
         }
     }
 
-    pub fn fail(name: &str, category: Category, detail: impl Into<String>, evidence: impl Into<String>) -> Self {
+    pub fn fail(
+        name: &str,
+        category: Category,
+        detail: impl Into<String>,
+        evidence: impl Into<String>,
+    ) -> Self {
         Self {
             name: name.to_string(),
             category,
@@ -241,7 +251,12 @@ impl CheckResult {
         }
     }
 
-    pub fn warn(name: &str, category: Category, detail: impl Into<String>, evidence: impl Into<String>) -> Self {
+    pub fn warn(
+        name: &str,
+        category: Category,
+        detail: impl Into<String>,
+        evidence: impl Into<String>,
+    ) -> Self {
         Self {
             name: name.to_string(),
             category,
@@ -319,7 +334,10 @@ pub fn collect_facts(ctx: &CertificationContext) -> Facts {
 fn run_git(sub: &str, args: &[&str], cwd: &Path) -> String {
     let mut full = vec!["git", sub];
     full.extend_from_slice(args);
-    let out = Command::new(full[0]).args(&full[1..]).current_dir(cwd).output();
+    let out = Command::new(full[0])
+        .args(&full[1..])
+        .current_dir(cwd)
+        .output();
     match out {
         Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().to_string(),
         _ => String::new(),
@@ -358,7 +376,13 @@ fn now_string() -> String {
         .unwrap_or(0);
     let days = secs / 86_400;
     let rem = secs % 86_400;
-    format!("{} days since epoch, {:02}:{:02}:{:02} UTC", days, rem / 3600, (rem % 3600) / 60, rem % 60)
+    format!(
+        "{} days since epoch, {:02}:{:02}:{:02} UTC",
+        days,
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
 }
 
 /// Today's date as `YYYY-MM-DD` (civil-from-days, dependency-free).
@@ -411,7 +435,12 @@ impl FnCheck {
         mode: Mode,
         f: fn(&CertificationContext) -> CheckResult,
     ) -> Self {
-        Self { name, category, mode, f }
+        Self {
+            name,
+            category,
+            mode,
+            f,
+        }
     }
 }
 
@@ -477,11 +506,15 @@ impl CertificationLevel {
         match self {
             CertificationLevel::Level0 => "The compiler builds successfully.",
             CertificationLevel::Level1 => "Unit and golden tests pass reliably.",
-            CertificationLevel::Level2 => "Formal invariants, pipeline validators and runtime ABI verified.",
+            CertificationLevel::Level2 => {
+                "Formal invariants, pipeline validators and runtime ABI verified."
+            }
             CertificationLevel::Level3 => "Security, memory and determinism audits pass.",
             CertificationLevel::Level4 => "Builds are reproducible (deterministic IR).",
             CertificationLevel::Level5 => "The compiler compiles itself (self-host/bootstrap).",
-            CertificationLevel::Level6 => "Full test suite, stress, LLVM, runtime and UTF-8 validation pass.",
+            CertificationLevel::Level6 => {
+                "Full test suite, stress, LLVM, runtime and UTF-8 validation pass."
+            }
             CertificationLevel::Level7 => {
                 ">= 1,000,000 fuzz programs, differential (incl. bootstrap) agreement, \
                  reproducible build attested on two platforms, zero known P0 bugs, \
@@ -496,22 +529,46 @@ impl CertificationLevel {
 fn level_gates() -> Vec<(CertificationLevel, Vec<Category>)> {
     vec![
         (CertificationLevel::Level0, vec![Category::Build]),
-        (CertificationLevel::Level1, vec![Category::UnitTests, Category::Golden]),
+        (
+            CertificationLevel::Level1,
+            vec![Category::UnitTests, Category::Golden],
+        ),
         (
             CertificationLevel::Level2,
-            vec![Category::Invariant, Category::Pipeline, Category::RuntimeAbi],
+            vec![
+                Category::Invariant,
+                Category::Pipeline,
+                Category::RuntimeAbi,
+            ],
         ),
         (
             CertificationLevel::Level3,
             vec![Category::Security, Category::Determinism, Category::Memory],
         ),
         (CertificationLevel::Level4, vec![Category::Reproducible]),
-        (CertificationLevel::Level5, vec![Category::SelfHost, Category::Bootstrap]),
+        (
+            CertificationLevel::Level5,
+            vec![Category::SelfHost, Category::Bootstrap],
+        ),
         (
             CertificationLevel::Level6,
-            vec![Category::Stress, Category::Llvm, Category::Runtime, Category::Utf8],
+            vec![
+                Category::Stress,
+                Category::Llvm,
+                Category::Runtime,
+                Category::Utf8,
+            ],
         ),
-        (CertificationLevel::Level7, vec![Category::Fuzz, Category::Differential, Category::Bootstrap, Category::Reproducible, Category::Performance]),
+        (
+            CertificationLevel::Level7,
+            vec![
+                Category::Fuzz,
+                Category::Differential,
+                Category::Bootstrap,
+                Category::Reproducible,
+                Category::Performance,
+            ],
+        ),
     ]
 }
 
@@ -579,17 +636,40 @@ fn weighted_score(results: &[CheckResult], allowed: &[Category]) -> f64 {
 
 pub fn compute_scores(results: &[CheckResult]) -> Scores {
     let all: Vec<Category> = vec![
-        Category::Build, Category::UnitTests, Category::Golden, Category::Stress,
-        Category::Fuzz, Category::Differential, Category::Security, Category::Pipeline,
-        Category::Invariant, Category::RuntimeAbi, Category::Runtime, Category::Determinism,
-        Category::Memory, Category::Utf8, Category::Llvm, Category::SelfHost, Category::Bootstrap,
-        Category::Reproducible, Category::Spec, Category::Performance, Category::ThreadStress,
-        Category::Unicode, Category::HugeFiles, Category::LongCompile,
+        Category::Build,
+        Category::UnitTests,
+        Category::Golden,
+        Category::Stress,
+        Category::Fuzz,
+        Category::Differential,
+        Category::Security,
+        Category::Pipeline,
+        Category::Invariant,
+        Category::RuntimeAbi,
+        Category::Runtime,
+        Category::Determinism,
+        Category::Memory,
+        Category::Utf8,
+        Category::Llvm,
+        Category::SelfHost,
+        Category::Bootstrap,
+        Category::Reproducible,
+        Category::Spec,
+        Category::Performance,
+        Category::ThreadStress,
+        Category::Unicode,
+        Category::HugeFiles,
+        Category::LongCompile,
     ];
     let security_cats = vec![Category::Security, Category::Memory, Category::Determinism];
     let stability_cats = vec![
-        Category::UnitTests, Category::Golden, Category::Stress, Category::Invariant,
-        Category::Pipeline, Category::RuntimeAbi, Category::Runtime,
+        Category::UnitTests,
+        Category::Golden,
+        Category::Stress,
+        Category::Invariant,
+        Category::Pipeline,
+        Category::RuntimeAbi,
+        Category::Runtime,
     ];
     let reliability_cats: Vec<Category> = all
         .iter()
@@ -660,11 +740,7 @@ impl From<&CheckResult> for CheckDto {
     }
 }
 
-pub fn build_output(
-    facts: &Facts,
-    mode: Mode,
-    results: &[CheckResult],
-) -> CertificationOutput {
+pub fn build_output(facts: &Facts, mode: Mode, results: &[CheckResult]) -> CertificationOutput {
     let scores = compute_scores(results);
     let level = determine_level(results);
     let overall = if results.iter().any(|r| r.status == Status::Fail) {
@@ -743,38 +819,183 @@ impl CertificationEngine {
 /// checks (build) run first.
 pub fn builtin_checks() -> Vec<Box<dyn CertificationCheck>> {
     vec![
-        Box::new(FnCheck::new("build", Category::Build, Mode::Fast, check_build)),
-        Box::new(FnCheck::new("unit_tests", Category::UnitTests, Mode::Fast, check_unit_tests)),
-        Box::new(FnCheck::new("golden", Category::Golden, Mode::Fast, check_golden)),
-        Box::new(FnCheck::new("invariant_audit", Category::Invariant, Mode::Fast, check_invariant_audit)),
-        Box::new(FnCheck::new("pipeline_validator", Category::Pipeline, Mode::Fast, check_pipeline_validator)),
-        Box::new(FnCheck::new("runtime_abi", Category::RuntimeAbi, Mode::Fast, check_runtime_abi)),
-        Box::new(FnCheck::new("determinism", Category::Determinism, Mode::Fast, check_determinism)),
-        Box::new(FnCheck::new("security", Category::Security, Mode::Fast, check_security)),
-        Box::new(FnCheck::new("memory", Category::Memory, Mode::Fast, check_memory)),
+        Box::new(FnCheck::new(
+            "build",
+            Category::Build,
+            Mode::Fast,
+            check_build,
+        )),
+        Box::new(FnCheck::new(
+            "unit_tests",
+            Category::UnitTests,
+            Mode::Fast,
+            check_unit_tests,
+        )),
+        Box::new(FnCheck::new(
+            "golden",
+            Category::Golden,
+            Mode::Fast,
+            check_golden,
+        )),
+        Box::new(FnCheck::new(
+            "invariant_audit",
+            Category::Invariant,
+            Mode::Fast,
+            check_invariant_audit,
+        )),
+        Box::new(FnCheck::new(
+            "pipeline_validator",
+            Category::Pipeline,
+            Mode::Fast,
+            check_pipeline_validator,
+        )),
+        Box::new(FnCheck::new(
+            "runtime_abi",
+            Category::RuntimeAbi,
+            Mode::Fast,
+            check_runtime_abi,
+        )),
+        Box::new(FnCheck::new(
+            "determinism",
+            Category::Determinism,
+            Mode::Fast,
+            check_determinism,
+        )),
+        Box::new(FnCheck::new(
+            "security",
+            Category::Security,
+            Mode::Fast,
+            check_security,
+        )),
+        Box::new(FnCheck::new(
+            "memory",
+            Category::Memory,
+            Mode::Fast,
+            check_memory,
+        )),
         // ── Release mode ──
-        Box::new(FnCheck::new("full_test_suite", Category::UnitTests, Mode::Release, check_full_test_suite)),
-        Box::new(FnCheck::new("stress_tests", Category::Stress, Mode::Release, check_stress)),
-        Box::new(FnCheck::new("utf8", Category::Utf8, Mode::Release, check_utf8)),
-        Box::new(FnCheck::new("llvm", Category::Llvm, Mode::Release, check_llvm)),
-        Box::new(FnCheck::new("runtime", Category::Runtime, Mode::Release, check_runtime)),
-        Box::new(FnCheck::new("self_host", Category::SelfHost, Mode::Release, check_self_host)),
-        Box::new(FnCheck::new("bootstrap", Category::Bootstrap, Mode::Release, check_bootstrap)),
-        Box::new(FnCheck::new("reproducible", Category::Reproducible, Mode::Release, check_reproducible)),
-        Box::new(FnCheck::new("spec", Category::Spec, Mode::Release, check_spec)),
+        Box::new(FnCheck::new(
+            "full_test_suite",
+            Category::UnitTests,
+            Mode::Release,
+            check_full_test_suite,
+        )),
+        Box::new(FnCheck::new(
+            "stress_tests",
+            Category::Stress,
+            Mode::Release,
+            check_stress,
+        )),
+        Box::new(FnCheck::new(
+            "utf8",
+            Category::Utf8,
+            Mode::Release,
+            check_utf8,
+        )),
+        Box::new(FnCheck::new(
+            "llvm",
+            Category::Llvm,
+            Mode::Release,
+            check_llvm,
+        )),
+        Box::new(FnCheck::new(
+            "runtime",
+            Category::Runtime,
+            Mode::Release,
+            check_runtime,
+        )),
+        Box::new(FnCheck::new(
+            "self_host",
+            Category::SelfHost,
+            Mode::Release,
+            check_self_host,
+        )),
+        Box::new(FnCheck::new(
+            "bootstrap",
+            Category::Bootstrap,
+            Mode::Release,
+            check_bootstrap,
+        )),
+        Box::new(FnCheck::new(
+            "reproducible",
+            Category::Reproducible,
+            Mode::Release,
+            check_reproducible,
+        )),
+        Box::new(FnCheck::new(
+            "spec",
+            Category::Spec,
+            Mode::Release,
+            check_spec,
+        )),
         // ── Full mode ──
         Box::new(FnCheck::new("fuzz", Category::Fuzz, Mode::Full, check_fuzz)),
-        Box::new(FnCheck::new("differential", Category::Differential, Mode::Full, check_differential)),
-        Box::new(FnCheck::new("differential_bootstrap", Category::Differential, Mode::Full, check_differential_bootstrap)),
-        Box::new(FnCheck::new("p0_bugs", Category::Security, Mode::Full, check_p0_bugs)),
-        Box::new(FnCheck::new("proof_coverage", Category::Invariant, Mode::Full, check_proof_coverage)),
-        Box::new(FnCheck::new("multi_platform", Category::Reproducible, Mode::Full, check_multi_platform)),
-        Box::new(FnCheck::new("bootstrap_multiple", Category::Bootstrap, Mode::Full, check_bootstrap_multiple)),
-        Box::new(FnCheck::new("performance", Category::Performance, Mode::Full, check_performance)),
-        Box::new(FnCheck::new("thread_stress", Category::ThreadStress, Mode::Full, check_thread_stress)),
-        Box::new(FnCheck::new("unicode", Category::Unicode, Mode::Full, check_unicode)),
-        Box::new(FnCheck::new("huge_files", Category::HugeFiles, Mode::Full, check_huge_files)),
-        Box::new(FnCheck::new("long_compile", Category::LongCompile, Mode::Full, check_long_compile)),
+        Box::new(FnCheck::new(
+            "differential",
+            Category::Differential,
+            Mode::Full,
+            check_differential,
+        )),
+        Box::new(FnCheck::new(
+            "differential_bootstrap",
+            Category::Differential,
+            Mode::Full,
+            check_differential_bootstrap,
+        )),
+        Box::new(FnCheck::new(
+            "p0_bugs",
+            Category::Security,
+            Mode::Full,
+            check_p0_bugs,
+        )),
+        Box::new(FnCheck::new(
+            "proof_coverage",
+            Category::Invariant,
+            Mode::Full,
+            check_proof_coverage,
+        )),
+        Box::new(FnCheck::new(
+            "multi_platform",
+            Category::Reproducible,
+            Mode::Full,
+            check_multi_platform,
+        )),
+        Box::new(FnCheck::new(
+            "bootstrap_multiple",
+            Category::Bootstrap,
+            Mode::Full,
+            check_bootstrap_multiple,
+        )),
+        Box::new(FnCheck::new(
+            "performance",
+            Category::Performance,
+            Mode::Full,
+            check_performance,
+        )),
+        Box::new(FnCheck::new(
+            "thread_stress",
+            Category::ThreadStress,
+            Mode::Full,
+            check_thread_stress,
+        )),
+        Box::new(FnCheck::new(
+            "unicode",
+            Category::Unicode,
+            Mode::Full,
+            check_unicode,
+        )),
+        Box::new(FnCheck::new(
+            "huge_files",
+            Category::HugeFiles,
+            Mode::Full,
+            check_huge_files,
+        )),
+        Box::new(FnCheck::new(
+            "long_compile",
+            Category::LongCompile,
+            Mode::Full,
+            check_long_compile,
+        )),
     ]
 }
 
@@ -783,7 +1004,11 @@ pub fn builtin_checks() -> Vec<Box<dyn CertificationCheck>> {
 // ════════════════════════════════════════════════════════════════════
 
 fn run_command(args: &[&str], cwd: &Path) -> (i32, String, String) {
-    match Command::new(args[0]).args(&args[1..]).current_dir(cwd).output() {
+    match Command::new(args[0])
+        .args(&args[1..])
+        .current_dir(cwd)
+        .output()
+    {
         Ok(o) => (
             o.status.code().unwrap_or(1),
             String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -799,10 +1024,7 @@ fn run_self_subcommand(ctx: &CertificationContext, sub: &str) -> (i32, String) {
         Ok(e) => e,
         Err(_) => return (1, "cannot locate current executable".to_string()),
     };
-    let (code, out, err) = run_command(
-        &[exe.to_str().unwrap_or("xtask"), sub],
-        &ctx.project_root,
-    );
+    let (code, out, err) = run_command(&[exe.to_str().unwrap_or("xtask"), sub], &ctx.project_root);
     (code, format!("{}\n{}", out, err))
 }
 
@@ -878,7 +1100,13 @@ fn check_unit_tests(ctx: &CertificationContext) -> CheckResult {
 fn check_golden(ctx: &CertificationContext) -> CheckResult {
     let (_, out, err) = run_command(
         &[
-            "cargo", "test", "--test", "certification", "--test", "golden_test", "--quiet",
+            "cargo",
+            "test",
+            "--test",
+            "certification",
+            "--test",
+            "golden_test",
+            "--quiet",
         ],
         &ctx.project_root,
     );
@@ -895,7 +1123,10 @@ fn check_golden(ctx: &CertificationContext) -> CheckResult {
             "golden",
             Category::Golden,
             "golden/certification programs mismatched",
-            format!("{} tests passed; see `cargo test --test certification`", passed),
+            format!(
+                "{} tests passed; see `cargo test --test certification`",
+                passed
+            ),
         )
     }
 }
@@ -958,7 +1189,11 @@ fn check_runtime_abi(ctx: &CertificationContext) -> CheckResult {
             "runtime_abi",
             Category::RuntimeAbi,
             "runtime ABI violation",
-            format!("{} violation(s); first: {}", errors.len(), errors.first().unwrap_or(&String::new())),
+            format!(
+                "{} violation(s); first: {}",
+                errors.len(),
+                errors.first().unwrap_or(&String::new())
+            ),
         )
     }
 }
@@ -1044,7 +1279,12 @@ fn check_full_test_suite(ctx: &CertificationContext) -> CheckResult {
 fn check_stress(ctx: &CertificationContext) -> CheckResult {
     let (_, out, err) = run_command(
         &[
-            "cargo", "test", "--test", "quality_stress_projects", "--test", "stress_recursion",
+            "cargo",
+            "test",
+            "--test",
+            "quality_stress_projects",
+            "--test",
+            "stress_recursion",
             "--quiet",
         ],
         &ctx.project_root,
@@ -1062,7 +1302,10 @@ fn check_stress(ctx: &CertificationContext) -> CheckResult {
             "stress_tests",
             Category::Stress,
             "stress tests failed",
-            format!("{} tests passed; run `cargo test --test quality_stress_projects`", passed),
+            format!(
+                "{} tests passed; run `cargo test --test quality_stress_projects`",
+                passed
+            ),
         )
     }
 }
@@ -1101,7 +1344,11 @@ fn check_utf8(_ctx: &CertificationContext) -> CheckResult {
             "utf8",
             Category::Utf8,
             "Arabic diagnostics are valid UTF-8 with no replacement characters",
-            format!("{} sources, {} diagnostics rendered cleanly", sources.len(), total_diagnostics),
+            format!(
+                "{} sources, {} diagnostics rendered cleanly",
+                sources.len(),
+                total_diagnostics
+            ),
         )
     } else {
         CheckResult::fail(
@@ -1139,7 +1386,12 @@ fn check_llvm(_ctx: &CertificationContext) -> CheckResult {
             format!("old+arena pipelines produced IR ({} chars)", ir_len),
         )
     } else {
-        CheckResult::fail("llvm", Category::Llvm, "LLVM IR generation failed", issues.join("; "))
+        CheckResult::fail(
+            "llvm",
+            Category::Llvm,
+            "LLVM IR generation failed",
+            issues.join("; "),
+        )
     }
 }
 
@@ -1157,7 +1409,10 @@ fn check_runtime(ctx: &CertificationContext) -> CheckResult {
     }
     let bin = ctx.binary();
     let (code, _, err) = run_command(
-        &[bin.to_str().unwrap_or("shahin"), file.to_str().unwrap_or_default()],
+        &[
+            bin.to_str().unwrap_or("shahin"),
+            file.to_str().unwrap_or_default(),
+        ],
         &ctx.project_root,
     );
     if code == 0 {
@@ -1165,7 +1420,10 @@ fn check_runtime(ctx: &CertificationContext) -> CheckResult {
             "runtime",
             Category::Runtime,
             "end-to-end compile + execute succeeded",
-            format!("{} exited 0 (program compiled to exe and ran)", bin.display()),
+            format!(
+                "{} exited 0 (program compiled to exe and ran)",
+                bin.display()
+            ),
         )
     } else {
         CheckResult::fail(
@@ -1189,7 +1447,10 @@ fn check_self_host(ctx: &CertificationContext) -> CheckResult {
         );
     }
     let (code, _, err) = run_command(
-        &[bin.to_str().unwrap_or("shahin"), file.to_str().unwrap_or_default()],
+        &[
+            bin.to_str().unwrap_or("shahin"),
+            file.to_str().unwrap_or_default(),
+        ],
         &ctx.project_root,
     );
     if code == 0 {
@@ -1221,11 +1482,17 @@ fn check_bootstrap(ctx: &CertificationContext) -> CheckResult {
         );
     }
     let (c1, _, e1) = run_command(
-        &[bin.to_str().unwrap_or("shahin"), file.to_str().unwrap_or_default()],
+        &[
+            bin.to_str().unwrap_or("shahin"),
+            file.to_str().unwrap_or_default(),
+        ],
         &ctx.project_root,
     );
     let (c2, _, e2) = run_command(
-        &[bin.to_str().unwrap_or("shahin"), file.to_str().unwrap_or_default()],
+        &[
+            bin.to_str().unwrap_or("shahin"),
+            file.to_str().unwrap_or_default(),
+        ],
         &ctx.project_root,
     );
     if c1 == 0 && c2 == 0 {
@@ -1240,7 +1507,12 @@ fn check_bootstrap(ctx: &CertificationContext) -> CheckResult {
             "bootstrap",
             Category::Bootstrap,
             "bootstrap compile failed",
-            format!("run1={}, run2={}; err: {}", c1, c2, tail(&format!("{}\n{}", e1, e2))),
+            format!(
+                "run1={}, run2={}; err: {}",
+                c1,
+                c2,
+                tail(&format!("{}\n{}", e1, e2))
+            ),
         )
     }
 }
@@ -1318,7 +1590,11 @@ fn check_spec(ctx: &CertificationContext) -> CheckResult {
 // ════════════════════════════════════════════════════════════════════
 
 fn check_fuzz(ctx: &CertificationContext) -> CheckResult {
-    let default_iters = if ctx.mode == Mode::Full { 1_000_000usize } else { 1000 };
+    let default_iters = if ctx.mode == Mode::Full {
+        1_000_000usize
+    } else {
+        1000
+    };
     let iterations = if ctx.fuzz_iterations > 0 {
         ctx.fuzz_iterations
     } else {
@@ -1358,7 +1634,10 @@ fn check_fuzz(ctx: &CertificationContext) -> CheckResult {
             "fuzz",
             Category::Fuzz,
             "random program fuzzing found no crashes or hangs",
-            format!("{} compiled, {} rejected, 0 crashes ({} iterations)", compiled, rejected, iterations),
+            format!(
+                "{} compiled, {} rejected, 0 crashes ({} iterations)",
+                compiled, rejected, iterations
+            ),
         )
     } else {
         CheckResult::fail(
@@ -1423,7 +1702,10 @@ fn check_bootstrap_multiple(ctx: &CertificationContext) -> CheckResult {
     let mut codes = Vec::new();
     for _ in 0..3 {
         let (code, _, _) = run_command(
-            &[bin.to_str().unwrap_or("shahin"), file.to_str().unwrap_or_default()],
+            &[
+                bin.to_str().unwrap_or("shahin"),
+                file.to_str().unwrap_or_default(),
+            ],
             &ctx.project_root,
         );
         codes.push(code);
@@ -1503,9 +1785,7 @@ fn check_thread_stress(_ctx: &CertificationContext) -> CheckResult {
     const PROGRAM: &str = "دالة الرئيسيه() -> رقم { متغير أ = 1; متغير ب = 2; رجع أ + ب }";
     let handles: Vec<_> = (0..8)
         .map(|_| {
-            std::thread::spawn(|| {
-                catch_unwind(AssertUnwindSafe(|| crate::check(PROGRAM))).is_ok()
-            })
+            std::thread::spawn(|| catch_unwind(AssertUnwindSafe(|| crate::check(PROGRAM))).is_ok())
         })
         .collect();
     let all_ok = handles.into_iter().all(|h| h.join().unwrap_or(false));
@@ -1604,7 +1884,10 @@ fn check_long_compile(ctx: &CertificationContext) -> CheckResult {
     }
     let start = Instant::now();
     let (code, _, err) = run_command(
-        &[bin.to_str().unwrap_or("shahin"), file.to_str().unwrap_or_default()],
+        &[
+            bin.to_str().unwrap_or("shahin"),
+            file.to_str().unwrap_or_default(),
+        ],
         &ctx.project_root,
     );
     let ms = start.elapsed().as_millis();
@@ -1649,7 +1932,10 @@ fn check_differential_bootstrap(ctx: &CertificationContext) -> CheckResult {
     let mut hashes: Vec<String> = Vec::new();
     for run in 1..=2 {
         let (code, _, err) = run_command(
-            &[bin.to_str().unwrap_or("shahin"), file.to_str().unwrap_or_default()],
+            &[
+                bin.to_str().unwrap_or("shahin"),
+                file.to_str().unwrap_or_default(),
+            ],
             &ctx.project_root,
         );
         hashes.push(hash_file_if_exists(&exe));
@@ -1663,7 +1949,13 @@ fn check_differential_bootstrap(ctx: &CertificationContext) -> CheckResult {
             );
         }
     }
-    let short = |h: &str| if h.len() >= 16 { h[..16].to_string() } else { h.to_string() };
+    let short = |h: &str| {
+        if h.len() >= 16 {
+            h[..16].to_string()
+        } else {
+            h.to_string()
+        }
+    };
     let h1 = hashes.first().map(String::as_str).unwrap_or_default();
     let h2 = hashes.get(1).map(String::as_str).unwrap_or_default();
     if !h1.is_empty() && h1 == h2 {
@@ -1705,8 +1997,16 @@ fn check_p0_bugs(ctx: &CertificationContext) -> CheckResult {
             continue;
         }
         total += 1;
-        let status = entry.lines().find(|l| l.contains("**Status:**")).unwrap_or("").to_string();
-        let severity = entry.lines().find(|l| l.contains("**Severity:**")).unwrap_or("").to_string();
+        let status = entry
+            .lines()
+            .find(|l| l.contains("**Status:**"))
+            .unwrap_or("")
+            .to_string();
+        let severity = entry
+            .lines()
+            .find(|l| l.contains("**Severity:**"))
+            .unwrap_or("")
+            .to_string();
         let fixed = status.contains("FIXED") || status.contains("Fixed");
         let high = severity.contains("High") || severity.contains("P0");
         if !fixed && high {
@@ -1747,10 +2047,12 @@ fn check_proof_coverage(ctx: &CertificationContext) -> CheckResult {
         }
     };
     let expected = [
-        "INV-CG", "INV-DO", "INV-L", "INV-M", "INV-S",
-        "INV-SP", "INV-TM", "INV-VC", "INV-VT",
+        "INV-CG", "INV-DO", "INV-L", "INV-M", "INV-S", "INV-SP", "INV-TM", "INV-VC", "INV-VT",
     ];
-    let cards = content.lines().filter(|l| l.starts_with("### INV-")).count();
+    let cards = content
+        .lines()
+        .filter(|l| l.starts_with("### INV-"))
+        .count();
     let present: Vec<&str> = expected
         .iter()
         .copied()
@@ -1794,10 +2096,26 @@ fn check_multi_platform(ctx: &CertificationContext) -> CheckResult {
             if p.extension().map_or(false, |x| x == "json") {
                 if let Ok(content) = fs::read_to_string(&p) {
                     if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
-                        let plat = v.get("platform").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                        let c = v.get("git_commit").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                        let mode = v.get("mode").and_then(|x| x.as_str()).unwrap_or("").to_string();
-                        let overall = v.get("overall").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let plat = v
+                            .get("platform")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let c = v
+                            .get("git_commit")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let mode = v
+                            .get("mode")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let overall = v
+                            .get("overall")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string();
                         if !plat.is_empty()
                             && plat != current
                             && c == commit
@@ -1812,7 +2130,11 @@ fn check_multi_platform(ctx: &CertificationContext) -> CheckResult {
             }
         }
     }
-    let short = if commit.len() > 8 { &commit[..8] } else { &commit };
+    let short = if commit.len() > 8 {
+        &commit[..8]
+    } else {
+        &commit
+    };
     match other_platform {
         Some(p) => CheckResult::pass(
             "multi_platform",
@@ -1897,7 +2219,8 @@ fn sha256_compress(state: &mut [u32; 8], chunk: &[u8]) {
 /// SHA-256 digest of `data`.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
     ];
     let len = data.len();
     let mut message = data.to_vec();
@@ -1905,7 +2228,8 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     while message.len() % 64 != 56 {
         message.push(0);
     }
-    message.extend_from_slice(&(len as u64).to_be_bytes());
+    // SHA-256 length field is the message length in BITS, not bytes.
+    message.extend_from_slice(&((len as u64).wrapping_mul(8)).to_be_bytes());
     for chunk in message.chunks_exact(64) {
         sha256_compress(&mut state, chunk);
     }
@@ -1965,26 +2289,61 @@ pub fn to_markdown(output: &CertificationOutput) -> String {
     md.push_str("# SHAHIN COMPILER CERTIFICATION\n\n");
     md.push_str("| Field | Value |\n");
     md.push_str("|-------|-------|\n");
-    md.push_str(&format!("| Compiler Version | {} |\n", output.compiler_version));
-    md.push_str(&format!("| Git Commit | {} {} |\n", output.git_commit, if output.git_dirty { "(dirty)" } else { "(clean)" }));
+    md.push_str(&format!(
+        "| Compiler Version | {} |\n",
+        output.compiler_version
+    ));
+    md.push_str(&format!(
+        "| Git Commit | {} {} |\n",
+        output.git_commit,
+        if output.git_dirty {
+            "(dirty)"
+        } else {
+            "(clean)"
+        }
+    ));
     md.push_str(&format!("| Build Time | {} |\n", output.build_time));
     md.push_str(&format!("| LLVM Version | {} |\n", output.llvm_version));
     md.push_str(&format!("| Runtime ABI | {} |\n", output.runtime_version));
     md.push_str(&format!("| Spec Version | {} |\n", output.spec_version));
-    md.push_str(&format!("| SHA-256 Compiler | `{}` |\n", output.sha256_compiler));
-    md.push_str(&format!("| SHA-256 Runtime | `{}` |\n", output.sha256_runtime));
-    md.push_str(&format!("| Certificate Version | {} |\n", output.certificate_version));
+    md.push_str(&format!(
+        "| SHA-256 Compiler | `{}` |\n",
+        output.sha256_compiler
+    ));
+    md.push_str(&format!(
+        "| SHA-256 Runtime | `{}` |\n",
+        output.sha256_runtime
+    ));
+    md.push_str(&format!(
+        "| Certificate Version | {} |\n",
+        output.certificate_version
+    ));
     md.push_str("\n## Result\n\n");
-    md.push_str(&format!("- **Certification Level: Level {} — {}**\n", output.level, output.level_label));
+    md.push_str(&format!(
+        "- **Certification Level: Level {} — {}**\n",
+        output.level, output.level_label
+    ));
     md.push_str(&format!("- Overall: **{}**\n\n", output.overall));
 
     md.push_str("## Scores\n\n");
     md.push_str("| Score | Value |\n");
     md.push_str("|-------|-------|\n");
-    md.push_str(&format!("| Compiler Trust Score | {:.2}/100 |\n", output.trust_score));
-    md.push_str(&format!("| Compiler Security Score | {:.2}/100 |\n", output.security_score));
-    md.push_str(&format!("| Compiler Stability Score | {:.2}/100 |\n", output.stability_score));
-    md.push_str(&format!("| Compiler Reliability Score | {:.2}/100 |\n\n", output.reliability_score));
+    md.push_str(&format!(
+        "| Compiler Trust Score | {:.2}/100 |\n",
+        output.trust_score
+    ));
+    md.push_str(&format!(
+        "| Compiler Security Score | {:.2}/100 |\n",
+        output.security_score
+    ));
+    md.push_str(&format!(
+        "| Compiler Stability Score | {:.2}/100 |\n",
+        output.stability_score
+    ));
+    md.push_str(&format!(
+        "| Compiler Reliability Score | {:.2}/100 |\n\n",
+        output.reliability_score
+    ));
 
     md.push_str("## Checks\n\n");
     md.push_str("| Status | Category | Check | Detail | Evidence | Duration |\n");
@@ -1995,7 +2354,9 @@ pub fn to_markdown(output: &CertificationOutput) -> String {
             c.status, c.category, c.name, c.detail, c.evidence, c.duration_ms
         ));
     }
-    md.push_str("\n---\n\n*Auto-generated by `cargo run --bin xtask -- certify`. Do not edit manually.*\n");
+    md.push_str(
+        "\n---\n\n*Auto-generated by `cargo run --bin xtask -- certify`. Do not edit manually.*\n",
+    );
     md
 }
 
@@ -2065,7 +2426,11 @@ th {{ background: #f3f4f6; }}
         compiler_version = output.compiler_version,
         git_commit = output.git_commit,
         mode = output.mode,
-        badge_class = if output.overall == "PASS" { "pass" } else { "fail" },
+        badge_class = if output.overall == "PASS" {
+            "pass"
+        } else {
+            "fail"
+        },
         level = output.level,
         level_label = output.level_label,
         trust_score = output.trust_score,
@@ -2101,7 +2466,10 @@ pub fn certify(mode: Mode, project_root: &Path, fuzz_iterations: usize) -> i32 {
     };
 
     println!("╔═══════════════════════════════════════════════════╗");
-    println!("║     SHAHIN COMPILER CERTIFICATION ({})     ║", mode.label().to_uppercase());
+    println!(
+        "║     SHAHIN COMPILER CERTIFICATION ({})     ║",
+        mode.label().to_uppercase()
+    );
     println!("╚═══════════════════════════════════════════════════╝");
 
     // Release/full modes certify against the release binary: build it first
@@ -2134,7 +2502,10 @@ pub fn certify(mode: Mode, project_root: &Path, fuzz_iterations: usize) -> i32 {
     }
 
     println!();
-    println!("  Certification Level: Level {} — {}", output.level, output.level_label);
+    println!(
+        "  Certification Level: Level {} — {}",
+        output.level, output.level_label
+    );
     println!("  Trust Score: {:.2}/100", output.trust_score);
     println!("  Security Score: {:.2}/100", output.security_score);
     println!("  Stability Score: {:.2}/100", output.stability_score);
@@ -2156,7 +2527,10 @@ pub fn certify(mode: Mode, project_root: &Path, fuzz_iterations: usize) -> i32 {
     }
 
     if !failed {
-        println!("✅ Certification PASSED — Level {} ({})", output.level, output.level_label);
+        println!(
+            "✅ Certification PASSED — Level {} ({})",
+            output.level, output.level_label
+        );
         0
     } else {
         eprintln!("❌ Certification FAILED — see certs/CERTIFICATE.md for details");
@@ -2188,7 +2562,10 @@ pub fn enforce_baselines(path: &Path, mode: Mode, output: &CertificationOutput) 
     for (name, val) in current {
         match baseline.get(name).and_then(|v| v.as_f64()) {
             Some(prev) if val < prev - 1e-9 => {
-                regressions.push(format!("{}: {:.2} < baseline {:.2} (mode={})", name, val, prev, mode_key));
+                regressions.push(format!(
+                    "{}: {:.2} < baseline {:.2} (mode={})",
+                    name, val, prev, mode_key
+                ));
             }
             Some(prev) => {
                 if val > prev + 1e-9 {
@@ -2203,7 +2580,10 @@ pub fn enforce_baselines(path: &Path, mode: Mode, output: &CertificationOutput) 
 
     doc.insert(mode_key.clone(), serde_json::Value::Object(baseline));
     let _ = fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
-    let _ = fs::write(path, serde_json::to_string_pretty(&serde_json::Value::Object(doc)).unwrap_or_default());
+    let _ = fs::write(
+        path,
+        serde_json::to_string_pretty(&serde_json::Value::Object(doc)).unwrap_or_default(),
+    );
     regressions
 }
 
@@ -2218,9 +2598,14 @@ pub fn certify_history(project_root: &Path) -> i32 {
             if p.extension().map_or(false, |x| x == "json") {
                 if let Ok(content) = fs::read_to_string(&p) {
                     if let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) {
-                        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                        let s =
+                            |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
                         let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).unwrap_or(0.0);
-                        let date = p.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+                        let date = p
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("")
+                            .to_string();
                         entries.push((
                             date,
                             s("compiler_version"),
@@ -2241,11 +2626,23 @@ pub fn certify_history(project_root: &Path) -> i32 {
     println!();
     println!("  SHAHIN CERTIFICATION HISTORY");
     println!("  ============================");
-    println!("  {:<12} {:<10} {:<8} {:>6} {:>8} {:>9} {:>9} {:>10}  {}",
-        "Date", "Version", "Mode", "Level", "Trust", "Security", "Stability", "Reliability", "Overall");
+    println!(
+        "  {:<12} {:<10} {:<8} {:>6} {:>8} {:>9} {:>9} {:>10}  {}",
+        "Date",
+        "Version",
+        "Mode",
+        "Level",
+        "Trust",
+        "Security",
+        "Stability",
+        "Reliability",
+        "Overall"
+    );
     for (date, ver, mode, level, t, sec, st, rel, overall) in &entries {
-        println!("  {:<12} {:<10} {:<8} {:>6} {:>8.2} {:>9.2} {:>9.2} {:>10.2}  {}",
-            date, ver, mode, level, t, sec, st, rel, overall);
+        println!(
+            "  {:<12} {:<10} {:<8} {:>6} {:>8.2} {:>9.2} {:>9.2} {:>10.2}  {}",
+            date, ver, mode, level, t, sec, st, rel, overall
+        );
     }
     println!();
     if entries.is_empty() {
@@ -2279,7 +2676,10 @@ pub fn write_artifacts(ctx: &CertificationContext, output: &CertificationOutput,
     } else {
         hmac_sha256_hex(key.as_bytes(), json.as_bytes())
     };
-    let _ = fs::write(dir.join("CERTIFICATE.sig"), format!("hmac_sha256:{} mode={}\n", sig, output.mode));
+    let _ = fs::write(
+        dir.join("CERTIFICATE.sig"),
+        format!("hmac_sha256:{} mode={}\n", sig, output.mode),
+    );
 
     // Root-level pointer to the latest certificate.
     let summary = format!(
@@ -2290,19 +2690,23 @@ pub fn write_artifacts(ctx: &CertificationContext, output: &CertificationOutput,
          - Git commit: `{}`\n\
          - Full details: `certs/CERTIFICATE.md` / `certs/CERTIFICATE.json`\n\
          - Auto-generated by `cargo run --bin xtask -- certify`. Do not edit manually.\n",
-        output.level,
-        output.level_label,
-        output.overall,
-        output.trust_score,
-        output.git_commit,
+        output.level, output.level_label, output.overall, output.trust_score, output.git_commit,
     );
     let _ = fs::write(ctx.project_root.join("CERTIFICATE.md"), summary);
 
-    let artifact_names = ["CERTIFICATE.json", "CERTIFICATE.toml", "CERTIFICATE.md", "CERTIFICATE.sig"];
+    let artifact_names = [
+        "CERTIFICATE.json",
+        "CERTIFICATE.toml",
+        "CERTIFICATE.md",
+        "CERTIFICATE.sig",
+    ];
     if html {
         println!("  📄 Wrote certs/release_report.html");
     }
-    println!("  📄 Wrote {}", artifact_names.map(|n| format!("certs/{}", n)).join(", "));
+    println!(
+        "  📄 Wrote {}",
+        artifact_names.map(|n| format!("certs/{}", n)).join(", ")
+    );
     println!("  📄 Wrote CERTIFICATE.md (root summary)");
 
     // Historical certification: one snapshot per day under certs/history/.
@@ -2332,13 +2736,22 @@ pub fn doctor(project_root: &Path) -> i32 {
         Ok(p) if !p.is_empty() && Path::new(&p).exists() => {
             let clang = Path::new(&p).join("bin/clang.exe");
             let (code, _, _) = if clang.exists() {
-                run_command(&[clang.to_str().unwrap_or("clang"), "--version"], project_root)
+                run_command(
+                    &[clang.to_str().unwrap_or("clang"), "--version"],
+                    project_root,
+                )
             } else {
                 run_command(&["clang", "--version"], project_root)
             };
-            (code == 0, format!("LLVM_SYS_180_PREFIX={} (clang exit {})", p, code))
+            (
+                code == 0,
+                format!("LLVM_SYS_180_PREFIX={} (clang exit {})", p, code),
+            )
         }
-        Ok(p) => (false, format!("LLVM_SYS_180_PREFIX set but path missing: '{}'", p)),
+        Ok(p) => (
+            false,
+            format!("LLVM_SYS_180_PREFIX set but path missing: '{}'", p),
+        ),
         Err(_) => (false, "LLVM_SYS_180_PREFIX not set".to_string()),
     };
     results.push(("LLVM Toolchain", llvm.0, llvm.1));
@@ -2349,7 +2762,11 @@ pub fn doctor(project_root: &Path) -> i32 {
     results.push((
         "Runtime Source",
         runtime_ok,
-        if runtime_ok { runtime.display().to_string() } else { "src/qamar/runtime.c missing".to_string() },
+        if runtime_ok {
+            runtime.display().to_string()
+        } else {
+            "src/qamar/runtime.c missing".to_string()
+        },
     ));
 
     // 3. Compiler binary (debug) actually compiles a hello program.
@@ -2360,10 +2777,16 @@ pub fn doctor(project_root: &Path) -> i32 {
     let _ = fs::write(&hello, "دالة الرئيسيه() -> رقم { رجع 0 }");
     let compiler = if bin.exists() {
         let (code, _, err) = run_command(
-            &[bin.to_str().unwrap_or("shahin"), hello.to_str().unwrap_or_default()],
+            &[
+                bin.to_str().unwrap_or("shahin"),
+                hello.to_str().unwrap_or_default(),
+            ],
             project_root,
         );
-        (code == 0, format!("{} (hello exit {})", bin.display(), code).to_string())
+        (
+            code == 0,
+            format!("{} (hello exit {})", bin.display(), code).to_string(),
+        )
     } else {
         (false, format!("missing: {}", bin.display()))
     };
@@ -2372,21 +2795,41 @@ pub fn doctor(project_root: &Path) -> i32 {
 
     // 4. Stdlib sources.
     let stdlib_dir = project_root.join("src/stdlib");
-    let stdlib_count = fs::read_dir(&stdlib_dir).map(|rd| rd.flatten().filter(|e| e.path().extension().map_or(false, |x| x == "sha")).count()).unwrap_or(0);
+    let stdlib_count = fs::read_dir(&stdlib_dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().extension().map_or(false, |x| x == "sha"))
+                .count()
+        })
+        .unwrap_or(0);
     results.push((
         "Stdlib Sources",
         stdlib_count >= 1,
-        if stdlib_count >= 1 { format!("{} .sha module(s) in {}", stdlib_count, stdlib_dir.display()) } else { "no stdlib modules found".to_string() },
+        if stdlib_count >= 1 {
+            format!(
+                "{} .sha module(s) in {}",
+                stdlib_count,
+                stdlib_dir.display()
+            )
+        } else {
+            "no stdlib modules found".to_string()
+        },
     ));
 
     // 5. Unicode diagnostics.
-    let unicode = catch_unwind(AssertUnwindSafe(|| crate::check("دالة الرئيسيه() -> رقم { رجع 0 }")))
-        .map(|r| r.is_ok())
-        .unwrap_or(false);
+    let unicode = catch_unwind(AssertUnwindSafe(|| {
+        crate::check("دالة الرئيسيه() -> رقم { رجع 0 }")
+    }))
+    .map(|r| r.is_ok())
+    .unwrap_or(false);
     results.push((
         "Unicode Diagnostics",
         unicode,
-        if unicode { "Arabic program compiles cleanly".to_string() } else { "Arabic program failed to compile".to_string() },
+        if unicode {
+            "Arabic program compiles cleanly".to_string()
+        } else {
+            "Arabic program failed to compile".to_string()
+        },
     ));
 
     // 6. Bootstrap cache (self-host source).
@@ -2395,7 +2838,11 @@ pub fn doctor(project_root: &Path) -> i32 {
     results.push((
         "Bootstrap Cache",
         sh_ok,
-        if sh_ok { self_host.display().to_string() } else { "compiler/combined_self_host.sha missing".to_string() },
+        if sh_ok {
+            self_host.display().to_string()
+        } else {
+            "compiler/combined_self_host.sha missing".to_string()
+        },
     ));
 
     // 7. Incremental cache (target dir).
@@ -2404,17 +2851,28 @@ pub fn doctor(project_root: &Path) -> i32 {
     results.push((
         "Incremental Cache",
         incr_ok,
-        if incr_ok { target.display().to_string() } else { "target/ missing or empty (run `cargo build` first)".to_string() },
+        if incr_ok {
+            target.display().to_string()
+        } else {
+            "target/ missing or empty (run `cargo build` first)".to_string()
+        },
     ));
 
     // 8. Certificate artifacts.
     let cert = project_root.join("certs/CERTIFICATE.json");
     let sig = project_root.join("certs/CERTIFICATE.sig");
-    let cert_ok = fs::read_to_string(&cert).map(|c| serde_json::from_str::<serde_json::Value>(&c).is_ok()).unwrap_or(false) && sig.exists();
+    let cert_ok = fs::read_to_string(&cert)
+        .map(|c| serde_json::from_str::<serde_json::Value>(&c).is_ok())
+        .unwrap_or(false)
+        && sig.exists();
     results.push((
         "Certificate",
         cert_ok,
-        if cert_ok { "certs/CERTIFICATE.json + .sig present and valid".to_string() } else { "certificate artifacts missing or invalid (run `cargo xtask certify`)".to_string() },
+        if cert_ok {
+            "certs/CERTIFICATE.json + .sig present and valid".to_string()
+        } else {
+            "certificate artifacts missing or invalid (run `cargo xtask certify`)".to_string()
+        },
     ));
 
     let mut all_ok = true;

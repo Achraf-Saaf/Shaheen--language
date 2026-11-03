@@ -49,7 +49,10 @@ fn normalize_name(n: &str) -> String {
 
 fn count_specializations(names: &[String], fn_name: &str) -> usize {
     let prefix = format!("{}__", normalize_name(fn_name));
-    names.iter().filter(|n| normalize_name(n).starts_with(&prefix)).count()
+    names
+        .iter()
+        .filter(|n| normalize_name(n).starts_with(&prefix))
+        .count()
 }
 
 fn compile(source: &str) -> Output {
@@ -84,12 +87,20 @@ fn compile(source: &str) -> Output {
         Err(_) => (Vec::new(), Vec::new(), true),
     };
     let mir_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
-    Output { mir_names, sema_codes, sema_messages, mir_errors, iced }
+    Output {
+        mir_names,
+        sema_codes,
+        sema_messages,
+        mir_errors,
+        iced,
+    }
 }
 
 /// Presence of the coded E20018 semantic diagnostic (provider-agnostic helper).
 fn has_e20018(out: &Output) -> bool {
-    out.sema_codes.iter().any(|c| *c == Some(error_codes::SEM_GENERIC_INFERENCE))
+    out.sema_codes
+        .iter()
+        .any(|c| *c == Some(error_codes::SEM_GENERIC_INFERENCE))
 }
 
 // ---------------------------------------------------------------------------
@@ -103,8 +114,17 @@ fn a3_01_fully_unresolved_stops_with_e20018_no_ice() {
          دالة main() -> عدد { متغير م = هوية(); ارجع 0 }",
     );
     assert!(!out.iced, "no ICE on fully-unresolved call");
-    assert!(has_e20018(&out), "E20018 must fire: {:?}", out.sema_messages);
-    assert_eq!(count_specializations(&out.mir_names, "هوية"), 0, "{:?}", out.mir_names);
+    assert!(
+        has_e20018(&out),
+        "E20018 must fire: {:?}",
+        out.sema_messages
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "هوية"),
+        0,
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
 }
 
@@ -121,8 +141,17 @@ fn a3_02_partial_inference_zog_top_level_e20018_no_ice() {
          دالة main() -> عدد { ارجع زوج(42) }",
     );
     assert!(!out.iced, "no ICE on partial inference");
-    assert!(has_e20018(&out), "partial inference must be E20018: {:?}", out.sema_messages);
-    assert_eq!(count_specializations(&out.mir_names, "زوج"), 0, "{:?}", out.mir_names);
+    assert!(
+        has_e20018(&out),
+        "partial inference must be E20018: {:?}",
+        out.sema_messages
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "زوج"),
+        0,
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
 }
 
@@ -140,8 +169,17 @@ fn a3_03_partial_inference_inside_generic_body_no_ice_e20018() {
          دالة main() -> عدد { متغير م = خارج(5); ارجع 0 }",
     );
     assert!(!out.iced, "the former E0.3.1 ICE must be gone");
-    assert!(has_e20018(&out), "partial-in-generic must be E20018: {:?}", out.sema_messages);
-    assert_eq!(count_specializations(&out.mir_names, "زوج"), 0, "{:?}", out.mir_names);
+    assert!(
+        has_e20018(&out),
+        "partial-in-generic must be E20018: {:?}",
+        out.sema_messages
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "زوج"),
+        0,
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
 }
 
@@ -157,13 +195,24 @@ fn a3_04_turbofish_primitive_resolves() {
          دالة main() -> عدد { متغير م = هوية::<عدد>(5); ارجع 0 }",
     );
     assert!(!out.iced, "no ICE on turbofish primitive");
-    assert!(!has_e20018(&out), "resolved turbofish must not be E20018: {:?}", out.sema_messages);
     assert!(
-        !out.sema_messages.iter().any(|m| m.contains("غير معرّف: عدد")),
+        !has_e20018(&out),
+        "resolved turbofish must not be E20018: {:?}",
+        out.sema_messages
+    );
+    assert!(
+        !out.sema_messages
+            .iter()
+            .any(|m| m.contains("غير معرّف: عدد")),
         "primitive type arg must not report undefined variable: {:?}",
         out.sema_messages
     );
-    assert_eq!(count_specializations(&out.mir_names, "هوية"), 1, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "هوية"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -178,8 +227,18 @@ fn a3_05_nested_generic_calls_resolve() {
          دالة main() -> عدد { متغير م = ثانية(5); ارجع 0 }",
     );
     assert!(!out.iced);
-    assert_eq!(count_specializations(&out.mir_names, "ثانية"), 1, "{:?}", out.mir_names);
-    assert_eq!(count_specializations(&out.mir_names, "أولا"), 1, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "ثانية"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "أولا"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -194,9 +253,23 @@ fn a3_06_generic_inside_generic_body_resolves() {
          دالة main() -> عدد { متغير م = خارج(5); ارجع 0 }",
     );
     assert!(!out.iced);
-    assert!(!has_e20018(&out), "deferred TypeVar-arg call must resolve: {:?}", out.sema_messages);
-    assert_eq!(count_specializations(&out.mir_names, "داخل"), 1, "{:?}", out.mir_names);
-    assert_eq!(count_specializations(&out.mir_names, "خارج"), 1, "{:?}", out.mir_names);
+    assert!(
+        !has_e20018(&out),
+        "deferred TypeVar-arg call must resolve: {:?}",
+        out.sema_messages
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "داخل"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "خارج"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -212,13 +285,24 @@ fn a3_07_void_arg_is_e20018_not_mir_error() {
          دالة main() -> عدد { متغير م = هوية(فرغ()); ارجع 0 }",
     );
     assert!(!out.iced);
-    assert!(has_e20018(&out), "Void arg must be E20018: {:?}", out.sema_messages);
     assert!(
-        out.mir_errors.iter().all(|e| !e.contains("Could not resolve concrete types")),
+        has_e20018(&out),
+        "Void arg must be E20018: {:?}",
+        out.sema_messages
+    );
+    assert!(
+        out.mir_errors
+            .iter()
+            .all(|e| !e.contains("Could not resolve concrete types")),
         "legacy English MIR error must not leak: {:?}",
         out.mir_errors
     );
-    assert_eq!(count_specializations(&out.mir_names, "هوية"), 0, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "هوية"),
+        0,
+        "{:?}",
+        out.mir_names
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -233,7 +317,12 @@ fn a3_08_valid_call_unaffected() {
     );
     assert!(!out.iced);
     assert!(!has_e20018(&out), "{:?}", out.sema_messages);
-    assert_eq!(count_specializations(&out.mir_names, "هوية"), 1, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "هوية"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -244,7 +333,10 @@ fn a3_08_valid_call_unaffected() {
 #[test]
 fn a3_09_e20018_is_distinct_from_colliding_e20001() {
     assert_eq!(error_codes::SEM_GENERIC_INFERENCE.as_str(), "E20018");
-    assert_ne!(error_codes::SEM_GENERIC_INFERENCE, error_codes::SEM_UNDEFINED_VARIABLE);
+    assert_ne!(
+        error_codes::SEM_GENERIC_INFERENCE,
+        error_codes::SEM_UNDEFINED_VARIABLE
+    );
     // F-A3.1: SEM_UNDEFINED_VARIABLE == semantic(1) and TRAIT_NOT_IMPLEMENTED ==
     // type_error(1) BOTH render E20001 — the collision that makes E20001 unusable
     // for inference. SEM_GENERIC_INFERENCE == semantic(18) must render E20018,

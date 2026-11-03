@@ -1,0 +1,152 @@
+insert lines: 111 | distinct key literals: 110
+distinct arabic-script keys: 100 | distinct ascii keys: 10
+distinct token variants: 49
+variants: And, As, AsUnsafe, Async, Await, Break, Case, Catch, Closure, Const, Continue, Default, Dyn, Else, ElseIf, Enum, Extern, False, For, From, Function, If, Impl, ImplTrait, Import, Input, Match, Move, None, Not, Null, Or, Print, Public, Repeat, Return, Some, Struct, Switch, Throw, To, Trait, True, Try, Type, TypeAlias, Unsafe, Var, While
+
+== EXACT-KEY DUPLICATES (same literal inserted twice) ==
+\u0646\u0648\u0639 lines [359, 360] variants {'Enum'}
+
+== DEAD KEYS (key != fold(key); unmatchable by lookup of folded input) ==
+line 307 \u062f\u0627\u0644\u0629 (fold=\u062f\u0627\u0644\u0647) Function -> live key at lines [306] (Function)
+line 311 \u0648\u0638\u064a\u0641\u0629 (fold=\u0648\u0638\u064a\u0641\u0647) Function -> live key at lines [308] (Function)
+line 319 \u0625\u0630\u0627 (fold=\u0627\u0630\u0627) If -> live key at lines [318] (If)
+line 320 \u063a\u064a\u0631_\u0625\u0630\u0627 (fold=\u063a\u064a\u0631_\u0627\u0630\u0627) ElseIf -> live key at lines [321] (ElseIf)
+line 322 \u0648\u0625\u0644\u0627 (fold=\u0648\u0627\u0644\u0627) Else -> live key at lines [323] (Else)
+line 326 \u0623\u0639\u062f (fold=\u0627\u0639\u062f) Return -> live key at lines [327] (Return)
+line 336 \u062e\u0637\u0623 (fold=\u062e\u0637\u0627) False -> live key at lines [335] (False)
+line 341 \u0623\u0648 (fold=\u0627\u0648) Or -> live key at lines [340] (Or)
+line 343 \u0623\u0643\u0645\u0644 (fold=\u0627\u0643\u0645\u0644) Continue -> live key at lines [344] (Continue)
+line 352 \u0625\u0644\u0649 (fold=\u0627\u0644\u064a) To -> live key at lines [351] (To)
+line 354 \u0625\u0644\u064a (fold=\u0627\u0644\u064a) To -> live key at lines [351] (To)
+line 356 \u0647\u064a\u0643\u0644\u0629 (fold=\u0647\u064a\u0643\u0644\u0647) Struct -> live key at lines [357] (Struct)
+line 366 \u062d\u0627\u0644\u0629 (fold=\u062d\u0627\u0644\u0647) Case -> live key at lines [367] (Case)
+line 379 \u0643\u0640_\u063a\u064a\u0631_\u0622\u0645\u0646 (fold=\u0643\u0640_\u063a\u064a\u0631_\u0627\u0645\u0646) AsUnsafe -> live key at lines [380] (AsUnsafe)
+line 385 \u0635\u0641\u0629 (fold=\u0635\u0641\u0647) Trait -> live key at lines [387] (Trait)
+line 386 \u0648\u0627\u062c\u0647\u0629 (fold=\u0648\u0627\u062c\u0647\u0647) Trait -> live key at lines [388] (Trait)
+line 408 \u0644\u0627_\u0634\u0649\u0621 (fold=\u0644\u0627_\u0634\u064a\u0621) None -> live key at lines [407] (None)
+line 421 \u0646\u062a\u064a\u062c\u0629 (fold=\u0646\u062a\u064a\u062c\u0647) Type -> live key at lines [422] (Type)
+live (fixed-point) keys: 93 of 111
+
+== COLLISION GROUPS: distinct table keys sharing one folded form ==
+fold=\u0627\u0644\u064a : \u0627\u0644\u064a[L351,To,(LIVE)] ; \u0625\u0644\u0649[L352,To,(DEAD)] ; \u0625\u0644\u064a[L354,To,(DEAD)]
+fold=\u062f\u0627\u0644\u0647 : \u062f\u0627\u0644\u0647[L306,Function,(LIVE)] ; \u062f\u0627\u0644\u0629[L307,Function,(DEAD)]
+fold=\u0648\u0638\u064a\u0641\u0647 : \u0648\u0638\u064a\u0641\u0647[L308,Function,(LIVE)] ; \u0648\u0638\u064a\u0641\u0629[L311,Function,(DEAD)]
+fold=\u0627\u0630\u0627 : \u0627\u0630\u0627[L318,If,(LIVE)] ; \u0625\u0630\u0627[L319,If,(DEAD)]
+fold=\u063a\u064a\u0631_\u0627\u0630\u0627 : \u063a\u064a\u0631_\u0625\u0630\u0627[L320,ElseIf,(DEAD)] ; \u063a\u064a\u0631_\u0627\u0630\u0627[L321,ElseIf,(LIVE)]
+fold=\u0648\u0627\u0644\u0627 : \u0648\u0625\u0644\u0627[L322,Else,(DEAD)] ; \u0648\u0627\u0644\u0627[L323,Else,(LIVE)]
+fold=\u0627\u0639\u062f : \u0623\u0639\u062f[L326,Return,(DEAD)] ; \u0627\u0639\u062f[L327,Return,(LIVE)]
+fold=\u062e\u0637\u0627 : \u062e\u0637\u0627[L335,False,(LIVE)] ; \u062e\u0637\u0623[L336,False,(DEAD)]
+fold=\u0627\u0648 : \u0627\u0648[L340,Or,(LIVE)] ; \u0623\u0648[L341,Or,(DEAD)]
+fold=\u0627\u0643\u0645\u0644 : \u0623\u0643\u0645\u0644[L343,Continue,(DEAD)] ; \u0627\u0643\u0645\u0644[L344,Continue,(LIVE)]
+fold=\u0647\u064a\u0643\u0644\u0647 : \u0647\u064a\u0643\u0644\u0629[L356,Struct,(DEAD)] ; \u0647\u064a\u0643\u0644\u0647[L357,Struct,(LIVE)]
+fold=\u062d\u0627\u0644\u0647 : \u062d\u0627\u0644\u0629[L366,Case,(DEAD)] ; \u062d\u0627\u0644\u0647[L367,Case,(LIVE)]
+fold=\u0643\u0640_\u063a\u064a\u0631_\u0627\u0645\u0646 : \u0643\u0640_\u063a\u064a\u0631_\u0622\u0645\u0646[L379,AsUnsafe,(DEAD)] ; \u0643\u0640_\u063a\u064a\u0631_\u0627\u0645\u0646[L380,AsUnsafe,(LIVE)]
+fold=\u0635\u0641\u0647 : \u0635\u0641\u0629[L385,Trait,(DEAD)] ; \u0635\u0641\u0647[L387,Trait,(LIVE)]
+fold=\u0648\u0627\u062c\u0647\u0647 : \u0648\u0627\u062c\u0647\u0629[L386,Trait,(DEAD)] ; \u0648\u0627\u062c\u0647\u0647[L388,Trait,(LIVE)]
+fold=\u0644\u0627_\u0634\u064a\u0621 : \u0644\u0627_\u0634\u064a\u0621[L407,None,(LIVE)] ; \u0644\u0627_\u0634\u0649\u0621[L408,None,(DEAD)]
+fold=\u0646\u062a\u064a\u062c\u0647 : \u0646\u062a\u064a\u062c\u0629[L421,Type,(DEAD)] ; \u0646\u062a\u064a\u062c\u0647[L422,Type,(LIVE)]
+
+== PERSIAN ASYMMETRY: LIVE keys containing Arabic yeh U+064A or kaf U+0643 ==
+key L369  \u0627\u0641\u062a\u0631\u0627\u0636\u064a (Default  ) persian \u0627\u0641\u062a\u0631\u0627\u0636\u06cc : REJECT -> Token::Identifier
+key L342  \u0627\u0643\u0633\u0631   (Break    ) persian \u0627\u06a9\u0633\u0631   : REJECT -> Token::Identifier
+key L344  \u0627\u0643\u0645\u0644   (Continue ) persian \u0627\u06a9\u0645\u0644   : REJECT -> Token::Identifier
+key L351  \u0627\u0644\u064a         (To       ) persian \u0627\u0644\u06cc         : ACCEPT via line 353 (To)
+key L419  \u0628\u0627\u064a\u062a   (Type     ) persian \u0628\u0627\u06cc\u062a   : REJECT -> Token::Identifier
+key L329  \u0628\u064a\u0646\u0645\u0627 (While    ) persian \u0628\u06cc\u0646\u0645\u0627 : REJECT -> Token::Identifier
+key L382  \u062a\u0632\u0627\u0645\u0646\u064a (Async    ) persian \u062a\u0632\u0627\u0645\u0646\u06cc : REJECT -> Token::Identifier
+key L390  \u062a\u0637\u0628\u064a\u0642 (ImplTrait) persian \u062a\u0637\u0628\u06cc\u0642 : REJECT -> Token::Identifier
+key L371  \u062a\u0646\u0641\u064a\u0630 (Impl     ) persian \u062a\u0646\u0641\u06cc\u0630 : REJECT -> Token::Identifier
+key L346  \u062e\u0627\u0631\u062c\u064a (Extern   ) persian \u062e\u0627\u0631\u062c\u06cc : REJECT -> Token::Identifier
+key L332  \u0635\u062d\u064a\u062d   (True     ) persian \u0635\u062d\u06cc\u062d   : REJECT -> Token::Identifier
+key L416  \u0639\u062f\u062f_\u0635\u062d\u064a\u062d (Type     ) persian \u0639\u062f\u062f_\u0635\u062d\u06cc\u062d : REJECT -> Token::Identifier
+key L324  \u063a\u064a\u0631         (Else     ) persian \u063a\u06cc\u0631         : REJECT -> Token::Identifier
+key L321  \u063a\u064a\u0631_\u0627\u0630\u0627 (ElseIf   ) persian \u063a\u06cc\u0631_\u0627\u0630\u0627 : REJECT -> Token::Identifier
+key L313  \u063a\u064a\u0631_\u0627\u0645\u0646 (Unsafe   ) persian \u063a\u06cc\u0631_\u0627\u0645\u0646 : REJECT -> Token::Identifier
+key L376  \u0643                     (As       ) persian \u06a9                     : REJECT -> Token::Identifier
+key L338  \u0643\u0627\u0630\u0628   (False    ) persian \u06a9\u0627\u0630\u0628   : REJECT -> Token::Identifier
+key L331  \u0643\u0631\u0631         (Repeat   ) persian \u06a9\u0631\u0631         : REJECT -> Token::Identifier
+key L377  \u0643\u0640               (As       ) persian \u06a9\u0640               : REJECT -> Token::Identifier
+key L380  \u0643\u0640_\u063a\u064a\u0631_\u0627\u0645\u0646 (AsUnsafe ) persian \u06a9\u0640_\u063a\u06cc\u0631_\u0627\u0645\u0646 : REJECT -> Token::Identifier
+key L407  \u0644\u0627_\u0634\u064a\u0621 (None     ) persian \u0644\u0627_\u0634\u06cc\u0621 : REJECT -> Token::Identifier
+key L348  \u0644\u0643\u0644         (For      ) persian \u0644\u06a9\u0644         : REJECT -> Token::Identifier
+key L345  \u0644\u064a\u0633         (Not      ) persian \u0644\u06cc\u0633         : REJECT -> Token::Identifier
+key L315  \u0645\u062a\u063a\u064a\u0631 (Var      ) persian \u0645\u062a\u063a\u06cc\u0631 : REJECT -> Token::Identifier
+key L414  \u0645\u0646\u0637\u0642\u064a (Type     ) persian \u0645\u0646\u0637\u0642\u06cc : REJECT -> Token::Identifier
+key L422  \u0646\u062a\u064a\u062c\u0647 (Type     ) persian \u0646\u062a\u06cc\u062c\u0647 : REJECT -> Token::Identifier
+key L358  \u0647\u064a\u0627\u0643\u0644 (Struct   ) persian \u0647\u06cc\u0627\u06a9\u0644 : REJECT -> Token::Identifier
+key L355  \u0647\u064a\u0643\u0644   (Struct   ) persian \u0647\u06cc\u06a9\u0644   : REJECT -> Token::Identifier
+key L357  \u0647\u064a\u0643\u0644\u0647 (Struct   ) persian \u0647\u06cc\u06a9\u0644\u0647 : REJECT -> Token::Identifier
+key L312  \u0648\u0638\u0627\u064a\u0641 (Function ) persian \u0648\u0638\u0627\u06cc\u0641 : REJECT -> Token::Identifier
+key L308  \u0648\u0638\u064a\u0641\u0647 (Function ) persian \u0648\u0638\u06cc\u0641\u0647 : REJECT -> Token::Identifier
+key L310  \u0648\u0638\u064a\u0647   (Function ) persian \u0648\u0638\u06cc\u0647   : REJECT -> Token::Identifier
+total live keys with ي/ك: 32
+accept persian: 1 | reject persian: 31
+
+== TABLE KEYS ALREADY CONTAINING PERSIAN ي(U+06CC)/ك(U+06A9) ==
+L353 \u0627\u0644\u06cc -> To | codepoints: U+0627 U+0644 U+06CC
+
+== SPECIAL: alef-wasla U+0671 / harakat-in-key / tatweel-in-key ==
+haraka-in-key: L349 \u0644\u0650 (For) - reachable ONLY if user types the diacritic (read_identifier keeps haraka)
+haraka-in-key: L375 \u0631\u0645\u0651 (Throw) - reachable ONLY if user types the diacritic (read_identifier keeps haraka)
+tatweel-in-key: L377 \u0643\u0640 (As)
+tatweel-in-key: L379 \u0643\u0640_\u063a\u064a\u0631_\u0622\u0645\u0646 (AsUnsafe)
+tatweel-in-key: L380 \u0643\u0640_\u063a\u064a\u0631_\u0627\u0645\u0646 (AsUnsafe)
+
+== SYNONYM FAMILIES: variant(+payload) -> all table keys ==
+Function               x7 : L306:\u062f\u0627\u0644\u0647, L307:\u062f\u0627\u0644\u0629, L308:\u0648\u0638\u064a\u0641\u0647, L309:\u0639\u0645\u0644, L310:\u0648\u0638\u064a\u0647, L311:\u0648\u0638\u064a\u0641\u0629, L312:\u0648\u0638\u0627\u064a\u0641
+Return                 x4 : L325:\u0627\u0631\u062c\u0639, L326:\u0623\u0639\u062f, L327:\u0627\u0639\u062f, L328:\u0631\u062c\u0639
+False                  x4 : L335:\u062e\u0637\u0627, L336:\u062e\u0637\u0623, L337:\u0644\u0627, L338:\u0643\u0627\u0630\u0628
+To                     x4 : L351:\u0627\u0644\u064a, L352:\u0625\u0644\u0649, L353:\u0627\u0644\u06cc, L354:\u0625\u0644\u064a
+Struct                 x4 : L355:\u0647\u064a\u0643\u0644, L356:\u0647\u064a\u0643\u0644\u0629, L357:\u0647\u064a\u0643\u0644\u0647, L358:\u0647\u064a\u0627\u0643\u0644
+Trait                  x4 : L385:\u0635\u0641\u0629, L386:\u0648\u0627\u062c\u0647\u0629, L387:\u0635\u0641\u0647, L388:\u0648\u0627\u062c\u0647\u0647
+None                   x4 : L406:\u0644\u0627_\u0634\u0626, L407:\u0644\u0627_\u0634\u064a\u0621, L408:\u0644\u0627_\u0634\u0649\u0621, L409:none
+Else                   x3 : L322:\u0648\u0625\u0644\u0627, L323:\u0648\u0627\u0644\u0627, L324:\u063a\u064a\u0631
+True                   x3 : L332:\u0635\u062d\u064a\u062d, L333:\u0635\u062d, L334:\u0646\u0639\u0645
+Switch                 x3 : L363:\u0627\u062e\u062a\u0631, L364:\u062d\u0633\u0628, L365:switch
+Case                   x3 : L366:\u062d\u0627\u0644\u0629, L367:\u062d\u0627\u0644\u0647, L368:case
+As                     x3 : L376:\u0643, L377:\u0643\u0640, L378:as
+Closure                x3 : L396:\u063a\u0644\u0627\u0642, L397:closure, L398:fn
+Unsafe                 x2 : L313:\u063a\u064a\u0631_\u0627\u0645\u0646, L314:\u0645\u0628\u0627\u0634\u0631
+Var                    x2 : L315:\u0645\u062a\u063a\u064a\u0631, L316:\u062f\u0639
+If                     x2 : L318:\u0627\u0630\u0627, L319:\u0625\u0630\u0627
+ElseIf                 x2 : L320:\u063a\u064a\u0631_\u0625\u0630\u0627, L321:\u063a\u064a\u0631_\u0627\u0630\u0627
+While                  x2 : L329:\u0628\u064a\u0646\u0645\u0627, L330:\u0637\u0627\u0644\u0645\u0627
+Or                     x2 : L340:\u0627\u0648, L341:\u0623\u0648
+Continue               x2 : L343:\u0623\u0643\u0645\u0644, L344:\u0627\u0643\u0645\u0644
+For                    x2 : L348:\u0644\u0643\u0644, L349:\u0644\u0650
+Enum                   x2 : L359:\u0646\u0648\u0639, L360:\u0646\u0648\u0639
+Match                  x2 : L361:\u0637\u0627\u0628\u0642, L362:\u0645\u0637\u0627\u0628\u0642\u0647
+Default                x2 : L369:\u0627\u0641\u062a\u0631\u0627\u0636\u064a, L370:default
+Throw                  x2 : L374:\u0631\u0645, L375:\u0631\u0645\u0651
+AsUnsafe               x2 : L379:\u0643\u0640_\u063a\u064a\u0631_\u0622\u0645\u0646, L380:\u0643\u0640_\u063a\u064a\u0631_\u0627\u0645\u0646
+Async                  x2 : L382:\u062a\u0632\u0627\u0645\u0646\u064a, L383:\u062a\u0632\u0627\u0645\u0646
+Move                   x2 : L400:\u0646\u0642\u0644, L401:move
+Some                   x2 : L403:\u0628\u0639\u0636, L404:some
+Type:\u0641\u0631\u0627\u063a x2 : L411:\u0641\u0631\u0627\u063a, L415:\u0641\u0627\u0631\u063a_\u0646\u0648\u0639
+Type:\u0639\u062f\u062f x2 : L412:\u0639\u062f\u062f, L416:\u0639\u062f\u062f_\u0635\u062d\u064a\u062d
+Print                  x1 : L317:\u0627\u0637\u0628\u0639
+Repeat                 x1 : L331:\u0643\u0631\u0631
+And                    x1 : L339:\u0648
+Break                  x1 : L342:\u0627\u0643\u0633\u0631
+Not                    x1 : L345:\u0644\u064a\u0633
+Extern                 x1 : L346:\u062e\u0627\u0631\u062c\u064a
+Input                  x1 : L347:\u0627\u062f\u062e\u0644
+From                   x1 : L350:\u0645\u0646
+Impl                   x1 : L371:\u062a\u0646\u0641\u064a\u0630
+Try                    x1 : L372:\u062c\u0631\u0628
+Catch                  x1 : L373:\u0627\u0644\u062a\u0642\u0637
+Const                  x1 : L381:\u062b\u0627\u0628\u062a
+Await                  x1 : L384:\u0627\u0646\u062a\u0638\u0631
+TypeAlias              x1 : L389:\u0635\u0646\u0641
+ImplTrait              x1 : L390:\u062a\u0637\u0628\u064a\u0642
+Public                 x1 : L391:\u0639\u0627\u0645
+Import                 x1 : L392:\u0627\u0633\u062a\u0648\u0631\u062f
+Dyn                    x1 : L394:dyn
+Null                   x1 : L405:\u0641\u0627\u0631\u063a
+Type:\u0646\u0635      x1 : L413:\u0646\u0635
+Type:\u0645\u0646\u0637\u0642\u064a x1 : L414:\u0645\u0646\u0637\u0642\u064a
+Type:\u0631\u0642\u0645 x1 : L417:\u0631\u0642\u0645
+Type:\u062d\u0631\u0641 x1 : L418:\u062d\u0631\u0641
+Type:\u0628\u0627\u064a\u062a x1 : L419:\u0628\u0627\u064a\u062a
+Type:\u0646\u062a\u064a\u062c\u0629 x1 : L421:\u0646\u062a\u064a\u062c\u0629
+Type:\u0646\u062a\u064a\u062c\u0647 x1 : L422:\u0646\u062a\u064a\u062c\u0647

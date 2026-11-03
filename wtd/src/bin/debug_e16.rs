@@ -18,7 +18,11 @@ fn compile(source: &str) -> Output {
     let mut session = shahin::compiler_session::CompilerSession::default();
     let mut parser = Parser::new(lexer, &mut session, FileId::new());
     let program = parser.parse_program();
-    assert!(parser.errors().is_empty(), "parse errors: {:?}", parser.errors());
+    assert!(
+        parser.errors().is_empty(),
+        "parse errors: {:?}",
+        parser.errors()
+    );
     let normalized = normalize_program(&program);
     let mut pool = InternPool::new();
     let mut spans = SpanTable::new();
@@ -33,15 +37,29 @@ fn compile(source: &str) -> Output {
     }
     let mir_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
     let cache_keys = a2m.instantiation_cache_keys();
-    Output { mir_names, errors, cache_keys }
+    Output {
+        mir_names,
+        errors,
+        cache_keys,
+    }
 }
 
 fn normalize_name(n: &str) -> String {
-    n.chars().map(|c| match c { 'أ' | 'إ' | 'آ' => 'ا', 'ة' => 'ه', 'ى' => 'ي', other => other }).collect()
+    n.chars()
+        .map(|c| match c {
+            'أ' | 'إ' | 'آ' => 'ا',
+            'ة' => 'ه',
+            'ى' => 'ي',
+            other => other,
+        })
+        .collect()
 }
 fn count_specializations(mir_names: &[String], base: &str) -> usize {
     let nb = normalize_name(base);
-    mir_names.iter().filter(|n| normalize_name(n).starts_with(&format!("{}__", nb))).count()
+    mir_names
+        .iter()
+        .filter(|n| normalize_name(n).starts_with(&format!("{}__", nb)))
+        .count()
 }
 
 fn main() {
@@ -54,8 +72,14 @@ fn main() {
     );
     println!("P14 errors: {:?}", out.errors);
     println!("P14 mir_names: {:?}", out.mir_names);
-    println!("P14 count جمع: {}", count_specializations(&out.mir_names, "جمع"));
-    println!("P14 has plain جمع: {}", out.mir_names.iter().any(|n| normalize_name(n) == "جمع"));
+    println!(
+        "P14 count جمع: {}",
+        count_specializations(&out.mir_names, "جمع")
+    );
+    println!(
+        "P14 has plain جمع: {}",
+        out.mir_names.iter().any(|n| normalize_name(n) == "جمع")
+    );
 
     // p16
     let out2 = compile(
@@ -66,5 +90,8 @@ fn main() {
     );
     println!("P16 errors: {:?}", out2.errors);
     println!("P16 mir_names: {:?}", out2.mir_names);
-    println!("P16 count مزيج: {}", count_specializations(&out2.mir_names, "مزيج"));
+    println!(
+        "P16 count مزيج: {}",
+        count_specializations(&out2.mir_names, "مزيج")
+    );
 }

@@ -18,7 +18,11 @@ use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::FileId;
 use shahin::type_inference::trait_registry::build_std_trait_registry;
 
-struct Probe { name: &'static str, src: &'static str, expect_ok: bool }
+struct Probe {
+    name: &'static str,
+    src: &'static str,
+    expect_ok: bool,
+}
 
 fn full_pipeline(src: &str) -> Vec<String> {
     let lexer = Lexer::new(src);
@@ -35,7 +39,8 @@ fn full_pipeline(src: &str) -> Vec<String> {
 
     let mut ownership = OwnershipPass::new();
     ownership.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.iter_node_type_ids()
+    let node_type_ids: HashMap<_, _> = sema
+        .iter_node_type_ids()
         .map(|(n, tid)| (n, tid.0))
         .collect();
     ownership.set_node_type_ids(node_type_ids);
@@ -50,12 +55,21 @@ fn full_pipeline(src: &str) -> Vec<String> {
     let mut a2m = ArenaToMir::new(&sema);
     a2m.set_authoritative_registry(&build_std_trait_registry());
     let (_fns, mut errs) = a2m.generate_mir(&arena, &sema, root);
-    for d in &sema.diagnostics { errs.push(d.message.clone()); }
-    for d in ownership.diagnostics() { errs.push(d.message.clone()); }
+    for d in &sema.diagnostics {
+        errs.push(d.message.clone());
+    }
+    for d in ownership.diagnostics() {
+        errs.push(d.message.clone());
+    }
     errs
 }
 
-macro_rules! probe { ($p:expr) => { { let e = full_pipeline($p.src); ($p.name, $p.expect_ok, e.is_empty()) } } }
+macro_rules! probe {
+    ($p:expr) => {{
+        let e = full_pipeline($p.src);
+        ($p.name, $p.expect_ok, e.is_empty())
+    }};
+}
 
 // =================================================================
 // 1 — OWNERSHIP MATRIX
@@ -94,14 +108,46 @@ const CF: &[Probe] = &[
 // =================================================================
 
 const TS: &[Probe] = &[
-    Probe { name: "ts_int_arith", src: "دالة main() -> عدد { ارجع 2 + 3 * 4 }", expect_ok: true },
-    Probe { name: "ts_string_concat", src: "دالة main() -> نص { ارجع \"مرحبا\" + \" \" + \"عالم\" }", expect_ok: true },
-    Probe { name: "ts_type_mismatch_return", src: "دالة main() -> عدد { ارجع \"نص\" }", expect_ok: false },
-    Probe { name: "ts_bool_in_arith", src: "دالة main() -> عدد { ارجع صحيح + 1 }", expect_ok: false },
-    Probe { name: "ts_int_in_string_op", src: "دالة main() -> نص { ارجع 42 + \"نص\" }", expect_ok: false },
-    Probe { name: "ts_division_zero_literal", src: "دالة main() -> عدد { ارجع 1 / 0 }", expect_ok: true },
-    Probe { name: "ts_function_return_mismatch", src: "دالة ف() -> عدد { ارجع \"خطأ\" } دالة main() -> عدد { ارجع ف() }", expect_ok: false },
-    Probe { name: "ts_chained_bool", src: "دالة main() -> عدد { متغير س = 1; اذا (س > 0 و س < 10) { اطبع(س) } ارجع 0 }", expect_ok: true },
+    Probe {
+        name: "ts_int_arith",
+        src: "دالة main() -> عدد { ارجع 2 + 3 * 4 }",
+        expect_ok: true,
+    },
+    Probe {
+        name: "ts_string_concat",
+        src: "دالة main() -> نص { ارجع \"مرحبا\" + \" \" + \"عالم\" }",
+        expect_ok: true,
+    },
+    Probe {
+        name: "ts_type_mismatch_return",
+        src: "دالة main() -> عدد { ارجع \"نص\" }",
+        expect_ok: false,
+    },
+    Probe {
+        name: "ts_bool_in_arith",
+        src: "دالة main() -> عدد { ارجع صحيح + 1 }",
+        expect_ok: false,
+    },
+    Probe {
+        name: "ts_int_in_string_op",
+        src: "دالة main() -> نص { ارجع 42 + \"نص\" }",
+        expect_ok: false,
+    },
+    Probe {
+        name: "ts_division_zero_literal",
+        src: "دالة main() -> عدد { ارجع 1 / 0 }",
+        expect_ok: true,
+    },
+    Probe {
+        name: "ts_function_return_mismatch",
+        src: "دالة ف() -> عدد { ارجع \"خطأ\" } دالة main() -> عدد { ارجع ف() }",
+        expect_ok: false,
+    },
+    Probe {
+        name: "ts_chained_bool",
+        src: "دالة main() -> عدد { متغير س = 1; اذا (س > 0 و س < 10) { اطبع(س) } ارجع 0 }",
+        expect_ok: true,
+    },
 ];
 
 // =================================================================
@@ -109,23 +155,36 @@ const TS: &[Probe] = &[
 // =================================================================
 
 const E2: &[Probe] = &[
-    Probe { name: "e2_basic_reference", src: "دالة main() -> عدد { متغير س = 5; اطبع(س); ارجع 0 }", expect_ok: true },
-    Probe { name: "e2_borrow_then_move", src: "دالة main() -> عدد { متغير س = \"نص\"; متغير ص = &س; متغير ط = س; ارجع 0 }", expect_ok: false },
-    Probe { name: "e2_borrow_across_if", src: "دالة main() -> عدد { متغير س = 5; اذا (صحيح) { اطبع(س) }; ارجع 0 }", expect_ok: true },
+    Probe {
+        name: "e2_basic_reference",
+        src: "دالة main() -> عدد { متغير س = 5; اطبع(س); ارجع 0 }",
+        expect_ok: true,
+    },
+    Probe {
+        name: "e2_borrow_then_move",
+        src: "دالة main() -> عدد { متغير س = \"نص\"; متغير ص = &س; متغير ط = س; ارجع 0 }",
+        expect_ok: false,
+    },
+    Probe {
+        name: "e2_borrow_across_if",
+        src: "دالة main() -> عدد { متغير س = 5; اذا (صحيح) { اطبع(س) }; ارجع 0 }",
+        expect_ok: true,
+    },
 ];
 
 // =================================================================
 // 5 — E3 PREVIEW (traits)
 // =================================================================
 
-const E3: &[Probe] = &[
-    Probe { name: "e3_trait_basic", src: "صفة مقارنة { } دالة main() -> عدد { ارجع 0 }", expect_ok: true },
-];
+const E3: &[Probe] = &[Probe {
+    name: "e3_trait_basic",
+    src: "صفة مقارنة { } دالة main() -> عدد { ارجع 0 }",
+    expect_ok: true,
+}];
 
 fn run_audit() {
-    let sections: &[(&str, &[Probe])] = &[
-        ("OWN", OWN), ("CF", CF), ("TS", TS), ("E2", E2), ("E3", E3),
-    ];
+    let sections: &[(&str, &[Probe])] =
+        &[("OWN", OWN), ("CF", CF), ("TS", TS), ("E2", E2), ("E3", E3)];
     let mut total = 0;
     let mut green = 0;
     let mut mismatches: Vec<String> = Vec::new();
@@ -146,7 +205,9 @@ fn run_audit() {
         }
     }
     eprintln!("===== SH-AUDIT-2: {}/{} green =====", green, total);
-    for m in &mismatches { eprintln!("{}", m); }
+    for m in &mismatches {
+        eprintln!("{}", m);
+    }
 }
 
 #[test]

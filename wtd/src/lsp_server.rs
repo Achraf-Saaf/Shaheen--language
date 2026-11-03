@@ -28,7 +28,10 @@ impl LspServer {
     }
 
     /// Handle LSP initialize request
-    pub async fn handle_initialize(&self, params: InitializeParams) -> Result<InitializeResult, Value> {
+    pub async fn handle_initialize(
+        &self,
+        params: InitializeParams,
+    ) -> Result<InitializeResult, Value> {
         *self.client_capabilities.lock().unwrap() = Some(params.capabilities.clone());
 
         Ok(InitializeResult {
@@ -47,45 +50,15 @@ impl LspServer {
                 definition_provider: Some(OneOf::Left(true)),
                 references_provider: Some(OneOf::Left(true)),
                 rename_provider: Some(OneOf::Left(true)),
-                semantic_tokens_provider: Some(
-                    SemanticTokensServerCapabilities::SemanticTokensOptions(
-                        SemanticTokensOptions {
-                            legend: SemanticTokensLegend {
-                                token_types: vec![
-                                    SemanticTokenType::FUNCTION,
-                                    SemanticTokenType::VARIABLE,
-                                    SemanticTokenType::KEYWORD,
-                                    SemanticTokenType::STRING,
-                                    SemanticTokenType::NUMBER,
-                                    SemanticTokenType::COMMENT,
-                                    SemanticTokenType::OPERATOR,
-                                ],
-                                token_modifiers: vec![
-                                    SemanticTokenModifier::DECLARATION,
-                                    SemanticTokenModifier::DEFINITION,
-                                    SemanticTokenModifier::READONLY,
-                                ],
-                            },
-                            full: Some(SemanticTokensFullOptions::Bool(true)),
-                            range: Some(false),
-                            ..Default::default()
-                        },
-                    ),
-                ),
-                code_action_provider: Some(CodeActionProviderCapability::Simple(true)),
+                // ADR-IDE-ARCH-01 rule 2: advertise ONLY methods that are
+                // implemented. Formatting, code actions, semantic tokens,
+                // range formatting, workspace symbols, and executeCommand are
+                // deliberately absent until each has a real implementation and
+                // a gate. Advertising them today makes strict clients call a
+                // handler that does not exist (-32601), and the old formatting
+                // handler would have deleted the document's contents.
                 code_lens_provider: None,
-                document_formatting_provider: Some(OneOf::Left(true)),
-                document_range_formatting_provider: Some(OneOf::Left(true)),
                 document_symbol_provider: Some(OneOf::Left(true)),
-                workspace_symbol_provider: Some(OneOf::Left(true)),
-                execute_command_provider: Some(ExecuteCommandOptions {
-                    commands: vec![
-                        "shahin.format".to_string(),
-                        "shahin.check".to_string(),
-                        "shahin.explain".to_string(),
-                    ],
-                    ..Default::default()
-                }),
                 ..Default::default()
             },
             server_info: Some(ServerInfo {
@@ -100,7 +73,10 @@ impl LspServer {
         let uri = params.text_document.uri.to_string();
         let text = params.text_document.text;
 
-        self.workspace.lock().unwrap().document_opened(uri.clone(), text);
+        self.workspace
+            .lock()
+            .unwrap()
+            .document_opened(uri.clone(), text);
 
         // Trigger diagnostics
         let _ = self.publish_diagnostics(uri).await;
@@ -111,7 +87,10 @@ impl LspServer {
         let uri = params.text_document.uri.to_string();
 
         if let Some(change) = params.content_changes.first() {
-            self.workspace.lock().unwrap().document_changed(uri.clone(), change.text.clone());
+            self.workspace
+                .lock()
+                .unwrap()
+                .document_changed(uri.clone(), change.text.clone());
 
             // Trigger diagnostics
             let _ = self.publish_diagnostics(uri).await;
@@ -144,7 +123,11 @@ impl LspServer {
 
     /// Handle hover request
     pub async fn handle_hover(&self, params: HoverParams) -> Result<Option<Hover>, Value> {
-        let uri = params.text_document_position_params.text_document.uri.to_string();
+        let uri = params
+            .text_document_position_params
+            .text_document
+            .uri
+            .to_string();
         let line = params.text_document_position_params.position.line as usize;
         let column = params.text_document_position_params.position.character as usize;
 
@@ -161,7 +144,11 @@ impl LspServer {
         &self,
         params: GotoDefinitionParams,
     ) -> Result<Option<GotoDefinitionResponse>, Value> {
-        let uri = params.text_document_position_params.text_document.uri.to_string();
+        let uri = params
+            .text_document_position_params
+            .text_document
+            .uri
+            .to_string();
         let line = params.text_document_position_params.position.line as usize;
         let column = params.text_document_position_params.position.character as usize;
 
@@ -211,8 +198,7 @@ impl LspServer {
             )
             .iter()
             .filter(|r| {
-                include_declaration
-                    || r.role != crate::lsp::contract::ReferenceRole::Declaration
+                include_declaration || r.role != crate::lsp::contract::ReferenceRole::Declaration
             })
             .map(crate::lsp::adapter::convert_reference)
             .collect();
@@ -248,11 +234,9 @@ impl LspServer {
                 (line as u32, column as u32),
                 &others,
             ) {
-                Some((range, _name)) => {
-                    Ok(Some(lsp_types::PrepareRenameResponse::Range(
-                        crate::lsp::adapter::source_range_to_lsp(&range),
-                    )))
-                }
+                Some((range, _name)) => Ok(Some(lsp_types::PrepareRenameResponse::Range(
+                    crate::lsp::adapter::source_range_to_lsp(&range),
+                ))),
                 None => Ok(None),
             }
         } else {
@@ -291,8 +275,15 @@ impl LspServer {
                 Some(edits) => {
                     let mut changes: HashMap<lsp_types::Url, Vec<TextEdit>> = HashMap::new();
                     for edit in &edits {
-                        let url = lsp_types::Url::parse(&edit.uri)
-                            .unwrap_or_else(|_| lsp_types::Url::parse("file:///input.sha").unwrap());
+                        let url = match lsp_types::Url::parse(&edit.uri) {
+                            Ok(url) => url,
+                            Err(_) => {
+                                return Err(serde_json::json!({
+                                    "code": -32603,
+                                    "message": "Rename produced an invalid document URI; refusing to apply edits.",
+                                }));
+                            }
+                        };
                         changes
                             .entry(url)
                             .or_default()
@@ -310,62 +301,30 @@ impl LspServer {
         }
     }
 
-    /// Handle document formatting request
+    /// Formatting is intentionally not implemented.
+    ///
+    /// The previous implementation appended only the indentation string and
+    /// dropped every line's text (`format_document`), so applying its edit
+    /// replaced the document with whitespace. Formatting is not advertised in
+    /// `initialize` and the dispatcher has no `textDocument/formatting` arm;
+    /// this method stays as a fail-closed guard for any direct caller.
     pub async fn handle_formatting(
         &self,
-        params: DocumentFormattingParams,
+        _params: DocumentFormattingParams,
     ) -> Result<Option<Vec<TextEdit>>, Value> {
-        let uri = params.text_document.uri.to_string();
-        let workspace = self.workspace.lock().unwrap();
-
-        if let Some(doc) = workspace.get_document(&uri) {
-            let formatted = self.format_document(&doc.text);
-            Ok(Some(vec![TextEdit {
-                range: Range {
-                    start: Position::new(0, 0),
-                    end: Position::new(u32::MAX, u32::MAX),
-                },
-                new_text: formatted,
-            }]))
-        } else {
-            Ok(None)
-        }
+        Ok(None)
     }
 
-    /// Handle code action request
+    /// Code actions are intentionally not implemented.
+    ///
+    /// The previous implementation returned `title: "Fix: …"` actions with
+    /// `edit: None` and `command: None`, so selecting one did nothing. It is
+    /// not advertised and has no dispatcher arm; this method fails closed.
     pub async fn handle_code_action(
         &self,
-        params: CodeActionParams,
+        _params: CodeActionParams,
     ) -> Result<Option<Vec<CodeAction>>, Value> {
-        let uri = params.text_document.uri.to_string();
-        let workspace = self.workspace.lock().unwrap();
-
-        if let Some(doc) = workspace.get_document(&uri) {
-            let mut diagnostics = Vec::new();
-            if let Some(analysis) = &doc.analysis_result {
-                for diag in &analysis.diagnostics {
-                    diagnostics.push(crate::lsp::adapter::convert_diagnostic(diag, &doc.text));
-                }
-            }
-
-            let actions: Vec<CodeAction> = diagnostics
-                .iter()
-                .map(|diag| CodeAction {
-                    title: format!("Fix: {}", diag.message),
-                    kind: Some(CodeActionKind::QUICKFIX),
-                    diagnostics: Some(vec![diag.clone()]),
-                    edit: None,
-                    command: None,
-                    is_preferred: Some(true),
-                    disabled: None,
-                    data: None,
-                })
-                .collect();
-
-            Ok(Some(actions))
-        } else {
-            Ok(None)
-        }
+        Ok(None)
     }
 
     /// Handle document symbols request
@@ -420,14 +379,11 @@ impl LspServer {
         line: usize,
         column: usize,
     ) -> CompletionList {
-        let items: Vec<lsp_types::CompletionItem> = crate::lsp::symbols::complete(
-            source,
-            uri,
-            (line as u32, column as u32),
-        )
-        .iter()
-        .map(crate::lsp::adapter::convert_completion)
-        .collect();
+        let items: Vec<lsp_types::CompletionItem> =
+            crate::lsp::symbols::complete(source, uri, (line as u32, column as u32))
+                .iter()
+                .map(crate::lsp::adapter::convert_completion)
+                .collect();
 
         CompletionList {
             is_incomplete: false,
@@ -447,34 +403,6 @@ impl LspServer {
         crate::lsp::symbols::hover(source, uri, (line as u32, column as u32))
             .as_ref()
             .map(crate::lsp::adapter::convert_hover)
-    }
-
-    fn format_document(&self, source: &str) -> String {
-        // Basic formatting - normalize indentation
-        let mut formatted = String::new();
-        let mut indent_level = 0i32;
-
-        for line in source.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-
-            // Decrease indent for closing braces
-            if trimmed.starts_with('}') || trimmed.starts_with(']') || trimmed.starts_with(')') {
-                indent_level = indent_level.saturating_sub(1);
-            }
-
-            let indent = "  ".repeat(indent_level as usize);
-            formatted.push_str(&format!("{}\n", indent));
-
-            // Increase indent after opening braces
-            if trimmed.ends_with('{') || trimmed.ends_with('[') || trimmed.ends_with('(') {
-                indent_level += 1;
-            }
-        }
-
-        formatted
     }
 
     fn extract_symbols(&self, source: &str) -> Vec<DocumentSymbol> {
@@ -591,15 +519,22 @@ impl LspTransport {
             let json = String::from_utf8(buffer)?;
             let request: Value = serde_json::from_str(&json)?;
 
-            // Handle request
+            // JSON-RPC notifications have no `id` and MUST NOT receive a response.
+            // `handle_request` returns JSON null for notification methods; skip
+            // framing it onto stdout so strict LSP clients see a clean stream.
             let response = self.handle_request(request).await;
+            if response.is_null() {
+                continue;
+            }
 
             // Send response
             let response_json = serde_json::to_string(&response)?;
             let response_bytes = response_json.as_bytes();
 
             stdout.write_all(b"Content-Length: ").await?;
-            stdout.write_all(response_bytes.len().to_string().as_bytes()).await?;
+            stdout
+                .write_all(response_bytes.len().to_string().as_bytes())
+                .await?;
             stdout.write_all(b"\r\n\r\n").await?;
             stdout.write_all(response_bytes).await?;
             stdout.flush().await?;
@@ -613,10 +548,9 @@ impl LspTransport {
 
         match method {
             Some("initialize") => {
-                let params: InitializeParams = serde_json::from_value(
-                    request.get("params").cloned().unwrap_or(Value::Null),
-                )
-                .unwrap_or_default();
+                let params: InitializeParams =
+                    serde_json::from_value(request.get("params").cloned().unwrap_or(Value::Null))
+                        .unwrap_or_default();
 
                 match self.server.handle_initialize(params).await {
                     Ok(result) => {
@@ -637,62 +571,48 @@ impl LspTransport {
             }
             Some("textDocument/didOpen") => {
                 if let Ok(params) = serde_json::from_value::<DidOpenTextDocumentParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
                     self.server.handle_did_open(params).await;
                 }
-                serde_json::json!({
-                    "jsonrpc": "2.0",
-                    "id": request.get("id"),
-                    "result": null
-                })
+                Value::Null
             }
             Some("textDocument/didChange") => {
                 if let Ok(params) = serde_json::from_value::<DidChangeTextDocumentParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
                     self.server.handle_did_change(params).await;
                 }
-                serde_json::json!({
-                    "jsonrpc": "2.0",
-                    "id": request.get("id"),
-                    "result": null
-                })
+                Value::Null
             }
             Some("textDocument/didClose") => {
                 if let Ok(params) = serde_json::from_value::<DidCloseTextDocumentParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
                     self.server.handle_did_close(params).await;
                 }
-                serde_json::json!({
-                    "jsonrpc": "2.0",
-                    "id": request.get("id"),
-                    "result": null
-                })
+                Value::Null
             }
             Some("textDocument/completion") => {
                 match serde_json::from_value::<CompletionParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
-                    Ok(params) => {
-                        match self.server.handle_completion(params).await {
-                            Ok(result) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "result": result
-                                })
-                            }
-                            Err(e) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "error": e
-                                })
-                            }
+                    Ok(params) => match self.server.handle_completion(params).await {
+                        Ok(result) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "result": result
+                            })
                         }
-                    }
+                        Err(e) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "error": e
+                            })
+                        }
+                    },
                     Err(_) => {
                         serde_json::json!({
                             "jsonrpc": "2.0",
@@ -704,26 +624,24 @@ impl LspTransport {
             }
             Some("textDocument/hover") => {
                 match serde_json::from_value::<HoverParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
-                    Ok(params) => {
-                        match self.server.handle_hover(params).await {
-                            Ok(result) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "result": result
-                                })
-                            }
-                            Err(e) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "error": e
-                                })
-                            }
+                    Ok(params) => match self.server.handle_hover(params).await {
+                        Ok(result) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "result": result
+                            })
                         }
-                    }
+                        Err(e) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "error": e
+                            })
+                        }
+                    },
                     Err(_) => {
                         serde_json::json!({
                             "jsonrpc": "2.0",
@@ -735,26 +653,24 @@ impl LspTransport {
             }
             Some("textDocument/definition") => {
                 match serde_json::from_value::<GotoDefinitionParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
-                    Ok(params) => {
-                        match self.server.handle_goto_definition(params).await {
-                            Ok(result) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "result": result
-                                })
-                            }
-                            Err(e) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "error": e
-                                })
-                            }
+                    Ok(params) => match self.server.handle_goto_definition(params).await {
+                        Ok(result) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "result": result
+                            })
                         }
-                    }
+                        Err(e) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "error": e
+                            })
+                        }
+                    },
                     Err(_) => {
                         serde_json::json!({
                             "jsonrpc": "2.0",
@@ -766,26 +682,24 @@ impl LspTransport {
             }
             Some("textDocument/references") => {
                 match serde_json::from_value::<ReferenceParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
-                    Ok(params) => {
-                        match self.server.handle_references(params).await {
-                            Ok(result) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "result": result
-                                })
-                            }
-                            Err(e) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "error": e
-                                })
-                            }
+                    Ok(params) => match self.server.handle_references(params).await {
+                        Ok(result) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "result": result
+                            })
                         }
-                    }
+                        Err(e) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "error": e
+                            })
+                        }
+                    },
                     Err(_) => {
                         serde_json::json!({
                             "jsonrpc": "2.0",
@@ -797,26 +711,24 @@ impl LspTransport {
             }
             Some("textDocument/prepareRename") => {
                 match serde_json::from_value::<TextDocumentPositionParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
-                    Ok(params) => {
-                        match self.server.handle_prepare_rename(params).await {
-                            Ok(result) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "result": result
-                                })
-                            }
-                            Err(e) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "error": e
-                                })
-                            }
+                    Ok(params) => match self.server.handle_prepare_rename(params).await {
+                        Ok(result) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "result": result
+                            })
                         }
-                    }
+                        Err(e) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "error": e
+                            })
+                        }
+                    },
                     Err(_) => {
                         serde_json::json!({
                             "jsonrpc": "2.0",
@@ -828,26 +740,24 @@ impl LspTransport {
             }
             Some("textDocument/rename") => {
                 match serde_json::from_value::<RenameParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
-                    Ok(params) => {
-                        match self.server.handle_rename(params).await {
-                            Ok(result) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "result": result
-                                })
-                            }
-                            Err(e) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "error": e
-                                })
-                            }
+                    Ok(params) => match self.server.handle_rename(params).await {
+                        Ok(result) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "result": result
+                            })
                         }
-                    }
+                        Err(e) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "error": e
+                            })
+                        }
+                    },
                     Err(_) => {
                         serde_json::json!({
                             "jsonrpc": "2.0",
@@ -859,26 +769,24 @@ impl LspTransport {
             }
             Some("textDocument/formatting") => {
                 match serde_json::from_value::<DocumentFormattingParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
-                    Ok(params) => {
-                        match self.server.handle_formatting(params).await {
-                            Ok(result) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "result": result
-                                })
-                            }
-                            Err(e) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "error": e
-                                })
-                            }
+                    Ok(params) => match self.server.handle_formatting(params).await {
+                        Ok(result) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "result": result
+                            })
                         }
-                    }
+                        Err(e) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "error": e
+                            })
+                        }
+                    },
                     Err(_) => {
                         serde_json::json!({
                             "jsonrpc": "2.0",
@@ -890,26 +798,24 @@ impl LspTransport {
             }
             Some("textDocument/codeAction") => {
                 match serde_json::from_value::<CodeActionParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
-                    Ok(params) => {
-                        match self.server.handle_code_action(params).await {
-                            Ok(result) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "result": result
-                                })
-                            }
-                            Err(e) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "error": e
-                                })
-                            }
+                    Ok(params) => match self.server.handle_code_action(params).await {
+                        Ok(result) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "result": result
+                            })
                         }
-                    }
+                        Err(e) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "error": e
+                            })
+                        }
+                    },
                     Err(_) => {
                         serde_json::json!({
                             "jsonrpc": "2.0",
@@ -921,26 +827,24 @@ impl LspTransport {
             }
             Some("textDocument/documentSymbol") => {
                 match serde_json::from_value::<DocumentSymbolParams>(
-                    request.get("params").cloned().unwrap_or(Value::Null)
+                    request.get("params").cloned().unwrap_or(Value::Null),
                 ) {
-                    Ok(params) => {
-                        match self.server.handle_document_symbols(params).await {
-                            Ok(result) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "result": result
-                                })
-                            }
-                            Err(e) => {
-                                serde_json::json!({
-                                    "jsonrpc": "2.0",
-                                    "id": request.get("id"),
-                                    "error": e
-                                })
-                            }
+                    Ok(params) => match self.server.handle_document_symbols(params).await {
+                        Ok(result) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "result": result
+                            })
                         }
-                    }
+                        Err(e) => {
+                            serde_json::json!({
+                                "jsonrpc": "2.0",
+                                "id": request.get("id"),
+                                "error": e
+                            })
+                        }
+                    },
                     Err(_) => {
                         serde_json::json!({
                             "jsonrpc": "2.0",
@@ -985,11 +889,27 @@ mod tests {
     }
 
     #[test]
-    fn test_format_document() {
-        let server = LspServer::new();
-        let source = "متغير س = 10";
-        let formatted = server.format_document(source);
-        // format_document currently returns empty newline
-        assert_eq!(formatted, "\n");
+    fn did_open_notification_produces_no_jsonrpc_response() {
+        let transport = LspTransport::new(LspServer::new());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime");
+        let request = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "textDocument/didOpen",
+            "params": {
+                "textDocument": {
+                    "uri": "file:///notification-test.sha",
+                    "languageId": "shahin",
+                    "version": 1,
+                    "text": "متغير س = 1"
+                }
+            }
+        });
+
+        let response = runtime.block_on(transport.handle_request(request));
+        assert!(response.is_null(), "notifications must not get a response: {response}");
     }
+
 }

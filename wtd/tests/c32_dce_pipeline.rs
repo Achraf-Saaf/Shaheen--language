@@ -16,14 +16,14 @@
 //   E. Ownership-sensitive — Drop preservation
 // ═══════════════════════════════════════════════════════════════
 
-use shahin::lexer::Lexer;
-use shahin::parser::Parser;
-use shahin::source_manager::FileId;
+use shahin::ast_to_mir::generate_mir_from_program;
 use shahin::compiler_session::CompilerSession;
+use shahin::lexer::Lexer;
 use shahin::normalizer;
+use shahin::parser::Parser;
 use shahin::semantic::SemanticAnalyzer;
 use shahin::semantic_arena::SemanticArena;
-use shahin::ast_to_mir::generate_mir_from_program;
+use shahin::source_manager::FileId;
 
 // ── Helpers ──
 
@@ -38,8 +38,14 @@ fn mir_strings(source: &str) -> Vec<String> {
         let mut analyzer = SemanticAnalyzer::new();
         analyzer.analyze(&normalized);
         let mut sema = SemanticArena::new();
+        // Production analyzes the normalized AST but lowers the PARSER AST
+        // (see the `LoopExpression` guard in `ast_to_mir::lower_expression`).
+        // Lowering the normalized AST silently erased every `اذا`: the
+        // normalizer rewrites it to `ConditionalExpression`, which the legacy
+        // lowering has no arm for, so the block-count assertions below were
+        // satisfied by a fabricated tail instead of real branch blocks.
         let (mir_functions, _diag) = generate_mir_from_program(
-            &[&normalized],
+            &[&program],
             &analyzer.get_structs_snapshot(),
             &analyzer.get_enums_snapshot(),
             &analyzer.get_required_instantiations_snapshot(),
@@ -79,8 +85,11 @@ fn check_shahin(source: &str) -> Result<Vec<String>, Vec<String>> {
 fn c32a_simple_function_has_one_entry() {
     let src = "دالة الرئيسية() -> عدد { ارجع 42 }";
     let mir = main_mir(src);
-    assert!(mir.contains("\"entry\": 0"),
-        "entry block should be 0.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("\"entry\": 0"),
+        "entry block should be 0.\nMIR:\n{}",
+        mir
+    );
 }
 
 #[test]
@@ -96,8 +105,12 @@ fn c32a_function_with_branch_has_blocks() {
 "#;
     let mir = main_mir(src);
     let block_count = count_pattern(&mir, "\"id\":");
-    assert!(block_count >= 2,
-        "function with if/else should have ≥2 blocks, got {}.\nMIR:\n{}", block_count, mir);
+    assert!(
+        block_count >= 2,
+        "function with if/else should have ≥2 blocks, got {}.\nMIR:\n{}",
+        block_count,
+        mir
+    );
 }
 
 #[test]
@@ -145,8 +158,11 @@ fn c32b_unused_assignment_eliminated() {
 }
 "#;
     let mir = main_mir(src);
-    assert!(!mir.contains("binop(Add, Int(2), Int(3))"),
-        "dead assignment of 2+3 should be eliminated.\nMIR:\n{}", mir);
+    assert!(
+        !mir.contains("binop(Add, Int(2), Int(3))"),
+        "dead assignment of 2+3 should be eliminated.\nMIR:\n{}",
+        mir
+    );
 }
 
 #[test]
@@ -158,8 +174,11 @@ fn c32b_used_assignment_preserved() {
 }
 "#;
     let mir = main_mir(src);
-    assert!(mir.contains("Int(5)"),
-        "used assignment of 2+3=5 must be preserved.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("Int(5)"),
+        "used assignment of 2+3=5 must be preserved.\nMIR:\n{}",
+        mir
+    );
 }
 
 #[test]
@@ -173,8 +192,11 @@ fn c32b_chain_of_dead_assignments_eliminated() {
 }
 "#;
     let mir = main_mir(src);
-    assert!(!mir.contains("binop("),
-        "all dead assignments should be eliminated.\nMIR:\n{}", mir);
+    assert!(
+        !mir.contains("binop("),
+        "all dead assignments should be eliminated.\nMIR:\n{}",
+        mir
+    );
 }
 
 #[test]
@@ -187,8 +209,11 @@ fn c32b_partial_dead_some_preserved() {
 }
 "#;
     let mir = main_mir(src);
-    assert!(mir.contains("Int(5)"),
-        "used assignment أ=5 must survive.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("Int(5)"),
+        "used assignment أ=5 must survive.\nMIR:\n{}",
+        mir
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -218,8 +243,11 @@ fn c32c_constant_true_no_switchint() {
 "#;
     let mir = main_mir(src);
     // Constant true should fold SwitchInt → Goto (no SwitchInt)
-    assert!(!mir.contains("SwitchInt"),
-        "constant true condition should eliminate SwitchInt.\nMIR:\n{}", mir);
+    assert!(
+        !mir.contains("SwitchInt"),
+        "constant true condition should eliminate SwitchInt.\nMIR:\n{}",
+        mir
+    );
 }
 
 #[test]
@@ -234,8 +262,11 @@ fn c32c_constant_false_no_switchint() {
 }
 "#;
     let mir = main_mir(src);
-    assert!(!mir.contains("SwitchInt"),
-        "constant false condition should eliminate SwitchInt.\nMIR:\n{}", mir);
+    assert!(
+        !mir.contains("SwitchInt"),
+        "constant false condition should eliminate SwitchInt.\nMIR:\n{}",
+        mir
+    );
 }
 
 #[test]
@@ -250,8 +281,11 @@ fn c32c_variable_condition_compiles() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(),
-        "variable condition if/else must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "variable condition if/else must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -268,8 +302,12 @@ fn c32c_variable_condition_has_branch_blocks() {
     let mir = main_mir(src);
     // Variable condition should produce at least 2 blocks (true + false paths)
     let block_count = count_pattern(&mir, "\"id\":");
-    assert!(block_count >= 2,
-        "variable condition if/else should have ≥2 blocks, got {}.\nMIR:\n{}", block_count, mir);
+    assert!(
+        block_count >= 2,
+        "variable condition if/else should have ≥2 blocks, got {}.\nMIR:\n{}",
+        block_count,
+        mir
+    );
 }
 
 #[test]
@@ -277,10 +315,16 @@ fn c32c_constant_condition_compiles() {
     // Verify both constant conditions compile and run
     let src_true = "دالة الرئيسية() -> عدد { اذا صحيح { ارجع 10 } وإلا { ارجع 0 } }";
     let src_false = "دالة الرئيسية() -> عدد { اذا خطأ { ارجع 0 } وإلا { ارجع 20 } }";
-    assert!(check_shahin(src_true).is_ok(),
-        "constant true program must compile.\nErrors: {:?}", check_shahin(src_true).err());
-    assert!(check_shahin(src_false).is_ok(),
-        "constant false program must compile.\nErrors: {:?}", check_shahin(src_false).err());
+    assert!(
+        check_shahin(src_true).is_ok(),
+        "constant true program must compile.\nErrors: {:?}",
+        check_shahin(src_true).err()
+    );
+    assert!(
+        check_shahin(src_false).is_ok(),
+        "constant false program must compile.\nErrors: {:?}",
+        check_shahin(src_false).err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -298,8 +342,11 @@ fn c32d_print_preserved() {
 }
 "#;
     let mir = main_mir(src);
-    assert!(mir.contains("Call("),
-        "اطبع call must survive DCE.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("Call("),
+        "اطبع call must survive DCE.\nMIR:\n{}",
+        mir
+    );
 }
 
 #[test]
@@ -312,10 +359,16 @@ fn c32d_print_with_dead_assignment() {
 }
 "#;
     let mir = main_mir(src);
-    assert!(mir.contains("Call("),
-        "اطبع call must survive even with dead assignments.\nMIR:\n{}", mir);
-    assert!(!mir.contains("binop("),
-        "dead assignment should still be eliminated.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("Call("),
+        "اطبع call must survive even with dead assignments.\nMIR:\n{}",
+        mir
+    );
+    assert!(
+        !mir.contains("binop("),
+        "dead assignment should still be eliminated.\nMIR:\n{}",
+        mir
+    );
 }
 
 #[test]
@@ -330,8 +383,12 @@ fn c32d_multiple_prints_all_preserved() {
 "#;
     let mir = main_mir(src);
     let call_count = count_pattern(&mir, "Call(");
-    assert!(call_count >= 3,
-        "all 3 اطبع calls must survive DCE (got {}).\nMIR:\n{}", call_count, mir);
+    assert!(
+        call_count >= 3,
+        "all 3 اطبع calls must survive DCE (got {}).\nMIR:\n{}",
+        call_count,
+        mir
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -349,8 +406,11 @@ fn c32e_storage_live_dead_preserved() {
 }
 "#;
     let mir = main_mir(src);
-    assert!(mir.contains("StorageLive(") && mir.contains("StorageDead("),
-        "StorageLive/StorageDead must be preserved.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("StorageLive(") && mir.contains("StorageDead("),
+        "StorageLive/StorageDead must be preserved.\nMIR:\n{}",
+        mir
+    );
 }
 
 #[test]
@@ -362,8 +422,11 @@ fn c32e_dead_variable_still_has_storage() {
 }
 "#;
     let mir = main_mir(src);
-    assert!(mir.contains("Return("),
-        "must have valid return.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("Return("),
+        "must have valid return.\nMIR:\n{}",
+        mir
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -382,8 +445,11 @@ fn c32f_runtime_dead_code_correct_result() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(),
-        "program with dead code must compile and run.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "program with dead code must compile and run.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -396,8 +462,11 @@ fn c32f_runtime_used_value_correct() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(),
-        "program with used values must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "program with used values must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -412,8 +481,11 @@ fn c32f_runtime_with_control_flow() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(),
-        "program with control flow must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "program with control flow must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -426,8 +498,11 @@ fn c32f_runtime_with_print_and_dead() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(),
-        "program with dead code + side effects must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "program with dead code + side effects must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -442,8 +517,11 @@ fn c32f_runtime_multiple_dead_assignments() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(),
-        "program with many dead assignments must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "program with many dead assignments must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -458,6 +536,9 @@ fn c32f_runtime_constant_condition_correct() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(),
-        "constant condition program must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "constant condition program must compile.\nErrors: {:?}",
+        result.err()
+    );
 }

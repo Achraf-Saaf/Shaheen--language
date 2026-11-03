@@ -39,3 +39,29 @@ TECHNICAL_DEBT.md
 /*.sha
 *.rmeta
 
+
+# Snapshot hygiene (HFL-01B decision 5): executables never enter history
+*.exe
+
+# Baseline snapshot scope (HFL-01B قرار 5): transients never enter history
+/team3-temp/
+/test-tmp/
+/.temp/
+__pycache__/
+*.whl
+shaheen-agent.zip
+# Large local agent runtime (171MB): snapshot-excluded pending owner archival decision (SH-015)
+/shaheen-agent/
+# HFL-01B قرار 5 scope: keep .temp/HFL01 audit trail, exclude scratch cargo trees (SH-015, deletion stays owner decision)
+wtd/.temp/*
+!wtd/.temp/HFL01
+/.fingerprint/
+# Scratch caches excluded from history (SH-015; files stay on disk, deletion remains owner decision)
+npmtmp/
+*.mir
+*.mir.*
+wtd/.tmp/*
+!wtd/.tmp/bak/
+.shahin_tmp/pre_suite65_manifest.csv
+.shahin_tmp/suite2/
+.shahin_tmp/corpus.out

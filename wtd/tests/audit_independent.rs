@@ -5,24 +5,29 @@
 // Completely independent from existing tests
 // تغطي: Lexer, Parser, Semantic, Types, Pipeline (AST -> MIR -> LLVM IR)
 //         Error Robustness, Self-Hosting Readiness
-use shahin::lexer::Lexer;
-use shahin::token::Token;
-use shahin::parser::Parser;
-use shahin::source_manager::FileId;
+use shahin::ast::Program;
+use shahin::ast_to_mir::generate_mir_from_program;
 use shahin::compiler_session::CompilerSession;
+use shahin::lexer::Lexer;
+use shahin::mir_to_ir::generate_ir_from_mir;
 use shahin::normalizer;
+use shahin::parser::Parser;
 use shahin::semantic::SemanticAnalyzer;
 use shahin::semantic_arena::SemanticArena;
-use shahin::ast_to_mir::generate_mir_from_program;
-use shahin::mir_to_ir::generate_ir_from_mir;
-use shahin::ast::Program;
+use shahin::source_manager::FileId;
+use shahin::token::Token;
 use std::panic::{self, AssertUnwindSafe};
 
 // ============================================================
 // A-1: LEXER TESTS (67 tests)
 // ============================================================
 
-struct LexerCase { name: &'static str, input: &'static str, expected: Vec<Token>, should_pass: bool }
+struct LexerCase {
+    name: &'static str,
+    input: &'static str,
+    expected: Vec<Token>,
+    should_pass: bool,
+}
 
 fn lexer_tests() -> (Vec<String>, Vec<String>, usize) {
     let mut pass = vec![];
@@ -30,82 +35,449 @@ fn lexer_tests() -> (Vec<String>, Vec<String>, usize) {
 
     let cases = vec![
         // الكلمات المفتاحية
-        LexerCase { name: "LEX-001: كلمة متغير", input: "متغير", expected: vec![Token::Var], should_pass: true },
-        LexerCase { name: "LEX-002: كلمة دالة", input: "دالة", expected: vec![Token::Function], should_pass: true },
-        LexerCase { name: "LEX-003: كلمة ارجع", input: "ارجع", expected: vec![Token::Return], should_pass: true },
-        LexerCase { name: "LEX-004: كلمة اذا", input: "اذا", expected: vec![Token::If], should_pass: true },
-        LexerCase { name: "LEX-005: كلمة غير", input: "غير", expected: vec![Token::Else], should_pass: true },
-        LexerCase { name: "LEX-006: كلمة بينما", input: "بينما", expected: vec![Token::While], should_pass: true },
-        LexerCase { name: "LEX-007: كلمة لكل", input: "لكل", expected: vec![Token::For], should_pass: true },
-        LexerCase { name: "LEX-008: كلمة اكسر", input: "اكسر", expected: vec![Token::Break], should_pass: true },
-        LexerCase { name: "LEX-009: كلمة أكمل", input: "أكمل", expected: vec![Token::Continue], should_pass: true },
-        LexerCase { name: "LEX-010: صحيح/خطأ", input: "صحيح خطأ", expected: vec![Token::True, Token::False], should_pass: true },
+        LexerCase {
+            name: "LEX-001: كلمة متغير",
+            input: "متغير",
+            expected: vec![Token::Var],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-002: كلمة دالة",
+            input: "دالة",
+            expected: vec![Token::Function],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-003: كلمة ارجع",
+            input: "ارجع",
+            expected: vec![Token::Return],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-004: كلمة اذا",
+            input: "اذا",
+            expected: vec![Token::If],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-005: كلمة غير",
+            input: "غير",
+            expected: vec![Token::Else],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-006: كلمة بينما",
+            input: "بينما",
+            expected: vec![Token::While],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-007: كلمة لكل",
+            input: "لكل",
+            expected: vec![Token::For],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-008: كلمة اكسر",
+            input: "اكسر",
+            expected: vec![Token::Break],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-009: كلمة أكمل",
+            input: "أكمل",
+            expected: vec![Token::Continue],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-010: صحيح/خطأ",
+            input: "صحيح خطأ",
+            expected: vec![Token::True, Token::False],
+            should_pass: true,
+        },
         // تنويعات الكلمات
-        LexerCase { name: "LEX-011: داله -> دالة", input: "داله", expected: vec![Token::Function], should_pass: true },
-        LexerCase { name: "LEX-012: وظيفة -> دالة", input: "وظيفة", expected: vec![Token::Function], should_pass: true },
-        LexerCase { name: "LEX-013: إذا (همزة) -> اذا", input: "إذا", expected: vec![Token::If], should_pass: true },
-        LexerCase { name: "LEX-014: وإلا -> غير", input: "وإلا", expected: vec![Token::Else], should_pass: true },
-        LexerCase { name: "LEX-015: صح -> صحيح", input: "صح", expected: vec![Token::True], should_pass: true },
-        LexerCase { name: "LEX-016: كاذب -> خطأ", input: "كاذب", expected: vec![Token::False], should_pass: true },
-        LexerCase { name: "LEX-017: طالما -> بينما", input: "طالما", expected: vec![Token::While], should_pass: true },
+        LexerCase {
+            name: "LEX-011: داله -> دالة",
+            input: "داله",
+            expected: vec![Token::Function],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-012: وظيفة -> دالة",
+            input: "وظيفة",
+            expected: vec![Token::Function],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-013: إذا (همزة) -> اذا",
+            input: "إذا",
+            expected: vec![Token::If],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-014: وإلا -> غير",
+            input: "وإلا",
+            expected: vec![Token::Else],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-015: صح -> صحيح",
+            input: "صح",
+            expected: vec![Token::True],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-016: كاذب -> خطأ",
+            input: "كاذب",
+            expected: vec![Token::False],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-017: طالما -> بينما",
+            input: "طالما",
+            expected: vec![Token::While],
+            should_pass: true,
+        },
         // تطبيع الأحرف
-        LexerCase { name: "LEX-018: تطبيع أ -> ا", input: "أهلا", expected: vec![Token::Identifier("اهلا".to_string())], should_pass: true },
-        LexerCase { name: "LEX-019: تطبيع إ -> ا", input: "إسلام", expected: vec![Token::Identifier("اسلام".to_string())], should_pass: true },
-        LexerCase { name: "LEX-020: تطبيع آ -> ا", input: "آية", expected: vec![Token::Identifier("ايه".to_string())], should_pass: true },
-        LexerCase { name: "LEX-021: تطبيع ة -> ه", input: "سلامة", expected: vec![Token::Identifier("سلامه".to_string())], should_pass: true },
-        LexerCase { name: "LEX-022: تطبيع ى -> ي", input: "على", expected: vec![Token::Identifier("علي".to_string())], should_pass: true },
+        LexerCase {
+            name: "LEX-018: تطبيع أ -> ا",
+            input: "أهلا",
+            expected: vec![Token::Identifier("اهلا".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-019: تطبيع إ -> ا",
+            input: "إسلام",
+            expected: vec![Token::Identifier("اسلام".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-020: تطبيع آ -> ا",
+            input: "آية",
+            expected: vec![Token::Identifier("ايه".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-021: تطبيع ة -> ه",
+            input: "سلامة",
+            expected: vec![Token::Identifier("سلامه".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-022: تطبيع ى -> ي",
+            input: "على",
+            expected: vec![Token::Identifier("علي".to_string())],
+            should_pass: true,
+        },
         // الأعداد
-        LexerCase { name: "LEX-023: عدد ASCII 42", input: "42", expected: vec![Token::Number(42)], should_pass: true },
-        LexerCase { name: "LEX-024: صفر", input: "0", expected: vec![Token::Number(0)], should_pass: true },
-        LexerCase { name: "LEX-025: عدد كبير", input: "99999999", expected: vec![Token::Number(99999999)], should_pass: true },
-        LexerCase { name: "LEX-026: أرقام عربية ١٢٣", input: "١٢٣", expected: vec![Token::Number(123)], should_pass: true },
-        LexerCase { name: "LEX-027: ٠", input: "٠", expected: vec![Token::Number(0)], should_pass: true },
-        LexerCase { name: "LEX-028: خلط ١2٣", input: "١2٣", expected: vec![Token::Number(123)], should_pass: true },
-        LexerCase { name: "LEX-029: عائم 3.14", input: "3.14", expected: vec![Token::Float(3.14)], should_pass: true },
-        LexerCase { name: "LEX-030: عائم عربي ٠.٥", input: "٠.٥", expected: vec![Token::Float(0.5)], should_pass: true },
+        LexerCase {
+            name: "LEX-023: عدد ASCII 42",
+            input: "42",
+            expected: vec![Token::Number(42)],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-024: صفر",
+            input: "0",
+            expected: vec![Token::Number(0)],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-025: عدد كبير",
+            input: "99999999",
+            expected: vec![Token::Number(99999999)],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-026: أرقام عربية ١٢٣",
+            input: "١٢٣",
+            expected: vec![Token::Number(123)],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-027: ٠",
+            input: "٠",
+            expected: vec![Token::Number(0)],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-028: خلط ١2٣",
+            input: "١2٣",
+            expected: vec![Token::Number(123)],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-029: عائم 3.14",
+            input: "3.14",
+            expected: vec![Token::Float(3.14)],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-030: عائم عربي ٠.٥",
+            input: "٠.٥",
+            expected: vec![Token::Float(0.5)],
+            should_pass: true,
+        },
         // النصوص
-        LexerCase { name: "LEX-031: نص عربي", input: "\"مرحبا\"", expected: vec![Token::StringLiteral("مرحبا".to_string())], should_pass: true },
-        LexerCase { name: "LEX-032: نص فارغ", input: "\"\"", expected: vec![Token::StringLiteral("".to_string())], should_pass: true },
-        LexerCase { name: "LEX-033: \\n هاربة", input: "\"خط\\nجديد\"", expected: vec![Token::StringLiteral("خط\nجديد".to_string())], should_pass: true },
-        LexerCase { name: "LEX-034: \\t تبويب", input: "\"أ\\tب\"", expected: vec![Token::StringLiteral("أ\tب".to_string())], should_pass: true },
-        LexerCase { name: "LEX-035: اقتباس هارب", input: "\"قال:\\\"أهلا\\\"\"", expected: vec![Token::StringLiteral("قال:\"أهلا\"".to_string())], should_pass: true },
+        LexerCase {
+            name: "LEX-031: نص عربي",
+            input: "\"مرحبا\"",
+            expected: vec![Token::StringLiteral("مرحبا".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-032: نص فارغ",
+            input: "\"\"",
+            expected: vec![Token::StringLiteral("".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-033: \\n هاربة",
+            input: "\"خط\\nجديد\"",
+            expected: vec![Token::StringLiteral("خط\nجديد".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-034: \\t تبويب",
+            input: "\"أ\\tب\"",
+            expected: vec![Token::StringLiteral("أ\tب".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-035: اقتباس هارب",
+            input: "\"قال:\\\"أهلا\\\"\"",
+            expected: vec![Token::StringLiteral("قال:\"أهلا\"".to_string())],
+            should_pass: true,
+        },
         // المعرفات
-        LexerCase { name: "LEX-036: معرف س", input: "س", expected: vec![Token::Identifier("س".to_string())], should_pass: true },
-        LexerCase { name: "LEX-037: معرف طويل", input: "متغير_طويل", expected: vec![Token::Identifier("متغير_طويل".to_string())], should_pass: true },
-        LexerCase { name: "LEX-038: معرف بـ _", input: "_مخفي", expected: vec![Token::Identifier("_مخفي".to_string())], should_pass: true },
-        LexerCase { name: "LEX-039: معرف إنجليزي", input: "hello_world", expected: vec![Token::Identifier("hello_world".to_string())], should_pass: true },
+        LexerCase {
+            name: "LEX-036: معرف س",
+            input: "س",
+            expected: vec![Token::Identifier("س".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-037: معرف طويل",
+            input: "متغير_طويل",
+            expected: vec![Token::Identifier("متغير_طويل".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-038: معرف بـ _",
+            input: "_مخفي",
+            expected: vec![Token::Identifier("_مخفي".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-039: معرف إنجليزي",
+            input: "hello_world",
+            expected: vec![Token::Identifier("hello_world".to_string())],
+            should_pass: true,
+        },
         // المشغلين
-        LexerCase { name: "LEX-040: + - * / %", input: "+ - * / %", expected: vec![Token::Plus,Token::Minus,Token::Asterisk,Token::Slash,Token::Modulo], should_pass: true },
-        LexerCase { name: "LEX-041: == !=", input: "== !=", expected: vec![Token::Eq, Token::NotEq], should_pass: true },
-        LexerCase { name: "LEX-042: < > <=", input: "< > <= >=", expected: vec![Token::Lt,Token::Gt,Token::LtEq,Token::GtEq], should_pass: true },
-        LexerCase { name: "LEX-043: و أو ليس", input: "و أو ليس", expected: vec![Token::And, Token::Or, Token::Not], should_pass: true },
-        LexerCase { name: "LEX-044: & | ^", input: "& | ^", expected: vec![Token::Ampersand,Token::Pipe,Token::Caret], should_pass: true },
-        LexerCase { name: "LEX-045: << >>", input: "<< >>", expected: vec![Token::Shl, Token::Shr], should_pass: true },
-        LexerCase { name: "LEX-046: -> => ::", input: "-> => ::", expected: vec![Token::Arrow,Token::FatArrow,Token::DoubleColon], should_pass: true },
+        LexerCase {
+            name: "LEX-040: + - * / %",
+            input: "+ - * / %",
+            expected: vec![
+                Token::Plus,
+                Token::Minus,
+                Token::Asterisk,
+                Token::Slash,
+                Token::Modulo,
+            ],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-041: == !=",
+            input: "== !=",
+            expected: vec![Token::Eq, Token::NotEq],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-042: < > <=",
+            input: "< > <= >=",
+            expected: vec![Token::Lt, Token::Gt, Token::LtEq, Token::GtEq],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-043: و أو ليس",
+            input: "و أو ليس",
+            expected: vec![Token::And, Token::Or, Token::Not],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-044: & | ^",
+            input: "& | ^",
+            expected: vec![Token::Ampersand, Token::Pipe, Token::Caret],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-045: << >>",
+            input: "<< >>",
+            expected: vec![Token::Shl, Token::Shr],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-046: -> => ::",
+            input: "-> => ::",
+            expected: vec![Token::Arrow, Token::FatArrow, Token::DoubleColon],
+            should_pass: true,
+        },
         // الفواصل
-        LexerCase { name: "LEX-047: ( ) { } [ ]", input: "( ) { } [ ]", expected: vec![Token::LParen,Token::RParen,Token::LBrace,Token::RBrace,Token::LBracket,Token::RBracket], should_pass: true },
-        LexerCase { name: "LEX-048: , : ; .", input: ", : ; .", expected: vec![Token::Comma,Token::Slice,Token::Semicolon,Token::Dot], should_pass: true },
+        LexerCase {
+            name: "LEX-047: ( ) { } [ ]",
+            input: "( ) { } [ ]",
+            expected: vec![
+                Token::LParen,
+                Token::RParen,
+                Token::LBrace,
+                Token::RBrace,
+                Token::LBracket,
+                Token::RBracket,
+            ],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-048: , : ; .",
+            input: ", : ; .",
+            expected: vec![Token::Comma, Token::Slice, Token::Semicolon, Token::Dot],
+            should_pass: true,
+        },
         // التعليقات
-        LexerCase { name: "LEX-049: تعليق سطري", input: "متغير س = 5 // تعليق", expected: vec![Token::Var,Token::Identifier("س".to_string()),Token::Assign,Token::Number(5)], should_pass: true },
-        LexerCase { name: "LEX-050: تعليق كتلي", input: "متغير /* وسط */ س = 5", expected: vec![Token::Var,Token::Identifier("س".to_string()),Token::Assign,Token::Number(5)], should_pass: true },
-        LexerCase { name: "LEX-051: تعليق كتلي متعدد الأسطر", input: "/* س1\nس2 */ 42", expected: vec![Token::Number(42)], should_pass: true },
+        LexerCase {
+            name: "LEX-049: تعليق سطري",
+            input: "متغير س = 5 // تعليق",
+            expected: vec![
+                Token::Var,
+                Token::Identifier("س".to_string()),
+                Token::Assign,
+                Token::Number(5),
+            ],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-050: تعليق كتلي",
+            input: "متغير /* وسط */ س = 5",
+            expected: vec![
+                Token::Var,
+                Token::Identifier("س".to_string()),
+                Token::Assign,
+                Token::Number(5),
+            ],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-051: تعليق كتلي متعدد الأسطر",
+            input: "/* س1\nس2 */ 42",
+            expected: vec![Token::Number(42)],
+            should_pass: true,
+        },
         // حالات حدية
-        LexerCase { name: "LEX-052: رقم متبوع بحرف", input: "123abc", expected: vec![Token::Number(123),Token::Identifier("abc".to_string())], should_pass: true },
-        LexerCase { name: "LEX-053: رقم عربي متبوع بحرف", input: "١٢٣س", expected: vec![Token::Number(123),Token::Identifier("س".to_string())], should_pass: true },
-        LexerCase { name: "LEX-054: كلمات هيكل/نوع", input: "هيكل نوع صفة صنف", expected: vec![Token::Struct,Token::Enum,Token::Trait,Token::TypeAlias], should_pass: true },
-        LexerCase { name: "LEX-055: فارغ/بعض/لا_شئ", input: "فارغ بعض لا_شئ", expected: vec![Token::Null,Token::Some,Token::None], should_pass: true },
-        LexerCase { name: "LEX-056: عام/خارجي/تزامني", input: "عام خارجي تزامني", expected: vec![Token::Public,Token::Extern,Token::Async], should_pass: true },
-        LexerCase { name: "LEX-057: طبع/ادخل/استورد", input: "اطبع ادخل استورد", expected: vec![Token::Print,Token::Input,Token::Import], should_pass: true },
-        LexerCase { name: "LEX-058: جرب/التقط/رمّ", input: "جرب التقط رمّ", expected: vec![Token::Try,Token::Catch,Token::Throw], should_pass: true },
-        LexerCase { name: "LEX-059: اختر/حالة/افتراضي", input: "اختر حالة افتراضي", expected: vec![Token::Switch,Token::Case,Token::Default], should_pass: true },
-        LexerCase { name: "LEX-060: طابق/تطبيق/تنفيذ", input: "طابق تطبيق تنفيذ", expected: vec![Token::Match,Token::ImplTrait,Token::Impl], should_pass: true },
-        LexerCase { name: "LEX-061: كـ/كـ_غير_آمن/?", input: "كـ كـ_غير_آمن ؟", expected: vec![Token::As,Token::AsUnsafe,Token::Question], should_pass: true },
-        LexerCase { name: "LEX-062: اطبع_عدد كدالة مدمجة", input: "اطبع_عدد", expected: vec![Token::Identifier("اطبع_عدد".to_string())], should_pass: true },
-        LexerCase { name: "LEX-063: sadasdasci = assignment", input: "=", expected: vec![Token::Assign], should_pass: true },
-        LexerCase { name: "LEX-064: سطور متعددة", input: "متغير أ = 1\nمتغير ب = 2", expected: vec![Token::Var,Token::Identifier("أ".to_string()),Token::Assign,Token::Number(1),Token::Var,Token::Identifier("ب".to_string()),Token::Assign,Token::Number(2)], should_pass: true },
-        LexerCase { name: "LEX-065: مشغل ! وحده", input: "!", expected: vec![Token::Bang], should_pass: true },
-        LexerCase { name: "LEX-066: مشغل ~ (~)", input: "~", expected: vec![Token::Tilde], should_pass: true },
-        LexerCase { name: "LEX-067: معرّف بـ أرقام في المنتصف", input: "م1ت2غ3ي4ر", expected: vec![Token::Identifier("م1ت2غ3ي4ر".to_string())], should_pass: true },
+        LexerCase {
+            name: "LEX-052: رقم متبوع بحرف",
+            input: "123abc",
+            expected: vec![Token::Number(123), Token::Identifier("abc".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-053: رقم عربي متبوع بحرف",
+            input: "١٢٣س",
+            expected: vec![Token::Number(123), Token::Identifier("س".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-054: كلمات هيكل/نوع",
+            input: "هيكل نوع صفة صنف",
+            expected: vec![Token::Struct, Token::Enum, Token::Trait, Token::TypeAlias],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-055: فارغ/بعض/لا_شئ",
+            input: "فارغ بعض لا_شئ",
+            expected: vec![Token::Null, Token::Some, Token::None],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-056: عام/خارجي/تزامني",
+            input: "عام خارجي تزامني",
+            expected: vec![Token::Public, Token::Extern, Token::Async],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-057: طبع/ادخل/استورد",
+            input: "اطبع ادخل استورد",
+            expected: vec![Token::Print, Token::Input, Token::Import],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-058: جرب/التقط/رمّ",
+            input: "جرب التقط رمّ",
+            expected: vec![Token::Try, Token::Catch, Token::Throw],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-059: اختر/حالة/افتراضي",
+            input: "اختر حالة افتراضي",
+            expected: vec![Token::Switch, Token::Case, Token::Default],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-060: طابق/تطبيق/تنفيذ",
+            input: "طابق تطبيق تنفيذ",
+            expected: vec![Token::Match, Token::ImplTrait, Token::Impl],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-061: كـ/كـ_غير_آمن/?",
+            input: "كـ كـ_غير_آمن ؟",
+            expected: vec![Token::As, Token::AsUnsafe, Token::Question],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-062: اطبع_عدد كدالة مدمجة",
+            input: "اطبع_عدد",
+            expected: vec![Token::Identifier("اطبع_عدد".to_string())],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-063: sadasdasci = assignment",
+            input: "=",
+            expected: vec![Token::Assign],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-064: سطور متعددة",
+            input: "متغير أ = 1\nمتغير ب = 2",
+            expected: vec![
+                Token::Var,
+                Token::Identifier("أ".to_string()),
+                Token::Assign,
+                Token::Number(1),
+                Token::Var,
+                Token::Identifier("ب".to_string()),
+                Token::Assign,
+                Token::Number(2),
+            ],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-065: مشغل ! وحده",
+            input: "!",
+            expected: vec![Token::Bang],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-066: مشغل ~ (~)",
+            input: "~",
+            expected: vec![Token::Tilde],
+            should_pass: true,
+        },
+        LexerCase {
+            name: "LEX-067: معرّف بـ أرقام في المنتصف",
+            input: "م1ت2غ3ي4ر",
+            expected: vec![Token::Identifier("م1ت2غ3ي4ر".to_string())],
+            should_pass: true,
+        },
     ];
 
     let total = cases.len();
@@ -114,14 +486,21 @@ fn lexer_tests() -> (Vec<String>, Vec<String>, usize) {
         let mut actual = vec![];
         loop {
             let t = lexer.next_token();
-            if matches!(t, Token::EOF) { break; }
+            if matches!(t, Token::EOF) {
+                break;
+            }
             actual.push(t);
         }
         let ok = actual == c.expected;
-        if ok && c.should_pass { pass.push(format!("✅ {}", c.name)); }
-        else if !ok && !c.should_pass { pass.push(format!("✅ {} (رفض صحيح)", c.name)); }
-        else {
-            fail.push(format!("❌ {}\n   in: {:?}\n   exp: {:?}\n   got: {:?}", c.name, c.input, c.expected, actual));
+        if ok && c.should_pass {
+            pass.push(format!("✅ {}", c.name));
+        } else if !ok && !c.should_pass {
+            pass.push(format!("✅ {} (رفض صحيح)", c.name));
+        } else {
+            fail.push(format!(
+                "❌ {}\n   in: {:?}\n   exp: {:?}\n   got: {:?}",
+                c.name, c.input, c.expected, actual
+            ));
         }
     }
     (pass, fail, total)
@@ -131,7 +510,11 @@ fn lexer_tests() -> (Vec<String>, Vec<String>, usize) {
 // A-2: PARSER TESTS
 // ============================================================
 
-struct ParserCase { name: &'static str, input: &'static str, should_parse: bool }
+struct ParserCase {
+    name: &'static str,
+    input: &'static str,
+    should_parse: bool,
+}
 
 fn run_pipeline(source: &str) -> Result<(String, String), String> {
     // Returns stage where it stopped and error message, or final stage & "ok"
@@ -141,7 +524,10 @@ fn run_pipeline(source: &str) -> Result<(String, String), String> {
     let mut parser = Parser::new(lexer, &mut session, FileId::new());
     let program = parser.parse_program();
     if !parser.errors().is_empty() {
-        return Err(format!("Parse: {:?}", &parser.errors()[..parser.errors().len().min(2)]));
+        return Err(format!(
+            "Parse: {:?}",
+            &parser.errors()[..parser.errors().len().min(2)]
+        ));
     }
     // 2: Normalize
     let normalized = normalizer::normalize_program(&program);
@@ -149,7 +535,10 @@ fn run_pipeline(source: &str) -> Result<(String, String), String> {
     let mut analyzer = SemanticAnalyzer::new();
     analyzer.analyze(&normalized);
     if !analyzer.errors().is_empty() {
-        return Err(format!("Semantic: {:?}", &analyzer.errors()[..analyzer.errors().len().min(2)]));
+        return Err(format!(
+            "Semantic: {:?}",
+            &analyzer.errors()[..analyzer.errors().len().min(2)]
+        ));
     }
     // 4: MIR
     let mut arena = SemanticArena::new();
@@ -167,7 +556,13 @@ fn run_pipeline(source: &str) -> Result<(String, String), String> {
     let (mir_fns, mir_errs) = match result {
         Ok(r) => r,
         Err(p) => {
-            let msg = match p.downcast_ref::<&str>() { Some(s) => s.to_string(), None => match p.downcast_ref::<String>() { Some(s) => s.clone(), None => "MIR panic".into() } };
+            let msg = match p.downcast_ref::<&str>() {
+                Some(s) => s.to_string(),
+                None => match p.downcast_ref::<String>() {
+                    Some(s) => s.clone(),
+                    None => "MIR panic".into(),
+                },
+            };
             return Err(format!("MIR panic: {}", msg));
         }
     };
@@ -188,12 +583,22 @@ fn run_pipeline(source: &str) -> Result<(String, String), String> {
         )
     }));
     match ir_res {
-        Ok(ir) => {
-            if ir.contains("define") || ir.contains("declare") { Ok(("LLVM".into(), "ok".into())) }
-            else { Err("LLVM: no defines found".into()) }
+        Ok(Ok(ir)) => {
+            if ir.contains("define") || ir.contains("declare") {
+                Ok(("LLVM".into(), "ok".into()))
+            } else {
+                Err("LLVM: no defines found".into())
+            }
         }
+        Ok(Err(error)) => Err(format!("LLVM generation failed: {error}")),
         Err(p) => {
-            let msg = match p.downcast_ref::<&str>() { Some(s) => s.to_string(), None => match p.downcast_ref::<String>() { Some(s) => s.clone(), None => "LLVM panic".into() } };
+            let msg = match p.downcast_ref::<&str>() {
+                Some(s) => s.to_string(),
+                None => match p.downcast_ref::<String>() {
+                    Some(s) => s.clone(),
+                    None => "LLVM panic".into(),
+                },
+            };
             Err(format!("LLVM panic: {}", msg))
         }
     }
@@ -204,67 +609,256 @@ fn parser_tests() -> (Vec<String>, Vec<String>, usize) {
     let mut fail = vec![];
 
     let cases = vec![
-        ParserCase { name: "PAR-001: متغير عدد", input: "متغير س = 42", should_parse: true },
-        ParserCase { name: "PAR-002: متغير نص", input: "متغير ن = \"مرحبا\"", should_parse: true },
-        ParserCase { name: "PAR-003: متغير صحيح", input: "متغير ب = صحيح", should_parse: true },
-        ParserCase { name: "PAR-004: متغير عائم", input: "متغير ع = 3.14", should_parse: true },
-        ParserCase { name: "PAR-005: متغير مع نوع", input: "متغير س: عدد = 42", should_parse: true },
-        ParserCase { name: "PAR-006: جمع 1+2*3 أولويات", input: "متغير ن = 1 + 2 * 3", should_parse: true },
-        ParserCase { name: "PAR-007: أقواس (1+2)*3", input: "متغير ن = (1 + 2) * 3", should_parse: true },
-        ParserCase { name: "PAR-008: عمليات معقدة", input: "متغير ن = ((1+2)*(3-4))/5%6", should_parse: true },
-        ParserCase { name: "PAR-009: رقم سالب -5", input: "متغير س = -5", should_parse: true },
-        ParserCase { name: "PAR-010: نفي ليس", input: "متغير س = ليس صحيح", should_parse: true },
-        ParserCase { name: "PAR-011: مقارنة 1==2", input: "متغير س = 1 == 2", should_parse: true },
-        ParserCase { name: "PAR-012: شروط 1<2 و 3>2", input: "متغير س = 1 < 2 و 3 > 2", should_parse: true },
-        ParserCase { name: "PAR-013: 5>=5 أو 3!=4", input: "متغير س = 5 >= 5 أو 3 != 4", should_parse: true },
-        ParserCase { name: "PAR-014: اذا بسيط", input: "اذا صحيح { اطبع_عدد(1) }", should_parse: true },
-        ParserCase { name: "PAR-015: اذا ... غير", input: "اذا 1 > 2 { اطبع_عدد(1) } غير { اطبع_عدد(2) }", should_parse: true },
-        ParserCase { name: "PAR-016: اذا ... غير_اذا ... غير", input: "اذا 1>2 { س=1 } غير_اذا 2>1 { س=2 } غير { س=3 }", should_parse: true },
-        ParserCase { name: "PAR-017: شروط متداخلة عميقة", input: "اذا 1>0 { اذا 2>0 { اذا 3>0 { اطبع_عدد(1) } } }", should_parse: true },
-        ParserCase { name: "PAR-018: بينما بسيط", input: "بينما خطأ { اطبع_عدد(1) }", should_parse: true },
-        ParserCase { name: "PAR-019: لكل من الى", input: "لكل س من 0 الى 10 { اطبع_عدد(س) }", should_parse: true },
-        ParserCase { name: "PAR-020: حلقات متداخلة", input: "لكل س من 0 الى 5 { لكل ب من 0 الى 5 { اطبع_عدد(س+ب) } }", should_parse: true },
-        ParserCase { name: "PAR-021: دالة جمع", input: "دالة جمع(أ: عدد, ب: عدد) -> عدد { ارجع أ + ب }", should_parse: true },
-        ParserCase { name: "PAR-022: دالة بلا معاملات", input: "دالة ترحيب() { اطبع(\"أهلا\") }", should_parse: true },
-        ParserCase { name: "PAR-023: استدعاء دالة", input: "متغير س = جمع(3, 5)", should_parse: true },
-        ParserCase { name: "PAR-024: استدعاءات متداخلة", input: "متغير س = جمع(جمع(1,2), جمع(3,4))", should_parse: true },
-        ParserCase { name: "PAR-025: هيكل بنقطة", input: "هيكل نقطة { س: عدد, ص: عدد }", should_parse: true },
-        ParserCase { name: "PAR-026: إنشاء هيكل", input: "متغير ن = نقطة { س: 10, ص: 20 }", should_parse: true },
-        ParserCase { name: "PAR-027: الوصول لحقل", input: "متغير ق = ن.س", should_parse: true },
-        ParserCase { name: "PAR-028: مصفوفة [1,2,3,4,5]", input: "متغير ق = [1, 2, 3, 4, 5]", should_parse: true },
-        ParserCase { name: "PAR-029: مصفوفة نصوص", input: "متغير ق = [\"أ\", \"ب\", \"ج\"]", should_parse: true },
-        ParserCase { name: "PAR-030: فهرسة ق[0]", input: "متغير س = ق[0]", should_parse: true },
-        ParserCase { name: "PAR-031: فهرسة متداخلة م[1][2]", input: "متغير س = م[1][2]", should_parse: true },
-        ParserCase { name: "PAR-032: اكسر داخل حلقة", input: "بينما صحيح { اذا 1 > 0 { اكسر } }", should_parse: true },
-        ParserCase { name: "PAR-033: أكمل داخل حلقة", input: "بينما صحيح { اذا 1 > 0 { أكمل } }", should_parse: true },
-        ParserCase { name: "PAR-034: دالة ارجع بقيمة", input: "دالة ف() -> عدد { ارجع 42 }", should_parse: true },
-        ParserCase { name: "PAR-035: ارجع بدون قيمة", input: "دالة ف() { ارجع }", should_parse: true },
-        ParserCase { name: "PAR-036: مرجع &س", input: "متغير س = 5 ; متغير ر = &س", should_parse: true },
-        ParserCase { name: "PAR-037: إلغاء إشارة *ر", input: "متغير ق = *ر", should_parse: true },
-        ParserCase { name: "PAR-038: معامل مرجع &", input: "دالة ف(&س: عدد) { ارجع }", should_parse: true },
-        ParserCase { name: "PAR-039: تحويل كـ", input: "متغير س = 5 كـ عائم", should_parse: true },
-        ParserCase { name: "PAR-040: كتل 10 مستويات", input: "{{{{{{{{{{ اطبع_عدد(1) }}}}}}}}}", should_parse: true },
-        ParserCase { name: "PAR-041: أقواس كثيرة (((((42))))))", input: "متغير س = (((((42))))))", should_parse: true },
-        ParserCase { name: "PAR-042: عدة متغيرات", input: "متغير أ=1\nمتغير ب=2\nمتغير ج=3\nمتغير د=أ+ب+ج", should_parse: true },
+        ParserCase {
+            name: "PAR-001: متغير عدد",
+            input: "متغير س = 42",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-002: متغير نص",
+            input: "متغير ن = \"مرحبا\"",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-003: متغير صحيح",
+            input: "متغير ب = صحيح",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-004: متغير عائم",
+            input: "متغير ع = 3.14",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-005: متغير مع نوع",
+            input: "متغير س: عدد = 42",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-006: جمع 1+2*3 أولويات",
+            input: "متغير ن = 1 + 2 * 3",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-007: أقواس (1+2)*3",
+            input: "متغير ن = (1 + 2) * 3",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-008: عمليات معقدة",
+            input: "متغير ن = ((1+2)*(3-4))/5%6",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-009: رقم سالب -5",
+            input: "متغير س = -5",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-010: نفي ليس",
+            input: "متغير س = ليس صحيح",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-011: مقارنة 1==2",
+            input: "متغير س = 1 == 2",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-012: شروط 1<2 و 3>2",
+            input: "متغير س = 1 < 2 و 3 > 2",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-013: 5>=5 أو 3!=4",
+            input: "متغير س = 5 >= 5 أو 3 != 4",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-014: اذا بسيط",
+            input: "اذا صحيح { اطبع_عدد(1) }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-015: اذا ... غير",
+            input: "اذا 1 > 2 { اطبع_عدد(1) } غير { اطبع_عدد(2) }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-016: اذا ... غير_اذا ... غير",
+            input: "اذا 1>2 { س=1 } غير_اذا 2>1 { س=2 } غير { س=3 }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-017: شروط متداخلة عميقة",
+            input: "اذا 1>0 { اذا 2>0 { اذا 3>0 { اطبع_عدد(1) } } }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-018: بينما بسيط",
+            input: "بينما خطأ { اطبع_عدد(1) }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-019: لكل من الى",
+            input: "لكل س من 0 الى 10 { اطبع_عدد(س) }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-020: حلقات متداخلة",
+            input: "لكل س من 0 الى 5 { لكل ب من 0 الى 5 { اطبع_عدد(س+ب) } }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-021: دالة جمع",
+            input: "دالة جمع(أ: عدد, ب: عدد) -> عدد { ارجع أ + ب }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-022: دالة بلا معاملات",
+            input: "دالة ترحيب() { اطبع(\"أهلا\") }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-023: استدعاء دالة",
+            input: "متغير س = جمع(3, 5)",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-024: استدعاءات متداخلة",
+            input: "متغير س = جمع(جمع(1,2), جمع(3,4))",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-025: هيكل بنقطة",
+            input: "هيكل نقطة { س: عدد, ص: عدد }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-026: إنشاء هيكل",
+            input: "متغير ن = نقطة { س: 10, ص: 20 }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-027: الوصول لحقل",
+            input: "متغير ق = ن.س",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-028: مصفوفة [1,2,3,4,5]",
+            input: "متغير ق = [1, 2, 3, 4, 5]",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-029: مصفوفة نصوص",
+            input: "متغير ق = [\"أ\", \"ب\", \"ج\"]",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-030: فهرسة ق[0]",
+            input: "متغير س = ق[0]",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-031: فهرسة متداخلة م[1][2]",
+            input: "متغير س = م[1][2]",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-032: اكسر داخل حلقة",
+            input: "بينما صحيح { اذا 1 > 0 { اكسر } }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-033: أكمل داخل حلقة",
+            input: "بينما صحيح { اذا 1 > 0 { أكمل } }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-034: دالة ارجع بقيمة",
+            input: "دالة ف() -> عدد { ارجع 42 }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-035: ارجع بدون قيمة",
+            input: "دالة ف() { ارجع }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-036: مرجع &س",
+            input: "متغير س = 5 ; متغير ر = &س",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-037: إلغاء إشارة *ر",
+            input: "متغير ق = *ر",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-038: معامل مرجع &",
+            input: "دالة ف(&س: عدد) { ارجع }",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-039: تحويل كـ",
+            input: "متغير س = 5 كـ عائم",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-040: كتل 10 مستويات",
+            input: "{{{{{{{{{{ اطبع_عدد(1) }}}}}}}}}",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-041: أقواس كثيرة (((((42))))))",
+            input: "متغير س = (((((42))))))",
+            should_parse: true,
+        },
+        ParserCase {
+            name: "PAR-042: عدة متغيرات",
+            input: "متغير أ=1\nمتغير ب=2\nمتغير ج=3\nمتغير د=أ+ب+ج",
+            should_parse: true,
+        },
         // Cases that should FAIL
-        ParserCase { name: "PAR-101: ❌ متغير بلا قيمة", input: "متغير س", should_parse: false },
-        ParserCase { name: "PAR-102: ❌ أقواس ( غير مزدوجة", input: "متغير س = (1 + 2", should_parse: false },
-        ParserCase { name: "PAR-103: ❌ أقواس { غير مزدوجة", input: "اذا صحيح { اطبع_عدد(1)", should_parse: false },
-        ParserCase { name: "PAR-104: ❌ +5 بدون طرف أيسر", input: "متغير س = + 5", should_parse: false },
+        ParserCase {
+            name: "PAR-101: ❌ متغير بلا قيمة",
+            input: "متغير س",
+            should_parse: false,
+        },
+        ParserCase {
+            name: "PAR-102: ❌ أقواس ( غير مزدوجة",
+            input: "متغير س = (1 + 2",
+            should_parse: false,
+        },
+        ParserCase {
+            name: "PAR-103: ❌ أقواس { غير مزدوجة",
+            input: "اذا صحيح { اطبع_عدد(1)",
+            should_parse: false,
+        },
+        ParserCase {
+            name: "PAR-104: ❌ +5 بدون طرف أيسر",
+            input: "متغير س = + 5",
+            should_parse: false,
+        },
     ];
 
     let total = cases.len();
     for c in cases {
         let res = run_pipeline(c.input);
         let ok = res.is_ok();
-        if ok && c.should_parse { pass.push(format!("✅ {}", c.name)); }
-        else if !ok && !c.should_parse { pass.push(format!("✅ {} (رفض صحيح)", c.name)); }
-        else {
+        if ok && c.should_parse {
+            pass.push(format!("✅ {}", c.name));
+        } else if !ok && !c.should_parse {
+            pass.push(format!("✅ {} (رفض صحيح)", c.name));
+        } else {
             let detail = match res {
                 Ok(_) => "نجح في التحويل كاملًا!".into(),
                 Err(e) => format!("فشل بـ: {}", e),
             };
-            fail.push(format!("❌ {}\n   كود: {:?}\n   {}\n", c.name, c.input, detail));
+            fail.push(format!(
+                "❌ {}\n   كود: {:?}\n   {}\n",
+                c.name, c.input, detail
+            ));
         }
     }
     (pass, fail, total)
@@ -334,7 +928,13 @@ fn feature_tests() -> (Vec<String>, Vec<String>, usize) {
             Ok(Ok(_)) => pass.push(format!("✅ {}", name)),
             Ok(Err(e)) => fail.push(format!("❌ {}\n   كود: {:?}\n   خطأ: {}", name, src, e)),
             Err(p) => {
-                let msg = match p.downcast_ref::<&str>() { Some(s) => s.to_string(), None => match p.downcast_ref::<String>() { Some(s) => s.clone(), None => "Panic".into() } };
+                let msg = match p.downcast_ref::<&str>() {
+                    Some(s) => s.to_string(),
+                    None => match p.downcast_ref::<String>() {
+                        Some(s) => s.clone(),
+                        None => "Panic".into(),
+                    },
+                };
                 fail.push(format!("💥 {} PANIC!\n   كود: {:?}\n   {}", name, src, msg));
             }
         }
@@ -374,7 +974,10 @@ fn robustness_tests() -> (Vec<String>, Vec<String>, usize) {
         ("ROB-021: اكسر خارج حلقة", "اكسر"),
         ("ROB-022: أكمل خارج حلقة", "أكمل"),
         ("ROB-023: هيكل بحقول بدون فواصل", "هيكل ن { س عدد ص عدد }"),
-        ("ROB-024: دالة بدون أسماء معاملات", "دالة ف(عدد, عدد) -> عدد { ارجع 1 }"),
+        (
+            "ROB-024: دالة بدون أسماء معاملات",
+            "دالة ف(عدد, عدد) -> عدد { ارجع 1 }",
+        ),
         ("ROB-025: علامات تبويب وفراغات فقط", "    \t  \n\n   \t"),
     ];
 
@@ -388,8 +991,17 @@ fn robustness_tests() -> (Vec<String>, Vec<String>, usize) {
         match res {
             Ok(_) => pass.push(format!("✅ {} (لا ينهار)", name)),
             Err(p) => {
-                let msg = match p.downcast_ref::<&str>() { Some(s) => s.to_string(), None => match p.downcast_ref::<String>() { Some(s) => s.clone(), None => "unknown panic".into() } };
-                fail.push(format!("💥 {} انهيار داخلي ICE!\n   input: {:?}\n   {}", name, src, msg));
+                let msg = match p.downcast_ref::<&str>() {
+                    Some(s) => s.to_string(),
+                    None => match p.downcast_ref::<String>() {
+                        Some(s) => s.clone(),
+                        None => "unknown panic".into(),
+                    },
+                };
+                fail.push(format!(
+                    "💥 {} انهيار داخلي ICE!\n   input: {:?}\n   {}",
+                    name, src, msg
+                ));
             }
         }
     }
@@ -438,7 +1050,13 @@ fn self_host_critical() -> (Vec<String>, Vec<String>, usize) {
             Ok(Ok(_)) => pass.push(format!("✅ {}", name)),
             Ok(Err(e)) => fail.push(format!("❌ {}\n   كود: {:?}\n   {}", name, src, e)),
             Err(p) => {
-                let msg = match p.downcast_ref::<&str>() { Some(s) => s.to_string(), None => match p.downcast_ref::<String>() { Some(s) => s.clone(), None => "Panic".into() } };
+                let msg = match p.downcast_ref::<&str>() {
+                    Some(s) => s.to_string(),
+                    None => match p.downcast_ref::<String>() {
+                        Some(s) => s.clone(),
+                        None => "Panic".into(),
+                    },
+                };
                 fail.push(format!("💥 {} PANIC!\n   كود: {:?}\n   {}", name, src, msg));
             }
         }
@@ -453,7 +1071,9 @@ fn self_host_critical() -> (Vec<String>, Vec<String>, usize) {
 #[test]
 fn independent_audit_suite() {
     println!("\n\n{}", "═".repeat(110));
-    println!("  🛡️  سلسلة اختبارات التدقيق المستقلة لمترجم شاهين — SHAHEEN INDEPENDENT AUDIT SUITE");
+    println!(
+        "  🛡️  سلسلة اختبارات التدقيق المستقلة لمترجم شاهين — SHAHEEN INDEPENDENT AUDIT SUITE"
+    );
     println!("  📅 التاريخ: 2026-08-02 | الهدف: التقييم قبل الاستضافة الذاتية");
     println!("  ⚠️  مستقلة تماماً عن الاختبارات السابقة في المشروع");
     println!("{}", "═".repeat(110));
@@ -466,57 +1086,136 @@ fn independent_audit_suite() {
     println!("\n📘 [أ-١] المحلل اللفظي (Lexer) — تطبيع الأحرف والكلمات المفتاحية");
     println!("{}", "─".repeat(110));
     let (p, f, t) = lexer_tests();
-    for s in &p { println!("{}", s); }
-    for s in &f { println!("{}", s); }
-    println!("   >> ناجح: {} | فاشل: {} | المجموع: {} | نسبة: {:.1}%",
-        p.len(), f.len(), t, if t>0 {(p.len() as f64/t as f64)*100.0} else {0.0});
-    all_pass.extend(p); all_fail.extend(f); all_total += t;
+    for s in &p {
+        println!("{}", s);
+    }
+    for s in &f {
+        println!("{}", s);
+    }
+    println!(
+        "   >> ناجح: {} | فاشل: {} | المجموع: {} | نسبة: {:.1}%",
+        p.len(),
+        f.len(),
+        t,
+        if t > 0 {
+            (p.len() as f64 / t as f64) * 100.0
+        } else {
+            0.0
+        }
+    );
+    all_pass.extend(p);
+    all_fail.extend(f);
+    all_total += t;
 
     // ---- أ-2 Parser ----
     println!("\n📙 [أ-٢] المحلل النحوي (Parser) — بنية البرنامج والتحكم بالتدفق");
     println!("{}", "─".repeat(110));
     let (p, f, t) = parser_tests();
-    for s in &p { println!("{}", s); }
-    for s in &f { println!("{}", s); }
-    println!("   >> ناجح: {} | فاشل: {} | المجموع: {} | نسبة: {:.1}%",
-        p.len(), f.len(), t, if t>0 {(p.len() as f64/t as f64)*100.0} else {0.0});
-    all_pass.extend(p); all_fail.extend(f); all_total += t;
+    for s in &p {
+        println!("{}", s);
+    }
+    for s in &f {
+        println!("{}", s);
+    }
+    println!(
+        "   >> ناجح: {} | فاشل: {} | المجموع: {} | نسبة: {:.1}%",
+        p.len(),
+        f.len(),
+        t,
+        if t > 0 {
+            (p.len() as f64 / t as f64) * 100.0
+        } else {
+            0.0
+        }
+    );
+    all_pass.extend(p);
+    all_fail.extend(f);
+    all_total += t;
 
     // ---- أ-3 Feature / Semantic ----
     println!("\n📗 [أ-٣] الأنواع والدلالي وخط الأنابيب الكامل (Types + Semantic + MIR + LLVM IR)");
     println!("{}", "─".repeat(110));
     let (p, f, t) = feature_tests();
-    for s in &p { println!("{}", s); }
-    for s in &f { println!("{}", s); }
-    println!("   >> ناجح: {} | فاشل: {} | المجموع: {} | نسبة: {:.1}%",
-        p.len(), f.len(), t, if t>0 {(p.len() as f64/t as f64)*100.0} else {0.0});
-    all_pass.extend(p); all_fail.extend(f); all_total += t;
+    for s in &p {
+        println!("{}", s);
+    }
+    for s in &f {
+        println!("{}", s);
+    }
+    println!(
+        "   >> ناجح: {} | فاشل: {} | المجموع: {} | نسبة: {:.1}%",
+        p.len(),
+        f.len(),
+        t,
+        if t > 0 {
+            (p.len() as f64 / t as f64) * 100.0
+        } else {
+            0.0
+        }
+    );
+    all_pass.extend(p);
+    all_fail.extend(f);
+    all_total += t;
 
     // ---- أ-4 Robustness ----
     println!("\n📕 [أ-٤] مقاومة الانهيار (Robustness) — كود خاطئ عمداً (لا ICE مسموح)");
     println!("{}", "─".repeat(110));
     let (p, f, t) = robustness_tests();
-    for s in &p { println!("{}", s); }
-    for s in &f { println!("{}", s); }
-    println!("   >> ناجح (لا ينهار): {} | فاشل (انهيار ICE): {} | المجموع: {} | نسبة: {:.1}%",
-        p.len(), f.len(), t, if t>0 {(p.len() as f64/t as f64)*100.0} else {0.0});
-    all_pass.extend(p); all_fail.extend(f); all_total += t;
+    for s in &p {
+        println!("{}", s);
+    }
+    for s in &f {
+        println!("{}", s);
+    }
+    println!(
+        "   >> ناجح (لا ينهار): {} | فاشل (انهيار ICE): {} | المجموع: {} | نسبة: {:.1}%",
+        p.len(),
+        f.len(),
+        t,
+        if t > 0 {
+            (p.len() as f64 / t as f64) * 100.0
+        } else {
+            0.0
+        }
+    );
+    all_pass.extend(p);
+    all_fail.extend(f);
+    all_total += t;
 
     // ---- أ-5 Self-hosting critical ----
     println!("\n📓 [أ-٥] الميزات الحرجة للاستضافة الذاتية (Self-Hosting Critical Features)");
     println!("{}", "─".repeat(110));
     let (p, f, t) = self_host_critical();
-    for s in &p { println!("{}", s); }
-    for s in &f { println!("{}", s); }
-    println!("   >> ناجح: {} | فاشل: {} | المجموع: {} | نسبة: {:.1}%",
-        p.len(), f.len(), t, if t>0 {(p.len() as f64/t as f64)*100.0} else {0.0});
-    all_pass.extend(p); all_fail.extend(f); all_total += t;
+    for s in &p {
+        println!("{}", s);
+    }
+    for s in &f {
+        println!("{}", s);
+    }
+    println!(
+        "   >> ناجح: {} | فاشل: {} | المجموع: {} | نسبة: {:.1}%",
+        p.len(),
+        f.len(),
+        t,
+        if t > 0 {
+            (p.len() as f64 / t as f64) * 100.0
+        } else {
+            0.0
+        }
+    );
+    all_pass.extend(p);
+    all_fail.extend(f);
+    all_total += t;
 
     // ===== SUMMARY =====
     println!("\n\n{}", "█".repeat(110));
     println!("  📊 الملخص النهائي للتدقيق المستقل — FINAL AUDIT SUMMARY");
     println!("{}", "█".repeat(110));
-    let rate = if all_total>0 {(all_pass.len() as f64 / all_total as f64)*100.0} else {0.0};
+    let rate = if all_total > 0 {
+        (all_pass.len() as f64 / all_total as f64) * 100.0
+    } else {
+        0.0
+    };
     println!("  ✅ الناجحون:       {} / {}", all_pass.len(), all_total);
     println!("  ❌ الفاشلون:       {} / {}", all_fail.len(), all_total);
     println!("  📈 نسبة النجاح:    {:.2}%", rate);
@@ -527,7 +1226,7 @@ fn independent_audit_suite() {
         println!("  {}", "─".repeat(106));
         for (i, line) in all_fail.iter().enumerate() {
             let first = line.lines().next().unwrap_or("");
-            println!("  [{:03}] {}", i+1, first);
+            println!("  [{:03}] {}", i + 1, first);
         }
     }
 
@@ -540,7 +1239,9 @@ fn independent_audit_suite() {
     } else if rate >= 75.0 {
         println!("  🟡 تقريباً جاهز — يحتاج إصلاح المشاكل الظاهرة قبل البدء بالاستضافة الذاتية.");
     } else {
-        println!("  🔴 غير جاهز — يتطلب إصلاحات شاملة قبل البدء بالاستضافة الذاتية (انظر المشاكل أعلاه).");
+        println!(
+            "  🔴 غير جاهز — يتطلب إصلاحات شاملة قبل البدء بالاستضافة الذاتية (انظر المشاكل أعلاه)."
+        );
     }
     println!("\n  ملاحظة: هذا التقرير ناتج عن سلسلة اختبارات مستقلة كُتبت من الصفر ولا تعتمد على");
     println!("          الاختبارات الموجودة سابقاً. كل اختبار ناجح أو فاشل موثق أعلاه بالكامل.");

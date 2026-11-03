@@ -137,13 +137,21 @@ impl MoveData {
                             Rvalue::Use(_, crate::mir::Operand::Move(_, moved_place)) => {
                                 data.record_move(moved_place.clone(), location);
                             }
-                            Rvalue::FieldAccess { result_ty: _, object, .. } => {
+                            Rvalue::FieldAccess {
+                                result_ty: _,
+                                object,
+                                ..
+                            } => {
                                 // If the object is moved, it's a partial field move
                                 if let crate::mir::Operand::Move(_, object_place) = object {
                                     data.record_move(object_place.clone(), location);
                                 }
                             }
-                            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+                            Rvalue::StructConstruct {
+                                result_ty: _,
+                                fields,
+                                ..
+                            } => {
                                 // For struct construction, track any moved operands
                                 for (_, op) in fields {
                                     if let crate::mir::Operand::Move(_, moved_place) = op {
@@ -154,7 +162,7 @@ impl MoveData {
                             _ => {}
                         }
                     }
-                    Instruction::Drop(place) => {
+                    Instruction::Drop(place, _) => {
                         let path = data.get_or_create_path(place.clone());
                         let move_idx = data.move_outs.len();
                         data.move_outs.push(MoveOut { path, location });
@@ -223,11 +231,16 @@ impl MoveData {
         // إنشاء مسار الأب إذا لزم الأمر
         let parent = match &place {
             Place::Local { projection, .. } if projection.is_empty() => None,
-            Place::Local { local, projection , .. } => {
+            Place::Local {
+                local, projection, ..
+            } => {
                 // إنشاء مسار للقاعدة (بدون آخر إسقاط)
                 if !projection.is_empty() {
                     let parent_projection = projection[..projection.len() - 1].to_vec();
-                    let parent_place = Place::Local { local: *local, projection: parent_projection };
+                    let parent_place = Place::Local {
+                        local: *local,
+                        projection: parent_projection,
+                    };
                     let parent_idx = self.get_or_create_path(parent_place);
                     if let Some(parent_path) = self.paths.get_mut(parent_idx) {
                         parent_path.children.push(idx);
@@ -653,7 +666,8 @@ mod tests {
             instructions: vec![
                 Instruction::Assign(
                     Place::local_only(0),
-                    Rvalue::StructConstruct { result_ty: TypeId(0),
+                    Rvalue::StructConstruct {
+                        result_ty: TypeId(0),
                         struct_type: "S".into(),
                         fields: vec![
                             ("x".into(), Operand::Constant(TypeId(0), Constant::Int(1))),
@@ -663,7 +677,8 @@ mod tests {
                 ),
                 Instruction::Assign(
                     Place::local_only(2),
-                    Rvalue::FieldAccess { result_ty: TypeId(0),
+                    Rvalue::FieldAccess {
+                        result_ty: TypeId(0),
                         object: Operand::Move(TypeId(0), Place::local_only(0)),
                         field: "x".into(),
                         struct_type: "S".into(),
@@ -699,7 +714,8 @@ mod tests {
                 ),
                 Instruction::Assign(
                     Place::local_only(2),
-                    Rvalue::StructConstruct { result_ty: TypeId(0),
+                    Rvalue::StructConstruct {
+                        result_ty: TypeId(0),
                         struct_type: "S".into(),
                         fields: vec![
                             ("x".into(), Operand::Move(TypeId(0), Place::local_only(0))),
@@ -742,10 +758,16 @@ mod tests {
         // Move only the field, not the whole struct
         data.move_path_hierarchical(field_id);
         assert!(data.is_moved(field_id));
-        assert!(!data.is_moved(root_id), "Moving a field should NOT move the parent");
+        assert!(
+            !data.is_moved(root_id),
+            "Moving a field should NOT move the parent"
+        );
 
         // Check that is_moved_or_child_moved works
-        assert!(data.is_moved_or_child_moved(root_id), "Parent should detect child moves");
+        assert!(
+            data.is_moved_or_child_moved(root_id),
+            "Parent should detect child moves"
+        );
     }
 
     #[test]
@@ -771,7 +793,10 @@ mod tests {
             "Field should be effectively moved when parent is moved"
         );
         // But NOT directly moved
-        assert!(!data.is_moved(field_id), "Field should not be directly moved");
+        assert!(
+            !data.is_moved(field_id),
+            "Field should not be directly moved"
+        );
     }
 
     #[test]
@@ -809,8 +834,14 @@ mod tests {
         let mut data = MoveData::new();
 
         let root_place = Place::local_only(0);
-        let f1 = Place::Local { local: 0, projection: vec![Projection::Field(0)] };
-        let f2 = Place::Local { local: 0, projection: vec![Projection::Field(1)] };
+        let f1 = Place::Local {
+            local: 0,
+            projection: vec![Projection::Field(0)],
+        };
+        let f2 = Place::Local {
+            local: 0,
+            projection: vec![Projection::Field(1)],
+        };
 
         let root_id = data.get_or_create_path(root_place.clone());
         data.get_or_create_path(f1.clone());
@@ -825,6 +856,9 @@ mod tests {
         data.move_path_hierarchical(f1_id);
         data.move_path_hierarchical(f2_id);
 
-        assert!(data.all_children_moved(root_id), "All children should be marked moved");
+        assert!(
+            data.all_children_moved(root_id),
+            "All children should be marked moved"
+        );
     }
 }

@@ -34,24 +34,21 @@
 // Tests type→MIR for all type categories.
 // ═══════════════════════════════════════════════════════════════════════
 
-use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
 use shahin::ast_arena::Node;
+use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
+use shahin::semantic_arena::SemanticArena;
+use shahin::shadow_mode::{extract_old_facts, run_shadow, ShadowResult};
 use shahin::type_inference::{
-    ConstraintSolver,
-    error::{ConstraintOrigin, TypeError, TypeTerm, PrimitiveType},
-    diagnostics::{
-        TypeDiagnostic, TypeDiagnosticCode, SemanticClassification,
-    },
     constraint_gen::ConstraintGen,
+    diagnostics::{SemanticClassification, TypeDiagnostic, TypeDiagnosticCode},
+    error::{ConstraintOrigin, PrimitiveType, TypeError, TypeTerm},
     pipeline_bridge::{
-        resolve_gen_result, extract_new_facts,
-        CanonicalFact, ComparisonReport, DiffClassification,
-        compare_facts,
+        compare_facts, extract_new_facts, resolve_gen_result, CanonicalFact, ComparisonReport,
+        DiffClassification,
     },
     trait_registry::build_std_trait_registry,
+    ConstraintSolver,
 };
-use shahin::shadow_mode::{run_shadow, extract_old_facts, ShadowResult};
-use shahin::semantic_arena::SemanticArena;
 
 // ── Test Harness ───────────────────────────────────────────────────────
 
@@ -62,11 +59,11 @@ struct TestHarness {
 }
 
 fn parse_source(source: &str) -> TestHarness {
-    use shahin::lexer::Lexer;
-    use shahin::parser::Parser;
     use shahin::compiler_session::CompilerSession;
-    use shahin::normalizer::normalize_program;
     use shahin::convert::convert_program;
+    use shahin::lexer::Lexer;
+    use shahin::normalizer::normalize_program;
+    use shahin::parser::Parser;
 
     let mut session = CompilerSession::default();
     let file_id = shahin::source_manager::FileId::new();
@@ -111,28 +108,29 @@ const BASELINE_CORPUS: &[(&str, &str)] = &[
     ("prim_string", "متغير اسم = \"شاهر\""),
     ("prim_boolean", "متغير صواب = صحيح"),
     ("prim_float", "متغير ن = 3.14"),
-
     // Functions
-    ("fn_simple", "دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }"),
+    (
+        "fn_simple",
+        "دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }",
+    ),
     ("fn_void", "دالة اطبع(ن: نص) -> فارغ { }"),
     ("fn_no_params", "دالة صفر() -> عدد { رجع 0 }"),
     ("fn_return_string", "دالة hello() -> نص { رجع \"مرحبا\" }"),
-
     // Variables
     ("var_infer", "متغير س = 5"),
     ("var_typed", "متغير ن: عدد = 10"),
     ("var_string_init", "متغير اسم = \"أحمد\""),
-
     // Operators
     ("op_add", "متغير ن = 5 + 3"),
     ("op_mul", "متغير ن = 5 * 3"),
     ("op_concat", "متغير ن = \"أ\" + \"ب\""),
-
     // Control flow
     ("if_basic", "متغير س = 5 إذا س > 3 { س = 10 }"),
-
     // Complex
-    ("fn_multi_param", "دالةgado(أ: عدد، ب: عشري، ج: منطقي) -> فارغ { }"),
+    (
+        "fn_multi_param",
+        "دالةgado(أ: عدد، ب: عشري، ج: منطقي) -> فارغ { }",
+    ),
 ];
 
 // ── C4.0 Gate Tests ────────────────────────────────────────────────────
@@ -141,8 +139,11 @@ const BASELINE_CORPUS: &[(&str, &str)] = &[
 fn c40_baseline_all_programs_produce_new_facts_or_succeed() {
     for (name, source) in BASELINE_CORPUS {
         let (shadow, new_facts) = run_both_engines(source);
-        assert!(!new_facts.is_empty() || shadow.success,
-            "[{}] new engine must produce facts or succeed", name);
+        assert!(
+            !new_facts.is_empty() || shadow.success,
+            "[{}] new engine must produce facts or succeed",
+            name
+        );
     }
 }
 
@@ -151,8 +152,11 @@ fn c40_baseline_new_engine_self_consistent() {
     for (name, source) in BASELINE_CORPUS {
         let (_shadow, new_facts) = run_both_engines(source);
         let report = compare_facts(&new_facts, &new_facts);
-        assert_eq!(report.diff_count, 0,
-            "[{}] new engine self-disagreement", name);
+        assert_eq!(
+            report.diff_count, 0,
+            "[{}] new engine self-disagreement",
+            name
+        );
     }
 }
 
@@ -173,8 +177,7 @@ fn c40_baseline_no_new_bugs_in_self_comparison() {
         let (_shadow, new_facts) = run_both_engines(source);
         let report = compare_facts(&new_facts, &new_facts);
         let bug_new = report.new_engine_bugs();
-        assert_eq!(bug_new, 0,
-            "[{}] new engine has self-detected bugs", name);
+        assert_eq!(bug_new, 0, "[{}] new engine has self-detected bugs", name);
     }
 }
 
@@ -234,7 +237,10 @@ fn c41_type_authority_all_type_categories_covered() {
     // Verify new engine produces facts for all type categories
     let programs = vec![
         ("Primitive", "متغير س = 5"),
-        ("Function", "دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }"),
+        (
+            "Function",
+            "دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }",
+        ),
         ("String", "متغير اسم = \"شاهر\""),
         ("Boolean", "متغير صواب = صحيح"),
         ("MultipleParams", "دالة f(أ: عدد، ب: عشري) -> فارغ { }"),
@@ -242,8 +248,11 @@ fn c41_type_authority_all_type_categories_covered() {
 
     for (cat, source) in &programs {
         let (shadow, facts) = run_both_engines(source);
-        assert!(!facts.is_empty() || shadow.success,
-            "category '{}': new engine must produce facts or succeed", cat);
+        assert!(
+            !facts.is_empty() || shadow.success,
+            "category '{}': new engine must produce facts or succeed",
+            cat
+        );
     }
 }
 
@@ -267,19 +276,31 @@ fn c41_type_authority_error_captured_in_shadow_result() {
 #[test]
 fn c42_ownership_basic_program_compiles() {
     let result = shahin::check("متغير س = 5");
-    assert!(result.is_ok(), "basic program should compile: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "basic program should compile: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn c42_ownership_function_compiles() {
     let result = shahin::check("دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }");
-    assert!(result.is_ok(), "function should compile: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "function should compile: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn c42_ownership_string_program_compiles() {
     let result = shahin::check("متغير اسم = \"شاهر\"");
-    assert!(result.is_ok(), "string program should compile: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "string program should compile: {:?}",
+        result.err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -288,21 +309,26 @@ fn c42_ownership_string_program_compiles() {
 
 #[test]
 fn c43_mir_primitives_produce_ir() {
-    let programs = vec![
-        "متغير س = 5",
-        "متغير اسم = \"شاهر\"",
-        "متغير صواب = صحيح",
-    ];
+    let programs = vec!["متغير س = 5", "متغير اسم = \"شاهر\"", "متغير صواب = صحيح"];
     for source in &programs {
         let result = shahin::check(source);
-        assert!(result.is_ok(), "MIR gate failed for '{}': {:?}", source, result.err());
+        assert!(
+            result.is_ok(),
+            "MIR gate failed for '{}': {:?}",
+            source,
+            result.err()
+        );
     }
 }
 
 #[test]
 fn c43_mir_function_produces_ir() {
     let result = shahin::check("دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }");
-    assert!(result.is_ok(), "function MIR gate failed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "function MIR gate failed: {:?}",
+        result.err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════

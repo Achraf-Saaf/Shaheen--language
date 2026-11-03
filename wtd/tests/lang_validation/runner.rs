@@ -1,22 +1,16 @@
+use shahin::ast::Program;
+use shahin::ast_to_mir::generate_mir_from_program;
+use shahin::compiler_session::CompilerSession;
+use shahin::lexer::Lexer;
+use shahin::mir_to_ir::generate_ir_from_mir;
+use shahin::normalizer;
+use shahin::parser::Parser;
+use shahin::semantic::SemanticAnalyzer;
+use shahin::source_manager::FileId;
 use std::collections::HashMap;
 use std::panic::catch_unwind;
-use shahin::lexer::Lexer;
-use shahin::parser::Parser;
-use shahin::source_manager::FileId;
-use shahin::compiler_session::CompilerSession;
-use shahin::normalizer;
-use shahin::semantic::SemanticAnalyzer;
-use shahin::ast_to_mir::generate_mir_from_program;
-use shahin::mir_to_ir::generate_ir_from_mir;
-use shahin::ast::Program;
 
-pub const STAGES: &[&str] = &[
-    "Parse",
-    "Semantic",
-    "Normalize",
-    "MIR",
-    "LLVM_IR",
-];
+pub const STAGES: &[&str] = &["Parse", "Semantic", "Normalize", "MIR", "LLVM_IR"];
 
 #[derive(Clone)]
 pub struct FeatureResult {
@@ -40,10 +34,20 @@ impl FeatureResult {
         for s in STAGES {
             stages.insert(*s, StageStatus::Skip("not run yet"));
         }
-        FeatureResult { category: category.into(), name: name.into(), spec: "", stages, note: String::new() }
+        FeatureResult {
+            category: category.into(),
+            name: name.into(),
+            spec: "",
+            stages,
+            note: String::new(),
+        }
     }
 
-    pub fn new_with_spec(category: impl Into<String>, name: impl Into<String>, spec: &'static str) -> Self {
+    pub fn new_with_spec(
+        category: impl Into<String>,
+        name: impl Into<String>,
+        spec: &'static str,
+    ) -> Self {
         let mut r = Self::new(category, name);
         r.spec = spec;
         r
@@ -63,7 +67,9 @@ impl FeatureResult {
     }
 
     pub fn has_stage_failed(&self, stage: &str) -> bool {
-        self.stages.get(stage).map_or(true, |s| matches!(s, StageStatus::Fail(_)))
+        self.stages
+            .get(stage)
+            .map_or(true, |s| matches!(s, StageStatus::Fail(_)))
     }
 }
 
@@ -73,7 +79,9 @@ pub struct ValidationRunner {
 
 impl ValidationRunner {
     pub fn new() -> Self {
-        ValidationRunner { results: Vec::new() }
+        ValidationRunner {
+            results: Vec::new(),
+        }
     }
 
     pub fn add(&mut self, result: FeatureResult) {
@@ -85,9 +93,9 @@ impl ValidationRunner {
     }
 
     pub fn print_matrix(&self) {
-        println!("\n{}", "=" .repeat(120));
+        println!("\n{}", "=".repeat(120));
         println!("  CERTIFICATION COMPATIBILITY MATRIX — Shahin Language Validation Suite");
-        println!("{}", "=" .repeat(120));
+        println!("{}", "=".repeat(120));
         println!();
 
         print!("  {:<25}", "Feature");
@@ -95,8 +103,10 @@ impl ValidationRunner {
             print!("  {:<14}", s);
         }
         println!();
-        println!("  {:-<25}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}",
-            "", "", "", "", "", "", "", "");
+        println!(
+            "  {:-<25}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}",
+            "", "", "", "", "", "", "", ""
+        );
 
         let mut current_category = String::new();
         for r in &self.results {
@@ -124,13 +134,25 @@ impl ValidationRunner {
         }
 
         println!();
-        println!("  {:-<25}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}",
-            "", "", "", "", "", "", "", "");
+        println!(
+            "  {:-<25}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}  {:-<14}",
+            "", "", "", "", "", "", "", ""
+        );
 
         let total = self.results.len();
         let all_pass = self.results.iter().filter(|r| r.is_all_pass()).count();
-        let partial = self.results.iter().filter(|r| !r.is_all_pass() && r.stages.values().any(|s| matches!(s, StageStatus::Pass))).count();
-        let failed = self.results.iter().filter(|r| r.stages.values().all(|s| matches!(s, StageStatus::Fail(_)))).count();
+        let partial = self
+            .results
+            .iter()
+            .filter(|r| {
+                !r.is_all_pass() && r.stages.values().any(|s| matches!(s, StageStatus::Pass))
+            })
+            .count();
+        let failed = self
+            .results
+            .iter()
+            .filter(|r| r.stages.values().all(|s| matches!(s, StageStatus::Fail(_))))
+            .count();
 
         println!();
         println!("  Summary:");
@@ -145,7 +167,11 @@ impl ValidationRunner {
         let mut matrix: BTreeMap<&str, BTreeMap<&str, (usize, usize)>> = BTreeMap::new();
 
         for r in &self.results {
-            let spec = if r.spec.is_empty() { "UNSPECIFIED" } else { r.spec };
+            let spec = if r.spec.is_empty() {
+                "UNSPECIFIED"
+            } else {
+                r.spec
+            };
             let row = matrix.entry(spec).or_default();
             for (stage, status) in &r.stages {
                 let entry = row.entry(stage).or_insert((0, 0));
@@ -162,14 +188,23 @@ impl ValidationRunner {
             print!("  {:<10}", s);
         }
         println!();
-        println!("  {:-<12}  {:-<10}  {:-<10}  {:-<10}  {:-<10}  {:-<10}", "", "", "", "", "", "");
+        println!(
+            "  {:-<12}  {:-<10}  {:-<10}  {:-<10}  {:-<10}  {:-<10}",
+            "", "", "", "", "", ""
+        );
 
         for (spec, stages) in &matrix {
             let all_pass = stages.values().all(|(t, p)| t == p);
             print!("  {}{:<10}", if all_pass { "✅" } else { "⚠" }, spec);
             for s in STAGES {
                 let (total, passed) = stages.get(s).copied().unwrap_or((0, 0));
-                let icon = if passed == total && total > 0 { "✅" } else if total == 0 { "⬜" } else { "⚠" };
+                let icon = if passed == total && total > 0 {
+                    "✅"
+                } else if total == 0 {
+                    "⬜"
+                } else {
+                    "⚠"
+                };
                 print!("  {:<10}", format!("{} {}/{}", icon, passed, total));
             }
             println!();
@@ -178,9 +213,14 @@ impl ValidationRunner {
     }
 
     pub fn print_coverage_by_spec(&self) {
-        let mut spec_map: std::collections::BTreeMap<&str, (usize, usize, Vec<&str>)> = std::collections::BTreeMap::new();
+        let mut spec_map: std::collections::BTreeMap<&str, (usize, usize, Vec<&str>)> =
+            std::collections::BTreeMap::new();
         for r in &self.results {
-            let spec = if r.spec.is_empty() { "UNSPECIFIED" } else { r.spec };
+            let spec = if r.spec.is_empty() {
+                "UNSPECIFIED"
+            } else {
+                r.spec
+            };
             let entry = spec_map.entry(spec).or_insert((0, 0, Vec::new()));
             entry.0 += 1;
             if r.is_all_pass() {
@@ -191,15 +231,30 @@ impl ValidationRunner {
         }
 
         println!("\n  ── Coverage by Specification ──");
-        println!("  {:<10} {:<8} {:<8}  {}", "SPEC", "Pass", "Total", "Failing tests");
+        println!(
+            "  {:<10} {:<8} {:<8}  {}",
+            "SPEC", "Pass", "Total", "Failing tests"
+        );
         println!("  {:-<10} {:-<8} {:-<8}  {:-<20}", "", "", "", "");
         for (spec, (total, passed, failing)) in &spec_map {
-            let pct = if *total > 0 { (*passed * 100) / *total } else { 0 };
+            let pct = if *total > 0 {
+                (*passed * 100) / *total
+            } else {
+                0
+            };
             let status = if *passed == *total { "✅" } else { "⚠" };
-            let fail_str = if failing.is_empty() { "—".to_string() } else { failing.join(", ") };
-            println!("  {:<10} {:<8} {:<8}  {}",
-                format!("{}{}", status, spec), format!("{}/{}", passed, total), format!("{}%", pct),
-                fail_str);
+            let fail_str = if failing.is_empty() {
+                "—".to_string()
+            } else {
+                failing.join(", ")
+            };
+            println!(
+                "  {:<10} {:<8} {:<8}  {}",
+                format!("{}{}", status, spec),
+                format!("{}/{}", passed, total),
+                format!("{}%", pct),
+                fail_str
+            );
         }
         let cert_count = spec_map.values().filter(|(t, p, _)| p == t).count();
         println!("  ───────────────────────────────────────────────────");
@@ -275,7 +330,11 @@ pub fn run_pipeline_stages(r: &mut FeatureResult, source: &str) {
         }
     };
     if !mir_errors.is_empty() {
-        let msgs: Vec<String> = mir_errors.diagnostics().iter().map(|d| format!("{:?}", d)).collect();
+        let msgs: Vec<String> = mir_errors
+            .diagnostics()
+            .iter()
+            .map(|d| format!("{:?}", d))
+            .collect();
         r.set("MIR", StageStatus::Fail(msgs.join("; ")));
         return;
     }
@@ -291,12 +350,18 @@ pub fn run_pipeline_stages(r: &mut FeatureResult, source: &str) {
         )
     }));
     match ir_result {
-        Ok(ir) => {
+        Ok(Ok(ir)) => {
             if ir.contains("define") || ir.contains("declare") {
                 r.set("LLVM_IR", StageStatus::Pass);
             } else {
-                r.set("LLVM_IR", StageStatus::Fail("IR generated but no function definitions".to_string()));
+                r.set(
+                    "LLVM_IR",
+                    StageStatus::Fail("IR generated but no function definitions".to_string()),
+                );
             }
+        }
+        Ok(Err(error)) => {
+            r.set("LLVM_IR", StageStatus::Fail(error));
         }
         Err(panic) => {
             let msg = match panic.downcast_ref::<&str>() {

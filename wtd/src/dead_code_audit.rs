@@ -1,6 +1,6 @@
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
-use serde::{Serialize, Deserialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeadCodeReport {
@@ -24,15 +24,24 @@ fn classify_dead_code(file: &str, code: &str) -> (String, String) {
     let f = file.replace('\\', "/");
 
     if f.contains("arena_to_mir") && code.contains("extract_enum_name_from_type_id") {
-        return ("Removed".into(), "Function deleted in Batch 1 (F1 T1.3) — confirmed zero callers".into());
+        return (
+            "Removed".into(),
+            "Function deleted in Batch 1 (F1 T1.3) — confirmed zero callers".into(),
+        );
     }
 
     if f.contains("mir_to_ir") && code.contains("ir_type_for_place") {
-        return ("Legacy".into(), "Remove — MIR type system handles this differently".into());
+        return (
+            "Legacy".into(),
+            "Remove — MIR type system handles this differently".into(),
+        );
     }
 
     if f.contains("/tests/") || f.contains("\\tests\\") {
-        return ("Forgotten".into(), "Review and either add test callers or remove".into());
+        return (
+            "Forgotten".into(),
+            "Review and either add test callers or remove".into(),
+        );
     }
 
     if code.contains("#[allow(dead_code)]") || code.contains("#[warn(unused)]") {
@@ -40,10 +49,16 @@ fn classify_dead_code(file: &str, code: &str) -> (String, String) {
     }
 
     if code.contains("fn ") && (code.contains("is never used") || code.contains("never used")) {
-        return ("Forgotten".into(), "Check if this function is part of planned API surface".into());
+        return (
+            "Forgotten".into(),
+            "Check if this function is part of planned API surface".into(),
+        );
     }
 
-    ("Needs review".into(), "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used".into())
+    (
+        "Needs review".into(),
+        "Manually classify: Legacy / Experimental / Reserved / Forgotten / Actually Used".into(),
+    )
 }
 
 pub fn run_dead_code_audit(source_dir: &str) -> DeadCodeReport {
@@ -95,7 +110,11 @@ fn scan_file(path: &Path, report: &mut DeadCodeReport) {
         // #[allow(dead_code)]
         if trimmed.contains("#[allow(dead_code)]") || trimmed.contains("#[warn(unused)]") {
             report.total_allow_dead_code += 1;
-            let context = if i + 1 < lines.len() { lines[i + 1].trim() } else { "" };
+            let context = if i + 1 < lines.len() {
+                lines[i + 1].trim()
+            } else {
+                ""
+            };
             let code = format!("{} // next: {}", trimmed, context);
             let (cls, sug) = classify_dead_code(&file_name, trimmed);
             report.items.push(DeadCodeItem {
@@ -113,7 +132,7 @@ fn scan_file(path: &Path, report: &mut DeadCodeReport) {
         if trimmed.starts_with("fn ") && trimmed.contains("(") && !trimmed.starts_with("fn main") {
             // Look for unused pattern: check if previous line is allow(dead_code)
             // or if the function is in a known dead-code context
-            if i > 0 && lines[i-1].trim() == "#[allow(dead_code)]" {
+            if i > 0 && lines[i - 1].trim() == "#[allow(dead_code)]" {
                 report.total_dead_code += 1;
                 let (cls, sug) = classify_dead_code(&file_name, trimmed);
                 report.items.push(DeadCodeItem {
@@ -129,7 +148,7 @@ fn scan_file(path: &Path, report: &mut DeadCodeReport) {
 
         // Unused import: use ... never used
         if trimmed.starts_with("use ") && i + 2 < lines.len() {
-            let next2 = lines[i+2].trim();
+            let next2 = lines[i + 2].trim();
             if next2.contains("never used") || next2.contains("unused import") {
                 report.total_unused_imports += 1;
                 report.total_dead_code += 1;
@@ -139,7 +158,9 @@ fn scan_file(path: &Path, report: &mut DeadCodeReport) {
                     kind: "unused_import".into(),
                     code: trimmed.into(),
                     classification: "Forgotten".into(),
-                    suggestion: "Remove unused import or add #[allow(unused_imports)] with justification".into(),
+                    suggestion:
+                        "Remove unused import or add #[allow(unused_imports)] with justification"
+                            .into(),
                 });
             }
         }
@@ -161,8 +182,10 @@ mod tests {
     #[test]
     fn test_dead_code_audit_generates() {
         let report = run_dead_code_audit("src");
-        println!("Dead Code Audit: allow(dead_code)={}, unused_imports={}",
-            report.total_allow_dead_code, report.total_unused_imports);
+        println!(
+            "Dead Code Audit: allow(dead_code)={}, unused_imports={}",
+            report.total_allow_dead_code, report.total_unused_imports
+        );
         assert!(!report.items.is_empty());
     }
 }

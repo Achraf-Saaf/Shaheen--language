@@ -148,14 +148,12 @@ impl VTableBuilder {
 
         // I10.3.2: Add methods in declaration order (INV-VT1)
         for method in &trait_info.methods {
-            let function_name = method_implementations
-                .get(&method.name)
-                .ok_or_else(|| {
-                    format!(
-                        "Method '{}' not implemented for type '{}' in trait '{}'",
-                        method.name, concrete_type, trait_info.name
-                    )
-                })?;
+            let function_name = method_implementations.get(&method.name).ok_or_else(|| {
+                format!(
+                    "Method '{}' not implemented for type '{}' in trait '{}'",
+                    method.name, concrete_type, trait_info.name
+                )
+            })?;
 
             let entry = VTableEntry {
                 method_name: method.name.clone(),
@@ -213,7 +211,7 @@ impl Default for VTableBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::semantic::{TraitInfo, TraitMethodInfo, ShahinType};
+    use crate::semantic::{ShahinType, TraitInfo, TraitMethodInfo};
 
     #[test]
     fn test_vtable_creation() {
@@ -234,13 +232,7 @@ mod tests {
 
     #[test]
     fn test_vtable_add_method() {
-        let mut vtable = TraitVTable::new(
-            "Display".to_string(),
-            "Number".to_string(),
-            8,
-            8,
-            None,
-        );
+        let mut vtable = TraitVTable::new("Display".to_string(), "Number".to_string(), 8, 8, None);
 
         vtable.add_method(VTableEntry {
             method_name: "show".to_string(),
@@ -254,13 +246,7 @@ mod tests {
 
     #[test]
     fn test_vtable_completeness() {
-        let mut vtable = TraitVTable::new(
-            "Display".to_string(),
-            "Number".to_string(),
-            8,
-            8,
-            None,
-        );
+        let mut vtable = TraitVTable::new("Display".to_string(), "Number".to_string(), 8, 8, None);
 
         vtable.add_method(VTableEntry {
             method_name: "show".to_string(),
@@ -279,14 +265,12 @@ mod tests {
         let trait_info = TraitInfo {
             name: "Display".to_string(),
             trait_id: None,
-            methods: vec![
-                TraitMethodInfo {
-                    name: "show".to_string(),
-                    parameters: vec![],
-                    return_type: ShahinType::Str,
-                    has_default_impl: false,
-                },
-            ],
+            methods: vec![TraitMethodInfo {
+                name: "show".to_string(),
+                parameters: vec![],
+                return_type: ShahinType::Str,
+                has_default_impl: false,
+            }],
             has_default_impl: false,
             bounds: vec![],
             where_clause: None,
@@ -317,14 +301,12 @@ mod tests {
         let trait_info = TraitInfo {
             name: "Display".to_string(),
             trait_id: None,
-            methods: vec![
-                TraitMethodInfo {
-                    name: "show".to_string(),
-                    parameters: vec![],
-                    return_type: ShahinType::Str,
-                    has_default_impl: false,
-                },
-            ],
+            methods: vec![TraitMethodInfo {
+                name: "show".to_string(),
+                parameters: vec![],
+                return_type: ShahinType::Str,
+                has_default_impl: false,
+            }],
             has_default_impl: false,
             bounds: vec![],
             where_clause: None,
@@ -358,14 +340,12 @@ mod tests {
         let trait_info = TraitInfo {
             name: "Display".to_string(),
             trait_id: None,
-            methods: vec![
-                TraitMethodInfo {
-                    name: "show".to_string(),
-                    parameters: vec![],
-                    return_type: ShahinType::Str,
-                    has_default_impl: false,
-                },
-            ],
+            methods: vec![TraitMethodInfo {
+                name: "show".to_string(),
+                parameters: vec![],
+                return_type: ShahinType::Str,
+                has_default_impl: false,
+            }],
             has_default_impl: false,
             bounds: vec![],
             where_clause: None,
@@ -427,8 +407,14 @@ mod tests {
 
         // INV-VT1: Same trait produces same layout
         assert_eq!(vtable1.methods.len(), vtable2.methods.len());
-        assert_eq!(vtable1.methods[0].method_name, vtable2.methods[0].method_name);
-        assert_eq!(vtable1.methods[1].method_name, vtable2.methods[1].method_name);
+        assert_eq!(
+            vtable1.methods[0].method_name,
+            vtable2.methods[0].method_name
+        );
+        assert_eq!(
+            vtable1.methods[1].method_name,
+            vtable2.methods[1].method_name
+        );
     }
 
     #[test]

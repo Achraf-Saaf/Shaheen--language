@@ -7,14 +7,17 @@
 //!   Phase 4: Ownership
 //!   Phase 5: Const Evaluation
 
-use std::collections::{HashMap, HashSet};
 use crate::arena_visitor::{ArenaVisitor, WalkControl};
-use crate::ast_arena::{Node, ConditionalBranch, ConditionalBranchKind, LoopKind};
-use crate::intern::{Arena, InternPool, NodeId, SpanId, SymbolId};
-use crate::type_properties::{PropertyClass, TypeProperties, TypePropertyMap};
+use crate::ast_arena::{ConditionalBranch, ConditionalBranchKind, LoopKind, Node};
 use crate::const_eval::{ConstBinaryOp, ConstEnvironment, ConstError, ConstExpr, ConstValue};
-use crate::semantic::{EnumVariantInfo, GenericParamInfo, TraitInfo, ShahinType};
-use crate::symbol_identity::{ConstantId, TypeId as CanonicalTypeId, FunctionId as CanonicalFunctionId};
+use crate::intern::{Arena, InternPool, NodeId, SpanId, SymbolId};
+use crate::ownership::ParamOwnership;
+use crate::semantic::{EnumVariantInfo, GenericParamInfo, ShahinType, TraitInfo};
+use crate::symbol_identity::{
+    ConstantId, FunctionId as CanonicalFunctionId, TypeId as CanonicalTypeId,
+};
+use crate::type_properties::{PropertyClass, TypeProperties, TypePropertyMap};
+use std::collections::{HashMap, HashSet};
 
 // ── IDs ───────────────────────────────────────────────────────────
 
@@ -80,6 +83,10 @@ pub enum ArenaTypeKind {
     Str,
     Void,
     Function(Vec<TypeId>, TypeId),
+    /// An `extern` callable: same shape as `Function`, but calls through it
+    /// (directly or via an alias) require an `unsafe` context. Kept distinct so
+    /// a safe and an unsafe callable never unify (unsafe-boundary contract).
+    UnsafeFunction(Vec<TypeId>, TypeId),
     Future(TypeId),
     Array(TypeId, Option<ConstExpr>),
     Pointer(TypeId),
@@ -223,7 +230,7 @@ pub enum CanonicalOptResInfo {
     ///     field 0.1 = Err(E) slot
     ///   field 1   = tag (i1)
     Result {
-        ok_ty:  crate::semantic::ShahinType,
+        ok_ty: crate::semantic::ShahinType,
         err_ty: crate::semantic::ShahinType,
     },
 }
@@ -396,6 +403,19 @@ pub struct MoveFact {
     pub root: SymbolId,
 }
 
+/// The opt-in Copy marker trait (spec 04_ownership.md §4.1). Only a struct
+/// that implements it can ever be classified Copy.
+pub const COPY_MARKER_TRAIT: &str = "نسخ_مباشر";
+
+/// The pointer type keyword spelled with an ALEF WITH HAMZA ABOVE
+/// (U+0623). The spellings that use ALEF WITH MADDA ABOVE (U+0622) are
+/// deliberately NOT accepted: they name a different word, and treating them as
+/// a pointer would invent a type the program never wrote.
+pub const POINTER_KEYWORD: &str = "مؤشر";
+
+/// The raw-pointer type keyword `رمز` (U+0631, U+0645, U+0632).
+pub const RAW_POINTER_KEYWORD: &str = "رمز";
+
 pub struct SemanticArena {
     /// All scopes in the program.
     pub scopes: Vec<Scope>,
@@ -418,6 +438,31 @@ pub struct SemanticArena {
     /// `visit_reference_expression`; consumed by `ArenaToMir` when it
     /// materializes `BorrowData` provenance.
     pub borrow_facts: Vec<BorrowFact>,
+    /// ADR-OWNERSHIP-COPY-AUTHORITY-01 (Option C): struct symbols that
+    /// implement the opt-in Copy marker `نسخ_مباشر`. A struct is Copy only if
+    /// it is in this set AND all of its fields are Copy.
+    ///
+    /// Kept separate from `trait_impls` because the arena only records impls
+    /// that carry methods, while a marker impl is typically method-less. It is
+    /// a registry, not an authority over type identity: it only decides whether
+    /// the `Struct` Copy arm may fire.
+    /// Result of the last legacy-AST walk: local name -> `TypeId`, one map
+    /// per live scope. Read-only input for host fact materialization.
+    pub ast_local_type_scopes: Vec<HashMap<String, TypeId>>,
+    /// Cast sources seen by the AST walk, by source span: the source of a
+    /// cast is read as a value, never a transfer host (Path B).
+    pub cast_source_spans: Vec<crate::source_manager::SourceSpan>,
+    /// The AST walk's binding-origin stack, parallel to `ast_local_type_scopes`:
+    /// `true` marks a by-value parameter, `false` a `متغير` binding. A by-value
+    /// parameter is CALLER memory (continuations 22–23): the callee owns no
+    /// part of it, so a projected read of one of its aggregates is never a
+    /// transfer the callee may serve — it materialises an independent owner or
+    /// stays a fail-closed borrowed view.
+    pub ast_walk_binding_origin: Vec<HashMap<String, bool>>,
+    /// The cast target spelling the walker is currently visiting, so the
+    /// annotation resolver does not depend on the arena's visit order.
+    pub pending_cast_target: Option<String>,
+    pub copy_marker_types: std::collections::HashSet<SymbolId>,
     /// M5 (RES-5): ReferenceExpression NodeId → canonical FactId, for
     /// transport lookup (ArenaToMir).
     pub borrow_fact_ids: HashMap<NodeId, FactId>,
@@ -478,6 +523,28 @@ pub struct SemanticArena {
     /// builtin calls, and the ownership-slot list is not the true arity
     /// (e.g. مصفوفه_جديده owns zero slots but takes one argument).
     pub builtin_symbols: HashSet<SymbolId>,
+    /// AO-OWNERSHIP-SIGNATURE-AXIS-01: the ownership mode of every call
+    /// parameter, keyed by the callee's symbol. This is the arena's copy of the
+    /// axis the legacy analyzer has always had (`FunctionOwnershipSignature`):
+    /// builtins come from `builtin_registry::builtin_ownership_signatures()`
+    /// (the SSOT), user functions and externs are derived from their parameter
+    /// annotations by the same rule (`&mut`/`&متحرك` → MutBorrow, `&` → Borrow,
+    /// a primitive/`نص`/`مؤشر` name → Copy, anything else → Move).
+    ///
+    /// `OwnershipPass` consumes this table through
+    /// `set_ownership_signatures`; without it the pass has no way to tell a
+    /// borrow parameter from a consuming one and moves every non-Copy argument
+    /// (the pre-axis behaviour).
+    pub ownership_signatures: HashMap<SymbolId, Vec<ParamOwnership>>,
+    /// AO-E30003-DIAGNOSTIC-CONTRACT-01: names whose missing-signature report
+    /// (E30010) was already emitted. The contract is once per name, never once
+    /// per call site.
+    ownership_signature_reported: HashSet<SymbolId>,
+    /// The top-level function/extern names seen by registration. Every one of
+    /// them gets an ownership signature in the same pass, so a name in this
+    /// list without a signature is a genuine registration gap (E30010) and not
+    /// a property of the user's program.
+    declared_function_symbols: Vec<SymbolId>,
     /// Struct methods registry: maps struct SymbolId → method_name → FunctionSignature.
     /// Uses TypeId internally (canonical). Legacy APIs convert ShahinType at the boundary.
     pub struct_methods: HashMap<SymbolId, HashMap<String, FunctionSignature>>,
@@ -495,7 +562,16 @@ pub struct SemanticArena {
     /// Parallel to trait_registry for TypeId consumers. Eliminates ShahinType usage at the storage layer.
     trait_method_typeids: HashMap<String, Vec<ArenaTraitMethodTypeIds>>,
     /// Trait implementation registry: trait → struct → (origin, method → (params, return)).
-    trait_impls: HashMap<String, HashMap<String, (crate::trait_checker::ImplOrigin, HashMap<String, (Vec<ShahinType>, ShahinType)>)>>,
+    trait_impls: HashMap<
+        String,
+        HashMap<
+            String,
+            (
+                crate::trait_checker::ImplOrigin,
+                HashMap<String, (Vec<ShahinType>, ShahinType)>,
+            ),
+        >,
+    >,
     /// TypeId-based trait implementation registry (parallel to trait_impls).
     /// Populated at registration time from ShahinType fields.
     trait_impl_typeids: HashMap<String, HashMap<String, HashMap<String, ArenaTraitImplMethod>>>,
@@ -565,10 +641,12 @@ pub struct SemanticArena {
     /// Generic enum parameters keyed by canonical TypeId (Phase 4.3).
     pub canonical_generic_enums: HashMap<TypeId, Vec<GenericParamInfo>>,
     /// Generic function parameters keyed by canonical FunctionId (Phase 4.3).
-    pub canonical_generic_functions: HashMap<crate::symbol_identity::FunctionId, Vec<GenericParamInfo>>,
+    pub canonical_generic_functions:
+        HashMap<crate::symbol_identity::FunctionId, Vec<GenericParamInfo>>,
     /// I11.0.5 Phase 4.4A.2: Struct methods keyed by canonical TypeId and FunctionId
     /// Maps struct TypeId → method FunctionId → FunctionSignature
-    pub canonical_struct_methods: HashMap<TypeId, HashMap<crate::symbol_identity::FunctionId, FunctionSignature>>,
+    pub canonical_struct_methods:
+        HashMap<TypeId, HashMap<crate::symbol_identity::FunctionId, FunctionSignature>>,
     /// TypeVar ID → canonical trait bounds (Phase 4.3).
     /// Parallel to type_bounds but using TraitId instead of String.
     pub canonical_type_bounds: HashMap<usize, Vec<crate::symbol_identity::TraitId>>,
@@ -585,18 +663,46 @@ pub struct SemanticArena {
     pool: InternPool,
     /// P0-C: narrowed pattern variables from match arms — SymbolId → narrowed ArenaTypeKind
     narrowed_pattern_vars: HashMap<SymbolId, ArenaTypeKind>,
+    /// Resolved scrutinee types for nested match-arm analysis. Each arm uses
+    /// the top entry to type its enum payload bindings before visiting the body.
+    match_discriminant_stack: Vec<ArenaTypeKind>,
     /// G6 (F03-3): bindings produced by INVALID patterns (unknown variant or
     /// wrong payload arity). While a match is being visited, referencing such
     /// a binding yields an undefined-variable error instead of escaping as a
     /// fresh TypeVar.
     invalid_bindings: HashSet<SymbolId>,
+    /// Every `خارجي` declaration: referring to one types it as
+    /// `UnsafeFunction`, so the only way to call it is through an explicit
+    /// `غير_آمن` block (mirrors the legacy analyzer's unsafe boundary).
+    unsafe_extern_symbols: HashSet<SymbolId>,
+    /// `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: prelude names this build does not
+    /// implement (declared `خارجي` in the loaded stdlib header, absent from
+    /// `builtin_registry`). Populated by `set_stdlib_prelude`; a use of one is
+    /// reported as an unsupported stdlib operation (E20024) instead of the
+    /// misleading `متغير غير معرّف`, because the declaration really exists.
+    unsupported_stdlib_names: HashSet<String>,
+    /// Current `غير_آمن` nesting depth. FFI calls, raw-pointer dereference,
+    /// and integer↔pointer casts are rejected at depth 0. Deferred bodies
+    /// (functions, closures) reset it: their code runs later, outside any
+    /// lexical unsafe block that happened to enclose the definition.
+    unsafe_depth: usize,
+    /// Call sites already judged by `check_raw_element_access_guard`. The
+    /// analyzer walks the arena in more than one phase, so a single call node
+    /// can be visited twice; the raw-access verdict is a fact about that site,
+    /// and reporting it per visit would put two identical sentences on the user
+    /// for one expression (the same defect AO-E30003-DIAGNOSTIC-CONTRACT-01 was
+    /// written to stop for ownership signatures).
+    raw_access_guarded: HashSet<NodeId>,
 }
 
 impl SemanticArena {
     pub fn new() -> Self {
         let global_scope = ScopeId(0);
         let mut sa = SemanticArena {
-            scopes: vec![Scope { parent: None, declarations: Vec::new() }],
+            scopes: vec![Scope {
+                parent: None,
+                declarations: Vec::new(),
+            }],
             declarations: Vec::new(),
             node_scopes: HashMap::new(),
             node_decls: HashMap::new(),
@@ -604,6 +710,11 @@ impl SemanticArena {
             node_types: HashMap::new(),
             node_type_ids: HashMap::new(),
             borrow_facts: Vec::new(),
+            ast_local_type_scopes: Vec::new(),
+            cast_source_spans: Vec::new(),
+            ast_walk_binding_origin: Vec::new(),
+            pending_cast_target: None,
+            copy_marker_types: std::collections::HashSet::new(),
             borrow_fact_ids: HashMap::new(),
             move_facts: Vec::new(),
             move_fact_ids: HashMap::new(),
@@ -617,6 +728,9 @@ impl SemanticArena {
             named_types: HashMap::new(),
             function_registry: HashMap::new(),
             builtin_symbols: HashSet::new(),
+            ownership_signatures: HashMap::new(),
+            ownership_signature_reported: HashSet::new(),
+            declared_function_symbols: Vec::new(),
             in_loop: false,
             current_impl_self: None,
             struct_methods: HashMap::new(),
@@ -628,8 +742,8 @@ impl SemanticArena {
             trait_impl_typeids: HashMap::new(),
             symbol_trait_impls: HashMap::new(),
             generic_structs: HashMap::new(),
-generic_functions: HashMap::new(),
-        generic_function_value_arity: HashMap::new(),
+            generic_functions: HashMap::new(),
+            generic_function_value_arity: HashMap::new(),
             generic_enums: HashMap::new(),
             generic_impls: Vec::new(),
             type_bounds: HashMap::new(),
@@ -659,7 +773,12 @@ generic_functions: HashMap::new(),
             next_type_var: 0,
             pool: InternPool::new(),
             narrowed_pattern_vars: HashMap::new(),
+            match_discriminant_stack: Vec::new(),
             invalid_bindings: HashSet::new(),
+            unsafe_extern_symbols: HashSet::new(),
+            unsupported_stdlib_names: HashSet::new(),
+            unsafe_depth: 0,
+            raw_access_guarded: HashSet::new(),
         };
         sa.register_primitive_types();
         sa
@@ -683,6 +802,21 @@ generic_functions: HashMap::new(),
 
     pub fn set_pool(&mut self, pool: InternPool) {
         self.pool = pool;
+    }
+
+    /// `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: tell the arena which stdlib
+    /// declarations this build cannot honor.
+    ///
+    /// The arena analyzes only the unit's own AST, so a prelude name reaches
+    /// resolution as an ordinary unknown identifier and was reported as
+    /// `متغير غير معرّف` — a claim about the user's spelling that is false for
+    /// 91 real prelude declarations. The caller hands over the exact header text
+    /// it loaded (`stdlib_loader::get_stdlib_header`), and the classification is
+    /// derived from that text plus `builtin_registry`, so both pipelines state
+    /// the same fact about the same name.
+    pub fn set_stdlib_prelude(&mut self, header: &str) {
+        self.unsupported_stdlib_names =
+            crate::stdlib_authority::unsupported_declarations(header);
     }
 
     pub fn take_pool(&mut self) -> InternPool {
@@ -718,9 +852,9 @@ generic_functions: HashMap::new(),
                 return TypeId(i);
             }
         }
+        let props = self.type_properties_for_kind(&kind);
         let id = TypeId(self.types.len());
         let type_id = id.0;
-        let props = self.type_properties_for_kind(&kind);
         self.type_prop_map.set(type_id, props);
         self.types.push(kind);
         // INV-17: New types start as Ready (legacy path) or Declared (transaction path).
@@ -747,13 +881,27 @@ generic_functions: HashMap::new(),
     /// are exact); return types are mapped from the registry's canonical tables.
     fn register_builtins(&mut self) {
         let unknown_tid = self.intern_type(ArenaTypeKind::Unknown);
+        // AO-OWNERSHIP-SIGNATURE-AXIS-01: the builtin half of the call axis.
+        // Same SSOT as the legacy analyzer — the table, not a second guess.
+        let ownership_modes: HashMap<&'static str, Vec<ParamOwnership>> =
+            crate::builtin_registry::builtin_ownership_signatures()
+                .into_iter()
+                .collect();
         for def in crate::builtin_registry::all_builtins() {
             let name_sid = self.pool.intern(def.name);
             let return_tid = self.builtin_return_type_id(def.return_type);
             let param_types = vec![unknown_tid; def.param_count];
             self.function_registry
                 .entry(name_sid)
-                .or_insert(FunctionSignature { param_types, return_type: return_tid });
+                .or_insert(FunctionSignature {
+                    param_types,
+                    return_type: return_tid,
+                });
+            if let Some(modes) = ownership_modes.get(def.name) {
+                self.ownership_signatures
+                    .entry(name_sid)
+                    .or_insert_with(|| modes.clone());
+            }
             self.builtin_symbols.insert(name_sid);
         }
     }
@@ -770,6 +918,11 @@ generic_functions: HashMap::new(),
             "char" => ArenaTypeKind::Char,
             "boolean" => ArenaTypeKind::Boolean,
             "array<number>" => ArenaTypeKind::Array(self.number_type(), None),
+            // Bare `مؤشر`: an opaque raw address (spec 04_ownership.md §3.6).
+            "pointer" => {
+                let unknown = self.intern_type(ArenaTypeKind::Unknown);
+                ArenaTypeKind::Pointer(unknown)
+            }
             _ => ArenaTypeKind::Unknown,
         };
         self.intern_type(kind)
@@ -798,13 +951,117 @@ generic_functions: HashMap::new(),
     fn pre_register_functions(&mut self, arena: &Arena<Node>, root: NodeId) {
         if let Node::Program { statements, .. } = arena.get(root) {
             for &stmt in statements {
-                if let Node::FunctionDeclaration { name, params, return_type, generics, .. } = arena.get(stmt) {
+                if let Node::FunctionDeclaration {
+                    name,
+                    params,
+                    return_type,
+                    generics,
+                    ..
+                } = arena.get(stmt)
+                {
+                    // AO-OWNERSHIP-SIGNATURE-AXIS-01: ownership modes are
+                    // registered for EVERY declaration, generic ones included —
+                    // the rule is purely about the annotation text, and the
+                    // legacy analyzer registers generic functions too. Only the
+                    // type signature is skipped for generics (TypeVar skew).
+                    self.pre_register_ownership_signature(arena, *name, params);
+                    self.declared_function_symbols.push(*name);
                     if generics.is_empty() {
                         self.pre_register_function_signature(arena, *name, params, *return_type);
                     }
+                } else if let Node::ExternStatement {
+                    name,
+                    params,
+                    return_type,
+                    ..
+                } = arena.get(stmt)
+                {
+                    // Registered before the analysis walk so a call site that
+                    // precedes the declaration still sees an `UnsafeFunction`.
+                    self.unsafe_extern_symbols.insert(*name);
+                    self.pre_register_ownership_signature(arena, *name, params);
+                    self.declared_function_symbols.push(*name);
+                    self.pre_register_function_signature(arena, *name, params, *return_type);
                 }
             }
         }
+    }
+
+    /// AO-OWNERSHIP-SIGNATURE-AXIS-01: build a function's parameter ownership
+    /// list from its annotations. An absent or unreadable annotation is `Move`
+    /// — the conservative answer, matching the legacy first pass.
+    fn pre_register_ownership_signature(
+        &mut self,
+        arena: &Arena<Node>,
+        name: SymbolId,
+        params: &[NodeId],
+    ) {
+        let mut modes = Vec::with_capacity(params.len());
+        for &p in params {
+            let annotation = match arena.get(p) {
+                Node::FunctionParameter {
+                    type_annotation: Some(t),
+                    ..
+                } => match arena.get(*t) {
+                    Node::TypeAnnotation { name: tn, .. } => {
+                        Some(self.pool.get(*tn).to_string())
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            modes.push(match annotation {
+                Some(text) => ParamOwnership::from_type_annotation(&text),
+                None => ParamOwnership::Move,
+            });
+        }
+        self.ownership_signatures.insert(name, modes);
+    }
+
+    /// Whether a symbol names a user-declared top-level function or extern.
+    /// Builtins and runtime ABI shims are deliberately excluded.
+    pub fn is_declared_function_symbol(&self, name: SymbolId) -> bool {
+        self.declared_function_symbols.contains(&name)
+    }
+
+    /// The registered ownership modes of a callee, if the axis knows it.
+    pub fn ownership_signature(&self, name: SymbolId) -> Option<&[ParamOwnership]> {
+        self.ownership_signatures.get(&name).map(|m| m.as_slice())
+    }
+
+    /// AO-E30003-DIAGNOSTIC-CONTRACT-01: the whole-program registration check.
+    /// Every top-level function/extern must have an ownership signature; a miss
+    /// is a compiler-internal registration gap (`E30010`), never a property of
+    /// the user's program, and is reported once per name.
+    fn validate_ownership_signatures(&mut self) {
+        let missing: Vec<SymbolId> = self
+            .declared_function_symbols
+            .iter()
+            .copied()
+            .filter(|name| !self.ownership_signatures.contains_key(name))
+            .collect();
+        for name in missing {
+            self.report_missing_ownership_signature(name, None);
+        }
+    }
+
+    /// Emit the E30010 sentence for a name once. The wording is the legacy
+    /// contract's: it states exactly what is true at the site (the table has no
+    /// entry for this name) and never claims "unknown function".
+    fn report_missing_ownership_signature(&mut self, name: SymbolId, node: Option<NodeId>) {
+        if !self.ownership_signature_reported.insert(name) {
+            return;
+        }
+        let display = self.pool.get(name).to_string();
+        self.valid = false;
+        self.diagnostics.push(Diagnostic {
+            message: format!(
+                "توقيع الملكية مفقود للدالة '{}': لا يوجد توقيع مسجَّل بهذا الاسم",
+                display
+            ),
+            node,
+            code: Some(crate::diagnostic::error_codes::OWN_MISSING_SIGNATURE),
+        });
     }
 
     /// Resolve a function's parameter/return TypeIds from its annotations
@@ -813,13 +1070,19 @@ generic_functions: HashMap::new(),
     /// Pass 2 re-registers with fully-resolved types when it reaches the
     /// function's own declaration.
     fn pre_register_function_signature(
-        &mut self, arena: &Arena<Node>, name: SymbolId,
-        params: &[NodeId], return_type: Option<NodeId>,
+        &mut self,
+        arena: &Arena<Node>,
+        name: SymbolId,
+        params: &[NodeId],
+        return_type: Option<NodeId>,
     ) {
         let mut param_type_ids = Vec::new();
         for &p in params {
             let kind = match arena.get(p) {
-                Node::FunctionParameter { type_annotation: Some(t), .. } => {
+                Node::FunctionParameter {
+                    type_annotation: Some(t),
+                    ..
+                } => {
                     if let Node::TypeAnnotation { name: tn, .. } = arena.get(*t) {
                         let k = self.resolve_named_type(*tn, Some(&self.pool));
                         k
@@ -844,7 +1107,10 @@ generic_functions: HashMap::new(),
             None => self.intern_type(ArenaTypeKind::Void),
         };
 
-        let sig = FunctionSignature { param_types: param_type_ids, return_type: ret_tid };
+        let sig = FunctionSignature {
+            param_types: param_type_ids,
+            return_type: ret_tid,
+        };
         self.function_registry.insert(name, sig);
     }
 
@@ -867,7 +1133,9 @@ generic_functions: HashMap::new(),
         assert!(
             current >= min_state,
             "INV-17 violation: TypeId({}) is {:?}, requires >= {:?}",
-            id.0, current, min_state
+            id.0,
+            current,
+            min_state
         );
     }
 
@@ -955,40 +1223,64 @@ generic_functions: HashMap::new(),
     }
 
     /// عدد (Number) — equivalent to ShahinType::Number
-    pub fn number_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Number) }
+    pub fn number_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Number)
+    }
 
     /// صحيح32 (Int32)
-    pub fn int32_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Int32) }
+    pub fn int32_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Int32)
+    }
 
     /// صحيح64 (Int64)
-    pub fn int64_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Int64) }
+    pub fn int64_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Int64)
+    }
 
     /// عائم (Float) — equivalent to ShahinType::Float
-    pub fn float_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Float) }
+    pub fn float_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Float)
+    }
 
     /// عائم32 (Float32)
-    pub fn float32_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Float32) }
+    pub fn float32_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Float32)
+    }
 
     /// عائم64 (Float64)
-    pub fn float64_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Float64) }
+    pub fn float64_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Float64)
+    }
 
     /// منطق (Boolean) — equivalent to ShahinType::Boolean
-    pub fn boolean_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Boolean) }
+    pub fn boolean_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Boolean)
+    }
 
     /// حرف (Char)
-    pub fn char_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Char) }
+    pub fn char_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Char)
+    }
 
     /// بايت (Byte)
-    pub fn byte_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Byte) }
+    pub fn byte_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Byte)
+    }
 
     /// نص (Str) — equivalent to ShahinType::Str
-    pub fn string_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Str) }
+    pub fn string_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Str)
+    }
 
     /// خلاء (Void) — equivalent to ShahinType::Void
-    pub fn void_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Void) }
+    pub fn void_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Void)
+    }
 
     /// Unknown type
-    pub fn unknown_type(&self) -> TypeId { self.require_kind(&ArenaTypeKind::Unknown) }
+    pub fn unknown_type(&self) -> TypeId {
+        self.require_kind(&ArenaTypeKind::Unknown)
+    }
 
     // E0 Composite helpers (INV-17: transaction lifecycle)
 
@@ -1074,15 +1366,12 @@ generic_functions: HashMap::new(),
             }),
             ShahinType::Generic(name, params) => {
                 let base = crate::trait_checker::normalize_arabic_name(name);
-                let is_builtin = matches!(
-                    base.as_str(),
-                    "نتيجه" | "نتيجة" | "result" | "Result"
-                );
+                let is_builtin = matches!(base.as_str(), "نتيجه" | "نتيجة" | "result" | "Result");
                 if !is_builtin || params.len() < 2 {
                     return None;
                 }
                 Some(CanonicalOptResInfo::Result {
-                    ok_ty:  params[0].clone(),
+                    ok_ty: params[0].clone(),
                     err_ty: params[1].clone(),
                 })
             }
@@ -1139,9 +1428,20 @@ generic_functions: HashMap::new(),
                 ArenaTypeKind::Optional(inner_id)
             }
             ShahinType::Function(params, ret) => {
-                let param_ids: Vec<TypeId> = params.iter().map(|p| self.shahin_type_to_type_id(p)).collect();
+                let param_ids: Vec<TypeId> = params
+                    .iter()
+                    .map(|p| self.shahin_type_to_type_id(p))
+                    .collect();
                 let ret_id = self.shahin_type_to_type_id(ret);
                 ArenaTypeKind::Function(param_ids, ret_id)
+            }
+            ShahinType::UnsafeFunction(params, ret) => {
+                let param_ids: Vec<TypeId> = params
+                    .iter()
+                    .map(|p| self.shahin_type_to_type_id(p))
+                    .collect();
+                let ret_id = self.shahin_type_to_type_id(ret);
+                ArenaTypeKind::UnsafeFunction(param_ids, ret_id)
             }
             ShahinType::Future(inner) => {
                 let inner_id = self.shahin_type_to_type_id(inner);
@@ -1149,27 +1449,37 @@ generic_functions: HashMap::new(),
             }
             ShahinType::Struct(name, fields) => {
                 let name_sid = self.pool.intern(name);
-                let field_ids: Vec<(SymbolId, TypeId)> = fields.iter().map(|(field_name, field_type)| {
-                    let sid = self.pool.intern(field_name);
-                    let tid = self.shahin_type_to_type_id(field_type);
-                    (sid, tid)
-                }).collect();
+                let field_ids: Vec<(SymbolId, TypeId)> = fields
+                    .iter()
+                    .map(|(field_name, field_type)| {
+                        let sid = self.pool.intern(field_name);
+                        let tid = self.shahin_type_to_type_id(field_type);
+                        (sid, tid)
+                    })
+                    .collect();
                 ArenaTypeKind::Struct(name_sid, field_ids)
             }
             ShahinType::Enum(name, variants) => {
                 let name_sid = self.pool.intern(name);
-                let arena_variants: Vec<ArenaEnumVariantInfo> = variants.iter().map(|v| {
-                    let var_name_sid = self.pool.intern(&v.name);
-                    ArenaEnumVariantInfo {
-                        name: var_name_sid,
-                        fields: v.fields.iter().map(|f| {
-                            let sid = f.0.as_ref().map(|s| self.pool.intern(s));
-                            let tid = self.shahin_type_to_type_id(&f.1);
-                            (sid, tid)
-                        }).collect(),
-                        discriminant: v.discriminant,
-                    }
-                }).collect();
+                let arena_variants: Vec<ArenaEnumVariantInfo> = variants
+                    .iter()
+                    .map(|v| {
+                        let var_name_sid = self.pool.intern(&v.name);
+                        ArenaEnumVariantInfo {
+                            name: var_name_sid,
+                            fields: v
+                                .fields
+                                .iter()
+                                .map(|f| {
+                                    let sid = f.0.as_ref().map(|s| self.pool.intern(s));
+                                    let tid = self.shahin_type_to_type_id(&f.1);
+                                    (sid, tid)
+                                })
+                                .collect(),
+                            discriminant: v.discriminant,
+                        }
+                    })
+                    .collect();
                 ArenaTypeKind::Enum(name_sid, arena_variants)
             }
             ShahinType::EnumVariant(enum_name, var_name) => {
@@ -1180,7 +1490,10 @@ generic_functions: HashMap::new(),
             ShahinType::TypeVar(id) => ArenaTypeKind::TypeVar(*id),
             ShahinType::Generic(name, args) => {
                 let name_sid = self.pool.intern(name);
-                let arg_ids: Vec<TypeId> = args.iter().map(|a| self.shahin_type_to_type_id(a)).collect();
+                let arg_ids: Vec<TypeId> = args
+                    .iter()
+                    .map(|a| self.shahin_type_to_type_id(a))
+                    .collect();
                 ArenaTypeKind::Generic(name_sid, arg_ids)
             }
             ShahinType::Region(inner) => {
@@ -1194,12 +1507,238 @@ generic_functions: HashMap::new(),
         }
     }
 
+    /// Does a value of this kind own anything that must be destroyed?
+    ///
+    /// Copy-eligibility and destroyability are independent axes. A struct or
+    /// enum without the Copy opt-in is still Move, but a Move value whose
+    /// fields are all Copy has no destructor: moving it is a plain bitwise
+    /// transfer and the scope sweep must not schedule (or the gate require) a
+    /// drop. Unknown/unresolvable field types stay fail-closed (`true`).
+    fn kind_needs_drop(&self, kind: &ArenaTypeKind, depth: usize) -> bool {
+        if depth > 32 {
+            return true;
+        }
+        match kind {
+            ArenaTypeKind::Number
+            | ArenaTypeKind::Int32
+            | ArenaTypeKind::Int64
+            | ArenaTypeKind::Float
+            | ArenaTypeKind::Float32
+            | ArenaTypeKind::Float64
+            | ArenaTypeKind::Boolean
+            | ArenaTypeKind::Char
+            | ArenaTypeKind::Byte
+            | ArenaTypeKind::Void
+            | ArenaTypeKind::Ref(_, _)
+            | ArenaTypeKind::Pointer(_)
+            | ArenaTypeKind::Function(_, _)
+            | ArenaTypeKind::UnsafeFunction(_, _)
+            | ArenaTypeKind::Send
+            | ArenaTypeKind::Sync => false,
+            ArenaTypeKind::Optional(inner) => self.kind_needs_drop_at_id(*inner, depth + 1),
+            ArenaTypeKind::Result(ok, err) => {
+                self.kind_needs_drop_at_id(*ok, depth + 1)
+                    || self.kind_needs_drop_at_id(*err, depth + 1)
+            }
+            ArenaTypeKind::Struct(sym, fields) => {
+                if !fields.is_empty() {
+                    return fields
+                        .iter()
+                        .any(|&(_, ftid)| self.kind_needs_drop_at_id(ftid, depth + 1));
+                }
+                // A bare `Struct(name, [])` carries no field list; consult the
+                // authority registry. No registry entry or an empty declaration
+                // is unresolved, so it owns (fail closed).
+                match self.lookup_type(self.pool.get(*sym)) {
+                    Some(ArenaTypeKind::Struct(_, declared)) => {
+                        !declared.is_empty()
+                            && declared
+                                .iter()
+                                .any(|&(_, ftid)| self.kind_needs_drop_at_id(ftid, depth + 1))
+                    }
+                    _ => true,
+                }
+            }
+            ArenaTypeKind::Enum(_, variants) => variants.iter().any(|variant| {
+                variant
+                    .fields
+                    .iter()
+                    .any(|&(_, ftid)| self.kind_needs_drop_at_id(ftid, depth + 1))
+            }),
+            // Arrays, strings, dynamic containers, unresolved/generic types and
+            // every other representation keep the conservative answer.
+            _ => true,
+        }
+    }
+
+    fn kind_needs_drop_at_id(&self, id: TypeId, depth: usize) -> bool {
+        match self.types.get(id.0) {
+            Some(kind) => self.kind_needs_drop(kind, depth),
+            None => true,
+        }
+    }
+
+    /// The element type of a raw-collection operand, when the operand is
+    /// provably a collection: `مصفوفة<ت،حجم>` or a pointer/reference to one.
+    /// `None` means the element is UNRESOLVED — for raw element access that is
+    /// a fail-closed state, not permission to accept the access.
+    fn raw_collection_element(&self, ty: &ArenaTypeKind) -> Option<TypeId> {
+        match ty {
+            ArenaTypeKind::Array(elem, _) => Some(*elem),
+            ArenaTypeKind::Pointer(inner) | ArenaTypeKind::Ref(inner, _) => {
+                match self.types.get(inner.0) {
+                    Some(ArenaTypeKind::Array(elem, _)) => Some(*elem),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Debt-002 / SH-DIAG-ARENA-ARRAYS-SHA-01 §3.3, ported to the arena and
+    /// keyed on the callee NAME, not on the callee's declared type.
+    ///
+    /// `مصفوفة_احصل` / `مصفوفة_عين` are RAW element access: they neither borrow
+    /// nor drop, so they are admissible only when the element type is KNOWN and
+    /// provably owns nothing (and, for `مصفوفة_عين`, the stored value too).
+    ///
+    /// The name is the authority because the name is what decides the lowering:
+    /// `ast_to_mir::builtin_runtime_name` maps `مصفوفة_عين | مصفوفه_عين` to
+    /// `shahin_array_set` (and the read to `shahin_array_get`) by name alone, and
+    /// the legacy gate that this mirrors (`semantic::analyze_call_expression`)
+    /// matches the same normalized names. This gate used to live in the
+    /// `ArenaTypeKind::UnsafeFunction` arm, which looked principled — judge the
+    /// extern builtins, never a user function that borrows a name — and was
+    /// measured to be dead code in production: `SemanticArena` does not register
+    /// the stdlib, so a call to the prelude's `خارجي دالة مصفوفة_عين(...)`
+    /// resolves to `Unknown`, the arm never runs, and the arena accepted every
+    /// program the shipping path rejects (`.temp/probe54/p5..p7`: legacy REJECT,
+    /// arena "Arena analysis succeeded"). Fail-closed on an unresolved element
+    /// stays the rule; what changed is that an unresolved *callee kind* no longer
+    /// exempts the access from judgement.
+    ///
+    /// The wording is the legacy wording verbatim, split by evidence state, so
+    /// the two gates cannot disagree about the reason: an element that could not
+    /// be resolved is reported as unresolved (no violation claimed), a proven
+    /// owning element is reported as owning.
+    fn check_raw_element_access_guard(
+        &mut self,
+        arena: &Arena<Node>,
+        function: NodeId,
+        arg_types: &[ArenaTypeKind],
+        id: NodeId,
+    ) {
+        let callee = match arena.get(function) {
+            Node::Identifier { name, .. } => {
+                let normalized =
+                    crate::trait_checker::normalize_arabic_name(self.pool.get(*name)).to_lowercase();
+                if normalized == "مصفوفة_احصل" || normalized == "مصفوفة_عين" {
+                    normalized
+                } else {
+                    return;
+                }
+            }
+            _ => return,
+        };
+        let collection = arg_types.first().cloned().unwrap_or(ArenaTypeKind::Unknown);
+        let element = self.raw_collection_element(&collection);
+        // Evidence states, computed before any diagnostic is emitted.
+        let element_unresolved = match element {
+            None => true,
+            Some(tid) => !matches!(
+                self.types.get(tid.0),
+                Some(kind)
+                    if !matches!(
+                        kind,
+                        ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)
+                    )
+            ),
+        };
+        let element_needs_drop = element.map_or(true, |tid| self.kind_needs_drop_at_id(tid, 0));
+        let value_needs_drop = if callee == "مصفوفة_عين" {
+            arg_types
+                .get(2)
+                .map_or(true, |kind| self.kind_needs_drop(kind, 0))
+        } else {
+            false
+        };
+        if element_needs_drop || value_needs_drop {
+            if !self.raw_access_guarded.insert(id) {
+                return;
+            }
+            let message = if element_unresolved {
+                format!(
+                    "لا يمكن استخدام '{}': نوع عنصر المجموعة غير معروف، لذا لا يمكن إثبات أمان الوصول الخام. صرّح نوع العنصر صراحة في التصريح الخارجي",
+                    callee
+                )
+            } else {
+                format!(
+                    "لا يمكن استخدام '{}' مع عناصر تملك موارد: القراءة/الاستبدال الخام لا يطبق قواعد الاستعارة والإتلاف",
+                    callee
+                )
+            };
+            self.error(message, Some(id));
+        }
+    }
+
+    /// A raw read of a provably non-owning element yields that element type.
+    ///
+    /// `builtin_return_type_name("مصفوفة_احصل")` is `unknown` because the
+    /// element is not part of the name, so without this rule the result of a
+    /// raw read reaches every downstream check as Unknown. That is how a legal
+    /// `مصفوفة_عين(م, i, مصفوفة_احصل(م, j))` — a swap over numbers — came to be
+    /// rejected as "storing an owning value" once the element was declared:
+    /// the store guard judged the nested read's Unknown result instead of the
+    /// `عدد` element it provably produces.
+    ///
+    /// The rule is the builtin's own contract (`shahin_array_get` returns the
+    /// slot), derived from the same resolved element the access guard judges,
+    /// and limited to elements that own nothing: there a typed result is Copy,
+    /// so it cannot introduce drop semantics that raw access does not have. An
+    /// unknown or owning element is left Unknown for the guard to reject.
+    fn infer_raw_read_result_type(
+        &mut self,
+        arena: &Arena<Node>,
+        function: NodeId,
+        arg_types: &[ArenaTypeKind],
+        id: NodeId,
+    ) {
+        let is_raw_read = match arena.get(function) {
+            Node::Identifier { name, .. } => {
+                crate::trait_checker::normalize_arabic_name(self.pool.get(*name)).to_lowercase()
+                    == "مصفوفة_احصل"
+            }
+            _ => false,
+        };
+        if !is_raw_read {
+            return;
+        }
+        let collection = arg_types.first().cloned().unwrap_or(ArenaTypeKind::Unknown);
+        let Some(element) = self.raw_collection_element(&collection) else {
+            return;
+        };
+        if self.kind_needs_drop_at_id(element, 0) {
+            return;
+        }
+        if let Some(kind) = self.types.get(element.0).cloned() {
+            if !matches!(kind, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
+                self.set_node_type(id, kind);
+            }
+        }
+    }
+
     /// Determine TypeProperties for a given ArenaTypeKind.
     fn type_properties_for_kind(&self, kind: &ArenaTypeKind) -> TypeProperties {
         match kind {
-            ArenaTypeKind::Number | ArenaTypeKind::Int32 | ArenaTypeKind::Int64
-            | ArenaTypeKind::Float | ArenaTypeKind::Float32 | ArenaTypeKind::Float64
-            | ArenaTypeKind::Boolean | ArenaTypeKind::Char | ArenaTypeKind::Byte => TypeProperties {
+            ArenaTypeKind::Number
+            | ArenaTypeKind::Int32
+            | ArenaTypeKind::Int64
+            | ArenaTypeKind::Float
+            | ArenaTypeKind::Float32
+            | ArenaTypeKind::Float64
+            | ArenaTypeKind::Boolean
+            | ArenaTypeKind::Char
+            | ArenaTypeKind::Byte => TypeProperties {
                 is_copy: true,
                 is_move: true,
                 is_drop: false,
@@ -1236,16 +1775,53 @@ generic_functions: HashMap::new(),
                 is_zero_sized: false,
                 is_trivial: false,
             },
+            // Option<T> / Result<T, E> are built-in sum types: they are Copy
+            // exactly when every carried payload is Copy, and they own a value
+            // exactly when some payload owns one (mirrors Rust's derived impls
+            // and the §3.9 enum rule).
+            ArenaTypeKind::Optional(inner) => {
+                let is_copy = self.type_prop_map.is_copy(inner.0);
+                let is_drop = self.kind_needs_drop(kind, 0);
+                TypeProperties {
+                    is_copy,
+                    is_move: true,
+                    is_drop,
+                    is_zero_sized: false,
+                    is_trivial: !is_drop,
+                }
+            }
+            ArenaTypeKind::Result(ok, err) => {
+                let is_copy = self.type_prop_map.is_copy(ok.0) && self.type_prop_map.is_copy(err.0);
+                let is_drop = self.kind_needs_drop(kind, 0);
+                TypeProperties {
+                    is_copy,
+                    is_move: true,
+                    is_drop,
+                    is_zero_sized: false,
+                    is_trivial: !is_drop,
+                }
+            }
             // Spec 04_ownership.md §3.8: a Struct is Copy if ALL of its fields
             // are Copy, Move if any field is Move. Derived from field types —
             // no hardcoded type names. Unresolved field types default to
             // move-only, so the derivation is conservative (never claims Copy
             // for a type that may contain a move value).
-            ArenaTypeKind::Struct(_, fields) => {
-                if fields.iter().all(|&(_, ftid)| self.type_prop_map.is_copy(ftid.0)) {
-                    TypeProperties::copy_type()
-                } else {
-                    TypeProperties::move_type()
+            // ADR-OWNERSHIP-COPY-AUTHORITY-01 (Option C, ACCEPTED 2026-10-30):
+            // structural eligibility AND the explicit `نسخ_مباشر` opt-in. Both
+            // conditions are required; a missing marker is Move, never a silent
+            // Copy (acceptance criterion 4).
+            ArenaTypeKind::Struct(sym, fields) => {
+                let is_copy = self.struct_implements_copy_marker(*sym)
+                    && fields
+                        .iter()
+                        .all(|&(_, ftid)| self.type_prop_map.is_copy(ftid.0));
+                let is_drop = self.kind_needs_drop(kind, 0);
+                TypeProperties {
+                    is_copy,
+                    is_move: true,
+                    is_drop,
+                    is_zero_sized: false,
+                    is_trivial: !is_drop,
                 }
             }
             // Spec 04_ownership.md §3.9: an Enum is Copy if its discriminant and
@@ -1255,12 +1831,17 @@ generic_functions: HashMap::new(),
             // default to move-only, keeping the derivation conservative.
             ArenaTypeKind::Enum(_, variants) => {
                 let all_copy = variants.iter().all(|v| {
-                    v.fields.iter().all(|&(_, ftid)| self.type_prop_map.is_copy(ftid.0))
+                    v.fields
+                        .iter()
+                        .all(|&(_, ftid)| self.type_prop_map.is_copy(ftid.0))
                 });
-                if all_copy {
-                    TypeProperties::copy_type()
-                } else {
-                    TypeProperties::move_type()
+                let is_drop = self.kind_needs_drop(kind, 0);
+                TypeProperties {
+                    is_copy: all_copy,
+                    is_move: true,
+                    is_drop,
+                    is_zero_sized: false,
+                    is_trivial: !is_drop,
                 }
             }
             // All other types (Array, Function, etc.) are move-only
@@ -1293,9 +1874,16 @@ generic_functions: HashMap::new(),
         // analysis walk (Pass 2) can resolve forward calls.
         self.pre_register_functions(arena, root);
         self.visit_node(arena, root);
+        // ADR-OWNERSHIP-COPY-AUTHORITY-01 (Option C): every `نسخ_مباشر` impl has
+        // been registered by now, so re-derive the type properties before the
+        // move-fact materializer classifies a transfer as Copy or Move.
+        self.refresh_type_properties();
         // UAM (AC-UAM-2/3): the move-fact materializer runs AFTER the full
         // analysis walk so every Identifier has a resolved TypeId.
         self.materialize_move_facts(arena, root);
+        // AO-E30003-DIAGNOSTIC-CONTRACT-01: a whole-program registration
+        // guarantee, reported once per name (never per call site).
+        self.validate_ownership_signatures();
     }
 
     /// Intern a ShahinType into the arena using read-only pool.
@@ -1341,12 +1929,16 @@ generic_functions: HashMap::new(),
                 ArenaTypeKind::Future(inner_id)
             }
             ShahinType::Function(params, ret) => {
-                let param_ids: Vec<TypeId> = params
-                    .iter()
-                    .map(|p| self.intern_shahin_type(p))
-                    .collect();
+                let param_ids: Vec<TypeId> =
+                    params.iter().map(|p| self.intern_shahin_type(p)).collect();
                 let ret_id = self.intern_shahin_type(ret);
                 ArenaTypeKind::Function(param_ids, ret_id)
+            }
+            ShahinType::UnsafeFunction(params, ret) => {
+                let param_ids: Vec<TypeId> =
+                    params.iter().map(|p| self.intern_shahin_type(p)).collect();
+                let ret_id = self.intern_shahin_type(ret);
+                ArenaTypeKind::UnsafeFunction(param_ids, ret_id)
             }
             ShahinType::Struct(name, fields) => {
                 let symbol = self.pool.intern(name);
@@ -1391,10 +1983,8 @@ generic_functions: HashMap::new(),
             }
             ShahinType::Generic(name, params) => {
                 let sym = self.pool.intern(name);
-                let param_ids: Vec<TypeId> = params
-                    .iter()
-                    .map(|p| self.intern_shahin_type(p))
-                    .collect();
+                let param_ids: Vec<TypeId> =
+                    params.iter().map(|p| self.intern_shahin_type(p)).collect();
                 ArenaTypeKind::Generic(sym, param_ids)
             }
             ShahinType::Region(inner) => {
@@ -1406,6 +1996,10 @@ generic_functions: HashMap::new(),
                 ArenaTypeKind::TraitObject(sym)
             }
         };
+        // A reference type is minted through the same interning as any other
+        // composite, so its properties are derived once, here. (Doing it after
+        // the fact let interning's first-match dedup stamp a newer `Ref` kind
+        // onto an older id and leave the original classification in place.)
         // INV-17: All non-primitive types use the transaction lifecycle
         if !matches!(
             &kind,
@@ -1456,9 +2050,15 @@ generic_functions: HashMap::new(),
                 let ret_id = self.shahin_type_to_type_id(ret);
                 ArenaTypeKind::Function(param_ids, ret_id)
             }
-            ShahinType::Future(inner) => {
-                ArenaTypeKind::Future(self.shahin_type_to_type_id(inner))
+            ShahinType::UnsafeFunction(params, ret) => {
+                let param_ids: Vec<TypeId> = params
+                    .iter()
+                    .map(|p| self.shahin_type_to_type_id(p))
+                    .collect();
+                let ret_id = self.shahin_type_to_type_id(ret);
+                ArenaTypeKind::UnsafeFunction(param_ids, ret_id)
             }
+            ShahinType::Future(inner) => ArenaTypeKind::Future(self.shahin_type_to_type_id(inner)),
             ShahinType::Array(inner, size) => {
                 ArenaTypeKind::Array(self.shahin_type_to_type_id(inner), size.clone())
             }
@@ -1475,9 +2075,7 @@ generic_functions: HashMap::new(),
                 let symbol = self.pool.intern(name);
                 let field_ids: Vec<(SymbolId, TypeId)> = fields
                     .iter()
-                    .map(|(fname, fty)| {
-                        (self.pool.intern(fname), self.shahin_type_to_type_id(fty))
-                    })
+                    .map(|(fname, fty)| (self.pool.intern(fname), self.shahin_type_to_type_id(fty)))
                     .collect();
                 ArenaTypeKind::Struct(symbol, field_ids)
             }
@@ -1491,8 +2089,10 @@ generic_functions: HashMap::new(),
                             .fields
                             .iter()
                             .map(|(oname, fty)| {
-                                (oname.as_ref().map(|n| self.pool.intern(n)),
-                                 self.shahin_type_to_type_id(fty))
+                                (
+                                    oname.as_ref().map(|n| self.pool.intern(n)),
+                                    self.shahin_type_to_type_id(fty),
+                                )
                             })
                             .collect();
                         ArenaEnumVariantInfo {
@@ -1504,9 +2104,10 @@ generic_functions: HashMap::new(),
                     .collect();
                 ArenaTypeKind::Enum(symbol, arena_variants)
             }
-            ShahinType::EnumVariant(type_name, variant_name) => {
-                ArenaTypeKind::EnumVariant(self.pool.intern(type_name), self.pool.intern(variant_name))
-            }
+            ShahinType::EnumVariant(type_name, variant_name) => ArenaTypeKind::EnumVariant(
+                self.pool.intern(type_name),
+                self.pool.intern(variant_name),
+            ),
             ShahinType::TypeVar(id) => ArenaTypeKind::TypeVar(*id),
             ShahinType::Generic(name, params) => {
                 let symbol = self.pool.intern(name);
@@ -1518,9 +2119,7 @@ generic_functions: HashMap::new(),
             }
             ShahinType::Send => ArenaTypeKind::Send,
             ShahinType::Sync => ArenaTypeKind::Sync,
-            ShahinType::Region(inner) => {
-                ArenaTypeKind::Region(self.shahin_type_to_type_id(inner))
-            }
+            ShahinType::Region(inner) => ArenaTypeKind::Region(self.shahin_type_to_type_id(inner)),
             ShahinType::TraitObject(name) => {
                 let sym = self.pool.intern(name);
                 ArenaTypeKind::TraitObject(sym)
@@ -1552,6 +2151,14 @@ generic_functions: HashMap::new(),
                 let ret = self.type_id_to_shahin_type(*ret_id);
                 ShahinType::Function(params, Box::new(ret))
             }
+            ArenaTypeKind::UnsafeFunction(param_ids, ret_id) => {
+                let params: Vec<ShahinType> = param_ids
+                    .iter()
+                    .map(|tid| self.type_id_to_shahin_type(*tid))
+                    .collect();
+                let ret = self.type_id_to_shahin_type(*ret_id);
+                ShahinType::UnsafeFunction(params, Box::new(ret))
+            }
             ArenaTypeKind::Future(inner) => {
                 ShahinType::Future(Box::new(self.type_id_to_shahin_type(*inner)))
             }
@@ -1567,19 +2174,22 @@ generic_functions: HashMap::new(),
             ArenaTypeKind::Optional(inner) => {
                 ShahinType::Optional(Box::new(self.type_id_to_shahin_type(*inner)))
             }
-            ArenaTypeKind::Result(ok, err) => {
-                ShahinType::Generic(
-                    "نتيجه".to_string(),
-                    vec![self.type_id_to_shahin_type(*ok), self.type_id_to_shahin_type(*err)],
-                )
-            }
+            ArenaTypeKind::Result(ok, err) => ShahinType::Generic(
+                "نتيجه".to_string(),
+                vec![
+                    self.type_id_to_shahin_type(*ok),
+                    self.type_id_to_shahin_type(*err),
+                ],
+            ),
             ArenaTypeKind::Struct(sym, fields) => {
                 let name = self.pool.get(*sym).to_string();
                 let field_pairs: Vec<(String, ShahinType)> = fields
                     .iter()
                     .map(|(fsym, ftid)| {
-                        (self.pool.get(*fsym).to_string(),
-                         self.type_id_to_shahin_type(*ftid))
+                        (
+                            self.pool.get(*fsym).to_string(),
+                            self.type_id_to_shahin_type(*ftid),
+                        )
                     })
                     .collect();
                 ShahinType::Struct(name, field_pairs)
@@ -1607,9 +2217,10 @@ generic_functions: HashMap::new(),
                     .collect();
                 ShahinType::Enum(name, shahin_variants)
             }
-            ArenaTypeKind::EnumVariant(tn, vn) => {
-                ShahinType::EnumVariant(self.pool.get(*tn).to_string(), self.pool.get(*vn).to_string())
-            }
+            ArenaTypeKind::EnumVariant(tn, vn) => ShahinType::EnumVariant(
+                self.pool.get(*tn).to_string(),
+                self.pool.get(*vn).to_string(),
+            ),
             ArenaTypeKind::TypeVar(id) => ShahinType::TypeVar(*id),
             ArenaTypeKind::Generic(sym, params) => {
                 let name = self.pool.get(*sym).to_string();
@@ -1653,16 +2264,18 @@ generic_functions: HashMap::new(),
             .map(|p| self.shahin_type_to_type_id(p))
             .collect();
         let ret_id = self.shahin_type_to_type_id(&ret);
-        self.function_registry
-            .insert(symbol, FunctionSignature { param_types: param_ids, return_type: ret_id });
+        self.function_registry.insert(
+            symbol,
+            FunctionSignature {
+                param_types: param_ids,
+                return_type: ret_id,
+            },
+        );
     }
 
     /// Legacy: look up a function by name, returning ShahinType-based signature.
     /// Iterates function_registry to avoid needing &mut InternPool for interning.
-    pub fn lookup_function_legacy(
-        &self,
-        name: &str,
-    ) -> Option<(Vec<ShahinType>, ShahinType)> {
+    pub fn lookup_function_legacy(&self, name: &str) -> Option<(Vec<ShahinType>, ShahinType)> {
         self.function_registry
             .iter()
             .find(|(sym, _)| self.pool.get(**sym) == name)
@@ -1686,11 +2299,7 @@ generic_functions: HashMap::new(),
 
     /// Modern API: register a function using SymbolId + TypeId directly.
     /// This is the canonical registration path for the arena-based analyzer.
-    pub fn register_function_id(
-        &mut self,
-        symbol: SymbolId,
-        sig: FunctionSignature,
-    ) {
+    pub fn register_function_id(&mut self, symbol: SymbolId, sig: FunctionSignature) {
         self.function_registry.insert(symbol, sig);
     }
 
@@ -1712,10 +2321,7 @@ generic_functions: HashMap::new(),
 
     /// Legacy: look up a function's return type by name.
     /// Delegates to function_registry (the SSOT for return types).
-    pub fn lookup_function_return_type_legacy(
-        &self,
-        name: &str,
-    ) -> Option<ShahinType> {
+    pub fn lookup_function_return_type_legacy(&self, name: &str) -> Option<ShahinType> {
         for (sym, sig) in &self.function_registry {
             if self.pool.get(*sym) == name {
                 return Some(self.type_id_to_shahin_type(sig.return_type));
@@ -1725,13 +2331,12 @@ generic_functions: HashMap::new(),
     }
 
     /// Legacy: iterate all functions, returning ShahinType-based signatures.
-    pub fn iter_function_registry_legacy(
-        &self,
-    ) -> Vec<(String, Vec<ShahinType>, ShahinType)> {
+    pub fn iter_function_registry_legacy(&self) -> Vec<(String, Vec<ShahinType>, ShahinType)> {
         let mut result = Vec::new();
         for (sym, sig) in &self.function_registry {
             let name = self.pool.get(*sym).to_string();
-            let params: Vec<ShahinType> = sig.param_types
+            let params: Vec<ShahinType> = sig
+                .param_types
                 .iter()
                 .map(|tid| self.type_id_to_shahin_type(*tid))
                 .collect();
@@ -1745,14 +2350,21 @@ generic_functions: HashMap::new(),
     /// Maps SymbolId to CanonicalFunctionId via CanonicalSymbolTable
     pub fn iter_function_registry_by_id(
         &self,
-    ) -> Vec<(crate::symbol_identity::FunctionId, Vec<ShahinType>, ShahinType)> {
+    ) -> Vec<(
+        crate::symbol_identity::FunctionId,
+        Vec<ShahinType>,
+        ShahinType,
+    )> {
         let mut result = Vec::new();
         for (sym, sig) in &self.function_registry {
             let name = self.pool.get(*sym).to_string();
             // Use lookup since items in function_registry should already be registered
-            let func_id = self.symbols.lookup_function(&name)
+            let func_id = self
+                .symbols
+                .lookup_function(&name)
                 .unwrap_or_else(|| self.symbols.get_or_create_function_id(&name));
-            let params: Vec<ShahinType> = sig.param_types
+            let params: Vec<ShahinType> = sig
+                .param_types
                 .iter()
                 .map(|tid| self.type_id_to_shahin_type(*tid))
                 .collect();
@@ -1809,11 +2421,7 @@ generic_functions: HashMap::new(),
     // ── Legacy interop: Struct API (thin wrappers ───────────────────
 
     /// Legacy: register a struct definition. INV-17: Uses transaction lifecycle.
-    pub fn register_struct_legacy(
-        &mut self,
-        name: &str,
-        fields: Vec<(String, ShahinType)>,
-    ) {
+    pub fn register_struct_legacy(&mut self, name: &str, fields: Vec<(String, ShahinType)>) {
         let symbol = self.pool.intern(name);
         let field_ids: Vec<(SymbolId, TypeId)> = fields
             .iter()
@@ -1828,17 +2436,16 @@ generic_functions: HashMap::new(),
     }
 
     /// Legacy: look up a struct by name. Wraps lookup_type.
-    pub fn lookup_struct_legacy(
-        &self,
-        name: &str,
-    ) -> Option<Vec<(String, ShahinType)>> {
+    pub fn lookup_struct_legacy(&self, name: &str) -> Option<Vec<(String, ShahinType)>> {
         match self.lookup_type(name)? {
             ArenaTypeKind::Struct(_, fields) => {
                 let shahin_fields: Vec<(String, ShahinType)> = fields
                     .iter()
                     .map(|(fsym, ftid)| {
-                        (self.pool.get(*fsym).to_string(),
-                         self.type_id_to_shahin_type(*ftid))
+                        (
+                            self.pool.get(*fsym).to_string(),
+                            self.type_id_to_shahin_type(*ftid),
+                        )
                     })
                     .collect();
                 Some(shahin_fields)
@@ -1853,9 +2460,7 @@ generic_functions: HashMap::new(),
     }
 
     /// Legacy: iterate all struct definitions.
-    pub fn iter_structs_legacy(
-        &self,
-    ) -> Vec<(String, Vec<(String, ShahinType)>)> {
+    pub fn iter_structs_legacy(&self) -> Vec<(String, Vec<(String, ShahinType)>)> {
         let mut result = Vec::new();
         for ty in &self.types {
             if let ArenaTypeKind::Struct(sym, fields) = ty {
@@ -1863,8 +2468,10 @@ generic_functions: HashMap::new(),
                 let shahin_fields: Vec<(String, ShahinType)> = fields
                     .iter()
                     .map(|(fsym, ftid)| {
-                        (self.pool.get(*fsym).to_string(),
-                         self.type_id_to_shahin_type(*ftid))
+                        (
+                            self.pool.get(*fsym).to_string(),
+                            self.type_id_to_shahin_type(*ftid),
+                        )
                     })
                     .collect();
                 result.push((name, shahin_fields));
@@ -1882,13 +2489,17 @@ generic_functions: HashMap::new(),
             if let ArenaTypeKind::Struct(sym, fields) = ty {
                 let name = self.pool.get(*sym).to_string();
                 // Use lookup since items in types should already be registered
-                let type_id = self.symbols.lookup_type(&name)
+                let type_id = self
+                    .symbols
+                    .lookup_type(&name)
                     .unwrap_or_else(|| self.symbols.get_or_create_type_id(&name));
                 let shahin_fields: Vec<(String, ShahinType)> = fields
                     .iter()
                     .map(|(fsym, ftid)| {
-                        (self.pool.get(*fsym).to_string(),
-                         self.type_id_to_shahin_type(*ftid))
+                        (
+                            self.pool.get(*fsym).to_string(),
+                            self.type_id_to_shahin_type(*ftid),
+                        )
                     })
                     .collect();
                 result.push((type_id, shahin_fields));
@@ -1900,11 +2511,7 @@ generic_functions: HashMap::new(),
     // ── Legacy interop: Enum API (thin wrappers) ────────────────────
 
     /// Legacy: register an enum definition. Wraps register_type.
-    pub fn register_enum_legacy(
-        &mut self,
-        name: &str,
-        variants: Vec<EnumVariantInfo>,
-    ) {
+    pub fn register_enum_legacy(&mut self, name: &str, variants: Vec<EnumVariantInfo>) {
         let symbol = self.pool.intern(name);
         let arena_variants: Vec<ArenaEnumVariantInfo> = variants
             .iter()
@@ -1914,8 +2521,10 @@ generic_functions: HashMap::new(),
                     .fields
                     .iter()
                     .map(|(oname, fty)| {
-                        (oname.as_ref().map(|n| self.pool.intern(n)),
-                         self.shahin_type_to_type_id(fty))
+                        (
+                            oname.as_ref().map(|n| self.pool.intern(n)),
+                            self.shahin_type_to_type_id(fty),
+                        )
                     })
                     .collect();
                 ArenaEnumVariantInfo {
@@ -1930,10 +2539,7 @@ generic_functions: HashMap::new(),
     }
 
     /// Legacy: look up an enum by name. Wraps lookup_type.
-    pub fn lookup_enum_legacy(
-        &self,
-        name: &str,
-    ) -> Option<Vec<EnumVariantInfo>> {
+    pub fn lookup_enum_legacy(&self, name: &str) -> Option<Vec<EnumVariantInfo>> {
         match self.lookup_type(name)? {
             ArenaTypeKind::Enum(_, variants) => {
                 let shahin_variants: Vec<EnumVariantInfo> = variants
@@ -1967,9 +2573,7 @@ generic_functions: HashMap::new(),
     }
 
     /// Legacy: iterate all enum definitions.
-    pub fn iter_enums_legacy(
-        &self,
-    ) -> Vec<(String, Vec<EnumVariantInfo>)> {
+    pub fn iter_enums_legacy(&self) -> Vec<(String, Vec<EnumVariantInfo>)> {
         let mut result = Vec::new();
         for ty in &self.types {
             if let ArenaTypeKind::Enum(sym, variants) = ty {
@@ -2000,15 +2604,15 @@ generic_functions: HashMap::new(),
     }
 
     /// I11.0.5 Phase 4.4A.2: Canonical iterator for enums by TypeId
-    pub fn iter_enums_by_id(
-        &self,
-    ) -> Vec<(crate::symbol_identity::TypeId, Vec<EnumVariantInfo>)> {
+    pub fn iter_enums_by_id(&self) -> Vec<(crate::symbol_identity::TypeId, Vec<EnumVariantInfo>)> {
         let mut result = Vec::new();
         for ty in &self.types {
             if let ArenaTypeKind::Enum(sym, variants) = ty {
                 let name = self.pool.get(*sym).to_string();
                 // Use lookup since items in types should already be registered
-                let type_id = self.symbols.lookup_type(&name)
+                let type_id = self
+                    .symbols
+                    .lookup_type(&name)
                     .unwrap_or_else(|| self.symbols.get_or_create_type_id(&name));
                 let shahin_variants: Vec<EnumVariantInfo> = variants
                     .iter()
@@ -2051,7 +2655,10 @@ generic_functions: HashMap::new(),
             .map(|p| self.shahin_type_to_type_id(p))
             .collect();
         let ret_id = self.shahin_type_to_type_id(&return_type);
-        let sig = FunctionSignature { param_types: param_ids, return_type: ret_id };
+        let sig = FunctionSignature {
+            param_types: param_ids,
+            return_type: ret_id,
+        };
         self.struct_methods
             .entry(sym)
             .or_default()
@@ -2068,9 +2675,18 @@ generic_functions: HashMap::new(),
         let converted: HashMap<String, FunctionSignature> = methods
             .into_iter()
             .map(|(name, (params, ret))| {
-                let param_ids = params.iter().map(|p| self.shahin_type_to_type_id(p)).collect();
+                let param_ids = params
+                    .iter()
+                    .map(|p| self.shahin_type_to_type_id(p))
+                    .collect();
                 let ret_id = self.shahin_type_to_type_id(&ret);
-                (name, FunctionSignature { param_types: param_ids, return_type: ret_id })
+                (
+                    name,
+                    FunctionSignature {
+                        param_types: param_ids,
+                        return_type: ret_id,
+                    },
+                )
             })
             .collect();
         self.struct_methods.insert(sym, converted);
@@ -2082,17 +2698,19 @@ generic_functions: HashMap::new(),
         struct_name: &str,
         method_name: &str,
     ) -> Option<(Vec<ShahinType>, ShahinType)> {
-        let sym = self.struct_methods
+        let sym = self
+            .struct_methods
             .keys()
             .find(|sym| self.pool.get(**sym) == struct_name)?;
-        self.struct_methods
-            .get(sym)?
-            .get(method_name)
-            .map(|sig| {
-                let params = sig.param_types.iter().map(|tid| self.type_id_to_shahin_type(*tid)).collect();
-                let ret = self.type_id_to_shahin_type(sig.return_type);
-                (params, ret)
-            })
+        self.struct_methods.get(sym)?.get(method_name).map(|sig| {
+            let params = sig
+                .param_types
+                .iter()
+                .map(|tid| self.type_id_to_shahin_type(*tid))
+                .collect();
+            let ret = self.type_id_to_shahin_type(sig.return_type);
+            (params, ret)
+        })
     }
 
     /// Legacy: check if a struct has any methods registered.
@@ -2110,11 +2728,18 @@ generic_functions: HashMap::new(),
             .iter()
             .map(|(sym, methods)| {
                 let name = self.pool.get(*sym).to_string();
-                let converted = methods.iter().map(|(mname, sig)| {
-                    let params = sig.param_types.iter().map(|tid| self.type_id_to_shahin_type(*tid)).collect();
-                    let ret = self.type_id_to_shahin_type(sig.return_type);
-                    (mname.clone(), (params, ret))
-                }).collect();
+                let converted = methods
+                    .iter()
+                    .map(|(mname, sig)| {
+                        let params = sig
+                            .param_types
+                            .iter()
+                            .map(|tid| self.type_id_to_shahin_type(*tid))
+                            .collect();
+                        let ret = self.type_id_to_shahin_type(sig.return_type);
+                        (mname.clone(), (params, ret))
+                    })
+                    .collect();
                 (name, converted)
             })
             .collect()
@@ -2128,7 +2753,8 @@ generic_functions: HashMap::new(),
         struct_type_id: TypeId,
         methods: HashMap<crate::symbol_identity::FunctionId, FunctionSignature>,
     ) {
-        self.canonical_struct_methods.insert(struct_type_id, methods);
+        self.canonical_struct_methods
+            .insert(struct_type_id, methods);
     }
 
     /// Lookup struct method by TypeId and FunctionId (canonical path)
@@ -2145,7 +2771,12 @@ generic_functions: HashMap::new(),
     /// Iterate canonical struct methods
     pub fn iter_canonical_struct_methods(
         &self,
-    ) -> impl Iterator<Item = (TypeId, &HashMap<crate::symbol_identity::FunctionId, FunctionSignature>)> {
+    ) -> impl Iterator<
+        Item = (
+            TypeId,
+            &HashMap<crate::symbol_identity::FunctionId, FunctionSignature>,
+        ),
+    > {
         self.canonical_struct_methods.iter().map(|(k, v)| (*k, v))
     }
 
@@ -2176,7 +2807,8 @@ generic_functions: HashMap::new(),
         self.trait_registry.insert(name.to_string(), info.clone());
         // I11.0.5 CRITICAL: Write-through to canonical registry when TraitId is available
         if let Some(trait_id) = info.trait_id {
-            self.symbol_trait_info_registry.insert(trait_id, info.clone());
+            self.symbol_trait_info_registry
+                .insert(trait_id, info.clone());
         }
         // Convert and store TypeId version for modern consumers
         let method_typeids: Vec<ArenaTraitMethodTypeIds> = info
@@ -2220,7 +2852,9 @@ generic_functions: HashMap::new(),
     }
 
     /// I11.0.5 Phase 4.4A.2: Get canonical type bounds for semantic.rs
-    pub fn get_canonical_type_bounds(&self) -> &HashMap<usize, Vec<crate::symbol_identity::TraitId>> {
+    pub fn get_canonical_type_bounds(
+        &self,
+    ) -> &HashMap<usize, Vec<crate::symbol_identity::TraitId>> {
         &self.canonical_type_bounds
     }
 
@@ -2239,14 +2873,21 @@ generic_functions: HashMap::new(),
         // Use canonical path when available, fallback to legacy for tests
         let resolved = if !self.symbol_trait_info_registry.is_empty() {
             crate::trait_resolution::resolve_typevar_method_canonical_with_lookup(
-                typevar_id, method_name, &self.type_bounds, &self.symbol_trait_info_registry, &self.symbols,
+                typevar_id,
+                method_name,
+                &self.type_bounds,
+                &self.symbol_trait_info_registry,
+                &self.symbols,
             )
         } else {
             // Legacy resolution when canonical registry is empty (test fallback)
             #[cfg(test)]
             {
                 crate::trait_resolution::resolve_typevar_method(
-                    typevar_id, method_name, &self.type_bounds, &self.trait_registry,
+                    typevar_id,
+                    method_name,
+                    &self.type_bounds,
+                    &self.trait_registry,
                 )
             }
             #[cfg(not(test))]
@@ -2254,8 +2895,10 @@ generic_functions: HashMap::new(),
                 None
             }
         }?;
-        
-        let param_types: Vec<ArenaTypeKind> = resolved.param_types.iter()
+
+        let param_types: Vec<ArenaTypeKind> = resolved
+            .param_types
+            .iter()
             .map(|p| self.shahin_type_to_arena_kind(p))
             .collect();
         let return_type = self.shahin_type_to_arena_kind(&resolved.return_type);
@@ -2312,61 +2955,107 @@ generic_functions: HashMap::new(),
             ArenaTypeKind::Byte => ShahinType::Byte,
             ArenaTypeKind::Str => ShahinType::Str,
             ArenaTypeKind::Void => ShahinType::Void,
+            ArenaTypeKind::Function(params, ret) => {
+                let param_types: Vec<ShahinType> = params
+                    .iter()
+                    .map(|tid| self.type_id_to_shahin_type(*tid))
+                    .collect();
+                let ret_ty = self.type_id_to_shahin_type(*ret);
+                ShahinType::Function(param_types, Box::new(ret_ty))
+            }
+            ArenaTypeKind::UnsafeFunction(params, ret) => {
+                let param_types: Vec<ShahinType> = params
+                    .iter()
+                    .map(|tid| self.type_id_to_shahin_type(*tid))
+                    .collect();
+                let ret_ty = self.type_id_to_shahin_type(*ret);
+                ShahinType::UnsafeFunction(param_types, Box::new(ret_ty))
+            }
             ArenaTypeKind::TypeVar(id) => ShahinType::TypeVar(*id),
             ArenaTypeKind::Struct(sym, fields) => {
                 let name = self.pool.get(*sym).to_string();
                 let field_pairs: Vec<(String, ShahinType)> = fields
                     .iter()
                     .map(|(fsym, ftid)| {
-                        (self.pool.get(*fsym).to_string(),
-                         self.type_id_to_shahin_type(*ftid))
+                        (
+                            self.pool.get(*fsym).to_string(),
+                            self.type_id_to_shahin_type(*ftid),
+                        )
                     })
                     .collect();
                 ShahinType::Struct(name, field_pairs)
             }
-            ArenaTypeKind::Result(ok, err) => {
-                ShahinType::Generic(
-                    "نتيجه".to_string(),
-                    vec![self.type_id_to_shahin_type(*ok), self.type_id_to_shahin_type(*err)],
-                )
-            }
+            ArenaTypeKind::Result(ok, err) => ShahinType::Generic(
+                "نتيجه".to_string(),
+                vec![
+                    self.type_id_to_shahin_type(*ok),
+                    self.type_id_to_shahin_type(*err),
+                ],
+            ),
             ArenaTypeKind::Enum(sym, variants) => {
                 let name = self.pool.get(*sym).to_string();
                 let shahin_variants: Vec<crate::semantic::EnumVariantInfo> = variants
                     .iter()
                     .map(|v| crate::semantic::EnumVariantInfo {
                         name: self.pool.get(v.name).to_string(),
-                        fields: v.fields.iter().map(|(oname, ftid)| {
-                            (oname.map(|s| self.pool.get(s).to_string()),
-                             self.type_id_to_shahin_type(*ftid))
-                        }).collect(),
+                        fields: v
+                            .fields
+                            .iter()
+                            .map(|(oname, ftid)| {
+                                (
+                                    oname.map(|s| self.pool.get(s).to_string()),
+                                    self.type_id_to_shahin_type(*ftid),
+                                )
+                            })
+                            .collect(),
                         discriminant: v.discriminant,
                     })
                     .collect();
                 ShahinType::Enum(name, shahin_variants)
             }
             ArenaTypeKind::Function(params, ret) => {
-                let p: Vec<ShahinType> = params.iter().map(|id| self.type_id_to_shahin_type(*id)).collect();
+                let p: Vec<ShahinType> = params
+                    .iter()
+                    .map(|id| self.type_id_to_shahin_type(*id))
+                    .collect();
                 let r = self.type_id_to_shahin_type(*ret);
                 ShahinType::Function(p, Box::new(r))
             }
-            ArenaTypeKind::Future(inner) => ShahinType::Future(Box::new(self.type_id_to_shahin_type(*inner))),
-            ArenaTypeKind::Array(inner, size) => ShahinType::Array(Box::new(self.type_id_to_shahin_type(*inner)), size.clone()),
-            ArenaTypeKind::Pointer(inner) => ShahinType::Pointer(Box::new(self.type_id_to_shahin_type(*inner))),
-            ArenaTypeKind::Ref(inner, is_mut) => ShahinType::Ref(Box::new(self.type_id_to_shahin_type(*inner)), *is_mut),
-            ArenaTypeKind::Optional(inner) => ShahinType::Optional(Box::new(self.type_id_to_shahin_type(*inner))),
-            ArenaTypeKind::EnumVariant(enum_sym, var_sym) => {
-                ShahinType::EnumVariant(self.pool.get(*enum_sym).to_string(), self.pool.get(*var_sym).to_string())
+            ArenaTypeKind::Future(inner) => {
+                ShahinType::Future(Box::new(self.type_id_to_shahin_type(*inner)))
             }
+            ArenaTypeKind::Array(inner, size) => {
+                ShahinType::Array(Box::new(self.type_id_to_shahin_type(*inner)), size.clone())
+            }
+            ArenaTypeKind::Pointer(inner) => {
+                ShahinType::Pointer(Box::new(self.type_id_to_shahin_type(*inner)))
+            }
+            ArenaTypeKind::Ref(inner, is_mut) => {
+                ShahinType::Ref(Box::new(self.type_id_to_shahin_type(*inner)), *is_mut)
+            }
+            ArenaTypeKind::Optional(inner) => {
+                ShahinType::Optional(Box::new(self.type_id_to_shahin_type(*inner)))
+            }
+            ArenaTypeKind::EnumVariant(enum_sym, var_sym) => ShahinType::EnumVariant(
+                self.pool.get(*enum_sym).to_string(),
+                self.pool.get(*var_sym).to_string(),
+            ),
             ArenaTypeKind::Generic(sym, args) => {
                 let name = self.pool.get(*sym).to_string();
-                let mapped: Vec<ShahinType> = args.iter().map(|a| self.type_id_to_shahin_type(*a)).collect();
+                let mapped: Vec<ShahinType> = args
+                    .iter()
+                    .map(|a| self.type_id_to_shahin_type(*a))
+                    .collect();
                 ShahinType::Generic(name, mapped)
             }
             ArenaTypeKind::Send => ShahinType::Send,
             ArenaTypeKind::Sync => ShahinType::Sync,
-            ArenaTypeKind::Region(inner) => ShahinType::Region(Box::new(self.type_id_to_shahin_type(*inner))),
-            ArenaTypeKind::TraitObject(sym) => ShahinType::TraitObject(self.pool.get(*sym).to_string()),
+            ArenaTypeKind::Region(inner) => {
+                ShahinType::Region(Box::new(self.type_id_to_shahin_type(*inner)))
+            }
+            ArenaTypeKind::TraitObject(sym) => {
+                ShahinType::TraitObject(self.pool.get(*sym).to_string())
+            }
             ArenaTypeKind::Unknown => ShahinType::Unknown,
         }
     }
@@ -2385,7 +3074,10 @@ generic_functions: HashMap::new(),
                 (
                     name.clone(),
                     ArenaTraitImplMethod {
-                        parameters: params.iter().map(|p| self.shahin_type_to_type_id(p)).collect(),
+                        parameters: params
+                            .iter()
+                            .map(|p| self.shahin_type_to_type_id(p))
+                            .collect(),
                         return_type: self.shahin_type_to_type_id(ret),
                     },
                 )
@@ -2395,17 +3087,32 @@ generic_functions: HashMap::new(),
             .entry(trait_name.to_string())
             .or_default()
             .insert(struct_name.to_string(), typeids);
+        // ADR-OWNERSHIP-COPY-AUTHORITY-01: the marker impl is recorded even when
+        // it has no methods (an empty impl block is the normal form).
+        if Self::is_copy_marker_trait(trait_name) {
+            self.register_copy_marker(struct_name);
+            self.refresh_type_properties();
+        }
         // Keep legacy storage for backward compatibility
         self.trait_impls
             .entry(trait_name.to_string())
             .or_default()
-            .insert(struct_name.to_string(), (ImplOrigin::Local, methods.clone()));
-        
+            .insert(
+                struct_name.to_string(),
+                (ImplOrigin::Local, methods.clone()),
+            );
+
         // I11.0.5 Phase 4.4A.1: Write-through to canonical registry when IDs are available
         // TraitId and FunctionId are assigned during extraction, not always available here
         if let Some(trait_id) = self.symbols.lookup_trait(trait_name) {
-            if let Some(type_id) = self.symbols.lookup(struct_name, crate::symbol_identity::SymbolKind::Type, None) {
-                let canonical_methods: HashMap<crate::symbol_identity::FunctionId, (Vec<ShahinType>, ShahinType)> = HashMap::new();
+            if let Some(type_id) =
+                self.symbols
+                    .lookup(struct_name, crate::symbol_identity::SymbolKind::Type, None)
+            {
+                let canonical_methods: HashMap<
+                    crate::symbol_identity::FunctionId,
+                    (Vec<ShahinType>, ShahinType),
+                > = HashMap::new();
                 // TODO: Populate canonical_methods with FunctionId when method registration provides it
                 // For now, we create the entry structure even if methods are empty
                 self.symbol_trait_impls
@@ -2421,14 +3128,44 @@ generic_functions: HashMap::new(),
         trait_name: &str,
         struct_name: &str,
     ) -> Option<&HashMap<String, (Vec<ShahinType>, ShahinType)>> {
-        self.trait_impls.get(trait_name)?.get(struct_name).map(|(_origin, methods)| methods)
+        if let Some(methods) = self
+            .trait_impls
+            .get(trait_name)
+            .and_then(|impls| impls.get(struct_name))
+            .map(|(_origin, methods)| methods)
+        {
+            return Some(methods);
+        }
+
+        // Exact lookup is authoritative. Only then allow canonical Arabic
+        // spelling equivalence, and reject collisions rather than selecting
+        // an arbitrary implementation.
+        let normalized_trait = crate::trait_checker::normalize_arabic_name(trait_name);
+        let normalized_struct = crate::trait_checker::normalize_arabic_name(struct_name);
+        let mut found = None;
+        for (candidate_trait, impls) in &self.trait_impls {
+            if crate::trait_checker::normalize_arabic_name(candidate_trait)
+                != normalized_trait
+            {
+                continue;
+            }
+            for (candidate_struct, (_origin, methods)) in impls {
+                if crate::trait_checker::normalize_arabic_name(candidate_struct)
+                    != normalized_struct
+                {
+                    continue;
+                }
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(methods);
+            }
+        }
+        found
     }
 
     pub fn has_trait_impl_legacy(&self, trait_name: &str, struct_name: &str) -> bool {
-        self.trait_impls
-            .get(trait_name)
-            .and_then(|m| m.get(struct_name))
-            .is_some()
+        self.lookup_trait_impl_legacy(trait_name, struct_name).is_some()
     }
 
     /// Conservative check: might a registered generic impl candidate satisfy
@@ -2446,15 +3183,21 @@ generic_functions: HashMap::new(),
             }
             let pattern = gi.target_pattern.trim();
             // Exact matches
-            if pattern == ct { return true; }
+            if pattern == ct {
+                return true;
+            }
             // Generic pattern like "قائمة<ت>" may match any struct starting with قائمة
             if let Some(lt) = pattern.find('<') {
                 let base = &pattern[..lt];
-                if ct.starts_with(base) { return true; }
+                if ct.starts_with(base) {
+                    return true;
+                }
             }
             // Simple wildcard patterns (rare) — if pattern ends with '*' prefix match
             if let Some(stripped) = pattern.strip_suffix('*') {
-                if ct.starts_with(stripped) { return true; }
+                if ct.starts_with(stripped) {
+                    return true;
+                }
             }
         }
         false
@@ -2471,8 +3214,20 @@ generic_functions: HashMap::new(),
 
     pub fn iter_trait_impls_legacy(
         &self,
-    ) -> Vec<(String, HashMap<String, (crate::trait_checker::ImplOrigin, HashMap<String, (Vec<ShahinType>, ShahinType)>)>)> {
-        self.trait_impls.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    ) -> Vec<(
+        String,
+        HashMap<
+            String,
+            (
+                crate::trait_checker::ImplOrigin,
+                HashMap<String, (Vec<ShahinType>, ShahinType)>,
+            ),
+        >,
+    )> {
+        self.trait_impls
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
     }
 
     /// Get a reference to the raw trait_impls map (for consumers like MIR lowering).
@@ -2514,7 +3269,8 @@ generic_functions: HashMap::new(),
 
                 // Register each method signature.
                 for (method_name, (params, ret)) in methods {
-                    let param_names: Vec<String> = params.iter().map(|p| format!("{:?}", p)).collect();
+                    let param_names: Vec<String> =
+                        params.iter().map(|p| format!("{:?}", p)).collect();
                     registry.register_impl_method(
                         trait_name,
                         type_name,
@@ -2549,7 +3305,8 @@ generic_functions: HashMap::new(),
         let mut count = 0;
         for (trait_name, type_name) in &legacy_pairs {
             // Check the impls map directly — no definition required.
-            let found = registry.get_implementors(trait_name)
+            let found = registry
+                .get_implementors(trait_name)
                 .map(|set| set.contains(*type_name))
                 .unwrap_or(false);
             if found {
@@ -2596,12 +3353,16 @@ generic_functions: HashMap::new(),
 
     /// C2.6-A: Iterate all generic struct entries for canonical fact extraction.
     pub fn iter_generic_structs(&self) -> impl Iterator<Item = (&str, &[GenericParamInfo])> {
-        self.generic_structs.iter().map(|(k, v)| (k.as_str(), v.as_slice()))
+        self.generic_structs
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_slice()))
     }
 
     /// C2.6-A: Iterate all generic function entries for canonical fact extraction.
     pub fn iter_generic_functions(&self) -> impl Iterator<Item = (&str, &[GenericParamInfo])> {
-        self.generic_functions.iter().map(|(k, v)| (k.as_str(), v.as_slice()))
+        self.generic_functions
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_slice()))
     }
 
     pub fn register_generic_enum_legacy(&mut self, name: &str, params: Vec<GenericParamInfo>) {
@@ -2623,7 +3384,11 @@ generic_functions: HashMap::new(),
             .iter()
             .map(|b| {
                 let parts: Vec<&str> = b.split(':').collect();
-                let trait_part = if parts.len() > 1 { parts[1].trim() } else { b.trim() };
+                let trait_part = if parts.len() > 1 {
+                    parts[1].trim()
+                } else {
+                    b.trim()
+                };
                 self.symbols.lookup_trait(trait_part)
             })
             .flatten()
@@ -2666,7 +3431,9 @@ generic_functions: HashMap::new(),
 
     /// Lookup generic struct by TypeId (canonical path)
     pub fn lookup_generic_struct_by_id(&self, type_id: TypeId) -> Option<&[GenericParamInfo]> {
-        self.canonical_generic_structs.get(&type_id).map(|v| v.as_slice())
+        self.canonical_generic_structs
+            .get(&type_id)
+            .map(|v| v.as_slice())
     }
 
     /// Register generic function by FunctionId (canonical path)
@@ -2683,21 +3450,21 @@ generic_functions: HashMap::new(),
         &self,
         func_id: crate::symbol_identity::FunctionId,
     ) -> Option<&[GenericParamInfo]> {
-        self.canonical_generic_functions.get(&func_id).map(|v| v.as_slice())
+        self.canonical_generic_functions
+            .get(&func_id)
+            .map(|v| v.as_slice())
     }
 
     /// Register generic enum by TypeId (canonical path)
-    pub fn register_generic_enum_by_id(
-        &mut self,
-        type_id: TypeId,
-        params: Vec<GenericParamInfo>,
-    ) {
+    pub fn register_generic_enum_by_id(&mut self, type_id: TypeId, params: Vec<GenericParamInfo>) {
         self.canonical_generic_enums.insert(type_id, params);
     }
 
     /// Lookup generic enum by TypeId (canonical path)
     pub fn lookup_generic_enum_by_id(&self, type_id: TypeId) -> Option<&[GenericParamInfo]> {
-        self.canonical_generic_enums.get(&type_id).map(|v| v.as_slice())
+        self.canonical_generic_enums
+            .get(&type_id)
+            .map(|v| v.as_slice())
     }
 
     /// Iterate canonical generic structs by TypeId
@@ -2757,10 +3524,26 @@ generic_functions: HashMap::new(),
             // `نتيجه<..>` vs `خيار<..>` fall through to `false` (distinct
             // identities preserved).
             (ArenaTypeKind::Result(a_ok, a_err), ArenaTypeKind::Result(b_ok, b_err)) => {
-                let a_ok_kind = self.types.get(a_ok.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
-                let b_ok_kind = self.types.get(b_ok.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
-                let a_err_kind = self.types.get(a_err.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
-                let b_err_kind = self.types.get(b_err.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let a_ok_kind = self
+                    .types
+                    .get(a_ok.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                let b_ok_kind = self
+                    .types
+                    .get(b_ok.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                let a_err_kind = self
+                    .types
+                    .get(a_err.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                let b_err_kind = self
+                    .types
+                    .get(b_err.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
                 self.types_compatible(&a_ok_kind, &b_ok_kind)
                     && self.types_compatible(&a_err_kind, &b_err_kind)
             }
@@ -2769,14 +3552,30 @@ generic_functions: HashMap::new(),
             // numeric compatibility already accepted for plain numbers: the
             // inner `عدد`/`عائم` family stays interchangeable.
             (ArenaTypeKind::Optional(a), ArenaTypeKind::Optional(b)) => {
-                let a_inner = self.types.get(a.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
-                let b_inner = self.types.get(b.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let a_inner = self
+                    .types
+                    .get(a.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                let b_inner = self
+                    .types
+                    .get(b.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
                 self.types_compatible(&a_inner, &b_inner)
             }
             // G9 (F04): Array structural compatibility (recursive element matching & size semantics)
             (ArenaTypeKind::Array(a_elem, a_size), ArenaTypeKind::Array(b_elem, b_size)) => {
-                let a_inner = self.types.get(a_elem.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
-                let b_inner = self.types.get(b_elem.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let a_inner = self
+                    .types
+                    .get(a_elem.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                let b_inner = self
+                    .types
+                    .get(b_elem.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
                 let elem_ok = self.types_compatible(&a_inner, &b_inner);
                 let size_ok = match (a_size, b_size) {
                     (Some(s1), Some(s2)) => s1 == s2,
@@ -2816,12 +3615,35 @@ generic_functions: HashMap::new(),
         self.node_decls.insert(node, decl_id);
         self.node_scopes.insert(node, self.current_scope);
         self.symbol_decls.entry(name).or_default().push(decl_id);
-        self.scopes[self.current_scope.0].declarations.push((name, decl_id));
+        self.scopes[self.current_scope.0]
+            .declarations
+            .push((name, decl_id));
     }
 
     fn error(&mut self, msg: String, node: Option<NodeId>) {
         self.valid = false;
-        self.diagnostics.push(Diagnostic { message: msg, node, code: None });
+        self.diagnostics.push(Diagnostic {
+            message: msg,
+            node,
+            code: None,
+        });
+    }
+
+    /// The same rejection with a diagnostic code attached, so an arena
+    /// diagnostic can carry the identity the legacy pipeline carries for the
+    /// same fact (`AO-STDLIB-UNSUPPORTED-BOUNDARY-01`).
+    fn error_coded(
+        &mut self,
+        msg: String,
+        node: Option<NodeId>,
+        code: crate::diagnostic::ErrorCode,
+    ) {
+        self.valid = false;
+        self.diagnostics.push(Diagnostic {
+            message: msg,
+            node,
+            code: Some(code),
+        });
     }
 
     /// C2 (D2): the single const evaluator — this maps an arena value node to
@@ -2829,16 +3651,31 @@ generic_functions: HashMap::new(),
     /// arithmetic. `None` means the node is not a const expression (E20013).
     fn const_expr_from_node(&self, arena: &Arena<Node>, id: NodeId) -> Option<ConstExpr> {
         match arena.get(id) {
-            Node::NumberLiteral { value, .. } => Some(ConstExpr::Literal(ConstValue::Int(*value as u64))),
+            Node::NumberLiteral { value, .. } => {
+                Some(ConstExpr::Literal(ConstValue::Int(*value as u64)))
+            }
             Node::BoolLiteral { value, .. } => Some(ConstExpr::Literal(ConstValue::Bool(*value))),
             Node::CharLiteral { value, .. } => Some(ConstExpr::Literal(ConstValue::Char(*value))),
-            Node::StringLiteral { value, .. } => Some(ConstExpr::Literal(ConstValue::Str(self.pool_str(*value).to_string()))),
-            Node::Identifier { name, .. } => Some(ConstExpr::Name(self.pool_str(*name).to_string())),
-            Node::InfixExpression { left, operator, right, .. } => {
+            Node::StringLiteral { value, .. } => Some(ConstExpr::Literal(ConstValue::Str(
+                self.pool_str(*value).to_string(),
+            ))),
+            Node::Identifier { name, .. } => {
+                Some(ConstExpr::Name(self.pool_str(*name).to_string()))
+            }
+            Node::InfixExpression {
+                left,
+                operator,
+                right,
+                ..
+            } => {
                 let op = self.binary_op_from_symbol(*operator)?;
                 let l = self.const_expr_from_node(arena, *left)?;
                 let r = self.const_expr_from_node(arena, *right)?;
-                Some(ConstExpr::Binary { op, left: Box::new(l), right: Box::new(r) })
+                Some(ConstExpr::Binary {
+                    op,
+                    left: Box::new(l),
+                    right: Box::new(r),
+                })
             }
             _ => None,
         }
@@ -2857,7 +3694,8 @@ generic_functions: HashMap::new(),
         }
     }
 
-    fn binary_op_from_symbol(&self, sym: SymbolId) -> Option<ConstBinaryOp> {        use ConstBinaryOp::*;
+    fn binary_op_from_symbol(&self, sym: SymbolId) -> Option<ConstBinaryOp> {
+        use ConstBinaryOp::*;
         match self.pool_str(sym) {
             "+" => Some(Add),
             "-" => Some(Sub),
@@ -2896,7 +3734,11 @@ generic_functions: HashMap::new(),
         self.valid = false;
         let code = crate::const_diag::const_error_to_code(&err);
         let message = crate::const_diag::const_error_message(&err);
-        self.diagnostics.push(Diagnostic { message, node, code: Some(code) });
+        self.diagnostics.push(Diagnostic {
+            message,
+            node,
+            code: Some(code),
+        });
     }
 
     /// C2 (D3): resolve a type annotation to an ArenaTypeKind. `مصفوفة<..>`
@@ -2921,6 +3763,9 @@ generic_functions: HashMap::new(),
             }
             if Self::is_result_base(&base) {
                 return self.resolve_result_annotation(&name_str, node);
+            }
+            if let Some(arity) = Self::collection_arity(&base) {
+                return self.resolve_collection_annotation(&base, &parts, arity, node);
             }
         }
         self.resolve_named_type(name, Some(&self.pool))
@@ -2961,8 +3806,32 @@ generic_functions: HashMap::new(),
             if Self::is_result_base(&base) {
                 return self.resolve_result_annotation(elem, node);
             }
+            if let Some(arity) = Self::collection_arity(&base) {
+                return self.resolve_collection_annotation(&base, &parts, arity, node);
+            }
         }
-        Self::type_name_to_kind(elem.trim())
+        let trimmed = elem.trim();
+        // A container element may name a USER type: `مصفوفة<نقطة>`,
+        // `صندوق<حساب>`, `خيار<شخص>`. `type_name_to_kind` is a static primitive
+        // table, so it answered `Unknown` for every one of them — which silently
+        // erases the element's identity twice over: compatibility then accepts
+        // anything against that element (`Unknown` is compatible with everything),
+        // and a gate that fails closed on an unresolved element rejects programs
+        // the shipping path accepts (measured: `مصفوفة<نقطة>` + `مصفوفة_عين` was
+        // reported as "نوع عنصر المجموعة غير معروف" while the struct was declared
+        // two lines earlier). Consult the registry first, exactly as a bare
+        // annotation does through `resolve_annotation_kind` →
+        // `resolve_named_type`, and only fall through to the primitive table for
+        // a name nothing has declared.
+        for candidate in [trimmed.to_string(), crate::trait_checker::normalize_arabic_name(trimmed)] {
+            if let Some(sym) = self.pool.lookup(&candidate) {
+                let named = self.resolve_named_type(sym, Some(&self.pool));
+                if !matches!(named, ArenaTypeKind::Unknown) {
+                    return named;
+                }
+            }
+        }
+        Self::type_name_to_kind(trimmed)
     }
 
     /// G2 (F01-2): resolve a `نتيجه<T, E>` annotation string into
@@ -3046,7 +3915,11 @@ generic_functions: HashMap::new(),
             ConstExpr::Binary { op, left, right } => {
                 let l = self.resolve_const_names(left)?;
                 let r = self.resolve_const_names(right)?;
-                Ok(ConstExpr::Binary { op: *op, left: Box::new(l), right: Box::new(r) })
+                Ok(ConstExpr::Binary {
+                    op: *op,
+                    left: Box::new(l),
+                    right: Box::new(r),
+                })
             }
         }
     }
@@ -3082,7 +3955,11 @@ generic_functions: HashMap::new(),
             let l = Self::parse_size_binary(&s[..pos])?;
             let r = Self::parse_size_binary(&s[pos + 1..])?;
             let op = if s.as_bytes()[pos] == b'+' { Add } else { Sub };
-            return Some(ConstExpr::Binary { op, left: Box::new(l), right: Box::new(r) });
+            return Some(ConstExpr::Binary {
+                op,
+                left: Box::new(l),
+                right: Box::new(r),
+            });
         }
         if let Some(pos) = Self::find_top_level_op(s, b"*/%") {
             let l = Self::parse_size_binary(&s[..pos])?;
@@ -3092,7 +3969,11 @@ generic_functions: HashMap::new(),
                 b'/' => Div,
                 _ => Rem,
             };
-            return Some(ConstExpr::Binary { op, left: Box::new(l), right: Box::new(r) });
+            return Some(ConstExpr::Binary {
+                op,
+                left: Box::new(l),
+                right: Box::new(r),
+            });
         }
         if let Ok(n) = s.parse::<u64>() {
             Some(ConstExpr::Literal(ConstValue::Int(n)))
@@ -3172,7 +4053,10 @@ generic_functions: HashMap::new(),
 
     fn is_optional_base(base: &str) -> bool {
         let normalized = crate::trait_checker::normalize_arabic_name(base);
-        matches!(normalized.as_str(), "خيار" | "اختياري" | "option" | "Optional")
+        matches!(
+            normalized.as_str(),
+            "خيار" | "اختياري" | "option" | "Optional"
+        )
     }
 
     fn is_result_base(base: &str) -> bool {
@@ -3180,28 +4064,109 @@ generic_functions: HashMap::new(),
         matches!(normalized.as_str(), "نتيجه" | "نتيجة" | "result" | "Result")
     }
 
+    /// E1.10: builtin generic collections are not opaque named types — they
+    /// must resolve to `Generic(name, args)` so that `قائمة<ت>` and
+    /// `خريطة<ت، ق>` keep their arity-checked identity. Returns the required
+    /// arity for a collection base, or `None` for any other name.
+    fn collection_arity(base: &str) -> Option<usize> {
+        let normalized = crate::trait_checker::normalize_arabic_name(base).to_lowercase();
+        match normalized.as_str() {
+            "قائمة" | "list" => Some(1),
+            "خريطة" | "map" => Some(2),
+            _ => None,
+        }
+    }
+
+    /// E1.10: resolve `قائمة<ت>` / `خريطة<ت، ق>` into `Generic(base, args)`.
+    /// A wrong argument count is a real type error, but the arena resolver has
+    /// no diagnostic channel here, so it fails closed to `Unknown` (never to a
+    /// silently well-formed type with the wrong arity).
+    fn resolve_collection_annotation(
+        &mut self,
+        base: &str,
+        parts: &[String],
+        arity: usize,
+        node: Option<NodeId>,
+    ) -> ArenaTypeKind {
+        if parts.len() != arity {
+            return ArenaTypeKind::Unknown;
+        }
+        let args: Vec<TypeId> = parts
+            .iter()
+            .map(|part| {
+                let kind = self.resolve_element_kind(part, node);
+                self.intern_type(kind)
+            })
+            .collect();
+        let sym = self
+            .pool
+            .intern(crate::trait_checker::normalize_arabic_name(base).as_str());
+        ArenaTypeKind::Generic(sym, args)
+    }
+
     /// P0-B: check whether a function body guarantees a value is produced on
-    /// every exit path. Returns true when the body contains an explicit
-    /// value-carrying `return` statement (anywhere, unconditional), or when it
-    /// ends with a value-producing expression (implicit tail return). Empty
-    /// bodies and bodies that end in a let-binding do not guarantee a value.
+    /// every exit path. Returns true when an unconditional value exit exists in
+    /// the body, or when the body ends with a value-producing expression
+    /// (implicit tail return). Empty bodies and bodies that end in a
+    /// let-binding do not guarantee a value.
+    ///
+    /// The check descends into `غير_آمن` wrappers, nested blocks, and both
+    /// branches of an `إذا`/`وإلا` whose arms all guarantee a value. It must not
+    /// descend into loop bodies: a loop may execute zero times, so a `return`
+    /// inside it is not a guarantee for the function.
     fn body_guarantees_return_value(&self, arena: &Arena<Node>, body: NodeId) -> bool {
-        let statements: Vec<NodeId> = match arena.get(body) {
-            Node::BlockStatement { statements, .. } => statements.clone(),
-            _ => return false,
-        };
-        let mut has_explicit_return = false;
-        let mut has_tail_value = false;
-        for (i, &s) in statements.iter().enumerate() {
-            match arena.get(s) {
-                Node::ReturnStatement { value: Some(_), .. } => has_explicit_return = true,
-                _ => {}
+        match arena.get(body) {
+            Node::BlockStatement { statements, .. } => {
+                self.block_guarantees_value(arena, statements)
             }
-            if i == statements.len() - 1 {
-                has_tail_value = self.statement_produces_value(arena, s);
+            _ => false,
+        }
+    }
+
+    /// Statements execute in order, so a statement that guarantees a value on
+    /// every path is enough to make the whole block guarantee one.
+    fn block_guarantees_value(&self, arena: &Arena<Node>, statements: &[NodeId]) -> bool {
+        for (i, &s) in statements.iter().enumerate() {
+            if self.statement_guarantees_value(arena, s) {
+                return true;
+            }
+            // An expression statement in final position is an implicit return.
+            if i == statements.len() - 1 && self.statement_produces_value(arena, s) {
+                return true;
             }
         }
-        has_explicit_return || has_tail_value
+        false
+    }
+
+    fn statement_guarantees_value(&self, arena: &Arena<Node>, s: NodeId) -> bool {
+        match arena.get(s) {
+            Node::ReturnStatement { value: Some(_), .. } => true,
+            Node::BlockStatement { statements, .. } => {
+                self.block_guarantees_value(arena, statements)
+            }
+            Node::UnsafeBlockStatement { body, .. } => {
+                self.statement_guarantees_value(arena, *body)
+            }
+            Node::IfStatement {
+                consequence,
+                alternative: Some(alternative),
+                ..
+            } => {
+                self.statement_guarantees_value(arena, *consequence)
+                    && self.statement_guarantees_value(arena, *alternative)
+            }
+            Node::SwitchStatement {
+                arms,
+                default: Some(default),
+                ..
+            } => {
+                arms.iter()
+                    .all(|&arm| self.statement_guarantees_value(arena, arm))
+                    && self.statement_guarantees_value(arena, *default)
+            }
+            Node::SwitchArm { body, .. } => self.statement_guarantees_value(arena, *body),
+            _ => false,
+        }
     }
 
     /// Determine whether a statement produces a value when used as a tail
@@ -3218,11 +4183,19 @@ generic_functions: HashMap::new(),
     }
 
     /// Report a trait-related diagnostic with stable error code.
-    fn emit_trait_diagnostic(&mut self, diagnostic: crate::trait_diagnostics::TraitDiagnostic, node: Option<NodeId>) {
+    fn emit_trait_diagnostic(
+        &mut self,
+        diagnostic: crate::trait_diagnostics::TraitDiagnostic,
+        node: Option<NodeId>,
+    ) {
         let code = diagnostic.code();
         let message = diagnostic.message();
         self.valid = false;
-        self.diagnostics.push(Diagnostic { message, node, code: Some(code) });
+        self.diagnostics.push(Diagnostic {
+            message,
+            node,
+            code: Some(code),
+        });
     }
 
     /// A3 [M-3]: report an unresolved generic-type inference as the coded
@@ -3254,12 +4227,17 @@ generic_functions: HashMap::new(),
     ) {
         // E1-INST-3: production path is the ONLY canonical path. With functions
         // registered in the CanonicalSymbolTable (Step 1), function_id must resolve.
-        if let Some(gp) = self.lookup_generic_function_legacy(fn_name_str).map(|v| v.to_vec()) {
+        if let Some(gp) = self
+            .lookup_generic_function_legacy(fn_name_str)
+            .map(|v| v.to_vec())
+        {
             for (param_name, concrete_name) in &param_map {
                 if let Some(info) = gp.iter().find(|g| &g.name == param_name) {
                     for bound in &info.bounds {
-                        let has_impl = self.has_trait_impl_legacy(bound, concrete_name)
-                            || self.generic_impl_could_satisfy(bound, concrete_name);
+                        let has_impl =
+                            crate::trait_checker::check_standard_trait(concrete_name, bound)
+                                || self.has_trait_impl_legacy(bound, concrete_name)
+                                || self.generic_impl_could_satisfy(bound, concrete_name);
                         if !has_impl {
                             let msg = format!(
                                 "النوع '{}' لا يحقق القيد المطلوب '{}' للمعامل العام '{}' في الدالة '{}'",
@@ -3275,11 +4253,20 @@ generic_functions: HashMap::new(),
         // registered in the CanonicalSymbolTable (Step 1), function_id must resolve.
         // If it is None, the lookup failed and we must NOT silently drop the request.
         if let Some(sym_id) = function_id {
-            self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
+            self.instantiation_requests.push((
+                InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)),
+                param_map,
+            ));
         } else {
             // No cfg(test) fallback. If function_id is None the canonical lookup
             // failed; surface it so the divergence is visible rather than masked.
-            self.error(format!("تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي", fn_name_str), Some(id));
+            self.error(
+                format!(
+                    "تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي",
+                    fn_name_str
+                ),
+                Some(id),
+            );
         }
     }
 
@@ -3301,10 +4288,13 @@ generic_functions: HashMap::new(),
                                 if let ArenaTypeKind::TypeVar(vid) = param_type {
                                     // Find the GenericParamInfo for this TypeVar
                                     if let Some(arg_type) = arg_types.get(pi) {
-                                        if let Some(infos) = self.generic_functions.get(
-                                            &self.pool.get(fn_name_sym).to_string()
-                                        ) {
-                                            if let Some(info) = infos.iter().find(|i| i.type_var == *vid) {
+                                        if let Some(infos) = self
+                                            .generic_functions
+                                            .get(&self.pool.get(fn_name_sym).to_string())
+                                        {
+                                            if let Some(info) =
+                                                infos.iter().find(|i| i.type_var == *vid)
+                                            {
                                                 // A1: an argument whose type is a TypeVar (a call inside
                                                 // a generic body passing a parameter of the enclosing
                                                 // function) is DEFERRED, not stringified to
@@ -3315,7 +4305,10 @@ generic_functions: HashMap::new(),
                                                 if matches!(arg_type, ArenaTypeKind::TypeVar(_)) {
                                                     continue;
                                                 }
-                                                result.push((info.name.clone(), self.arena_type_kind_name(arg_type)));
+                                                result.push((
+                                                    info.name.clone(),
+                                                    self.arena_type_kind_name(arg_type),
+                                                ));
                                             }
                                         }
                                     }
@@ -3350,7 +4343,8 @@ generic_functions: HashMap::new(),
                 if decl.kind == DeclarationKind::Function {
                     if let Node::FunctionDeclaration { params, .. } = arena.get(decl.node) {
                         for (pi, &param_id) in params.iter().enumerate() {
-                            if let Some(ArenaTypeKind::TypeVar(_)) = self.node_types.get(&param_id) {
+                            if let Some(ArenaTypeKind::TypeVar(_)) = self.node_types.get(&param_id)
+                            {
                                 if let Some(arg_type) = arg_types.get(pi) {
                                     if matches!(arg_type, ArenaTypeKind::TypeVar(_)) {
                                         deferred += 1;
@@ -3416,13 +4410,12 @@ generic_functions: HashMap::new(),
     /// Look up a TypeId by type name (e.g. "Point", "عدد", etc.).
     /// Searches named_types via SymbolId, then falls back to string comparison.
     pub fn lookup_type_id_by_name(&self, name: &str) -> Option<TypeId> {
-        // Check named_types first (fast path for SymbolId-based lookup)
+        // Preserve exact spelling as the first authority.
         for (sym, &tid) in &self.named_types {
             if self.pool.get(*sym) == name {
                 return Some(tid);
             }
         }
-        // Fallback: scan the types vec
         for (i, ty) in self.types.iter().enumerate() {
             match ty {
                 ArenaTypeKind::Struct(sym, _)
@@ -3435,6 +4428,42 @@ generic_functions: HashMap::new(),
                 _ => {}
             }
         }
+
+        // Shahin's canonical Arabic spelling folds ة/ه. Apply that only after
+        // exact lookup, and accept the fallback only when it identifies one
+        // unique TypeId; a normalized-name collision must remain unresolved.
+        let normalized = crate::trait_checker::normalize_arabic_name(name);
+        let mut normalized_match: Option<TypeId> = None;
+        for (sym, &tid) in &self.named_types {
+            if crate::trait_checker::normalize_arabic_name(self.pool.get(*sym)) == normalized {
+                if normalized_match.map_or(false, |existing| existing != tid) {
+                    return None;
+                }
+                normalized_match = Some(tid);
+            }
+        }
+        for (i, ty) in self.types.iter().enumerate() {
+            match ty {
+                ArenaTypeKind::Struct(sym, _)
+                | ArenaTypeKind::Enum(sym, _)
+                | ArenaTypeKind::Generic(sym, _) => {
+                    if crate::trait_checker::normalize_arabic_name(self.pool.get(*sym))
+                        == normalized
+                    {
+                        let candidate = TypeId(i);
+                        if normalized_match.map_or(false, |existing| existing != candidate) {
+                            return None;
+                        }
+                        normalized_match = Some(candidate);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if normalized_match.is_some() {
+            return normalized_match;
+        }
+
         // Try primitive names (e.g. name_to_kind match)
         let kind = Self::type_name_to_kind(name);
         if kind == ArenaTypeKind::Unknown {
@@ -3452,13 +4481,11 @@ generic_functions: HashMap::new(),
     pub fn struct_name(&self, id: TypeId) -> Option<String> {
         match self.types.get(id.0)? {
             ArenaTypeKind::Struct(sym, _) => Some(self.pool.get(*sym).to_string()),
-            ArenaTypeKind::Ref(inner, _) => {
-                match self.types.get(inner.0)? {
-                    ArenaTypeKind::Struct(sym, _) => Some(self.pool.get(*sym).to_string()),
-                    ArenaTypeKind::Generic(sym, _) => Some(self.pool.get(*sym).to_string()),
-                    _ => None,
-                }
-            }
+            ArenaTypeKind::Ref(inner, _) => match self.types.get(inner.0)? {
+                ArenaTypeKind::Struct(sym, _) => Some(self.pool.get(*sym).to_string()),
+                ArenaTypeKind::Generic(sym, _) => Some(self.pool.get(*sym).to_string()),
+                _ => None,
+            },
             ArenaTypeKind::Generic(sym, _) => Some(self.pool.get(*sym).to_string()),
             _ => None,
         }
@@ -3467,6 +4494,253 @@ generic_functions: HashMap::new(),
     /// Query type properties (Copy/Move/Drop/etc.) for a given TypeId.
     pub fn type_properties_of(&self, id: TypeId) -> TypeProperties {
         self.type_prop_map.get(id.0)
+    }
+
+    /// The type table in the legacy (`TypeId` -> `ShahinType`) shape, plus the
+    /// symbol pool it was interned with.
+    ///
+    /// Used by the MIR-to-IR backend, which cannot call the `&self` converters
+    /// while it holds `&mut self` for codegen: it resolves every type once per
+    /// function and then looks the result up by index.
+    pub fn legacy_type_snapshot(&self) -> (Vec<ShahinType>, &crate::intern::InternPool) {
+        let types = (0..self.types.len())
+            .map(|i| self.type_id_to_shahin_type(TypeId(i)))
+            .collect();
+        (types, &self.pool)
+    }
+
+    // ========================================================================
+    // ADR-OWNERSHIP-COPY-AUTHORITY-01 (Option C): Copy/Move authority
+    // ========================================================================
+
+    fn is_copy_marker_trait(trait_name: &str) -> bool {
+        crate::trait_checker::normalize_arabic_name(trait_name) == COPY_MARKER_TRAIT
+    }
+
+    /// Record (or re-assert) that `struct_name` implements `نسخ_مباشر`.
+    pub fn register_copy_marker(&mut self, struct_name: &str) -> bool {
+        let symbol = self.pool.intern(struct_name);
+        self.copy_marker_types.insert(symbol)
+    }
+
+    /// Does the struct identified by `struct_symbol` implement `نسخ_مباشر`?
+    pub fn struct_implements_copy_marker(&self, struct_symbol: SymbolId) -> bool {
+        self.copy_marker_types.contains(&struct_symbol)
+    }
+
+    /// Does the struct named `struct_name` implement `نسخ_مباشر`?
+    ///
+    /// Accepts the *normalized* name used by the legacy semantic path and the
+    /// raw declared name used by the arena: both resolve to the same symbol.
+    pub fn struct_has_copy_marker(&self, struct_name: &str) -> bool {
+        if self.copy_marker_types.is_empty() {
+            return false;
+        }
+        let wanted = crate::trait_checker::normalize_arabic_name(struct_name);
+        self.copy_marker_types
+            .iter()
+            .any(|sym| crate::trait_checker::normalize_arabic_name(self.pool.get(*sym)) == wanted)
+    }
+
+    /// Re-derive every type property from the current type table.
+    ///
+    /// Idempotent. Used after the analysis walk (once every marker impl is
+    /// registered) and whenever a type is interned with fields whose own
+    /// properties may still change.
+    pub fn refresh_type_properties(&mut self) {
+        let kinds: Vec<ArenaTypeKind> = self.types.clone();
+        for (i, kind) in kinds.iter().enumerate() {
+            let props = self.type_properties_for_kind(kind);
+            self.type_prop_map.set(i, props);
+        }
+    }
+
+    /// The value type an unannotated function body produces: the type of its
+    /// `return` expressions, or of its final tail expression.
+    pub(crate) fn infer_body_value_type(
+        &self,
+        arena: &Arena<Node>,
+        body: NodeId,
+    ) -> Option<ArenaTypeKind> {
+        let statements = match arena.get(body) {
+            Node::BlockStatement { statements, .. } => statements,
+            _ => return None,
+        };
+        let mut inferred: Option<ArenaTypeKind> = None;
+        for stmt in statements {
+            match arena.get(*stmt) {
+                Node::ReturnStatement {
+                    value: Some(value), ..
+                } => {
+                    if let Some(kind) = self.node_types.get(value) {
+                        if *kind != ArenaTypeKind::Unknown {
+                            return Some(kind.clone());
+                        }
+                    }
+                }
+                Node::ExpressionStatement { expression, .. } => {
+                    // The semantic walker may attach the expression's result to
+                    // the statement wrapper (not the inner call node), notably for
+                    // built-ins such as اطبع whose result is Void. Preserve that
+                    // already-computed semantic fact instead of losing the
+                    // unannotated function's return contract during MIR lowering.
+                    let kind = self
+                        .node_types
+                        .get(expression)
+                        .or_else(|| self.node_types.get(stmt));
+                    if let Some(kind) = kind {
+                        if *kind != ArenaTypeKind::Unknown {
+                            inferred = Some(kind.clone());
+                        }
+                    }
+                }
+                // Normalization can place a tail expression directly in the
+                // block's statement list instead of wrapping it in
+                // ExpressionStatement. Read its own node type as the same
+                // semantic return fact.
+                Node::Identifier { .. }
+                | Node::NumberLiteral { .. }
+                | Node::FloatLiteral { .. }
+                | Node::StringLiteral { .. }
+                | Node::CharLiteral { .. }
+                | Node::BoolLiteral { .. }
+                | Node::PrefixExpression { .. }
+                | Node::CastExpression { .. }
+                | Node::InfixExpression { .. }
+                | Node::CallExpression { .. }
+                | Node::IndexExpression { .. }
+                | Node::ArrayLiteral { .. }
+                | Node::MapLiteral { .. }
+                | Node::FunctionLiteral { .. }
+                | Node::IfExpression { .. }
+                | Node::MatchExpression { .. }
+                | Node::ConditionalExpression { .. }
+                | Node::LoopExpression { .. }
+                | Node::StructLiteral { .. }
+                | Node::FieldAccess { .. }
+                | Node::MethodCall { .. }
+                | Node::ReferenceExpression { .. }
+                | Node::DereferenceExpression { .. }
+                | Node::OptionalValue { .. } => {
+                    if let Some(kind) = self.node_types.get(stmt) {
+                        if *kind != ArenaTypeKind::Unknown {
+                            inferred = Some(kind.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        inferred
+    }
+
+    /// Pointee type of a reference target that the value walker did not type
+    /// (a projected place such as `&s.x` or `&a[i]`).
+    ///
+    /// `visit_field_access` reports Unknown when its object is not yet typed;
+    /// the place resolver, which walks the object tree, still knows the field's
+    /// type. Without this, `Ref<Unknown>` would reach codegen and a dereference
+    /// would fail with "cannot resolve pointee type".
+    fn reference_pointee_type(
+        &self,
+        arena: &Arena<Node>,
+        target: NodeId,
+        mutable: bool,
+    ) -> Option<TypeId> {
+        let (object, field) = match arena.get(target) {
+            Node::FieldAccess { object, field, .. } => (*object, Some(*field)),
+            _ => return None,
+        };
+        let mut current = object;
+        let mut depth = 0;
+        while depth < 32 {
+            depth += 1;
+            match arena.get(current) {
+                Node::FieldAccess { object, .. }
+                | Node::DereferenceExpression { target: object, .. } => {
+                    current = *object;
+                }
+                _ => break,
+            }
+        }
+        let root_symbol = match arena.get(current) {
+            Node::Identifier { name, .. } => *name,
+            _ => return None,
+        };
+        let root_name = self.pool.get(root_symbol).to_string();
+        let root_tid = self
+            .ast_local_type_scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(&root_name).copied())?;
+        let _ = mutable;
+        self.struct_field_type(root_tid, field?)
+    }
+
+    /// `field` of the struct named inside `container`, following one `Ref` level.
+    fn struct_field_type(&self, container: TypeId, field: SymbolId) -> Option<TypeId> {
+        let inner = match self.types.get(container.0)? {
+            ArenaTypeKind::Ref(inner, _) | ArenaTypeKind::Pointer(inner) => *inner,
+            _ => container,
+        };
+        let wanted = self.pool.get(field).to_string();
+        match self.types.get(inner.0)? {
+            ArenaTypeKind::Struct(sym, fields) if !fields.is_empty() => fields
+                .iter()
+                .find(|(f, _)| self.pool.get(*f) == wanted)
+                .map(|(_, tid)| *tid),
+            // A bare name reference carries no fields: unknown field type.
+            _ => None,
+        }
+    }
+
+    // ========================================================================
+    // M5 (RES-5): canonical borrow-fact lookup by source span
+    // ========================================================================
+
+    /// Look up the canonical `FactId` for the structural borrow that starts at
+    /// `span`.
+    ///
+    /// Host-for-host parity door (AO-G4): a carrier that lowers a source borrow
+    /// from a span rather than from the arena node (the AST carrier) resolves
+    /// its provenance here, so a borrowed *field* (`&s.x`) carries the same
+    /// canonical fact a borrowed *identifier* (`&s`) does. Returns `None` when
+    /// no canonical fact exists for that span — absence is never fabricated.
+    pub fn borrow_fact_for_span(&self, span: SpanId) -> Option<FactId> {
+        self.borrow_facts
+            .iter()
+            .position(|fact| fact.span == span)
+            .map(FactId)
+    }
+
+    /// Same lookup, keyed by a source span (the AST carrier's span type).
+    ///
+    /// Exact span first. A miss falls back to the span's exact START: both
+    /// sides describe the same `&place`, and the borrower is named by where its
+    /// reference begins. A fact that merely starts somewhere else is never
+    /// borrowed. Returns `None` when nothing starts there; the carrier then
+    /// reports missing provenance instead of a guess.
+    pub fn borrow_fact_for_source_span(
+        &self,
+        span: &crate::source_manager::SourceSpan,
+    ) -> Option<FactId> {
+        let start = span.start.as_usize();
+        let end = span.end.as_usize();
+        let file = span.file.as_u32() as usize;
+        let recorded = |fact: &BorrowFact| self.source_spans.get(fact.span);
+        self.borrow_facts
+            .iter()
+            .position(|fact| {
+                let r = recorded(fact);
+                r.start_line == start && r.end_line == end && r.file_id.0 == file
+            })
+            .or_else(|| {
+                self.borrow_facts.iter().position(|fact| {
+                    let r = recorded(fact);
+                    r.start_line == start && r.file_id.0 == file
+                })
+            })
+            .map(FactId)
     }
 
     /// M5 (RES-5): record one canonical structural borrow fact.
@@ -3482,7 +4756,13 @@ generic_functions: HashMap::new(),
         ty: TypeId,
     ) -> FactId {
         let fact_id = FactId(self.borrow_facts.len());
-        self.borrow_facts.push(BorrowFact { source, target, kind, span, ty });
+        self.borrow_facts.push(BorrowFact {
+            source,
+            target,
+            kind,
+            span,
+            ty,
+        });
         self.borrow_fact_ids.insert(source, fact_id);
         fact_id
     }
@@ -3513,7 +4793,14 @@ generic_functions: HashMap::new(),
         root: SymbolId,
     ) -> FactId {
         let fact_id = FactId(self.move_facts.len());
-        self.move_facts.push(MoveFact { kind, source, host, ty, span, root });
+        self.move_facts.push(MoveFact {
+            kind,
+            source,
+            host,
+            ty,
+            span,
+            root,
+        });
         self.move_fact_ids.insert(source, fact_id);
         fact_id
     }
@@ -3534,12 +4821,16 @@ generic_functions: HashMap::new(),
     /// `TraitMethod` default bodies are intentionally excluded: the carrier
     /// never lowers an un-instantiated default body, so no genuine transfer
     /// site exists there.
-    fn arena_node_children(&self, arena: &Arena<Node>, node: NodeId) -> Vec<NodeId> {
+    fn arena_node_children(&mut self, arena: &Arena<Node>, node: NodeId) -> Vec<NodeId> {
         let mut out = Vec::new();
         match arena.get(node) {
             Node::Program { statements, .. } => out.extend_from_slice(statements),
             Node::ExpressionStatement { expression, .. } => out.push(*expression),
-            Node::LetStatement { value, type_annotation, .. } => {
+            Node::LetStatement {
+                value,
+                type_annotation,
+                ..
+            } => {
                 out.push(*value);
                 if let Some(ta) = type_annotation {
                     out.push(*ta);
@@ -3552,24 +4843,43 @@ generic_functions: HashMap::new(),
                 }
             }
             Node::BlockStatement { statements, .. } => out.extend_from_slice(statements),
-            Node::IfStatement { condition, consequence, alternative, .. } => {
+            Node::IfStatement {
+                condition,
+                consequence,
+                alternative,
+                ..
+            } => {
                 out.push(*condition);
                 out.push(*consequence);
                 if let Some(a) = alternative {
                     out.push(*a);
                 }
             }
-            Node::WhileStatement { condition, body, .. } => {
+            Node::WhileStatement {
+                condition, body, ..
+            } => {
                 out.push(*condition);
                 out.push(*body);
             }
-            Node::ForStatement { variable, iterable, end, body, .. } => {
+            Node::ForStatement {
+                variable,
+                iterable,
+                end,
+                body,
+                ..
+            } => {
                 out.push(*variable);
                 out.push(*iterable);
                 out.push(*end);
                 out.push(*body);
             }
-            Node::CStyleForStatement { init, condition, update, body, .. } => {
+            Node::CStyleForStatement {
+                init,
+                condition,
+                update,
+                body,
+                ..
+            } => {
                 if let Some(i) = init {
                     out.push(*i);
                 }
@@ -3581,7 +4891,12 @@ generic_functions: HashMap::new(),
                 }
                 out.push(*body);
             }
-            Node::SwitchStatement { discriminant, arms, default, .. } => {
+            Node::SwitchStatement {
+                discriminant,
+                arms,
+                default,
+                ..
+            } => {
                 out.push(*discriminant);
                 out.extend_from_slice(arms);
                 if let Some(d) = default {
@@ -3595,7 +4910,11 @@ generic_functions: HashMap::new(),
             Node::BreakStatement { .. } => {}
             Node::ContinueStatement { .. } => {}
             Node::ImportStatement { .. } => {}
-            Node::ExternStatement { params, return_type, .. } => {
+            Node::ExternStatement {
+                params,
+                return_type,
+                ..
+            } => {
                 out.extend_from_slice(params);
                 if let Some(r) = return_type {
                     out.push(*r);
@@ -3612,7 +4931,12 @@ generic_functions: HashMap::new(),
                 out.push(*left);
                 out.push(*right);
             }
-            Node::CallExpression { function, arguments, generic_args, .. } => {
+            Node::CallExpression {
+                function,
+                arguments,
+                generic_args,
+                ..
+            } => {
                 out.push(*function);
                 out.extend_from_slice(arguments);
                 out.extend_from_slice(generic_args);
@@ -3628,14 +4952,24 @@ generic_functions: HashMap::new(),
                     out.push(*v);
                 }
             }
-            Node::FunctionLiteral { params, body, return_type, .. } => {
+            Node::FunctionLiteral {
+                params,
+                body,
+                return_type,
+                ..
+            } => {
                 out.extend_from_slice(params);
                 out.push(*body);
                 if let Some(r) = return_type {
                     out.push(*r);
                 }
             }
-            Node::IfExpression { condition, consequence, alternative, .. } => {
+            Node::IfExpression {
+                condition,
+                consequence,
+                alternative,
+                ..
+            } => {
                 out.push(*condition);
                 out.push(*consequence);
                 if let Some(a) = alternative {
@@ -3646,7 +4980,12 @@ generic_functions: HashMap::new(),
                 out.push(*value);
                 out.extend_from_slice(arms);
             }
-            Node::ConditionalExpression { discriminant, branches, default, .. } => {
+            Node::ConditionalExpression {
+                discriminant,
+                branches,
+                default,
+                ..
+            } => {
                 if let Some(d) = discriminant {
                     out.push(*d);
                 }
@@ -3667,7 +5006,9 @@ generic_functions: HashMap::new(),
             Node::LoopExpression { body, .. } => out.push(*body),
             Node::StructLiteral { fields, .. } => out.extend_from_slice(fields),
             Node::FieldAccess { object, .. } => out.push(*object),
-            Node::MethodCall { object, arguments, .. } => {
+            Node::MethodCall {
+                object, arguments, ..
+            } => {
                 out.push(*object);
                 out.extend_from_slice(arguments);
             }
@@ -3692,7 +5033,13 @@ generic_functions: HashMap::new(),
                 out.push(*low);
                 out.push(*high);
             }
-            Node::FunctionDeclaration { params, return_type, body, generics, .. } => {
+            Node::FunctionDeclaration {
+                params,
+                return_type,
+                body,
+                generics,
+                ..
+            } => {
                 out.extend_from_slice(params);
                 if let Some(r) = return_type {
                     out.push(*r);
@@ -3700,20 +5047,36 @@ generic_functions: HashMap::new(),
                 out.push(*body);
                 out.extend_from_slice(generics);
             }
-            Node::StructDeclaration { fields, generics, .. } => {
+            Node::StructDeclaration {
+                fields, generics, ..
+            } => {
                 out.extend_from_slice(fields);
                 out.extend_from_slice(generics);
             }
-            Node::EnumDeclaration { variants, generics, .. } => {
+            Node::EnumDeclaration {
+                variants, generics, ..
+            } => {
                 out.extend_from_slice(variants);
                 out.extend_from_slice(generics);
             }
-            Node::TraitDeclaration { methods, associated_types, bounds, .. } => {
+            Node::TraitDeclaration {
+                methods,
+                associated_types,
+                bounds,
+                ..
+            } => {
                 out.extend_from_slice(methods);
                 out.extend_from_slice(associated_types);
                 out.extend_from_slice(bounds);
             }
-            Node::ImplDeclaration { type_name, trait_name, generics, methods, associated_types, .. } => {
+            Node::ImplDeclaration {
+                type_name,
+                trait_name,
+                generics,
+                methods,
+                associated_types,
+                ..
+            } => {
                 out.push(*type_name);
                 if let Some(t) = trait_name {
                     out.push(*t);
@@ -3723,32 +5086,53 @@ generic_functions: HashMap::new(),
                 out.extend_from_slice(associated_types);
             }
             Node::TypeAliasDeclaration { underlying, .. } => out.push(*underlying),
-            Node::FunctionParameter { type_annotation, .. } => {
+            Node::FunctionParameter {
+                type_annotation, ..
+            } => {
                 if let Some(ta) = type_annotation {
                     out.push(*ta);
                 }
             }
-            Node::StructField { type_annotation, .. } => out.push(*type_annotation),
-            Node::EnumVariant { fields, discriminant, .. } => {
+            Node::StructField {
+                type_annotation, ..
+            } => out.push(*type_annotation),
+            Node::EnumVariant {
+                fields,
+                discriminant,
+                ..
+            } => {
                 out.extend_from_slice(fields);
                 if let Some(d) = discriminant {
                     out.push(*d);
                 }
             }
-            Node::TraitMethod { params, return_type, .. } => {
+            Node::TraitMethod {
+                params,
+                return_type,
+                ..
+            } => {
                 out.extend_from_slice(params);
                 if let Some(r) = return_type {
                     out.push(*r);
                 }
                 // default_body: never lowered by the carrier — do not descend.
             }
-            Node::TraitAssociatedType { bounds, underlying_type, .. } => {
+            Node::TraitAssociatedType {
+                bounds,
+                underlying_type,
+                ..
+            } => {
                 out.extend_from_slice(bounds);
                 if let Some(u) = underlying_type {
                     out.push(*u);
                 }
             }
-            Node::MatchArm { pattern, guard, body, .. } => {
+            Node::MatchArm {
+                pattern,
+                guard,
+                body,
+                ..
+            } => {
                 out.push(*pattern);
                 if let Some(g) = guard {
                     out.push(*g);
@@ -3758,7 +5142,12 @@ generic_functions: HashMap::new(),
             Node::TypeAnnotation { params, .. } => out.extend_from_slice(params),
             Node::WhereClause { bounds, .. } => out.extend_from_slice(bounds),
             Node::WhereBound { type_param, .. } => out.push(*type_param),
-            Node::GenericParam { bounds, const_type, where_clause, .. } => {
+            Node::GenericParam {
+                bounds,
+                const_type,
+                where_clause,
+                ..
+            } => {
                 out.extend_from_slice(bounds);
                 if let Some(c) = const_type {
                     out.push(*c);
@@ -3768,8 +5157,310 @@ generic_functions: HashMap::new(),
                 }
             }
             Node::StructFieldValue { value, .. } => out.push(*value),
+            // `غير_آمن { ... }` wraps a body the carrier lowers transparently.
+            Node::UnsafeBlockStatement { body, .. } => out.push(*body),
+            Node::CastExpression {
+                expression,
+                target_type,
+                is_unsafe,
+                ..
+            } => {
+                out.push(*expression);
+                self.ensure_cast_target_type(arena, *target_type, *is_unsafe);
+                out.push(*target_type);
+            }
         }
         out
+    }
+
+    /// Intern the `TypeId` for a cast's target annotation (`x كـ T`).
+    ///
+    /// Only a spelling this resolver understands gets an id; anything else stays
+    /// untyped, so the carrier keeps the operand's own type instead of inventing
+    /// a destination.
+    fn ensure_cast_target_type(&mut self, arena: &Arena<Node>, target: NodeId, _is_unsafe: bool) {
+        // The walker may not have visited the annotation yet (walk order), so
+        // the caller's node — then the target node itself — is consulted before
+        // the arena node type.
+        let Some(name) = self
+            .pending_cast_target
+            .clone()
+            .or_else(|| self.cast_target_name(arena, target))
+            .or_else(|| match arena.get(target) {
+                Node::TypeAnnotation { name, .. } => Some(self.pool.get(*name).to_string()),
+                _ => None,
+            })
+        else {
+            return;
+        };
+        let base = self.cast_target_base(&name);
+        // A bare `مؤشر` / `رمز` already names the pointer itself; any other
+        // base is wrapped when the target is written in `T*` pointer form.
+        let kind = match base {
+            Some(base) if self.cast_target_is_pointer(arena, target) => {
+                // `مؤشر` already resolves to `Pointer<Byte>`: wrapping again
+                // would make the cast target a pointer-to-pointer.
+                match self.types.get(base.0) {
+                    Some(ArenaTypeKind::Pointer(_)) => self.types[base.0].clone(),
+                    _ => ArenaTypeKind::Pointer(base),
+                }
+            }
+            Some(base) => self.types[base.0].clone(),
+            // The annotation names a pointer that the table has (or has not)
+            // interned yet: intern `Pointer<Byte>` here. A pointer spelling
+            // always denotes the same canonical representation.
+            None => {
+                let Some(byte) = self.primitive_type_id(ArenaTypeKind::Byte) else {
+                    return;
+                };
+                ArenaTypeKind::Pointer(byte)
+            }
+        };
+        // Both maps, so the carrier's `type_of` and the walker agree. The
+        // annotation node is typed even when its name has no exact table entry:
+        // a cast target must carry the spelling the program wrote, never the
+        // operand's type.
+        let id = self.intern_type(kind.clone());
+        self.node_type_ids.insert(target, id);
+        self.set_node_type(target, kind.clone());
+        // The cast RESULT is the annotated type too: a carrier that asks the
+        // cast's own node for its type must not see the operand's type.
+        let cast_id = NodeId(target.0.saturating_sub(1));
+        if self
+            .node_type_ids
+            .get(&cast_id)
+            .map(|existing| *existing != id)
+            .unwrap_or(true)
+        {
+            self.node_type_ids.insert(cast_id, id);
+            self.set_node_type(cast_id, kind.clone());
+        }
+        if matches!(kind, ArenaTypeKind::Pointer(_)) {
+            self.type_prop_map.set(
+                id.0,
+                TypeProperties {
+                    is_copy: true,
+                    is_move: true,
+                    is_drop: false,
+                    is_zero_sized: false,
+                    is_trivial: true,
+                },
+            );
+        }
+    }
+
+    /// The spelling of a cast's target annotation (an identifier or a type
+    /// annotation node, optionally reached through a `T*` dereference form).
+    fn cast_target_name(&self, arena: &Arena<Node>, target: NodeId) -> Option<String> {
+        use crate::ast_arena::Node as AstNode;
+        let mut current = target;
+        let mut depth = 0;
+        loop {
+            depth += 1;
+            if depth > 32 {
+                return None;
+            }
+            match arena.get(current) {
+                AstNode::Identifier { name, .. } | AstNode::TypeAnnotation { name, .. } => {
+                    let text = self.pool.get(*name).to_string();
+                    // A one-character name is a syntactic placeholder the
+                    // converter attached (type keywords are longer words); the
+                    // real spelling lives in the annotation's params.
+                    if text.trim().chars().count() > 1 {
+                        return Some(text);
+                    }
+                    // An empty name means the spelling continues in the
+                    // annotation's params (`مؤشر<…>`, `_غير_آمن`).
+                    if let AstNode::TypeAnnotation { params, .. } = arena.get(current) {
+                        for p in params {
+                            if let Some(inner) = self.cast_target_name(arena, *p) {
+                                return Some(inner);
+                            }
+                        }
+                    }
+                    return None;
+                }
+                AstNode::DereferenceExpression { target, .. } => current = *target,
+                _ => return None,
+            }
+        }
+    }
+
+    /// Does the cast annotation at `target` (everything it wraps, e.g. the
+    /// `DereferenceExpression` around the `مؤشر` spell-out) name a pointer?
+    /// Answers from the raw spelling only — no normalization, no resolution, so
+    /// the spelling a program wrote is the spelling that decides.
+    fn ensure_cast_target_is_pointer(&self, arena: &Arena<Node>, target: NodeId) -> bool {
+        use crate::ast_arena::Node as AstNode;
+        let mut current = target;
+        let mut depth = 0;
+        loop {
+            depth += 1;
+            if depth > 32 {
+                return false;
+            }
+            match arena.get(current) {
+                AstNode::DereferenceExpression { target, .. } => current = *target,
+                AstNode::Identifier { name, .. } | AstNode::TypeAnnotation { name, .. } => {
+                    let text = self.pool.get(*name).to_string();
+                    if text.trim().starts_with(POINTER_KEYWORD)
+                        || text.trim().starts_with(RAW_POINTER_KEYWORD)
+                        || text.contains('*')
+                    {
+                        return true;
+                    }
+                    // A specific pointer form `مؤشر<T>` still spells the keyword.
+                    if let AstNode::TypeAnnotation { params, .. } = arena.get(current) {
+                        for p in params {
+                            if self.ensure_cast_target_is_pointer(arena, *p) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Does a cast annotation name a pointer (`مؤشر`, `رمز`, `T*`)?
+    fn cast_target_is_pointer(&self, arena: &Arena<Node>, target: NodeId) -> bool {
+        use crate::ast_arena::Node as AstNode;
+        let mut current = target;
+        let mut depth = 0;
+        loop {
+            depth += 1;
+            if depth > 32 {
+                return true;
+            }
+            match arena.get(current) {
+                AstNode::DereferenceExpression { target, .. } => return true,
+                AstNode::Identifier { name, .. } | AstNode::TypeAnnotation { name, .. } => {
+                    let text = self.pool.get(*name).to_string();
+
+                    // The raw text is what the program wrote; a normalization
+                    // must never turn one word into the pointer keyword.
+                    return text.trim().starts_with(POINTER_KEYWORD)
+                        || text.trim().starts_with(RAW_POINTER_KEYWORD)
+                        || text.contains('*')
+                        || matches!(
+                            self.resolve_named_type(*name, Some(&self.pool)),
+                            ArenaTypeKind::Pointer(_)
+                        );
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// Public mirror of `pointer_target_ids`, for the AST carrier (which sees
+    /// only `&self` while lowering).
+    pub fn cast_target_pointer_id(&self, arena: &Arena<Node>) -> Option<TypeId> {
+        self.pointer_target_ids(arena)
+    }
+
+    /// The pointer TypeId a cast names, given the CAST node itself (the
+    /// annotation is the cast's `target_type`, i.e. the next arena node). This
+    /// is the same structural identity the carrier uses for every cast, so it
+    /// does not depend on which node the AST carrier's id happens to name.
+    pub fn cast_pointer_type(&self, cast_node: NodeId) -> Option<TypeId> {
+        let _ = cast_node;
+        self.pointer_target_ids_by_node(cast_node)
+    }
+
+    /// Intern a type kind and describe it from its own shape.
+    fn intern_type_single(&mut self, kind: ArenaTypeKind) -> TypeId {
+        let id = self.intern_type(kind);
+        id
+    }
+
+    /// Debug/transport helper: the spelling of a cast annotation node.
+    pub fn cast_target_node_text(&self, arena: &Arena<Node>, target: NodeId) -> String {
+        match arena.get_opt(target) {
+            Some(Node::TypeAnnotation { name, .. }) | Some(Node::Identifier { name, .. }) => {
+                self.pool.get(*name).to_string()
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// Public mirror of `cast_target_is_pointer` for the AST carrier.
+    pub fn cast_target_type_id(&mut self, arena: &Arena<Node>, target: NodeId) -> Option<TypeId> {
+        // A pointer target always has ONE canonical representation in the arena
+        // (`Pointer<Byte>`): the cast result is a converted address, never a new
+        // owning type, so the pointer form is the whole type.
+        // Raw-spelling check first (no resolution), then the pointer form.
+        if self.ensure_cast_target_is_pointer(arena, target) {
+            let byte = self.primitive_type_id(ArenaTypeKind::Byte)?;
+            return Some(self.intern_type_single(ArenaTypeKind::Pointer(byte)));
+        }
+        self.pointer_target_ids(arena)
+            .filter(|_| self.cast_target_is_pointer(arena, target))
+    }
+
+    /// The single `Pointer<Byte>` id, looked up from the type table only.
+    ///
+    /// `pointer_target_ids` first verifies the arena pointer kind exists (it is
+    /// interned lazily, so an arena that never mentioned a pointer has none).
+    fn pointer_target_ids_by_node(&self, _target: NodeId) -> Option<TypeId> {
+        self.pointer_target_ids_from_table()
+    }
+
+    fn pointer_target_ids_from_table(&self) -> Option<TypeId> {
+        let byte = self.primitive_type_id(ArenaTypeKind::Byte)?;
+        self.types
+            .iter()
+            .position(|k| *k == ArenaTypeKind::Pointer(byte))
+            .map(TypeId)
+    }
+
+    /// The `Pointer` TypeId a cast target denotes, if any (`مؤشر`, `رمز`,
+    /// `T*`). Computed without mutating the arena so it can run inside a
+    /// `&self` walker hook.
+    fn pointer_target_ids(&self, _arena: &Arena<Node>) -> Option<TypeId> {
+        let byte = self.primitive_type_id(ArenaTypeKind::Byte)?;
+        let mut candidate = byte;
+        loop {
+            let kind = ArenaTypeKind::Pointer(candidate);
+            if let Some(existing) = self.types.iter().position(|k| *k == kind) {
+                return Some(TypeId(existing));
+            }
+            match self.types.get(candidate.0)? {
+                ArenaTypeKind::Pointer(inner) if *inner != candidate => candidate = *inner,
+                _ => return None,
+            }
+        }
+    }
+
+    /// The base TypeId a cast target names, interning primitives as needed.
+    /// `None` when the spelling is not a known type name.
+    fn cast_target_base(&mut self, name: &str) -> Option<TypeId> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let normalized = crate::trait_checker::normalize_arabic_name(trimmed);
+        if normalized.is_empty() {
+            return None;
+        }
+        if let Some(id) = self.lookup_type_id_by_name(&normalized) {
+            return Some(id);
+        }
+        let primitive = match normalized.as_str() {
+            "\u{635}\u{62d}\u{64a}\u{62d}32" | "\u{639}\u{62f}\u{62f}32" => ArenaTypeKind::Int32,
+            "\u{635}\u{62d}\u{64a}\u{62d}" | "\u{639}\u{62f}\u{62f}" => ArenaTypeKind::Number,
+            "\u{635}\u{62d}\u{64a}\u{62d}64" => ArenaTypeKind::Int64,
+            "\u{639}\u{634}\u{631}\u{64a}" | "\u{639}\u{634}\u{631}\u{64a}32" => {
+                ArenaTypeKind::Float32
+            }
+            "\u{639}\u{634}\u{631}\u{64a}64" => ArenaTypeKind::Float64,
+            "\u{62d}\u{631}\u{641}" => ArenaTypeKind::Char,
+            "\u{645}\u{646}\u{637}\u{642}\u{64a}" => ArenaTypeKind::Boolean,
+            "\u{646}\u{635}" => ArenaTypeKind::Str,
+            _ => return None,
+        };
+        Some(self.intern_type(primitive))
     }
 
     /// C2 probe: present in the authority's Copy/Move table. Absence (an
@@ -3808,6 +5499,36 @@ generic_functions: HashMap::new(),
         let Some(tid) = self.type_of(source) else {
             return;
         };
+        // WP-L1b: this door asks the same source predicate as the canonical
+        // AST carrier, so a deep-duplicated element / array-field read is a
+        // value read here too. Before this, only the AST door declined it and
+        // this path promised a transfer the backend duplicates.
+        let shape = match arena.get(source) {
+            Node::ReferenceExpression { .. } => crate::transfer_source::SourceShape::Reference,
+            Node::IndexExpression { .. } => crate::transfer_source::SourceShape::Index,
+            Node::FieldAccess { .. } => crate::transfer_source::SourceShape::Field,
+            _ => crate::transfer_source::SourceShape::Other,
+        };
+        let duplicates_element = (shape == crate::transfer_source::SourceShape::Index)
+            .then(|| self.arena_type_deep_duplicable(tid));
+        let duplicates_array_field = if shape == crate::transfer_source::SourceShape::Field {
+            Some(match self.types.get(tid.0) {
+                Some(ArenaTypeKind::Array(inner, _)) => self.arena_type_deep_duplicable(*inner),
+                _ => false,
+            })
+        } else {
+            None
+        };
+        if crate::transfer_source::classify_value_read_shape(
+            shape,
+            duplicates_element,
+            duplicates_array_field,
+        )
+        .is_some()
+        {
+            return;
+        }
+
         // P0-C (C4): use the authoritative tri-state `classify()` instead of
         // the producer-side `is_type_registered() + is_copy()` binary check.
         // Copy → no move fact (correct).
@@ -3837,11 +5558,19 @@ generic_functions: HashMap::new(),
         }
         match arena.get(node) {
             Node::LetStatement { value, .. } => {
-                self.maybe_record_move_fact(arena, crate::ownership_gate::MoveTransferClass::Bind, *value, node);
+                self.maybe_record_move_fact(
+                    arena,
+                    crate::ownership_gate::MoveTransferClass::Bind,
+                    *value,
+                    node,
+                );
             }
-            Node::InfixExpression { left, operator, right, .. }
-                if self.pool.get(*operator) == "=" =>
-            {
+            Node::InfixExpression {
+                left,
+                operator,
+                right,
+                ..
+            } if self.pool.get(*operator) == "=" => {
                 // Assignment transfers the RHS identifier to the LHS. The
                 // carrier lowers the RHS only when the LHS is a field store
                 // or a bound identifier of a registered type; mirror that.
@@ -3936,12 +5665,14 @@ generic_functions: HashMap::new(),
             return true;
         }
         let mut scopes: Vec<HashMap<String, TypeId>> = vec![HashMap::new()];
+        self.ast_walk_binding_origin = vec![HashMap::new()];
         let mut next_id = 0usize;
         for program in programs {
             for stmt in &program.statements {
                 self.walk_ast_statement(stmt.as_ref(), &mut scopes, &mut next_id);
             }
         }
+        self.ast_local_type_scopes = scopes.clone();
         // Verification: every recorded fact must be anchored in `move_fact_ids`
         // and classified non-Copy. The walk only records through the single
         // recording door, so a failure is an internal invariant break — a false
@@ -3957,16 +5688,288 @@ generic_functions: HashMap::new(),
             }
         }
         self.move_facts_materialized = ok;
+        // Expose the walk's lexical scope chain for the borrow materializer and
+        // for projected-reference pointee resolution (read-only).
+        self.ast_local_type_scopes = scopes;
         ok
+    }
+
+    /// Path B: materialize the canonical borrow facts from the analyzed AST.
+    ///
+    /// The production legacy carrier (`generate_mir_from_program`) has no
+    /// `Arena<Node>`, so the arena's `visit_reference_expression` facts do not
+    /// exist there. This walk records the SAME canonical facts for the borrow
+    /// hosts that carrier emits an `Rvalue::Borrow` for — a reference whose
+    /// target is an identifier or a projected field (`&x`, `&s.x`) — keyed by
+    /// the reference expression's `SourceSpan`, which is how the carrier resolves
+    /// its provenance (`borrow_fact_for_source_span`).
+    ///
+    /// It never fabricates: a target whose type cannot be resolved gets no fact,
+    /// and the carrier then carries `fact: None` (an evidence gap at the gate).
+    pub fn materialize_borrow_facts_ast(&mut self, programs: &[&crate::ast::Program]) -> bool {
+        for program in programs {
+            for stmt in &program.statements {
+                self.collect_borrow_facts_ast(stmt.as_ref());
+            }
+        }
+        true
+    }
+
+    fn collect_borrow_facts_ast(&mut self, stmt: &dyn crate::ast::Statement) {
+        use crate::ast::*;
+        let any = stmt.as_any();
+        if let Some(b) = any.downcast_ref::<BlockStatement>() {
+            for s in &b.statements {
+                self.collect_borrow_facts_ast(s.as_ref());
+            }
+            return;
+        }
+        if let Some(v) = any.downcast_ref::<VarStatement>() {
+            if let Some(value) = &v.value {
+                self.collect_borrow_facts_expr(value.as_ref());
+            }
+            return;
+        }
+        if let Some(c) = any.downcast_ref::<ConstStatement>() {
+            if let Some(value) = &c.value {
+                self.collect_borrow_facts_expr(value.as_ref());
+            }
+            return;
+        }
+        if let Some(r) = any.downcast_ref::<ReturnStatement>() {
+            if let Some(value) = r.return_value.as_ref() {
+                self.collect_borrow_facts_expr(value.as_ref());
+            }
+            return;
+        }
+        if let Some(e) = any.downcast_ref::<ExpressionStatement>() {
+            if let Some(expr) = &e.expression {
+                self.collect_borrow_facts_expr(expr.as_ref());
+            }
+            return;
+        }
+        if let Some(f) = any.downcast_ref::<FunctionStatement>() {
+            self.collect_borrow_facts_ast(&f.body);
+            return;
+        }
+        // Method bodies carry borrows exactly like free-function bodies (the same
+        // coverage the move-fact walk got in continuation 53): without these arms a
+        // `&place` inside `هيكل` / `تنفيذ` / `تطبيق` would have a move fact but no
+        // borrow fact. A `هيكل` method is a `StructMethod` (receiver stripped),
+        // while a `تنفيذ` / `تطبيق` method is a plain `FunctionStatement`.
+        if let Some(s) = any.downcast_ref::<StructStatement>() {
+            for m in &s.methods {
+                if let Some(m) = m.as_any().downcast_ref::<StructMethod>() {
+                    self.collect_borrow_facts_ast(&m.body);
+                }
+            }
+            return;
+        }
+        if let Some(i) = any.downcast_ref::<ImplStatement>() {
+            for m in &i.methods {
+                if let Some(f) = m.as_any().downcast_ref::<FunctionStatement>() {
+                    self.collect_borrow_facts_ast(&f.body);
+                }
+            }
+            return;
+        }
+        if let Some(i) = any.downcast_ref::<ImplTraitStatement>() {
+            for m in &i.methods {
+                if let Some(f) = m.as_any().downcast_ref::<FunctionStatement>() {
+                    self.collect_borrow_facts_ast(&f.body);
+                }
+            }
+            return;
+        }
+        if let Some(if_expr) = any.downcast_ref::<IfExpression>() {
+            self.collect_borrow_facts_expr(if_expr.condition.as_ref());
+            self.collect_borrow_facts_ast(&if_expr.consequence);
+            if let Some(alt) = &if_expr.alternative {
+                self.collect_borrow_facts_ast(alt.as_ref());
+            }
+            return;
+        }
+        if let Some(w) = any.downcast_ref::<WhileExpression>() {
+            self.collect_borrow_facts_expr(w.condition.as_ref());
+            self.collect_borrow_facts_ast(&w.body);
+            return;
+        }
+        if let Some(f) = any.downcast_ref::<ForStatement>() {
+            self.collect_borrow_facts_expr(f.start.as_ref());
+            self.collect_borrow_facts_expr(f.end.as_ref());
+            self.collect_borrow_facts_ast(&f.body);
+            return;
+        }
+        if let Some(l) = any.downcast_ref::<LoopExpression>() {
+            self.collect_borrow_facts_ast(&l.body);
+            return;
+        }
+        if let Some(p) = any.downcast_ref::<PrintStatement>() {
+            self.collect_borrow_facts_expr(p.expression.as_ref());
+        }
+    }
+
+    fn collect_borrow_facts_expr(&mut self, expr: &dyn crate::ast::Expression) {
+        use crate::ast::*;
+        let any = expr.as_any();
+        if let Some(reference) = any.downcast_ref::<ReferenceExpression>() {
+            let target = reference.expression.as_ref();
+            let target_is_place =
+                target.as_any().is::<Identifier>() || target.as_any().is::<FieldAccess>();
+            if target_is_place {
+                // Keyed by the REFERENCE expression, exactly as the carrier emits
+                // the borrow for it; the target's own span can coincide with a
+                // separate value read of the same place.
+                if let Some(span) = Some(reference.span) {
+                    // One fact per source borrow; the carrier asks by span.
+                    let already = self.borrow_facts.iter().any(|fact| {
+                        let recorded = self.source_spans.get(fact.span);
+                        recorded.start_line == span.start.0 as usize
+                            && recorded.end_line == span.end.0 as usize
+                            && recorded.file_id
+                                == crate::intern::FileId(span.file.as_u32() as usize)
+                    });
+                    if !already {
+                        let kind = if reference.is_mutable {
+                            crate::mir::BorrowKind::Mutable
+                        } else {
+                            crate::mir::BorrowKind::Shared
+                        };
+                        let span_id = self.source_spans.alloc(crate::intern::Span::new(
+                            span.start.as_usize(),
+                            0,
+                            span.end.as_usize(),
+                            0,
+                            crate::intern::FileId(span.file.as_u32() as usize),
+                        ));
+                        let types = std::mem::take(&mut self.ast_local_type_scopes);
+                        let ty = self
+                            .resolve_place_type_id_ast(target, &types)
+                            .unwrap_or(TypeId(0));
+                        self.ast_local_type_scopes = types;
+                        let fact_id = FactId(self.borrow_facts.len());
+                        self.borrow_facts.push(BorrowFact {
+                            source: NodeId(0),
+                            target: NodeId(0),
+                            kind,
+                            span: span_id,
+                            ty,
+                        });
+                        // Indexed by the generic site id (as the arena's own
+                        // facts are): a fact that is not in the index is a
+                        // false record at the gate.
+                        self.borrow_fact_ids.insert(NodeId(fact_id.0), fact_id);
+                    }
+                }
+            }
+            self.collect_borrow_facts_expr(target);
+            return;
+        }
+        if let Some(inf) = any.downcast_ref::<InfixExpression>() {
+            self.collect_borrow_facts_expr(inf.left.as_ref());
+            self.collect_borrow_facts_expr(inf.right.as_ref());
+            return;
+        }
+        if let Some(call) = any.downcast_ref::<CallExpression>() {
+            // A closure literal receives its captured variables by reference: the
+            // carrier emits a `Borrow` per shared/mutable capture at the call
+            // site, so each captured name is a canonical borrow host.
+            self.collect_capture_borrow_facts(call);
+            self.collect_borrow_facts_expr(call.function.as_ref());
+            for a in &call.arguments {
+                self.collect_borrow_facts_expr(a.as_ref());
+            }
+            return;
+        }
+        if let Some(fa) = any.downcast_ref::<FieldAccess>() {
+            self.collect_borrow_facts_expr(fa.object.as_ref());
+            return;
+        }
+        if let Some(p) = any.downcast_ref::<PrefixExpression>() {
+            self.collect_borrow_facts_expr(p.right.as_ref());
+            return;
+        }
+        if let Some(sl) = any.downcast_ref::<StructLiteral>() {
+            for f in &sl.fields {
+                self.collect_borrow_facts_expr(f.value.as_ref());
+            }
+            return;
+        }
+        if let Some(ix) = any.downcast_ref::<IndexExpression>() {
+            self.collect_borrow_facts_expr(ix.left.as_ref());
+            self.collect_borrow_facts_expr(ix.index.as_ref());
+            return;
+        }
+        if let Some(ie) = any.downcast_ref::<IfExpression>() {
+            self.collect_borrow_facts_expr(ie.condition.as_ref());
+            self.collect_borrow_facts_ast(&ie.consequence);
+            if let Some(alt) = &ie.alternative {
+                self.collect_borrow_facts_ast(alt.as_ref());
+            }
+        }
+    }
+
+    /// Record the canonical borrow facts for a closure literal's captures.
+    ///
+    /// The carrier borrows each captured variable into the call (shared by
+    /// default, mutable for `&mut` receivers), so those borrows need the same
+    /// provenance any other `&place` gets. The lookup is by the reference text
+    /// the capture names; a name with no such reference gets no fact.
+    fn collect_capture_borrow_facts(&mut self, call: &crate::ast::CallExpression) {
+        use crate::ast::*;
+        let function = call.function.as_ref();
+        let literal = match function.as_any().downcast_ref::<FunctionLiteral>() {
+            Some(literal) => literal,
+            None => return,
+        };
+        // Names the closure uses from its enclosing scope.
+        let mut used: Vec<(String, bool)> = Vec::new();
+        if let Some(body) = literal.body.as_any().downcast_ref::<BlockStatement>() {
+            collect_used_names(body, &mut used);
+        }
+        let params: std::collections::HashSet<String> =
+            literal.parameters.iter().map(|p| p.value.clone()).collect();
+        let mut seen = std::collections::HashSet::new();
+        for (name, mutable) in used {
+            if params.contains(&name) || !seen.insert(name.clone()) {
+                continue;
+            }
+            let span = call.span;
+            let already = self.borrow_facts.iter().any(|fact| {
+                let recorded = self.source_spans.get(fact.span);
+                recorded.start_line == span.start.as_usize()
+                    && recorded.file_id.0 == span.file.as_u32() as usize
+            });
+            if already {
+                continue;
+            }
+            let span_id = self.source_spans.alloc(crate::intern::Span::new(
+                span.start.as_usize(),
+                0,
+                span.end.as_usize(),
+                0,
+                crate::intern::FileId(span.file.as_u32() as usize),
+            ));
+            let fact_id = FactId(self.borrow_facts.len());
+            self.borrow_facts.push(BorrowFact {
+                source: NodeId(0),
+                target: NodeId(0),
+                kind: if mutable {
+                    crate::mir::BorrowKind::Mutable
+                } else {
+                    crate::mir::BorrowKind::Shared
+                },
+                span: span_id,
+                ty: TypeId(0),
+            });
+            self.borrow_fact_ids.insert(NodeId(fact_id.0), fact_id);
+        }
     }
 
     /// Path B: canonical `FactId` for a transfer-host source expression, looked
     /// up by source span. This is the Path B mirror of `move_fact_for_node` —
     /// the single lowering uses it to anchor its `MirMoveRecord`s.
-    pub fn move_fact_for_span(
-        &self,
-        span: &crate::source_manager::SourceSpan,
-    ) -> Option<FactId> {
+    pub fn move_fact_for_span(&self, span: &crate::source_manager::SourceSpan) -> Option<FactId> {
         self.move_fact_by_span.get(span).copied()
     }
 
@@ -3980,7 +5983,7 @@ generic_functions: HashMap::new(),
 
         if let Some(v) = any.downcast_ref::<crate::ast::VarStatement>() {
             if let Some(value) = &v.value {
-                self.maybe_record_move_fact_ast(
+                self.host_transfer(
                     crate::ownership_gate::MoveTransferClass::Bind,
                     value.as_ref(),
                     scopes,
@@ -3988,44 +5991,105 @@ generic_functions: HashMap::new(),
                 );
                 self.walk_ast_expression(value.as_ref(), scopes, next_id);
             }
-            let declared = v
-                .var_type
-                .as_ref()
-                .and_then(|t| self.lookup_type_id_by_name(&t.value));
-            let tid = declared.or_else(|| {
-                self.resolve_value_type_ast(v.value.as_deref(), scopes.as_slice())
+            let declared = v.var_type.as_ref().and_then(|t| {
+                self.lookup_type_id_by_name(&t.value)
+                    .or_else(|| self.resolve_annotation_text_id(&t.value))
             });
+            let tid = declared.or_else(|| match v.value.as_deref() {
+                Some(value) => self.resolve_value_type_ast(Some(value), scopes.as_slice()),
+                None => None,
+            });
+
             if let (Some(tid), Some(scope)) = (tid, scopes.last_mut()) {
                 scope.insert(v.name.value.clone(), tid);
+            }
+            if let Some(origin) = self.ast_walk_binding_origin.last_mut() {
+                origin.insert(v.name.value.clone(), false);
             }
             return;
         }
         if let Some(b) = any.downcast_ref::<crate::ast::BlockStatement>() {
             scopes.push(HashMap::new());
+            self.ast_walk_binding_origin.push(HashMap::new());
             for s in &b.statements {
                 self.walk_ast_statement(s.as_ref(), scopes, next_id);
             }
             scopes.pop();
+            self.ast_walk_binding_origin.pop();
             return;
         }
         if let Some(f) = any.downcast_ref::<crate::ast::FunctionStatement>() {
-            scopes.push(HashMap::new());
-            for p in &f.parameters {
-                if let Some(pt) = &p.param_type {
-                    if let Some(tid) = self.lookup_type_id_by_name(&pt.value) {
-                        if let Some(scope) = scopes.last_mut() {
-                            scope.insert(p.name.value.clone(), tid);
-                        }
-                    }
-                }
-            }
-            self.walk_ast_statement(&f.body, scopes, next_id);
-            scopes.pop();
+            self.walk_ast_callable_body(
+                &f.parameters,
+                f.return_type.as_ref(),
+                &f.body,
+                false,
+                scopes,
+                next_id,
+            );
             return;
         }
+        // Methods are function bodies too (WP-L1a.4). A `هيكل` / `تنفيذ` /
+        // `تطبيق` statement owns method bodies that MIR lowers exactly like a
+        // free function — with one receiver local — so they get the same walk.
+        // Before this, a transfer inside a method body had no canonical fact: a
+        // tail-owned local was refused (E40008) and an explicit `ارجع ص` reached
+        // the Gate as `UNAVAILABLE` with `OGA-DROP-CLASS-DISAGREE` (INV-D-I-7).
+        // Note the two shapes: the parser turns a `هيكل` method into a
+        // `StructMethod` with the receiver stripped into `receiver`, while a
+        // `تنفيذ` / `تطبيق` method stays a `FunctionStatement` with `ذات` as an
+        // explicit first parameter.
+        if let Some(s) = any.downcast_ref::<crate::ast::StructStatement>() {
+            for m in &s.methods {
+                if let Some(m) = m.as_any().downcast_ref::<crate::ast::StructMethod>() {
+                    self.walk_ast_callable_body(
+                        &m.parameters,
+                        m.return_type.as_ref(),
+                        &m.body,
+                        m.receiver.is_some(),
+                        scopes,
+                        next_id,
+                    );
+                }
+            }
+            return;
+        }
+        if let Some(i) = any.downcast_ref::<crate::ast::ImplStatement>() {
+            for m in &i.methods {
+                if let Some(f) = m.as_any().downcast_ref::<crate::ast::FunctionStatement>() {
+                    self.walk_ast_callable_body(
+                        &f.parameters,
+                        f.return_type.as_ref(),
+                        &f.body,
+                        false,
+                        scopes,
+                        next_id,
+                    );
+                }
+            }
+            return;
+        }
+        if let Some(i) = any.downcast_ref::<crate::ast::ImplTraitStatement>() {
+            for m in &i.methods {
+                if let Some(f) = m.as_any().downcast_ref::<crate::ast::FunctionStatement>() {
+                    self.walk_ast_callable_body(
+                        &f.parameters,
+                        f.return_type.as_ref(),
+                        &f.body,
+                        false,
+                        scopes,
+                        next_id,
+                    );
+                }
+            }
+            return;
+        }
+        // `صفة` definitions are not walked: `default_body` is never lowered to
+        // MIR (`ast_to_mir` has no reader for it), so there is no transfer host
+        // there to carry a fact for.
         if let Some(r) = any.downcast_ref::<crate::ast::ReturnStatement>() {
             if let Some(value) = &r.return_value {
-                self.maybe_record_move_fact_ast(
+                self.host_transfer(
                     crate::ownership_gate::MoveTransferClass::Return,
                     value.as_ref(),
                     scopes,
@@ -4045,13 +6109,18 @@ generic_functions: HashMap::new(),
             self.walk_ast_expression(fs.start.as_ref(), scopes, next_id);
             self.walk_ast_expression(fs.end.as_ref(), scopes, next_id);
             scopes.push(HashMap::new());
+            self.ast_walk_binding_origin.push(HashMap::new());
             if let Some(tid) = self.primitive_type_id(ArenaTypeKind::Number) {
                 if let Some(scope) = scopes.last_mut() {
                     scope.insert(fs.variable.value.clone(), tid);
                 }
             }
+            if let Some(origin) = self.ast_walk_binding_origin.last_mut() {
+                origin.insert(fs.variable.value.clone(), false);
+            }
             self.walk_ast_statement(&fs.body, scopes, next_id);
             scopes.pop();
+            self.ast_walk_binding_origin.pop();
             return;
         }
         if let Some(p) = any.downcast_ref::<crate::ast::PrintStatement>() {
@@ -4061,6 +6130,135 @@ generic_functions: HashMap::new(),
         // Other statement shapes (struct/enum/impl/trait/unsafe/match
         // statements) are skipped: the carrier lowers no canonical transfer
         // host there.
+    }
+
+    /// Whether a declared return annotation describes a value-returning function.
+    ///
+    /// Mirrors the lowering authority (`AstToMir::declared_returns_value`): an
+    /// omitted `->` is canonically `Void` (M1-ABI-AUTHORITY A.2) and an explicit
+    /// `-> فراغ` is `Void` too, so neither gets a tail host. An annotation that
+    /// does not resolve is *not* void — lowering interns it as an unresolved type
+    /// and still returns the tail — so the two authorities stay in step and no
+    /// `Return` fact is recorded for a body that transfers nothing. (Measured
+    /// before this rule: a `-> فراغ` body ending in an owned array recorded a
+    /// front-end `Return` fact with no carrier record behind it, and the gate
+    /// rejected the program with `OGA-DROP-MISSING-DROP`.)
+    fn returns_value_annotation(&mut self, return_type: Option<&crate::ast::Identifier>) -> bool {
+        let rt = match return_type {
+            Some(rt) => rt,
+            None => return false,
+        };
+        let void_tid = match self.primitive_type_id(ArenaTypeKind::Void) {
+            Some(tid) => tid,
+            None => return true,
+        };
+        let tid = self
+            .lookup_type_id_by_name(&rt.value)
+            .or_else(|| self.resolve_annotation_text_id(&rt.value));
+        tid != Some(void_tid)
+    }
+
+    /// Path B: walk one callable body — a free function, a `تنفيذ` / `تطبيق`
+    /// method, or a `هيكل` method — in its own scope and ownership namespace.
+    ///
+    /// Parameters are caller memory (ADR-OWNERSHIP-ARGUMENT-TRANSFER-01): every one
+    /// is marked as a parameter origin, which is what makes the single recording
+    /// door refuse a transfer out of it. `has_receiver` mirrors MIR's receiver
+    /// local — `lower_struct_method` creates it when `StructMethod::receiver` is
+    /// present and defines **both** spellings `ذات` and `هذا` for it
+    /// (`src/ast_to_mir.rs:1537-1543`), and the identifier path resolves `هذا` to
+    /// that same local (`src/ast_to_mir.rs:9395`). A `تنفيذ` / `تطبيق` method needs
+    /// no flag: its receiver is an explicit first parameter, already marked by the
+    /// parameter loop. The receiver is left untyped on purpose — a projection read
+    /// through it then records no fact, which is both the measured behaviour before
+    /// this continuation and the fail-closed answer for a borrowed receiver; this
+    /// item is about the body's own locals.
+    fn walk_ast_callable_body(
+        &mut self,
+        parameters: &[crate::ast::FunctionParameter],
+        return_type: Option<&crate::ast::Identifier>,
+        body: &crate::ast::BlockStatement,
+        has_receiver: bool,
+        scopes: &mut Vec<HashMap<String, TypeId>>,
+        next_id: &mut usize,
+    ) {
+        scopes.push(HashMap::new());
+        self.ast_walk_binding_origin.push(HashMap::new());
+        if has_receiver {
+            for name in ["ذات", "هذا"] {
+                if let Some(origin) = self.ast_walk_binding_origin.last_mut() {
+                    origin.insert(name.to_string(), true);
+                }
+            }
+        }
+        for p in parameters {
+            if let Some(origin) = self.ast_walk_binding_origin.last_mut() {
+                origin.insert(p.name.value.clone(), true);
+            }
+            if let Some(pt) = &p.param_type {
+                if let Some(tid) = self
+                    .lookup_type_id_by_name(&pt.value)
+                    .or_else(|| self.resolve_annotation_text_id(&pt.value))
+                {
+                    if let Some(scope) = scopes.last_mut() {
+                        scope.insert(p.name.value.clone(), tid);
+                    }
+                }
+            }
+        }
+        let returns_value = self.returns_value_annotation(return_type);
+        self.walk_ast_function_body(body, scopes, next_id, returns_value);
+        scopes.pop();
+        self.ast_walk_binding_origin.pop();
+    }
+
+    /// Walk a function body, recording the transfer host the implicit
+    /// tail-expression return installs.
+    ///
+    /// A body whose last statement is an expression *is* the function's value
+    /// when the function declares a return type — the same block-as-value model
+    /// the `if`/`طابق` arms already use, and the shape `lower_function` returns.
+    /// That makes the trailing expression a `Return` host exactly like
+    /// `ارجع <expr>`: without the fact the carrier lowers the tail as a `Copy`,
+    /// the block's scope-exit sweep still destroys the local, and the caller
+    /// receives a handle to memory the callee already released (measured: a
+    /// tail-returned array read back as length `0` with two drop sites and the
+    /// Gate reporting `Accept` — a false-Copy hiding a double release).
+    ///
+    /// The recording uses the single door `maybe_record_move_fact_ast`, so a
+    /// `Copy`-typed tail records nothing (nothing transfers), a by-value
+    /// parameter tail is refused by the caller-memory rule, and an unresolved
+    /// type yields no fact rather than a guess. An omitted `->` stays canonically
+    /// `Void` (M1-ABI-AUTHORITY A.2) and gets no tail host at all.
+    fn walk_ast_function_body(
+        &mut self,
+        body: &crate::ast::BlockStatement,
+        scopes: &mut Vec<HashMap<String, TypeId>>,
+        next_id: &mut usize,
+        declared_return: bool,
+    ) {
+        scopes.push(HashMap::new());
+        self.ast_walk_binding_origin.push(HashMap::new());
+        for (i, stmt) in body.statements.iter().enumerate() {
+            let is_tail = declared_return && i + 1 == body.statements.len();
+            if is_tail {
+                if let Some(expr) = stmt
+                    .as_any()
+                    .downcast_ref::<crate::ast::ExpressionStatement>()
+                    .and_then(|es| es.expression.as_deref())
+                {
+                    self.host_transfer(
+                        crate::ownership_gate::MoveTransferClass::Return,
+                        expr,
+                        scopes,
+                        next_id,
+                    );
+                }
+            }
+            self.walk_ast_statement(stmt.as_ref(), scopes, next_id);
+        }
+        scopes.pop();
+        self.ast_walk_binding_origin.pop();
     }
 
     fn walk_ast_expression(
@@ -4091,7 +6289,7 @@ generic_functions: HashMap::new(),
                     })
                     .unwrap_or(false);
                 if is_field || is_bound {
-                    self.maybe_record_move_fact_ast(
+                    self.host_transfer(
                         crate::ownership_gate::MoveTransferClass::Assign,
                         inf.right.as_ref(),
                         scopes,
@@ -4105,7 +6303,7 @@ generic_functions: HashMap::new(),
         }
         if let Some(sl) = any.downcast_ref::<crate::ast::StructLiteral>() {
             for f in &sl.fields {
-                self.maybe_record_move_fact_ast(
+                self.host_transfer(
                     crate::ownership_gate::MoveTransferClass::StructField,
                     f.value.as_ref(),
                     scopes,
@@ -4131,12 +6329,32 @@ generic_functions: HashMap::new(),
             self.walk_ast_expression(ix.index.as_ref(), scopes, next_id);
             return;
         }
+        if let Some(p) = any.downcast_ref::<crate::ast::PrefixExpression>() {
+            // `*p` reads through a pointer: its own type is not the referent's.
+            self.walk_ast_expression(p.right.as_ref(), scopes, next_id);
+            return;
+        }
         if let Some(ie) = any.downcast_ref::<crate::ast::IfExpression>() {
             self.walk_ast_expression(ie.condition.as_ref(), scopes, next_id);
             self.walk_ast_statement(&ie.consequence, scopes, next_id);
             if let Some(alt) = &ie.alternative {
                 self.walk_ast_statement(alt.as_ref(), scopes, next_id);
             }
+            return;
+        }
+        // `طابق` arms are statement sites like `اذا` arms: their declarations must
+        // be bound for the walk to answer a transfer at all (an unresolvable type
+        // records no fact, which is the fail-closed answer, not a guess), and a
+        // host inside an arm has to be seen to be recorded.
+        if let Some(me) = any.downcast_ref::<crate::ast::MatchExpression>() {
+            self.walk_ast_expression(me.expression.as_ref(), scopes, next_id);
+            for arm in &me.arms {
+                self.walk_ast_expression(arm.consequence.as_ref(), scopes, next_id);
+            }
+            return;
+        }
+        if let Some(be) = any.downcast_ref::<crate::ast::BlockExpression>() {
+            self.walk_ast_statement(&be.block, scopes, next_id);
             return;
         }
         if let Some(we) = any.downcast_ref::<crate::ast::WhileExpression>() {
@@ -4148,7 +6366,141 @@ generic_functions: HashMap::new(),
             self.walk_ast_statement(&lp.body, scopes, next_id);
             return;
         }
+        // Path B needs three shapes the earlier walk did not visit: a cast's
+        // target annotation, a `return`ed place (a transfer host) and a
+        // `for`-binding. Without them the MIR carrier emits an unanchored
+        // record (a false positive at the gate), never a missing one.
+        if let Some(pre) = any.downcast_ref::<crate::ast::PrefixExpression>() {
+            self.walk_ast_expression(pre.right.as_ref(), scopes, next_id);
+            return;
+        }
+        if let Some(ce) = any.downcast_ref::<crate::ast::CastExpression>() {
+            // `x كـ T` reads `x` as a value: its place is never a transfer host,
+            // whatever statement it appears in.
+            if let Some(span) = Self::place_ast_span(ce.expression.as_ref()) {
+                self.cast_source_spans.push(span);
+            }
+            self.walk_ast_expression(ce.expression.as_ref(), scopes, next_id);
+            return;
+        }
         // Literals / identifiers / other expression shapes carry no host.
+    }
+
+    /// Path B: one transfer host — the door for the source expression itself,
+    /// plus the arm tails of a value-escaping `اذا` / `طابق`.
+    ///
+    /// A branch expression has no place root, so the door alone records nothing
+    /// for it, yet every arm hands its trailing place *out* of the arm's own
+    /// scope. Without a fact there, the carrier lowers the arm as
+    /// `Drop(ص)` followed by `Assign(نتيجة, Copy(ص))` — the value is destroyed
+    /// before the branch reads it (measured on all three hosts: a body tail, a
+    /// `طابق` arm and `متغير س = اذا (…)`, each reported by the MIR checker as
+    /// `E40001` use-after-drop). Recording the arm tail is what lets
+    /// `lower_consuming_expression` flip it to a `Move` and keep the arm's
+    /// scope-exit sweep away from it.
+    fn host_transfer(
+        &mut self,
+        kind: crate::ownership_gate::MoveTransferClass,
+        source: &dyn crate::ast::Expression,
+        scopes: &mut Vec<HashMap<String, TypeId>>,
+        next_id: &mut usize,
+    ) {
+        self.maybe_record_move_fact_ast(kind, source, &*scopes, next_id);
+        self.record_branch_tails(kind, source, scopes, next_id);
+    }
+
+    /// Record the host for every arm-tail place of a branch expression.
+    fn record_branch_tails(
+        &mut self,
+        kind: crate::ownership_gate::MoveTransferClass,
+        source: &dyn crate::ast::Expression,
+        scopes: &mut Vec<HashMap<String, TypeId>>,
+        next_id: &mut usize,
+    ) {
+        if let Some(ie) = source
+            .as_any()
+            .downcast_ref::<crate::ast::IfExpression>()
+        {
+            self.record_branch_block_tail(kind, &ie.consequence, scopes, next_id);
+            if let Some(alt) = &ie.alternative {
+                self.record_branch_statement_tail(kind, alt.as_ref(), scopes, next_id);
+            }
+            return;
+        }
+        if let Some(me) = source
+            .as_any()
+            .downcast_ref::<crate::ast::MatchExpression>()
+        {
+            for arm in &me.arms {
+                self.record_branch_expression_tail(kind, arm.consequence.as_ref(), scopes, next_id);
+            }
+        }
+    }
+
+    fn record_branch_statement_tail(
+        &mut self,
+        kind: crate::ownership_gate::MoveTransferClass,
+        stmt: &dyn crate::ast::Statement,
+        scopes: &mut Vec<HashMap<String, TypeId>>,
+        next_id: &mut usize,
+    ) {
+        if let Some(b) = stmt.as_any().downcast_ref::<crate::ast::BlockStatement>() {
+            self.record_branch_block_tail(kind, b, scopes, next_id);
+            return;
+        }
+        if let Some(es) = stmt.as_any().downcast_ref::<crate::ast::ExpressionStatement>() {
+            if let Some(expr) = &es.expression {
+                self.record_branch_expression_tail(kind, expr.as_ref(), scopes, next_id);
+            }
+        }
+        // Any other arm statement (`ارجع`, a loop, …) carries its own host: the
+        // branch adds no transfer on top of it.
+    }
+
+    fn record_branch_expression_tail(
+        &mut self,
+        kind: crate::ownership_gate::MoveTransferClass,
+        expr: &dyn crate::ast::Expression,
+        scopes: &mut Vec<HashMap<String, TypeId>>,
+        next_id: &mut usize,
+    ) {
+        if let Some(be) = expr.as_any().downcast_ref::<crate::ast::BlockExpression>() {
+            self.record_branch_block_tail(kind, &be.block, scopes, next_id);
+            return;
+        }
+        // An arm whose value is itself a branch (`والا اذا`, a nested `طابق`):
+        // the escape continues into its arms.
+        if expr.as_any().is::<crate::ast::IfExpression>()
+            || expr.as_any().is::<crate::ast::MatchExpression>()
+        {
+            self.record_branch_tails(kind, expr, scopes, next_id);
+            return;
+        }
+        self.maybe_record_move_fact_ast(kind, expr, &*scopes, next_id);
+    }
+
+    /// Walk one arm block in its own scope and record the transfer for the place
+    /// its trailing expression hands to the enclosing host. The walk is what
+    /// binds the arm's `متغير` declarations, so the type the door resolves is the
+    /// arm's own, exactly as the normal traversal sees it; the door is keyed by
+    /// source span, so the second traversal cannot duplicate a fact.
+    fn record_branch_block_tail(
+        &mut self,
+        kind: crate::ownership_gate::MoveTransferClass,
+        block: &crate::ast::BlockStatement,
+        scopes: &mut Vec<HashMap<String, TypeId>>,
+        next_id: &mut usize,
+    ) {
+        scopes.push(HashMap::new());
+        self.ast_walk_binding_origin.push(HashMap::new());
+        for (i, stmt) in block.statements.iter().enumerate() {
+            if i + 1 == block.statements.len() {
+                self.record_branch_statement_tail(kind, stmt.as_ref(), scopes, next_id);
+            }
+            self.walk_ast_statement(stmt.as_ref(), scopes, next_id);
+        }
+        scopes.pop();
+        self.ast_walk_binding_origin.pop();
     }
 
     fn maybe_record_move_fact_ast(
@@ -4158,18 +6510,129 @@ generic_functions: HashMap::new(),
         scopes: &[HashMap<String, TypeId>],
         next_id: &mut usize,
     ) {
+        // A source expression that only READS a value is never a transfer:
+        // `&x` binds a non-owning pointer, and an indexed / array-field read
+        // that the backend deep-duplicates leaves the owner alive. The rule is
+        // shared with every other ownership door (WP-L1b); this path supplies
+        // the two type-dependent answers from its own type authority, and an
+        // unresolved type keeps the transfer promise (fail-closed).
+        let any = source.as_any();
+        let duplicates_element = if any.is::<crate::ast::IndexExpression>() {
+            self.resolve_place_type_id_ast(source, scopes)
+                .map(|elem| self.arena_type_deep_duplicable(elem))
+        } else {
+            None
+        };
+        let duplicates_array_field = if any.is::<crate::ast::FieldAccess>() {
+            self.resolve_place_type_id_ast(source, scopes).map(|field| {
+                match self.types.get(field.0) {
+                    Some(ArenaTypeKind::Array(inner, _)) => self.arena_type_deep_duplicable(*inner),
+                    _ => false,
+                }
+            })
+        } else {
+            None
+        };
+        if crate::transfer_source::classify_value_read_source(
+            source,
+            duplicates_element,
+            duplicates_array_field,
+        )
+        .is_some()
+        {
+            return;
+        }
+        // A fresh array literal installed into a consuming host is a genuine
+        // transfer: the runtime handle is created for this destination and has
+        // no other owner. `Bind` is excluded because `lower_variable` builds a
+        // bound literal directly in the binding's own slot (no temporary and no
+        // move to serve); the other hosts lower the literal into a temporary
+        // through `lower_consuming_expression`, which serves this fact.
+        if let Some(al) = source.as_any().downcast_ref::<crate::ast::ArrayLiteral>() {
+            if kind == crate::ownership_gate::MoveTransferClass::Bind {
+                return;
+            }
+            if self.move_fact_by_span.contains_key(&al.span) {
+                return;
+            }
+            let Some(tid) = self.resolve_value_type_ast(Some(source), scopes) else {
+                return;
+            };
+            match self.type_prop_map.classify(tid.0) {
+                PropertyClass::Copy => return,
+                PropertyClass::Move | PropertyClass::Unresolved => {}
+            }
+            let source_id = NodeId(*next_id);
+            *next_id += 1;
+            let host_id = NodeId(*next_id);
+            *next_id += 1;
+            let span_id = self.source_spans.alloc(crate::intern::Span::dummy());
+            let root_sym = self.pool.intern("<array-literal>");
+            let fact_id = self.record_move_fact(kind, source_id, host_id, tid, span_id, root_sym);
+            self.move_fact_by_span.insert(al.span, fact_id);
+            return;
+        }
+        // A fresh STRUCT literal is the same shape: a temporary whose owned
+        // payload (strings, arrays) was created for this one host. Without a
+        // fact the carrier installed it with a shallow `Copy` and BOTH the
+        // temporary and the destination destroyed the payload (measured: a
+        // rejected `ناتج { الحالة: حال { المدخل: "مرحبا", ... } }` with
+        // DBLFREE-RELEASE-R1 on the caller's drop). `Bind` builds the literal
+        // in the binding's own slot, so it has no temporary to transfer.
+        if let Some(sl) = source.as_any().downcast_ref::<crate::ast::StructLiteral>() {
+            if kind == crate::ownership_gate::MoveTransferClass::Bind {
+                return;
+            }
+            if self.move_fact_by_span.contains_key(&sl.span) {
+                return;
+            }
+            let Some(tid) = self.resolve_value_type_ast(Some(source), scopes) else {
+                return;
+            };
+            match self.type_prop_map.classify(tid.0) {
+                PropertyClass::Copy => return,
+                PropertyClass::Move | PropertyClass::Unresolved => {}
+            }
+            let source_id = NodeId(*next_id);
+            *next_id += 1;
+            let host_id = NodeId(*next_id);
+            *next_id += 1;
+            let span_id = self.source_spans.alloc(crate::intern::Span::dummy());
+            let root_sym = self.pool.intern("<struct-literal>");
+            let fact_id = self.record_move_fact(kind, source_id, host_id, tid, span_id, root_sym);
+            self.move_fact_by_span.insert(sl.span, fact_id);
+            return;
+        }
         let Some((root_name, _root_span)) = Self::root_symbol_of_place_ast(source) else {
             return; // only places (identifiers/projections) are transfer candidates
         };
         let Some(source_span) = Self::place_ast_span(source) else {
             return;
         };
+        // A cast reads its source as a value; the destination never receives
+        // ownership from `x كـ T`, so this is not a transfer host.
+        if self.cast_source_spans.contains(&source_span) {
+            return;
+        }
         if self.move_fact_by_span.contains_key(&source_span) {
             return;
         }
         let Some(tid) = self.resolve_place_type_id_ast(source, scopes) else {
             return; // unresolvable type → no fact (mirrors `type_of` → None)
         };
+        // A by-value parameter is CALLER memory (continuations 22–23). The
+        // callee owns none of it, so ANY read out of it — a whole place
+        // (`متغير ت = ن`, `أرجع ن`) as much as a projection (`س.أسماء`,
+        // `س[0]`) — is a value read, never a transfer the callee may serve:
+        // the backend materialises an independent owner when the type is
+        // deep-duplicable, and fails closed otherwise. Recording a fact here
+        // made the carrier move caller memory into the destination, whose
+        // scope-exit drop then freed an allocation the caller still owns
+        // (measured: DBLFREE-RELEASE-R1 on `أرجع ن.الحالة`; the same shape on
+        // a bound whole parameter mislabelled caller memory as moved).
+        if self.root_is_by_value_parameter(&root_name) && self.arena_type_deep_duplicable(tid) {
+            return;
+        }
         match self.type_prop_map.classify(tid.0) {
             PropertyClass::Copy => return,
             PropertyClass::Move | PropertyClass::Unresolved => {}
@@ -4186,6 +6649,18 @@ generic_functions: HashMap::new(),
 
     /// Path B: root symbol name + span of a place expression, mirroring
     /// `root_symbol_of_place` (arena twin).
+    /// Path B: is this name bound by the innermost live scope to a by-value
+    /// parameter? Mirrors `ast_local_type_scopes` shadowing: an inner `متغير`
+    /// hides an outer parameter of the same name.
+    fn root_is_by_value_parameter(&self, name: &str) -> bool {
+        for scope in self.ast_walk_binding_origin.iter().rev() {
+            if let Some(is_param) = scope.get(name) {
+                return *is_param;
+            }
+        }
+        false
+    }
+
     fn root_symbol_of_place_ast(
         expr: &dyn crate::ast::Expression,
     ) -> Option<(String, crate::source_manager::SourceSpan)> {
@@ -4232,6 +6707,81 @@ generic_functions: HashMap::new(),
         self.lookup_type_id_by_name(name)
     }
 
+    /// Resolve a type-annotation TEXT that `lookup_type_id_by_name` cannot see,
+    /// in particular generic forms such as `مصفوفة<نص>`. The Path-B scope walk
+    /// needs the real TypeId to classify assignments to the binding: without it
+    /// the LHS is unresolvable, no move fact is recorded, and the RHS literal
+    /// lowers as a Copy while both the temporary and the destination own one
+    /// handle (measured: STATUS_HEAP_CORRUPTION 0xc0000374).
+    fn resolve_annotation_text_id(&mut self, text: &str) -> Option<TypeId> {
+        let sym = self.pool.intern(text);
+        let kind = self.resolve_annotation_kind(sym, None);
+        if kind == ArenaTypeKind::Unknown {
+            return None;
+        }
+        Some(self.intern_type(kind))
+    }
+
+    /// Path B: can the backend duplicate this type into an independent owner?
+    /// Mirrors `MirToIr::type_deep_cloneable`: `نص` via `shahin_strdup`, a
+    /// struct field-by-field, an array element-by-element, and an enum /
+    /// optional that carries no owned payload (its bits are copied as they
+    /// are). Enum / Optional shapes WITH an owned payload, Result / builtin
+    /// containers / unresolved generic parameters have no deep copy, so a read
+    /// of one of those stays a (fail-closed) transfer.
+    fn arena_type_deep_duplicable(&self, tid: TypeId) -> bool {
+        match self.types.get(tid.0) {
+            Some(ArenaTypeKind::Str) => true,
+            Some(ArenaTypeKind::Array(elem, _)) => self.arena_type_deep_duplicable(*elem),
+            Some(ArenaTypeKind::Struct(_, fields)) => fields
+                .iter()
+                .all(|(_, field)| self.arena_type_deep_duplicable(*field)),
+            Some(ArenaTypeKind::Enum(..)) | Some(ArenaTypeKind::Optional(_)) => {
+                !self.arena_type_needs_null(tid)
+            }
+            Some(ArenaTypeKind::Result(..))
+            | Some(ArenaTypeKind::Future(_))
+            | Some(ArenaTypeKind::Generic(..))
+            | Some(ArenaTypeKind::Region(_))
+            | Some(ArenaTypeKind::TypeVar(_)) => false,
+            // Primitives, pointers, references and callables carry no owned heap.
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// Path B mirror of `MirToIr::type_needs_null`: does a value of this type
+    /// own heap data that a transfer must clear and a destructor must release?
+    fn arena_type_needs_null(&self, tid: TypeId) -> bool {
+        match self.types.get(tid.0) {
+            Some(ArenaTypeKind::Str)
+            | Some(ArenaTypeKind::Array(..))
+            | Some(ArenaTypeKind::Future(_))
+            | Some(ArenaTypeKind::Region(_)) => true,
+            Some(ArenaTypeKind::Struct(_, fields)) => fields
+                .iter()
+                .any(|(_, field)| self.arena_type_needs_null(*field)),
+            Some(ArenaTypeKind::Enum(_, variants)) => variants.iter().any(|variant| {
+                variant
+                    .fields
+                    .iter()
+                    .any(|(_, field)| self.arena_type_needs_null(*field))
+            }),
+            Some(ArenaTypeKind::Optional(inner)) => self.arena_type_needs_null(*inner),
+            Some(ArenaTypeKind::Generic(name, params)) => {
+                // A builtin collection owns a heap buffer even when its element
+                // types are plain values; mirrors `MirToIr::type_needs_null`.
+                crate::semantic::ShahinType::is_builtin_collection_type(
+                    self.pool.get(*name),
+                    params.len(),
+                ) || params
+                    .iter()
+                    .any(|param| self.arena_type_needs_null(*param))
+            }
+            _ => false,
+        }
+    }
+
     fn resolve_place_type_id_ast(
         &self,
         expr: &dyn crate::ast::Expression,
@@ -4271,7 +6821,7 @@ generic_functions: HashMap::new(),
     }
 
     fn resolve_value_type_ast(
-        &self,
+        &mut self,
         value: Option<&dyn crate::ast::Expression>,
         scopes: &[HashMap<String, TypeId>],
     ) -> Option<TypeId> {
@@ -4296,15 +6846,69 @@ generic_functions: HashMap::new(),
         if any.downcast_ref::<crate::ast::StringLiteral>().is_some() {
             return self.primitive_type_id(ArenaTypeKind::Str);
         }
+        if let Some(reference) = any.downcast_ref::<crate::ast::ReferenceExpression>() {
+            let inner_type =
+                self.resolve_place_type_id_ast(reference.expression.as_ref(), scopes)?;
+            let ref_kind = ArenaTypeKind::Ref(inner_type, reference.is_mutable);
+            let tid = if let Some(existing) = self.types.iter().position(|kind| *kind == ref_kind) {
+                TypeId(existing)
+            } else {
+                self.intern_type(ref_kind)
+            };
+            return Some(tid);
+        }
         if any.downcast_ref::<crate::ast::BooleanLiteral>().is_some() {
             return self.primitive_type_id(ArenaTypeKind::Boolean);
         }
         if let Some(sl) = any.downcast_ref::<crate::ast::StructLiteral>() {
             return self.lookup_type_id_by_name(&sl.struct_type.value);
         }
+        // An array literal owns a runtime handle, exactly like a binding built
+        // from one. Without this arm the move-fact walk never learned the type
+        // of `متغير أ = ["س", "ص"]`, so `متغير ب = أ` and
+        // `حاوية { أسماء: أ }` were lowered as `Copy` of an owning handle and
+        // BOTH the source and the destination destroyed it
+        // (STATUS_HEAP_CORRUPTION 0xc0000374, measured). Element type comes
+        // from the first element, mirroring `lower_array_literal`; an
+        // unresolvable element type stays unresolved (fail-closed) so no
+        // fabricated Move can be recorded.
+        if let Some(al) = any.downcast_ref::<crate::ast::ArrayLiteral>() {
+            let elem_tid = match al.elements.first() {
+                Some(first) => self.resolve_value_type_ast(Some(first.as_ref()), scopes)?,
+                None => self.primitive_type_id(ArenaTypeKind::Number)?,
+            };
+            let array_kind = ArenaTypeKind::Array(elem_tid, None);
+            let tid = match self.types.iter().position(|kind| *kind == array_kind) {
+                Some(existing) => TypeId(existing),
+                None => self.intern_type(array_kind),
+            };
+            return Some(tid);
+        }
         if let Some(ce) = any.downcast_ref::<crate::ast::CallExpression>() {
-            if let Some(id) = ce.function.as_any().downcast_ref::<crate::ast::Identifier>() {
-                return self.lookup_function_return_type_ast(&id.value);
+            if let Some(id) = ce
+                .function
+                .as_any()
+                .downcast_ref::<crate::ast::Identifier>()
+            {
+                if let Some(tid) = self.lookup_function_return_type_ast(&id.value) {
+                    return Some(tid);
+                }
+                // Compiler builtins are linked through the runtime ABI, not AST
+                // declarations, so they are absent from `function_registry` on
+                // the legacy analysis path (`analyze_with_arena` never runs the
+                // Arena pre-registration walk). Without the real return type a
+                // builtin-initialized binding resolves to no type, the move-fact
+                // walk then classifies it Copy, and a returned `نص` lowers as a
+                // Copy with no move or drop (OGA-DROP-MISSING-DROP). Resolve
+                // from the shared `builtin_registry` SSOT. An inconclusive
+                // builtin ("unknown") stays unresolved, as before: guessing a
+                // concrete type there could fabricate a Move for a Copy value.
+                if crate::builtin_registry::is_builtin(&id.value) {
+                    let ret = crate::builtin_registry::builtin_return_type_name(&id.value);
+                    if ret != "unknown" {
+                        return Some(self.builtin_return_type_id(ret));
+                    }
+                }
             }
             return None;
         }
@@ -4357,17 +6961,29 @@ generic_functions: HashMap::new(),
         arena: &Arena<Node>,
         g: NodeId,
     ) -> Option<(SymbolId, usize, Vec<String>, ArenaTypeKind, Option<String>)> {
-        if let Node::GenericParam { name: tp_name, bounds, const_type, .. } = arena.get(g) {
+        if let Node::GenericParam {
+            name: tp_name,
+            bounds,
+            const_type,
+            ..
+        } = arena.get(g)
+        {
             let var_id = self.next_type_var;
             self.next_type_var += 1;
             let type_var_kind = ArenaTypeKind::TypeVar(var_id);
-            let bound_strs: Vec<String> = bounds.iter().filter_map(|&b| {
-                if let Node::TypeAnnotation { name: bound_name, .. } = arena.get(b) {
-                    Some(self.pool_str(*bound_name).to_string())
-                } else {
-                    None
-                }
-            }).collect();
+            let bound_strs: Vec<String> = bounds
+                .iter()
+                .filter_map(|&b| {
+                    if let Node::TypeAnnotation {
+                        name: bound_name, ..
+                    } = arena.get(b)
+                    {
+                        Some(self.pool_str(*bound_name).to_string())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
             let const_type_name = const_type.and_then(|ct| {
                 if let Node::TypeAnnotation { name: ct_name, .. } = arena.get(ct) {
                     Some(self.pool_str(*ct_name).to_string())
@@ -4399,8 +7015,23 @@ generic_functions: HashMap::new(),
             ArenaTypeKind::Enum(sym, _) => self.pool_str(*sym).to_string(),
             ArenaTypeKind::Generic(sym, _) => self.pool_str(*sym).to_string(),
             ArenaTypeKind::EnumVariant(sym, _) => self.pool_str(*sym).to_string(),
-            ArenaTypeKind::Array(inner, ..) => format!("قائمة<{}>", self.arena_type_kind_name(&self.types.get(inner.0).cloned().unwrap_or(ArenaTypeKind::Unknown))),
-            ArenaTypeKind::Ref(inner, _) => self.arena_type_kind_name(&self.types.get(inner.0).cloned().unwrap_or(ArenaTypeKind::Unknown)),
+            ArenaTypeKind::Array(inner, ..) => format!(
+                "قائمة<{}>",
+                self.arena_type_kind_name(
+                    &self
+                        .types
+                        .get(inner.0)
+                        .cloned()
+                        .unwrap_or(ArenaTypeKind::Unknown)
+                )
+            ),
+            ArenaTypeKind::Ref(inner, _) => self.arena_type_kind_name(
+                &self
+                    .types
+                    .get(inner.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown),
+            ),
             _ => "غير_معروف".to_string(),
         }
     }
@@ -4409,7 +7040,7 @@ generic_functions: HashMap::new(),
     fn extract_generic_params(&self, name: &str) -> Vec<String> {
         if let Some(start) = name.find('<') {
             if let Some(end) = name.rfind('>') {
-                let inner = &name[start+1..end];
+                let inner = &name[start + 1..end];
                 return inner.split(',').map(|s| s.trim().to_string()).collect();
             }
         }
@@ -4421,14 +7052,18 @@ generic_functions: HashMap::new(),
             "عدد" | "رقم" | "Number" | "Int64" | "i64" => ArenaTypeKind::Number,
             "Int32" | "i32" | "عدد32" => ArenaTypeKind::Int32,
             "عدد64" => ArenaTypeKind::Number,
-            "عدد_عشري" | "عشري" | "عائم" | "Float" | "Float64" | "f64" => ArenaTypeKind::Float,
+            "عدد_عشري" | "عشري" | "عائم" | "Float" | "Float64" | "f64" => {
+                ArenaTypeKind::Float
+            }
             "Float32" | "f32" | "عشري32" => ArenaTypeKind::Float32,
             "عشري64" => ArenaTypeKind::Float64,
-            "منطق" | "منطقي" | "بوليان" | "Bool" | "Boolean" => ArenaTypeKind::Boolean,
+            "منطق" | "منطقي" | "بوليان" | "Bool" | "Boolean" => {
+                ArenaTypeKind::Boolean
+            }
             "نص" | "Str" | "String" => ArenaTypeKind::Str,
             "حرف" | "Char" => ArenaTypeKind::Char,
             "بايت" | "Byte" => ArenaTypeKind::Byte,
-            "فارغ" | "Void" | "()" => ArenaTypeKind::Void,
+            "فارغ" | "فراغ" | "Void" | "()" => ArenaTypeKind::Void,
             _ => ArenaTypeKind::Unknown,
         }
     }
@@ -4479,11 +7114,18 @@ generic_functions: HashMap::new(),
 
     /// Check if two types are compatible for assignment/operation.
     /// Returns true if compatible, false if mismatch (also records error).
-    fn check_type_compatible(&mut self, expected: &ArenaTypeKind, actual: &ArenaTypeKind, node: Option<NodeId>) -> bool {
+    fn check_type_compatible(
+        &mut self,
+        expected: &ArenaTypeKind,
+        actual: &ArenaTypeKind,
+        node: Option<NodeId>,
+    ) -> bool {
         if *expected == ArenaTypeKind::Unknown || *actual == ArenaTypeKind::Unknown {
             return true; // Unknown is compatible with everything
         }
-        if matches!(expected, ArenaTypeKind::TypeVar(_)) || matches!(actual, ArenaTypeKind::TypeVar(_)) {
+        if matches!(expected, ArenaTypeKind::TypeVar(_))
+            || matches!(actual, ArenaTypeKind::TypeVar(_))
+        {
             return true; // TypeVars are resolved during monomorphization, accept anything
         }
         if *expected == *actual {
@@ -4496,55 +7138,100 @@ generic_functions: HashMap::new(),
         // G2 (F01-2): Result recursion (mirrors types_compatible) — an open
         // constructor slot closes against the annotation slot, and any
         // mismatch inside Ok or Err is a real type error.
-        if let (ArenaTypeKind::Result(a_ok, a_err), ArenaTypeKind::Result(b_ok, b_err)) = (expected, actual) {
-            let a_ok_kind = self.types.get(a_ok.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
-            let b_ok_kind = self.types.get(b_ok.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
-            let a_err_kind = self.types.get(a_err.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
-            let b_err_kind = self.types.get(b_err.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+        if let (ArenaTypeKind::Result(a_ok, a_err), ArenaTypeKind::Result(b_ok, b_err)) =
+            (expected, actual)
+        {
+            let a_ok_kind = self
+                .types
+                .get(a_ok.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
+            let b_ok_kind = self
+                .types
+                .get(b_ok.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
+            let a_err_kind = self
+                .types
+                .get(a_err.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
+            let b_err_kind = self
+                .types
+                .get(b_err.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
             return self.check_type_compatible(&a_ok_kind, &b_ok_kind, node)
                 && self.check_type_compatible(&a_err_kind, &b_err_kind, node);
         }
         // G2 (F01-2): Optional recursion for nested composites (same contract).
         if let (ArenaTypeKind::Optional(a), ArenaTypeKind::Optional(b)) = (expected, actual) {
-            let a_inner = self.types.get(a.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
-            let b_inner = self.types.get(b.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            let a_inner = self
+                .types
+                .get(a.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
+            let b_inner = self
+                .types
+                .get(b.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
             return self.check_type_compatible(&a_inner, &b_inner, node);
         }
         // G9 (F04): Array structural compatibility (recursive element matching & size semantics)
-        if let (ArenaTypeKind::Array(a_elem, a_size), ArenaTypeKind::Array(b_elem, b_size)) = (expected, actual) {
-            let a_inner = self.types.get(a_elem.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
-            let b_inner = self.types.get(b_elem.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+        if let (ArenaTypeKind::Array(a_elem, a_size), ArenaTypeKind::Array(b_elem, b_size)) =
+            (expected, actual)
+        {
+            let a_inner = self
+                .types
+                .get(a_elem.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
+            let b_inner = self
+                .types
+                .get(b_elem.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
             let size_ok = match (a_size, b_size) {
                 (Some(s1), Some(s2)) => s1 == s2,
                 _ => true,
             };
             if !size_ok {
-                self.error(format!(
-                    "عدم تطابق حجم المصفوفة: توقع {:?} ولكن وجد {:?}",
-                    a_size, b_size
-                ), node);
+                self.error(
+                    format!(
+                        "عدم تطابق حجم المصفوفة: توقع {:?} ولكن وجد {:?}",
+                        a_size, b_size
+                    ),
+                    node,
+                );
                 return false;
             }
             return self.check_type_compatible(&a_inner, &b_inner, node);
         }
-        self.error(format!(
-            "عدم تطابق النوع: توقع {:?} ولكن وجد {:?}{}",
-            expected,
-            actual,
-            self.current_function_name
-                .map(|n| format!(" (في الدالة '{}')", self.pool_str(n)))
-                .unwrap_or_default()
-        ), node);
+        self.error(
+            format!(
+                "عدم تطابق النوع: توقع {:?} ولكن وجد {:?}{}",
+                expected,
+                actual,
+                self.current_function_name
+                    .map(|n| format!(" (في الدالة '{}')", self.pool_str(n)))
+                    .unwrap_or_default()
+            ),
+            node,
+        );
         false
     }
 
     /// Check that a condition expression is boolean
     fn check_condition_boolean(&mut self, cond_type: &ArenaTypeKind, node: Option<NodeId>) {
         if *cond_type != ArenaTypeKind::Boolean && *cond_type != ArenaTypeKind::Unknown {
-            self.error(format!(
-                "الشرط يجب أن يكون منطقياً (Boolean)، ولكن النوع هو {:?}",
-                cond_type
-            ), node);
+            self.error(
+                format!(
+                    "الشرط يجب أن يكون منطقياً (Boolean)، ولكن النوع هو {:?}",
+                    cond_type
+                ),
+                node,
+            );
         }
     }
 }
@@ -4558,49 +7245,76 @@ impl Default for SemanticArena {
 impl SemanticArena {
     /// P0-C: Walk a pattern node and populate narrowed_pattern_vars for each
     /// binding based on the discriminant's enum variant payload types.
-    fn narrow_pattern_bindings(&mut self, arena: &Arena<Node>, pattern_id: NodeId, disc_type: &ArenaTypeKind) {
+    fn narrow_pattern_bindings(
+        &mut self,
+        arena: &Arena<Node>,
+        pattern_id: NodeId,
+        disc_type: &ArenaTypeKind,
+    ) {
         match arena.get(pattern_id) {
-            Node::PatternEnum { name, variant, args, .. } => {
-                match disc_type {
-                    ArenaTypeKind::Enum(_, v) => {
-                        let variant_name = if self.pool.get(*variant).is_empty() { name } else { variant };
-                        if let Some(variant_info) = v.iter().find(|v| v.name == *variant_name) {
-                            for (arg_id, (_, field_tid)) in args.iter().zip(variant_info.fields.iter()) {
-                                if let Some(field_kind) = self.types.get(field_tid.0).cloned() {
-                                    self.narrow_pattern_bindings(arena, *arg_id, &field_kind);
-                                }
+            Node::PatternEnum {
+                name,
+                variant,
+                args,
+                ..
+            } => match disc_type {
+                ArenaTypeKind::Enum(_, v) => {
+                    let variant_name = if self.pool.get(*variant).is_empty() {
+                        name
+                    } else {
+                        variant
+                    };
+                    if let Some(variant_info) = v.iter().find(|v| v.name == *variant_name) {
+                        for (arg_id, (_, field_tid)) in args.iter().zip(variant_info.fields.iter())
+                        {
+                            if let Some(field_kind) = self.types.get(field_tid.0).cloned() {
+                                self.narrow_pattern_bindings(arena, *arg_id, &field_kind);
                             }
                         }
-                    },
-                    ArenaTypeKind::Optional(inner_tid) => {
-                        if let Some(inner_kind) = self.types.get(inner_tid.0).cloned() {
-                            for arg_id in args {
-                                self.narrow_pattern_bindings(arena, *arg_id, &inner_kind);
-                            }
-                        }
-                    },
-                    ArenaTypeKind::Result(ok_tid, err_tid) => {
-                        let variant_name = if self.pool.get(*variant).is_empty() { name } else { variant };
-                        let vstr = self.pool.get(*variant_name).to_string();
-                        let target_tid = if vstr == "نجاح" { ok_tid } else if vstr == "فشل" { err_tid } else { &crate::semantic_arena::TypeId(0) };
-                        if let Some(inner_kind) = self.types.get(target_tid.0).cloned() {
-                            for arg_id in args {
-                                self.narrow_pattern_bindings(arena, *arg_id, &inner_kind);
-                            }
-                        }
-                    },
-                    _ => return,
+                    }
                 }
+                ArenaTypeKind::Optional(inner_tid) => {
+                    if let Some(inner_kind) = self.types.get(inner_tid.0).cloned() {
+                        for arg_id in args {
+                            self.narrow_pattern_bindings(arena, *arg_id, &inner_kind);
+                        }
+                    }
+                }
+                ArenaTypeKind::Result(ok_tid, err_tid) => {
+                    let variant_name = if self.pool.get(*variant).is_empty() {
+                        name
+                    } else {
+                        variant
+                    };
+                    let vstr = self.pool.get(*variant_name).to_string();
+                    let target_tid = if vstr == "نجاح" {
+                        ok_tid
+                    } else if vstr == "فشل" {
+                        err_tid
+                    } else {
+                        &crate::semantic_arena::TypeId(0)
+                    };
+                    if let Some(inner_kind) = self.types.get(target_tid.0).cloned() {
+                        for arg_id in args {
+                            self.narrow_pattern_bindings(arena, *arg_id, &inner_kind);
+                        }
+                    }
+                }
+                _ => return,
             },
             Node::PatternIdentifier { name, .. } => {
                 self.narrowed_pattern_vars.insert(*name, disc_type.clone());
-            },
+                // The pattern node itself is the declaration origin for the
+                // binding. Publish its narrowed type so MIR lowering can use
+                // the actual payload ABI type instead of a numeric fallback.
+                self.set_node_type(pattern_id, disc_type.clone());
+            }
             Node::PatternOr { patterns, .. } => {
-                if let Some(first) = patterns.first() {
-                    self.narrow_pattern_bindings(arena, *first, disc_type);
+                for alternative in patterns {
+                    self.narrow_pattern_bindings(arena, *alternative, disc_type);
                 }
-            },
-            _ => {},
+            }
+            _ => {}
         }
     }
 
@@ -4622,9 +7336,17 @@ impl SemanticArena {
 
 impl ArenaTypeKind {
     pub fn is_numeric(&self) -> bool {
-        matches!(self, ArenaTypeKind::Number | ArenaTypeKind::Int32 | ArenaTypeKind::Int64
-                      | ArenaTypeKind::Float | ArenaTypeKind::Float32 | ArenaTypeKind::Float64
-                      | ArenaTypeKind::Byte | ArenaTypeKind::Char)
+        matches!(
+            self,
+            ArenaTypeKind::Number
+                | ArenaTypeKind::Int32
+                | ArenaTypeKind::Int64
+                | ArenaTypeKind::Float
+                | ArenaTypeKind::Float32
+                | ArenaTypeKind::Float64
+                | ArenaTypeKind::Byte
+                | ArenaTypeKind::Char
+        )
     }
 
     fn result_type_for_operator(&self, other: &ArenaTypeKind, operator: &str) -> ArenaTypeKind {
@@ -4634,9 +7356,13 @@ impl ArenaTypeKind {
                     ArenaTypeKind::Str
                 } else if self.is_numeric() && other.is_numeric() {
                     // Promote to the wider type
-                    if *self == ArenaTypeKind::Float || *other == ArenaTypeKind::Float
-                        || *self == ArenaTypeKind::Float32 || *other == ArenaTypeKind::Float32
-                        || *self == ArenaTypeKind::Float64 || *other == ArenaTypeKind::Float64 {
+                    if *self == ArenaTypeKind::Float
+                        || *other == ArenaTypeKind::Float
+                        || *self == ArenaTypeKind::Float32
+                        || *other == ArenaTypeKind::Float32
+                        || *self == ArenaTypeKind::Float64
+                        || *other == ArenaTypeKind::Float64
+                    {
                         ArenaTypeKind::Float
                     } else {
                         ArenaTypeKind::Number
@@ -4648,9 +7374,13 @@ impl ArenaTypeKind {
             "-" | "*" | "/" | "%" => {
                 if self.is_numeric() && other.is_numeric() {
                     // Promote to the wider type
-                    if *self == ArenaTypeKind::Float || *other == ArenaTypeKind::Float
-                        || *self == ArenaTypeKind::Float32 || *other == ArenaTypeKind::Float32
-                        || *self == ArenaTypeKind::Float64 || *other == ArenaTypeKind::Float64 {
+                    if *self == ArenaTypeKind::Float
+                        || *other == ArenaTypeKind::Float
+                        || *self == ArenaTypeKind::Float32
+                        || *other == ArenaTypeKind::Float32
+                        || *self == ArenaTypeKind::Float64
+                        || *other == ArenaTypeKind::Float64
+                    {
                         ArenaTypeKind::Float
                     } else {
                         ArenaTypeKind::Number
@@ -4665,13 +7395,19 @@ impl ArenaTypeKind {
                 // Bitwise and shift: integral numeric operands only (exclude floats)
                 let self_integral = matches!(
                     self,
-                    ArenaTypeKind::Number | ArenaTypeKind::Int32 | ArenaTypeKind::Int64
-                        | ArenaTypeKind::Byte | ArenaTypeKind::Char
+                    ArenaTypeKind::Number
+                        | ArenaTypeKind::Int32
+                        | ArenaTypeKind::Int64
+                        | ArenaTypeKind::Byte
+                        | ArenaTypeKind::Char
                 );
                 let other_integral = matches!(
                     other,
-                    ArenaTypeKind::Number | ArenaTypeKind::Int32 | ArenaTypeKind::Int64
-                        | ArenaTypeKind::Byte | ArenaTypeKind::Char
+                    ArenaTypeKind::Number
+                        | ArenaTypeKind::Int32
+                        | ArenaTypeKind::Int64
+                        | ArenaTypeKind::Byte
+                        | ArenaTypeKind::Char
                 );
                 if self_integral && other_integral {
                     ArenaTypeKind::Number
@@ -4691,7 +7427,12 @@ impl ArenaVisitor for SemanticArena {
 
     // ── Declarations ──────────────────────────────────────────────
 
-    fn visit_program(&mut self, arena: &Arena<Node>, id: NodeId, statements: &[NodeId]) -> ((), WalkControl) {
+    fn visit_program(
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        statements: &[NodeId],
+    ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         for &stmt in statements {
             self.visit_node(arena, stmt);
@@ -4706,9 +7447,16 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_function_declaration(
-        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        params: &[NodeId], return_type: Option<NodeId>, body: NodeId,
-        _is_public: bool, _is_async: bool, generics: &[NodeId],
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+        params: &[NodeId],
+        return_type: Option<NodeId>,
+        body: NodeId,
+        _is_public: bool,
+        _is_async: bool,
+        generics: &[NodeId],
     ) -> ((), WalkControl) {
         // E1-INST-3: register function in CanonicalSymbolTable so production
         // generic instantiation can resolve function_id (mirrors structs/enums).
@@ -4728,7 +7476,9 @@ impl ArenaVisitor for SemanticArena {
         if is_generic {
             let mut generic_param_infos = Vec::new();
             for &g in generics {
-                if let Some((tp_name, var_id, bounds, type_var_kind, const_type)) = self.extract_generic_param(arena, g) {
+                if let Some((tp_name, var_id, bounds, type_var_kind, const_type)) =
+                    self.extract_generic_param(arena, g)
+                {
                     let tid = self.intern_type(type_var_kind);
                     type_param_map.insert(tp_name, tid);
                     self.type_bounds.insert(var_id, bounds.clone());
@@ -4749,7 +7499,8 @@ impl ArenaVisitor for SemanticArena {
             self.register_generic_function_legacy(&fn_name_str, generic_param_infos);
             // P0-B s06: record the VALUE-param arity separately so generic call
             // sites can diagnose arity overflow (too many value arguments).
-            self.generic_function_value_arity.insert(fn_name_str, params.len());
+            self.generic_function_value_arity
+                .insert(fn_name_str, params.len());
             self.type_param_stack.push(type_param_map);
         }
 
@@ -4769,14 +7520,18 @@ impl ArenaVisitor for SemanticArena {
         // Resolve return type
         let ret_tid = if let Some(rt) = return_type {
             self.visit_node(arena, rt);
-            let rt_kind = self.node_types.get(&rt).cloned().unwrap_or(ArenaTypeKind::Void);
+            let rt_kind = self
+                .node_types
+                .get(&rt)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Void);
             self.intern_type(rt_kind)
         } else {
             self.intern_type(ArenaTypeKind::Void)
         };
 
         // E17 P1: is-inferable — value-param carrying TypeVar => inferable template
-        if !is_generic {
+        if !is_generic && self.current_impl_self.is_none() {
             let fn_name_str = self.pool_str(name).to_string();
             let mut inferred_param_infos: Vec<crate::semantic::GenericParamInfo> = Vec::new();
             for &p in params {
@@ -4796,12 +7551,13 @@ impl ArenaVisitor for SemanticArena {
             }
             if !inferred_param_infos.is_empty() {
                 self.register_generic_function_legacy(&fn_name_str, inferred_param_infos);
-                self.generic_function_value_arity.insert(fn_name_str, params.len());
+                self.generic_function_value_arity
+                    .insert(fn_name_str, params.len());
             }
         }
 
         // Register function signature (only for plain non-generic, non-inferred functions)
-        if !is_generic {
+        if !is_generic && self.current_impl_self.is_none() {
             let fn_key = self.pool_str(name).to_string();
             if !self.has_generic_function_legacy(&fn_key) {
                 let sig = FunctionSignature {
@@ -4809,6 +7565,23 @@ impl ArenaVisitor for SemanticArena {
                     return_type: ret_tid,
                 };
                 self.function_registry.insert(name, sig);
+            }
+        }
+
+        // The body's value types come from `return` / tail expressions. MIR lowers
+        // the body as an expression, so an inferred signature must describe that
+        // value: Void would make a fresh owning result look like no value at all
+        // (no drop, no move fact) and a non-Void is required for `main` to
+        // forward the result. Declared annotations still win; everything else is
+        // only filled for a function that was actually inferred.
+        if return_type.is_none()
+            && !self.has_generic_function_legacy(&self.pool_str(name).to_string())
+        {
+            if let Some(inferred) = self.infer_body_value_type(arena, body) {
+                let inferred_tid = self.intern_type(inferred);
+                if let Some(sig) = self.function_registry.get_mut(&name) {
+                    sig.return_type = inferred_tid;
+                }
             }
         }
 
@@ -4830,9 +7603,14 @@ impl ArenaVisitor for SemanticArena {
         for &p in params {
             self.visit_node(arena, p);
         }
+        // A function body runs when called, not here: it may never inherit the
+        // lexical `غير_آمن` block that happens to enclose its declaration.
+        let saved_unsafe_depth = self.unsafe_depth;
+        self.unsafe_depth = 0;
         self.visit_node(arena, body);
+        self.unsafe_depth = saved_unsafe_depth;
         // E17 P4: collect body equalities and return TypeVar for inferred templates
-        if !is_generic {
+        if !is_generic && self.current_impl_self.is_none() {
             let fn_key = self.pool_str(name).to_string();
             if self.has_generic_function_legacy(&fn_key) {
                 let mut param_map: HashMap<SymbolId, usize> = HashMap::new();
@@ -4864,7 +7642,13 @@ impl ArenaVisitor for SemanticArena {
                                 if let Some(&vid) = param_map.get(name) {
                                     return_vid = Some(vid);
                                 }
-                            } else if let Node::InfixExpression { left, right, operator, .. } = arena.get(*v) {
+                            } else if let Node::InfixExpression {
+                                left,
+                                right,
+                                operator,
+                                ..
+                            } = arena.get(*v)
+                            {
                                 let op = self.pool_str(*operator);
                                 if op == "+" || op == "-" || op == "*" || op == "/" {
                                     if let Node::Identifier { name: ln, .. } = arena.get(*left) {
@@ -4872,11 +7656,15 @@ impl ArenaVisitor for SemanticArena {
                                             if return_vid.is_none() {
                                                 return_vid = Some(lvid);
                                             }
-                                            if let Node::Identifier { name: rn, .. } = arena.get(*right) {
+                                            if let Node::Identifier { name: rn, .. } =
+                                                arena.get(*right)
+                                            {
                                                 if let Some(&rvid) = param_map.get(rn) {
                                                     if lvid != rvid {
                                                         let mut pair = (lvid, rvid);
-                                                        if pair.0 > pair.1 { pair = (pair.1, pair.0); }
+                                                        if pair.0 > pair.1 {
+                                                            pair = (pair.1, pair.0);
+                                                        }
                                                         if !equalities.contains(&pair) {
                                                             equalities.push(pair);
                                                         }
@@ -4889,15 +7677,24 @@ impl ArenaVisitor for SemanticArena {
                             }
                             stack.push(*v);
                         }
-                        Node::InfixExpression { left, right, operator, .. } => {
+                        Node::InfixExpression {
+                            left,
+                            right,
+                            operator,
+                            ..
+                        } => {
                             let op = self.pool_str(*operator);
                             if op == "+" || op == "-" || op == "*" || op == "/" {
                                 if let Node::Identifier { name: ln, .. } = arena.get(*left) {
                                     if let Node::Identifier { name: rn, .. } = arena.get(*right) {
-                                        if let (Some(&lvid), Some(&rvid)) = (param_map.get(ln), param_map.get(rn)) {
+                                        if let (Some(&lvid), Some(&rvid)) =
+                                            (param_map.get(ln), param_map.get(rn))
+                                        {
                                             if lvid != rvid {
                                                 let mut pair = (lvid, rvid);
-                                                if pair.0 > pair.1 { pair = (pair.1, pair.0); }
+                                                if pair.0 > pair.1 {
+                                                    pair = (pair.1, pair.0);
+                                                }
                                                 if !equalities.contains(&pair) {
                                                     equalities.push(pair);
                                                 }
@@ -4909,29 +7706,49 @@ impl ArenaVisitor for SemanticArena {
                             stack.push(*left);
                             stack.push(*right);
                         }
-                        Node::LetStatement { value, .. } => { stack.push(*value); }
-                        Node::IfStatement { condition, consequence, alternative, .. } => {
+                        Node::LetStatement { value, .. } => {
+                            stack.push(*value);
+                        }
+                        Node::IfStatement {
+                            condition,
+                            consequence,
+                            alternative,
+                            ..
+                        } => {
                             stack.push(*condition);
                             stack.push(*consequence);
-                            if let Some(alt) = alternative { stack.push(*alt); }
+                            if let Some(alt) = alternative {
+                                stack.push(*alt);
+                            }
                         }
-                        Node::CallExpression { function, arguments, .. } => {
+                        Node::CallExpression {
+                            function,
+                            arguments,
+                            ..
+                        } => {
                             stack.push(*function);
-                            for &a in arguments { stack.push(a); }
+                            for &a in arguments {
+                                stack.push(a);
+                            }
                         }
-                        Node::ExpressionStatement { expression, .. } => { stack.push(*expression); }
+                        Node::ExpressionStatement { expression, .. } => {
+                            stack.push(*expression);
+                        }
                         _ => {}
                     }
                 }
                 if !equalities.is_empty() {
-                    self.inferred_equalities.insert(self.pool_str(name).to_string(), equalities);
+                    self.inferred_equalities
+                        .insert(self.pool_str(name).to_string(), equalities);
                 }
                 if let Some(rv) = return_vid {
-                    self.inferred_return_typevar.insert(self.pool_str(name).to_string(), rv);
+                    self.inferred_return_typevar
+                        .insert(self.pool_str(name).to_string(), rv);
                 } else if let Some(&first_vid) = param_map.values().next() {
                     // Fallback: for single-param identity `الهوية(س) { ارجع س }` the return is that param
                     if param_map.len() == 1 {
-                        self.inferred_return_typevar.insert(self.pool_str(name).to_string(), first_vid);
+                        self.inferred_return_typevar
+                            .insert(self.pool_str(name).to_string(), first_vid);
                     }
                 }
             }
@@ -4942,14 +7759,21 @@ impl ArenaVisitor for SemanticArena {
         // neither contains a value-carrying `return` nor ends in a value
         // expression (implicit tail return) is a missing-return diagnostic.
         if let Some(rt) = return_type {
-            let rt_kind = self.node_types.get(&rt).cloned().unwrap_or(ArenaTypeKind::Void);
+            let rt_kind = self
+                .node_types
+                .get(&rt)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Void);
             if rt_kind != ArenaTypeKind::Void && rt_kind != ArenaTypeKind::Unknown {
                 if !self.body_guarantees_return_value(arena, body) {
-                    self.error(format!(
-                        "الدالة '{}' تعلن نوع الإرجاع {:?} لكن جسمها لا يرجّع قيمة في كل المسارات",
-                        self.pool_str(name),
-                        rt_kind
-                    ), Some(id));
+                    self.error(
+                        format!(
+                            "الدالة '{}' تعلن نوع الإرجاع {:?} لكن جسمها لا يرجّع قيمة في كل المسارات",
+                            self.pool_str(name),
+                            rt_kind
+                        ),
+                        Some(id),
+                    );
                 }
             }
         }
@@ -4964,8 +7788,13 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_let_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        value: NodeId, _mutable: bool, type_annotation: Option<NodeId>,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+        value: NodeId,
+        _mutable: bool,
+        type_annotation: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.register_declaration(DeclarationKind::Variable, name, id);
 
@@ -4995,7 +7824,11 @@ impl ArenaVisitor for SemanticArena {
         // Optional(Unknown), so context-free لا_شيء is an error not a no-op.
         if annotation_kind.is_none() {
             if let Some(ArenaTypeKind::Optional(inner)) = &value_kind {
-                let inner_kind = self.types.get(inner.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let inner_kind = self
+                    .types
+                    .get(inner.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
                 if matches!(inner_kind, ArenaTypeKind::Unknown) {
                     self.error(
                         "تعذر استنتاج نوع 'لا_شيء': لا يوجد سياق يحدد نوع المحتوى (أضف تعليق نوع مثل \
@@ -5013,10 +7846,7 @@ impl ArenaVisitor for SemanticArena {
                 let ann_name = format!("{:?}", ann);
                 let val_name = format!("{:?}", val);
                 self.error(
-                    format!(
-                        "تضارب في الأنواع: '{}' لا يتطابق مع {}",
-                        type_name, val_name
-                    ),
+                    format!("تضارب في الأنواع: '{}' لا يتطابق مع {}", type_name, val_name),
                     Some(id),
                 );
             }
@@ -5026,16 +7856,22 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_const_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
         value: NodeId,
     ) -> ((), WalkControl) {
         self.register_declaration(DeclarationKind::Constant, name, id);
-        let cid = self.symbols.register_constant(self.pool_str(name).to_string());
+        let cid = self
+            .symbols
+            .register_constant(self.pool_str(name).to_string());
         // E0.3.6 parity: legacy accepted float constants without evaluating
         // them; our const engine is integer-only. Register float-bearing
         // initializers as Unknown so downstream references still resolve.
         if self.expr_contains_float(arena, value) {
-            self.constant_values.insert(cid, crate::const_eval::ConstValue::Unknown);
+            self.constant_values
+                .insert(cid, crate::const_eval::ConstValue::Unknown);
             self.visit_node(arena, value);
             if let Some(vt) = self.node_types.get(&value) {
                 self.set_node_type(id, vt.clone());
@@ -5053,14 +7889,22 @@ impl ArenaVisitor for SemanticArena {
                 }
                 Err(err) => self.emit_const_error(err, Some(value)),
             },
-            None => self.emit_const_error(crate::const_eval::ConstError::NotConstExpression, Some(value)),
+            None => self.emit_const_error(
+                crate::const_eval::ConstError::NotConstExpression,
+                Some(value),
+            ),
         }
         ((), WalkControl::Continue)
     }
 
     fn visit_struct_declaration(
-        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        fields: &[NodeId], _is_public: bool, generics: &[NodeId],
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+        fields: &[NodeId],
+        _is_public: bool,
+        generics: &[NodeId],
     ) -> ((), WalkControl) {
         // Phase 4.3: register struct in CanonicalSymbolTable before processing generics
         let struct_name_for_symbol = self.pool_str(name).to_string();
@@ -5076,12 +7920,15 @@ impl ArenaVisitor for SemanticArena {
         let mut generic_param_infos = Vec::new();
         if !generics.is_empty() {
             for &g in generics {
-                if let Some((tp_name, var_id, bounds, type_var_kind, const_type)) = self.extract_generic_param(arena, g) {
+                if let Some((tp_name, var_id, bounds, type_var_kind, const_type)) =
+                    self.extract_generic_param(arena, g)
+                {
                     let tid = self.intern_type(type_var_kind);
                     type_param_map.insert(tp_name, tid);
                     self.type_bounds.insert(var_id, bounds.clone());
                     // Phase 4.3: populate canonical_type_bounds
-                    let canonical_bounds: Vec<crate::symbol_identity::TraitId> = bounds.iter()
+                    let canonical_bounds: Vec<crate::symbol_identity::TraitId> = bounds
+                        .iter()
                         .filter_map(|b| self.symbols.lookup_trait(b))
                         .collect();
                     self.canonical_type_bounds.insert(var_id, canonical_bounds);
@@ -5149,8 +7996,13 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_enum_declaration(
-        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        variants: &[NodeId], _is_public: bool, generics: &[NodeId],
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+        variants: &[NodeId],
+        _is_public: bool,
+        generics: &[NodeId],
     ) -> ((), WalkControl) {
         // Phase 4.3: register enum in CanonicalSymbolTable before processing generics
         let enum_name_for_symbol = self.pool_str(name).to_string();
@@ -5166,12 +8018,15 @@ impl ArenaVisitor for SemanticArena {
         if !generics.is_empty() {
             let mut generic_param_infos = Vec::new();
             for &g in generics {
-                if let Some((tp_name, var_id, bounds, type_var_kind, const_type)) = self.extract_generic_param(arena, g) {
+                if let Some((tp_name, var_id, bounds, type_var_kind, const_type)) =
+                    self.extract_generic_param(arena, g)
+                {
                     let tid = self.intern_type(type_var_kind);
                     type_param_map.insert(tp_name, tid);
                     self.type_bounds.insert(var_id, bounds.clone());
                     // Phase 4.3: populate canonical_type_bounds
-                    let canonical_bounds: Vec<crate::symbol_identity::TraitId> = bounds.iter()
+                    let canonical_bounds: Vec<crate::symbol_identity::TraitId> = bounds
+                        .iter()
                         .filter_map(|b| self.symbols.lookup_trait(b))
                         .collect();
                     self.canonical_type_bounds.insert(var_id, canonical_bounds);
@@ -5213,12 +8068,18 @@ impl ArenaVisitor for SemanticArena {
         self.push_scope();
         for &v in variants {
             self.visit_node(arena, v);
-            if let Node::EnumVariant { name: vname, fields, discriminant, .. } = arena.get(v) {
+            if let Node::EnumVariant {
+                name: vname,
+                fields,
+                discriminant,
+                ..
+            } = arena.get(v)
+            {
                 let mut field_info = Vec::new();
                 for &f in fields {
                     if let Some(ft) = self.node_types.get(&f) {
                         // Get the field tuple from visitor data
-                if let Node::StructField { name: fname, .. } = arena.get(f) {
+                        if let Node::StructField { name: fname, .. } = arena.get(f) {
                             let ftid = self.intern_type(ft.clone());
                             field_info.push((Some(*fname), ftid));
                         }
@@ -5292,14 +8153,26 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_trait_declaration(
-        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        methods: &[NodeId], associated_types: &[NodeId], bounds: &[NodeId], _is_public: bool,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+        methods: &[NodeId],
+        associated_types: &[NodeId],
+        bounds: &[NodeId],
+        _is_public: bool,
     ) -> ((), WalkControl) {
         self.register_declaration(DeclarationKind::Trait, name, id);
         self.push_scope();
-        for &m in methods { self.visit_node(arena, m); }
-        for &at in associated_types { self.visit_node(arena, at); }
-        for &b in bounds { self.visit_node(arena, b); }
+        for &m in methods {
+            self.visit_node(arena, m);
+        }
+        for &at in associated_types {
+            self.visit_node(arena, at);
+        }
+        for &b in bounds {
+            self.visit_node(arena, b);
+        }
         self.pop_scope();
 
         // Register the trait in trait_registry so lookup_typevar_method can find it.
@@ -5307,18 +8180,32 @@ impl ArenaVisitor for SemanticArena {
         let trait_name = crate::trait_checker::normalize_arabic_name(&raw_trait_name);
         let mut trait_methods = Vec::new();
         for &m in methods {
-            if let Node::TraitMethod { name: mname, params, return_type, default_body, .. } = arena.get(m) {
+            if let Node::TraitMethod {
+                name: mname,
+                params,
+                return_type,
+                default_body,
+                ..
+            } = arena.get(m)
+            {
                 let m_name = self.pool_str(*mname).to_string();
-                let param_types: Vec<ShahinType> = params.iter()
+                let param_types: Vec<ShahinType> = params
+                    .iter()
                     .filter_map(|p| {
-                        if let Node::FunctionParameter { type_annotation, .. } = arena.get(*p) {
+                        if let Node::FunctionParameter {
+                            type_annotation, ..
+                        } = arena.get(*p)
+                        {
                             let ta = (*type_annotation)?;
                             let kind = self.node_types.get(&ta)?;
                             Some(self.arena_kind_to_shahin(kind))
-                        } else { None }
+                        } else {
+                            None
+                        }
                     })
                     .collect();
-                let ret_type = return_type.and_then(|rt| self.node_types.get(&rt))
+                let ret_type = return_type
+                    .and_then(|rt| self.node_types.get(&rt))
                     .map(|k| self.arena_kind_to_shahin(k))
                     .unwrap_or(ShahinType::Void);
                 trait_methods.push(crate::semantic::TraitMethodInfo {
@@ -5352,23 +8239,30 @@ impl ArenaVisitor for SemanticArena {
             }
         }
         let trait_has_default = trait_methods.iter().any(|m| m.has_default_impl);
-        self.register_trait_legacy(&trait_name, TraitInfo {
-            trait_id: None,
-            name: trait_name.clone(),
-            methods: trait_methods,
-            has_default_impl: trait_has_default,
-            bounds: trait_bounds,
-            where_clause: None,
-            is_object_safe: true,
-            associated_types: trait_associated_types,
-        });
+        self.register_trait_legacy(
+            &trait_name,
+            TraitInfo {
+                trait_id: None,
+                name: trait_name.clone(),
+                methods: trait_methods,
+                has_default_impl: trait_has_default,
+                bounds: trait_bounds,
+                where_clause: None,
+                is_object_safe: true,
+                associated_types: trait_associated_types,
+            },
+        );
 
         ((), WalkControl::Continue)
     }
 
     fn visit_type_alias_declaration(
-        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        underlying: NodeId, _is_public: bool,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+        underlying: NodeId,
+        _is_public: bool,
     ) -> ((), WalkControl) {
         self.register_declaration(DeclarationKind::TypeAlias, name, id);
         self.visit_node(arena, underlying);
@@ -5380,8 +8274,12 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_function_parameter(
-        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        type_annotation: Option<NodeId>, _mutable: bool,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+        type_annotation: Option<NodeId>,
+        _mutable: bool,
     ) -> ((), WalkControl) {
         // E17 F1: idempotent — second visit (body scope) reuses existing TypeVar
         if type_annotation.is_none() {
@@ -5398,6 +8296,11 @@ impl ArenaVisitor for SemanticArena {
             if let Some(tk) = tk {
                 self.set_node_type(id, tk);
             }
+        } else if self.current_impl_self.is_some()
+            && self.pool.get(name) == "ذات"
+        {
+            let receiver_type = self.current_impl_self.clone().unwrap();
+            self.set_node_type(id, receiver_type);
         } else {
             let tv = self.new_type_var();
             self.set_node_type(id, tv);
@@ -5406,9 +8309,16 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_impl_declaration(
-        &mut self, arena: &Arena<Node>, id: NodeId, type_name: NodeId,
-        trait_name: Option<NodeId>, generics: &[NodeId], target_pattern: Option<SymbolId>,
-        methods: &[NodeId], associated_types: &[NodeId], _is_public: bool,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        type_name: NodeId,
+        trait_name: Option<NodeId>,
+        generics: &[NodeId],
+        target_pattern: Option<SymbolId>,
+        methods: &[NodeId],
+        associated_types: &[NodeId],
+        _is_public: bool,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.push_scope();
@@ -5426,7 +8336,9 @@ impl ArenaVisitor for SemanticArena {
         let mut param_bounds: Vec<(String, Vec<String>)> = Vec::new();
         for &g in generics {
             self.visit_node(arena, g);
-            if let Some((tp_name, _var_id, bound_strs, type_var_kind, _const_type)) = self.extract_generic_param(arena, g) {
+            if let Some((tp_name, _var_id, bound_strs, type_var_kind, _const_type)) =
+                self.extract_generic_param(arena, g)
+            {
                 let tid = self.intern_type(type_var_kind);
                 impl_type_params.insert(tp_name, tid);
                 let tp_name_str = self.pool_str(tp_name).to_string();
@@ -5447,7 +8359,10 @@ impl ArenaVisitor for SemanticArena {
                         let is_known_type = self.lookup_type_id_by_name(&ident).is_some();
                         if !is_known_type {
                             self.error(
-                                format!("متغير نوع غير معلن: '{}' غير معلن في معاملات التطبيق '{}'", ident, pattern_str),
+                                format!(
+                                    "متغير نوع غير معلن: '{}' غير معلن في معاملات التطبيق '{}'",
+                                    ident, pattern_str
+                                ),
                                 Some(id),
                             );
                         }
@@ -5468,23 +8383,50 @@ impl ArenaVisitor for SemanticArena {
         // I4.4.3: Register trait impl in trait_impls when trait_name is present.
         // This enables resolve_trait_bound_call() during monomorphization.
         if let Some(trait_name_id) = trait_name {
-            if let Node::Identifier { name: trait_sym, .. } = arena.get(trait_name_id) {
-                let trait_name_str = crate::trait_checker::normalize_arabic_name(self.pool_str(*trait_sym));
-                if let Node::Identifier { name: struct_sym, .. } = arena.get(type_name) {
+            if let Node::Identifier {
+                name: trait_sym, ..
+            } = arena.get(trait_name_id)
+            {
+                let trait_name_str =
+                    crate::trait_checker::normalize_arabic_name(self.pool_str(*trait_sym));
+                if let Node::Identifier {
+                    name: struct_sym, ..
+                } = arena.get(type_name)
+                {
                     let struct_name_str = self.pool_str(*struct_sym).to_string();
                     // Collect method signatures from function_registry
                     let mut impl_methods = HashMap::new();
                     for &m in methods {
-                        if let Node::FunctionDeclaration { name: method_sym, .. } = arena.get(m) {
-                            if let Some(sig) = self.function_registry.get(method_sym) {
-                                let param_types: Vec<ShahinType> = sig.param_types.iter()
-                                    .map(|tid| self.type_id_to_shahin_type(*tid))
-                                    .collect();
-                                let return_type = self.type_id_to_shahin_type(sig.return_type);
-                                let method_name = self.pool_str(*method_sym).to_string();
-                                self.register_struct_method_legacy(&struct_name_str, &method_name, param_types.clone(), return_type.clone());
-                                impl_methods.insert(method_name, (param_types, return_type));
-                            }
+                        if let Node::FunctionDeclaration {
+                            name: method_sym,
+                            params,
+                            return_type,
+                            ..
+                        } = arena.get(m)
+                        {
+                            // Impl signatures are owned by their declaration NodeIds.
+                            // The global function registry is keyed only by bare name,
+                            // so using it here aliases same-named methods across types.
+                            let param_types: Vec<ShahinType> = params
+                                .iter()
+                                .filter_map(|param| {
+                                    self.node_types
+                                        .get(param)
+                                        .map(|kind| self.arena_kind_to_shahin(kind))
+                                })
+                                .collect();
+                            let return_type = return_type
+                                .and_then(|ret| self.node_types.get(&ret))
+                                .map(|kind| self.arena_kind_to_shahin(kind))
+                                .unwrap_or(ShahinType::Void);
+                            let method_name = self.pool_str(*method_sym).to_string();
+                            self.register_struct_method_legacy(
+                                &struct_name_str,
+                                &method_name,
+                                param_types.clone(),
+                                return_type.clone(),
+                            );
+                            impl_methods.insert(method_name, (param_types, return_type));
                         }
                     }
                     // I9.3: generic impls go to the GenericImplRegistry (Vec storage only),
@@ -5493,7 +8435,8 @@ impl ArenaVisitor for SemanticArena {
                         let pattern_str = target_pattern
                             .map(|s| self.pool_str(s).to_string())
                             .unwrap_or_else(|| struct_name_str.clone());
-                        let bounds: Vec<String> = param_bounds.iter()
+                        let bounds: Vec<String> = param_bounds
+                            .iter()
                             .filter(|(_, bs)| !bs.is_empty())
                             .map(|(name, bs)| format!("{}: {}", name, bs.join(" + ")))
                             .collect();
@@ -5502,12 +8445,15 @@ impl ArenaVisitor for SemanticArena {
                         // أسماء المتغيرات الحرة تُقنّن بحيث «لـ ت» == «لـ ن».
                         let canon = |pat: &str| {
                             crate::trait_checker::normalize_arabic_name(
-                                &canonicalize_pattern_frees(pat, |ident| self.lookup_type_id_by_name(ident).is_some()),
+                                &canonicalize_pattern_frees(pat, |ident| {
+                                    self.lookup_type_id_by_name(ident).is_some()
+                                }),
                             )
                         };
                         let norm_pattern = canon(&pattern_str);
                         let is_duplicate = self.generic_impls.iter().any(|gi| {
-                            crate::trait_checker::normalize_arabic_name(&gi.trait_name) == trait_name_str
+                            crate::trait_checker::normalize_arabic_name(&gi.trait_name)
+                                == trait_name_str
                                 && canon(&gi.target_pattern) == norm_pattern
                         });
                         if is_duplicate {
@@ -5521,9 +8467,27 @@ impl ArenaVisitor for SemanticArena {
                             ));
                             self.emit_trait_diagnostic(td, Some(id));
                         } else {
-                            self.register_generic_impl_legacy(&trait_name_str, &pattern_str, bounds, impl_methods, id);
+                            self.register_generic_impl_legacy(
+                                &trait_name_str,
+                                &pattern_str,
+                                bounds,
+                                impl_methods,
+                                id,
+                            );
                         }
-                    } else if !impl_methods.is_empty() {
+                    } else if !impl_methods.is_empty()
+                        || Self::is_copy_marker_trait(&trait_name_str)
+                    {
+                        // AO-COPY-AUTHORITY-ARENA-NATIVE-01: a method-less
+                        // `تطبيق نسخ_مباشر لـ نوع { }` is the normal form of the
+                        // opt-in marker (ADR-OWNERSHIP-COPY-AUTHORITY-01). The
+                        // `!impl_methods.is_empty()` guard silently dropped it
+                        // in the native arena walk, so a marked all-Copy struct
+                        // stayed Move here while the legacy path copied it —
+                        // measured: `--arena` rejected `متغير ب = أ` with
+                        // UseAfterMove on a marked struct, legacy accepted it
+                        // (`.temp/probe60/copy3*`), breaking acceptance
+                        // criterion 1 (same predicate on both paths).
                         if self.has_trait_impl_legacy(&trait_name_str, &struct_name_str) {
                             let td = crate::trait_diagnostics::TraitDiagnostic::duplicate_impl(
                                 trait_name_str.clone(),
@@ -5531,7 +8495,11 @@ impl ArenaVisitor for SemanticArena {
                             );
                             self.emit_trait_diagnostic(td, Some(id));
                         } else {
-                            self.register_trait_impl_legacy(&trait_name_str, &struct_name_str, impl_methods);
+                            self.register_trait_impl_legacy(
+                                &trait_name_str,
+                                &struct_name_str,
+                                impl_methods,
+                            );
                         }
                     }
                 }
@@ -5544,7 +8512,12 @@ impl ArenaVisitor for SemanticArena {
 
     // ── Expression nodes ──────────────────────────────────────────
 
-    fn visit_identifier(&mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId) -> ((), WalkControl) {
+    fn visit_identifier(
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+    ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
 
         // E0.3.6 gap fixes: magic identifiers that conversion lowers to plain
@@ -5585,7 +8558,15 @@ impl ArenaVisitor for SemanticArena {
 
         if let Some(decl) = self.resolve(name) {
             // P0-C: if this name was narrowed by a pattern match, use the narrowed type
-            let decl_type = if let Some(narrowed) = self.narrowed_pattern_vars.get(&name) {
+            let decl_type = if self.unsafe_extern_symbols.contains(&name)
+                && matches!(arena.get(decl.node), Node::ExternStatement { .. })
+            {
+                // An extern is callable, so its value type is its signature —
+                // tagged unsafe so the call site can enforce the boundary.
+                self.function_registry.get(&name).map(|sig| {
+                    ArenaTypeKind::UnsafeFunction(sig.param_types.clone(), sig.return_type)
+                })
+            } else if let Some(narrowed) = self.narrowed_pattern_vars.get(&name) {
                 Some(narrowed.clone())
             } else {
                 self.node_types.get(&decl.node).cloned()
@@ -5603,7 +8584,10 @@ impl ArenaVisitor for SemanticArena {
                     let mut is_descendant = false;
                     let mut s = Some(own_scope);
                     while let Some(sid) = s {
-                        if sid == decl_scope { is_descendant = true; break; }
+                        if sid == decl_scope {
+                            is_descendant = true;
+                            break;
+                        }
                         s = self.scopes[sid.0].parent;
                     }
                     if !is_descendant {
@@ -5631,13 +8615,36 @@ impl ArenaVisitor for SemanticArena {
                 // RC1: compiler-internal builtin (e.g. ربط_نصوص, مصفوفه_جديده)
                 self.set_node_type(id, builtin_ty);
             } else {
-                let name_str = self.pool.get(name);
-                self.error(format!("متغير غير معرّف: {}", name_str), Some(id));
+                let name_str = self.pool.get(name).to_string();
+                // `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: this name is a real
+                // declaration of the loaded stdlib prelude that this build has no
+                // implementation behind. "متغير غير معرّف" would tell the user to fix
+                // a spelling that is already correct; the honest statement is that
+                // the operation is unsupported, with the same code the legacy
+                // analyzer uses for it (E20024).
+                if self.unsupported_stdlib_names.contains(&name_str) {
+                    self.error_coded(
+                        crate::stdlib_authority::unsupported_message(&name_str),
+                        Some(id),
+                        crate::diagnostic::error_codes::SEM_UNSUPPORTED_STDLIB,
+                    );
+                } else {
+                    self.error(format!("متغير غير معرّف: {}", name_str), Some(id));
+                }
                 self.set_node_type(id, ArenaTypeKind::Unknown);
             }
         } else {
             // Check if it's a named type (for enum variants, struct names)
-            if let Some(&tid) = self.named_types.get(&name) {
+            if self.unsafe_extern_symbols.contains(&name) {
+                if let Some(sig) = self.function_registry.get(&name).cloned() {
+                    self.set_node_type(
+                        id,
+                        ArenaTypeKind::UnsafeFunction(sig.param_types, sig.return_type),
+                    );
+                } else {
+                    self.set_node_type(id, ArenaTypeKind::Unknown);
+                }
+            } else if let Some(&tid) = self.named_types.get(&name) {
                 if let Some(ty) = self.types.get(tid.0) {
                     self.set_node_type(id, ty.clone());
                 } else {
@@ -5647,54 +8654,115 @@ impl ArenaVisitor for SemanticArena {
                 // RC1: compiler-internal builtin (e.g. ربط_نصوص, مصفوفه_جديده)
                 self.set_node_type(id, builtin_ty);
             } else {
-                let name_str = self.pool.get(name);
-                self.error(format!("متغير غير معرّف: {}", name_str), Some(id));
+                let name_str = self.pool.get(name).to_string();
+                // `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: this name is a real
+                // declaration of the loaded stdlib prelude that this build has no
+                // implementation behind. "متغير غير معرّف" would tell the user to fix
+                // a spelling that is already correct; the honest statement is that
+                // the operation is unsupported, with the same code the legacy
+                // analyzer uses for it (E20024).
+                if self.unsupported_stdlib_names.contains(&name_str) {
+                    self.error_coded(
+                        crate::stdlib_authority::unsupported_message(&name_str),
+                        Some(id),
+                        crate::diagnostic::error_codes::SEM_UNSUPPORTED_STDLIB,
+                    );
+                } else {
+                    self.error(format!("متغير غير معرّف: {}", name_str), Some(id));
+                }
                 self.set_node_type(id, ArenaTypeKind::Unknown);
             }
         }
         ((), WalkControl::Continue)
     }
 
-    fn visit_number_literal(&mut self, _arena: &Arena<Node>, id: NodeId, _value: i64) -> ((), WalkControl) {
+    fn visit_number_literal(
+        &mut self,
+        _arena: &Arena<Node>,
+        id: NodeId,
+        _value: i64,
+    ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.set_node_type(id, ArenaTypeKind::Number);
         ((), WalkControl::Continue)
     }
 
-    fn visit_float_literal(&mut self, _arena: &Arena<Node>, id: NodeId, _value: f64) -> ((), WalkControl) {
+    fn visit_float_literal(
+        &mut self,
+        _arena: &Arena<Node>,
+        id: NodeId,
+        _value: f64,
+    ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.set_node_type(id, ArenaTypeKind::Float);
         ((), WalkControl::Continue)
     }
 
-    fn visit_string_literal(&mut self, _arena: &Arena<Node>, id: NodeId, _value: SymbolId) -> ((), WalkControl) {
+    fn visit_string_literal(
+        &mut self,
+        _arena: &Arena<Node>,
+        id: NodeId,
+        _value: SymbolId,
+    ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.set_node_type(id, ArenaTypeKind::Str);
         ((), WalkControl::Continue)
     }
 
-    fn visit_bool_literal(&mut self, _arena: &Arena<Node>, id: NodeId, _value: bool) -> ((), WalkControl) {
+    fn visit_bool_literal(
+        &mut self,
+        _arena: &Arena<Node>,
+        id: NodeId,
+        _value: bool,
+    ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.set_node_type(id, ArenaTypeKind::Boolean);
         ((), WalkControl::Continue)
     }
 
-    fn visit_char_literal(&mut self, _arena: &Arena<Node>, id: NodeId, _value: char) -> ((), WalkControl) {
+    fn visit_char_literal(
+        &mut self,
+        _arena: &Arena<Node>,
+        id: NodeId,
+        _value: char,
+    ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.set_node_type(id, ArenaTypeKind::Char);
         ((), WalkControl::Continue)
     }
 
     fn visit_block_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, statements: &[NodeId],
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        statements: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
-        for &s in statements { self.visit_node(arena, s); }
+        for &s in statements {
+            self.visit_node(arena, s);
+        }
+        ((), WalkControl::Continue)
+    }
+
+    fn visit_unsafe_block_statement(
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        body: NodeId,
+    ) -> ((), WalkControl) {
+        self.node_scopes.insert(id, self.current_scope);
+        let saved = self.unsafe_depth;
+        self.unsafe_depth = saved.saturating_add(1);
+        self.visit_node(arena, body);
+        self.unsafe_depth = saved;
         ((), WalkControl::Continue)
     }
 
     fn visit_expression_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, expression: NodeId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        expression: NodeId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, expression);
@@ -5705,7 +8773,10 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_return_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, value: Option<NodeId>,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        value: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         if let Some(v) = value {
@@ -5715,7 +8786,11 @@ impl ArenaVisitor for SemanticArena {
                 self.set_node_type(id, vt.clone());
                 // Phase 3: Check return type matches function return type
                 if let Some(expected_ret) = self.current_function_return {
-                    let expected = self.types.get(expected_ret.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                    let expected = self
+                        .types
+                        .get(expected_ret.0)
+                        .cloned()
+                        .unwrap_or(ArenaTypeKind::Unknown);
                     self.check_type_compatible(&expected, &vt, Some(id));
                 }
             }
@@ -5723,12 +8798,19 @@ impl ArenaVisitor for SemanticArena {
             self.set_node_type(id, ArenaTypeKind::Void);
             // Check void return matches function return type
             if let Some(expected_ret) = self.current_function_return {
-                let expected = self.types.get(expected_ret.0).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let expected = self
+                    .types
+                    .get(expected_ret.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
                 if expected != ArenaTypeKind::Void && expected != ArenaTypeKind::Unknown {
-                    self.error(format!(
-                        "الدالة تتوقع قيمة مرجعة من النوع {:?} ولكن تم استخدام رجع بدون قيمة",
-                        expected
-                    ), Some(id));
+                    self.error(
+                        format!(
+                            "الدالة تتوقع قيمة مرجعة من النوع {:?} ولكن تم استخدام رجع بدون قيمة",
+                            expected
+                        ),
+                        Some(id),
+                    );
                 }
             }
         }
@@ -5736,8 +8818,12 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_if_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, condition: NodeId,
-        consequence: NodeId, alternative: Option<NodeId>,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        condition: NodeId,
+        consequence: NodeId,
+        alternative: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, condition);
@@ -5748,14 +8834,20 @@ impl ArenaVisitor for SemanticArena {
         }
         self.push_scope();
         self.visit_node(arena, consequence);
-        if let Some(a) = alternative { self.visit_node(arena, a); }
+        if let Some(a) = alternative {
+            self.visit_node(arena, a);
+        }
         self.pop_scope();
         ((), WalkControl::Continue)
     }
 
     fn visit_if_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId, condition: NodeId,
-        consequence: NodeId, alternative: Option<NodeId>,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        condition: NodeId,
+        consequence: NodeId,
+        alternative: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, condition);
@@ -5766,35 +8858,68 @@ impl ArenaVisitor for SemanticArena {
         }
         self.push_scope();
         self.visit_node(arena, consequence);
-        if let Some(a) = alternative { self.visit_node(arena, a); }
+        if let Some(a) = alternative {
+            self.visit_node(arena, a);
+        }
         self.pop_scope();
         ((), WalkControl::Continue)
     }
 
     fn visit_match_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId, value: NodeId, arms: &[NodeId],
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        value: NodeId,
+        arms: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, value);
-        for &a in arms { self.visit_node(arena, a); }
+        let pushed_discriminant = if let Some(ty) = self.node_types.get(&value).cloned() {
+            self.match_discriminant_stack.push(ty);
+            true
+        } else {
+            false
+        };
+        for &a in arms {
+            self.visit_node(arena, a);
+        }
+        if pushed_discriminant {
+            self.match_discriminant_stack.pop();
+        }
         ((), WalkControl::Continue)
     }
 
     fn visit_match_arm(
-        &mut self, arena: &Arena<Node>, id: NodeId, pattern: NodeId,
-        _guard: Option<NodeId>, body: NodeId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        pattern: NodeId,
+        guard: Option<NodeId>,
+        body: NodeId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
+        let saved_narrowed = std::mem::take(&mut self.narrowed_pattern_vars);
         self.push_scope();
         self.visit_node(arena, pattern);
+        if let Some(discriminant_type) = self.match_discriminant_stack.last().cloned() {
+            self.narrow_pattern_bindings(arena, pattern, &discriminant_type);
+        }
+        if let Some(guard) = guard {
+            self.visit_node(arena, guard);
+        }
         self.visit_node(arena, body);
         self.pop_scope();
+        self.narrowed_pattern_vars = saved_narrowed;
         ((), WalkControl::Continue)
     }
 
     fn visit_switch_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, discriminant: NodeId,
-        arms: &[NodeId], default: Option<NodeId>,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        discriminant: NodeId,
+        arms: &[NodeId],
+        default: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, discriminant);
@@ -5809,7 +8934,9 @@ impl ArenaVisitor for SemanticArena {
             self.visit_node(arena, value_id);
             let arm_type = self.node_types.get(&value_id).cloned();
             if let (Some(dt), Some(at)) = (disc_type.clone(), arm_type) {
-                let skippable = |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
+                let skippable = |k: &ArenaTypeKind| {
+                    matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_))
+                };
                 if !skippable(&dt) && !skippable(&at) && dt != at {
                     self.error(format!(
                         "\u{0646}\u{0648}\u{0639} \u{0642}\u{064a}\u{0645}\u{0629} \u{0627}\u{0644}\u{062d}\u{0627}\u{0644}\u{0629} '{:?}' \u{0644}\u{0627} \u{064a}\u{062a}\u{0637}\u{0627}\u{0628}\u{0642} \u{0645}\u{0639} \u{0646}\u{0648}\u{0639} \u{0627}\u{0644}\u{0645}\u{062d}\u{062f}\u{062f} '{:?}'",
@@ -5840,9 +8967,7 @@ impl ArenaVisitor for SemanticArena {
         ((), WalkControl::Continue)
     }
 
-    fn visit_break_statement(
-        &mut self, _arena: &Arena<Node>, id: NodeId,
-    ) -> ((), WalkControl) {
+    fn visit_break_statement(&mut self, _arena: &Arena<Node>, id: NodeId) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         if !self.in_loop {
             self.error(
@@ -5853,9 +8978,7 @@ impl ArenaVisitor for SemanticArena {
         ((), WalkControl::Continue)
     }
 
-    fn visit_continue_statement(
-        &mut self, _arena: &Arena<Node>, id: NodeId,
-    ) -> ((), WalkControl) {
+    fn visit_continue_statement(&mut self, _arena: &Arena<Node>, id: NodeId) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         if !self.in_loop {
             self.error(
@@ -5867,8 +8990,11 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_conditional_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId,
-        discriminant: Option<NodeId>, branches: &[ConditionalBranch],
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        discriminant: Option<NodeId>,
+        branches: &[ConditionalBranch],
         default: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
@@ -5894,10 +9020,13 @@ impl ArenaVisitor for SemanticArena {
         let mut invalid_bindings: Vec<SymbolId> = Vec::new();
         if is_match {
             if let Some(dt) = disc_type.clone() {
-                let skippable = |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
+                let skippable = |k: &ArenaTypeKind| {
+                    matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_))
+                };
                 if !skippable(&dt) {
-                    let (pat_diags, invalid_names) =
-                        crate::match_checker::validate_match_patterns(&dt, branches, arena, &self.pool);
+                    let (pat_diags, invalid_names) = crate::match_checker::validate_match_patterns(
+                        &dt, branches, arena, &self.pool,
+                    );
                     for d in pat_diags {
                         self.error(d.message, d.node);
                     }
@@ -5934,14 +9063,22 @@ impl ArenaVisitor for SemanticArena {
                 self.push_scope();
                 if let ConditionalBranchKind::IfLet(name, init) = &branch.kind {
                     let _ = self.visit_node(arena, *init);
-                    let init_type = self.node_types.get(init).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                    let init_type = self
+                        .node_types
+                        .get(init)
+                        .cloned()
+                        .unwrap_or(ArenaTypeKind::Unknown);
                     let inner_kind = match init_type {
-                        ArenaTypeKind::Optional(inner_tid) => {
-                            self.types.get(inner_tid.0).cloned().unwrap_or(ArenaTypeKind::Unknown)
-                        }
-                        ArenaTypeKind::Result(ok_tid, _) => {
-                            self.types.get(ok_tid.0).cloned().unwrap_or(ArenaTypeKind::Unknown)
-                        }
+                        ArenaTypeKind::Optional(inner_tid) => self
+                            .types
+                            .get(inner_tid.0)
+                            .cloned()
+                            .unwrap_or(ArenaTypeKind::Unknown),
+                        ArenaTypeKind::Result(ok_tid, _) => self
+                            .types
+                            .get(ok_tid.0)
+                            .cloned()
+                            .unwrap_or(ArenaTypeKind::Unknown),
                         ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_) => {
                             ArenaTypeKind::Unknown
                         }
@@ -5964,16 +9101,17 @@ impl ArenaVisitor for SemanticArena {
                     if let Some(ct) = ct {
                         self.check_condition_boolean(&ct, Some(*c));
                     }
-                },
-                ConditionalBranchKind::IfLet(_name, _init) => {},
-                ConditionalBranchKind::Pattern(_) => {},
+                }
+                ConditionalBranchKind::IfLet(_name, _init) => {}
+                ConditionalBranchKind::Pattern(_) => {}
                 ConditionalBranchKind::SwitchValue(v) => {
                     let _ = self.visit_node(arena, *v);
                     if is_switch {
                         let arm_type = self.node_types.get(v).cloned();
                         if let (Some(dt), Some(at)) = (disc_type.clone(), arm_type) {
-                            let skippable =
-                                |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
+                            let skippable = |k: &ArenaTypeKind| {
+                                matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_))
+                            };
                             if !skippable(&dt) && !skippable(&at) && dt != at {
                                 self.error(format!(
                                     "\u{0646}\u{0648}\u{0639} \u{0642}\u{064a}\u{0645}\u{0629} \u{0627}\u{0644}\u{062d}\u{0627}\u{0644}\u{0629} '{:?}' \u{0644}\u{0627} \u{064a}\u{062a}\u{0637}\u{0627}\u{0628}\u{0642} \u{0645}\u{0639} \u{0646}\u{0648}\u{0639} \u{0627}\u{0644}\u{0645}\u{062d}\u{062f}\u{062f} '{:?}'",
@@ -5981,7 +9119,10 @@ impl ArenaVisitor for SemanticArena {
                                 ), Some(branch.consequence));
                             }
                         }
-                        if let Node::NumberLiteral { value: case_val, .. } = arena.get(*v) {
+                        if let Node::NumberLiteral {
+                            value: case_val, ..
+                        } = arena.get(*v)
+                        {
                             let case_val = *case_val;
                             if seen_case_values.contains(&case_val) {
                                 self.error(format!(
@@ -5992,8 +9133,8 @@ impl ArenaVisitor for SemanticArena {
                             seen_case_values.push(case_val);
                         }
                     }
-                },
-                ConditionalBranchKind::Default => {},
+                }
+                ConditionalBranchKind::Default => {}
             }
             self.push_scope();
             let _ = self.visit_node(arena, branch.consequence);
@@ -6015,11 +9156,17 @@ impl ArenaVisitor for SemanticArena {
         // ── E4-P2: Match exhaustiveness for normalized MatchExpression ──
         if is_match {
             if let Some(dt) = disc_type.clone() {
-                let skippable = |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
+                let skippable = |k: &ArenaTypeKind| {
+                    matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_))
+                };
                 if !skippable(&dt) {
                     let has_default = default.is_some();
                     let pattern_diags = crate::match_checker::check_match_conditional(
-                        &dt, branches, has_default, arena, &self.pool,
+                        &dt,
+                        branches,
+                        has_default,
+                        arena,
+                        &self.pool,
                     );
                     for d in pattern_diags {
                         self.error(d.message, d.node);
@@ -6050,14 +9197,17 @@ impl ArenaVisitor for SemanticArena {
                         for bid in &pattern_bodies {
                             let rt = self.arm_result_type(arena, *bid);
                             if let Some(k) = rt {
-                                if !matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
+                                if !matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_))
+                                {
                                     returning_types.push(k);
                                     returning_nodes.push(*bid);
                                 }
                             }
                         }
-                        let type_diags =
-                            crate::match_checker::check_arm_types(&returning_types, &returning_nodes);
+                        let type_diags = crate::match_checker::check_arm_types(
+                            &returning_types,
+                            &returning_nodes,
+                        );
                         for d in type_diags {
                             self.error(d.message, d.node);
                         }
@@ -6070,12 +9220,15 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_loop_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId, kind: LoopKind,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        kind: LoopKind,
         body: NodeId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         match kind {
-            LoopKind::Loop => {},
+            LoopKind::Loop => {}
             LoopKind::While(c) => {
                 let _ = self.visit_node(arena, c);
                 // Phase 3: Check condition is boolean
@@ -6083,12 +9236,14 @@ impl ArenaVisitor for SemanticArena {
                 if let Some(ct) = ct {
                     self.check_condition_boolean(&ct, Some(c));
                 }
-            },
-            LoopKind::Repeat(count) => { let _ = self.visit_node(arena, count); },
+            }
+            LoopKind::Repeat(count) => {
+                let _ = self.visit_node(arena, count);
+            }
             LoopKind::For(var, iter) => {
                 let _ = self.visit_node(arena, var);
                 let _ = self.visit_node(arena, iter);
-            },
+            }
         }
         self.push_scope();
         let old_loop = self.in_loop;
@@ -6100,7 +9255,11 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_while_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, condition: NodeId, body: NodeId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        condition: NodeId,
+        body: NodeId,
     ) -> ((), WalkControl) {
         self.push_scope();
         let old_loop = self.in_loop;
@@ -6118,8 +9277,13 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_for_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, variable: NodeId,
-        iterable: NodeId, end: NodeId, body: NodeId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        variable: NodeId,
+        iterable: NodeId,
+        end: NodeId,
+        body: NodeId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.push_scope();
@@ -6139,8 +9303,13 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_c_style_for_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, init: Option<NodeId>,
-        condition: Option<NodeId>, update: Option<NodeId>, body: NodeId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        init: Option<NodeId>,
+        condition: Option<NodeId>,
+        update: Option<NodeId>,
+        body: NodeId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         if let Some(init) = init {
@@ -6166,7 +9335,12 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_call_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId, function: NodeId, arguments: &[NodeId], generic_args: &[NodeId],
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        function: NodeId,
+        arguments: &[NodeId],
+        generic_args: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
 
@@ -6182,15 +9356,19 @@ impl ArenaVisitor for SemanticArena {
             if callee == "نجاح" || callee == "فشل" {
                 if arguments.len() != 1 {
                     self.error(
-                        format!("إنشاء '{}' يتطلب وسيطاً واحداً وجد {}",
-                            callee, arguments.len()),
+                        format!(
+                            "إنشاء '{}' يتطلب وسيطاً واحداً وجد {}",
+                            callee,
+                            arguments.len()
+                        ),
                         Some(id),
                     );
                 }
                 if let Some(payload) = arguments.first() {
                     self.visit_node(arena, *payload);
                 }
-                let payload_tid = arguments.first()
+                let payload_tid = arguments
+                    .first()
                     .and_then(|a| self.node_types.get(a))
                     .cloned()
                     .unwrap_or(ArenaTypeKind::Unknown);
@@ -6213,7 +9391,8 @@ impl ArenaVisitor for SemanticArena {
         let loop_callee = match arena.get(function) {
             Node::Identifier { name, .. } => {
                 let callee = self.pool.get(*name);
-                callee == "\u{0628}\u{064a}\u{0646}\u{0645}\u{0627}" || callee == "\u{0643}\u{0631}\u{0631}"
+                callee == "\u{0628}\u{064a}\u{0646}\u{0645}\u{0627}"
+                    || callee == "\u{0643}\u{0631}\u{0631}"
             }
             _ => false,
         };
@@ -6250,12 +9429,28 @@ impl ArenaVisitor for SemanticArena {
         }
 
         // Collect argument types (clone to avoid borrow conflicts)
-        let arg_types: Vec<ArenaTypeKind> = arguments.iter()
-            .map(|a| self.node_types.get(a).cloned().unwrap_or(ArenaTypeKind::Unknown))
+        let arg_types: Vec<ArenaTypeKind> = arguments
+            .iter()
+            .map(|a| {
+                self.node_types
+                    .get(a)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown)
+            })
             .collect();
 
+        // Debt-002 raw element access. Runs here — before the callee's declared
+        // type is consulted — because the access is decided by the name, and an
+        // unregistered callee kind must not exempt it. See
+        // `check_raw_element_access_guard`.
+        self.check_raw_element_access_guard(arena, function, &arg_types, id);
+        // The raw read's result type, so a nested read used as a store value is
+        // judged by the element it produces rather than as Unknown.
+        self.infer_raw_read_result_type(arena, function, &arg_types, id);
+
         // Collect explicit generic type argument names (e.g., ["عدد", "نص"] from foo<عدد, نص>(x, y))
-        let explicit_type_arg_names: Vec<String> = generic_args.iter()
+        let explicit_type_arg_names: Vec<String> = generic_args
+            .iter()
             .filter_map(|ga| {
                 if let Node::Identifier { name, .. } = arena.get(*ga) {
                     Some(self.pool.get(*name).to_string())
@@ -6265,6 +9460,60 @@ impl ArenaVisitor for SemanticArena {
             })
             .collect();
 
+        // AO-ARENA-TRAIT-PRINT-01: a free display call on a concrete aggregate
+        // is resolved through the designated printable trait implementation.
+        // Primitive display remains on the existing runtime sentinel path.
+        if let Node::Identifier { name: fn_name, .. } = arena.get(function) {
+            let callee_name = self.pool.get(*fn_name).to_string();
+            let is_shadowed_by_user_function = self.declared_function_symbols.contains(fn_name);
+            if callee_name == "اطبع"
+                && arguments.len() == 1
+                && !is_shadowed_by_user_function
+            {
+                if let Some(ArenaTypeKind::Struct(type_sym, _)) = arg_types.first() {
+                    let concrete_type_name = self.pool.get(*type_sym).to_string();
+                    let impl_method = self
+                        .lookup_trait_impl_legacy("قابل_للطباعة", &concrete_type_name)
+                        .and_then(|methods| methods.get("اطبع").cloned());
+                    if let Some((params, ret)) = impl_method {
+                        if params.len() != 1 {
+                            self.error(
+                                format!(
+                                    "توقيع قابل_للطباعة::اطبع للنوع '{}' يجب أن يستقبل ذات فقط",
+                                    concrete_type_name
+                                ),
+                                Some(id),
+                            );
+                        } else {
+                            let expected_tid = self.shahin_type_to_type_id(&params[0]);
+                            if let Some(expected) = self.types.get(expected_tid.0).cloned() {
+                                self.check_type_compatible(
+                                    &expected,
+                                    &arg_types[0],
+                                    Some(arguments[0]),
+                                );
+                            }
+                            let return_tid = self.shahin_type_to_type_id(&ret);
+                            let return_kind = self
+                                .types
+                                .get(return_tid.0)
+                                .cloned()
+                                .unwrap_or(ArenaTypeKind::Unknown);
+                            self.set_node_type(id, return_kind);
+                        }
+                    } else {
+                        self.error(
+                            format!(
+                                "النوع '{}' لا يملك تنفيذاً صالحاً لـ قابل_للطباعة::اطبع",
+                                concrete_type_name
+                            ),
+                            Some(id),
+                        );
+                    }
+                }
+            }
+        }
+
         // Check for generic function call
         if let Node::Identifier { name: fn_name, .. } = arena.get(function) {
             // Clone fn_name immediately — we need owned copies to avoid holding an immutable borrow of
@@ -6272,8 +9521,12 @@ impl ArenaVisitor for SemanticArena {
             let fn_name_str: String = self.pool.get(*fn_name).to_string();
             if self.has_generic_function_legacy(&fn_name_str) {
                 // I11.0.5 Phase 4.4B.1: Use FunctionId instead of FunctionName
-                let function_id = self.symbols.lookup(&fn_name_str, crate::symbol_identity::SymbolKind::Function, None);
-                
+                let function_id = self.symbols.lookup(
+                    &fn_name_str,
+                    crate::symbol_identity::SymbolKind::Function,
+                    None,
+                );
+
                 // ADV05-b FIX: validate generic arity — explicit or inferred.
                 if let Some(infos) = self.generic_functions.get(&fn_name_str) {
                     let expected = infos.len();
@@ -6282,7 +9535,9 @@ impl ArenaVisitor for SemanticArena {
                     // must be diagnosed (legacy behavior); the value-arg count
                     // is stored separately because GenericParamInfo tracks only
                     // type/const params.
-                    if let Some(&declared_value_params) = self.generic_function_value_arity.get(&fn_name_str) {
+                    if let Some(&declared_value_params) =
+                        self.generic_function_value_arity.get(&fn_name_str)
+                    {
                         let actual_value_args = arguments.len();
                         if actual_value_args > declared_value_params {
                             let msg = format!(
@@ -6292,18 +9547,31 @@ impl ArenaVisitor for SemanticArena {
                             self.error(msg, Some(id));
                         }
                     }
-                    if !explicit_type_arg_names.is_empty() && explicit_type_arg_names.len() != expected {
+                    if !explicit_type_arg_names.is_empty()
+                        && explicit_type_arg_names.len() != expected
+                    {
                         // Turbofish arity mismatch (e.g. foo::<عدد, نص>(x) for fn foo<ت>(x))
                         let msg = format!(
                             "الدالة '{}' تتطلب {} معاملات نوع صريحة لكن تم تقديم {}",
-                            fn_name_str, expected, explicit_type_arg_names.len()
+                            fn_name_str,
+                            expected,
+                            explicit_type_arg_names.len()
                         );
                         self.error(msg, Some(id));
                     } else if !explicit_type_arg_names.is_empty() {
                         // Explicit arity matches — use the explicit map
-                        let param_map = self.build_param_name_map_from_type_names(arena, *fn_name, &explicit_type_arg_names);
+                        let param_map = self.build_param_name_map_from_type_names(
+                            arena,
+                            *fn_name,
+                            &explicit_type_arg_names,
+                        );
                         if !param_map.is_empty() {
-                            self.push_generic_instantiation(&fn_name_str, function_id, param_map, id);
+                            self.push_generic_instantiation(
+                                &fn_name_str,
+                                function_id,
+                                param_map,
+                                id,
+                            );
                         }
                     } else {
                         // Inference path: check all params were resolved.
@@ -6315,14 +9583,16 @@ impl ArenaVisitor for SemanticArena {
                         // as the coded SEMANTIC diagnostic E20018 and the partial
                         // instantiation is NOT pushed — it must never reach MIR.
                         let param_map = self.build_param_name_map(arena, *fn_name, &arg_types);
-                        let deferred = self.deferred_typevar_param_count(arena, *fn_name, &arg_types);
+                        let deferred =
+                            self.deferred_typevar_param_count(arena, *fn_name, &arg_types);
                         // A3 [M-3]: an invalid mapping value (Void/سائل/غير_معروف
                         // from a Function or Unknown argument) is not a concrete
                         // type — it must be reported as E20018, never passed to
                         // ArenaToMir as a bogus specialization (and never the
                         // legacy English "Could not resolve concrete types").
-                        let has_invalid_mapping_value =
-                            param_map.iter().any(|(_, ty)| ty == "خلاء" || ty == "غير_معروف");
+                        let has_invalid_mapping_value = param_map
+                            .iter()
+                            .any(|(_, ty)| ty == "خلاء" || ty == "غير_معروف");
                         if param_map.len() + deferred < expected || has_invalid_mapping_value {
                             let msg = format!(
                                 "لا يمكن استنتاج جميع المعاملات العامة للدالة '{}' — مطلوب {} لكن تم استنتاج {}",
@@ -6339,11 +9609,23 @@ impl ArenaVisitor for SemanticArena {
                                 if !eqs.is_empty() {
                                     if let Some(infos) = self.generic_functions.get(&fn_name_str) {
                                         for (a_vid, b_vid) in eqs {
-                                            let a_name = infos.iter().find(|i| &i.type_var == a_vid).map(|i| i.name.as_str());
-                                            let b_name = infos.iter().find(|i| &i.type_var == b_vid).map(|i| i.name.as_str());
+                                            let a_name = infos
+                                                .iter()
+                                                .find(|i| &i.type_var == a_vid)
+                                                .map(|i| i.name.as_str());
+                                            let b_name = infos
+                                                .iter()
+                                                .find(|i| &i.type_var == b_vid)
+                                                .map(|i| i.name.as_str());
                                             if let (Some(an), Some(bn)) = (a_name, b_name) {
-                                                let a_ty = param_map.iter().find(|(n, _)| n == an).map(|(_, ty)| ty.as_str());
-                                                let b_ty = param_map.iter().find(|(n, _)| n == bn).map(|(_, ty)| ty.as_str());
+                                                let a_ty = param_map
+                                                    .iter()
+                                                    .find(|(n, _)| n == an)
+                                                    .map(|(_, ty)| ty.as_str());
+                                                let b_ty = param_map
+                                                    .iter()
+                                                    .find(|(n, _)| n == bn)
+                                                    .map(|(_, ty)| ty.as_str());
                                                 if let (Some(at), Some(bt)) = (a_ty, b_ty) {
                                                     if at != bt {
                                                         let msg = format!(
@@ -6361,18 +9643,31 @@ impl ArenaVisitor for SemanticArena {
                                 }
                             }
                             if !violates_constraint {
-                                self.push_generic_instantiation(&fn_name_str, function_id, param_map.clone(), id);
+                                self.push_generic_instantiation(
+                                    &fn_name_str,
+                                    function_id,
+                                    param_map.clone(),
+                                    id,
+                                );
                                 // E17 P5/AC-5: propagate solved return type to the call node
                                 // so `متغير ن: نص = جمع(10,20)` can be diagnosed.
-                                if let Some(&ret_vid) = self.inferred_return_typevar.get(&fn_name_str) {
+                                if let Some(&ret_vid) =
+                                    self.inferred_return_typevar.get(&fn_name_str)
+                                {
                                     if let Some(infos) = self.generic_functions.get(&fn_name_str) {
-                                        if let Some(ret_info) = infos.iter().find(|i| i.type_var == ret_vid) {
-                                            if let Some((_, ret_ty_name)) = param_map.iter().find(|(n, _)| n == &ret_info.name) {
+                                        if let Some(ret_info) =
+                                            infos.iter().find(|i| i.type_var == ret_vid)
+                                        {
+                                            if let Some((_, ret_ty_name)) =
+                                                param_map.iter().find(|(n, _)| n == &ret_info.name)
+                                            {
                                                 let ret_kind = match ret_ty_name.as_str() {
                                                     "عدد" | "Number" => ArenaTypeKind::Number,
                                                     "نص" | "Str" | "String" => ArenaTypeKind::Str,
                                                     "عائم" | "Float" => ArenaTypeKind::Float,
-                                                    "منطق" | "Bool" | "Boolean" => ArenaTypeKind::Boolean,
+                                                    "منطق" | "Bool" | "Boolean" => {
+                                                        ArenaTypeKind::Boolean
+                                                    }
                                                     _ => ArenaTypeKind::Unknown,
                                                 };
                                                 if !matches!(ret_kind, ArenaTypeKind::Unknown) {
@@ -6391,12 +9686,76 @@ impl ArenaVisitor for SemanticArena {
 
         // Try to resolve function return type (fallback for non-inferred / already-typed calls)
         // For E17 inferred calls we already set the node type above; keep this as fallback.
-        let func_type = self.node_types.get(&function).cloned().unwrap_or(ArenaTypeKind::Unknown);
+        let func_type = self
+            .node_types
+            .get(&function)
+            .cloned()
+            .unwrap_or(ArenaTypeKind::Unknown);
+
+        // A builtin identifier's value type is its *return* type: the registry
+        // stores signatures, not first-class function values. For a builtin
+        // whose result is a raw address (`حجز`), that collides with the
+        // call-through-pointer arm below. The call is a direct builtin call,
+        // not an indirect one, so resolve it from the registry signature.
+        let builtin_callee_return = match arena.get(function) {
+            Node::Identifier { name, .. } if self.builtin_symbols.contains(name) => self
+                .function_registry
+                .get(name)
+                .and_then(|sig| self.types.get(sig.return_type.0).cloned()),
+            _ => None,
+        };
 
         let return_type = match func_type {
-            ArenaTypeKind::Function(_, ret_tid) => {
-                self.types.get(ret_tid.0).cloned().unwrap_or(ArenaTypeKind::Unknown)
-            },
+            // An extern callee is only reachable through `غير_آمن`: the value's
+            // type records the boundary so it cannot be bypassed by aliasing
+            // the function under a different binding.
+            ArenaTypeKind::UnsafeFunction(params, ret_tid) => {
+                if self.unsafe_depth == 0 {
+                    self.error(
+                        "Calling an extern function requires an explicit unsafe block".to_string(),
+                        Some(id),
+                    );
+                }
+                if params.len() != arguments.len() {
+                    self.error(
+                        format!(
+                            "Extern function expects {} arguments but received {}",
+                            params.len(),
+                            arguments.len()
+                        ),
+                        Some(id),
+                    );
+                }
+                for (i, expected_tid) in params.iter().enumerate() {
+                    if let (Some(expected), Some(actual)) =
+                        (self.types.get(expected_tid.0).cloned(), arg_types.get(i))
+                    {
+                        self.check_type_compatible(&expected, actual, Some(arguments[i]));
+                    }
+                }
+                self.types
+                    .get(ret_tid.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown)
+            }
+            ArenaTypeKind::Function(_, ret_tid) => self
+                .types
+                .get(ret_tid.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown),
+            ArenaTypeKind::Pointer(_) if builtin_callee_return.is_some() => {
+                builtin_callee_return.clone().unwrap()
+            }
+            ArenaTypeKind::Pointer(_) => {
+                if self.unsafe_depth == 0 {
+                    self.error(
+                        "Calling through a raw function pointer requires an explicit unsafe block"
+                            .to_string(),
+                        Some(id),
+                    );
+                }
+                ArenaTypeKind::Unknown
+            }
             // Try to look up by function name in the registry
             _ => {
                 if let Node::Identifier { name, .. } = arena.get(function) {
@@ -6406,22 +9765,32 @@ impl ArenaVisitor for SemanticArena {
                         let expected_count = sig.param_types.len();
                         let actual_count = arguments.len();
                         if expected_count != actual_count && !self.builtin_symbols.contains(name) {
-                            self.error(format!(
-                                "عدد المعاملات غير صحيح: الدالة '{}' توقع {} لكن وجد {}",
-                                self.pool.get(*name), expected_count, actual_count
-                            ), Some(id));
+                            self.error(
+                                format!(
+                                    "عدد المعاملات غير صحيح: الدالة '{}' توقع {} لكن وجد {}",
+                                    self.pool.get(*name),
+                                    expected_count,
+                                    actual_count
+                                ),
+                                Some(id),
+                            );
                         } else {
                             // Check each argument type against parameter type
                             for (i, &arg_id) in arguments.iter().enumerate() {
                                 if let Some(&expected_tid) = sig.param_types.get(i) {
                                     let expected = self.types.get(expected_tid.0).cloned();
-                                    if let (Some(expected), Some(actual)) = (expected, arg_types.get(i)) {
+                                    if let (Some(expected), Some(actual)) =
+                                        (expected, arg_types.get(i))
+                                    {
                                         self.check_type_compatible(&expected, actual, Some(arg_id));
                                     }
                                 }
                             }
                         }
-                        self.types.get(sig.return_type.0).cloned().unwrap_or(ArenaTypeKind::Unknown)
+                        self.types
+                            .get(sig.return_type.0)
+                            .cloned()
+                            .unwrap_or(ArenaTypeKind::Unknown)
                     } else {
                         ArenaTypeKind::Unknown
                     }
@@ -6448,16 +9817,28 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_infix_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId, left: NodeId,
-        operator: SymbolId, right: NodeId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        left: NodeId,
+        operator: SymbolId,
+        right: NodeId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, left);
         self.visit_node(arena, right);
 
         let op_str = self.pool_str(operator).to_string();
-        let lt = self.node_types.get(&left).cloned().unwrap_or(ArenaTypeKind::Unknown);
-        let rt = self.node_types.get(&right).cloned().unwrap_or(ArenaTypeKind::Unknown);
+        let lt = self
+            .node_types
+            .get(&left)
+            .cloned()
+            .unwrap_or(ArenaTypeKind::Unknown);
+        let rt = self
+            .node_types
+            .get(&right)
+            .cloned()
+            .unwrap_or(ArenaTypeKind::Unknown);
         let lt_is_num = lt.is_numeric();
         let rt_is_num = rt.is_numeric();
         let lt_is_bool = lt == ArenaTypeKind::Boolean;
@@ -6471,7 +9852,7 @@ impl ArenaVisitor for SemanticArena {
                 if !lt_unresolved {
                     self.check_type_compatible(&lt, &rt, Some(id));
                 }
-            },
+            }
             "+" => {
                 let lt_is_str = lt == ArenaTypeKind::Str;
                 let rt_is_str = rt == ArenaTypeKind::Str;
@@ -6482,38 +9863,57 @@ impl ArenaVisitor for SemanticArena {
                 } else if lt_unresolved || rt_unresolved {
                     // Leniency for unresolved types (TypeVar / Unknown)
                 } else {
-                    self.error(format!("العملية '+' غير صالحة بين {:?} و {:?}", lt, rt), Some(id));
+                    self.error(
+                        format!("العملية '+' غير صالحة بين {:?} و {:?}", lt, rt),
+                        Some(id),
+                    );
                 }
-            },
+            }
             "-" | "*" | "/" | "%" => {
                 if !lt_is_num && !lt_unresolved {
-                    self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, lt), Some(left));
+                    self.error(
+                        format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, lt),
+                        Some(left),
+                    );
                 }
                 if !rt_is_num && !rt_unresolved {
-                    self.error(format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, rt), Some(right));
+                    self.error(
+                        format!("العملية '{}' تتطلب أرقاماً وليس {:?}", op_str, rt),
+                        Some(right),
+                    );
                 }
-            },
+            }
             "==" | "!=" | "<" | ">" | "<=" | ">=" => {
                 if !lt_unresolved && !rt_unresolved && lt != rt {
                     if !(lt_is_num && rt_is_num) {
                         self.error(format!("لا يمكن مقارنة {:?} مع {:?}", lt, rt), Some(id));
                     }
                 }
-            },
+            }
             "و" | "&&" | "أو" | "||" => {
                 if !lt_is_bool && !lt_unresolved {
-                    self.error(format!("العملية '{}' تتطلب قيماً منطقية وليس {:?}", op_str, lt), Some(left));
+                    self.error(
+                        format!("العملية '{}' تتطلب قيماً منطقية وليس {:?}", op_str, lt),
+                        Some(left),
+                    );
                 }
                 if !rt_is_bool && !rt_unresolved {
-                    self.error(format!("العملية '{}' تتطلب قيماً منطقية وليس {:?}", op_str, rt), Some(right));
+                    self.error(
+                        format!("العملية '{}' تتطلب قيماً منطقية وليس {:?}", op_str, rt),
+                        Some(right),
+                    );
                 }
-            },
-            _ => {},
+            }
+            _ => {}
         }
 
         // Determine result type
         let result = if op_str == "=" {
-            if lt != ArenaTypeKind::Unknown { lt } else { rt }
+            if lt != ArenaTypeKind::Unknown {
+                lt
+            } else {
+                rt
+            }
         } else {
             lt.result_type_for_operator(&rt, &op_str)
         };
@@ -6523,41 +9923,70 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_prefix_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId, operator: SymbolId, right: NodeId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        operator: SymbolId,
+        right: NodeId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, right);
         let op_str = self.pool_str(operator);
-        let rt = self.node_types.get(&right).cloned().unwrap_or(ArenaTypeKind::Unknown);
+        let rt = self
+            .node_types
+            .get(&right)
+            .cloned()
+            .unwrap_or(ArenaTypeKind::Unknown);
 
         match op_str {
             "!" => {
-                if rt != ArenaTypeKind::Boolean && !matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
-                    self.error(format!("عامل النفي (!) يتطلب قيمة منطقية وليس {:?}", rt), Some(right));
+                if rt != ArenaTypeKind::Boolean
+                    && !matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_))
+                {
+                    self.error(
+                        format!("عامل النفي (!) يتطلب قيمة منطقية وليس {:?}", rt),
+                        Some(right),
+                    );
                 }
                 self.set_node_type(id, ArenaTypeKind::Boolean);
-            },
+            }
             "-" => {
-                if rt.is_numeric() || matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
+                if rt.is_numeric()
+                    || matches!(rt, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_))
+                {
                     self.set_node_type(id, rt);
                 } else {
-                    self.error(format!("عامل السالب (-) يتطلب رقماً وليس {:?}", rt), Some(right));
+                    self.error(
+                        format!("عامل السالب (-) يتطلب رقماً وليس {:?}", rt),
+                        Some(right),
+                    );
                     self.set_node_type(id, ArenaTypeKind::Unknown);
                 }
-            },
+            }
             "*" => {
-                // E0.3.6: dereference mirrors legacy analyze_prefix_expression:
-                // *ref -> inner, *pointer -> inner, otherwise identity.
+                // E0.3.6: `*ref` / `*pointer` yields the pointee. An opaque or
+                // unresolvable pointee is a representation the backend cannot
+                // load, so it stays `Unknown` (evidence gap) and is never
+                // silently replaced by the pointer type itself.
+                if matches!(rt, ArenaTypeKind::Pointer(_)) && self.unsafe_depth == 0 {
+                    self.error(
+                        "Raw pointer dereference requires an explicit unsafe block".to_string(),
+                        Some(id),
+                    );
+                }
                 let resolved = match rt {
                     ArenaTypeKind::Ref(inner_tid, _) | ArenaTypeKind::Pointer(inner_tid) => self
                         .types
                         .get(inner_tid.0)
                         .cloned()
+                        .filter(|kind| {
+                            !matches!(kind, ArenaTypeKind::Void | ArenaTypeKind::Unknown)
+                        })
                         .unwrap_or(ArenaTypeKind::Unknown),
-                    other => other,
+                    _ => ArenaTypeKind::Unknown,
                 };
                 self.set_node_type(id, resolved);
-            },
+            }
             _ => {
                 self.set_node_type(id, rt);
             }
@@ -6566,22 +9995,32 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_field_access(
-        &mut self, arena: &Arena<Node>, id: NodeId, object: NodeId, field: SymbolId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        object: NodeId,
+        field: SymbolId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, object);
 
-        let obj_type = self.node_types.get(&object).cloned().unwrap_or(ArenaTypeKind::Unknown);
+        let obj_type = self
+            .node_types
+            .get(&object)
+            .cloned()
+            .unwrap_or(ArenaTypeKind::Unknown);
         let field_type = match &obj_type {
-            ArenaTypeKind::Struct(_sname, fields) => {
-                fields.iter().find(|(fn_, _)| *fn_ == field)
-                    .and_then(|(_, tid)| self.types.get(tid.0).cloned())
-                    .unwrap_or(ArenaTypeKind::Unknown)
-            },
+            ArenaTypeKind::Struct(_sname, fields) => fields
+                .iter()
+                .find(|(fn_, _)| *fn_ == field)
+                .and_then(|(_, tid)| self.types.get(tid.0).cloned())
+                .unwrap_or(ArenaTypeKind::Unknown),
             ArenaTypeKind::Ref(inner_tid, _) => {
                 if let Some(inner_kind) = self.types.get(inner_tid.0) {
                     if let ArenaTypeKind::Struct(_sname, fields) = inner_kind {
-                        fields.iter().find(|(fn_, _)| *fn_ == field)
+                        fields
+                            .iter()
+                            .find(|(fn_, _)| *fn_ == field)
                             .and_then(|(_, tid)| self.types.get(tid.0).cloned())
                             .unwrap_or(ArenaTypeKind::Unknown)
                     } else {
@@ -6590,7 +10029,7 @@ impl ArenaVisitor for SemanticArena {
                 } else {
                     ArenaTypeKind::Unknown
                 }
-            },
+            }
             _ => ArenaTypeKind::Unknown,
         };
         self.set_node_type(id, field_type);
@@ -6598,21 +10037,32 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_method_call(
-        &mut self, arena: &Arena<Node>, id: NodeId, object: NodeId, method: SymbolId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        object: NodeId,
+        method: SymbolId,
         arguments: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, object);
-        for &a in arguments { self.visit_node(arena, a); }
+        for &a in arguments {
+            self.visit_node(arena, a);
+        }
 
         let method_name = self.pool_str(method).to_string();
 
         // Path A: Generic function registered as a standalone function
         if self.has_generic_function_legacy(&method_name) {
             // I11.0.5 Phase 4.4B.1: Use FunctionId instead of FunctionName
-            let function_id = self.symbols.lookup(&method_name, crate::symbol_identity::SymbolKind::Function, None);
-            
-            let arg_types: Vec<ArenaTypeKind> = arguments.iter()
+            let function_id = self.symbols.lookup(
+                &method_name,
+                crate::symbol_identity::SymbolKind::Function,
+                None,
+            );
+
+            let arg_types: Vec<ArenaTypeKind> = arguments
+                .iter()
                 .filter_map(|a| self.node_types.get(a).cloned())
                 .collect();
             let param_map = self.build_param_name_map(arena, method, &arg_types);
@@ -6620,9 +10070,18 @@ impl ArenaVisitor for SemanticArena {
                 // E1-INST-3: canonical-only. function_id must resolve now that
                 // functions register in the CanonicalSymbolTable.
                 if let Some(sym_id) = function_id {
-                    self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
+                    self.instantiation_requests.push((
+                        InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)),
+                        param_map,
+                    ));
                 } else {
-                    self.error(format!("تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي", method_name), Some(id));
+                    self.error(
+                        format!(
+                            "تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي",
+                            method_name
+                        ),
+                        Some(id),
+                    );
                 }
             }
         }
@@ -6639,20 +10098,36 @@ impl ArenaVisitor for SemanticArena {
                     if !struct_name.is_empty() && self.has_generic_struct_legacy(&struct_name) {
                         let method_key = format!("{}#{}", struct_name, method_name);
                         // I11.0.5 Phase 4.4B.1: Use FunctionId instead of FunctionName
-                        let function_id = self.symbols.lookup(&method_key, crate::symbol_identity::SymbolKind::Function, None);
-                        
+                        let function_id = self.symbols.lookup(
+                            &method_key,
+                            crate::symbol_identity::SymbolKind::Function,
+                            None,
+                        );
+
                         // Zip concrete types with generic param names
                         if let Some(params) = self.generic_structs.get(&struct_name) {
-                            let param_map: Vec<(String, String)> = params.iter()
+                            let param_map: Vec<(String, String)> = params
+                                .iter()
                                 .zip(concrete_type_args.iter())
                                 .map(|(p, ct)| (p.name.clone(), ct.clone()))
                                 .collect();
                             if !param_map.is_empty() {
                                 // E1-INST-3: canonical-only. function_id must resolve.
                                 if let Some(sym_id) = function_id {
-                                    self.instantiation_requests.push((InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(sym_id)), param_map));
+                                    self.instantiation_requests.push((
+                                        InstantiationTarget::Function(
+                                            CanonicalFunctionId::from_symbol_id(sym_id),
+                                        ),
+                                        param_map,
+                                    ));
                                 } else {
-                                    self.error(format!("تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي", method_key), Some(id));
+                                    self.error(
+                                        format!(
+                                            "تعذر حل الدالة العامة '{}' في جدول الرموز الداخلي",
+                                            method_key
+                                        ),
+                                        Some(id),
+                                    );
                                 }
                             }
                         }
@@ -6666,7 +10141,9 @@ impl ArenaVisitor for SemanticArena {
             if let ArenaTypeKind::TypeVar(typevar_id) = obj_kind {
                 if let Some(resolution) = self.lookup_typevar_method(*typevar_id, &method_name) {
                     let return_type = match &resolution {
-                        MethodResolution::TraitBoundMethod { return_type, .. } => return_type.clone(),
+                        MethodResolution::TraitBoundMethod { return_type, .. } => {
+                            return_type.clone()
+                        }
                         _ => ArenaTypeKind::Unknown,
                     };
                     self.node_method_resolutions.insert(id, resolution);
@@ -6683,7 +10160,10 @@ impl ArenaVisitor for SemanticArena {
         if let Node::Identifier { name: obj_name, .. } = arena.get(object) {
             if let Some(tid) = self.named_types.get(obj_name) {
                 if let Some(ArenaTypeKind::Enum(esym, variants)) = self.types.get(tid.0) {
-                    if variants.iter().any(|v| self.pool.get(v.name) == method_name.as_str()) {
+                    if variants
+                        .iter()
+                        .any(|v| self.pool.get(v.name) == method_name.as_str())
+                    {
                         self.set_node_type(id, ArenaTypeKind::Enum(*esym, variants.clone()));
                         return ((), WalkControl::Continue);
                     }
@@ -6696,31 +10176,75 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_struct_field_value(
-        &mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, value: NodeId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        _name: SymbolId,
+        value: NodeId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, value);
-        let vt = self.node_types.get(&value).cloned().unwrap_or(ArenaTypeKind::Unknown);
+        let vt = self
+            .node_types
+            .get(&value)
+            .cloned()
+            .unwrap_or(ArenaTypeKind::Unknown);
         self.set_node_type(id, vt);
         ((), WalkControl::Continue)
     }
 
     fn visit_reference_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId, target: NodeId, _mutable: bool,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        target: NodeId,
+        _mutable: bool,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, target);
-        let tt = self.node_types.get(&target).cloned().unwrap_or(ArenaTypeKind::Unknown);
+        // The referent's POINTEE type, not the place's value type: for a field
+        // access the place resolver reports the field type, while the value
+        // walker interns the object struct. Prefer the place resolver so
+        // `&s.x` interns `Ref<field-type>` and a dereference resolves. The
+        // walker's node type is only a fallback, and only when it is a real
+        // type (never `Unknown`, which would make the dereference unlowerable).
+        let referent_tid = self
+            .reference_pointee_type(arena, target, _mutable)
+            .or_else(|| self.node_type_ids.get(&target).copied());
+        // Precedence: the resolved arena TypeId (place resolver first), then the
+        // node type map, then the value walker. `Unknown` from an earlier stage
+        // must never mask a type a later stage resolved.
+        let tt = referent_tid
+            .and_then(|tid| self.types.get(tid.0).cloned())
+            .filter(|kind| *kind != ArenaTypeKind::Unknown)
+            .or_else(|| {
+                self.node_types
+                    .get(&target)
+                    .cloned()
+                    .filter(|kind| *kind != ArenaTypeKind::Unknown)
+            })
+            .unwrap_or(ArenaTypeKind::Unknown);
         let tid = self.intern_type(tt);
-        self.set_node_type(id, ArenaTypeKind::Ref(tid, _mutable));
+        let ref_kind = ArenaTypeKind::Ref(tid, _mutable);
+        let ref_tid = self.intern_type(ref_kind.clone());
+        self.set_node_type(id, ref_kind);
+
         // M5 (RES-5): record the canonical structural borrow fact for the
-        // borrow this node will produce in ArenaToMir. Matching is
-        // STRUCTURAL, not guessed: arena_to_mir's production lowering emits
-        // `Rvalue::Borrow` exactly for `ReferenceExpression`s whose target
-        // is an `Identifier` (a borrowable place). Any other target lowers
-        // to a constant, so no fact is recorded for it.
-        if matches!(arena.get(target), Node::Identifier { .. }) {
-            let kind = if _mutable { crate::mir::BorrowKind::Mutable } else { crate::mir::BorrowKind::Shared };
+        // borrow this node will produce in the shipping carrier. Matching is
+        // STRUCTURAL, not guessed: `Rvalue::Borrow` is emitted exactly for a
+        // `&place`, i.e. a target that is an `Identifier` or a projected place
+        // (`&s.x`, `&a[i]`). Any other target lowers to a value, so no fact is
+        // recorded for it. (AO-G4: the projected-place hosts are the Path-B
+        // counterpart of the arena carrier's identifier-only hosts.)
+        if matches!(
+            arena.get(target),
+            Node::Identifier { .. } | Node::FieldAccess { .. } | Node::IndexExpression { .. }
+        ) {
+            let kind = if _mutable {
+                crate::mir::BorrowKind::Mutable
+            } else {
+                crate::mir::BorrowKind::Shared
+            };
             let ref_tid = self.node_type_ids.get(&id).copied().unwrap_or(tid);
             let span = crate::ast_arena::get_node_span(arena.get(id));
             self.record_borrow_fact(id, target, kind, span, ref_tid);
@@ -6729,14 +10253,35 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_dereference_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId, target: NodeId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        target: NodeId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, target);
-        let tt = self.node_types.get(&target).cloned().unwrap_or(ArenaTypeKind::Unknown);
+        let tt = self
+            .node_types
+            .get(&target)
+            .cloned()
+            .unwrap_or(ArenaTypeKind::Unknown);
+        if matches!(tt, ArenaTypeKind::Pointer(_)) && self.unsafe_depth == 0 {
+            self.error(
+                "Raw pointer dereference requires an explicit unsafe block".to_string(),
+                Some(id),
+            );
+        }
         let inner = match tt {
-            ArenaTypeKind::Ref(tid, _) => self.types.get(tid.0).cloned().unwrap_or(ArenaTypeKind::Unknown),
-            ArenaTypeKind::Pointer(tid) => self.types.get(tid.0).cloned().unwrap_or(ArenaTypeKind::Unknown),
+            ArenaTypeKind::Ref(tid, _) => self
+                .types
+                .get(tid.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown),
+            ArenaTypeKind::Pointer(tid) => self
+                .types
+                .get(tid.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown),
             _ => ArenaTypeKind::Unknown,
         };
         self.set_node_type(id, inner);
@@ -6744,12 +10289,19 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_optional_value(
-        &mut self, arena: &Arena<Node>, id: NodeId, inner: Option<NodeId>,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        inner: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         let inner_type_id = if let Some(inner) = inner {
             self.visit_node(arena, inner);
-            let inner_tid = self.node_types.get(&inner).cloned().unwrap_or(ArenaTypeKind::Unknown);
+            let inner_tid = self
+                .node_types
+                .get(&inner)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
             self.intern_type(inner_tid)
         } else {
             // None literal: Optional(Unknown)
@@ -6760,9 +10312,14 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_extern_statement(
-        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId,
-        params: &[NodeId], return_type: Option<NodeId>,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+        params: &[NodeId],
+        return_type: Option<NodeId>,
     ) -> ((), WalkControl) {
+        self.unsafe_extern_symbols.insert(name);
         self.register_declaration(DeclarationKind::Function, name, id);
         self.push_scope();
         let mut param_type_ids = Vec::new();
@@ -6774,41 +10331,61 @@ impl ArenaVisitor for SemanticArena {
         }
         let ret_tid = if let Some(rt) = return_type {
             self.visit_node(arena, rt);
-            let rk = self.node_types.get(&rt).cloned().unwrap_or(ArenaTypeKind::Void);
+            let rk = self
+                .node_types
+                .get(&rt)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Void);
             self.intern_type(rk)
         } else {
             self.intern_type(ArenaTypeKind::Void)
         };
-        self.function_registry.insert(name, FunctionSignature {
-            param_types: param_type_ids,
-            return_type: ret_tid,
-        });
+        self.function_registry.insert(
+            name,
+            FunctionSignature {
+                param_types: param_type_ids,
+                return_type: ret_tid,
+            },
+        );
         self.pop_scope();
         ((), WalkControl::Continue)
     }
 
     fn visit_import_statement(
-        &mut self, _arena: &Arena<Node>, id: NodeId,
-        _module_path: &[SymbolId], _alias: Option<SymbolId>,
+        &mut self,
+        _arena: &Arena<Node>,
+        id: NodeId,
+        _module_path: &[SymbolId],
+        _alias: Option<SymbolId>,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         ((), WalkControl::Continue)
     }
 
     fn visit_struct_literal(
-        &mut self, arena: &Arena<Node>, id: NodeId, name: SymbolId, fields: &[NodeId],
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+        fields: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
 
         // Extract (field_name, field_value_node) from StructFieldValue nodes
-        let field_entries: Vec<(SymbolId, NodeId)> = fields.iter().map(|&fid| {
-            if let Node::StructFieldValue { name: fname, value, .. } = arena.get(fid) {
-                (*fname, *value)
-            } else {
-                // Should not happen, but fallback
-                (SymbolId(usize::MAX), fid)
-            }
-        }).collect();
+        let field_entries: Vec<(SymbolId, NodeId)> = fields
+            .iter()
+            .map(|&fid| {
+                if let Node::StructFieldValue {
+                    name: fname, value, ..
+                } = arena.get(fid)
+                {
+                    (*fname, *value)
+                } else {
+                    // Should not happen, but fallback
+                    (SymbolId(usize::MAX), fid)
+                }
+            })
+            .collect();
 
         // Visit all field values
         for &(_, fval) in &field_entries {
@@ -6816,11 +10393,17 @@ impl ArenaVisitor for SemanticArena {
         }
 
         // Collect field value types
-        let field_value_types: Vec<(SymbolId, NodeId, ArenaTypeKind)> = field_entries.iter()
+        let field_value_types: Vec<(SymbolId, NodeId, ArenaTypeKind)> = field_entries
+            .iter()
             .map(|&(fname, fval)| {
-                let ftype = self.node_types.get(&fval).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                let ftype = self
+                    .node_types
+                    .get(&fval)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
                 (fname, fval, ftype)
-            }).collect();
+            })
+            .collect();
 
         // Check for generic struct instantiation
         let name_str = self.pool_str(name);
@@ -6829,20 +10412,29 @@ impl ArenaVisitor for SemanticArena {
             if !concrete_type_names.is_empty() {
                 let base_name = name_str.split('<').next().unwrap_or("").to_string();
                 // I11.0.5 Phase 4.4B.1: Use TypeId instead of TypeName
-                let type_id = self.symbols.lookup(&base_name, crate::symbol_identity::SymbolKind::Type, None);
-                
+                let type_id =
+                    self.symbols
+                        .lookup(&base_name, crate::symbol_identity::SymbolKind::Type, None);
+
                 // Zip concrete types with generic param names
                 if let Some(params) = self.generic_structs.get(&base_name) {
-                    let param_map: Vec<(String, String)> = params.iter()
+                    let param_map: Vec<(String, String)> = params
+                        .iter()
                         .zip(concrete_type_names.iter())
                         .map(|(p, ct)| (p.name.clone(), ct.clone()))
                         .collect();
                     // E1-INST-3: canonical-only. type_id must resolve now that
                     // structs/enums register in the CanonicalSymbolTable.
                     if let Some(sym_id) = type_id {
-                        self.instantiation_requests.push((InstantiationTarget::Type(CanonicalTypeId::from_symbol_id(sym_id)), param_map));
+                        self.instantiation_requests.push((
+                            InstantiationTarget::Type(CanonicalTypeId::from_symbol_id(sym_id)),
+                            param_map,
+                        ));
                     } else {
-                        self.error(format!("تعذر حل النوع العام '{}' في جدول الرموز الداخلي", base_name), Some(id));
+                        self.error(
+                            format!("تعذر حل النوع العام '{}' في جدول الرموز الداخلي", base_name),
+                            Some(id),
+                        );
                     }
                 }
 
@@ -6856,16 +10448,21 @@ impl ArenaVisitor for SemanticArena {
                         false
                     }
                 }) {
-                    if let ArenaTypeKind::Struct(sname, base_fields) = self.types[base_tid.0].clone() {
+                    if let ArenaTypeKind::Struct(sname, base_fields) =
+                        self.types[base_tid.0].clone()
+                    {
                         let generic_infos = self.generic_structs.get(&base_name).cloned();
                         // Build name→type map from generic params and angle bracket types
-                        let name_to_type: HashMap<String, String> = if let Some(ref infos) = generic_infos {
-                            infos.iter().zip(concrete_type_names.iter())
-                                .map(|(p, ct)| (p.name.clone(), ct.clone()))
-                                .collect()
-                        } else {
-                            HashMap::new()
-                        };
+                        let name_to_type: HashMap<String, String> =
+                            if let Some(ref infos) = generic_infos {
+                                infos
+                                    .iter()
+                                    .zip(concrete_type_names.iter())
+                                    .map(|(p, ct)| (p.name.clone(), ct.clone()))
+                                    .collect()
+                            } else {
+                                HashMap::new()
+                            };
                         let mut substituted_fields = Vec::new();
                         for (f_name, f_tid) in &base_fields {
                             let mut new_tid = *f_tid;
@@ -6887,7 +10484,8 @@ impl ArenaVisitor for SemanticArena {
                         self.commit_composite(inst_tid);
                         self.named_types.insert(name, inst_tid);
                         // Store concrete type args for generic method dispatch
-                        self.struct_type_args.insert(inst_tid, concrete_type_names.clone());
+                        self.struct_type_args
+                            .insert(inst_tid, concrete_type_names.clone());
                     }
                 }
             }
@@ -6911,29 +10509,30 @@ impl ArenaVisitor for SemanticArena {
                     } else {
                         let fname_str = self.pool_str(fname).to_string();
                         let sname_str = self.pool_str(*sname).to_string();
-                        self.error(format!(
-                            "الحقل {} غير موجود في الهيكل {}",
-                            fname_str, sname_str
-                        ), Some(fval_node_id));
+                        self.error(
+                            format!("الحقل {} غير موجود في الهيكل {}", fname_str, sname_str),
+                            Some(fval_node_id),
+                        );
                     }
                 }
 
                 // Check for missing required fields
-                let field_names: Vec<SymbolId> = field_entries.iter().map(|(fn_, _)| *fn_).collect();
+                let field_names: Vec<SymbolId> =
+                    field_entries.iter().map(|(fn_, _)| *fn_).collect();
                 for (efn, _) in expected_fields {
                     if !field_names.contains(efn) {
                         let efn_str = self.pool_str(*efn).to_string();
                         let sname_str = self.pool_str(*sname).to_string();
-                        self.error(format!(
-                            "الحقل {} مطلوب في هيكل {}",
-                            efn_str, sname_str
-                        ), Some(id));
+                        self.error(
+                            format!("الحقل {} مطلوب في هيكل {}", efn_str, sname_str),
+                            Some(id),
+                        );
                     }
                 }
 
                 let resolved = ArenaTypeKind::Struct(*sname, field_types);
                 self.set_node_type(id, resolved);
-            },
+            }
             _ => {
                 self.set_node_type(id, struct_type);
             }
@@ -6943,8 +10542,12 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_struct_field(
-        &mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId,
-        type_annotation: NodeId, _is_public: bool,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        _name: SymbolId,
+        type_annotation: NodeId,
+        _is_public: bool,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, type_annotation);
@@ -6956,7 +10559,11 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_type_annotation(
-        &mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId, _params: &[NodeId],
+        &mut self,
+        _arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
+        _params: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         let kind = self.resolve_annotation_kind(name, Some(id));
@@ -6966,7 +10573,10 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_array_literal(
-        &mut self, arena: &Arena<Node>, id: NodeId, elements: &[NodeId],
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        elements: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         let mut elem_type = ArenaTypeKind::Unknown;
@@ -6976,7 +10586,13 @@ impl ArenaVisitor for SemanticArena {
                 if elem_type == ArenaTypeKind::Unknown {
                     elem_type = et.clone();
                 } else if *et != elem_type && *et != ArenaTypeKind::Unknown {
-                    self.error(format!("عناصر المصفوفة يجب أن تكون من نفس النوع (وجد {:?} و {:?})", elem_type, et), Some(e));
+                    self.error(
+                        format!(
+                            "عناصر المصفوفة يجب أن تكون من نفس النوع (وجد {:?} و {:?})",
+                            elem_type, et
+                        ),
+                        Some(e),
+                    );
                 }
             }
         }
@@ -6986,7 +10602,11 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_index_expression(
-        &mut self, arena: &Arena<Node>, id: NodeId, left: NodeId, index: NodeId,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        left: NodeId,
+        index: NodeId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, left);
@@ -6995,16 +10615,21 @@ impl ArenaVisitor for SemanticArena {
         // Check index is a number
         if let Some(it) = self.node_types.get(&index) {
             if !it.is_numeric() && *it != ArenaTypeKind::Unknown {
-                self.error(format!("فهرس المصفوفة يجب أن يكون رقماً وليس {:?}", it), Some(index));
+                self.error(
+                    format!("فهرس المصفوفة يجب أن يكون رقماً وليس {:?}", it),
+                    Some(index),
+                );
             }
         }
 
         // Resolve element type from array type
         let elem_type = if let Some(lt) = self.node_types.get(&left) {
             match lt {
-                ArenaTypeKind::Array(elem_tid, _) => {
-                    self.types.get(elem_tid.0).cloned().unwrap_or(ArenaTypeKind::Unknown)
-                },
+                ArenaTypeKind::Array(elem_tid, _) => self
+                    .types
+                    .get(elem_tid.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown),
                 _ => ArenaTypeKind::Unknown,
             }
         } else {
@@ -7015,8 +10640,12 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_function_literal(
-        &mut self, arena: &Arena<Node>, id: NodeId, params: &[NodeId],
-        body: NodeId, _return_type: Option<NodeId>,
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        params: &[NodeId],
+        body: NodeId,
+        _return_type: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.push_scope();
@@ -7031,10 +10660,19 @@ impl ArenaVisitor for SemanticArena {
         let saved_boundary = self.closure_capture_boundary;
         let saved_own_scope = self.closure_own_scope;
         let saved_captures = self.active_captures.take();
-        self.closure_capture_boundary = Some(self.scopes[self.current_scope.0].parent.unwrap_or(self.current_scope));
+        self.closure_capture_boundary = Some(
+            self.scopes[self.current_scope.0]
+                .parent
+                .unwrap_or(self.current_scope),
+        );
         self.closure_own_scope = Some(self.current_scope);
         self.active_captures = Some(Vec::new());
+        // Like a function body, a closure body is deferred: it does not inherit
+        // the enclosing lexical unsafe depth.
+        let saved_unsafe_depth = self.unsafe_depth;
+        self.unsafe_depth = 0;
         self.visit_node(arena, body);
+        self.unsafe_depth = saved_unsafe_depth;
         if let Some(captures) = self.active_captures.take() {
             if !captures.is_empty() {
                 self.closure_captures.insert(id, captures);
@@ -7044,7 +10682,11 @@ impl ArenaVisitor for SemanticArena {
         self.closure_own_scope = saved_own_scope;
         self.active_captures = saved_captures;
         self.pop_scope();
-        let body_type = self.node_types.get(&body).cloned().unwrap_or(ArenaTypeKind::Void);
+        let body_type = self
+            .node_types
+            .get(&body)
+            .cloned()
+            .unwrap_or(ArenaTypeKind::Void);
         let ret_tid = self.intern_type(body_type);
         let func_type = ArenaTypeKind::Function(param_types, ret_tid);
         self.set_node_type(id, func_type);
@@ -7052,11 +10694,14 @@ impl ArenaVisitor for SemanticArena {
     }
 
     fn visit_pattern_identifier(
-        &mut self, _arena: &Arena<Node>, id: NodeId, name: SymbolId,
+        &mut self,
+        _arena: &Arena<Node>,
+        id: NodeId,
+        name: SymbolId,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.register_declaration(DeclarationKind::Variable, name, id);
-        
+
         let ty = if self.invalid_bindings.contains(&name) {
             ArenaTypeKind::Unknown
         } else {
@@ -7066,15 +10711,17 @@ impl ArenaVisitor for SemanticArena {
         ((), WalkControl::Continue)
     }
 
-    fn visit_pattern_wildcard(
-        &mut self, _arena: &Arena<Node>, id: NodeId,
-    ) -> ((), WalkControl) {
+    fn visit_pattern_wildcard(&mut self, _arena: &Arena<Node>, id: NodeId) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         ((), WalkControl::Continue)
     }
 
     fn visit_enum_variant(
-        &mut self, arena: &Arena<Node>, id: NodeId, _name: SymbolId, fields: &[NodeId],
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        _name: SymbolId,
+        fields: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         for &f in fields {
@@ -7089,9 +10736,184 @@ impl ArenaVisitor for SemanticArena {
         self.node_scopes.insert(id, self.current_scope);
         ((), WalkControl::Continue)
     }
+
+    /// A cast's result type is its ANNOTATION, not the operand's type. Without
+    /// this the walker left the node untyped and the carrier lowered
+    /// `Rvalue::Cast` with an `Unknown` destination (no representation).
+    fn visit_cast_expression(
+        &mut self,
+        arena: &Arena<Node>,
+        id: NodeId,
+        expression: NodeId,
+        target_type: NodeId,
+        is_unsafe: bool,
+    ) -> ((), WalkControl) {
+        self.node_scopes.insert(id, self.current_scope);
+        self.visit_node(arena, expression);
+        self.pending_cast_target = match arena.get(target_type) {
+            Node::TypeAnnotation { name, .. } | Node::Identifier { name, .. } => {
+                Some(self.pool.get(*name).to_string())
+            }
+            _ => None,
+        };
+        self.visit_node(arena, target_type);
+        self.ensure_cast_target_type(arena, target_type, is_unsafe);
+        self.pending_cast_target = None;
+        // Re-read after the resolver wrote the annotation into both maps.
+        self.node_types.insert(
+            target_type,
+            self.types[self.node_type_ids[&target_type].0].clone(),
+        );
+        let operand_kind = self.node_types.get(&expression).cloned();
+        // The annotation resolver reports the BASE name; a pointer target is
+        // the `Pointer(base)` form the cast actually names.
+        let target_kind = self
+            .node_type_ids
+            .get(&target_type)
+            .copied()
+            .and_then(|tid| self.types.get(tid.0).cloned())
+            .filter(|kind| *kind != ArenaTypeKind::Unknown)
+            .map(|kind| {
+                if self.cast_target_is_pointer(arena, target_type) {
+                    let inner = self.intern_type(kind);
+                    ArenaTypeKind::Pointer(inner)
+                } else {
+                    kind
+                }
+            });
+        let kind =
+            target_kind.unwrap_or_else(|| operand_kind.clone().unwrap_or(ArenaTypeKind::Unknown));
+
+        // ── Cast provenance policy (mirrors the legacy analyzer) ──────────
+        // `Ref` is a non-owning borrow and `Pointer` is a raw address that may
+        // be tied to an allocator this object knows nothing about. Letting a
+        // borrowed address masquerade as a raw pointer would hand it to an
+        // ownership API (allocator/free); reject that transition even inside
+        // `غير_آمن`, because permission to touch the representation cannot
+        // supply the missing provenance.
+        let source_kind = operand_kind.clone().unwrap_or(ArenaTypeKind::Unknown);
+        if matches!(source_kind, ArenaTypeKind::Ref(_, _))
+            && matches!(kind, ArenaTypeKind::Pointer(_))
+        {
+            self.error(
+                "Cannot cast a non-owning reference into a raw pointer: the borrow \
+                 does not carry allocator provenance"
+                    .to_string(),
+                Some(id),
+            );
+            self.set_node_type(id, ArenaTypeKind::Unknown);
+            return ((), WalkControl::Continue);
+        }
+        let integer_to_pointer =
+            source_kind.is_numeric() && matches!(kind, ArenaTypeKind::Pointer(_));
+        let pointer_to_integer =
+            matches!(source_kind, ArenaTypeKind::Pointer(_)) && kind.is_numeric();
+        if (integer_to_pointer || pointer_to_integer) && !is_unsafe {
+            self.error(
+                "Casting between an integer and a pointer requires an explicit unsafe cast"
+                    .to_string(),
+                Some(id),
+            );
+        }
+
+        let tid = self.intern_type(kind.clone());
+        self.type_prop_map.set(
+            tid.0,
+            if matches!(kind, ArenaTypeKind::Pointer(_)) {
+                // A cast target is a representation, not an owning resource.
+                TypeProperties {
+                    is_copy: true,
+                    is_move: true,
+                    is_drop: false,
+                    is_zero_sized: false,
+                    is_trivial: true,
+                }
+            } else {
+                self.type_properties_for_kind(&kind)
+            },
+        );
+        self.set_node_type(id, kind);
+        ((), WalkControl::Continue)
+    }
 }
 
 // ── Tests ──────────────────────────────────────────────────────────
+
+/// Collect the identifiers a closure body reads from its enclosing scope.
+/// `mut` is set when the name is only ever used through a mutable receiver.
+fn collect_used_names(stmt: &dyn crate::ast::Statement, out: &mut Vec<(String, bool)>) {
+    use crate::ast::*;
+    let any = stmt.as_any();
+    if let Some(b) = any.downcast_ref::<BlockStatement>() {
+        for s in &b.statements {
+            collect_used_names(s.as_ref(), out);
+        }
+        return;
+    }
+    if let Some(v) = any.downcast_ref::<VarStatement>() {
+        if let Some(value) = &v.value {
+            collect_used_names_expr(value.as_ref(), out);
+        }
+        return;
+    }
+    if let Some(r) = any.downcast_ref::<ReturnStatement>() {
+        if let Some(value) = r.return_value.as_ref() {
+            collect_used_names_expr(value.as_ref(), out);
+        }
+        return;
+    }
+    if let Some(e) = any.downcast_ref::<ExpressionStatement>() {
+        if let Some(expr) = &e.expression {
+            collect_used_names_expr(expr.as_ref(), out);
+        }
+    }
+}
+
+fn collect_used_names_expr(expr: &dyn crate::ast::Expression, out: &mut Vec<(String, bool)>) {
+    use crate::ast::*;
+    let any = expr.as_any();
+    if let Some(id) = any.downcast_ref::<Identifier>() {
+        out.push((id.value.clone(), false));
+        return;
+    }
+    if let Some(call) = any.downcast_ref::<MethodCall>() {
+        collect_used_names_expr(&*call.object, out);
+        for a in &call.arguments {
+            collect_used_names_expr(a.as_ref(), out);
+        }
+        return;
+    }
+    if let Some(inf) = any.downcast_ref::<InfixExpression>() {
+        collect_used_names_expr(inf.left.as_ref(), out);
+        collect_used_names_expr(inf.right.as_ref(), out);
+        return;
+    }
+    if let Some(fa) = any.downcast_ref::<FieldAccess>() {
+        collect_used_names_expr(fa.object.as_ref(), out);
+        return;
+    }
+    if let Some(call) = any.downcast_ref::<CallExpression>() {
+        collect_used_names_expr(call.function.as_ref(), out);
+        for a in &call.arguments {
+            collect_used_names_expr(a.as_ref(), out);
+        }
+        return;
+    }
+    if let Some(p) = any.downcast_ref::<PrefixExpression>() {
+        collect_used_names_expr(p.right.as_ref(), out);
+        return;
+    }
+    if let Some(ix) = any.downcast_ref::<IndexExpression>() {
+        collect_used_names_expr(ix.left.as_ref(), out);
+        collect_used_names_expr(ix.index.as_ref(), out);
+        return;
+    }
+    if let Some(sl) = any.downcast_ref::<StructLiteral>() {
+        for f in &sl.fields {
+            collect_used_names_expr(f.value.as_ref(), out);
+        }
+    }
+}
 
 /// Extract all identifiers from a type pattern string like `مصفوفة<ت>` or `قائمة<عدد, 4>`.
 /// Used by the I9.3 impl-target validation (D1: every generic identifier must be declared).
@@ -7150,11 +10972,11 @@ mod tests {
     use super::*;
     use crate::compiler_session::CompilerSession;
     use crate::const_eval::ConstValue;
-    use crate::source_manager::FileId;
     use crate::convert::convert_program;
     use crate::intern::SpanTable;
     use crate::lexer::Lexer;
     use crate::parser::Parser;
+    use crate::source_manager::FileId;
 
     fn analyze(source: &str) -> SemanticArena {
         let lexer = Lexer::new(source);
@@ -7168,6 +10990,113 @@ mod tests {
         sa.set_pool(pool);
         sa.analyze(&arena, root);
         sa
+    }
+
+    #[test]
+    fn arena_materializer_and_carrier_share_the_source_decline_rule() {
+        // WP-L1b: the arena-node materializer used to promise a transfer for
+        // an indexed read of a deep-duplicable element while the AST carrier
+        // declined it. One shared predicate now answers both doors.
+        let sa = analyze(
+            r#"
+دالة اختبار() {
+    متغير س = "نص";
+    متغير ت = س;
+    متغير م = ["ب", "ج"];
+    متغير ص = م[0];
+}
+"#,
+        );
+        assert!(sa.valid, "analysis failed: {:?}", sa.diagnostics);
+        assert_eq!(
+            sa.move_facts.len(),
+            1,
+            "only the identifier move is a transfer; the indexed read duplicates: {:?}",
+            sa.move_facts
+        );
+    }
+
+    #[test]
+    fn move_only_aggregates_require_drop_only_when_a_field_owns() {
+        let sa = analyze(
+            r#"
+هيكل ارقام { س: عدد, ص: عدد }
+هيكل نصي { اسم: نص }
+نوع خيار_ارقام { أ(عدد) }
+نوع خيار_نص { أ(نص) }
+دالة استخدم() { متغير ع = بعض(1); متغير ن = بعض("x"); }
+"#,
+        );
+        assert!(sa.valid, "analysis failed: {:?}", sa.diagnostics);
+        let plain = sa
+            .lookup_type_id_by_name("ارقام")
+            .expect("struct ارقام registered");
+        let owning = sa
+            .lookup_type_id_by_name("نصي")
+            .expect("struct نصي registered");
+        let plain_enum = sa
+            .lookup_type_id_by_name("خيار_ارقام")
+            .expect("enum خيار_ارقام registered");
+        let owning_enum = sa
+            .lookup_type_id_by_name("خيار_نص")
+            .expect("enum خيار_نص registered");
+
+        let p = sa.type_prop_map.get(plain.0);
+        assert!(!p.is_copy, "an unmarked struct is Move");
+        assert!(!p.is_drop, "a struct of Copy fields owns nothing");
+
+        let o = sa.type_prop_map.get(owning.0);
+        assert!(!o.is_copy, "a struct with a نص field is Move");
+        assert!(o.is_drop, "a struct with a نص field owns a value");
+
+        assert!(
+            !sa.type_prop_map.get(plain_enum.0).is_drop,
+            "an enum with only Copy payloads owns nothing"
+        );
+        assert!(
+            sa.type_prop_map.get(plain_enum.0).is_copy,
+            "an enum with only Copy payloads is Copy (§3.9)"
+        );
+        assert!(
+            sa.type_prop_map.get(owning_enum.0).is_drop,
+            "an enum with a نص payload owns a value"
+        );
+        assert!(
+            !sa.type_prop_map.get(owning_enum.0).is_copy,
+            "an enum with a نص payload is Move"
+        );
+
+        let number = sa
+            .types
+            .iter()
+            .position(|kind| matches!(kind, ArenaTypeKind::Number))
+            .expect("عدد registered");
+        let text = sa
+            .types
+            .iter()
+            .position(|kind| matches!(kind, ArenaTypeKind::Str))
+            .expect("نص registered");
+        let optional_number = sa
+            .types
+            .iter()
+            .position(|kind| matches!(kind, ArenaTypeKind::Optional(inner) if inner.0 == number))
+            .expect("Option<عدد> interned");
+        let optional_text = sa
+            .types
+            .iter()
+            .position(|kind| matches!(kind, ArenaTypeKind::Optional(inner) if inner.0 == text))
+            .expect("Option<نص> interned");
+
+        let on = sa.type_prop_map.get(optional_number);
+        assert!(
+            on.is_copy && !on.is_drop,
+            "Option<عدد> is Copy and owns nothing"
+        );
+        let ot = sa.type_prop_map.get(optional_text);
+        assert!(
+            !ot.is_copy && ot.is_drop,
+            "Option<نص> is Move and owns a value"
+        );
     }
 
     // ── Phase 1: Scope tests ──────────────────────────────────────
@@ -7196,14 +11125,20 @@ mod tests {
 
     #[test]
     fn test_semantic_arena_declaration_count() {
-        let sa = analyze("
+        let sa = analyze(
+            "
             متغير س = 1
             متغير ص = 2
             دالة foo() -> عدد { رجع س }
-        ");
+        ",
+        );
         assert!(sa.valid);
         let global = &sa.scopes[0];
-        assert_eq!(global.declarations.len(), 3, "Expected 3 declarations in global scope");
+        assert_eq!(
+            global.declarations.len(),
+            3,
+            "Expected 3 declarations in global scope"
+        );
     }
 
     #[test]
@@ -7303,23 +11238,37 @@ mod tests {
 
     #[test]
     fn test_type_resolution_struct() {
-        let sa = analyze("
+        let sa = analyze(
+            "
             هيكل نقطة { س: عدد, ص: عدد }
             متغير ن = نقطة { س: 1, ص: 2 }
-        ");
-        assert!(sa.valid, "Struct analysis should succeed: {:?}", sa.diagnostics);
+        ",
+        );
+        assert!(
+            sa.valid,
+            "Struct analysis should succeed: {:?}",
+            sa.diagnostics
+        );
     }
 
     #[test]
     fn test_type_resolution_named_type_registry() {
-        let sa = analyze("
+        let sa = analyze(
+            "
             هيكل نقطة { س: عدد, ص: عدد }
-        ");
+        ",
+        );
         assert!(sa.valid);
         // Check that the struct type was registered
-        assert!(!sa.named_types.is_empty(), "Expected named types to be registered");
+        assert!(
+            !sa.named_types.is_empty(),
+            "Expected named types to be registered"
+        );
         // We should have at least primitive types + our struct
-        assert!(sa.types.len() >= 7, "Expected at least 7 types (primitives + struct)");
+        assert!(
+            sa.types.len() >= 7,
+            "Expected at least 7 types (primitives + struct)"
+        );
     }
 
     // ── Phase 3: Type Checking tests ───────────────────────────────
@@ -7329,36 +11278,45 @@ mod tests {
         let sa = analyze("متغير س = ص");
         assert!(!sa.valid, "Should detect undefined variable 'ص'");
         assert!(!sa.diagnostics.is_empty(), "Should have errors");
-        let has_undefined = sa.diagnostics.iter().any(|d| d.message.contains("غير معرّف"));
+        let has_undefined = sa
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("غير معرّف"));
         assert!(has_undefined, "Error should mention undefined variable");
     }
 
     #[test]
     fn test_type_check_return_type_mismatch() {
         // A function expecting a return but returning void (no value)
-        let sa = analyze("
+        let sa = analyze(
+            "
             دالة foo() كـ عدد {
                 رجع
             }
-        ");
+        ",
+        );
         assert!(!sa.valid, "Should detect return type mismatch");
     }
 
     #[test]
     fn test_type_check_struct_field_type() {
-        let sa = analyze("
+        let sa = analyze(
+            "
             هيكل نقطة { س: عدد, ص: عدد }
             متغير ن = نقطة { س: 1, ص: \"خطأ\" }
-        ");
+        ",
+        );
         assert!(!sa.valid, "Should detect field type mismatch");
     }
 
     #[test]
     fn test_type_check_struct_missing_field() {
-        let sa = analyze("
+        let sa = analyze(
+            "
             هيكل نقطة { س: عدد, ص: عدد }
             متغير ن = نقطة { س: 1 }
-        ");
+        ",
+        );
         assert!(!sa.valid, "Should detect missing field");
     }
 
@@ -7371,7 +11329,11 @@ mod tests {
     #[test]
     fn test_type_check_valid_boolean_condition() {
         let sa = analyze("اذا (صحيح) { }");
-        assert!(sa.valid, "Should accept boolean if condition: {:?}", sa.diagnostics);
+        assert!(
+            sa.valid,
+            "Should accept boolean if condition: {:?}",
+            sa.diagnostics
+        );
     }
 
     #[test]
@@ -7384,67 +11346,85 @@ mod tests {
 
     #[test]
     fn test_typevar_method_resolves_through_trait_bound() {
-        let sa = analyze("
+        let sa = analyze(
+            "
             صفة قابل_للطباعة {
                 دالة طابق()
             }
             دالة foo<ت: قابل_للطباعة>(قيمة: ت) -> فارغ {
                 قيمة.طابق()
             }
-        ");
+        ",
+        );
         // The method call node should NOT have Unknown type
         // Find the MethodCall node and check its resolved type
         // If the dispatch works, the node type should be the return type of طابق
-        assert!(sa.valid || sa.diagnostics.iter().any(|d| d.message.contains("طابق")),
-            "Should resolve method through trait bound: {:?}", sa.diagnostics);
+        assert!(
+            sa.valid || sa.diagnostics.iter().any(|d| d.message.contains("طابق")),
+            "Should resolve method through trait bound: {:?}",
+            sa.diagnostics
+        );
     }
 
     #[test]
     fn test_typevar_method_fails_without_bound() {
-        let sa = analyze("
+        let sa = analyze(
+            "
             دالة foo<ت>(قيمة: ت) -> فارغ {
                 قيمة.طابق()
             }
-        ");
+        ",
+        );
         // The arena pipeline does NOT emit a diagnostic for unbounded TypeVar method calls —
         // it returns Unknown and lets the legacy pipeline handle the error.
         // We verify that no error is emitted and the method call node gets Unknown type.
         // (The legacy semantic.rs pipeline is responsible for the "cannot call method" error.)
-        assert!(sa.valid || sa.diagnostics.iter().any(|d| d.message.contains("لا يمكن")),
-            "Arena pipeline should not block on unbounded TypeVar method: {:?}", sa.diagnostics);
+        assert!(
+            sa.valid || sa.diagnostics.iter().any(|d| d.message.contains("لا يمكن")),
+            "Arena pipeline should not block on unbounded TypeVar method: {:?}",
+            sa.diagnostics
+        );
     }
 
     #[test]
     fn test_typevar_method_resolution_stored() {
-        let sa = analyze("
+        let sa = analyze(
+            "
             صفة قابل_للطباعة {
                 دالة اسم()
             }
             دالة foo<ت: قابل_للطباعة>(قيمة: ت) -> فارغ {
                 قيمة.اسم()
             }
-        ");
+        ",
+        );
         // At least one MethodCall node should have a stored resolution
         let has_resolution = sa.node_method_resolutions.values().any(|r| {
             matches!(r, MethodResolution::TraitBoundMethod { method_name, .. }
                 if method_name == "اسم")
         });
-        assert!(has_resolution,
+        assert!(
+            has_resolution,
             "MethodResolution should be stored for TypeVar method call. Resolutions: {:?}",
-            sa.node_method_resolutions.len());
+            sa.node_method_resolutions.len()
+        );
     }
 
     #[test]
     fn test_typevar_method_no_resolution_without_bound() {
-        let sa = analyze("
+        let sa = analyze(
+            "
             دالة foo<ت>(قيمة: ت) -> فارغ {
                 قيمة.طابق()
             }
-        ");
+        ",
+        );
         // No MethodCall node should have a stored resolution (no bound → no resolution)
-        assert!(sa.node_method_resolutions.is_empty(),
+        assert!(
+            sa.node_method_resolutions.is_empty(),
             "No resolution should be stored for unbounded TypeVar: {:?}",
-            sa.node_method_resolutions);
+            sa.node_method_resolutions
+        );
     }
 
     #[test]
@@ -7453,13 +11433,16 @@ mod tests {
         let node = NodeId(42);
         assert!(sa.lookup_method_resolution(node).is_none());
 
-        sa.node_method_resolutions.insert(node, MethodResolution::TraitBoundMethod {
-            typevar_id: 0,
-            trait_name: "قابل_للطباعة".to_string(),
-            method_name: "طابق".to_string(),
-            param_types: vec![],
-            return_type: ArenaTypeKind::Str,
-        });
+        sa.node_method_resolutions.insert(
+            node,
+            MethodResolution::TraitBoundMethod {
+                typevar_id: 0,
+                trait_name: "قابل_للطباعة".to_string(),
+                method_name: "طابق".to_string(),
+                param_types: vec![],
+                return_type: ArenaTypeKind::Str,
+            },
+        );
         assert!(sa.lookup_method_resolution(node).is_some());
     }
 
@@ -7467,21 +11450,24 @@ mod tests {
     fn test_lookup_typevar_method_direct() {
         let mut sa = SemanticArena::new();
         // Manually register a trait
-        sa.register_trait_legacy("قابل_للطباعة", TraitInfo {
-            trait_id: None,
-            name: "قابل_للطباعة".to_string(),
-            methods: vec![crate::semantic::TraitMethodInfo {
-                name: "طابق".to_string(),
-                parameters: vec![],
-                return_type: ShahinType::Str,
+        sa.register_trait_legacy(
+            "قابل_للطباعة",
+            TraitInfo {
+                trait_id: None,
+                name: "قابل_للطباعة".to_string(),
+                methods: vec![crate::semantic::TraitMethodInfo {
+                    name: "طابق".to_string(),
+                    parameters: vec![],
+                    return_type: ShahinType::Str,
+                    has_default_impl: false,
+                }],
                 has_default_impl: false,
-            }],
-            has_default_impl: false,
-            bounds: vec![],
-            where_clause: None,
-            is_object_safe: true,
-            associated_types: vec![],
-        });
+                bounds: vec![],
+                where_clause: None,
+                is_object_safe: true,
+                associated_types: vec![],
+            },
+        );
         // Set a TypeVar's bounds
         sa.type_bounds.insert(0, vec!["قابل_للطباعة".to_string()]);
 
@@ -7489,7 +11475,12 @@ mod tests {
         let result = sa.lookup_typevar_method(0, "طابق");
         assert!(result.is_some(), "Should find method through trait bound");
         match result.unwrap() {
-            MethodResolution::TraitBoundMethod { trait_name, method_name, typevar_id, .. } => {
+            MethodResolution::TraitBoundMethod {
+                trait_name,
+                method_name,
+                typevar_id,
+                ..
+            } => {
                 assert_eq!(trait_name, "قابل_للطباعة");
                 assert_eq!(method_name, "طابق");
                 assert_eq!(typevar_id, 0);
@@ -7501,16 +11492,19 @@ mod tests {
     #[test]
     fn test_lookup_typevar_method_not_found() {
         let mut sa = SemanticArena::new();
-        sa.register_trait_legacy("قابل_للطباعة", TraitInfo {
-            trait_id: None,
-            name: "قابل_للطباعة".to_string(),
-            methods: vec![],
-            has_default_impl: false,
-            bounds: vec![],
-            where_clause: None,
-            is_object_safe: true,
-            associated_types: vec![],
-        });
+        sa.register_trait_legacy(
+            "قابل_للطباعة",
+            TraitInfo {
+                trait_id: None,
+                name: "قابل_للطباعة".to_string(),
+                methods: vec![],
+                has_default_impl: false,
+                bounds: vec![],
+                where_clause: None,
+                is_object_safe: true,
+                associated_types: vec![],
+            },
+        );
         sa.type_bounds.insert(0, vec!["قابل_للطباعة".to_string()]);
 
         // Method "طبّع" doesn't exist on this trait
@@ -7592,10 +11586,15 @@ mod tests {
 }
 ";
         let sa = analyze(source);
-        assert!(!sa.valid, "Duplicate concrete impl must invalidate the program");
+        assert!(
+            !sa.valid,
+            "Duplicate concrete impl must invalidate the program"
+        );
         let coded = sa.diagnostics.iter().filter(|d| d.code.is_some());
         assert!(
-            coded.clone().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(5))),
+            coded
+                .clone()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(5))),
             "Duplicate impl must emit E20005 (type_error(5)). Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -7618,10 +11617,15 @@ mod tests {
 }
 ";
         let sa = analyze(source);
-        assert!(!sa.valid, "Duplicate generic impl must invalidate the program");
+        assert!(
+            !sa.valid,
+            "Duplicate generic impl must invalidate the program"
+        );
         let coded = sa.diagnostics.iter().filter(|d| d.code.is_some());
         assert!(
-            coded.clone().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(5))),
+            coded
+                .clone()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(5))),
             "Duplicate generic impl must emit E20005 (type_error(5)). Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -7710,7 +11714,9 @@ mod tests {
     fn test_c2_d3_array_size_division_by_zero() {
         let sa = analyze("متغير أ: مصفوفة[عدد, 4/0]");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
             "Expected E20015 (division by zero) in array size. Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -7721,7 +11727,9 @@ mod tests {
     fn test_c2_d3_array_size_overflow() {
         let sa = analyze("متغير أ: مصفوفة[عدد, 9223372036854775807 * 3]");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(14))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(14))),
             "Expected E20014 (overflow) in array size. Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -7811,7 +11819,9 @@ mod tests {
     fn test_c2_d4_size_unknown_constant() {
         let sa = analyze("متغير أ: مصفوفة[عدد, غيرموجود]");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
             "Unknown constant in size must emit E20016. Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -7823,7 +11833,9 @@ mod tests {
     fn test_c2_d4_size_forward_reference() {
         let sa = analyze("متغير أ: مصفوفة[عدد, حجم]\nثابت حجم = 5");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
             "Forward reference in size must emit E20016. Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -7836,12 +11848,16 @@ mod tests {
     fn test_c2_d4_size_invalid_constant_no_fallback() {
         let sa = analyze("ثابت حجم = 4 / 0\nمتغير أ: مصفوفة[عدد, حجم]");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
             "The invalid initializer must emit E20015. Diagnostics: {:#?}",
             sa.diagnostics
         );
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
             "The size referencing the un-evaluated constant must emit E20016. Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -7923,7 +11939,9 @@ mod tests {
     fn test_c2_t3_const_division_by_zero() {
         let sa = analyze("ثابت س: عدد = 2 / 0");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
             "Expected E20015 (division by zero). Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -7937,7 +11955,9 @@ mod tests {
     fn test_c2_t4_const_overflow() {
         let sa = analyze("ثابت س: عدد = 9223372036854775807 * 3");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(14))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(14))),
             "Expected E20014 (overflow). Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -7949,7 +11969,9 @@ mod tests {
     fn test_c2_t5_unknown_name_in_size() {
         let sa = analyze("ثابت س: عدد = م");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
             "Expected E20016 (unknown constant name). Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -7961,7 +11983,9 @@ mod tests {
     fn test_c2_t6_function_call_in_const_expression() {
         let sa = analyze("دالة مساعدة() { رجع 1 }\nثابت س: عدد = مساعدة() + 1");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(13))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(13))),
             "Expected E20013 (not a const expression). Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -8018,7 +12042,11 @@ mod tests {
         );
         let ok = sa.types.iter().any(|t| match t {
             ArenaTypeKind::Enum(_, variants) => {
-                variants.iter().map(|v| v.discriminant).collect::<Vec<i64>>() == vec![5, 6]
+                variants
+                    .iter()
+                    .map(|v| v.discriminant)
+                    .collect::<Vec<i64>>()
+                    == vec![5, 6]
             }
             _ => false,
         });
@@ -8034,10 +12062,18 @@ mod tests {
     #[test]
     fn test_c2_d5_discriminant_implicit_follow() {
         let sa = analyze("نوع لون { أحمر = 5, أخضر, أزرق = 10, أصفر }");
-        assert!(sa.valid, "mixed explicit/implicit must stay valid. Diagnostics: {:#?}", sa.diagnostics);
+        assert!(
+            sa.valid,
+            "mixed explicit/implicit must stay valid. Diagnostics: {:#?}",
+            sa.diagnostics
+        );
         let ok = sa.types.iter().any(|t| match t {
             ArenaTypeKind::Enum(_, variants) => {
-                variants.iter().map(|v| v.discriminant).collect::<Vec<i64>>() == vec![5, 6, 10, 11]
+                variants
+                    .iter()
+                    .map(|v| v.discriminant)
+                    .collect::<Vec<i64>>()
+                    == vec![5, 6, 10, 11]
             }
             _ => false,
         });
@@ -8054,7 +12090,9 @@ mod tests {
     fn test_c2_d5_discriminant_overflow() {
         let sa = analyze("نوع لون { أحمر = 9223372036854775807 * 3 }");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(14))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(14))),
             "Overflowing discriminant must emit E20014. Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -8065,7 +12103,9 @@ mod tests {
     fn test_c2_d5_discriminant_division_by_zero() {
         let sa = analyze("نوع لون { أحمر = 4 / 0 }");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(15))),
             "Division-by-zero discriminant must emit E20015. Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -8077,7 +12117,9 @@ mod tests {
     fn test_c2_d5_discriminant_forward_const() {
         let sa = analyze("نوع لون { أحمر = حجم }\nثابت حجم = 5");
         assert!(
-            sa.diagnostics.iter().any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
+            sa.diagnostics
+                .iter()
+                .any(|d| d.code == Some(crate::diagnostic::ErrorCode::type_error(16))),
             "Forward const reference in a discriminant must emit E20016. Diagnostics: {:#?}",
             sa.diagnostics
         );
@@ -8101,7 +12143,10 @@ mod tests {
             (crate::const_eval::ConstError::NotConstExpression, 13u16),
             (crate::const_eval::ConstError::Overflow, 14),
             (crate::const_eval::ConstError::DivisionByZero, 15),
-            (crate::const_eval::ConstError::UnknownConstant("ي".to_string()), 16),
+            (
+                crate::const_eval::ConstError::UnknownConstant("ي".to_string()),
+                16,
+            ),
             (crate::const_eval::ConstError::InvalidOperation, 17),
             (crate::const_eval::ConstError::TypeMismatch, 17),
         ];
@@ -8116,7 +12161,11 @@ mod tests {
                 Some(crate::diagnostic::ErrorCode::type_error(expected)),
                 "code for {err:?}"
             );
-            assert_eq!(diag.node, Some(node), "diagnostic carries the error location");
+            assert_eq!(
+                diag.node,
+                Some(node),
+                "diagnostic carries the error location"
+            );
             assert!(
                 !diag.message.trim().is_empty(),
                 "structured Arabic message for {err:?}"
@@ -8168,7 +12217,8 @@ mod tests {
             .find(|d| sa.pool_str(d.name) == "س")
             .expect("a failing const value must still be declared");
         assert_eq!(
-            decl.kind, DeclarationKind::Constant,
+            decl.kind,
+            DeclarationKind::Constant,
             "must be a Constant declaration, never a runtime fallback. Declarations: {:#?}",
             sa.declarations
         );
@@ -8284,21 +12334,25 @@ mod tests {
             Some(ConstExpr::Literal(ConstValue::Int(8))),
         ));
         // Different sizes → different TypeIds
-        assert_ne!(t4, t8, "Array<int,4> and Array<int,8> must produce different TypeIds");
+        assert_ne!(
+            t4, t8,
+            "Array<int,4> and Array<int,8> must produce different TypeIds"
+        );
     }
 
     #[test]
     fn test_array_dynamic_vs_fixed_different_type_ids() {
         let mut sa = SemanticArena::new();
-        let dyn_tid = sa.shahin_type_to_type_id(&ShahinType::Array(
-            Box::new(ShahinType::Number),
-            None,
-        ));
+        let dyn_tid =
+            sa.shahin_type_to_type_id(&ShahinType::Array(Box::new(ShahinType::Number), None));
         let fixed_tid = sa.shahin_type_to_type_id(&ShahinType::Array(
             Box::new(ShahinType::Number),
             Some(ConstExpr::Literal(ConstValue::Int(8))),
         ));
-        assert_ne!(dyn_tid, fixed_tid, "Dynamic and fixed-size arrays must produce different TypeIds");
+        assert_ne!(
+            dyn_tid, fixed_tid,
+            "Dynamic and fixed-size arrays must produce different TypeIds"
+        );
     }
 
     // ── I7.4.5: Acceptance Tests ───────────────────────────────────
@@ -8307,13 +12361,19 @@ mod tests {
     #[test]
     fn test_acceptance_pipeline_array_with_const_4() {
         let sa = analyze("متغير أ: مصفوفة[عدد, 4]");
-        assert!(sa.valid, "Pipeline should produce valid analysis for مصفوفة[عدد, 4]");
+        assert!(
+            sa.valid,
+            "Pipeline should produce valid analysis for مصفوفة[عدد, 4]"
+        );
     }
 
     #[test]
     fn test_acceptance_pipeline_array_with_const_8() {
         let sa = analyze("متغير أ: مصفوفة[عدد, 8]");
-        assert!(sa.valid, "Pipeline should produce valid analysis for مصفوفة[عدد, 8]");
+        assert!(
+            sa.valid,
+            "Pipeline should produce valid analysis for مصفوفة[عدد, 8]"
+        );
     }
 
     // 2. Monomorphization: different sizes → different TypeIds
@@ -8321,12 +12381,17 @@ mod tests {
     fn test_acceptance_monomorphization_different_types() {
         let mut sa = SemanticArena::new();
         let t4 = sa.shahin_type_to_type_id(&ShahinType::Array(
-            Box::new(ShahinType::Number), Some(ConstExpr::Literal(ConstValue::Int(4))),
+            Box::new(ShahinType::Number),
+            Some(ConstExpr::Literal(ConstValue::Int(4))),
         ));
         let t8 = sa.shahin_type_to_type_id(&ShahinType::Array(
-            Box::new(ShahinType::Number), Some(ConstExpr::Literal(ConstValue::Int(8))),
+            Box::new(ShahinType::Number),
+            Some(ConstExpr::Literal(ConstValue::Int(8))),
         ));
-        assert_ne!(t4, t8, "Array<int,4> != Array<int,8> must produce different TypeIds");
+        assert_ne!(
+            t4, t8,
+            "Array<int,4> != Array<int,8> must produce different TypeIds"
+        );
     }
 
     // 3. Regression: single-arg array still works (no const)
@@ -8402,7 +12467,10 @@ mod tests {
         );
         let name4 = crate::mangling::mangle_name("test", &[arr4]);
         let name8 = crate::mangling::mangle_name("test", &[arr8]);
-        assert_ne!(name4, name8, "Mangled names must differ for different sizes");
+        assert_ne!(
+            name4, name8,
+            "Mangled names must differ for different sizes"
+        );
         assert_eq!(name4, "test__arr_ad_i4");
         assert_eq!(name8, "test__arr_ad_i8");
     }
@@ -8467,24 +12535,21 @@ mod tests {
             Some(ConstExpr::Name("ن".to_string())),
         );
         // Outer: Array<inner_array, M>
-        let outer = ShahinType::Array(
-            Box::new(inner),
-            Some(ConstExpr::Name("م".to_string())),
-        );
+        let outer = ShahinType::Array(Box::new(inner), Some(ConstExpr::Name("م".to_string())));
 
         // Specialize both levels
         let specialized = match outer {
             ShahinType::Array(ref inner_ty, ref size) => {
                 let spec_inner = match inner_ty.as_ref() {
                     ShahinType::Array(ref innermost, ref inner_size) => {
-                        let new_inner_size =
-                            inner_size.as_ref().map(|e| substitute_const_expr(e, &const_args));
+                        let new_inner_size = inner_size
+                            .as_ref()
+                            .map(|e| substitute_const_expr(e, &const_args));
                         ShahinType::Array(innermost.clone(), new_inner_size)
                     }
                     _ => unreachable!(),
                 };
-                let new_outer_size =
-                    size.as_ref().map(|e| substitute_const_expr(e, &const_args));
+                let new_outer_size = size.as_ref().map(|e| substitute_const_expr(e, &const_args));
                 ShahinType::Array(Box::new(spec_inner), new_outer_size)
             }
             _ => unreachable!(),
@@ -8529,7 +12594,11 @@ mod tests {
                 tid.0
             );
         }
-        assert_eq!(prev_tids.len(), 64, "Must have 64 unique TypeIds for sizes 1..64");
+        assert_eq!(
+            prev_tids.len(),
+            64,
+            "Must have 64 unique TypeIds for sizes 1..64"
+        );
     }
 
     #[test]
@@ -8584,7 +12653,11 @@ mod tests {
             }
         }
         // 8×8 = 64 unique matrices
-        assert_eq!(encodings.len(), 64, "Must have 64 unique manglings for 8×8 matrices");
+        assert_eq!(
+            encodings.len(),
+            64,
+            "Must have 64 unique manglings for 8×8 matrices"
+        );
     }
 
     #[test]
@@ -8620,7 +12693,11 @@ mod tests {
                 }
             }
         }
-        assert_eq!(encodings.len(), 64, "Must have 64 unique manglings for 4×4×4 tensors");
+        assert_eq!(
+            encodings.len(),
+            64,
+            "Must have 64 unique manglings for 4×4×4 tensors"
+        );
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -8631,14 +12708,22 @@ mod tests {
     fn test_roundtrip_pipeline_type_preserves_const_expr() {
         let source = "متغير أ: مصفوفة[عدد, 4]";
         let sa = analyze(source);
-        assert!(sa.valid, "Pipeline round-trip failed for مصفوفة[عدد, 4]: {:?}", sa.diagnostics);
+        assert!(
+            sa.valid,
+            "Pipeline round-trip failed for مصفوفة[عدد, 4]: {:?}",
+            sa.diagnostics
+        );
     }
 
     #[test]
     fn test_roundtrip_pipeline_type_preserves_dynamic_array() {
         let source = "متغير أ: مصفوفة[عدد]";
         let sa = analyze(source);
-        assert!(sa.valid, "Pipeline round-trip failed for مصفوفة[عدد]: {:?}", sa.diagnostics);
+        assert!(
+            sa.valid,
+            "Pipeline round-trip failed for مصفوفة[عدد]: {:?}",
+            sa.diagnostics
+        );
     }
 
     #[test]
@@ -8653,7 +12738,10 @@ mod tests {
         );
         let tid_a = sa.shahin_type_to_type_id(&arr8);
         let tid_b = sa.shahin_type_to_type_id(&arr8);
-        assert_eq!(tid_a, tid_b, "Same Array<Number, 8> must produce same TypeId");
+        assert_eq!(
+            tid_a, tid_b,
+            "Same Array<Number, 8> must produce same TypeId"
+        );
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -8706,7 +12794,10 @@ mod tests {
         "#;
         let sa = analyze(source);
         // Should parse successfully (no ICE)
-        assert!(sa.valid || !sa.diagnostics.is_empty(), "R2: blanket impl should parse");
+        assert!(
+            sa.valid || !sa.diagnostics.is_empty(),
+            "R2: blanket impl should parse"
+        );
     }
 
     #[test]
@@ -8723,7 +12814,10 @@ mod tests {
         "#;
         let sa = analyze(source);
         // Should parse successfully (no ICE)
-        assert!(sa.valid || !sa.diagnostics.is_empty(), "R3: single bound should parse");
+        assert!(
+            sa.valid || !sa.diagnostics.is_empty(),
+            "R3: single bound should parse"
+        );
     }
 
     #[test]
@@ -8739,7 +12833,10 @@ mod tests {
         "#;
         let sa = analyze(source);
         // Should parse successfully (no ICE)
-        assert!(sa.valid || !sa.diagnostics.is_empty(), "R5: compound target should parse");
+        assert!(
+            sa.valid || !sa.diagnostics.is_empty(),
+            "R5: compound target should parse"
+        );
     }
 
     #[test]
@@ -8755,7 +12852,10 @@ mod tests {
         "#;
         let sa = analyze(source);
         // Should parse successfully (no ICE)
-        assert!(sa.valid || !sa.diagnostics.is_empty(), "R6: const params should parse");
+        assert!(
+            sa.valid || !sa.diagnostics.is_empty(),
+            "R6: const params should parse"
+        );
     }
 
     #[test]
@@ -8794,8 +12894,15 @@ mod tests {
             }
         "#;
         let sa = analyze(source);
-        let has_dup = sa.diagnostics.iter().any(|d| d.message.contains("تطبيق مكرر"));
-        assert!(has_dup, "Duplicate generic impl must be rejected. Diagnostics: {:?}", sa.diagnostics);
+        let has_dup = sa
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("تطبيق مكرر"));
+        assert!(
+            has_dup,
+            "Duplicate generic impl must be rejected. Diagnostics: {:?}",
+            sa.diagnostics
+        );
     }
 
     #[test]
@@ -8813,8 +12920,15 @@ mod tests {
             }
         "#;
         let sa = analyze(source);
-        let has_dup = sa.diagnostics.iter().any(|d| d.message.contains("تطبيق مكرر"));
-        assert!(!has_dup, "Concrete + generic for the same trait must be allowed. Diagnostics: {:?}", sa.diagnostics);
+        let has_dup = sa
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("تطبيق مكرر"));
+        assert!(
+            !has_dup,
+            "Concrete + generic for the same trait must be allowed. Diagnostics: {:?}",
+            sa.diagnostics
+        );
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -8854,7 +12968,10 @@ mod tests {
     fn test_future_matrix_type() {
         let source = "دالة foo(م: مصفوفة[مصفوفة[عدد, 4], 8]) { }";
         let sa = analyze(source);
-        assert!(sa.valid, "Future: should support nested const arrays (matrix)");
+        assert!(
+            sa.valid,
+            "Future: should support nested const arrays (matrix)"
+        );
     }
 
     /// Future: const generic function with arithmetic default
@@ -8863,7 +12980,10 @@ mod tests {
     fn test_future_const_generic_function_default() {
         let source = "دالة foo<ثابت ن = 4>(أ: مصفوفة[عدد, ن]) { }";
         let sa = analyze(source);
-        assert!(sa.valid, "Future: should support const generic params with defaults");
+        assert!(
+            sa.valid,
+            "Future: should support const generic params with defaults"
+        );
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -8877,20 +12997,34 @@ mod tests {
         let sa = analyze(source);
         assert!(sa.valid, "Failed to analyze source: {:#?}", sa.diagnostics);
 
-        let box_id = sa.symbols.lookup("صندوق", crate::symbol_identity::SymbolKind::Type, None).expect("Box missing");
-        let list_id = sa.symbols.lookup("قائمه", crate::symbol_identity::SymbolKind::Type, None).expect("List missing");
+        let box_id = sa
+            .symbols
+            .lookup("صندوق", crate::symbol_identity::SymbolKind::Type, None)
+            .expect("Box missing");
+        let list_id = sa
+            .symbols
+            .lookup("قائمه", crate::symbol_identity::SymbolKind::Type, None)
+            .expect("List missing");
 
         // During transition, use legacy HashMaps
-        let box_params = sa.generic_structs.get("صندوق").expect("Box generic params missing");
-        let list_params = sa.generic_structs.get("قائمه").expect("List generic params missing");
+        let box_params = sa
+            .generic_structs
+            .get("صندوق")
+            .expect("Box generic params missing");
+        let list_params = sa
+            .generic_structs
+            .get("قائمه")
+            .expect("List generic params missing");
 
         assert_eq!(box_params.len(), 1);
         assert_eq!(list_params.len(), 1);
         // Both use ت but different TypeVar IDs
         assert_eq!(box_params[0].name, "ت");
         assert_eq!(list_params[0].name, "ت");
-        assert_ne!(box_params[0].type_var, list_params[0].type_var,
-            "Same-name type params in different structs must have different TypeVar IDs");
+        assert_ne!(
+            box_params[0].type_var, list_params[0].type_var,
+            "Same-name type params in different structs must have different TypeVar IDs"
+        );
     }
 
     #[test]
@@ -8901,11 +13035,18 @@ mod tests {
         assert!(sa.valid, "Failed to analyze source: {:#?}", sa.diagnostics);
 
         // Verify type is registered in canonical symbol table
-        let arr_id = sa.symbols.lookup("مصفوفه", crate::symbol_identity::SymbolKind::Type, None);
-        assert!(arr_id.is_some(), "Array type missing from canonical symbols");
+        let arr_id = sa
+            .symbols
+            .lookup("مصفوفه", crate::symbol_identity::SymbolKind::Type, None);
+        assert!(
+            arr_id.is_some(),
+            "Array type missing from canonical symbols"
+        );
 
         // During transition, use legacy HashMap
-        let arr_params = sa.generic_structs.get("مصفوفه")
+        let arr_params = sa
+            .generic_structs
+            .get("مصفوفه")
             .expect("Array generic params missing");
         assert_eq!(arr_params.len(), 1, "Array should have 1 generic param");
         assert_eq!(arr_params[0].name, "ت");
@@ -8914,8 +13055,10 @@ mod tests {
         let canonical_bounds = sa.canonical_type_bounds.get(&type_var_id);
         // The trait may or may not resolve depending on registration order,
         // but the map entry should exist
-        assert!(canonical_bounds.is_some() || sa.type_bounds.contains_key(&type_var_id),
-            "Type bounds should be recorded for the type variable");
+        assert!(
+            canonical_bounds.is_some() || sa.type_bounds.contains_key(&type_var_id),
+            "Type bounds should be recorded for the type variable"
+        );
     }
 
     #[test]
@@ -8924,8 +13067,13 @@ mod tests {
         let sa = analyze(source);
         assert!(sa.valid, "Failed to analyze source: {:#?}", sa.diagnostics);
         // Verify struct registered in canonical symbol table
-        let opt_id = sa.symbols.lookup("خيار", crate::symbol_identity::SymbolKind::Type, None);
-        assert!(opt_id.is_some(), "Generic struct should be in canonical symbol table");
+        let opt_id = sa
+            .symbols
+            .lookup("خيار", crate::symbol_identity::SymbolKind::Type, None);
+        assert!(
+            opt_id.is_some(),
+            "Generic struct should be in canonical symbol table"
+        );
     }
 
     #[test]
@@ -8934,11 +13082,18 @@ mod tests {
         let sa = analyze(source);
         assert!(sa.valid, "Failed to analyze source: {:#?}", sa.diagnostics);
         // Even non-generic structs should be registered
-        let pt_id = sa.symbols.lookup("نقطه", crate::symbol_identity::SymbolKind::Type, None);
-        assert!(pt_id.is_some(), "Non-generic struct should be in canonical symbol table");
+        let pt_id = sa
+            .symbols
+            .lookup("نقطه", crate::symbol_identity::SymbolKind::Type, None);
+        assert!(
+            pt_id.is_some(),
+            "Non-generic struct should be in canonical symbol table"
+        );
         // But should NOT have generic params (legacy or canonical)
-        assert!(!sa.generic_structs.contains_key("نقطه"),
-            "Non-generic struct should NOT have generic params");
+        assert!(
+            !sa.generic_structs.contains_key("نقطه"),
+            "Non-generic struct should NOT have generic params"
+        );
     }
 
     #[test]
@@ -8947,8 +13102,12 @@ mod tests {
         let sa = analyze(source);
         assert!(sa.valid, "Failed to analyze source: {:#?}", sa.diagnostics);
         // Register again - should return same ID (INV-MD9)
-        let id1 = sa.symbols.lookup("صندوق", crate::symbol_identity::SymbolKind::Type, None);
-        let id2 = sa.symbols.lookup("صندوق", crate::symbol_identity::SymbolKind::Type, None);
+        let id1 = sa
+            .symbols
+            .lookup("صندوق", crate::symbol_identity::SymbolKind::Type, None);
+        let id2 = sa
+            .symbols
+            .lookup("صندوق", crate::symbol_identity::SymbolKind::Type, None);
         assert_eq!(id1, id2, "Idempotent lookup must return same SymbolId");
     }
 
@@ -8967,14 +13126,31 @@ mod tests {
         let bar_id = sa.symbols.register_function("bar".to_string());
 
         // Verify both functions are registered in canonical symbol table
-        let foo_lookup = sa.symbols.lookup("foo", crate::symbol_identity::SymbolKind::Function, None);
-        let bar_lookup = sa.symbols.lookup("bar", crate::symbol_identity::SymbolKind::Function, None);
-        assert_eq!(foo_lookup, Some(foo_id.to_symbol_id()), "Function foo should be in canonical symbol table");
-        assert_eq!(bar_lookup, Some(bar_id.to_symbol_id()), "Function bar should be in canonical symbol table");
+        let foo_lookup =
+            sa.symbols
+                .lookup("foo", crate::symbol_identity::SymbolKind::Function, None);
+        let bar_lookup =
+            sa.symbols
+                .lookup("bar", crate::symbol_identity::SymbolKind::Function, None);
+        assert_eq!(
+            foo_lookup,
+            Some(foo_id.to_symbol_id()),
+            "Function foo should be in canonical symbol table"
+        );
+        assert_eq!(
+            bar_lookup,
+            Some(bar_id.to_symbol_id()),
+            "Function bar should be in canonical symbol table"
+        );
 
         // Verify generic parameter "ت" is NOT registered as a symbol
-        let t_symbol = sa.symbols.lookup("ت", crate::symbol_identity::SymbolKind::Type, None);
-        assert!(t_symbol.is_none(), "Generic parameter 'ت' should NOT have a SymbolId");
+        let t_symbol = sa
+            .symbols
+            .lookup("ت", crate::symbol_identity::SymbolKind::Type, None);
+        assert!(
+            t_symbol.is_none(),
+            "Generic parameter 'ت' should NOT have a SymbolId"
+        );
 
         // Verify both functions have generic parameters with different TypeVar IDs
         // During transition, use legacy HashMap since FunctionId not available yet
@@ -8987,8 +13163,10 @@ mod tests {
             assert_eq!(foo_p[0].name, "ت");
             assert_eq!(bar_p[0].name, "ت");
             // Same name but different TypeVar IDs (different scopes)
-            assert_ne!(foo_p[0].type_var, bar_p[0].type_var,
-                "Same-name type params in different functions must have different TypeVar IDs");
+            assert_ne!(
+                foo_p[0].type_var, bar_p[0].type_var,
+                "Same-name type params in different functions must have different TypeVar IDs"
+            );
         }
     }
 
@@ -9010,13 +13188,31 @@ mod tests {
         // Verify traits have stable TraitIds
         let display_lookup = sa.symbols.lookup_trait("قابل_للعرض");
         let clone_lookup = sa.symbols.lookup_trait("قابل_للنسخ");
-        assert_eq!(display_lookup, Some(display_id), "Trait lookup should return stable TraitId");
-        assert_eq!(clone_lookup, Some(clone_id), "Trait lookup should return stable TraitId");
+        assert_eq!(
+            display_lookup,
+            Some(display_id),
+            "Trait lookup should return stable TraitId"
+        );
+        assert_eq!(
+            clone_lookup,
+            Some(clone_id),
+            "Trait lookup should return stable TraitId"
+        );
 
         // Register the struct in canonical symbol table (manual registration for test)
-        let list_id = sa.symbols.register("قائمة".to_string(), crate::symbol_identity::SymbolKind::Type, None);
-        let list_lookup = sa.symbols.lookup("قائمة", crate::symbol_identity::SymbolKind::Type, None);
-        assert_eq!(list_lookup, Some(list_id), "Generic struct should be in canonical symbol table");
+        let list_id = sa.symbols.register(
+            "قائمة".to_string(),
+            crate::symbol_identity::SymbolKind::Type,
+            None,
+        );
+        let list_lookup =
+            sa.symbols
+                .lookup("قائمة", crate::symbol_identity::SymbolKind::Type, None);
+        assert_eq!(
+            list_lookup,
+            Some(list_id),
+            "Generic struct should be in canonical symbol table"
+        );
 
         // Verify canonical bounds map exists for the type variable
         // (The actual population happens during extraction when TraitIds are resolvable)
@@ -9027,7 +13223,10 @@ mod tests {
             // Check that bounds are recorded (either in canonical or legacy map)
             let has_canonical = sa.canonical_type_bounds.contains_key(&type_var_id);
             let has_legacy = sa.type_bounds.contains_key(&type_var_id);
-            assert!(has_canonical || has_legacy, "Type bounds should be recorded");
+            assert!(
+                has_canonical || has_legacy,
+                "Type bounds should be recorded"
+            );
         }
     }
 
@@ -9049,7 +13248,11 @@ mod tests {
 
         // Verify trait is in canonical symbol table
         let trait_lookup = sa.symbols.lookup_trait("قابل_للوصف");
-        assert_eq!(trait_lookup, Some(trait_id), "Trait should be in canonical symbol table");
+        assert_eq!(
+            trait_lookup,
+            Some(trait_id),
+            "Trait should be in canonical symbol table"
+        );
 
         // The key assertion: canonical symbol table lookup is independent of legacy registry
         // Even if legacy registry is empty or corrupted, TraitId lookup should work
@@ -9057,7 +13260,11 @@ mod tests {
 
         // Canonical lookup should still work
         let trait_lookup_after = sa.symbols.lookup_trait("قابل_للوصف");
-        assert_eq!(trait_lookup_after, Some(trait_id), "Canonical lookup should be independent of legacy registry");
+        assert_eq!(
+            trait_lookup_after,
+            Some(trait_id),
+            "Canonical lookup should be independent of legacy registry"
+        );
     }
 
     /// I11.0.5 Phase 4.4B.1: Test that InstantiationTarget uses canonical identity
@@ -9067,17 +13274,20 @@ mod tests {
     fn test_instantiation_target_has_no_string_identity() {
         // Verify that canonical variants compile and are the ONLY variants
         let canonical_type = InstantiationTarget::Type(CanonicalTypeId::from_symbol_id(
-            crate::symbol_identity::SymbolId(0)
+            crate::symbol_identity::SymbolId(0),
         ));
-        let canonical_function = InstantiationTarget::Function(CanonicalFunctionId::from_symbol_id(
-            crate::symbol_identity::SymbolId(0)
-        ));
+        let canonical_function = InstantiationTarget::Function(
+            CanonicalFunctionId::from_symbol_id(crate::symbol_identity::SymbolId(0)),
+        );
 
         // The key assertion: only canonical variants exist (no string identity).
         // The legacy TypeName/FunctionName variants were removed, so this is
         // guaranteed at compile time by the enum definition itself.
         assert!(matches!(canonical_type, InstantiationTarget::Type(_)));
-        assert!(matches!(canonical_function, InstantiationTarget::Function(_)));
+        assert!(matches!(
+            canonical_function,
+            InstantiationTarget::Function(_)
+        ));
     }
 
     /// I11.0.5 Phase 4.4B.1.1: Test that no new string-based instantiation requests are created
@@ -9086,17 +13296,27 @@ mod tests {
     fn test_no_new_string_instantiation_requests() {
         // This test verifies that producers attempt canonical lookup first
         // and only use string variants as fallback when canonical IDs are not available
-        
+
         // Create a SemanticArena and register a type
         let mut sa = SemanticArena::new();
-        
+
         // Register a type in the canonical symbol table
-        let type_id = sa.symbols.register("TestType".to_string(), crate::symbol_identity::SymbolKind::Type, None);
-        
+        let type_id = sa.symbols.register(
+            "TestType".to_string(),
+            crate::symbol_identity::SymbolKind::Type,
+            None,
+        );
+
         // Verify that the type is registered
-        let lookup = sa.symbols.lookup("TestType", crate::symbol_identity::SymbolKind::Type, None);
-        assert_eq!(lookup, Some(type_id), "Type should be registered in canonical symbol table");
-        
+        let lookup = sa
+            .symbols
+            .lookup("TestType", crate::symbol_identity::SymbolKind::Type, None);
+        assert_eq!(
+            lookup,
+            Some(type_id),
+            "Type should be registered in canonical symbol table"
+        );
+
         // The key assertion: canonical lookup is available
         // This means producers should use TypeId, not TypeName
         // This test will be expanded after Phase 4.4B.2 to verify no new string requests
@@ -9119,14 +13339,20 @@ mod tests {
 
         // Verify canonical type bounds are populated (this is the critical part for INV-MD36)
         let has_canonical_bounds = !sa.canonical_type_bounds.is_empty();
-        assert!(has_canonical_bounds, "Canonical type bounds should be populated");
+        assert!(
+            has_canonical_bounds,
+            "Canonical type bounds should be populated"
+        );
 
         // Clear legacy registry completely
         sa.trait_registry.clear();
 
         // Verify canonical type bounds are still populated and independent of legacy storage
         let canonical_bounds_still_populated = !sa.canonical_type_bounds.is_empty();
-        assert!(canonical_bounds_still_populated, "Canonical type bounds should remain populated");
+        assert!(
+            canonical_bounds_still_populated,
+            "Canonical type bounds should remain populated"
+        );
 
         // This proves that canonical resolution infrastructure (canonical_type_bounds) is independent of legacy storage
         // The key assertion: trait bounds checking can proceed using TraitId from canonical_type_bounds
@@ -9155,7 +13381,10 @@ mod tests {
         let bool_a = sa.intern_type(ArenaTypeKind::Boolean);
         let bool_b = sa.intern_type(ArenaTypeKind::Boolean);
         assert_eq!(bool_a, bool_b, "Same Boolean type must get same TypeId");
-        assert_ne!(tid_a, bool_a, "Number TypeId must differ from Boolean TypeId");
+        assert_ne!(
+            tid_a, bool_a,
+            "Number TypeId must differ from Boolean TypeId"
+        );
     }
 
     /// Test the INV-17 Registration State Machine for composite types.
@@ -9193,12 +13422,15 @@ mod tests {
     fn test_type_check_non_boolean_condition_errors() {
         let sa = analyze("دالة اختبار() { إذا (5) { متغير س = 1 } }");
         // Semantic error should be recorded: "الشرط يجب أن يكون منطقياً"
-        let has_cond_error = sa.diagnostics.iter().any(|d| {
-            d.message.contains("الشرط") && d.message.contains("منطقياً")
-        });
-        assert!(has_cond_error || !sa.valid,
+        let has_cond_error = sa
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("الشرط") && d.message.contains("منطقياً"));
+        assert!(
+            has_cond_error || !sa.valid,
             "Non-boolean condition (5) should be rejected. Diagnostics: {:?}",
-            sa.diagnostics);
+            sa.diagnostics
+        );
     }
 
     /// Test uniform element type rule for arrays.
@@ -9206,12 +13438,15 @@ mod tests {
     #[test]
     fn test_type_check_array_element_type_mismatch() {
         let sa = analyze(r#"متغير م = [1, "اثنان"]"#);
-        let has_array_err = sa.diagnostics.iter().any(|d| {
-            d.message.contains("عناصر المصفوفة") || d.message.contains("نفس النوع")
-        });
-        assert!(has_array_err || !sa.valid,
+        let has_array_err = sa
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("عناصر المصفوفة") || d.message.contains("نفس النوع"));
+        assert!(
+            has_array_err || !sa.valid,
             "Mixed int + string array must fail type check. Diagnostics: {:?}",
-            sa.diagnostics);
+            sa.diagnostics
+        );
     }
 
     // ── NEW: Convenience TypeId Helpers Tests ───────────────────────
@@ -9278,7 +13513,11 @@ mod tests {
         let mut parser = Parser::new(lexer, &mut session, FileId::new());
         let program = parser.parse_program();
         let parser_ok = parser.errors().is_empty();
-        let normalized = if parser_ok { crate::normalizer::normalize_program(&program) } else { program };
+        let normalized = if parser_ok {
+            crate::normalizer::normalize_program(&program)
+        } else {
+            program
+        };
         let mut pool = InternPool::new();
         let mut spans = SpanTable::new();
         let (arena, root) = convert_program(&normalized, &mut pool, &mut spans);
@@ -9295,9 +13534,20 @@ mod tests {
             printed += 1;
             out.push_str(&format!("[{}] {}\n", printed, d.message));
         }
-        out.push_str(&format!("RC4_LOCATE total mismatch diagnostics: {}\n", printed));
-        std::fs::write("C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\rc4_functions.txt", &out).ok();
-        assert_eq!(printed, 0, "expected 0 mismatch diagnostics after self-host type fixes, got {}", printed);
+        out.push_str(&format!(
+            "RC4_LOCATE total mismatch diagnostics: {}\n",
+            printed
+        ));
+        std::fs::write(
+            "C:\\Users\\user\\AppData\\Local\\Temp\\opencode\\rc4_functions.txt",
+            &out,
+        )
+        .ok();
+        assert_eq!(
+            printed, 0,
+            "expected 0 mismatch diagnostics after self-host type fixes, got {}",
+            printed
+        );
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -9354,9 +13604,18 @@ mod tests {
         assert_eq!(result, Ok(3), "should find exactly 3 (trait, type) pairs");
 
         use crate::type_inference::trait_registry::TraitResolution;
-        assert!(registry.get_implementors("قابل_للطباعة").unwrap().contains("شخص"));
-        assert!(registry.get_implementors("قابل_للحركة").unwrap().contains("حيوان"));
-        assert!(registry.get_implementors("قابل_للطباعة").unwrap().contains("حيوان"));
+        assert!(registry
+            .get_implementors("قابل_للطباعة")
+            .unwrap()
+            .contains("شخص"));
+        assert!(registry
+            .get_implementors("قابل_للحركة")
+            .unwrap()
+            .contains("حيوان"));
+        assert!(registry
+            .get_implementors("قابل_للطباعة")
+            .unwrap()
+            .contains("حيوان"));
     }
 
     /// C3.3.2-A: Std-builtins in registry don't break equivalence.
@@ -9372,7 +13631,11 @@ mod tests {
         sa.sync_to_trait_registry(&mut registry);
 
         let result = sa.verify_registry_equivalence(&registry);
-        assert!(result.is_ok(), "std builtins should not break equivalence: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "std builtins should not break equivalence: {:?}",
+            result.err()
+        );
 
         // Std traits are still there.
         assert!(registry.has_trait("نسخ"));
@@ -9386,7 +13649,10 @@ mod tests {
     fn c332a_dual_path_consistency() {
         let mut sa = SemanticArena::new();
         let mut methods = HashMap::new();
-        methods.insert("process".to_string(), (vec![ShahinType::Number], ShahinType::Str));
+        methods.insert(
+            "process".to_string(),
+            (vec![ShahinType::Number], ShahinType::Str),
+        );
         sa.register_trait_impl_legacy("معالجة", "بيانات", methods.clone());
 
         let mut registry = TraitRegistry::new_with_std_traits();

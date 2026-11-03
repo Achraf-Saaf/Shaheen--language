@@ -1,0 +1,1 @@
+target=NodeId(1) kid=Some(Unknown) arena_kind=None ptr="Some(\"مؤشر\")/None" cast_node=NodeId(2) cast_kind=Some(Number)

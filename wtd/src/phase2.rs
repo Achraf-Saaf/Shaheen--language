@@ -1,12 +1,11 @@
-
 // Phase 2: Only Lexer → Parser → AST → Validator → Printer
-use std::env;
-use std::fs;
+use crate::compiler_session::CompilerSession;
 use crate::lexer::Lexer;
 use crate::parser::Parser;
-use crate::compiler_session::CompilerSession;
 use crate::serializer::{program_to_json, validate_ast};
 use shahin::source_manager::FileId;
+use std::env;
+use std::fs;
 
 pub fn run_phase2() {
     let args: Vec<String> = env::args().collect();
@@ -24,7 +23,9 @@ pub fn run_phase2() {
 
     let lexer = Lexer::new(&input);
     let mut session = CompilerSession::default();
-    let file_id_num = session.diagnostics.register_file(input.clone(), "[phase2]".to_string());
+    let file_id_num = session
+        .diagnostics
+        .register_file(input.clone(), "[phase2]".to_string());
     let mut parser = Parser::new(lexer, &mut session, FileId::from_u32(file_id_num as u32));
     let program = parser.parse_program();
 

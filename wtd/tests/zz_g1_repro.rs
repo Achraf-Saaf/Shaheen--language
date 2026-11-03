@@ -23,7 +23,12 @@ fn inspect(src: &str) -> Info {
     let mut var_types = Vec::new();
     for s in &program.statements {
         if let Some(v) = s.as_any().downcast_ref::<VarStatement>() {
-            var_types.push(v.var_type.as_ref().map(|t| t.value.clone()).unwrap_or_default());
+            var_types.push(
+                v.var_type
+                    .as_ref()
+                    .map(|t| t.value.clone())
+                    .unwrap_or_default(),
+            );
         }
     }
     let normalized = normalize_program(&program);
@@ -37,9 +42,15 @@ fn inspect(src: &str) -> Info {
 #[test]
 fn zz_g1_repro() {
     let cases: &[(&str, &str)] = &[
-        ("C10_nested_opt", "متغير م: خيار<خيار<عدد>> = بعض(1); متغير ص: عدد = 99"),
+        (
+            "C10_nested_opt",
+            "متغير م: خيار<خيار<عدد>> = بعض(1); متغير ص: عدد = 99",
+        ),
         ("C10b_nested_array", "متغير أ: مصفوفة<مصفوفة<عدد>> = [1]"),
-        ("ctrl_single_generic", "متغير م: خيار<عدد> = بعض(1); متغير ص: عدد = 99"),
+        (
+            "ctrl_single_generic",
+            "متغير م: خيار<عدد> = بعض(1); متغير ص: عدد = 99",
+        ),
         ("ctrl_no_generic", "متغير ص: عدد = 99"),
     ];
     for (name, src) in cases {

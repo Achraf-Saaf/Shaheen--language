@@ -1,0 +1,1 @@
+import sys; print("Exit code:", sys.exit_code); sys.exit(3)

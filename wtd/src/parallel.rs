@@ -195,7 +195,11 @@ impl ParallelCompiler {
                     .unwrap_or(0);
                 CompilationResult::success(task.id, duration_ms, output_size)
             } else {
-                CompilationResult::failure(task.id, duration_ms, vec!["Compilation error".to_string()])
+                CompilationResult::failure(
+                    task.id,
+                    duration_ms,
+                    vec!["Compilation error".to_string()],
+                )
             };
 
             results.lock().unwrap().insert(task.id, result);

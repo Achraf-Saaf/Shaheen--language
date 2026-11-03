@@ -1,9 +1,9 @@
 //! Borrow semantics tests for the arena ownership pass.
 
-use std::collections::HashMap;
 use shahin::intern::{InternPool, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 fn run_ownership_pass(source: &str) -> OwnershipPass {
     let lexer = shahin::lexer::Lexer::new(source);
@@ -23,7 +23,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -63,7 +65,10 @@ fn test_two_shared_borrows() {
 #[test]
 fn test_mutable_borrow_then_shared_borrow() {
     let pass = run_ownership_pass("دالة foo() { متغير س = 5; &mut س; &س; }");
-    assert!(!pass.valid(), "Mutable borrow then shared borrow should conflict");
+    assert!(
+        !pass.valid(),
+        "Mutable borrow then shared borrow should conflict"
+    );
 }
 
 #[test]

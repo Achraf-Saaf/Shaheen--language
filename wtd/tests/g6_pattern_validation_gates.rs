@@ -15,8 +15,10 @@ fn test_g6_variant_does_not_exist() {
     assert!(res.is_err(), "Must fail when variant does not exist");
     let errs = res.unwrap_err();
     assert!(
-        errs.iter().any(|e| e.contains("لم يُعثر على المتغير") || e.contains("غير موجود")),
-        "Expected missing variant diagnostic, got: {:?}", errs
+        errs.iter()
+            .any(|e| e.contains("لم يُعثر على المتغير") || e.contains("غير موجود")),
+        "Expected missing variant diagnostic, got: {:?}",
+        errs
     );
 }
 
@@ -36,12 +38,16 @@ fn test_g6_payload_arity_mismatch() {
     assert!(res.is_err(), "Must fail on arity mismatch");
     let errs = res.unwrap_err();
     assert!(
-        errs.iter().any(|e| e.contains("1") && e.contains("2") && e.contains("حقول")),
-        "Expected arity 1 vs 2 error, got: {:?}", errs
+        errs.iter()
+            .any(|e| e.contains("1") && e.contains("2") && e.contains("حقول")),
+        "Expected arity 1 vs 2 error, got: {:?}",
+        errs
     );
     assert!(
-        errs.iter().any(|e| e.contains("0") && e.contains("1") && e.contains("حقول")),
-        "Expected arity 0 vs 1 error, got: {:?}", errs
+        errs.iter()
+            .any(|e| e.contains("0") && e.contains("1") && e.contains("حقول")),
+        "Expected arity 0 vs 1 error, got: {:?}",
+        errs
     );
 }
 
@@ -56,11 +62,16 @@ fn test_g6_non_enum_matched_with_enum_pattern() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_err(), "Must fail matching non-enum with enum pattern");
+    assert!(
+        res.is_err(),
+        "Must fail matching non-enum with enum pattern"
+    );
     let errs = res.unwrap_err();
     assert!(
-        errs.iter().any(|e| e.contains("غير صالح لهذا النوع لأنه ليس تعدادًا")),
-        "Expected non-enum diagnostic, got: {:?}", errs
+        errs.iter()
+            .any(|e| e.contains("غير صالح لهذا النوع لأنه ليس تعدادًا")),
+        "Expected non-enum diagnostic, got: {:?}",
+        errs
     );
 }
 
@@ -78,11 +89,15 @@ fn test_g6_invalid_binding_does_not_leak_typevar_or_pollute_scope() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_err(), "Must fail when matching non-existent variant with binding");
+    assert!(
+        res.is_err(),
+        "Must fail when matching non-existent variant with binding"
+    );
     let errs = res.unwrap_err();
     assert!(
         errs.iter().any(|e| e.contains("لم يُعثر على المتغير")),
-        "Expected missing variant diagnostic, got: {:?}", errs
+        "Expected missing variant diagnostic, got: {:?}",
+        errs
     );
 }
 
@@ -101,7 +116,11 @@ fn test_g6_valid_patterns_narrow_bindings() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_ok(), "Valid pattern matching must succeed: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "Valid pattern matching must succeed: {:?}",
+        res.err()
+    );
 }
 
 #[test]
@@ -120,5 +139,8 @@ fn test_g6_arm_scope_isolation_with_narrowed_bindings() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_err(), "Binding must not be accessible outside match arm");
+    assert!(
+        res.is_err(),
+        "Binding must not be accessible outside match arm"
+    );
 }

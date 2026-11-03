@@ -6,11 +6,17 @@ pub fn test_structs(runner: &mut ValidationRunner) {
     runner.add(r);
 
     let mut r = FeatureResult::new_with_spec("Structs", "struct literal", "SPEC-006");
-    run_pipeline_stages(&mut r, "هيكل نقطة { س: عدد, ص: عدد }\nمتغير ن = نقطة { س: 1, ص: 2 }");
+    run_pipeline_stages(
+        &mut r,
+        "هيكل نقطة { س: عدد, ص: عدد }\nمتغير ن = نقطة { س: 1, ص: 2 }",
+    );
     runner.add(r);
 
     let mut r = FeatureResult::new_with_spec("Structs", "field access", "SPEC-006");
-    run_pipeline_stages(&mut r, "هيكل نقطة { س: عدد, ص: عدد }\nمتغير ن = نقطة { س: 1, ص: 2 }\nمتغير x = ن.س");
+    run_pipeline_stages(
+        &mut r,
+        "هيكل نقطة { س: عدد, ص: عدد }\nمتغير ن = نقطة { س: 1, ص: 2 }\nمتغير x = ن.س",
+    );
     runner.add(r);
 
     let mut r = FeatureResult::new_with_spec("Structs", "struct with ref field", "SPEC-006");

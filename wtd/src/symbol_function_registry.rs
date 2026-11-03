@@ -7,8 +7,8 @@
 // - ADR-024: Unified Semantic Identity
 // - INV-MD19: Functions Are Resolved by FunctionId After Name Resolution
 
-use std::collections::HashMap;
 use crate::symbol_identity::{SymbolId, SymbolKind};
+use std::collections::HashMap;
 
 /// FunctionId placeholder - will be unified with existing FunctionId
 /// For now, we use SymbolId with Kind::Function as a temporary placeholder.
@@ -112,8 +112,12 @@ impl SymbolFunctionRegistry {
     ///
     /// # Returns
     /// Iterator over methods, or empty iterator if type not found
-    pub fn get_methods_for_type(&self, type_id: TypeId) -> impl Iterator<Item = (&FunctionId, &FunctionMetadata)> {
-        self.functions.iter()
+    pub fn get_methods_for_type(
+        &self,
+        type_id: TypeId,
+    ) -> impl Iterator<Item = (&FunctionId, &FunctionMetadata)> {
+        self.functions
+            .iter()
             .filter(move |(_, metadata)| metadata.owner == Some(type_id))
     }
 
@@ -340,34 +344,40 @@ mod tests {
         let method1 = symbols.register("اسم".to_string(), SymbolKind::Function, Some(type_id));
         let method2 = symbols.register("قيمة".to_string(), SymbolKind::Function, Some(type_id));
 
-        registry.register_function(FunctionMetadata {
-            id: method1,
-            owner: Some(type_id),
-            params: Vec::new(),
-            return_type: None,
-            visibility: Visibility::Public,
-            display_name: None,
-        }).unwrap();
+        registry
+            .register_function(FunctionMetadata {
+                id: method1,
+                owner: Some(type_id),
+                params: Vec::new(),
+                return_type: None,
+                visibility: Visibility::Public,
+                display_name: None,
+            })
+            .unwrap();
 
-        registry.register_function(FunctionMetadata {
-            id: method2,
-            owner: Some(type_id),
-            params: Vec::new(),
-            return_type: None,
-            visibility: Visibility::Public,
-            display_name: None,
-        }).unwrap();
+        registry
+            .register_function(FunctionMetadata {
+                id: method2,
+                owner: Some(type_id),
+                params: Vec::new(),
+                return_type: None,
+                visibility: Visibility::Public,
+                display_name: None,
+            })
+            .unwrap();
 
         // Register a free function (not a method)
         let free_func = symbols.register("دالة_حرة".to_string(), SymbolKind::Function, None);
-        registry.register_function(FunctionMetadata {
-            id: free_func,
-            owner: None,
-            params: Vec::new(),
-            return_type: None,
-            visibility: Visibility::Public,
-            display_name: None,
-        }).unwrap();
+        registry
+            .register_function(FunctionMetadata {
+                id: free_func,
+                owner: None,
+                params: Vec::new(),
+                return_type: None,
+                visibility: Visibility::Public,
+                display_name: None,
+            })
+            .unwrap();
 
         // Get methods for the type
         let methods: Vec<_> = registry.get_methods_for_type(type_id).collect();

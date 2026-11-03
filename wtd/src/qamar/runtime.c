@@ -149,6 +149,11 @@ static int utf8_encode(int64_t cp, unsigned char* out) {
     return 4;
 }
 
+// Convert between codepoint indices and byte offsets (defined with the text
+// surface below; needed here by the index-returning string primitives).
+static int64_t shahin_byte_of_cp(const unsigned char* s, int64_t cp);
+static int64_t shahin_cp_of_byte(const unsigned char* s, int64_t byte);
+
 // Get the number of Unicode codepoints in a string
 int64_t shahin_strlen(void* str) {
     if (str == NULL) return 0;
@@ -216,14 +221,23 @@ int64_t shahin_string_empty(void* str) {
 }
 
 // String find - returns index of substring or -1
+//
+// The index is a Unicode CODEPOINT index, not a byte offset. This function is
+// used as the second half of `نص_فرعي(ن, نص_ابحث(ن, ب), طول_نص(ن))`, and
+// `شاهين_string_substring`/`طول_نص`/`حرف_في_موضع` all count codepoints, so the
+// byte offset made that idiom cut an Arabic string in the middle of a UTF-8
+// sequence: `نص_ابحث("السلام عليكم", "عليكم")` returned 13 while the substring
+// helper expected 7. ASCII results are unchanged because byte == codepoint
+// there; only non-ASCII callers see a different number, and the old number
+// could not be fed back into the library.
 int64_t shahin_string_find(void* str, void* pattern) {
     if (str == NULL || pattern == NULL) return -1;
     const char* s = (const char*)str;
     const char* p = (const char*)pattern;
-    
+
     const char* found = strstr(s, p);
     if (found == NULL) return -1;
-    return (int64_t)(found - s);
+    return shahin_cp_of_byte((const unsigned char*)s, found - s);
 }
 
 // String replace - returns a new string
@@ -254,6 +268,7 @@ char* shahin_string_replace(void* str, void* old, void* new) {
     // Allocate result
     int64_t result_len = s_len - (count * o_len) + (count * n_len) + 1;
     char* result = (char*)malloc(result_len);
+    if (result == NULL) return NULL;
     
     // Perform replacement
     char* dest = result;
@@ -262,6 +277,7 @@ char* shahin_string_replace(void* str, void* old, void* new) {
         const char* found = strstr(p, o);
         if (found == NULL) {
             strcpy(dest, p);
+            dest += strlen(p);
             break;
         }
         // Copy up to found
@@ -275,6 +291,13 @@ char* shahin_string_replace(void* str, void* old, void* new) {
         }
         p = found + o_len;
     }
+    /* The loop leaves by `break` only when there is a tail after the last
+     * match. When the source ENDS with the pattern — the common case, e.g.
+     * `استبدال_نص("ددد","د","خالد")` — `p` reaches the terminator and the loop
+     * condition exits with nothing ever written to terminate `result`, so the
+     * caller read past the allocation until it happened to hit a zero byte.
+     * Writing the terminator here is what makes every result a real string. */
+    *dest = '\0';
     
     return result;
 }
@@ -564,6 +587,48 @@ typedef struct {
     uint8_t* data;
 } ShahinArray;
 
+static int shahin_array_buffer_size(
+    int64_t capacity,
+    int64_t element_size,
+    size_t* buffer_size
+) {
+    if (capacity < 0 || element_size <= 0 || buffer_size == NULL) return 0;
+    if ((uint64_t)capacity > (uint64_t)PTRDIFF_MAX / (uint64_t)element_size) return 0;
+    *buffer_size = (size_t)capacity * (size_t)element_size;
+    return 1;
+}
+
+static int shahin_array_is_well_formed(const ShahinArray* arr) {
+    size_t buffer_size;
+    return arr != NULL
+        && arr->data != NULL
+        && arr->length >= 0
+        && arr->capacity > 0
+        && arr->length <= arr->capacity
+        && shahin_array_buffer_size(arr->capacity, arr->element_size, &buffer_size);
+}
+
+// P0-b: an out-of-bounds access (or an invalid descriptor) is a DEFINED
+// FAILURE, never a silent no-op. The previous code printed to stderr and let
+// the program continue, so `م[5] = v` and `م[5]` quietly did nothing and the
+// program produced output that did not match its source. Aborting keeps the
+// failure observable (message + non-zero exit) and prevents a corrupted
+// descriptor from being used as if it were valid.
+static int shahin_array_index_is_valid(const ShahinArray* arr, int64_t index) {
+    if (!shahin_array_is_well_formed(arr)) {
+        fprintf(stderr, "Error: invalid array descriptor while indexing\n");
+        fflush(stderr);
+        abort();
+    }
+    if (index < 0 || index >= arr->length) {
+        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
+                (long long)index, (long long)arr->length);
+        fflush(stderr);
+        abort();
+    }
+    return 1;
+}
+
 // Typed array operations — B.2 ABI
 // These are the authoritative array primitives. The compiler generates calls
 // to these based on ShahinType::Array(elem_type). The runtime does NOT need
@@ -579,11 +644,15 @@ void* shahin_array_new_typed(int64_t count, int64_t element_size) {
     arr->length = count;
     arr->capacity = count > 0 ? count : 4;  // pre-allocate for push
     arr->element_size = element_size;
-    int64_t data_bytes = arr->capacity * element_size;
-    arr->data = (uint8_t*)malloc((size_t)data_bytes);
+    size_t data_bytes;
+    if (!shahin_array_buffer_size(arr->capacity, element_size, &data_bytes)) {
+        free(arr);
+        return NULL;
+    }
+    arr->data = (uint8_t*)malloc(data_bytes);
     if (!arr->data) { free(arr); return NULL; }
-    track_allocation(arr->data, (size_t)data_bytes);
-    memset(arr->data, 0, (size_t)data_bytes);
+    track_allocation(arr->data, data_bytes);
+    memset(arr->data, 0, data_bytes);
     return (void*)arr;
 }
 
@@ -591,62 +660,400 @@ void* shahin_array_new_typed(int64_t count, int64_t element_size) {
 void shahin_array_copy_out(void* array, int64_t index, void* dst, int64_t elem_size) {
     if (!array || !dst) return;
     ShahinArray* arr = (ShahinArray*)array;
-    if (index < 0 || index >= arr->length) {
-        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
-                (long long)index, (long long)arr->length);
+    if (!shahin_array_index_is_valid(arr, index)) return;
+    if (elem_size != arr->element_size) {
+        fprintf(stderr, "Error: array element size mismatch: expected %lld, got %lld\n",
+                (long long)arr->element_size, (long long)elem_size);
         return;
     }
-    memcpy(dst, arr->data + index * arr->element_size, (size_t)elem_size);
+    memmove(
+        dst,
+        arr->data + (size_t)index * (size_t)arr->element_size,
+        (size_t)arr->element_size
+    );
 }
 
 // Copy from src into element at index (raw memcpy, no type semantics).
 void shahin_array_copy_in(void* array, int64_t index, const void* src, int64_t elem_size) {
     if (!array || !src) return;
     ShahinArray* arr = (ShahinArray*)array;
-    if (index < 0 || index >= arr->length) {
-        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
-                (long long)index, (long long)arr->length);
+    if (!shahin_array_index_is_valid(arr, index)) return;
+    if (elem_size != arr->element_size) {
+        fprintf(stderr, "Error: array element size mismatch: expected %lld, got %lld\n",
+                (long long)arr->element_size, (long long)elem_size);
         return;
     }
-    memcpy(arr->data + index * arr->element_size, src, (size_t)elem_size);
+    memmove(
+        arr->data + (size_t)index * (size_t)arr->element_size,
+        src,
+        (size_t)arr->element_size
+    );
 }
 
 // Push element by copying raw bytes. Grows capacity if needed.
 void* shahin_array_push_copy(void* array, const void* src, int64_t elem_size) {
-    if (!array) return array;
+    if (!array || !src) return array;
     ShahinArray* arr = (ShahinArray*)array;
-    if (arr->length >= arr->capacity) {
-        int64_t new_cap = arr->capacity * 2;
-        if (new_cap < arr->capacity + 1) new_cap = arr->capacity + 1;
-        int64_t new_bytes = new_cap * elem_size;
-        untrack_allocation(arr->data);
-        uint8_t* new_data = (uint8_t*)realloc(arr->data, (size_t)new_bytes);
-        if (!new_data) return array;
-        arr->data = new_data;
-        arr->capacity = new_cap;
-        track_allocation(arr->data, (size_t)new_bytes);
+    if (!shahin_array_is_well_formed(arr)) {
+        fprintf(stderr, "Error: invalid array descriptor\n");
+        return array;
     }
-    memcpy(arr->data + arr->length * arr->element_size, src, (size_t)elem_size);
+    if (elem_size != arr->element_size) {
+        fprintf(stderr, "Error: array element size mismatch: expected %lld, got %lld\n",
+                (long long)arr->element_size, (long long)elem_size);
+        return array;
+    }
+    if (arr->length == INT64_MAX) {
+        fprintf(stderr, "Error: array length overflow\n");
+        return array;
+    }
+
+    const void* copy_src = src;
+    void* aliased_src_copy = NULL;
+    int64_t new_capacity = arr->capacity;
+    size_t new_bytes;
+    if (!shahin_array_buffer_size(arr->capacity, arr->element_size, &new_bytes)) {
+        fprintf(stderr, "Error: array capacity overflow\n");
+        return array;
+    }
+
+    if (arr->length == arr->capacity) {
+        new_capacity = arr->capacity > INT64_MAX / 2
+            ? INT64_MAX
+            : arr->capacity * 2;
+        if (new_capacity <= arr->capacity
+            || !shahin_array_buffer_size(new_capacity, arr->element_size, &new_bytes)) {
+            fprintf(stderr, "Error: array capacity overflow\n");
+            return array;
+        }
+
+        size_t old_bytes = (size_t)arr->capacity * (size_t)arr->element_size;
+        uintptr_t data_start = (uintptr_t)arr->data;
+        uintptr_t src_start = (uintptr_t)src;
+        if (old_bytes > UINTPTR_MAX - data_start
+            || (uintptr_t)arr->element_size > UINTPTR_MAX - src_start) {
+            fprintf(stderr, "Error: array push address range overflow\n");
+            return array;
+        }
+        uintptr_t data_end = data_start + old_bytes;
+        uintptr_t src_end = src_start + (uintptr_t)arr->element_size;
+        if (src_start < data_end && data_start < src_end) {
+            if (src_start < data_start || src_end > data_end) {
+                fprintf(stderr, "Error: array push source overlaps an incomplete element\n");
+                return array;
+            }
+            aliased_src_copy = malloc((size_t)arr->element_size);
+            if (!aliased_src_copy) {
+                fprintf(stderr, "Error: unable to preserve aliased array push source\n");
+                return array;
+            }
+            memcpy(aliased_src_copy, src, (size_t)arr->element_size);
+            copy_src = aliased_src_copy;
+        }
+
+        uint8_t* old_data = arr->data;
+        untrack_allocation(old_data);
+        uint8_t* new_data = (uint8_t*)realloc(old_data, new_bytes);
+        if (!new_data) {
+            track_allocation(old_data, (size_t)arr->capacity * (size_t)arr->element_size);
+            free(aliased_src_copy);
+            return array;
+        }
+        arr->data = new_data;
+        arr->capacity = new_capacity;
+        track_allocation(arr->data, new_bytes);
+    }
+
+    memmove(
+        arr->data + (size_t)arr->length * (size_t)arr->element_size,
+        copy_src,
+        (size_t)arr->element_size
+    );
+    free(aliased_src_copy);
     arr->length++;
     return array;
+}
+
+// Transfer one element into an array. `src` must point to a live value of
+// `elem_size` bytes; it is zeroed only after the append succeeds.
+int64_t shahin_array_push_move(void* array, void* src, int64_t elem_size) {
+    if (!array || !src) return 0;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_is_well_formed(arr) || elem_size != arr->element_size) {
+        fprintf(stderr, "Error: invalid array descriptor or element size mismatch\n");
+        return 0;
+    }
+
+    size_t buffer_size;
+    if (!shahin_array_buffer_size(arr->capacity, arr->element_size, &buffer_size)) {
+        fprintf(stderr, "Error: array capacity overflow\n");
+        return 0;
+    }
+    uintptr_t data_start = (uintptr_t)arr->data;
+    uintptr_t src_start = (uintptr_t)src;
+    if (buffer_size > UINTPTR_MAX - data_start
+        || (uintptr_t)elem_size > UINTPTR_MAX - src_start) {
+        fprintf(stderr, "Error: array move address range overflow\n");
+        return 0;
+    }
+    uintptr_t descriptor_start = (uintptr_t)arr;
+    if (sizeof(*arr) > UINTPTR_MAX - descriptor_start
+        || (src_start < descriptor_start + sizeof(*arr)
+            && descriptor_start < src_start + (uintptr_t)elem_size)) {
+        fprintf(stderr, "Error: array move source aliases its descriptor\n");
+        return 0;
+    }
+
+    int source_is_array_slot = 0;
+    size_t source_offset = 0;
+    uintptr_t data_end = data_start + buffer_size;
+    uintptr_t src_end = src_start + (uintptr_t)elem_size;
+    if (src_start < data_end && data_start < src_end) {
+        if (src_start < data_start || src_end > data_end) {
+            fprintf(stderr, "Error: array move source overlaps a partial element\n");
+            return 0;
+        }
+        source_offset = (size_t)(src_start - data_start);
+        if (source_offset % (size_t)elem_size != 0
+            || source_offset / (size_t)elem_size >= (size_t)arr->length) {
+            fprintf(stderr, "Error: array move source is not a live element\n");
+            return 0;
+        }
+        source_is_array_slot = 1;
+    }
+
+    int64_t old_length = arr->length;
+    if (old_length == INT64_MAX) return 0;
+    if (shahin_array_push_copy(array, src, elem_size) != array
+        || arr->length != old_length + 1) {
+        return 0;
+    }
+
+    void* moved_source = source_is_array_slot
+        ? (void*)(arr->data + source_offset)
+        : src;
+    memset(moved_source, 0, (size_t)elem_size);
+    return 1;
+}
+
+// Replace a slot by moving a value into it. The callback is generated for the
+// element type and receives the old value's address; NULL is valid for Copy types.
+int64_t shahin_array_replace_move(
+    void* array,
+    int64_t index,
+    void* src,
+    int64_t elem_size,
+    void (*drop_element)(void*)
+) {
+    if (!array || !src) return 0;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_index_is_valid(arr, index) || elem_size != arr->element_size) {
+        fprintf(stderr, "Error: invalid array descriptor or element size mismatch\n");
+        return 0;
+    }
+
+    uint8_t* destination = arr->data + (size_t)index * (size_t)elem_size;
+    if (src == destination) return 1;
+
+    size_t buffer_size;
+    if (!shahin_array_buffer_size(arr->capacity, arr->element_size, &buffer_size)) {
+        fprintf(stderr, "Error: array capacity overflow\n");
+        return 0;
+    }
+    uintptr_t data_start = (uintptr_t)arr->data;
+    uintptr_t src_start = (uintptr_t)src;
+    if (buffer_size > UINTPTR_MAX - data_start
+        || (uintptr_t)elem_size > UINTPTR_MAX - src_start) {
+        fprintf(stderr, "Error: array move address range overflow\n");
+        return 0;
+    }
+    uintptr_t descriptor_start = (uintptr_t)arr;
+    if (sizeof(*arr) > UINTPTR_MAX - descriptor_start
+        || (src_start < descriptor_start + sizeof(*arr)
+            && descriptor_start < src_start + (uintptr_t)elem_size)) {
+        fprintf(stderr, "Error: array move source aliases its descriptor\n");
+        return 0;
+    }
+
+    uintptr_t data_end = data_start + buffer_size;
+    uintptr_t src_end = src_start + (uintptr_t)elem_size;
+    if (src_start < data_end && data_start < src_end) {
+        if (src_start < data_start || src_end > data_end) {
+            fprintf(stderr, "Error: array move source overlaps a partial element\n");
+            return 0;
+        }
+        size_t source_offset = (size_t)(src_start - data_start);
+        if (source_offset % (size_t)elem_size != 0
+            || source_offset / (size_t)elem_size >= (size_t)arr->length) {
+            fprintf(stderr, "Error: array move source is not a live element\n");
+            return 0;
+        }
+    }
+
+    if (drop_element) drop_element(destination);
+    memmove(destination, src, (size_t)elem_size);
+    memset(src, 0, (size_t)elem_size);
+    return 1;
+}
+
+// Move a slot out to an empty destination. The array slot is left zeroed.
+int64_t shahin_array_take(void* array, int64_t index, void* dst, int64_t elem_size) {
+    if (!array || !dst) return 0;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_index_is_valid(arr, index) || elem_size != arr->element_size) {
+        fprintf(stderr, "Error: invalid array descriptor or element size mismatch\n");
+        return 0;
+    }
+
+    uint8_t* source = arr->data + (size_t)index * (size_t)elem_size;
+    if (dst == source) return 1;
+
+    size_t buffer_size;
+    if (!shahin_array_buffer_size(arr->capacity, arr->element_size, &buffer_size)) {
+        fprintf(stderr, "Error: array capacity overflow\n");
+        return 0;
+    }
+    uintptr_t data_start = (uintptr_t)arr->data;
+    uintptr_t dst_start = (uintptr_t)dst;
+    if (buffer_size > UINTPTR_MAX - data_start
+        || (uintptr_t)elem_size > UINTPTR_MAX - dst_start) {
+        fprintf(stderr, "Error: array take address range overflow\n");
+        return 0;
+    }
+    uintptr_t descriptor_start = (uintptr_t)arr;
+    if (sizeof(*arr) > UINTPTR_MAX - descriptor_start
+        || (dst_start < descriptor_start + sizeof(*arr)
+            && descriptor_start < dst_start + (uintptr_t)elem_size)) {
+        fprintf(stderr, "Error: array take destination aliases its descriptor\n");
+        return 0;
+    }
+    uintptr_t data_end = data_start + buffer_size;
+    uintptr_t dst_end = dst_start + (uintptr_t)elem_size;
+    if (dst_start < data_end && data_start < dst_end) {
+        fprintf(stderr, "Error: array take destination aliases its backing storage\n");
+        return 0;
+    }
+
+    memmove(dst, source, (size_t)elem_size);
+    memset(source, 0, (size_t)elem_size);
+    return 1;
+}
+
+// Destroy and remove an element, shifting later byte slots down without
+// duplicating ownership. The callback is generated for the concrete element type.
+int64_t shahin_array_remove_drop(
+    void* array,
+    int64_t index,
+    int64_t elem_size,
+    void (*drop_element)(void*)
+) {
+    if (!array) return 0;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_index_is_valid(arr, index) || elem_size != arr->element_size) {
+        fprintf(stderr, "Error: invalid array descriptor or element size mismatch\n");
+        return 0;
+    }
+
+    uint8_t* removed = arr->data + (size_t)index * (size_t)elem_size;
+    if (drop_element) drop_element(removed);
+    size_t trailing_count = (size_t)(arr->length - index - 1);
+    if (trailing_count > 0) {
+        memmove(
+            removed,
+            removed + (size_t)elem_size,
+            trailing_count * (size_t)elem_size
+        );
+    }
+    arr->length--;
+    memset(arr->data + (size_t)arr->length * (size_t)elem_size, 0, (size_t)elem_size);
+    return 1;
 }
 
 // Get array length (shared across all typed arrays)
 int64_t shahin_array_length(void* array) {
     if (!array) return 0;
-    return ((ShahinArray*)array)->length;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_is_well_formed(arr)) {
+        fprintf(stderr, "Error: invalid array descriptor\n");
+        return 0;
+    }
+    return arr->length;
+}
+
+// Get the byte size of one element (shared across all typed arrays)
+int64_t shahin_array_element_size(void* array) {
+    if (!array) return 0;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_is_well_formed(arr)) {
+        fprintf(stderr, "Error: invalid array descriptor\n");
+        return 0;
+    }
+    return arr->element_size;
 }
 
 // Get element pointer at index (returns pointer into data buffer, no copy)
 void* shahin_array_element_ptr(void* array, int64_t index) {
     if (!array) return NULL;
     ShahinArray* arr = (ShahinArray*)array;
-    if (index < 0 || index >= arr->length) {
-        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
-                (long long)index, (long long)arr->length);
-        return NULL;
+    if (!shahin_array_index_is_valid(arr, index)) return NULL;
+    return arr->data + (size_t)index * (size_t)arr->element_size;
+}
+
+// P0-b: read the word an element slot holds (the box pointer of an aggregate,
+// or the runtime handle of a nested array). The address of the slot is not a
+// value; a field store through an element starts from this handle. Bounds are
+// enforced by `shahin_array_index_is_valid` (defined failure).
+void* shahin_array_element_handle(void* array, int64_t index) {
+    if (!array) {
+        fprintf(stderr, "Error: cannot read an element of a null array\n");
+        fflush(stderr);
+        abort();
     }
-    return arr->data + index * arr->element_size;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_index_is_valid(arr, index)) return NULL;
+    if (arr->element_size != (int64_t)sizeof(void*)) {
+        fprintf(stderr, "Error: element handle access requires pointer-sized elements\n");
+        fflush(stderr);
+        abort();
+    }
+    return *(void**)(arr->data + (size_t)index * (size_t)arr->element_size);
+}
+
+// P0-b: the boxed aggregate owned by an element slot, materialised on demand.
+// An array created with a length and no values holds zeroed slots; writing
+// `م[0].حقل = v` into such an element needs a struct box. A missing box is
+// allocated zeroed and installed in the slot so the container owns it and its
+// destructor sees it. `box_size` is the compiler-computed size of the element
+// IR type. OOB, invalid layout, or allocation failure are defined failures.
+void* shahin_array_element_box(void* array, int64_t index, int64_t box_size) {
+    if (!array) {
+        fprintf(stderr, "Error: cannot address an element of a null array\n");
+        fflush(stderr);
+        abort();
+    }
+    if (box_size <= 0) {
+        fprintf(stderr, "Error: invalid aggregate element size %lld\n", (long long)box_size);
+        fflush(stderr);
+        abort();
+    }
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_index_is_valid(arr, index)) return NULL;
+    if (arr->element_size != (int64_t)sizeof(void*)) {
+        fprintf(stderr, "Error: aggregate element access requires pointer-sized elements\n");
+        fflush(stderr);
+        abort();
+    }
+    void** slot = (void**)(arr->data + (size_t)index * (size_t)arr->element_size);
+    if (*slot == NULL) {
+        void* box = calloc(1, (size_t)box_size);
+        if (box == NULL) {
+            fprintf(stderr, "Error: allocation failed for array element box\n");
+            fflush(stderr);
+            abort();
+        }
+        *slot = box;
+    }
+    return *slot;
 }
 
 // Legacy compatibility layer (deprecated, kept for transition)
@@ -659,28 +1066,49 @@ void* shahin_array_new(int64_t size) {
 void* shahin_array_get(void* array, int64_t index) {
     if (!array) return NULL;
     ShahinArray* arr = (ShahinArray*)array;
-    if (index < 0 || index >= arr->length) {
-        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
-                (long long)index, (long long)arr->length);
+    if (!shahin_array_index_is_valid(arr, index)) return NULL;
+    if (arr->element_size != (int64_t)sizeof(void*)) {
+        fprintf(stderr, "Error: legacy array access requires pointer-sized elements\n");
         return NULL;
     }
-    return *(void**)(arr->data + index * arr->element_size);
+    return *(void**)(arr->data + (size_t)index * (size_t)arr->element_size);
 }
 
 void shahin_array_set(void* array, int64_t index, void* value) {
     if (!array) return;
     ShahinArray* arr = (ShahinArray*)array;
-    if (index < 0 || index >= arr->length) {
-        fprintf(stderr, "Error: array index out of bounds: %lld (length: %lld)\n",
-                (long long)index, (long long)arr->length);
+    if (!shahin_array_index_is_valid(arr, index)) return;
+    if (arr->element_size != (int64_t)sizeof(void*)) {
+        fprintf(stderr, "Error: legacy array access requires pointer-sized elements\n");
         return;
     }
-    *(void**)(arr->data + index * arr->element_size) = value;
+    *(void**)(arr->data + (size_t)index * (size_t)arr->element_size) = value;
 }
 
 // Legacy push — wraps typed push for void* elements
 void* shahin_array_push(void* array, void* value) {
-    return shahin_array_push_copy(array, &value, sizeof(void*));
+    if (!array) {
+        fprintf(stderr, "Error: cannot transfer an array element into a null array\n");
+        abort();
+    }
+
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_is_well_formed(arr)
+        || arr->element_size != (int64_t)sizeof(void*)
+        || arr->length == INT64_MAX) {
+        fprintf(stderr, "Error: invalid array for owned element transfer\n");
+        abort();
+    }
+
+    int64_t old_length = arr->length;
+    if (shahin_array_push_copy(array, &value, (int64_t)sizeof(value)) != array
+        || arr->length != old_length + 1) {
+        // The ABI has no failure result; abort rather than let the caller
+        // clear its source after a transfer that did not reach the array.
+        fprintf(stderr, "Error: array element transfer failed\n");
+        abort();
+    }
+    return array;
 }
 
 // --- 2D Array Functions ---
@@ -718,7 +1146,8 @@ void* shahin_array2d_new(int64_t rows, int64_t cols) {
 int64_t shahin_array2d_get(void* array2d, int64_t row, int64_t col) {
     if (array2d == NULL) {
         fprintf(stderr, "Error: null 2D array access\n");
-        return 0;
+        fflush(stderr);
+        abort();
     }
     int64_t rows = *(int64_t*)array2d;
     int64_t cols = *((int64_t*)array2d + 1);
@@ -726,7 +1155,8 @@ int64_t shahin_array2d_get(void* array2d, int64_t row, int64_t col) {
     if (row < 0 || row >= rows || col < 0 || col >= cols) {
         fprintf(stderr, "Error: 2D array index out of bounds: [%lld, %lld] (size: %lld x %lld)\n", 
                 (long long)row, (long long)col, (long long)rows, (long long)cols);
-        return 0;
+        fflush(stderr);
+        abort();
     }
     
     int64_t* data = (int64_t*)((char*)array2d + sizeof(int64_t) * 2);
@@ -738,7 +1168,8 @@ int64_t shahin_array2d_get(void* array2d, int64_t row, int64_t col) {
 void shahin_array2d_set(void* array2d, int64_t row, int64_t col, int64_t value) {
     if (array2d == NULL) {
         fprintf(stderr, "Error: null 2D array access\n");
-        return;
+        fflush(stderr);
+        abort();
     }
     int64_t rows = *(int64_t*)array2d;
     int64_t cols = *((int64_t*)array2d + 1);
@@ -746,7 +1177,8 @@ void shahin_array2d_set(void* array2d, int64_t row, int64_t col, int64_t value) 
     if (row < 0 || row >= rows || col < 0 || col >= cols) {
         fprintf(stderr, "Error: 2D array index out of bounds: [%lld, %lld] (size: %lld x %lld)\n", 
                 (long long)row, (long long)col, (long long)rows, (long long)cols);
-        return;
+        fflush(stderr);
+        abort();
     }
     
     int64_t* data = (int64_t*)((char*)array2d + sizeof(int64_t) * 2);
@@ -801,6 +1233,28 @@ void shahin_free(void* ptr) {
     if (ptr != NULL) {
         untrack_allocation(ptr);
         free(ptr);
+    }
+}
+
+// Store an OWNED pointer element, releasing the element it replaces.
+// The caller hands over a fresh allocation (the backend duplicates every
+// string store), so the slot is the sole owner of `value`; the slot it
+// overwrites was the sole owner of `old`, which must be released or the
+// allocation leaks. `shahin_array_new_typed` zero-initializes its buffer, so
+// untouched slots read back as NULL and need no release.
+void shahin_array_set_owned(void* array, int64_t index, void* value) {
+    if (!array) return;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_index_is_valid(arr, index)) return;
+    if (arr->element_size != (int64_t)sizeof(void*)) {
+        fprintf(stderr, "Error: owned array store requires pointer-sized elements\n");
+        return;
+    }
+    void** slot = (void**)(arr->data + (size_t)index * (size_t)arr->element_size);
+    void* old = *slot;
+    *slot = value;
+    if (old != NULL && old != value) {
+        shahin_free(old);
     }
 }
 
@@ -901,16 +1355,28 @@ void shahin_init_memory() {
 
 // --- File I/O ---
 
+/* SH-RUNTIME-SURFACE-GAP-01 slice 3: the four functions below predate the file
+ * family block further down and opened paths through the narrow CRT, which on
+ * Windows resolves against the active code page — so `اقرأ_ملف("ملف.txt")`
+ * missed files whose names are not ASCII. They now share `shahin_open_utf8`,
+ * declared here and defined with the family block. */
+static FILE* shahin_open_utf8(const char* path, const char* mode);
+
+/* A UTF-8 Arabic path costs ~3 bytes per character, so the old 255-byte cap
+ * rejected roughly 85 characters — a normal-length Arabic filename. The wide
+ * calls have no fixed buffer, so the cap is a sanity limit on length only. */
+#define SHAHIN_MAX_PATH_BYTES 4096
+
 int64_t shahin_file_write(const char* filename, const char* content) {
     if (!filename || !content) return -1;
     
     // Validate filename length
-    if (strlen(filename) > 255) {
+    if (strlen(filename) > SHAHIN_MAX_PATH_BYTES) {
         fprintf(stderr, "Error: Filename too long\n");
         return -1;
     }
     
-    FILE* f = fopen(filename, "w");
+    FILE* f = shahin_open_utf8(filename, "w");
     if (!f) return -1;
     
     size_t written = fprintf(f, "%s", content);
@@ -922,12 +1388,12 @@ char* shahin_file_read(const char* filename) {
     if (!filename) return NULL;
     
     // Validate filename
-    if (strlen(filename) > 255) {
+    if (strlen(filename) > SHAHIN_MAX_PATH_BYTES) {
         fprintf(stderr, "Error: Filename too long\n");
         return NULL;
     }
     
-    FILE* f = fopen(filename, "rb");
+    FILE* f = shahin_open_utf8(filename, "rb");
     if (!f) return NULL;
     
     // Get file size safely
@@ -989,11 +1455,11 @@ int64_t shahin_file_exists(const char* filename) {
     if (!filename) return 0;
     
     // Validate filename
-    if (strlen(filename) > 255) {
+    if (strlen(filename) > SHAHIN_MAX_PATH_BYTES) {
         return 0;
     }
     
-    FILE* f = fopen(filename, "r");
+    FILE* f = shahin_open_utf8(filename, "r");
     if (f) {
         fclose(f);
         return 1;
@@ -1005,7 +1471,7 @@ int64_t shahin_file_exists(const char* filename) {
 int64_t shahin_file_size(const char* filename) {
     if (!filename) return -1;
     
-    FILE* f = fopen(filename, "rb");
+    FILE* f = shahin_open_utf8(filename, "rb");
     if (!f) return -1;
     
     if (fseek(f, 0, SEEK_END) != 0) {
@@ -1019,9 +1485,391 @@ int64_t shahin_file_size(const char* filename) {
     return (size >= 0) ? size : -1;
 }
 
+/* =====================================================================
+ * SH-RUNTIME-SURFACE-GAP-01, slice 3 — the file half of the runtime.
+ *
+ * `src/stdlib/ملفات.sha` declares 23 externs and had no runtime symbol
+ * for any of them except shahin_file_size; it is the only prelude family
+ * that is 100% unimplemented. This block writes the missing half. Nothing
+ * here is reachable from a program until a lowering row maps a language
+ * name onto it — those rows live in the ownership team's files, and the
+ * exact mapping is in docs/compiler/SH-FILES-RUNTIME-HANDOVER-01.md.
+ *
+ * Paths arrive as `نص`, i.e. UTF-8 bytes. On Windows the narrow CRT calls
+ * go through the active code page, so an Arabic path silently misses the
+ * file it names. Every call below therefore converts the UTF-8 path to
+ * UTF-16 and uses the wide Win32 entry point; the narrow path is kept for
+ * non-Windows builds and as the fallback when conversion fails.
+ *
+ * Error convention (proposed, needs the owner's word — see the handover):
+ *   _c layer        -> عدد:  0 success / -1 failure, byte counts otherwise
+ *   high-level      -> مؤشر: NULL success, else a heap Arabic message that
+ *                          ملف_حرر_نتيجة_نص (shahin_free) releases
+ *   text results    -> مؤشر: heap NUL-terminated UTF-8, NULL when absent
+ * ===================================================================== */
+
+#ifdef _WIN32
+#include <direct.h>
+#include <wchar.h>
+#include <sys/stat.h>
+
+// UTF-8 path -> wide, then the wide CRT/Win32 call. Returns NULL only when
+// the conversion produced nothing usable, in which case callers fall back to
+// the narrow call rather than failing outright.
+static wchar_t* shahin_utf8_to_wide(const char* s) {
+    if (s == NULL || s[0] == '\0') return NULL;
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    if (wlen <= 0) return NULL;
+    wchar_t* w = (wchar_t*)malloc((size_t)wlen * sizeof(wchar_t));
+    if (w == NULL) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, s, -1, w, wlen) <= 0) {
+        free(w);
+        return NULL;
+    }
+    return w;
+}
+
+static FILE* shahin_open_utf8(const char* path, const char* mode) {
+    wchar_t* wp = shahin_utf8_to_wide(path);
+    wchar_t* wm = shahin_utf8_to_wide(mode);
+    FILE* f = NULL;
+    if (wp && wm) f = _wfopen(wp, wm);
+    if (wp) free(wp);
+    if (wm) free(wm);
+    if (f == NULL) f = fopen(path, mode);   /* narrow fallback, not a second guess */
+    return f;
+}
+
+static int64_t shahin_remove_utf8(const char* path) {
+    wchar_t* wp = shahin_utf8_to_wide(path);
+    int r = -1;
+    if (wp) {
+        if (DeleteFileW(wp)) r = 0;
+        free(wp);
+    }
+    if (r != 0) r = remove(path);
+    return r == 0 ? 0 : -1;
+}
+
+static int64_t shahin_mkdir_utf8(const char* path) {
+    wchar_t* wp = shahin_utf8_to_wide(path);
+    int r = -1;
+    if (wp) { r = _wmkdir(wp); free(wp); }
+    if (r != 0) r = _mkdir(path);
+    return r == 0 ? 0 : -1;
+}
+
+static int64_t shahin_is_dir_utf8(const char* path) {
+    wchar_t* wp = shahin_utf8_to_wide(path);
+    int64_t found = 0;
+    if (wp) {
+        DWORD attr = GetFileAttributesW(wp);
+        found = (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
+        free(wp);
+    }
+    if (!found) {
+        struct stat st;
+        found = (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
+    }
+    return found;
+}
+#else
+#include <unistd.h>
+#include <sys/stat.h>
+#include <errno.h>
+
+static FILE* shahin_open_utf8(const char* path, const char* mode) {
+    return fopen(path, mode);
+}
+static int64_t shahin_remove_utf8(const char* path) {
+    return remove(path) == 0 ? 0 : -1;
+}
+static int64_t shahin_mkdir_utf8(const char* path) {
+    if (mkdir(path, 0755) == 0) return 0;
+    return errno == EEXIST ? 0 : -1;
+}
+static int64_t shahin_is_dir_utf8(const char* path) {
+    struct stat st;
+    return (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
+}
+#endif
+
+// Allocate a heap copy of `len` bytes from `src`, always NUL-terminated.
+static char* shahin_heap_text(const char* src, int64_t len) {
+    if (len < 0) len = 0;
+    char* out = (char*)shahin_malloc((size_t)len + 1);
+    if (out == NULL) return NULL;
+    if (src != NULL && len > 0) memcpy(out, src, (size_t)len);
+    out[len] = '\0';
+    return out;
+}
+
+// ملف_افتح(مسار: نص, وضع: عدد) -> مؤشر
+// `وضع` is the prelude's `وضع_الملف` enum: 0=قراءة 1=كتابة 2=إلحاق
+// 3=قراءة_كتابة. An unknown number is a failed open, not undefined behaviour.
+void* shahin_file_open(void* path, int64_t mode) {
+    const char* p = (const char*)path;
+    if (p == NULL) return NULL;
+    const char* m;
+    switch (mode) {
+        case 0: m = "rb"; break;
+        case 1: m = "wb"; break;
+        case 2: m = "ab"; break;
+        case 3: m = "r+b"; break;
+        default: return NULL;
+    }
+    return (void*)shahin_open_utf8(p, m);
+}
+
+// _فتح_ملف_c(مسار: نص, وضع: نص) -> مؤشر — the C-level form: mode is the
+// fopen string itself, so nothing the enum cannot express stays unreachable.
+void* shahin_file_open_mode(void* path, void* mode) {
+    const char* p = (const char*)path;
+    const char* m = (const char*)mode;
+    if (p == NULL || m == NULL) return NULL;
+    return (void*)shahin_open_utf8(p, m);
+}
+
+// _إغلاق_ملف_c(مقبض: مؤشر) -> عدد — 0 on success, -1 on a bad handle.
+// Closing NULL is success: the language has no other way to say "nothing open".
+int64_t shahin_file_close(void* handle) {
+    if (handle == NULL) return 0;
+    return fclose((FILE*)handle) == 0 ? 0 : -1;
+}
+
+// _اقرأ_سطر_c(مقبض: مؤشر) -> نص
+// Heap line with the terminator stripped; NULL at end of input or on error.
+// A blank line is "" and not NULL, so the caller can tell the two apart.
+char* shahin_file_read_line(void* handle) {
+    FILE* f = (FILE*)handle;
+    if (f == NULL) return NULL;
+    size_t cap = 128, len = 0;
+    char* buf = (char*)shahin_malloc(cap);
+    if (buf == NULL) return NULL;
+    int c;
+    while ((c = fgetc(f)) != EOF) {
+        if (c == '\n') break;
+        if (len + 1 >= cap) {
+            size_t next = cap * 2;
+            char* grown = (char*)realloc(buf, next);
+            if (grown == NULL) { shahin_free(buf); return NULL; }
+            buf = grown; cap = next;
+        }
+        buf[len++] = (char)c;
+    }
+    if (c == EOF && len == 0) { shahin_free(buf); return NULL; }
+    while (len > 0 && buf[len - 1] == '\r') len--;   /* CRLF in a binary handle */
+    buf[len] = '\0';
+    return buf;
+}
+
+// _اكتب_c(مقبض: مؤشر, بيانات: نص, طول: عدد) -> عدد
+// Writes exactly `طول` bytes (binary-safe; embedded NULs are data).
+// Returns the bytes actually written, or -1.
+int64_t shahin_file_write_handle(void* handle, void* data, int64_t len) {
+    FILE* f = (FILE*)handle;
+    if (f == NULL || data == NULL || len < 0) return -1;
+    size_t written = fwrite((const char*)data, 1, (size_t)len, f);
+    return (int64_t)written;
+}
+
+// _اكتب_كامل_c(مسار: نص, بيانات: نص, طول: عدد) -> عدد
+// Open, write `طول` bytes, close. Returns bytes written or -1.
+int64_t shahin_file_write_all_bytes(void* path, void* data, int64_t len) {
+    FILE* f = shahin_open_utf8((const char*)path, "wb");
+    if (f == NULL) return -1;
+    int64_t written = shahin_file_write_handle(f, data, len);
+    fclose(f);
+    return written;
+}
+
+// ملف_اقرأ_كامل(مسار: نص) -> مؤشر — heap text, NULL when the file is
+// missing or unreadable. Same contract as shahin_file_read, without that
+// function's 255-character path limit.
+char* shahin_file_read_all(void* path) {
+    const char* p = (const char*)path;
+    if (p == NULL) return NULL;
+    FILE* f = shahin_open_utf8(p, "rb");
+    if (f == NULL) return NULL;
+    size_t cap = 4096, len = 0;
+    char* buf = (char*)shahin_malloc(cap);
+    if (buf == NULL) { fclose(f); return NULL; }
+    for (;;) {
+        if (len + 4096 > cap) {
+            size_t next = cap * 2;
+            char* grown = (char*)realloc(buf, next);
+            if (grown == NULL) { shahin_free(buf); fclose(f); return NULL; }
+            buf = grown; cap = next;
+        }
+        size_t got = fread(buf + len, 1, 4096, f);
+        len += got;
+        if (got < 4096) break;
+    }
+    if (ferror(f)) { shahin_free(buf); fclose(f); return NULL; }
+    fclose(f);
+    buf[len] = '\0';
+    return buf;
+}
+
+// --- error-string results for the high-level externs (proposed ABI) ---
+// NULL means success; anything else is a heap message for ملف_حرر_نتيجة_نص.
+static char* shahin_file_error(const char* op, const char* path) {
+    char msg[1024];
+    snprintf(msg, sizeof(msg), "فشلت العملية %s على المسار %s",
+             op ? op : "?", path ? path : "(فارغ)");
+    return shahin_heap_text(msg, (int64_t)strlen(msg));
+}
+
+// ملف_اكتب_كامل(مسار: نص, محتوى: نص) -> مؤشر
+void* shahin_file_write_all(void* path, void* content) {
+    const char* p = (const char*)path;
+    const char* c = (const char*)content;
+    if (p == NULL || c == NULL) return (void*)shahin_file_error("كتابة", p);
+    int64_t written = shahin_file_write_all_bytes((void*)p, (void*)c, (int64_t)strlen(c));
+    if (written < 0) return (void*)shahin_file_error("كتابة", p);
+    return NULL;
+}
+
+// ملف_احذف(مسار: نص) -> مؤشر
+void* shahin_file_delete(void* path) {
+    const char* p = (const char*)path;
+    if (p == NULL) return (void*)shahin_file_error("حذف", p);
+    if (shahin_remove_utf8(p) != 0) return (void*)shahin_file_error("حذف", p);
+    return NULL;
+}
+
+// مجلد_أنشئ(مسار: نص) -> مؤشر — creates every missing component, so a
+// nested Arabic path works in one call. An existing directory is success.
+void* shahin_dir_create(void* path) {
+    const char* p = (const char*)path;
+    if (p == NULL || p[0] == '\0') return (void*)shahin_file_error("إنشاء مجلد", p);
+    char* copy = shahin_heap_text(p, (int64_t)strlen(p));
+    if (copy == NULL) return (void*)shahin_file_error("إنشاء مجلد", p);
+    for (char* s = copy + 1; *s; s++) {
+        if ((*s == '/' || *s == '\\') && s[-1] != ':') {
+            char saved = *s;
+            *s = '\0';
+            if (copy[0] && shahin_is_dir_utf8(copy) == 0) {
+                if (shahin_mkdir_utf8(copy) != 0 && shahin_is_dir_utf8(copy) == 0) {
+                    shahin_free(copy);
+                    return (void*)shahin_file_error("إنشاء مجلد", p);
+                }
+            }
+            *s = saved;
+        }
+    }
+    if (shahin_is_dir_utf8(copy) == 0 && shahin_mkdir_utf8(copy) != 0
+        && shahin_is_dir_utf8(copy) == 0) {
+        shahin_free(copy);
+        return (void*)shahin_file_error("إنشاء مجلد", p);
+    }
+    shahin_free(copy);
+    return NULL;
+}
+
+// مجلد_موجود(مسار: نص) -> منطقي
+int64_t shahin_dir_exists(void* path) {
+    if (path == NULL) return 0;
+    return shahin_is_dir_utf8((const char*)path);
+}
+
+// _يوجد_مجلد_c(مسار: نص) -> عدد — same test, C-layer return type.
+int64_t shahin_dir_exists_c(void* path) {
+    return shahin_dir_exists(path);
+}
+
+// _أنشئ_مجلد_c(مسار: نص) -> عدد — recursive, 0 on success (already there too).
+int64_t shahin_dir_create_c(void* path) {
+    void* err = shahin_dir_create(path);
+    if (err != NULL) shahin_free(err);
+    return err == NULL ? 0 : -1;
+}
+
+// _احذف_ملف_c(مسار: نص) -> عدد
+int64_t shahin_file_delete_c(void* path) {
+    if (path == NULL) return -1;
+    return shahin_remove_utf8((const char*)path);
+}
+
+// _يوجد_ملف_c(مسار: نص) -> عدد, and ملف_موجود(مسار: نص) -> منطقي.
+// Uses attributes rather than fopen so a read-locked file still counts as
+// there, and so opening a file never mutates its access time as a side
+// effect of a question.
+int64_t shahin_file_exists_path(void* path) {
+    const char* p = (const char*)path;
+    if (p == NULL) return 0;
+#ifdef _WIN32
+    wchar_t* wp = shahin_utf8_to_wide(p);
+    int64_t found = 0;
+    if (wp) {
+        DWORD attr = GetFileAttributesW(wp);
+        found = (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
+        free(wp);
+    }
+    if (found) return 1;
+#endif
+    FILE* f = shahin_open_utf8(p, "rb");
+    if (f == NULL) return 0;
+    fclose(f);
+    return 1;
+}
+
+// مسار_التشغيل_الحالي() -> مؤشر, and _احصل_مسار_حالي_c() -> نص.
+// Heap UTF-8 absolute path of the working directory, NULL on failure.
+char* shahin_current_dir(void) {
+#ifdef _WIN32
+    wchar_t buf[4096];
+    DWORD n = GetCurrentDirectoryW(4096, buf);
+    if (n == 0 || n >= 4096) return NULL;
+    int u8 = WideCharToMultiByte(CP_UTF8, 0, buf, -1, NULL, 0, NULL, NULL);
+    if (u8 <= 0) return NULL;
+    char* out = (char*)shahin_malloc((size_t)u8);
+    if (out == NULL) return NULL;
+    if (WideCharToMultiByte(CP_UTF8, 0, buf, -1, out, u8, NULL, NULL) <= 0) {
+        shahin_free(out);
+        return NULL;
+    }
+    return out;
+#else
+    char* p = getcwd(NULL, 0);
+    if (p == NULL) return NULL;
+    char* out = shahin_heap_text(p, (int64_t)strlen(p));
+    free(p);
+    return out;
+#endif
+}
+
 // --- Array Bounds Checking Functions ---
 
 // Check array access and return index if safe, otherwise panic
+/* SH-RUNTIME-SURFACE-GAP-01 — the only symbol the compiler declares in every
+ * module that no C source defined. `mir_to_ir.rs:605` and `runtime_abi.rs`
+ * emit `declare void @shahin_bounds_check(i64, i64, i8*)`, so the first
+ * lowering that calls it would fail at link time. Programs link today only
+ * because nothing references it — the scan in `src/qamar/compile.rs` found it.
+ *
+ * Contract (assumed, and it must be confirmed by whoever wires the call):
+ * in-bounds is a silent no-op; out-of-bounds traps with the message the call
+ * site passed, so the wording comes from the lowering, not invented here. The
+ * third argument is the language's مؤشر (i8*); a null message falls back to the
+ * same text panic_bounds_check uses. */
+void shahin_bounds_check(int64_t index, int64_t len, const char* message) {
+    if (index >= 0 && index < len) {
+        return;
+    }
+    fprintf(stderr, "\n========================================\n");
+    fprintf(stderr, "❌ خطأ في الذاكرة (Memory Error)\n");
+    if (message != 0 && message[0] != '\0') {
+        fprintf(stderr, "%s\n", message);
+    } else {
+        fprintf(stderr, "محاولة الوصول لموقع خارج حدود المصفوفة!\n");
+    }
+    fprintf(stderr, "الموقع المطلوب: %lld\n", (long long)index);
+    fprintf(stderr, "طول المصفوفة: %lld\n", (long long)len);
+    fprintf(stderr, "========================================\n");
+    exit(1);
+}
+
 int64_t shahin_bounds_check_index(int64_t index, int64_t len) {
     if (index < 0 || index >= len) {
         panic_bounds_check(index, len);
@@ -1197,6 +2045,63 @@ void shahin_copy_memory(void* dest, void* src, int64_t size) {
     }
 }
 
+// Source-first memory copy, matching the stdlib declaration
+// `ذاكرة_انسخ(من, إلى, حجم)`. `shahin_copy_memory` takes (dest, src, size), so
+// the two entry points exist separately rather than aliasing one another and
+// silently swapping the operands. `memmove` is used because the language does
+// not forbid overlapping ranges here.
+void shahin_memory_copy(void* src, void* dest, int64_t size) {
+    if (src && dest && size > 0) {
+        memmove(dest, src, (size_t)size);
+    }
+}
+
+// Zero-fill `size` bytes starting at `ptr` (`ذاكرة_امحح`).
+void shahin_zero_memory(void* ptr, int64_t size) {
+    if (ptr && size > 0) {
+        memset(ptr, 0, (size_t)size);
+    }
+}
+
+// Byte-range equality (`ذاكرة_قارن`): 1 when both ranges are equal, else 0.
+// An empty range is trivially equal; NULL with a non-empty range is only equal
+// to NULL (avoids dereferencing a null pointer).
+int64_t shahin_memory_equal(void* a, void* b, int64_t size) {
+    if (size <= 0) return 1;
+    if (a == NULL || b == NULL) return a == b;
+    return memcmp(a, b, (size_t)size) == 0;
+}
+
+// Reallocate a tracked heap block (`ذاكرة_إعادة`). The returned pointer stays
+// under leak tracking with its original allocation identity. On any failure
+// (invalid size, untracked pointer, allocator refusal) the original block is
+// left untouched and NULL is returned, so the caller keeps a valid handle.
+void* shahin_realloc(void* ptr, int64_t size) {
+    if (ptr == NULL) {
+        return shahin_malloc(size);
+    }
+    if (!check_size_safe(size)) {
+        return NULL;
+    }
+    MemoryBlock* block = memory_head;
+    while (block != NULL && block->ptr != ptr) {
+        block = block->next;
+    }
+    if (block == NULL) {
+        // Not an allocation owned by this runtime; realloc would be undefined.
+        return NULL;
+    }
+    size_t old_size = block->size;
+    void* new_ptr = realloc(ptr, (size_t)size);
+    if (new_ptr == NULL) {
+        return NULL;
+    }
+    block->ptr = new_ptr;
+    block->size = (size_t)size;
+    total_allocated += (int64_t)size - (int64_t)old_size;
+    return new_ptr;
+}
+
 // --- String Comparison ---
 
 int64_t shahin_str_compare(void* str1, void* str2) {
@@ -1266,18 +2171,6 @@ int64_t shahin_type_size(int64_t size) {
 
 // --- Array Free ---
 
-void shahin_array_free_elements(void* data, int64_t length, int64_t element_size) {
-    if (data == NULL || length <= 0 || element_size <= 0) return;
-    for (int64_t i = 0; i < length; i++) {
-        void* elem_ptr = (char*)data + i * element_size;
-        void* elem_val = *(void**)elem_ptr;
-        if (elem_val != NULL) {
-            untrack_allocation(elem_val);
-            free(elem_val);
-        }
-    }
-}
-
 void shahin_array_free(void* array) {
     if (array == NULL) return;
     ShahinArray* arr = (ShahinArray*)array;
@@ -1288,10 +2181,24 @@ void shahin_array_free(void* array) {
     free(arr);
 }
 
-void shahin_array_drop_elements(void* array) {
-    if (array == NULL) return;
+void shahin_array_free_with_drop(void* array, void (*drop_element)(void*)) {
+    if (!array) return;
     ShahinArray* arr = (ShahinArray*)array;
-    shahin_array_free_elements(arr->data, arr->length, arr->element_size);
+    if (!shahin_array_is_well_formed(arr)) {
+        fprintf(stderr, "Error: refusing to destroy elements of an invalid array\n");
+        return;
+    }
+    if (drop_element) {
+        for (int64_t i = 0; i < arr->length; i++) {
+            drop_element(arr->data + (size_t)i * (size_t)arr->element_size);
+        }
+    }
+    shahin_array_free(arr);
+}
+
+void shahin_array_drop_elements(void* array) {
+    // Element ownership is type-specific and cannot be inferred from raw bytes.
+    // Compiler-generated typed drop code destroys owned fields before this call.
     shahin_array_free(array);
 }
 
@@ -1329,6 +2236,7 @@ typedef struct dict_entry {
 typedef struct {
     dict_entry_t* entries;
     int64_t count;
+    void (*drop_value)(void*);
 } shahin_dict_t;
 
 // Create a new dictionary
@@ -1337,32 +2245,80 @@ shahin_dict_t* shahin_dict_new() {
     if (!dict) return NULL;
     dict->entries = NULL;
     dict->count = 0;
+    dict->drop_value = NULL;
+    return dict;
+}
+
+// Create a dictionary whose pointer-valued entries are owned by the container.
+shahin_dict_t* shahin_dict_new_owned(void (*drop_value)(void*)) {
+    shahin_dict_t* dict = shahin_dict_new();
+    if (dict) dict->drop_value = drop_value;
     return dict;
 }
 
 // Add or update an entry in the dictionary
-void shahin_dict_add(shahin_dict_t* dict, const char* key, void* value) {
-    if (!dict || !key) return;
+static int64_t shahin_dict_add_impl(shahin_dict_t* dict, const char* key, void* value) {
+    if (!dict || !key) return 0;
     
     // Check if key exists
     dict_entry_t* entry = dict->entries;
     while (entry) {
         if (strcmp(entry->key, key) == 0) {
-            // Update existing entry
+            void* previous = entry->value;
             entry->value = value;
-            return;
+            if (previous != value && dict->drop_value) dict->drop_value(previous);
+            return 1;
         }
         entry = entry->next;
     }
     
     // Add new entry at the beginning
     entry = (dict_entry_t*)malloc(sizeof(dict_entry_t));
-    if (!entry) return;
+    if (!entry) return 0;
     entry->key = strdup(key);
+    if (!entry->key) {
+        free(entry);
+        return 0;
+    }
+    if (dict->count == INT64_MAX) {
+        free(entry->key);
+        free(entry);
+        fprintf(stderr, "Error: dictionary size overflow\n");
+        return 0;
+    }
     entry->value = value;
     entry->next = dict->entries;
     dict->entries = entry;
     dict->count++;
+    return 1;
+}
+
+void shahin_dict_add(shahin_dict_t* dict, const char* key, void* value) {
+    (void)shahin_dict_add_impl(dict, key, value);
+}
+
+// This function always consumes `value`: failed insertion drops it through
+// `drop_value`, while successful insertion transfers it to the dictionary.
+int64_t shahin_dict_add_owned(
+    shahin_dict_t* dict,
+    const char* key,
+    void* value,
+    void (*drop_value)(void*)
+) {
+    if (!drop_value) {
+        fprintf(stderr, "Error: owned dictionary insertion requires a value destructor\n");
+        return 0;
+    }
+    if (!dict || dict->drop_value != drop_value || !key) {
+        if (dict && dict->drop_value != drop_value) {
+            fprintf(stderr, "Error: dictionary value destructor mismatch\n");
+        }
+        drop_value(value);
+        return 0;
+    }
+    if (shahin_dict_add_impl(dict, key, value)) return 1;
+    drop_value(value);
+    return 0;
 }
 
 // Get a value from the dictionary
@@ -1408,6 +2364,7 @@ void shahin_dict_delete(shahin_dict_t* dict, const char* key) {
                 dict->entries = entry->next;
             }
             free(entry->key);
+            if (dict->drop_value) dict->drop_value(entry->value);
             free(entry);
             dict->count--;
             return;
@@ -1423,6 +2380,21 @@ int64_t shahin_dict_count(shahin_dict_t* dict) {
     return dict->count;
 }
 
+// Release dictionary-owned keys, entries, and values when the dictionary was
+// created with a type-specific value destructor.
+void shahin_dict_free(shahin_dict_t* dict) {
+    if (!dict) return;
+    dict_entry_t* entry = dict->entries;
+    while (entry) {
+        dict_entry_t* next = entry->next;
+        free(entry->key);
+        if (dict->drop_value) dict->drop_value(entry->value);
+        free(entry);
+        entry = next;
+    }
+    free(dict);
+}
+
 // --- Math Functions ---
 
 double shahin_math_sin(double x) { return sin(x); }
@@ -1434,6 +2406,65 @@ double shahin_math_pow(double base, double exp) { return pow(base, exp); }
 double shahin_math_round(double x) { return round(x); }
 double shahin_math_floor(double x) { return floor(x); }
 double shahin_math_ceil(double x) { return ceil(x); }
+
+/* --- Math surface, SH-RUNTIME-SURFACE-GAP-01 (2026-11-03) ---
+ * Runtime half only. Each entry names the prelude declaration it is the
+ * candidate implementation for, and whether the *language* semantics still
+ * need a decision. Registering the name (builtin_registry) and emitting the
+ * call (ast_to_mir lowering) belong to the ownership team; the rows are
+ * handed over as a patch, not applied here. Domain errors follow the existing
+ * convention of this file (shahin_math_sqrt returns NaN for x < 0): these are
+ * plain libc wrappers, no silent zeroing and no added panic.
+ */
+
+/* رياضيات_لوغاريتم(س: عشري) -> عشري — unambiguous: natural log,
+ * because the sibling رياضيات_لوغاريتم_عشرى below is the base-10 one. */
+double shahin_math_log(double x) { return log(x); }
+
+/* رياضيات_لوغاريتم_عشرى(س: عشري) -> عشري — unambiguous: log base 10. */
+double shahin_math_log10(double x) { return log10(x); }
+
+/* Candidate for رياضيات_لوغاريتم_أسس — that declaration is (س: عشري, أس: عدد),
+ * i.e. two parameters, which does not match e^x. Either it means "log of x to
+ * the given base" (then it is log(x)/log(base), not exp) or the declaration is
+ * wrong. OWNER/DECISION needed; this wrapper is provided so the exp half is not
+ * re-argued later. */
+double shahin_math_exp(double x) { return exp(x); }
+
+/* رياضيات_تربيع(س: عشري) -> عشري — unambiguous. */
+double shahin_math_square(double x) { return x * x; }
+
+/* رياضيات_مكعب(س: عشري) -> عشري — unambiguous. */
+double shahin_math_cube(double x) { return x * x * x; }
+
+/* Candidate for رياضيات_واقعى(س: عشري) -> عدد — the direction is clear (real to
+ * integer), the rounding mode is not: trunc toward zero is what is implemented
+ * here, floor and round are one-line variants. OWNER/DECISION needed. */
+int64_t shahin_math_trunc(double x) { return (int64_t)trunc(x); }
+
+/* رياضيات_عدد_صحيح(س: عشري) -> منطقي — unambiguous: is x an exact integer.
+ * Returns int64_t 0/1; the LLVM declaration must be `declare i64 @…` and the
+ * lowering compares the result to zero. Do NOT copy the existing pattern of
+ * declaring i1 over an int64_t definition (shahin_dict_contains,
+ * shahin_str_compare): that is a type mismatch that only works because the
+ * caller reads the low bit of the return register. */
+int64_t shahin_math_is_integer(double x) { return isfinite(x) && floor(x) == x ? 1 : 0; }
+
+/* إحصائي_متوسط(أرقام: مؤشر, عدد: عدد) -> عشري — unambiguous mean over a
+ * contiguous buffer. The element type is double, so the call site must pass the
+ * array buffer and bitcast it from the language's مؤشر (i8*) to double*.
+ * An empty or negative count returns NaN rather than inventing a zero. */
+double shahin_stats_mean(const double* values, int64_t count) {
+    if (values == 0 || count <= 0) { return 0.0 / 0.0; }
+    double sum = 0.0;
+    for (int64_t i = 0; i < count; i++) { sum += values[i]; }
+    return sum / (double)count;
+}
+
+/* No C needed for these, recorded so nobody writes a wrapper twice:
+ * رياضيات_تقريب_أسفل and رياضيات_تقريب_أعلا(ن) duplicate shahin_math_floor /
+ * shahin_math_ceil already above, and رياضيات_عشرى(س: عدد) -> عشري is a sitofp
+ * cast at the call site, not a call at all. */
 
 // --- Random Functions ---
 
@@ -1495,3 +2526,631 @@ void shahin_time_sleep(int64_t ms) {
     usleep((useconds_t)(ms * 1000));
 #endif
 }
+
+/* =====================================================================
+ * SH-RUNTIME-SURFACE-GAP-01, slice 4 — the clock half of the runtime.
+ *
+ * `src/stdlib/وقت.sha` declares thirteen externs; three were already wired
+ * (وقت_الحالي، وقت_حالي_ملي، وقت_نوم above) and the other ten had no runtime
+ * symbol and no lowering row. This block writes the ten. The language names
+ * each one serves, and the exact lowering/registry rows to merge, are in
+ * docs/compiler/SH-TIME-RUNTIME-HANDOVER-01.md.
+ *
+ * `طاقم` is a `عدد` of seconds since the Unix epoch — the same unit
+ * shahin_get_time returns, so a stamp read from one function can be fed to
+ * any of these without conversion.
+ * ===================================================================== */
+
+/* Broken-down local time. `localtime` returns a pointer to static storage that
+ * the next call overwrites, so the struct is copied out through the
+ * thread-safe entry point each platform provides. A stamp the OS cannot break
+ * down yields all-zero fields rather than a crash: the callers below turn that
+ * into an empty text or a zero field, which is visible and non-fatal. */
+static int shahin_breakdown_local(int64_t stamp, struct tm* out) {
+    time_t t = (time_t)stamp;
+    memset(out, 0, sizeof(*out));
+#ifdef _WIN32
+    return localtime_s(out, &t) == 0 ? 1 : 0;
+#else
+    return localtime_r(&t, out) != NULL ? 1 : 0;
+#endif
+}
+
+/* Format a stamp into a fresh heap string. Returns NULL when the stamp is
+ * unrepresentable or the format produces nothing. */
+static char* shahin_time_format(int64_t stamp, const char* format) {
+    struct tm parts;
+    if (!shahin_breakdown_local(stamp, &parts)) return NULL;
+    char buf[128];
+    size_t n = strftime(buf, sizeof(buf), format, &parts);
+    if (n == 0) return NULL;             /* 0 means "did not fit" or "empty" */
+    return shahin_heap_text(buf, (int64_t)n);
+}
+
+// وقت_نص(طاقم: عدد) -> نص — human date and time, e.g. "2026-11-03 18:31:07".
+char* shahin_time_to_text(int64_t stamp) {
+    return shahin_time_format(stamp, "%Y-%m-%d %H:%M:%S");
+}
+
+// وقت_نص_ISO(طاقم: عدد) -> نص — ISO 8601 with a 'T' separator.
+// Local time and no zone suffix: the declaration carries no zone argument, and
+// a wrong suffix would be worse than an absent one. Flagged in the handover.
+char* shahin_time_to_iso8601(int64_t stamp) {
+    return shahin_time_format(stamp, "%Y-%m-%dT%H:%M:%S");
+}
+
+// Single-field readers. Month is 1..12, not the 0-based `struct tm` value,
+// because the language has no other month convention and users count months
+// from one. Day is 1..31, hour 0..23, minute/second 0..59.
+int64_t shahin_time_year(int64_t stamp) {
+    struct tm p; return shahin_breakdown_local(stamp, &p) ? (int64_t)p.tm_year + 1900 : 0;
+}
+int64_t shahin_time_month(int64_t stamp) {
+    struct tm p; return shahin_breakdown_local(stamp, &p) ? (int64_t)p.tm_mon + 1 : 0;
+}
+int64_t shahin_time_day(int64_t stamp) {
+    struct tm p; return shahin_breakdown_local(stamp, &p) ? (int64_t)p.tm_mday : 0;
+}
+int64_t shahin_time_hour(int64_t stamp) {
+    struct tm p; return shahin_breakdown_local(stamp, &p) ? (int64_t)p.tm_hour : 0;
+}
+int64_t shahin_time_minute(int64_t stamp) {
+    struct tm p; return shahin_breakdown_local(stamp, &p) ? (int64_t)p.tm_min : 0;
+}
+int64_t shahin_time_second(int64_t stamp) {
+    struct tm p; return shahin_breakdown_local(stamp, &p) ? (int64_t)p.tm_sec : 0;
+}
+
+/* Monotonic nanoseconds: never goes backwards with a clock change, which is
+ * what an elapsed-time measurement needs. `clock_gettime(CLOCK_MONOTONIC)` is
+ * POSIX; on Windows the performance counter is used and scaled to ns. */
+static int64_t shahin_monotonic_ns(void) {
+#ifdef _WIN32
+    static LARGE_INTEGER freq;        /* QuadPart zero-initialises as static storage */
+    static int freq_failed = 0;
+    LARGE_INTEGER now;
+    if (!QueryPerformanceCounter(&now)) return 0;
+    if (freq.QuadPart == 0) {
+        if (freq_failed || !QueryPerformanceFrequency(&freq)) { freq_failed = 1; return 0; }
+    }
+    /* scale through a double so the 64-bit counter cannot overflow mid-div */
+    return (int64_t)((double)now.QuadPart / (double)freq.QuadPart * 1000000000.0);
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (int64_t)ts.tv_sec * 1000000000LL + (int64_t)ts.tv_nsec;
+#endif
+}
+
+// قياس_وقت_بداية() -> عدد, قياس_وقت_نهاية() -> عدد.
+// Both read the same monotonic clock; the caller subtracts. Deliberately
+// stateless: a hidden global "last start" would make two measurements in one
+// program interfere, and the declarations return a number rather than a
+// duration. The alternative reading (نهاية returns the elapsed time since the
+// last بداية) is a decision for the owner, noted in the handover.
+int64_t shahin_time_mark_start(void) { return shahin_monotonic_ns(); }
+int64_t shahin_time_mark_end(void) { return shahin_monotonic_ns(); }
+
+// Elapsed milliseconds between two marks — a convenience the declarations do
+// not name, but it is the one arithmetic every caller would repeat.
+int64_t shahin_time_elapsed_ms(int64_t start_ns, int64_t end_ns) {
+    if (start_ns < 0 || end_ns < start_ns) return 0;
+    return (end_ns - start_ns) / 1000000;
+}
+
+/* ============================================================
+ * SH-RUNTIME-SLICE-5 — text (نصوص) + core pointers (نظام)
+ *
+ * `نصوص.sha` declares 31 externs; 16 of them had neither a lowering row nor a
+ * runtime definition, and `نظام.sha` declares 6 pointer helpers with none. The
+ * gate that stops them reaching the backend is `builtin_registry` (E20024), not
+ * this file — so these definitions are the missing *runtime half*. The
+ * merge-ready lowering + registry rows ship in
+ * docs/compiler/SH-TEXT-RUNTIME-HANDOVER-01.md; editing the ownership team's
+ * tables is not part of this slice.
+ *
+ * Conventions kept from the existing string code above:
+ *   ABI     — نص/مؤشر are char and void pointers, عدد is int64_t, منطقي is
+ *             returned as int64_t 0/1 (the same shape `shahin_str_compare` and
+ *             `shahin_string_empty` already use).
+ *   index   — every position in this library is a Unicode CODEPOINT index,
+ *             matching `shahin_strlen`/`shahin_char_at`/`shahin_string_substring`.
+ *   memory  — every text result is a fresh malloc; the caller frees. Nothing
+ *             here frees its arguments except `نص_دمج` (pre-existing).
+ *   NULL    — a null text reads as the empty string; searches return -1 and a
+ *             null list source returns NULL.
+ * ============================================================ */
+
+/* Byte offset of codepoint `cp`; clamps at the end of the string. */
+static int64_t shahin_byte_of_cp(const unsigned char* s, int64_t cp) {
+    int64_t b = 0;
+    for (int64_t i = 0; i < cp && s[b]; i++) utf8_decode_at(s, &b);
+    return b;
+}
+
+/* Number of codepoints in the first `byte` bytes of `s`. */
+static int64_t shahin_cp_of_byte(const unsigned char* s, int64_t byte) {
+    int64_t b = 0, n = 0;
+    while (b < byte && s[b]) { utf8_decode_at(s, &b); n++; }
+    return n;
+}
+
+/* نص_يبدأ_ب(ن: نص, ب: نص) -> منطقي
+ * Byte-prefix == codepoint-prefix for well-formed UTF-8 (sequences are
+ * self-synchronising), so strcmp-style work is exact here. */
+int64_t shahin_str_starts_with(void* str, void* prefix) {
+    const char* s = (const char*)str;
+    const char* p = (const char*)prefix;
+    if (s == NULL) s = "";
+    if (p == NULL) p = "";
+    size_t pl = strlen(p);
+    if (pl == 0) return 1;
+    return strncmp(s, p, pl) == 0 ? 1 : 0;
+}
+
+/* نص_ينتهي_ب(ن: نص, ب: نص) -> منطقي */
+int64_t shahin_str_ends_with(void* str, void* suffix) {
+    const char* s = (const char*)str;
+    const char* t = (const char*)suffix;
+    if (s == NULL) s = "";
+    if (t == NULL) t = "";
+    size_t sl = strlen(s), tl = strlen(t);
+    if (tl == 0) return 1;
+    if (tl > sl) return 0;
+    return memcmp(s + (sl - tl), t, tl) == 0 ? 1 : 0;
+}
+
+/* نص_ابحث_من(ن: نص, نمط: نص, من: عدد) -> عدد
+ * Codepoint index of the first occurrence at or after codepoint `from`,
+ * or -1. An empty pattern matches at `from` when `from` is in range. */
+int64_t shahin_str_find_from(void* str, void* pattern, int64_t from) {
+    const unsigned char* s = (const unsigned char*)str;
+    const char* p = (const char*)pattern;
+    if (s == NULL || p == NULL) return -1;
+    int64_t len = utf8_codepoint_count((const char*)s);
+    if (from < 0) from = 0;
+    if (from > len) return -1;
+    int64_t start = shahin_byte_of_cp(s, from);
+    if (*p == '\0') return (strlen((const char*)s + start) == 0 && from != len) ? -1 : from;
+    const char* found = strstr((const char*)s + start, p);
+    if (found == NULL) return -1;
+    return from + shahin_cp_of_byte(s + start, found - (const char*)s - start);
+}
+
+/* استبدال_كل(ن: نص, من: نص, إلى: نص) -> نص
+ * `shahin_string_replace` already replaces EVERY occurrence, so this is the
+ * same operation under the name the declaration uses. Kept as its own symbol
+ * so the two declarations stay independent at the ABI level. */
+char* shahin_str_replace_all(void* str, void* from, void* to) {
+    return shahin_string_replace(str, from, to);
+}
+
+/* نص_كرر(ن: نص, عدد: عدد) -> نص — repeats `count` times; count <= 0 gives "". */
+char* shahin_str_repeat(void* str, int64_t count) {
+    const char* s = (const char*)str;
+    if (s == NULL) s = "";
+    if (count < 0) count = 0;
+    size_t sl = strlen(s);
+    if (sl > 0 && (size_t)count > (SIZE_MAX - 1) / sl) return NULL; /* would overflow */
+    char* r = (char*)malloc(sl * (size_t)count + 1);
+    if (r == NULL) return NULL;
+    for (int64_t i = 0; i < count; i++) memcpy(r + (size_t)i * sl, s, sl);
+    r[sl * (size_t)count] = '\0';
+    return r;
+}
+
+/* نص_تقسيم(ن: نص, فاصل: نص) -> مؤشر
+ * Returns a ShahinArray* of char* pieces (element_size == sizeof(void*)), the
+ * layout `شاهين` array builtins already use, so مؤشر_احصل/مؤشر_إلى_عدد and the
+ * ordinary indexing paths can read it. "a,,b" splits into ["a","","b"] — an
+ * empty source yields one empty piece, and an empty separator is not a split
+ * rule so it returns the whole string as the single piece. */
+void* shahin_str_split(void* str, void* sep) {
+    const char* s = (const char*)str;
+    const char* d = (const char*)sep;
+    if (s == NULL) s = "";
+    size_t dl = d ? strlen(d) : 0;
+    int64_t n = 1;
+    if (dl > 0) {
+        for (const char* p = strstr(s, d); p; p = strstr(p + dl, d)) n++;
+    }
+    void* arr = shahin_array_new_typed(n, (int64_t)sizeof(void*));
+    if (arr == NULL) return NULL;
+    ShahinArray* a = (ShahinArray*)arr;
+    if (dl == 0) {
+        *(void**)(a->data) = shahin_strdup(s);
+        return arr;
+    }
+    int64_t i = 0;
+    const char* p = s;
+    for (;;) {
+        const char* hit = strstr(p, d);
+        if (hit == NULL) {
+            *(void**)(a->data + (size_t)i * sizeof(void*)) = shahin_strdup(p);
+            break;
+        }
+        size_t piece = (size_t)(hit - p);
+        char* out = (char*)malloc(piece + 1);
+        if (out) { memcpy(out, p, piece); out[piece] = '\0'; }
+        *(void**)(a->data + (size_t)i * sizeof(void*)) = out;
+        i++;
+        p = hit + dl;
+    }
+    return arr;
+}
+
+/* نص_فاصل_إلى_أرقام(ن: نص, فاصل: نص) -> مؤشر
+ * The same split, but each piece is parsed as an int64 stored straight into the
+ * pointer slot — the representation `مؤشر_إلى_عدد` already reads. A piece that
+ * does not parse becomes 0, matching `نص_إلى_عدد`. */
+void* shahin_str_split_numbers(void* str, void* sep) {
+    void* parts = shahin_str_split(str, sep);
+    if (parts == NULL) return NULL;
+    ShahinArray* a = (ShahinArray*)parts;
+    for (int64_t i = 0; i < a->length; i++) {
+        char** slot = (char**)(a->data + (size_t)i * sizeof(void*));
+        int64_t v = shahin_string_to_number(*slot);
+        free(*slot);
+        *slot = (void*)(intptr_t)v;
+    }
+    return parts;
+}
+
+/* عشري_إلى_نص(قيمة: عشري) -> نص
+ * "%.15g" — 15 significant digits, trailing zeros and the point dropped, so
+ * 0.1+0.2 prints "0.3" instead of "0.30000000000000004" while a value that
+ * needs the precision still gets it. Whether an integral عشري should print
+ * "3" or "3.0" is a language choice; the one-line alternative is recorded as an
+ * owner decision in the handover rather than guessed at here. */
+char* shahin_double_to_text(double value) {
+    char* r = (char*)malloc(40);
+    if (r == NULL) return NULL;
+    snprintf(r, 40, "%.15g", value);
+    return r;
+}
+
+/* ASCII-only case mapping. العربية has no letter case, and the prelude header
+ * calls this library "ANSI/UTF-8", so full Unicode case tables (and the
+ * Turkish-I problem) are deliberately out of scope; bytes outside ASCII pass
+ * through untouched, which keeps UTF-8 sequences intact. */
+char* shahin_str_upper(void* str) {
+    const char* s = (const char*)str;
+    if (s == NULL) s = "";
+    size_t n = strlen(s);
+    char* r = (char*)malloc(n + 1);
+    if (r == NULL) return NULL;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        r[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (char)c;
+    }
+    r[n] = '\0';
+    return r;
+}
+
+char* shahin_str_lower(void* str) {
+    const char* s = (const char*)str;
+    if (s == NULL) s = "";
+    size_t n = strlen(s);
+    char* r = (char*)malloc(n + 1);
+    if (r == NULL) return NULL;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        r[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : (char)c;
+    }
+    r[n] = '\0';
+    return r;
+}
+
+/* نص_عكس_حالة(ن: نص) -> نص */
+char* shahin_str_swap_case(void* str) {
+    const char* s = (const char*)str;
+    if (s == NULL) s = "";
+    size_t n = strlen(s);
+    char* r = (char*)malloc(n + 1);
+    if (r == NULL) return NULL;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c >= 'a' && c <= 'z') r[i] = (char)(c - 32);
+        else if (c >= 'A' && c <= 'Z') r[i] = (char)(c + 32);
+        else r[i] = (char)c;
+    }
+    r[n] = '\0';
+    return r;
+}
+
+/* مسح وتنظيف — نص_قص_بادئ / نص_قص_نهاية / نص_قص.
+ * The section header in `نصوص.sha` ("cleaning") plus the single_argument
+ * signature settle what these are: trim, not truncate. Whitespace is the C
+ * space set (space, tab, newline, CR, VT, FF); byte-safe because no UTF-8
+ * continuation byte can be ASCII whitespace. */
+static int shahin_is_space(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f';
+}
+
+char* shahin_str_trim_left(void* str) {
+    const char* s = (const char*)str;
+    if (s == NULL) s = "";
+    while (*s && shahin_is_space((unsigned char)*s)) s++;
+    return shahin_strdup(s);
+}
+
+char* shahin_str_trim_right(void* str) {
+    const char* s = (const char*)str;
+    if (s == NULL) s = "";
+    size_t n = strlen(s);
+    while (n > 0 && shahin_is_space((unsigned char)s[n - 1])) n--;
+    char* r = (char*)malloc(n + 1);
+    if (r == NULL) return NULL;
+    memcpy(r, s, n);
+    r[n] = '\0';
+    return r;
+}
+
+char* shahin_str_trim(void* str) {
+    const char* s = (const char*)str;
+    if (s == NULL) s = "";
+    while (*s && shahin_is_space((unsigned char)*s)) s++;
+    size_t n = strlen(s);
+    while (n > 0 && shahin_is_space((unsigned char)s[n - 1])) n--;
+    char* r = (char*)malloc(n + 1);
+    if (r == NULL) return NULL;
+    memcpy(r, s, n);
+    r[n] = '\0';
+    return r;
+}
+
+/* ============================================================
+ * نظام — pointer intrinsics.
+ * مؤشر is void* in the IR, so these are the FFI primitives the declarations
+ * describe. `تخصير_عنوان(م: مؤشر) -> مؤشر` is NOT implemented: allocating from
+ * a pointer argument has no defined size or type here, and inventing one would
+ * be a language decision, recorded in the handover.
+ * ============================================================ */
+
+/* مؤشر_من(قيمة: عدد) -> مؤشر */
+void* shahin_ptr_from_number(int64_t value) { return (void*)(intptr_t)value; }
+
+/* مؤشر_إلى_عدد(م: مؤشر) -> عدد */
+int64_t shahin_ptr_to_number(void* p) { return (int64_t)(intptr_t)p; }
+
+/* لا_شيء() -> مؤشر — the null address. The E20024/E30010 gate for this name is
+ * a front-end collision (`لا_شيء` is also registered as the `اختياري`
+ * constructor), not a missing runtime; see the reachability doc §4. */
+void* shahin_null_pointer(void) { return NULL; }
+
+/* مؤشر_احصل(م: مؤشر) -> عدد — reads the int64 at the address. NULL reads 0
+ * instead of faulting, matching how every other helper here treats null. */
+int64_t shahin_ptr_read(void* p) {
+    if (p == NULL) return 0;
+    return *(int64_t*)p;
+}
+
+/* مؤشر_عين(م: مؤشر, قيمة: عدد) */
+void shahin_ptr_write(void* p, int64_t value) {
+    if (p == NULL) return;
+    *(int64_t*)p = value;
+}
+
+/* ============================================================
+ * SH-RUNTIME-SLICE-6 — مصفوفة (array verbs) + قاموس listings.
+ *
+ * `مصفوفة.sha` declares 12 externs; seven have neither a lowering row nor a C
+ * symbol (`مصفوفة.sha:17-35`). The five that exist today — جديدة/احصل/عين/طول/
+ * حرر — all work on the legacy void*-slot layout (`shahin_array_get` reads
+ * `*(void**)slot` and refuses any other element size), so these new verbs keep
+ * that one representation: a number array is eight-byte slots holding the
+ * int64 value itself, which is what `مؤشر_إلى_عدد` also reads.
+ *
+ * Nothing here frees an element. `shahin_array_drop_elements` says why: "element
+ * ownership is type-specific and cannot be inferred from raw bytes" — so
+ * `مصفوفة_أزل` moves bytes and lets the compiler-generated typed drop destroy
+ * what left the array. Same rule the existing removal path already follows.
+ * ============================================================ */
+
+/* Slots must be eight bytes for these verbs: numbers live in the slot, and a
+ * pointer slot holds a box this layer must not reinterpret. Returns 0 and
+ * prints one diagnostic otherwise. */
+static int shahin_array_slots_ok(void* array, const char* who) {
+    if (array == NULL) {
+        fprintf(stderr, "Error: %s on a null array\n", who);
+        return 0;
+    }
+    ShahinArray* arr = (ShahinArray*)array;
+    if (!shahin_array_is_well_formed(arr)) {
+        fprintf(stderr, "Error: %s on an invalid array descriptor\n", who);
+        return 0;
+    }
+    if (arr->element_size != (int64_t)sizeof(void*)) {
+        fprintf(stderr, "Error: %s needs eight-byte slots, this array has %lld\n",
+                who, (long long)arr->element_size);
+        return 0;
+    }
+    return 1;
+}
+
+/* Ensure the buffer holds `min_capacity` slots, growing it when needed.
+ * Zeroes the fresh tail so a grown slot is never an uninitialised address. */
+static int shahin_array_reserve(ShahinArray* arr, int64_t min_capacity) {
+    if (min_capacity <= arr->capacity) return 1;
+    size_t bytes;
+    if (!shahin_array_buffer_size(min_capacity, arr->element_size, &bytes)) return 0;
+    uint8_t* fresh = (uint8_t*)malloc(bytes);
+    if (fresh == NULL) return 0;
+    memcpy(fresh, arr->data, (size_t)arr->length * (size_t)arr->element_size);
+    memset(fresh + (size_t)arr->length * (size_t)arr->element_size, 0,
+           bytes - (size_t)arr->length * (size_t)arr->element_size);
+    if (arr->data) { untrack_allocation(arr->data); free(arr->data); }
+    arr->data = fresh;
+    arr->capacity = min_capacity;
+    track_allocation(fresh, bytes);
+    return 1;
+}
+
+/* مصفوفة_كبر(م: مصفوفة, سعة_جديد: عدد)
+ * The declaration says توسيع — widening — so this never destroys elements: a
+ * request at or below the current length is ignored, and above it the array
+ * grows to that length with zeroed new slots. Shrinking is not in the word and
+ * would silently drop data, so it is left out rather than guessed. */
+void shahin_array_grow(void* array, int64_t new_length) {
+    if (!shahin_array_slots_ok(array, "مصفوفة_كبر")) return;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (new_length <= arr->length) return;
+    if (!shahin_array_reserve(arr, new_length)) {
+        fprintf(stderr, "Error: could not grow the array to %lld slots\n", (long long)new_length);
+        return;
+    }
+    arr->length = new_length;
+}
+
+/* مصفوفة_أزل(م: مصفوفة, مؤشر: عدد) — shift the tail left, length--. */
+void shahin_array_remove_at(void* array, int64_t index) {
+    if (!shahin_array_slots_ok(array, "مصفوفة_أزل")) return;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (index < 0 || index >= arr->length) {
+        fprintf(stderr, "Error: مصفوفة_أزل index %lld out of bounds (length %lld)\n",
+                (long long)index, (long long)arr->length);
+        return;
+    }
+    size_t es = (size_t)arr->element_size;
+    memmove(arr->data + (size_t)index * es, arr->data + (size_t)(index + 1) * es,
+            (size_t)(arr->length - index - 1) * es);
+    arr->length--;
+    memset(arr->data + (size_t)arr->length * es, 0, es);
+}
+
+/* مصفوفة_أدرج(م: مصفوفة, مؤشر: عدد, قيمة: عدد) — the value is an عدد, so it is
+ * stored in the slot the same way `مصفوفة_عين` stores one. index == length
+ * appends; anything beyond is out of bounds rather than a silent append. */
+int64_t shahin_array_insert_at(void* array, int64_t index, int64_t value) {
+    if (!shahin_array_slots_ok(array, "مصفوفة_أدرج")) return 0;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (index < 0 || index > arr->length) {
+        fprintf(stderr, "Error: مصفوفة_أدرج index %lld out of bounds (length %lld)\n",
+                (long long)index, (long long)arr->length);
+        return 0;
+    }
+    if (arr->length == INT64_MAX) {
+        fprintf(stderr, "Error: array length overflow\n");
+        return 0;
+    }
+    /* Grow only when the buffer is actually full, and only by doubling —
+     * reserving `capacity*2` unconditionally would walk the size into the
+     * int64 ceiling (and then into negative) on any long run of inserts. */
+    if (arr->length == arr->capacity) {
+        int64_t want = arr->capacity > 0 ? arr->capacity * 2 : 4;
+        if (want <= arr->capacity || !shahin_array_reserve(arr, want)) {
+            fprintf(stderr, "Error: مصفوفة_أدرج could not reserve space\n");
+            return 0;
+        }
+    }
+    size_t es = (size_t)arr->element_size;
+    memmove(arr->data + (size_t)(index + 1) * es, arr->data + (size_t)index * es,
+            (size_t)(arr->length - index) * es);
+    *(int64_t*)(arr->data + (size_t)index * es) = value;
+    arr->length++;
+    return 1;
+}
+
+/* مصفوفة_عكس(م: مصفوفة) — reverse in place. */
+void shahin_array_reverse(void* array) {
+    if (!shahin_array_slots_ok(array, "مصفوفة_عكس")) return;
+    ShahinArray* arr = (ShahinArray*)array;
+    size_t es = (size_t)arr->element_size;
+    int64_t i = 0, j = arr->length - 1;
+    while (i < j) {
+        uint8_t* a = arr->data + (size_t)i * es;
+        uint8_t* b = arr->data + (size_t)j * es;
+        for (size_t k = 0; k < es; k++) { uint8_t t = a[k]; a[k] = b[k]; b[k] = t; }
+        i++; j--;
+    }
+}
+
+/* مصفوفة_دور(م: مصفوفة) — rotate by one: the first element goes to the end.
+ * One step is the only reading the declaration allows; a distance would need a
+ * parameter, and the alternative (rotate by half) is not what "دوران" means. */
+void shahin_array_rotate_left(void* array) {
+    if (!shahin_array_slots_ok(array, "مصفوفة_دور")) return;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (arr->length < 2) return;
+    size_t es = (size_t)arr->element_size;
+    uint8_t* head = (uint8_t*)malloc(es);
+    if (head == NULL) return;
+    memcpy(head, arr->data, es);
+    memmove(arr->data, arr->data + es, (size_t)(arr->length - 1) * es);
+    memcpy(arr->data + (size_t)(arr->length - 1) * es, head, es);
+    free(head);
+}
+
+/* مصفوفة_رتب(م: مصفوفة, تنازلي: عدد) — sort the slot values as int64.
+ * qsort is not stable; the declaration promises no stability, and these are
+ * numbers, so equal values are indistinguishable anyway. */
+static int shahin_cmp_i64_asc(const void* x, const void* y) {
+    int64_t a = *(const int64_t*)x, b = *(const int64_t*)y;
+    return (a > b) - (a < b);
+}
+static int shahin_cmp_i64_desc(const void* x, const void* y) {
+    return -shahin_cmp_i64_asc(x, y);
+}
+static int shahin_sort_dir = 0;   /* 0 = ascending, nonzero = descending */
+static int shahin_cmp_slot(const void* x, const void* y) {
+    return shahin_sort_dir ? shahin_cmp_i64_desc(x, y) : shahin_cmp_i64_asc(x, y);
+}
+
+void shahin_array_sort(void* array, int64_t descending) {
+    if (!shahin_array_slots_ok(array, "مصفوفة_رتب")) return;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (arr->length < 2) return;
+    /* qsort needs the direction at compare time and the C ABI here carries it
+     * as an argument, so it travels through this file-static — the sort is not
+     * reentrant, which a single-threaded language runtime does not need. */
+    shahin_sort_dir = descending != 0 ? 1 : 0;
+    qsort(arr->data, (size_t)arr->length, (size_t)arr->element_size, shahin_cmp_slot);
+    shahin_sort_dir = 0;
+}
+
+/* مصفوفة_ابحث(م: مصفوفة, قيمة: عدد) -> عدد — first index holding the value, -1. */
+int64_t shahin_array_index_of(void* array, int64_t value) {
+    if (array == NULL) return -1;
+    if (!shahin_array_is_well_formed((ShahinArray*)array)) return -1;
+    ShahinArray* arr = (ShahinArray*)array;
+    if (arr->element_size != (int64_t)sizeof(void*)) return -1;
+    size_t es = (size_t)arr->element_size;
+    for (int64_t i = 0; i < arr->length; i++) {
+        if (*(int64_t*)(arr->data + (size_t)i * es) == value) return i;
+    }
+    return -1;
+}
+
+/* ============================================================
+ * قاموس_مفاتيح / قاموس_قيم — the two listings the dictionary lacks.
+ * `shahin_dict_add` prepends, so the array comes out in REVERSE insertion
+ * order; promising insertion order would need a tail pointer in the dict,
+ * which is a change to that structure and is recorded as an owner decision.
+ * ============================================================ */
+
+void* shahin_dict_keys(void* dict) {
+    shahin_dict_t* d = (shahin_dict_t*)dict;
+    if (d == NULL) return NULL;
+    void* arr = shahin_array_new_typed(d->count, (int64_t)sizeof(void*));
+    if (arr == NULL) return NULL;
+    ShahinArray* a = (ShahinArray*)arr;
+    int64_t i = 0;
+    for (dict_entry_t* e = d->entries; e && i < d->count; e = e->next, i++)
+        *(void**)(a->data + (size_t)i * sizeof(void*)) = e->key;   /* borrowed, not owned */
+    return arr;
+}
+
+void* shahin_dict_values(void* dict) {
+    shahin_dict_t* d = (shahin_dict_t*)dict;
+    if (d == NULL) return NULL;
+    void* arr = shahin_array_new_typed(d->count, (int64_t)sizeof(void*));
+    if (arr == NULL) return NULL;
+    ShahinArray* a = (ShahinArray*)arr;
+    int64_t i = 0;
+    for (dict_entry_t* e = d->entries; e && i < d->count; e = e->next, i++)
+        *(void**)(a->data + (size_t)i * sizeof(void*)) = e->value; /* borrowed, not owned */
+    return arr;
+}
+
+
+

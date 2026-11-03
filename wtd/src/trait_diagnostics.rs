@@ -155,7 +155,9 @@ impl TraitDiagnostic {
             }
             TraitDiagnosticId::AmbiguousMethodCall => {
                 let count = self.candidates.len();
-                let rank = self.best_rank.map_or_else(|| "?".to_string(), |r| r.to_string());
+                let rank = self
+                    .best_rank
+                    .map_or_else(|| "?".to_string(), |r| r.to_string());
                 let names = if self.candidates.is_empty() {
                     "".to_string()
                 } else {
@@ -177,47 +179,135 @@ impl TraitDiagnostic {
     // ── Pure constructors ──
 
     pub fn trait_not_implemented(ty: String, trait_name: String) -> Self {
-        Self { id: TraitDiagnosticId::TraitNotImplemented, type_name: Some(ty), trait_name: Some(trait_name), method_name: None, note: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::TraitNotImplemented,
+            type_name: Some(ty),
+            trait_name: Some(trait_name),
+            method_name: None,
+            note: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     pub fn missing_trait_bound(ty: String, trait_name: String) -> Self {
-        Self { id: TraitDiagnosticId::MissingTraitBound, type_name: Some(ty), trait_name: Some(trait_name), method_name: None, note: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::MissingTraitBound,
+            type_name: Some(ty),
+            trait_name: Some(trait_name),
+            method_name: None,
+            note: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     pub fn missing_trait_method(trait_name: String, method_name: String) -> Self {
-        Self { id: TraitDiagnosticId::MissingTraitMethod, trait_name: Some(trait_name), method_name: Some(method_name), type_name: None, note: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::MissingTraitMethod,
+            trait_name: Some(trait_name),
+            method_name: Some(method_name),
+            type_name: None,
+            note: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     pub fn super_trait_not_implemented(ty: String, trait_name: String) -> Self {
-        Self { id: TraitDiagnosticId::SuperTraitNotImplemented, type_name: Some(ty), trait_name: Some(trait_name), method_name: None, note: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::SuperTraitNotImplemented,
+            type_name: Some(ty),
+            trait_name: Some(trait_name),
+            method_name: None,
+            note: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     pub fn duplicate_impl(trait_name: String, type_name: String) -> Self {
-        Self { id: TraitDiagnosticId::DuplicateImpl, trait_name: Some(trait_name), type_name: Some(type_name), method_name: None, note: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::DuplicateImpl,
+            trait_name: Some(trait_name),
+            type_name: Some(type_name),
+            method_name: None,
+            note: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     pub fn overlapping_impl(trait_name: String, types_description: String) -> Self {
-        Self { id: TraitDiagnosticId::OverlappingImpl, trait_name: Some(trait_name), note: Some(types_description), type_name: None, method_name: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::OverlappingImpl,
+            trait_name: Some(trait_name),
+            note: Some(types_description),
+            type_name: None,
+            method_name: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     pub fn associated_type_missing(trait_name: String) -> Self {
-        Self { id: TraitDiagnosticId::AssociatedTypeMissing, trait_name: Some(trait_name), type_name: None, method_name: None, note: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::AssociatedTypeMissing,
+            trait_name: Some(trait_name),
+            type_name: None,
+            method_name: None,
+            note: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     pub fn associated_type_mismatch(trait_name: String) -> Self {
-        Self { id: TraitDiagnosticId::AssociatedTypeMismatch, trait_name: Some(trait_name), type_name: None, method_name: None, note: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::AssociatedTypeMismatch,
+            trait_name: Some(trait_name),
+            type_name: None,
+            method_name: None,
+            note: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     pub fn method_resolution_failed(ty: String, method_name: String) -> Self {
-        Self { id: TraitDiagnosticId::MethodResolutionFailed, type_name: Some(ty), method_name: Some(method_name), trait_name: None, note: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::MethodResolutionFailed,
+            type_name: Some(ty),
+            method_name: Some(method_name),
+            trait_name: None,
+            note: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     pub fn unresolved_trait_call(method_name: String) -> Self {
-        Self { id: TraitDiagnosticId::UnresolvedTraitCall, method_name: Some(method_name), trait_name: None, type_name: None, note: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::UnresolvedTraitCall,
+            method_name: Some(method_name),
+            trait_name: None,
+            type_name: None,
+            note: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     pub fn coherence_violation(note: String) -> Self {
-        Self { id: TraitDiagnosticId::CoherenceViolation, note: Some(note), trait_name: None, type_name: None, method_name: None, best_rank: None, candidates: vec![] }
+        Self {
+            id: TraitDiagnosticId::CoherenceViolation,
+            note: Some(note),
+            trait_name: None,
+            type_name: None,
+            method_name: None,
+            best_rank: None,
+            candidates: vec![],
+        }
     }
 
     /// I9.4 (D2): an ambiguous method call — candidates tied at the best rank.
@@ -246,11 +336,17 @@ impl TraitDiagnostic {
 impl From<crate::trait_checker::CoherenceError> for TraitDiagnostic {
     fn from(err: crate::trait_checker::CoherenceError) -> Self {
         match err {
-            crate::trait_checker::CoherenceError::DuplicateImpl { trait_name, type_name } => {
-                TraitDiagnostic::duplicate_impl(trait_name, type_name)
-            }
-            crate::trait_checker::CoherenceError::Overlap { trait_name, first_type, second_type } => {
-                let types_description = format!("النوعان '{}' و '{}' يتطابقان", first_type, second_type);
+            crate::trait_checker::CoherenceError::DuplicateImpl {
+                trait_name,
+                type_name,
+            } => TraitDiagnostic::duplicate_impl(trait_name, type_name),
+            crate::trait_checker::CoherenceError::Overlap {
+                trait_name,
+                first_type,
+                second_type,
+            } => {
+                let types_description =
+                    format!("النوعان '{}' و '{}' يتطابقان", first_type, second_type);
                 TraitDiagnostic::overlapping_impl(trait_name, types_description)
             }
         }
@@ -260,11 +356,17 @@ impl From<crate::trait_checker::CoherenceError> for TraitDiagnostic {
 impl From<&crate::trait_checker::CoherenceError> for TraitDiagnostic {
     fn from(err: &crate::trait_checker::CoherenceError) -> Self {
         match err {
-            crate::trait_checker::CoherenceError::DuplicateImpl { trait_name, type_name } => {
-                TraitDiagnostic::duplicate_impl(trait_name.clone(), type_name.clone())
-            }
-            crate::trait_checker::CoherenceError::Overlap { trait_name, first_type, second_type } => {
-                let types_description = format!("النوعان '{}' و '{}' يتطابقان", first_type, second_type);
+            crate::trait_checker::CoherenceError::DuplicateImpl {
+                trait_name,
+                type_name,
+            } => TraitDiagnostic::duplicate_impl(trait_name.clone(), type_name.clone()),
+            crate::trait_checker::CoherenceError::Overlap {
+                trait_name,
+                first_type,
+                second_type,
+            } => {
+                let types_description =
+                    format!("النوعان '{}' و '{}' يتطابقان", first_type, second_type);
                 TraitDiagnostic::overlapping_impl(trait_name.clone(), types_description)
             }
         }
@@ -386,10 +488,17 @@ mod tests {
             vec!["وصف__impl_a".into(), "وصف__impl_b".into()],
         );
         assert_eq!(d.id, TraitDiagnosticId::AmbiguousMethodCall);
-        assert_eq!(d.code().to_string(), "E20012", "AmbiguousMethodCall must render E20012");
+        assert_eq!(
+            d.code().to_string(),
+            "E20012",
+            "AmbiguousMethodCall must render E20012"
+        );
 
         let msg = d.message();
-        assert!(msg.contains("غامض"), "Arabic word for ambiguous: msg: {msg}");
+        assert!(
+            msg.contains("غامض"),
+            "Arabic word for ambiguous: msg: {msg}"
+        );
         assert!(msg.contains("قابل_للوصف"), "msg: {msg}");
         assert!(msg.contains("مصفوفة<عدد>"), "msg: {msg}");
         assert!(msg.contains("وصف"), "msg: {msg}");
@@ -397,7 +506,10 @@ mod tests {
         // D3: candidates appear in the given (deterministic) order.
         let pos_a = msg.find("وصف__impl_a").expect("candidate a listed");
         let pos_b = msg.find("وصف__impl_b").expect("candidate b listed");
-        assert!(pos_a < pos_b, "candidates must be listed in deterministic order: {msg}");
+        assert!(
+            pos_a < pos_b,
+            "candidates must be listed in deterministic order: {msg}"
+        );
     }
 
     #[test]
@@ -412,8 +524,14 @@ mod tests {
         );
         let msg = d.message();
         assert!(msg.contains("3"), "candidate count visible: msg: {msg}");
-        assert!(msg.contains('4') || msg.contains("4"), "best rank visible: msg: {msg}");
-        assert!(msg.contains("أ") && msg.contains("ب") && msg.contains("ج"), "all names: {msg}");
+        assert!(
+            msg.contains('4') || msg.contains("4"),
+            "best rank visible: msg: {msg}"
+        );
+        assert!(
+            msg.contains("أ") && msg.contains("ب") && msg.contains("ج"),
+            "all names: {msg}"
+        );
     }
 
     #[test]

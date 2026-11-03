@@ -4,9 +4,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 use crate::ast::Span;
-use crate::diagnostic::{
-    Diagnostic, Label, LabelStyle, Severity, Suggestion,
-};
+use crate::diagnostic::{Diagnostic, Label, LabelStyle, Severity, Suggestion};
 use crate::diagnostic_collector::DiagnosticCollector;
 use std::io;
 
@@ -85,9 +83,13 @@ impl DiagnosticRenderer {
         let warning_count = self.collector.warning_count();
 
         if error_count > 0 || warning_count > 0 {
-            output.push_str("═══════════════════════════════════════════════════════════════════════\n");
+            output.push_str(
+                "═══════════════════════════════════════════════════════════════════════\n",
+            );
             output.push_str("                        تقرير الأخطاء - مترجم شاهين\n");
-            output.push_str("═══════════════════════════════════════════════════════════════════════\n");
+            output.push_str(
+                "═══════════════════════════════════════════════════════════════════════\n",
+            );
             output.push_str("\n");
         }
 
@@ -98,14 +100,18 @@ impl DiagnosticRenderer {
 
         // Print summary
         if error_count > 0 || warning_count > 0 {
-            output.push_str("═══════════════════════════════════════════════════════════════════════\n");
+            output.push_str(
+                "═══════════════════════════════════════════════════════════════════════\n",
+            );
             if error_count > 0 {
                 output.push_str(&format!("  الأخطاء: {}\n", error_count));
             }
             if warning_count > 0 {
                 output.push_str(&format!("  التحذيرات: {}\n", warning_count));
             }
-            output.push_str("═══════════════════════════════════════════════════════════════════════\n");
+            output.push_str(
+                "═══════════════════════════════════════════════════════════════════════\n",
+            );
         }
 
         output
@@ -124,9 +130,7 @@ impl DiagnosticRenderer {
 
         output.push_str(&format!(
             "[{}{}] {}\n",
-            severity_str,
-            diagnostic.code,
-            diagnostic.message
+            severity_str, diagnostic.code, diagnostic.message
         ));
 
         // Location
@@ -331,9 +335,15 @@ impl DiagnosticRenderer {
         html.push_str("        .error { background: #fee; color: #c33; }\n");
         html.push_str("        .warning { background: #ffc; color: #960; }\n");
         html.push_str("        .diagnostic { margin-bottom: 20px; padding: 15px; border-radius: 4px; border-left: 4px solid #ccc; }\n");
-        html.push_str("        .diagnostic.error { border-left-color: #c33; background: #fff5f5; }\n");
-        html.push_str("        .diagnostic.warning { border-left-color: #c90; background: #fffff0; }\n");
-        html.push_str("        .diagnostic.note { border-left-color: #39c; background: #f0f8ff; }\n");
+        html.push_str(
+            "        .diagnostic.error { border-left-color: #c33; background: #fff5f5; }\n",
+        );
+        html.push_str(
+            "        .diagnostic.warning { border-left-color: #c90; background: #fffff0; }\n",
+        );
+        html.push_str(
+            "        .diagnostic.note { border-left-color: #39c; background: #f0f8ff; }\n",
+        );
         html.push_str("        .code { background: #f5f5f5; padding: 10px; border-radius: 4px; font-family: 'Consolas', 'Monaco', monospace; direction: ltr; text-align: left; }\n");
         html.push_str("        .label { margin: 5px 0; padding: 5px; background: rgba(0,0,0,0.05); border-radius: 3px; }\n");
         html.push_str("        .suggestion { margin: 10px 0; padding: 10px; background: #e8f5e9; border-radius: 4px; }\n");
@@ -350,10 +360,16 @@ impl DiagnosticRenderer {
         // Summary
         html.push_str("        <div class=\"summary\">\n");
         if error_count > 0 {
-            html.push_str(&format!("            <div class=\"summary-item error\">الأخطاء: {}</div>\n", error_count));
+            html.push_str(&format!(
+                "            <div class=\"summary-item error\">الأخطاء: {}</div>\n",
+                error_count
+            ));
         }
         if warning_count > 0 {
-            html.push_str(&format!("            <div class=\"summary-item warning\">التحذيرات: {}</div>\n", warning_count));
+            html.push_str(&format!(
+                "            <div class=\"summary-item warning\">التحذيرات: {}</div>\n",
+                warning_count
+            ));
         }
         html.push_str("        </div>\n");
 
@@ -379,8 +395,12 @@ impl DiagnosticRenderer {
             Severity::Help => "note",
         };
 
-        html.push_str(&format!("        <div class=\"diagnostic {}\">\n", severity_class));
-        html.push_str(&format!("            <h3>[{}{}] {}</h3>\n",
+        html.push_str(&format!(
+            "        <div class=\"diagnostic {}\">\n",
+            severity_class
+        ));
+        html.push_str(&format!(
+            "            <h3>[{}{}] {}</h3>\n",
             format!("{:?}", diagnostic.severity).to_lowercase(),
             diagnostic.code,
             diagnostic.message
@@ -390,8 +410,10 @@ impl DiagnosticRenderer {
         if let Some(span) = &diagnostic.primary_span {
             if let Some(file_id) = diagnostic.file_id {
                 if let Some(filename) = self.collector.get_file_name(file_id) {
-                    html.push_str(&format!("            <p><strong>الموقع:</strong> {}:{}:{}</p>\n",
-                        filename, span.start.line, span.start.column));
+                    html.push_str(&format!(
+                        "            <p><strong>الموقع:</strong> {}:{}:{}</p>\n",
+                        filename, span.start.line, span.start.column
+                    ));
                 }
             }
         }
@@ -411,7 +433,10 @@ impl DiagnosticRenderer {
         if !diagnostic.labels.is_empty() {
             html.push_str("            <div class=\"labels\">\n");
             for label in &diagnostic.labels {
-                html.push_str(&format!("                <div class=\"label\">{}</div>\n", label.message));
+                html.push_str(&format!(
+                    "                <div class=\"label\">{}</div>\n",
+                    label.message
+                ));
             }
             html.push_str("            </div>\n");
         }
@@ -420,7 +445,10 @@ impl DiagnosticRenderer {
         if !diagnostic.notes.is_empty() {
             html.push_str("            <div class=\"notes\">\n");
             for note in &diagnostic.notes {
-                html.push_str(&format!("                <p class=\"note\">ملاحظة: {}</p>\n", note));
+                html.push_str(&format!(
+                    "                <p class=\"note\">ملاحظة: {}</p>\n",
+                    note
+                ));
             }
             html.push_str("            </div>\n");
         }
@@ -430,9 +458,15 @@ impl DiagnosticRenderer {
             html.push_str("            <div class=\"suggestions\">\n");
             for suggestion in &diagnostic.suggestions {
                 html.push_str(&format!("                <div class=\"suggestion\">\n"));
-                html.push_str(&format!("                    <strong>اقتراح:</strong> {}<br>\n", suggestion.message));
+                html.push_str(&format!(
+                    "                    <strong>اقتراح:</strong> {}<br>\n",
+                    suggestion.message
+                ));
                 if !suggestion.suggestion_code.is_empty() {
-                    html.push_str(&format!("                    <div class=\"code\">{}</div>\n", suggestion.suggestion_code));
+                    html.push_str(&format!(
+                        "                    <div class=\"code\">{}</div>\n",
+                        suggestion.suggestion_code
+                    ));
                 }
                 html.push_str("                </div>\n");
             }
@@ -504,10 +538,11 @@ mod tests {
             end: Position { line: 1, column: 6 },
         };
 
-        let diagnostic = DiagnosticBuilder::new(error_codes::SEM_UNDEFINED_VARIABLE, "variable not found")
-            .primary_span(span)
-            .file_id(file_id)
-            .build();
+        let diagnostic =
+            DiagnosticBuilder::new(error_codes::SEM_UNDEFINED_VARIABLE, "variable not found")
+                .primary_span(span)
+                .file_id(file_id)
+                .build();
 
         collector.emit(diagnostic);
 
@@ -553,7 +588,10 @@ mod tests {
                 "اختبار رسالة ثابتة",
             ));
             let human = DiagnosticRenderer::new(human_collector).render_human_readable_to_string();
-            assert!(human.contains(&expected), "human render must show [{expected}]");
+            assert!(
+                human.contains(&expected),
+                "human render must show [{expected}]"
+            );
 
             let mut json_collector = DiagnosticCollector::new();
             json_collector.emit(Diagnostic::new(

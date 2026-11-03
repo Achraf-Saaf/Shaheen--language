@@ -6,8 +6,8 @@
 //! # Chain
 //! `NodeId → VariableId → VariableInfo` (LocalId, SymbolId, TypeId, ScopeId, SpanId)
 
-use std::collections::HashMap;
 use crate::intern::{NodeId, SpanId, SymbolId};
+use std::collections::HashMap;
 
 /// Unique identifier for a variable declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -88,7 +88,10 @@ impl VariableTable {
 
     /// Iterate over all registered variables.
     pub fn iter(&self) -> impl Iterator<Item = (VariableId, &VariableInfo)> {
-        self.variables.iter().enumerate().map(|(i, info)| (VariableId(i), info))
+        self.variables
+            .iter()
+            .enumerate()
+            .map(|(i, info)| (VariableId(i), info))
     }
 
     pub fn len(&self) -> usize {

@@ -8,10 +8,10 @@
 //! - Memory leak prevention
 //! - Uninitialized memory access prevention
 
-use std::collections::HashMap;
 use shahin::intern::{InternPool, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 fn run_ownership_pass(source: &str) -> OwnershipPass {
     let lexer = shahin::lexer::Lexer::new(source);
@@ -30,7 +30,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -59,7 +61,7 @@ fn memory_buffer_overflow_array_access() {
         متغير قيمة = مصفوفة[2]; // Valid access
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Valid array access should work");
 }
@@ -74,7 +76,7 @@ fn memory_buffer_overflow_out_of_bounds() {
         متغير قيمة = مصفوفة[10]; // Out of bounds - runtime check
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     // Ownership system may not catch this (runtime check needed)
     // But it should not prevent compilation
@@ -90,7 +92,7 @@ fn memory_buffer_overflow_negative_index() {
         متغير قيمة = مصفوفة[-1]; // Negative index - invalid
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     // This should be caught by type system (negative not valid index type)
     assert!(pass.valid(), "Negative index is a type system concern");
@@ -110,7 +112,7 @@ fn memory_null_dereference_basic() {
         // In Shahin, Option types are used instead of null
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Null handling uses Option types");
 }
@@ -133,7 +135,7 @@ fn memory_null_dereference_option() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Option type prevents null dereference");
 }
@@ -156,7 +158,7 @@ fn memory_use_after_free_basic() {
         // b is no longer valid - use-after-free prevented
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Ownership prevents use-after-free");
 }
@@ -174,7 +176,7 @@ fn memory_use_after_free_function() {
         // b is moved - use-after-free prevented
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Function move prevents use-after-free");
 }
@@ -194,7 +196,7 @@ fn memory_leak_prevention_drop() {
         // b is automatically dropped when scope ends
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Automatic drop prevents memory leaks");
 }
@@ -214,7 +216,7 @@ fn memory_leak_prevention_complex() {
         // All fields dropped in reverse order
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Complex structures dropped correctly");
 }
@@ -232,7 +234,7 @@ fn memory_uninitialized_prevention() {
         اطبع_عدد(س); // OK
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Initialized variable can be used");
 }
@@ -246,11 +248,14 @@ fn memory_uninitialized_invalid() {
         اطبع_عدد(س); // ERROR: use of uninitialized
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     // This should be caught by semantic analysis
     // Ownership system may not catch this specifically
-    assert!(pass.valid(), "Uninitialized check is semantic analysis concern");
+    assert!(
+        pass.valid(),
+        "Uninitialized check is semantic analysis concern"
+    );
 }
 
 // ============================================================================
@@ -270,7 +275,7 @@ fn memory_dangling_reference_scope() {
         // ب is now dangling
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Dangling reference should be caught");
 }
@@ -284,7 +289,7 @@ fn memory_dangling_reference_return() {
         ارجع &س; // ERROR
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(!pass.valid(), "Return reference to local should be caught");
 }
@@ -304,7 +309,7 @@ fn memory_double_free_prevention_move() {
         متغير ب2 = ب1; // Move - only b2 will be dropped
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Move prevents double-free");
 }
@@ -321,7 +326,7 @@ fn memory_double_free_prevention_function() {
         يستهلك(ب); // Move - only function param will be dropped
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Function move prevents double-free");
 }
@@ -345,7 +350,7 @@ fn memory_stack_overflow_recursion() {
         تكرار(1000000); // Could cause stack overflow
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     // This is a runtime concern, not ownership
     assert!(pass.valid(), "Stack overflow is a runtime concern");
@@ -370,7 +375,7 @@ fn memory_heap_corruption_prevention() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Mutable borrow prevents heap corruption");
 }
@@ -390,7 +395,7 @@ fn memory_race_condition_prevention() {
         // This prevents race conditions in concurrent contexts
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Borrow checking prevents race conditions");
 }
@@ -411,9 +416,12 @@ fn memory_iterator_invalidation_prevention() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Iterator invalidation is prevented by borrow checker");
+    assert!(
+        pass.valid(),
+        "Iterator invalidation is prevented by borrow checker"
+    );
 }
 
 // ============================================================================
@@ -431,9 +439,12 @@ fn memory_safe_array_operations() {
         // All accesses are bounds-checked at runtime
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
-    assert!(pass.valid(), "Array operations are safe with bounds checking");
+    assert!(
+        pass.valid(),
+        "Array operations are safe with bounds checking"
+    );
 }
 
 // ============================================================================
@@ -451,7 +462,7 @@ fn memory_safe_string_operations() {
         // No buffer overflow possible
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "String operations are safe");
 }
@@ -471,7 +482,7 @@ fn memory_safe_pointer_operations() {
         // References are guaranteed valid
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Reference operations are safe");
 }
@@ -494,7 +505,7 @@ fn memory_alignment_safety() {
         // Compiler handles alignment
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Memory alignment is handled by compiler");
 }
@@ -517,7 +528,7 @@ fn memory_safe_deallocation() {
         // Memory is deallocated correctly
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Deallocation is safe through drop");
 }
@@ -536,7 +547,7 @@ fn memory_safe_copy_operations() {
         // Both س and ص are valid
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Copy operations are safe");
 }
@@ -555,7 +566,7 @@ fn memory_safe_clone_operations() {
         // Both original and clone are valid
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Clone operations are safe");
 }
@@ -576,7 +587,7 @@ fn memory_safe_move_operations() {
         // Only ص is valid, س is invalidated
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Move operations are safe");
 }
@@ -607,7 +618,7 @@ fn memory_complex_safety_scenario() {
         // ش is still valid, dropped safely at end
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Complex memory safety scenario works");
 }

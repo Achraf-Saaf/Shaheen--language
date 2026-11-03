@@ -49,7 +49,7 @@ impl PassKind {
 pub trait Pass {
     fn name(&self) -> &str;
     fn kind(&self) -> PassKind;
-    
+
     /// Execute the pass
     fn run_pass(&self, ctx: &mut PassContext, analyses: &mut AnalysisManager) -> PassResult;
 
@@ -145,13 +145,21 @@ impl FnPass {
 }
 
 impl Pass for FnPass {
-    fn name(&self) -> &str { &self.name }
-    fn kind(&self) -> PassKind { self.kind }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn kind(&self) -> PassKind {
+        self.kind
+    }
     fn run_pass(&self, ctx: &mut PassContext, analyses: &mut AnalysisManager) -> PassResult {
         (self.run)(ctx, analyses)
     }
-    fn dependencies(&self) -> Vec<TypeId> { self.deps.clone() }
-    fn invalidates(&self) -> Vec<TypeId> { self.inv.clone() }
+    fn dependencies(&self) -> Vec<TypeId> {
+        self.deps.clone()
+    }
+    fn invalidates(&self) -> Vec<TypeId> {
+        self.inv.clone()
+    }
     fn requires(&self) -> Vec<&str> {
         self.reqs.iter().map(|s| s.as_str()).collect()
     }

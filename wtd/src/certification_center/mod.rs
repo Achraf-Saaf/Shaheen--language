@@ -1,8 +1,8 @@
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use serde::{Serialize, Deserialize};
 
-use crate::determinism::DeterminismReport;
 use crate::compiler_fingerprint::CompilerFingerprint;
+use crate::determinism::DeterminismReport;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CertificationReport {
@@ -103,8 +103,16 @@ impl CertificationReport {
             pipeline: "full".to_string(),
             version: fingerprint.compiler_version.clone(),
             status: ReportStatus {
-                overall: if all_equal { "PASS".into() } else { "FAIL".into() },
-                determinism: if all_equal { "PASS".into() } else { "FAIL".into() },
+                overall: if all_equal {
+                    "PASS".into()
+                } else {
+                    "FAIL".into()
+                },
+                determinism: if all_equal {
+                    "PASS".into()
+                } else {
+                    "FAIL".into()
+                },
                 certification_matrix: "PASS".into(),
                 coverage_by_spec: "PASS".into(),
                 stability_index: "STABLE".into(),
@@ -169,16 +177,40 @@ impl CertificationReport {
         out.push_str("----------------------------------------\n");
         out.push_str("  Determinism Report\n");
         out.push_str("----------------------------------------\n");
-        out.push_str(&format!("  Input Hash:       {}\n", &d.input_hash[..8.min(d.input_hash.len())]));
-        out.push_str(&format!("  AST Hash:         {}\n", &d.ast_hash[..8.min(d.ast_hash.len())]));
-        out.push_str(&format!("  Norm AST Hash:    {}\n", &d.normalized_ast_hash[..8.min(d.normalized_ast_hash.len())]));
-        out.push_str(&format!("  Semantic Hash:    {}\n", &d.semantic_hash[..8.min(d.semantic_hash.len())]));
-        out.push_str(&format!("  MIR Hash:         {}\n", &d.mir_hash[..8.min(d.mir_hash.len())]));
-        out.push_str(&format!("  Optimized Hash:   {}\n", &d.mir_opt_hash[..8.min(d.mir_opt_hash.len())]));
-        out.push_str(&format!("  LLVM Hash:        {}\n", &d.llvm_ir_hash[..8.min(d.llvm_ir_hash.len())]));
+        out.push_str(&format!(
+            "  Input Hash:       {}\n",
+            &d.input_hash[..8.min(d.input_hash.len())]
+        ));
+        out.push_str(&format!(
+            "  AST Hash:         {}\n",
+            &d.ast_hash[..8.min(d.ast_hash.len())]
+        ));
+        out.push_str(&format!(
+            "  Norm AST Hash:    {}\n",
+            &d.normalized_ast_hash[..8.min(d.normalized_ast_hash.len())]
+        ));
+        out.push_str(&format!(
+            "  Semantic Hash:    {}\n",
+            &d.semantic_hash[..8.min(d.semantic_hash.len())]
+        ));
+        out.push_str(&format!(
+            "  MIR Hash:         {}\n",
+            &d.mir_hash[..8.min(d.mir_hash.len())]
+        ));
+        out.push_str(&format!(
+            "  Optimized Hash:   {}\n",
+            &d.mir_opt_hash[..8.min(d.mir_opt_hash.len())]
+        ));
+        out.push_str(&format!(
+            "  LLVM Hash:        {}\n",
+            &d.llvm_ir_hash[..8.min(d.llvm_ir_hash.len())]
+        ));
         out.push_str(&format!("  Iterations:       {}\n", d.iterations));
         out.push_str(&format!("  All Equal:        {}\n", d.all_equal));
-        out.push_str(&format!("  Status:           {}\n", self.status.determinism));
+        out.push_str(&format!(
+            "  Status:           {}\n",
+            self.status.determinism
+        ));
         out.push_str("----------------------------------------\n");
         out.push_str("  Compiler Fingerprint\n");
         out.push_str("----------------------------------------\n");

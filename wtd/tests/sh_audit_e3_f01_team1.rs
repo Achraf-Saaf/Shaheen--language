@@ -53,11 +53,14 @@ fn probe_label(p: &Probe, actual_ok: bool, err: &str) -> String {
     } else {
         "REJECT_VALID".to_string()
     };
-    let err_part = if err.is_empty() { String::new() } else { format!("errors={} {}", err, "|") };
+    let err_part = if err.is_empty() {
+        String::new()
+    } else {
+        format!("errors={} {}", err, "|")
+    };
     format!(
         "[{}] {} — {}  (expect_ok={}, {} | {})",
-        verdict, p.name, match_kind, p.expect_ok, p.note,
-        err_part
+        verdict, p.name, match_kind, p.expect_ok, p.note, err_part
     )
 }
 
@@ -215,7 +218,10 @@ fn run_audit() {
             let is_uncertain = p.note.starts_with("UNCERTAIN");
             let line = probe_label(p, ok, &err);
             if is_uncertain {
-                uncertain.push(format!("  [{}] {} — printed only ({})", label, p.name, p.note));
+                uncertain.push(format!(
+                    "  [{}] {} — printed only ({})",
+                    label, p.name, p.note
+                ));
                 eprintln!("{}", line);
                 continue;
             }
@@ -231,7 +237,11 @@ fn run_audit() {
             }
         }
     }
-    eprintln!("===== SH-AUDIT-E3-F01 (TEAM 1): {}/{} matched (uncertain excluded) =====", green, total - uncertain.len());
+    eprintln!(
+        "===== SH-AUDIT-E3-F01 (TEAM 1): {}/{} matched (uncertain excluded) =====",
+        green,
+        total - uncertain.len()
+    );
     eprintln!("--- FINDINGS ---");
     for f in &findings {
         eprintln!("{}", f);

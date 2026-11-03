@@ -63,7 +63,11 @@ fn compile(source: &str) -> Output {
         errors.push(d.message.clone());
     }
     let mir_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
-    Output { mir_names, fns, errors }
+    Output {
+        mir_names,
+        fns,
+        errors,
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -157,11 +161,7 @@ fn call_targets(fns: &[MirFunction]) -> Vec<String> {
 /// Assert no mangled call operand dangles (every `__` target exists as an
 /// emitted instance name).
 fn assert_no_dangling_calls(o: &Output) {
-    let emitted: Vec<String> = o
-        .mir_names
-        .iter()
-        .map(|n| normalize_name(n))
-        .collect();
+    let emitted: Vec<String> = o.mir_names.iter().map(|n| normalize_name(n)).collect();
     for t in call_targets(&o.fns) {
         if normalize_name(&t).contains("__") {
             assert!(
@@ -188,7 +188,12 @@ fn a1_01_chain_pair_discovered_and_edged() {
     let out = compile(src);
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
     let specs = spec_names(&out.mir_names);
-    assert_eq!(specs, vec!["الهويه__ad".to_string(), "يوصل__ad".to_string()], "{:?}", out.mir_names);
+    assert_eq!(
+        specs,
+        vec!["الهويه__ad".to_string(), "يوصل__ad".to_string()],
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
     assert_no_dangling_calls(&out);
 
@@ -217,9 +222,24 @@ fn a1_02_chain_of_three() {
     "#;
     let out = compile(src);
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
-    assert_eq!(count_specializations(&out.mir_names, "اولى"), 1, "{:?}", out.mir_names);
-    assert_eq!(count_specializations(&out.mir_names, "ثانية"), 1, "{:?}", out.mir_names);
-    assert_eq!(count_specializations(&out.mir_names, "وحدة"), 1, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "اولى"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "ثانية"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "وحدة"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
     assert_no_dangling_calls(&out);
 
@@ -246,7 +266,12 @@ fn a1_03_self_recursion_single_instance_self_edge() {
     let out = compile(src);
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
     // The recursion is type-stationary: ONE specialization, no chain explosion.
-    assert_eq!(count_specializations(&out.mir_names, "حلقة"), 1, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "حلقة"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
     assert_no_dangling_calls(&out);
 
@@ -286,8 +311,18 @@ fn a1_04_mutual_recursion_frontend_diagnosed_seam_terminates() {
     );
     // Seam layer, driven directly: terminates with exactly the two known
     // type-stationary instances — the mutual edge set is dedup-bounded.
-    assert_eq!(count_specializations(&out.mir_names, "حتى"), 1, "{:?}", out.mir_names);
-    assert_eq!(count_specializations(&out.mir_names, "فردي"), 1, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "حتى"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "فردي"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
     assert_no_dangling_calls(&out);
 
@@ -320,8 +355,18 @@ fn a1_05_dedup_merges_phase3_and_seam() {
     let out = compile(src);
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
     // الهوية created exactly once despite two discovery sources.
-    assert_eq!(count_specializations(&out.mir_names, "الهوية"), 1, "{:?}", out.mir_names);
-    assert_eq!(count_specializations(&out.mir_names, "يلف"), 1, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "الهوية"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "يلف"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
     assert_no_dangling_calls(&out);
 
     #[cfg(debug_assertions)]
@@ -350,7 +395,12 @@ fn a1_06_unresolvable_still_diagnosed_zero_instances() {
         !out.errors.is_empty(),
         "unresolvable generic call must still produce a diagnostic"
     );
-    assert_eq!(count_specializations(&out.mir_names, "الهوية"), 0, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "الهوية"),
+        0,
+        "{:?}",
+        out.mir_names
+    );
     assert!(out.mir_names.iter().all(|n| !n.contains("__unk")));
 }
 
@@ -374,7 +424,12 @@ fn a1_07_no_false_resolution_error_in_valid_chains() {
     ];
     for (i, src) in sources.iter().enumerate() {
         let out = compile(src);
-        assert!(out.errors.is_empty(), "program {} errors: {:?}", i, out.errors);
+        assert!(
+            out.errors.is_empty(),
+            "program {} errors: {:?}",
+            i,
+            out.errors
+        );
         for e in &out.errors {
             assert!(
                 !e.contains("Could not resolve concrete types"),
@@ -405,5 +460,10 @@ fn a1_08_partial_inference_diagnosed_no_ice_no_partial_instance() {
         "partial generic inference must be diagnosed: {:?}",
         out.errors
     );
-    assert_eq!(count_specializations(&out.mir_names, "زوج"), 0, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "زوج"),
+        0,
+        "{:?}",
+        out.mir_names
+    );
 }

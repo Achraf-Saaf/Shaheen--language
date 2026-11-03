@@ -93,6 +93,12 @@ pub fn instantiate_type(term: &TypeTerm, subst: &GenericSubstitution) -> TypeTer
                 ret: Box::new(instantiate_type(ret, subst)),
             })
         }
+        TypeTerm::Compound(CompoundType::UnsafeFunction { params, ret }) => {
+            TypeTerm::Compound(CompoundType::UnsafeFunction {
+                params: params.iter().map(|p| instantiate_type(p, subst)).collect(),
+                ret: Box::new(instantiate_type(ret, subst)),
+            })
+        }
         TypeTerm::Compound(CompoundType::Array { element, len }) => {
             TypeTerm::Compound(CompoundType::Array {
                 element: Box::new(instantiate_type(element, subst)),
@@ -105,12 +111,12 @@ pub fn instantiate_type(term: &TypeTerm, subst: &GenericSubstitution) -> TypeTer
                 mutable: *mutable,
             })
         }
-        TypeTerm::Compound(CompoundType::Optional(inner)) => {
-            TypeTerm::Compound(CompoundType::Optional(Box::new(instantiate_type(inner, subst))))
-        }
-        TypeTerm::Compound(CompoundType::Pointer(inner)) => {
-            TypeTerm::Compound(CompoundType::Pointer(Box::new(instantiate_type(inner, subst))))
-        }
+        TypeTerm::Compound(CompoundType::Optional(inner)) => TypeTerm::Compound(
+            CompoundType::Optional(Box::new(instantiate_type(inner, subst))),
+        ),
+        TypeTerm::Compound(CompoundType::Pointer(inner)) => TypeTerm::Compound(
+            CompoundType::Pointer(Box::new(instantiate_type(inner, subst))),
+        ),
         TypeTerm::Compound(CompoundType::Named { name, args }) => {
             TypeTerm::Compound(CompoundType::Named {
                 name: name.clone(),
@@ -120,30 +126,40 @@ pub fn instantiate_type(term: &TypeTerm, subst: &GenericSubstitution) -> TypeTer
         TypeTerm::Compound(CompoundType::TraitObject(name)) => {
             TypeTerm::Compound(CompoundType::TraitObject(name.clone()))
         }
-        TypeTerm::Compound(CompoundType::Future(inner)) => {
-            TypeTerm::Compound(CompoundType::Future(Box::new(instantiate_type(inner, subst))))
-        }
-        TypeTerm::Compound(CompoundType::EnumVariant { enum_name, variant_name }) => {
-            TypeTerm::Compound(CompoundType::EnumVariant {
-                enum_name: enum_name.clone(),
-                variant_name: variant_name.clone(),
-            })
-        }
-        TypeTerm::Compound(CompoundType::Region(inner)) => {
-            TypeTerm::Compound(CompoundType::Region(Box::new(instantiate_type(inner, subst))))
-        }
+        TypeTerm::Compound(CompoundType::Future(inner)) => TypeTerm::Compound(
+            CompoundType::Future(Box::new(instantiate_type(inner, subst))),
+        ),
+        TypeTerm::Compound(CompoundType::EnumVariant {
+            enum_name,
+            variant_name,
+        }) => TypeTerm::Compound(CompoundType::EnumVariant {
+            enum_name: enum_name.clone(),
+            variant_name: variant_name.clone(),
+        }),
+        TypeTerm::Compound(CompoundType::Region(inner)) => TypeTerm::Compound(
+            CompoundType::Region(Box::new(instantiate_type(inner, subst))),
+        ),
         TypeTerm::Compound(CompoundType::NamedStruct { name, fields }) => {
             TypeTerm::Compound(CompoundType::NamedStruct {
                 name: name.clone(),
-                fields: fields.iter().map(|(n, t)| (n.clone(), instantiate_type(t, subst))).collect(),
+                fields: fields
+                    .iter()
+                    .map(|(n, t)| (n.clone(), instantiate_type(t, subst)))
+                    .collect(),
             })
         }
         TypeTerm::Compound(CompoundType::NamedEnum { name, variants }) => {
             TypeTerm::Compound(CompoundType::NamedEnum {
                 name: name.clone(),
-                variants: variants.iter().map(|(vn, ts)| {
-                    (vn.clone(), ts.iter().map(|t| instantiate_type(t, subst)).collect())
-                }).collect(),
+                variants: variants
+                    .iter()
+                    .map(|(vn, ts)| {
+                        (
+                            vn.clone(),
+                            ts.iter().map(|t| instantiate_type(t, subst)).collect(),
+                        )
+                    })
+                    .collect(),
             })
         }
         TypeTerm::Marker(_) => term.clone(),
@@ -167,7 +183,10 @@ pub fn check_generic_bounds(
                     TraitResolution::NotYetKnown => {
                         // Can't check yet — skip, don't fail.
                     }
-                    TraitResolution::Unsatisfied { type_name, trait_name } => {
+                    TraitResolution::Unsatisfied {
+                        type_name,
+                        trait_name,
+                    } => {
                         return Err(GenericBoundError::Unsatisfied {
                             param_name: param.name.clone(),
                             type_name,
@@ -212,26 +231,46 @@ pub enum GenericBoundError {
         conflicting: TypeTerm,
     },
     /// Recursive/invalid generic constraint.
-    RecursiveConstraint {
-        param_name: String,
-    },
+    RecursiveConstraint { param_name: String },
     /// Unknown generic type name.
-    UnknownGenericType {
-        name: String,
-    },
+    UnknownGenericType { name: String },
 }
 
 impl std::fmt::Display for GenericBoundError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
-            GenericBoundError::Unsatisfied { param_name, type_name, trait_name } => {
-                write!(f, "النوع {} لا يحقق القيد {} المطلوب للمتغير_generic {}", type_name, trait_name, param_name)
+            GenericBoundError::Unsatisfied {
+                param_name,
+                type_name,
+                trait_name,
+            } => {
+                write!(
+                    f,
+                    "النوع {} لا يحقق القيد {} المطلوب للمتغير_generic {}",
+                    type_name, trait_name, param_name
+                )
             }
-            GenericBoundError::WrongArity { expected, found, type_name } => {
-                write!(f, "عدد الأنواع غير صحيح لـ {}: متوقع {}، وجد {}", type_name, expected, found)
+            GenericBoundError::WrongArity {
+                expected,
+                found,
+                type_name,
+            } => {
+                write!(
+                    f,
+                    "عدد الأنواع غير صحيح لـ {}: متوقع {}، وجد {}",
+                    type_name, expected, found
+                )
             }
-            GenericBoundError::ConflictingSubstitution { param_name, existing, conflicting } => {
-                write!(f, "تعارض في استبدال {}: {} ≠ {}", param_name, existing, conflicting)
+            GenericBoundError::ConflictingSubstitution {
+                param_name,
+                existing,
+                conflicting,
+            } => {
+                write!(
+                    f,
+                    "تعارض في استبدال {}: {} ≠ {}",
+                    param_name, existing, conflicting
+                )
             }
             GenericBoundError::RecursiveConstraint { param_name } => {
                 write!(f, "قيود_generic تكرارية لل변数 {}", param_name)
@@ -297,7 +336,10 @@ impl GenericContext {
     }
 
     /// Build a substitution map from a list of type arguments.
-    pub fn build_substitution_from_args(&self, args: &[TypeTerm]) -> Result<GenericSubstitution, GenericBoundError> {
+    pub fn build_substitution_from_args(
+        &self,
+        args: &[TypeTerm],
+    ) -> Result<GenericSubstitution, GenericBoundError> {
         if args.len() != self.signature.param_count() {
             return Err(GenericBoundError::WrongArity {
                 expected: self.signature.param_count(),
@@ -337,7 +379,9 @@ mod tests {
             ret: Box::new(TypeTerm::Var(TypeVarKind::GenericParam(0))),
         });
 
-        let subst = [(0, TypeTerm::Primitive(PrimitiveType::Number))].into_iter().collect();
+        let subst = [(0, TypeTerm::Primitive(PrimitiveType::Number))]
+            .into_iter()
+            .collect();
         let concrete = instantiate_type(&func_type, &subst);
 
         assert_eq!(
@@ -355,7 +399,9 @@ mod tests {
             name: "قائمة".to_string(),
             args: vec![TypeTerm::Var(TypeVarKind::GenericParam(0))],
         });
-        let subst = [(0, TypeTerm::Primitive(PrimitiveType::Number))].into_iter().collect();
+        let subst = [(0, TypeTerm::Primitive(PrimitiveType::Number))]
+            .into_iter()
+            .collect();
         let concrete = instantiate_type(&inner, &subst);
 
         assert_eq!(
@@ -380,7 +426,9 @@ mod tests {
 
         assert!(result.is_err());
         match result.unwrap_err() {
-            GenericBoundError::WrongArity { expected, found, .. } => {
+            GenericBoundError::WrongArity {
+                expected, found, ..
+            } => {
                 assert_eq!(expected, 1);
                 assert_eq!(found, 2);
             }
@@ -391,10 +439,16 @@ mod tests {
     #[test]
     fn test_bounds_satisfied() {
         let mut sig = GenericSignature::new();
-        sig.add_param("T".to_string(), TypeVarKind::GenericParam(0), vec!["قابل_للطباعة".to_string()]);
+        sig.add_param(
+            "T".to_string(),
+            TypeVarKind::GenericParam(0),
+            vec!["قابل_للطباعة".to_string()],
+        );
 
         let registry = crate::type_inference::trait_registry::build_std_trait_registry();
-        let subst = [(0, TypeTerm::Primitive(PrimitiveType::Number))].into_iter().collect();
+        let subst = [(0, TypeTerm::Primitive(PrimitiveType::Number))]
+            .into_iter()
+            .collect();
 
         let result = check_generic_bounds(&sig, &subst, &registry);
         assert!(result.is_ok());
@@ -403,15 +457,25 @@ mod tests {
     #[test]
     fn test_bounds_unsatisfied() {
         let mut sig = GenericSignature::new();
-        sig.add_param("T".to_string(), TypeVarKind::GenericParam(0), vec!["قابل_للجمع".to_string()]);
+        sig.add_param(
+            "T".to_string(),
+            TypeVarKind::GenericParam(0),
+            vec!["قابل_للجمع".to_string()],
+        );
 
         let registry = crate::type_inference::trait_registry::build_std_trait_registry();
-        let subst = [(0, TypeTerm::Primitive(PrimitiveType::Str))].into_iter().collect();
+        let subst = [(0, TypeTerm::Primitive(PrimitiveType::Str))]
+            .into_iter()
+            .collect();
 
         let result = check_generic_bounds(&sig, &subst, &registry);
         assert!(result.is_err());
         match result.unwrap_err() {
-            GenericBoundError::Unsatisfied { param_name, type_name, trait_name } => {
+            GenericBoundError::Unsatisfied {
+                param_name,
+                type_name,
+                trait_name,
+            } => {
                 assert_eq!(param_name, "T");
                 assert_eq!(trait_name, "قابل_للجمع");
                 assert_eq!(type_name, "نص");
@@ -456,7 +520,9 @@ mod tests {
         let term = TypeTerm::Var(TypeVarKind::GenericParam(0));
 
         // ctx1 has T=0, ctx2 has U=1 — instantiating in ctx2 should not affect T
-        let subst2 = [(1, TypeTerm::Primitive(PrimitiveType::Str))].into_iter().collect();
+        let subst2 = [(1, TypeTerm::Primitive(PrimitiveType::Str))]
+            .into_iter()
+            .collect();
         let result = instantiate_type(&term, &subst2);
         assert_eq!(result, TypeTerm::Var(TypeVarKind::GenericParam(0)));
     }
@@ -489,7 +555,9 @@ mod tests {
     #[test]
     fn gate_g3_substitution_basic() {
         let term = TypeTerm::Var(TypeVarKind::GenericParam(42));
-        let subst = [(42, TypeTerm::Primitive(PrimitiveType::Str))].into_iter().collect();
+        let subst = [(42, TypeTerm::Primitive(PrimitiveType::Str))]
+            .into_iter()
+            .collect();
         let result = instantiate_type(&term, &subst);
         assert_eq!(result, TypeTerm::Primitive(PrimitiveType::Str));
     }
@@ -506,7 +574,9 @@ mod tests {
         let subst = [
             (0, TypeTerm::Primitive(PrimitiveType::Number)),
             (1, TypeTerm::Primitive(PrimitiveType::Str)),
-        ].into_iter().collect();
+        ]
+        .into_iter()
+        .collect();
         let result = instantiate_type(&term, &subst);
         assert_eq!(
             result,
@@ -527,7 +597,10 @@ mod tests {
             param_name: "T".to_string(),
         };
         let msg = format!("{}", err);
-        assert!(msg.contains("تكرارية"), "G12: error must mention recursive constraint");
+        assert!(
+            msg.contains("تكرارية"),
+            "G12: error must mention recursive constraint"
+        );
     }
 
     // ─── G13: Wrong arity — WrongArity error ────────────────────────────
@@ -543,7 +616,9 @@ mod tests {
         let result = ctx.build_substitution();
         assert!(result.is_err());
         match result.unwrap_err() {
-            GenericBoundError::WrongArity { expected, found, .. } => {
+            GenericBoundError::WrongArity {
+                expected, found, ..
+            } => {
                 assert_eq!(expected, 2);
                 assert_eq!(found, 1);
             }
@@ -564,7 +639,9 @@ mod tests {
         ]);
         assert!(result.is_err());
         match result.unwrap_err() {
-            GenericBoundError::WrongArity { expected, found, .. } => {
+            GenericBoundError::WrongArity {
+                expected, found, ..
+            } => {
                 assert_eq!(expected, 1);
                 assert_eq!(found, 3);
             }
@@ -578,10 +655,8 @@ mod tests {
         let registry = crate::type_inference::trait_registry::build_std_trait_registry();
 
         // Verify built-in traits are present.
-        let resolution = registry.check_type_term(
-            &TypeTerm::Primitive(PrimitiveType::Number),
-            "قابل_للطباعة",
-        );
+        let resolution =
+            registry.check_type_term(&TypeTerm::Primitive(PrimitiveType::Number), "قابل_للطباعة");
         assert!(
             matches!(resolution, TraitResolution::Solved),
             "G17: Number must implement قابل_للطباعة via std registry"

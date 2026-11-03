@@ -1,0 +1,291 @@
+ðŸ“š Ø¬Ø§Ø±ÙŠ ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…ÙƒØªØ¨Ø© Ø§Ù„Ù‚ÙŠØ§Ø³ÙŠØ©...
+   âœ… ØªÙ… ØªØ­Ù…ÙŠÙ„: نظام.shaØŒ نصوص.shaØŒ مصفوفة.shaØŒ قاموس.shaØŒ اخطاء.shaØŒ ملفات.shaØŒ رياضيات.shaØŒ وقت.shaØŒ عشوائي.sha
+========================================
+      Ù…ØªØ±Ø¬Ù… Ù„ØºØ© Ø´Ø§Ù‡ÙŠÙ† (Shahin Compiler)
+========================================
+
+Ø§Ù„ÙƒÙˆØ¯ Ø§Ù„Ù…ØµØ¯Ø±:
+دالة الرئيسي() {
+    اطبع("مرحباً بك في بيئة تطوير شاهين!")
+    أرجع 0
+}
+
+---
+1ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù†Ø­ÙˆÙŠ...
+âœ… ØªÙ… Ø¨Ù†Ø§Ø¡ Ø´Ø¬Ø±Ø© Ø§Ù„Ù†Ø­Ùˆ (AST) Ø¨Ù†Ø¬Ø§Ø­!
+   Ø§Ù„Ø¬Ù…Ù„ Ø§Ù„Ù…ÙˆØ¬ÙˆØ¯Ø©: 1
+
+2ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù‚Ù‚ Ù…Ù† ØµØ­Ø© Ø§Ù„Ø´Ø¬Ø±Ø©...
+âœ… Ø§Ù„Ø´Ø¬Ø±Ø© Ø³Ù„ÙŠÙ…Ø©!
+
+ðŸ“Š Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª Ø§Ù„Ø´Ø¬Ø±Ø©:
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ø¬Ù…Ù„: 1
+   - Ø¹Ø¯Ø¯ Ø§Ù„ØªØ¹Ø¨ÙŠØ±Ø§Øª: 0
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ø¯ÙˆØ§Ù„: 1
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ù‡ÙŠØ§ÙƒÙ„: 0
+   - Ø¹Ø¯Ø¯ Ø§Ù„Ù…ØªØºÙŠØ±Ø§Øª: 0
+   - Ø¹Ù…Ù‚ Ø§Ù„Ø´Ø¬Ø±Ø©: 1
+
+3ï¸âƒ£  ØªÙ…Ø«ÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨ØµÙŠØºØ© JSON:
+{
+  "type": "Program",
+  "statements": [
+  {
+      "type": "FunctionStatement",
+      "name": "الرئيسي",
+      "parameters": [],
+      "body": {
+        "type": "BlockStatement",
+        "statements": [
+          {
+              "type": "PrintStatement",
+              "expression": {"type": "StringLiteral", "value": "مرحباً بك في بيئة تطوير شاهين!"}
+            },
+          {
+              "type": "ReturnStatement",
+              "value": {"type": "IntegerLiteral", "value": 0}
+            }
+    ...
+-----------------------------------------
+
+3.5ï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªÙˆØ­ÙŠØ¯ Ø´ÙƒÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© (Normalization)...
+âœ… ØªÙ… ØªÙˆØ­ÙŠØ¯ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¨Ù†Ø¬Ø§Ø­!
+
+4ï¸âƒ£  Ø¬Ø§Ø±ÙŠ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Type Checking + Scopes)...
+  ✓ تمت إضافة السمات القياسية: تصحيح، نسخ، نسخ_مباشر، قابل_للطباعة
+🔍 بدء التحليل الدلالي (على AST)...
+✅ التحليل الدلالي ناجح!
+âœ… Ø§Ù„ÙƒÙˆØ¯ Ø³Ù„ÙŠÙ… Ø¯Ù„Ø§Ù„ÙŠØ§Ù‹!
+
+4bï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ AST Ø¥Ù„Ù‰ MIR...
+âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ 1 Ø¯Ø§Ù„Ø© MIR
+
+ðŸ“Š Ø¬Ø§Ø±ÙŠ ØªØ´ØºÙŠÙ„ Pass Manager...
+
+4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...
+4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...
+--- ÙƒÙˆØ¯ MIR IR ---
+; Module: mir_module
+source_filename = "mir_module"
+
+declare void @print_i64(i64)
+declare void @print_double(double)
+declare void @print_str(i8*)
+declare i64 @read_i64()
+declare double @read_double()
+declare i8* @read_str()
+declare void @exit(i32)
+declare void @llvm.trap()
+declare i8* @shahin_malloc(i64)
+declare void @shahin_free(i8*)
+declare void @shahin_copy_memory(i8*, i8*, i64)
+declare i8* @shahin_strdup(i8*)
+declare i64 @shahin_file_write(i8*, i8*)
+declare i8* @shahin_file_read(i8*)
+declare i64 @shahin_file_exists(i8*)
+declare i64 @shahin_char_at(i8*, i64)
+declare i8* @shahin_array_new(i64)
+declare void @shahin_array_free(i8*)
+declare void @shahin_array_free_with_drop(i8*, i8*)
+declare i64 @shahin_array_push_move(i8*, i8*, i64)
+declare i64 @shahin_array_replace_move(i8*, i64, i8*, i64, i8*)
+declare i64 @shahin_array_take(i8*, i64, i8*, i64)
+declare i64 @shahin_array_remove_drop(i8*, i64, i64, i8*)
+declare i8* @shahin_array_element_ptr(i8*, i64)
+declare void @shahin_dict_free(i8*)
+declare i8* @shahin_array_get(i8*, i64)
+declare void @shahin_array_set(i8*, i64, i8*)
+declare i64 @shahin_array_length(i8*)
+declare i8* @shahin_array_push(i8*, i8*)
+declare i8* @shahin_array2d_new(i64, i64)
+declare i64 @shahin_array2d_get(i8*, i64, i64)
+declare i64 @shahin_array2d_set(i8*, i64, i64, i64)
+declare i64 @shahin_array2d_rows(i8*)
+declare i64 @shahin_array2d_cols(i8*)
+declare i64 @shahin_array2d_free(i8*)
+declare void @shahin_bounds_check(i64, i64, i8*)
+declare i8* @shahin_dict_new()
+declare i8* @shahin_dict_new_owned(i8*)
+declare void @shahin_dict_add(i8*, i8*, i8*)
+declare i64 @shahin_dict_add_owned(i8*, i8*, i8*, i8*)
+declare i8* @shahin_dict_get(i8*, i8*)
+declare i1 @shahin_dict_contains(i8*, i8*)
+declare void @shahin_dict_delete(i8*, i8*)
+declare i64 @shahin_dict_count(i8*)
+declare i64 @shahin_strlen(i8*)
+declare i8* @shahin_string_substring(i8*, i64, i64)
+declare i8* @shahin_string_concat(i8*, i8*)
+declare i64 @shahin_string_empty(i8*)
+declare i64 @shahin_string_find(i8*, i8*)
+declare i8* @shahin_string_replace(i8*, i8*, i8*)
+declare i64 @shahin_string_to_number(i8*)
+declare i8* @shahin_number_to_string(i64)
+declare i8* @shahin_bool_to_string(i64)
+declare i64 @shahin_get_time()
+declare i64 @shahin_get_time_ms()
+declare void @shahin_time_sleep(i64)
+declare double @shahin_math_sin(double)
+declare double @shahin_math_cos(double)
+declare double @shahin_math_tan(double)
+declare double @shahin_math_sqrt(double)
+declare double @shahin_math_abs(double)
+declare double @shahin_math_pow(double, double)
+declare double @shahin_math_round(double)
+declare double @shahin_math_floor(double)
+declare double @shahin_math_ceil(double)
+declare void @shahin_random_seed(i64)
+declare double @shahin_random_float()
+declare i64 @shahin_random_int(i64, i64)
+declare i8* @shahin_char_to_string(i64)
+declare i1 @shahin_str_compare(i8*, i8*)
+declare i8* @shahin_str_merge(i8*, i8*)
+declare i8* @shahin_str_copy(i8*)
+declare void @shahin_show_error(i8*)
+declare double @shahin_string_to_double(i8*)
+declare i8* @w_x642x64ax645x647_x646x635_x627x644x645x641x631x62fx647(i64)
+
+; Arabic stdlib function implementations
+define void @w_x627x637x628x639_x639x62fx62f(i64 %value) {
+entry:
+  call void @print_i64(i64 %value)
+  ret void
+}
+
+define void @w_x627x644x631x626x64ax633x64a() {
+entry:
+  br label %block_0
+  block_0:
+  %str_arg_1 = getelementptr [55 x i8], [55 x i8]* @.str.arg0, i32 0, i32 0
+  %strdup_arg_1 = call i8* @shahin_strdup(i8* %str_arg_1)
+  call void @print_str(i8* %strdup_arg_1)
+  br label %block_1
+  block_1:
+  ret void
+
+}
+
+; Main wrapper function
+define i32 @main() {
+entry:
+  call void @w_x627x644x631x626x64ax633x64a()
+  ret i32 0
+}
+@.str.arg0 = private constant [55 x i8] c"\d9\85\d8\b1\d8\ad\d8\a8\d8\a7\d9\8b\20\d8\a8\d9\83\20\d9\81\d9\8a\20\d8\a8\d9\8a\d8\a6\d8\a9\20\d8\aa\d8\b7\d9\88\d9\8a\d8\b1\20\d8\b4\d8\a7\d9\87\d9\8a\d9\86\21\00"
+
+--------------------
+
+5ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªÙˆÙ„ÙŠØ¯ ÙƒÙˆØ¯ LLVM IR (Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… MIR)...
+
+--- ÙƒÙˆØ¯ LLVM IR ---
+; Module: mir_module
+source_filename = "mir_module"
+
+declare void @print_i64(i64)
+declare void @print_double(double)
+declare void @print_str(i8*)
+declare i64 @read_i64()
+declare double @read_double()
+declare i8* @read_str()
+declare void @exit(i32)
+declare void @llvm.trap()
+declare i8* @shahin_malloc(i64)
+declare void @shahin_free(i8*)
+declare void @shahin_copy_memory(i8*, i8*, i64)
+declare i8* @shahin_strdup(i8*)
+declare i64 @shahin_file_write(i8*, i8*)
+declare i8* @shahin_file_read(i8*)
+declare i64 @shahin_file_exists(i8*)
+declare i64 @shahin_char_at(i8*, i64)
+declare i8* @shahin_array_new(i64)
+declare void @shahin_array_free(i8*)
+declare void @shahin_array_free_with_drop(i8*, i8*)
+declare i64 @shahin_array_push_move(i8*, i8*, i64)
+declare i64 @shahin_array_replace_move(i8*, i64, i8*, i64, i8*)
+declare i64 @shahin_array_take(i8*, i64, i8*, i64)
+declare i64 @shahin_array_remove_drop(i8*, i64, i64, i8*)
+declare i8* @shahin_array_element_ptr(i8*, i64)
+declare void @shahin_dict_free(i8*)
+declare i8* @shahin_array_get(i8*, i64)
+declare void @shahin_array_set(i8*, i64, i8*)
+declare i64 @shahin_array_length(i8*)
+declare i8* @shahin_array_push(i8*, i8*)
+declare i8* @shahin_array2d_new(i64, i64)
+declare i64 @shahin_array2d_get(i8*, i64, i64)
+declare i64 @shahin_array2d_set(i8*, i64, i64, i64)
+declare i64 @shahin_array2d_rows(i8*)
+declare i64 @shahin_array2d_cols(i8*)
+declare i64 @shahin_array2d_free(i8*)
+declare void @shahin_bounds_check(i64, i64, i8*)
+declare i8* @shahin_dict_new()
+declare i8* @shahin_dict_new_owned(i8*)
+declare void @shahin_dict_add(i8*, i8*, i8*)
+declare i64 @shahin_dict_add_owned(i8*, i8*, i8*, i8*)
+declare i8* @shahin_dict_get(i8*, i8*)
+declare i1 @shahin_dict_contains(i8*, i8*)
+declare void @shahin_dict_delete(i8*, i8*)
+declare i64 @shahin_dict_count(i8*)
+declare i64 @shahin_strlen(i8*)
+declare i8* @shahin_string_substring(i8*, i64, i64)
+declare i8* @shahin_string_concat(i8*, i8*)
+declare i64 @shahin_string_empty(i8*)
+declare i64 @shahin_string_find(i8*, i8*)
+declare i8* @shahin_string_replace(i8*, i8*, i8*)
+declare i64 @shahin_string_to_number(i8*)
+declare i8* @shahin_number_to_string(i64)
+declare i8* @shahin_bool_to_string(i64)
+declare i64 @shahin_get_time()
+declare i64 @shahin_get_time_ms()
+declare void @shahin_time_sleep(i64)
+declare double @shahin_math_sin(double)
+declare double @shahin_math_cos(double)
+declare double @shahin_math_tan(double)
+declare double @shahin_math_sqrt(double)
+declare double @shahin_math_abs(double)
+declare double @shahin_math_pow(double, double)
+declare double @shahin_math_round(double)
+declare double @shahin_math_floor(double)
+declare double @shahin_math_ceil(double)
+declare void @shahin_random_seed(i64)
+declare double @shahin_random_float()
+declare i64 @shahin_random_int(i64, i64)
+declare i8* @shahin_char_to_string(i64)
+declare i1 @shahin_str_compare(i8*, i8*)
+declare i8* @shahin_str_merge(i8*, i8*)
+declare i8* @shahin_str_copy(i8*)
+declare void @shahin_show_error(i8*)
+declare double @shahin_string_to_double(i8*)
+declare i8* @w_x642x64ax645x647_x646x635_x627x644x645x641x631x62fx647(i64)
+
+; Arabic stdlib function implementations
+define void @w_x627x637x628x639_x639x62fx62f(i64 %value) {
+entry:
+  call void @print_i64(i64 %value)
+  ret void
+}
+
+define void @w_x627x644x631x626x64ax633x64a() {
+entry:
+  br label %block_0
+  block_0:
+  %str_arg_1 = getelementptr [55 x i8], [55 x i8]* @.str.arg0, i32 0, i32 0
+  %strdup_arg_1 = call i8* @shahin_strdup(i8* %str_arg_1)
+  call void @print_str(i8* %strdup_arg_1)
+  br label %block_1
+  block_1:
+  ret void
+
+}
+
+; Main wrapper function
+define i32 @main() {
+entry:
+  call void @w_x627x644x631x626x64ax633x64a()
+  ret i32 0
+}
+@.str.arg0 = private constant [55 x i8] c"\d9\85\d8\b1\d8\ad\d8\a8\d8\a7\d9\8b\20\d8\a8\d9\83\20\d9\81\d9\8a\20\d8\a8\d9\8a\d8\a6\d8\a9\20\d8\aa\d8\b7\d9\88\d9\8a\d8\b1\20\d8\b4\d8\a7\d9\87\d9\8a\d9\86\21\00"
+
+-----------------------------------------
+
+6ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬...
+âŒ Ø®Ø·Ø£ ÙÙŠ Ø§Ù„ØªØ¬Ù…ÙŠØ¹: Runtime compilation failed: Cannot create temporary file in A:\Temp\: Permission denied
+

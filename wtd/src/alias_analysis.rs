@@ -70,7 +70,10 @@ pub fn analyze_alias(mir: &MirFunction) -> AliasResult {
         changed = false;
         let keys: Vec<LocalId> = alias_sets.keys().copied().collect();
         for k in &keys {
-            let neighbors: Vec<LocalId> = alias_sets.get(k).map(|s| s.iter().copied().collect()).unwrap_or_default();
+            let neighbors: Vec<LocalId> = alias_sets
+                .get(k)
+                .map(|s| s.iter().copied().collect())
+                .unwrap_or_default();
             for n in neighbors {
                 if let Some(n_set) = alias_sets.get(&n).cloned() {
                     if let Some(k_set) = alias_sets.get_mut(k) {
@@ -86,7 +89,9 @@ pub fn analyze_alias(mir: &MirFunction) -> AliasResult {
     }
 
     // Phase 4: determine unaliased locals (locals not involved in any borrow)
-    let all_aliased: HashSet<LocalId> = alias_sets.keys().copied()
+    let all_aliased: HashSet<LocalId> = alias_sets
+        .keys()
+        .copied()
         .chain(alias_sets.values().flat_map(|s| s.iter().copied()))
         .collect();
 
@@ -97,7 +102,11 @@ pub fn analyze_alias(mir: &MirFunction) -> AliasResult {
         }
     }
 
-    AliasResult { alias_sets, mutated_through_borrow, unaliased }
+    AliasResult {
+        alias_sets,
+        mutated_through_borrow,
+        unaliased,
+    }
 }
 
 #[cfg(test)]
@@ -107,21 +116,29 @@ mod tests {
     #[test]
     fn test_no_aliasing() {
         let mut mir = MirFunction {
+            escape_drop_sites: Default::default(),
             name: Some("test".to_string()),
             param_count: 0,
             locals: vec![
-                LocalDecl { ty: TypeId(0), mutability: Mutability::Mutable, name: Some("x".into()) },
-                LocalDecl { ty: TypeId(0), mutability: Mutability::Mutable, name: Some("y".into()) },
-            ],
-            blocks: vec![
-                BasicBlock {
-                    id: 0,
-                    instructions: vec![
-                        Instruction::Assign(Place::local_only(0), Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42)))),
-                    ],
-                    terminator: Terminator::Return { value: None },
+                LocalDecl {
+                    ty: TypeId(0),
+                    mutability: Mutability::Mutable,
+                    name: Some("x".into()),
+                },
+                LocalDecl {
+                    ty: TypeId(0),
+                    mutability: Mutability::Mutable,
+                    name: Some("y".into()),
                 },
             ],
+            blocks: vec![BasicBlock {
+                id: 0,
+                instructions: vec![Instruction::Assign(
+                    Place::local_only(0),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
+                )],
+                terminator: Terminator::Return { value: None },
+            }],
             entry: 0,
             return_block: None,
             borrows: vec![],
@@ -137,6 +154,8 @@ mod tests {
             typed_locals_count: 0,
             borrow_source: vec![],
             method_origins: HashMap::new(),
+            struct_layouts: HashMap::new(),
+            pointer_params: Vec::new(),
         };
 
         let result = analyze_alias(&mut mir);
@@ -147,28 +166,35 @@ mod tests {
     #[test]
     fn test_simple_borrow() {
         let mut mir = MirFunction {
+            escape_drop_sites: Default::default(),
             name: Some("test".to_string()),
             param_count: 0,
             locals: vec![
-                LocalDecl { ty: TypeId(0), mutability: Mutability::Mutable, name: Some("x".into()) },
-                LocalDecl { ty: TypeId(1), mutability: Mutability::Mutable, name: Some("r".into()) },
-            ],
-            blocks: vec![
-                BasicBlock {
-                    id: 0,
-                    instructions: vec![
-                        Instruction::Assign(
-                            Place::local_only(0),
-                            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
-                        ),
-                        Instruction::Assign(
-                            Place::local_only(1),
-                            Rvalue::Borrow(TypeId(0), BorrowKind::Shared, Place::local_only(0)),
-                        ),
-                    ],
-                    terminator: Terminator::Return { value: None },
+                LocalDecl {
+                    ty: TypeId(0),
+                    mutability: Mutability::Mutable,
+                    name: Some("x".into()),
+                },
+                LocalDecl {
+                    ty: TypeId(1),
+                    mutability: Mutability::Mutable,
+                    name: Some("r".into()),
                 },
             ],
+            blocks: vec![BasicBlock {
+                id: 0,
+                instructions: vec![
+                    Instruction::Assign(
+                        Place::local_only(0),
+                        Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
+                    ),
+                    Instruction::Assign(
+                        Place::local_only(1),
+                        Rvalue::Borrow(TypeId(0), BorrowKind::Shared, Place::local_only(0)),
+                    ),
+                ],
+                terminator: Terminator::Return { value: None },
+            }],
             entry: 0,
             return_block: None,
             borrows: vec![],
@@ -184,13 +210,20 @@ mod tests {
             typed_locals_count: 0,
             borrow_source: vec![],
             method_origins: HashMap::new(),
+            struct_layouts: HashMap::new(),
+            pointer_params: Vec::new(),
         };
 
         let result = analyze_alias(&mut mir);
         // local 1 (r) should alias local 0 (x)
-        assert!(result.alias_sets.get(&1).map_or(false, |s| s.contains(&0)),
-                "r should alias x");
+        assert!(
+            result.alias_sets.get(&1).map_or(false, |s| s.contains(&0)),
+            "r should alias x"
+        );
         // local 0 should not be unaliased (it's borrowed)
-        assert!(!result.unaliased.contains(&0), "borrowed local should not be unaliased");
+        assert!(
+            !result.unaliased.contains(&0),
+            "borrowed local should not be unaliased"
+        );
     }
 }

@@ -19,24 +19,44 @@ fn dump(arena: &Arena<Node>, pool: &InternPool, n: NodeId, depth: usize) {
     println!("{ind}{label} [id={}]", n.0);
     match node {
         Node::Program { statements, .. } => {
-            for &s in statements { dump(arena, pool, s, depth + 1); }
+            for &s in statements {
+                dump(arena, pool, s, depth + 1);
+            }
         }
         Node::FunctionDeclaration { body, params, .. } => {
-            for &p in params { dump(arena, pool, p, depth + 1); }
+            for &p in params {
+                dump(arena, pool, p, depth + 1);
+            }
             dump(arena, pool, *body, depth + 1);
         }
         Node::BlockStatement { statements, .. } => {
-            for &s in statements { dump(arena, pool, s, depth + 1); }
+            for &s in statements {
+                dump(arena, pool, s, depth + 1);
+            }
         }
-        Node::LetStatement { value, .. } => { dump(arena, pool, *value, depth + 1); }
-        Node::ExpressionStatement { expression, .. } => { dump(arena, pool, *expression, depth + 1); }
-        Node::ConditionalExpression { discriminant, branches, default, .. } => {
-            if let Some(d) = discriminant { dump(arena, pool, *d, depth + 1); }
+        Node::LetStatement { value, .. } => {
+            dump(arena, pool, *value, depth + 1);
+        }
+        Node::ExpressionStatement { expression, .. } => {
+            dump(arena, pool, *expression, depth + 1);
+        }
+        Node::ConditionalExpression {
+            discriminant,
+            branches,
+            default,
+            ..
+        } => {
+            if let Some(d) = discriminant {
+                dump(arena, pool, *d, depth + 1);
+            }
             for b in branches {
                 println!("{ind}  branch kind={:?}", b.kind);
                 dump(arena, pool, b.consequence, depth + 2);
             }
-            if let Some(d) = default { println!("{ind}  default:"); dump(arena, pool, *d, depth + 1); }
+            if let Some(d) = default {
+                println!("{ind}  default:");
+                dump(arena, pool, *d, depth + 1);
+            }
         }
         _ => {}
     }
@@ -63,7 +83,10 @@ fn dump_r4_ast() {
     let mut _session = shahin::compiler_session::CompilerSession::default();
     let mut parser = shahin::parser::Parser::new(lexer, &mut _session, FileId::new());
     let program = parser.parse_program();
-    println!("=== parse errors: {} ===", _session.diagnostics.diagnostics().len());
+    println!(
+        "=== parse errors: {} ===",
+        _session.diagnostics.diagnostics().len()
+    );
     let normalized = shahin::normalizer::normalize_program(&program);
     let mut pool = InternPool::new();
     let mut spans = SpanTable::new();

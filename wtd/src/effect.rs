@@ -22,7 +22,7 @@ impl EffectInference {
     pub fn new() -> Self {
         EffectInference
     }
-    
+
     /// Infer effects for a function (placeholder)
     pub fn infer(&self) -> EffectSet {
         EffectSet::pure()
@@ -32,7 +32,7 @@ impl EffectInference {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_effect_module_integration() {
         let set = EffectSet::pure();

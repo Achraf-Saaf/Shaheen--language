@@ -50,16 +50,16 @@
 //   E. E2E          — source programs compile and run correctly
 // ═══════════════════════════════════════════════════════════════
 
-use shahin::lexer::Lexer;
-use shahin::parser::Parser;
-use shahin::source_manager::FileId;
+use shahin::ast_to_mir::generate_mir_from_program;
 use shahin::compiler_session::CompilerSession;
+use shahin::lexer::Lexer;
+use shahin::mir::{MirFunction, Terminator};
+use shahin::mir_optimize::inline_small_functions;
 use shahin::normalizer;
+use shahin::parser::Parser;
 use shahin::semantic::SemanticAnalyzer;
 use shahin::semantic_arena::SemanticArena;
-use shahin::ast_to_mir::generate_mir_from_program;
-use shahin::mir_optimize::inline_small_functions;
-use shahin::mir::{MirFunction, Terminator};
+use shahin::source_manager::FileId;
 
 // ── Helpers ──
 
@@ -98,7 +98,8 @@ fn mir_with_inline(source: &str) -> Vec<MirFunction> {
 }
 
 fn count_calls(funcs: &[MirFunction]) -> usize {
-    funcs.iter()
+    funcs
+        .iter()
         .flat_map(|f| &f.blocks)
         .filter(|b| matches!(&b.terminator, Terminator::Call { .. }))
         .count()
@@ -112,13 +113,27 @@ fn total_instrs(f: &MirFunction) -> usize {
 fn cfg_resolvable(f: &MirFunction) -> bool {
     use shahin::mir::Terminator::*;
     let ids: std::collections::HashSet<usize> = f.blocks.iter().map(|b| b.id).collect();
-    if !ids.contains(&f.entry) { return false; }
+    if !ids.contains(&f.entry) {
+        return false;
+    }
     for b in &f.blocks {
         match &b.terminator {
-            Goto(t) => { if !ids.contains(t) { return false; } }
-            SwitchInt { targets, otherwise, .. } => {
-                if !ids.contains(otherwise) { return false; }
-                for (_, t) in targets { if !ids.contains(t) { return false; } }
+            Goto(t) => {
+                if !ids.contains(t) {
+                    return false;
+                }
+            }
+            SwitchInt {
+                targets, otherwise, ..
+            } => {
+                if !ids.contains(otherwise) {
+                    return false;
+                }
+                for (_, t) in targets {
+                    if !ids.contains(t) {
+                        return false;
+                    }
+                }
             }
             _ => {}
         }
@@ -159,10 +174,20 @@ fn c34a_call_removed_after_inline() {
     let baseline_calls = count_calls(&mir_without_inline(SQUARE_SRC));
     let after = mir_with_inline(SQUARE_SRC);
     assert!(baseline_calls >= 1, "baseline should have ≥1 call");
-    assert_eq!(count_calls(&after), 0,
+    assert_eq!(
+        count_calls(&after),
+        0,
         "all eligible calls must be removed after inlining.\nFunctions: {}",
-        after.iter().map(|f| format!("{}: {} blocks", f.name.as_deref().unwrap_or("?"), f.blocks.len()))
-            .collect::<Vec<_>>().join(", "));
+        after
+            .iter()
+            .map(|f| format!(
+                "{}: {} blocks",
+                f.name.as_deref().unwrap_or("?"),
+                f.blocks.len()
+            ))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
 }
 
 #[test]
@@ -170,12 +195,23 @@ fn c34a_callee_body_present() {
     let after = mir_with_inline(SQUARE_SRC);
     // Main function should have grown: inlined square body (mul instruction) present
     let main = after.last().expect("main function exists");
-    let has_mul = main.blocks.iter().any(|b| b.instructions.iter().any(|i|
-        matches!(i, shahin::mir::Instruction::Assign(_, shahin::mir::Rvalue::BinaryOp(_, shahin::mir::BinaryOp::Mul, _, _)))
-    ));
-    assert!(has_mul || total_instrs(main) > 0,
+    let has_mul = main.blocks.iter().any(|b| {
+        b.instructions.iter().any(|i| {
+            matches!(
+                i,
+                shahin::mir::Instruction::Assign(
+                    _,
+                    shahin::mir::Rvalue::BinaryOp(_, shahin::mir::BinaryOp::Mul, _, _)
+                )
+            )
+        })
+    });
+    assert!(
+        has_mul || total_instrs(main) > 0,
         "inlined callee body (square: mul) must appear in caller.\nMain blocks: {}, instrs: {}",
-        main.blocks.len(), total_instrs(main));
+        main.blocks.len(),
+        total_instrs(main)
+    );
 }
 
 #[test]
@@ -199,7 +235,11 @@ fn c34a_inlined_locals_disjoint() {
     // Structural sanity: block ids unique
     let mut seen = std::collections::HashSet::new();
     for b in &main.blocks {
-        assert!(seen.insert(b.id), "duplicate block id {} after inlining", b.id);
+        assert!(
+            seen.insert(b.id),
+            "duplicate block id {} after inlining",
+            b.id
+        );
     }
 }
 
@@ -210,9 +250,13 @@ fn c34a_block_ids_unique_and_entry_valid() {
         for f in &after {
             let mut seen = std::collections::HashSet::new();
             for b in &f.blocks {
-                assert!(seen.insert(b.id),
+                assert!(
+                    seen.insert(b.id),
                     "function {:?}: duplicate block id {}\nAll: {:?}",
-                    f.name, b.id, f.blocks.iter().map(|b| b.id).collect::<Vec<_>>());
+                    f.name,
+                    b.id,
+                    f.blocks.iter().map(|b| b.id).collect::<Vec<_>>()
+                );
             }
         }
     }
@@ -230,13 +274,27 @@ fn c34b_param_substitution_square() {
     let main = after.last().unwrap();
     let json_like = format!("{:?}", main.blocks);
     // The constant 5 must appear as an operand feeding the inlined body
-    assert!(json_like.contains("Int(5)"),
-        "arg value 5 must be present in param substitution.\n{:?}", json_like);
+    assert!(
+        json_like.contains("Int(5)"),
+        "arg value 5 must be present in param substitution.\n{:?}",
+        json_like
+    );
     // The multiply from square's body must exist
-    let has_mul = main.blocks.iter().any(|b| b.instructions.iter().any(|i|
-        matches!(i, shahin::mir::Instruction::Assign(_, shahin::mir::Rvalue::BinaryOp(_, shahin::mir::BinaryOp::Mul, _, _)))
-    ));
-    assert!(has_mul, "callee's mul operation must be present after inlining");
+    let has_mul = main.blocks.iter().any(|b| {
+        b.instructions.iter().any(|i| {
+            matches!(
+                i,
+                shahin::mir::Instruction::Assign(
+                    _,
+                    shahin::mir::Rvalue::BinaryOp(_, shahin::mir::BinaryOp::Mul, _, _)
+                )
+            )
+        })
+    });
+    assert!(
+        has_mul,
+        "callee's mul operation must be present after inlining"
+    );
 }
 
 #[test]
@@ -246,12 +304,20 @@ fn c34b_return_value_mapped_to_dest() {
     // and no orphan Call destinations.
     let after = mir_with_inline(SQUARE_SRC);
     let main = after.last().unwrap();
-    let returns = main.blocks.iter()
+    let returns = main
+        .blocks
+        .iter()
         .filter(|b| matches!(&b.terminator, Terminator::Return { .. }))
         .count();
-    assert!(returns >= 1, "main must retain at least one Return after inlining");
-    assert_eq!(count_calls(std::slice::from_ref(main)), 0,
-        "no calls may remain in main after inlining eligible callee");
+    assert!(
+        returns >= 1,
+        "main must retain at least one Return after inlining"
+    );
+    assert_eq!(
+        count_calls(std::slice::from_ref(main)),
+        0,
+        "no calls may remain in main after inlining eligible callee"
+    );
 }
 
 #[test]
@@ -260,12 +326,26 @@ fn c34b_two_param_function() {
     let after = mir_with_inline(ADD_SRC);
     let main = after.last().unwrap();
     let json_like = format!("{:?}", main.blocks);
-    assert!(json_like.contains("Int(10)") && json_like.contains("Int(20)"),
-        "both args (10, 20) must be substituted into param block.\n{}", json_like);
-    let has_add = main.blocks.iter().any(|b| b.instructions.iter().any(|i|
-        matches!(i, shahin::mir::Instruction::Assign(_, shahin::mir::Rvalue::BinaryOp(_, shahin::mir::BinaryOp::Add, _, _)))
-    ));
-    assert!(has_add, "callee's add operation must be present after inlining");
+    assert!(
+        json_like.contains("Int(10)") && json_like.contains("Int(20)"),
+        "both args (10, 20) must be substituted into param block.\n{}",
+        json_like
+    );
+    let has_add = main.blocks.iter().any(|b| {
+        b.instructions.iter().any(|i| {
+            matches!(
+                i,
+                shahin::mir::Instruction::Assign(
+                    _,
+                    shahin::mir::Rvalue::BinaryOp(_, shahin::mir::BinaryOp::Add, _, _)
+                )
+            )
+        })
+    });
+    assert!(
+        has_add,
+        "callee's add operation must be present after inlining"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -278,10 +358,12 @@ fn c34c_no_duplicated_drops() {
     // drop count in caller does not increase beyond what DCE left.
     let after = mir_with_inline(SQUARE_SRC);
     let main = after.last().unwrap();
-    let drops: Vec<&shahin::mir::Place> = main.blocks.iter()
+    let drops: Vec<&shahin::mir::Place> = main
+        .blocks
+        .iter()
         .flat_map(|b| &b.instructions)
         .filter_map(|i| match i {
-            shahin::mir::Instruction::Drop(p) => Some(p),
+            shahin::mir::Instruction::Drop(p, _) => Some(p),
             _ => None,
         })
         .collect();
@@ -289,8 +371,11 @@ fn c34c_no_duplicated_drops() {
     let mut drop_targets = std::collections::HashSet::new();
     for d in &drops {
         let key = format!("{:?}", d);
-        assert!(drop_targets.insert(key.clone()),
-            "local dropped more than once after inlining: {}", key);
+        assert!(
+            drop_targets.insert(key.clone()),
+            "local dropped more than once after inlining: {}",
+            key
+        );
     }
 }
 
@@ -304,7 +389,9 @@ fn c34c_no_new_storage_imbalance() {
     // verbatim, so that quirk TRAVELS to fresh shifted ids — acceptable,
     // it never touches pre-existing caller locals nor multiplies beyond
     // what the callee itself carries.
-    fn imbalanced(funcs: &[MirFunction]) -> std::collections::HashMap<String, std::collections::HashSet<usize>> {
+    fn imbalanced(
+        funcs: &[MirFunction],
+    ) -> std::collections::HashMap<String, std::collections::HashSet<usize>> {
         let mut out = std::collections::HashMap::new();
         for f in funcs {
             let name = f.name.clone().unwrap_or_default();
@@ -313,8 +400,12 @@ fn c34c_no_new_storage_imbalance() {
             for b in &f.blocks {
                 for i in &b.instructions {
                     match i {
-                        shahin::mir::Instruction::StorageLive(l) => { live.insert(*l); }
-                        shahin::mir::Instruction::StorageDead(l) if !live.contains(l) => dead.push(*l),
+                        shahin::mir::Instruction::StorageLive(l) => {
+                            live.insert(*l);
+                        }
+                        shahin::mir::Instruction::StorageDead(l) if !live.contains(l) => {
+                            dead.push(*l)
+                        }
                         _ => {}
                     }
                 }
@@ -327,11 +418,15 @@ fn c34c_no_new_storage_imbalance() {
     /// True max local id referenced anywhere in the function (metadata,
     /// params, instruction places/operands, terminator operands).
     fn scan_place(p: &shahin::mir::Place, out: &mut Vec<usize>) {
-        if let shahin::mir::Place::Local { local, .. } = p { out.push(*local); }
+        if let shahin::mir::Place::Local { local, .. } = p {
+            out.push(*local);
+        }
     }
     fn scan_operand(o: &shahin::mir::Operand, out: &mut Vec<usize>) {
         match o {
-            shahin::mir::Operand::Copy(_, p) | shahin::mir::Operand::Move(_, p) => scan_place(p, out),
+            shahin::mir::Operand::Copy(_, p) | shahin::mir::Operand::Move(_, p) => {
+                scan_place(p, out)
+            }
             _ => {}
         }
     }
@@ -345,35 +440,60 @@ fn c34c_no_new_storage_imbalance() {
                         match rv {
                             shahin::mir::Rvalue::Use(_, o) => scan_operand(o, &mut all),
                             shahin::mir::Rvalue::BinaryOp(_, _, l, r) => {
-                                scan_operand(l, &mut all); scan_operand(r, &mut all);
+                                scan_operand(l, &mut all);
+                                scan_operand(r, &mut all);
                             }
                             shahin::mir::Rvalue::UnaryOp(_, _, o) => scan_operand(o, &mut all),
                             shahin::mir::Rvalue::Cast(_, o, _) => scan_operand(o, &mut all),
-                            shahin::mir::Rvalue::Borrow(_, _, p) | shahin::mir::Rvalue::Dereference(_, p) => scan_place(p, &mut all),
-                            shahin::mir::Rvalue::FieldAccess { object, .. } => scan_operand(object, &mut all),
-                            shahin::mir::Rvalue::StructConstruct { fields, .. } => {
-                                for (_, o) in fields { scan_operand(o, &mut all); }
+                            shahin::mir::Rvalue::Borrow(_, _, p)
+                            | shahin::mir::Rvalue::Dereference(_, p) => scan_place(p, &mut all),
+                            shahin::mir::Rvalue::FieldAccess { object, .. } => {
+                                scan_operand(object, &mut all)
                             }
-                            shahin::mir::Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+                            shahin::mir::Rvalue::StructConstruct { fields, .. } => {
+                                for (_, o) in fields {
+                                    scan_operand(o, &mut all);
+                                }
+                            }
+                            shahin::mir::Rvalue::VirtualCall {
+                                receiver,
+                                vtable,
+                                args,
+                                ..
+                            } => {
                                 scan_place(receiver, &mut all);
                                 scan_place(vtable, &mut all);
-                                for o in args { scan_operand(o, &mut all); }
+                                for o in args {
+                                    scan_operand(o, &mut all);
+                                }
                             }
                         }
                     }
-                    shahin::mir::Instruction::Drop(p) => scan_place(p, &mut all),
-                    shahin::mir::Instruction::StorageLive(l) | shahin::mir::Instruction::StorageDead(l) => all.push(*l),
+                    shahin::mir::Instruction::Drop(p, _) => scan_place(p, &mut all),
+                    shahin::mir::Instruction::StorageLive(l)
+                    | shahin::mir::Instruction::StorageDead(l) => all.push(*l),
                 }
             }
             match &b.terminator {
                 shahin::mir::Terminator::SwitchInt { discr, .. } => scan_operand(discr, &mut all),
-                shahin::mir::Terminator::Call { func, args, destination, .. } => {
+                shahin::mir::Terminator::Call {
+                    func,
+                    args,
+                    destination,
+                    ..
+                } => {
                     scan_operand(func, &mut all);
-                    for o in args { scan_operand(o, &mut all); }
-                    if let Some((p, _)) = destination { scan_place(p, &mut all); }
+                    for o in args {
+                        scan_operand(o, &mut all);
+                    }
+                    if let Some((p, _)) = destination {
+                        scan_place(p, &mut all);
+                    }
                 }
                 shahin::mir::Terminator::Return { value } => {
-                    if let Some(o) = value { scan_operand(o, &mut all); }
+                    if let Some(o) = value {
+                        scan_operand(o, &mut all);
+                    }
                 }
                 _ => {}
             }
@@ -387,7 +507,8 @@ fn c34c_no_new_storage_imbalance() {
 
         let before = imbalanced(&before_funcs);
         let after = imbalanced(&after_funcs);
-        let orig_max: std::collections::HashMap<String, usize> = before_funcs.iter()
+        let orig_max: std::collections::HashMap<String, usize> = before_funcs
+            .iter()
             .map(|f| (f.name.clone().unwrap_or_default(), max_local_used(f)))
             .collect();
 
@@ -396,20 +517,32 @@ fn c34c_no_new_storage_imbalance() {
             let new_ids: Vec<usize> = ids.difference(&prev).copied().collect();
             let limit = orig_max.get(fname).copied().unwrap_or(0);
             for id in &new_ids {
-                assert!(*id > limit,
+                assert!(
+                    *id > limit,
                     "function {:?}: inlined storage metadata landed INSIDE the \
                      caller's original local range (max local {}) — id {} \
-                     collides.\nAll new imbalances: {:?}", fname, limit, id, new_ids);
+                     collides.\nAll new imbalances: {:?}",
+                    fname,
+                    limit,
+                    id,
+                    new_ids
+                );
             }
             // Translated entries must not multiply beyond what the callee
             // pool itself carries (dynamic bound — no hardcoded counts).
-            let budget: usize = before.iter()
+            let budget: usize = before
+                .iter()
                 .filter(|(n, _)| *n != fname)
                 .map(|(_, s)| s.len())
                 .sum();
-            assert!(new_ids.len() <= budget,
+            assert!(
+                new_ids.len() <= budget,
                 "function {:?}: new storage imbalances {:?} exceed the \
-                 callees' own baseline count {}", fname, new_ids, budget);
+                 callees' own baseline count {}",
+                fname,
+                new_ids,
+                budget
+            );
         }
     }
 }
@@ -429,20 +562,39 @@ fn c34c_moves_not_duplicated() {
         }
         let mut seen = std::collections::HashSet::new();
         for m in &moved {
-            assert!(seen.insert(m.clone()),
-                "same place moved twice within one block after inlining: {}", m);
+            assert!(
+                seen.insert(m.clone()),
+                "same place moved twice within one block after inlining: {}",
+                m
+            );
         }
     }
 
     fn collect_moves(rv: &shahin::mir::Rvalue, out: &mut Vec<String>) {
         use shahin::mir::{Operand, Rvalue};
         match rv {
-            Rvalue::Use(_, op) => if let Operand::Move(_, p) = op { out.push(format!("{:?}", p)); },
-            Rvalue::BinaryOp(_, _, l, r) => {
-                for op in [l, r] { if let Operand::Move(_, p) = op { out.push(format!("{:?}", p)); } }
+            Rvalue::Use(_, op) => {
+                if let Operand::Move(_, p) = op {
+                    out.push(format!("{:?}", p));
+                }
             }
-            Rvalue::UnaryOp(_, _, o) => if let Operand::Move(_, p) = o { out.push(format!("{:?}", p)); },
-            Rvalue::Cast(_, o, _) => if let Operand::Move(_, p) = o { out.push(format!("{:?}", p)); },
+            Rvalue::BinaryOp(_, _, l, r) => {
+                for op in [l, r] {
+                    if let Operand::Move(_, p) = op {
+                        out.push(format!("{:?}", p));
+                    }
+                }
+            }
+            Rvalue::UnaryOp(_, _, o) => {
+                if let Operand::Move(_, p) = o {
+                    out.push(format!("{:?}", p));
+                }
+            }
+            Rvalue::Cast(_, o, _) => {
+                if let Operand::Move(_, p) = o {
+                    out.push(format!("{:?}", p));
+                }
+            }
             _ => {}
         }
     }
@@ -467,8 +619,10 @@ fn c34d_printing_callee_not_inlined() {
 "#;
     let after = mir_with_inline(src);
     // The call to اطبع_رسالة must survive (it's not inlineable)
-    assert!(count_calls(&after) >= 1,
-        "call to non-inlineable callee (contains اطبع) must survive");
+    assert!(
+        count_calls(&after) >= 1,
+        "call to non-inlineable callee (contains اطبع) must survive"
+    );
 }
 
 #[test]
@@ -494,7 +648,10 @@ fn c34d_large_computation_callee_not_inlined() {
     // legitimately inlined if under limit. We only assert correctness of
     // structure either way; the strict gate is covered by unit tests.
     for f in &after {
-        assert!(cfg_resolvable(f), "CFG must remain valid regardless of inline decision");
+        assert!(
+            cfg_resolvable(f),
+            "CFG must remain valid regardless of inline decision"
+        );
     }
 }
 
@@ -505,13 +662,21 @@ fn c34d_large_computation_callee_not_inlined() {
 #[test]
 fn c34e_square_compiles() {
     let result = check_shahin(SQUARE_SRC);
-    assert!(result.is_ok(), "square program must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "square program must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
 fn c34e_add_compiles() {
     let result = check_shahin(ADD_SRC);
-    assert!(result.is_ok(), "add program must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "add program must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -530,12 +695,19 @@ fn c34e_nested_calls_compile() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(), "nested-call program must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "nested-call program must compile.\nErrors: {:?}",
+        result.err()
+    );
 
     // And inlining must leave resolvable CFG on every function
     let after = mir_with_inline(src);
     for f in &after {
-        assert!(cfg_resolvable(f), "nested calls: CFG must resolve after inlining");
+        assert!(
+            cfg_resolvable(f),
+            "nested calls: CFG must resolve after inlining"
+        );
     }
 }
 
@@ -554,7 +726,11 @@ fn c34e_helper_with_locals_compiles() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(), "helper-with-locals must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "helper-with-locals must compile.\nErrors: {:?}",
+        result.err()
+    );
 
     let after = mir_with_inline(src);
     for f in &after {
@@ -580,17 +756,23 @@ fn c34e_branchy_callee_safe() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(), "branchy callee must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "branchy callee must compile.\nErrors: {:?}",
+        result.err()
+    );
 
     let after = mir_with_inline(src);
     for f in &after {
-        assert!(cfg_resolvable(f),
-            "branchy callee: CFG must resolve whether or not inlined");
+        assert!(
+            cfg_resolvable(f),
+            "branchy callee: CFG must resolve whether or not inlined"
+        );
         // No duplicated drops introduced
         let mut seen = std::collections::HashSet::new();
         for b in &f.blocks {
             for i in &b.instructions {
-                if let shahin::mir::Instruction::Drop(p) = i {
+                if let shahin::mir::Instruction::Drop(p, _) = i {
                     let key = format!("{:?}", p);
                     assert!(seen.insert(key), "duplicated drop after branchy inline");
                 }

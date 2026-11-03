@@ -14,6 +14,11 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Debug)]
 pub struct DiagnosticCollector {
     diagnostics: Vec<Diagnostic>,
+    /// A fatal diagnostic marks a compiler-invariant violation that `--force`
+    /// must not override (e.g. a store into an unaddressable place reaching
+    /// lowering). Normal errors stay overridable so the escape hatch keeps
+    /// working for development.
+    fatal: bool,
     file_sources: Arc<Mutex<HashMap<usize, String>>>,
     file_names: Arc<Mutex<HashMap<usize, String>>>,
     next_file_id: Arc<Mutex<usize>>,
@@ -23,6 +28,7 @@ impl DiagnosticCollector {
     pub fn new() -> Self {
         Self {
             diagnostics: Vec::new(),
+            fatal: false,
             file_sources: Arc::new(Mutex::new(HashMap::new())),
             file_names: Arc::new(Mutex::new(HashMap::new())),
             next_file_id: Arc::new(Mutex::new(0)),
@@ -52,6 +58,23 @@ impl DiagnosticCollector {
     /// Merge another collector's diagnostics into this one (transfers all diagnostics)
     pub fn extend(&mut self, other: &mut DiagnosticCollector) {
         self.diagnostics.append(&mut other.diagnostics);
+        self.fatal |= other.fatal;
+    }
+
+    /// Emit a diagnostic that must stop the build even under `--force`.
+    pub fn emit_fatal(&mut self, diagnostic: Diagnostic) {
+        self.fatal = true;
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Mark the collected diagnostics as non-overridable.
+    pub fn mark_fatal(&mut self) {
+        self.fatal = true;
+    }
+
+    /// True when a diagnostic was emitted that `--force` must not override.
+    pub fn has_fatal(&self) -> bool {
+        self.fatal
     }
 
     /// Emit a diagnostic from a builder
@@ -118,6 +141,7 @@ impl DiagnosticCollector {
     /// Clear all diagnostics
     pub fn clear(&mut self) {
         self.diagnostics.clear();
+        self.fatal = false;
     }
 
     /// Get file source by ID
@@ -135,7 +159,10 @@ impl DiagnosticCollector {
     /// Get all file names
     pub fn get_all_file_names(&self) -> Vec<(usize, String)> {
         let file_names = self.file_names.lock().unwrap();
-        file_names.iter().map(|(id, name)| (*id, name.clone())).collect()
+        file_names
+            .iter()
+            .map(|(id, name)| (*id, name.clone()))
+            .collect()
     }
 
     /// Check if there are any diagnostics
@@ -151,7 +178,10 @@ impl DiagnosticCollector {
     /// Push a string as a diagnostic message (used by legacy code transitioning to DiagnosticCollector)
     pub fn push_message(&mut self, message: String) {
         self.diagnostics.push(Diagnostic {
-            code: crate::diagnostic::ErrorCode::new(0, crate::diagnostic::DiagnosticCategory::Parser),
+            code: crate::diagnostic::ErrorCode::new(
+                0,
+                crate::diagnostic::DiagnosticCategory::Parser,
+            ),
             severity: Severity::Error,
             message,
             primary_span: None,
@@ -257,7 +287,10 @@ mod tests {
     #[test]
     fn test_collector_has_errors() {
         let mut collector = DiagnosticCollector::new();
-        collector.emit(Diagnostic::new(error_codes::SEM_UNDEFINED_VARIABLE, "error"));
+        collector.emit(Diagnostic::new(
+            error_codes::SEM_UNDEFINED_VARIABLE,
+            "error",
+        ));
         assert!(collector.has_errors());
         assert_eq!(collector.error_count(), 1);
     }
@@ -267,8 +300,14 @@ mod tests {
         let collector = DiagnosticCollector::new();
         let file_id = collector.register_file("source".to_string(), "test.sha".to_string());
         assert_eq!(file_id, 0);
-        assert_eq!(collector.get_file_source(file_id), Some("source".to_string()));
-        assert_eq!(collector.get_file_name(file_id), Some("test.sha".to_string()));
+        assert_eq!(
+            collector.get_file_source(file_id),
+            Some("source".to_string())
+        );
+        assert_eq!(
+            collector.get_file_name(file_id),
+            Some("test.sha".to_string())
+        );
     }
 
     #[test]

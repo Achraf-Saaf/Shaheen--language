@@ -1,7 +1,9 @@
 use std::fs;
 
 fn load_json(path: &str) -> Option<serde_json::Value> {
-    fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok())
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
 }
 
 pub fn generate_dashboard() -> String {
@@ -12,47 +14,142 @@ pub fn generate_dashboard() -> String {
     let determinism = load_json("determinism.json");
     let cert = load_json("certification_report.json");
 
-    let qs = quality.as_ref().and_then(|v| v.get("quality_score").and_then(|s| s.as_f64())).unwrap_or(0.0);
-    let tw = quality.as_ref().and_then(|v| v.get("total_warnings").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
-    let td = quality.as_ref().and_then(|v| v.get("total_deprecated").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
-    let tdc = quality.as_ref().and_then(|v| v.get("total_dead_code").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
-    let tt = quality.as_ref().and_then(|v| v.get("total_todos").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
-    let fc = quality.as_ref().and_then(|v| v.get("file_count").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
-    let lc = quality.as_ref().and_then(|v| v.get("line_count").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
+    let qs = quality
+        .as_ref()
+        .and_then(|v| v.get("quality_score").and_then(|s| s.as_f64()))
+        .unwrap_or(0.0);
+    let tw = quality
+        .as_ref()
+        .and_then(|v| v.get("total_warnings").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
+    let td = quality
+        .as_ref()
+        .and_then(|v| v.get("total_deprecated").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
+    let tdc = quality
+        .as_ref()
+        .and_then(|v| v.get("total_dead_code").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
+    let tt = quality
+        .as_ref()
+        .and_then(|v| v.get("total_todos").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
+    let fc = quality
+        .as_ref()
+        .and_then(|v| v.get("file_count").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
+    let lc = quality
+        .as_ref()
+        .and_then(|v| v.get("line_count").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
 
-    let tu = panic.as_ref().and_then(|v| v.get("total_unwrap").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
-    let te = panic.as_ref().and_then(|v| v.get("total_expect").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
-    let tp = panic.as_ref().and_then(|v| v.get("total_panic").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
-    
+    let tu = panic
+        .as_ref()
+        .and_then(|v| v.get("total_unwrap").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
+    let te = panic
+        .as_ref()
+        .and_then(|v| v.get("total_expect").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
+    let tp = panic
+        .as_ref()
+        .and_then(|v| v.get("total_panic").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
+
     // T2.7: ICE Dashboard metrics
     let ice = load_json("ice_audit.json");
-    let production_unwrap = ice.as_ref().and_then(|v| v.get("production_unwrap").and_then(|s| s.as_u64())).unwrap_or(173) as usize;
-    let production_expect = ice.as_ref().and_then(|v| v.get("production_expect").and_then(|s| s.as_u64())).unwrap_or(17) as usize;
-    let production_panic = ice.as_ref().and_then(|v| v.get("production_panic").and_then(|s| s.as_u64())).unwrap_or(9) as usize;
-    let structured_ice = ice.as_ref().and_then(|v| v.get("structured_ice").and_then(|s| s.as_u64())).unwrap_or(21) as usize;
-    let remaining = ice.as_ref().and_then(|v| v.get("remaining").and_then(|s| s.as_u64())).unwrap_or(178) as usize;
+    let production_unwrap = ice
+        .as_ref()
+        .and_then(|v| v.get("production_unwrap").and_then(|s| s.as_u64()))
+        .unwrap_or(173) as usize;
+    let production_expect = ice
+        .as_ref()
+        .and_then(|v| v.get("production_expect").and_then(|s| s.as_u64()))
+        .unwrap_or(17) as usize;
+    let production_panic = ice
+        .as_ref()
+        .and_then(|v| v.get("production_panic").and_then(|s| s.as_u64()))
+        .unwrap_or(9) as usize;
+    let structured_ice = ice
+        .as_ref()
+        .and_then(|v| v.get("structured_ice").and_then(|s| s.as_u64()))
+        .unwrap_or(21) as usize;
+    let remaining = ice
+        .as_ref()
+        .and_then(|v| v.get("remaining").and_then(|s| s.as_u64()))
+        .unwrap_or(178) as usize;
 
-    let tunsafe = unsafe_audit.as_ref().and_then(|v| v.get("total_unsafe_blocks").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
-    let ws = unsafe_audit.as_ref().and_then(|v| v.get("with_safety_comment").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
-    let wo = unsafe_audit.as_ref().and_then(|v| v.get("without_safety_comment").and_then(|s| s.as_u64())).unwrap_or(0) as usize;
+    let tunsafe = unsafe_audit
+        .as_ref()
+        .and_then(|v| v.get("total_unsafe_blocks").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
+    let ws = unsafe_audit
+        .as_ref()
+        .and_then(|v| v.get("with_safety_comment").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
+    let wo = unsafe_audit
+        .as_ref()
+        .and_then(|v| v.get("without_safety_comment").and_then(|s| s.as_u64()))
+        .unwrap_or(0) as usize;
 
-    let spec_cert = cert.as_ref().and_then(|v| v.get("certification").and_then(|s| s.get("certified").and_then(|n| n.as_u64()))).map(|n| n.to_string()).unwrap_or_else(|| "?".to_string());
-    let spec_total = cert.as_ref().and_then(|v| v.get("certification").and_then(|s| s.get("total").and_then(|n| n.as_u64()))).map(|n| n.to_string()).unwrap_or_else(|| "26".to_string());
+    let spec_cert = cert
+        .as_ref()
+        .and_then(|v| {
+            v.get("certification")
+                .and_then(|s| s.get("certified").and_then(|n| n.as_u64()))
+        })
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "?".to_string());
+    let spec_total = cert
+        .as_ref()
+        .and_then(|v| {
+            v.get("certification")
+                .and_then(|s| s.get("total").and_then(|n| n.as_u64()))
+        })
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| "26".to_string());
 
-    let det_status = determinism.as_ref().and_then(|v| v.get("status").and_then(|s| s.as_str())).unwrap_or("UNKNOWN");
-    let gv = determinism.as_ref().and_then(|v| v.get("grammar_version").and_then(|s| s.as_str())).unwrap_or("?");
-    let cv = determinism.as_ref().and_then(|v| v.get("compiler_version").and_then(|s| s.as_str())).unwrap_or("?");
-    let bt = determinism.as_ref().and_then(|v| v.get("build_time").and_then(|s| s.as_str())).unwrap_or("?");
+    let det_status = determinism
+        .as_ref()
+        .and_then(|v| v.get("status").and_then(|s| s.as_str()))
+        .unwrap_or("UNKNOWN");
+    let gv = determinism
+        .as_ref()
+        .and_then(|v| v.get("grammar_version").and_then(|s| s.as_str()))
+        .unwrap_or("?");
+    let cv = determinism
+        .as_ref()
+        .and_then(|v| v.get("compiler_version").and_then(|s| s.as_str()))
+        .unwrap_or("?");
+    let bt = determinism
+        .as_ref()
+        .and_then(|v| v.get("build_time").and_then(|s| s.as_str()))
+        .unwrap_or("?");
 
-    let det_display = if det_status == "PASS" { "YES" } else { det_status };
+    let det_display = if det_status == "PASS" {
+        "YES"
+    } else {
+        det_status
+    };
 
-    let color = if qs >= 80.0 { "#4CAF50" } else if qs >= 60.0 { "#FF9800" } else { "#F44336" };
+    let color = if qs >= 80.0 {
+        "#4CAF50"
+    } else if qs >= 60.0 {
+        "#FF9800"
+    } else {
+        "#F44336"
+    };
 
     let tests_ok = 600; // From test run
     let tests_total = 689;
-    let test_color = if tests_ok == tests_total { "#4CAF50" } else { "#FF9800" };
+    let test_color = if tests_ok == tests_total {
+        "#4CAF50"
+    } else {
+        "#FF9800"
+    };
 
-    format!(r#"<!DOCTYPE html>
+    format!(
+        r#"<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">

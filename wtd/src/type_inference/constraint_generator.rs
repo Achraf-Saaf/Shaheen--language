@@ -8,8 +8,7 @@
 
 use crate::semantic::ShahinType;
 use crate::type_inference::error::{
-    CompoundType, ConstraintOrigin, PrimitiveType, TypeError, TypeConstraint, TypeTerm,
-    TypeVarKind,
+    CompoundType, ConstraintOrigin, PrimitiveType, TypeConstraint, TypeError, TypeTerm, TypeVarKind,
 };
 use std::collections::HashMap;
 
@@ -66,12 +65,7 @@ impl ConstraintGenerator {
     }
 
     /// Emit: var = concrete_type
-    pub fn emit_equality(
-        &mut self,
-        var: TypeVarKind,
-        ty: TypeTerm,
-        origin: ConstraintOrigin,
-    ) {
+    pub fn emit_equality(&mut self, var: TypeVarKind, ty: TypeTerm, origin: ConstraintOrigin) {
         self.add_constraint(TypeConstraint::Equality {
             lhs: var,
             rhs: ty,
@@ -80,11 +74,7 @@ impl ConstraintGenerator {
     }
 
     /// Emit: var: trait_name
-    pub fn emit_trait_bound(
-        &mut self,
-        var: TypeVarKind,
-        trait_name: String,
-    ) {
+    pub fn emit_trait_bound(&mut self, var: TypeVarKind, trait_name: String) {
         self.add_constraint(TypeConstraint::Trait {
             type_var: var,
             trait_name,
@@ -103,7 +93,10 @@ impl ConstraintGenerator {
         } else if literal == "صحيح" || literal == "خطأ" {
             Ok(ShahinType::Boolean)
         } else {
-            Err(TypeError::CannotInfer(format!("Unknown literal: {}", literal)))
+            Err(TypeError::CannotInfer(format!(
+                "Unknown literal: {}",
+                literal
+            )))
         }
     }
 
@@ -202,6 +195,28 @@ impl Default for ConstraintGenerator {
     }
 }
 
+/// Convert primitive source aliases that arrive through the generic AST variant
+/// into the same canonical primitive terms used by literal inference.
+pub(crate) fn primitive_alias_to_term(name: &str) -> Option<TypeTerm> {
+    let primitive = match name {
+        "عدد" | "رقم" | "int" | "Number" => PrimitiveType::Number,
+        "عدد32" | "int32" | "i32" | "Int32" => PrimitiveType::Int32,
+        "عدد64" | "int64" | "i64" | "Int64" => PrimitiveType::Int64,
+        "عشري" | "عائم" | "float" | "Float" => PrimitiveType::Float,
+        "عشري32" | "float32" | "f32" | "Float32" => PrimitiveType::Float32,
+        "عشري64" | "float64" | "f64" | "Float64" => PrimitiveType::Float64,
+        "منطقي" | "بوليان" | "منطق" | "bool" | "Bool" | "Boolean" => {
+            PrimitiveType::Boolean
+        }
+        "حرف" | "char" | "Character" | "Char" => PrimitiveType::Char,
+        "بايت" | "byte" | "u8" | "Byte" => PrimitiveType::Byte,
+        "نص" | "string" | "Str" | "String" => PrimitiveType::Str,
+        "فارغ" | "فراغ" | "void" | "Void" | "()" => PrimitiveType::Void,
+        _ => return None,
+    };
+    Some(TypeTerm::Primitive(primitive))
+}
+
 /// Convert a ShahinType to a TypeTerm — the canonical bridge between
 /// System A (semantic) and System B (type inference).
 pub fn shahin_type_to_term(ty: &ShahinType) -> TypeTerm {
@@ -222,10 +237,18 @@ pub fn shahin_type_to_term(ty: &ShahinType) -> TypeTerm {
             params: params.iter().map(shahin_type_to_term).collect(),
             ret: Box::new(shahin_type_to_term(ret)),
         }),
+        ShahinType::UnsafeFunction(params, ret) => {
+            TypeTerm::Compound(CompoundType::UnsafeFunction {
+                params: params.iter().map(shahin_type_to_term).collect(),
+                ret: Box::new(shahin_type_to_term(ret)),
+            })
+        }
         ShahinType::Array(inner, len) => TypeTerm::Compound(CompoundType::Array {
             element: Box::new(shahin_type_to_term(inner)),
             len: len.as_ref().and_then(|ce| match ce {
-                crate::const_eval::ConstExpr::Literal(crate::const_eval::ConstValue::Int(n)) => Some(*n as usize),
+                crate::const_eval::ConstExpr::Literal(crate::const_eval::ConstValue::Int(n)) => {
+                    Some(*n as usize)
+                }
                 _ => None,
             }),
         }),
@@ -239,24 +262,51 @@ pub fn shahin_type_to_term(ty: &ShahinType) -> TypeTerm {
         ShahinType::Pointer(inner) => {
             TypeTerm::Compound(CompoundType::Pointer(Box::new(shahin_type_to_term(inner))))
         }
-        ShahinType::Generic(name, args) => TypeTerm::Compound(CompoundType::Named {
-            name: name.clone(),
-            args: args.iter().map(shahin_type_to_term).collect(),
-        }),
+        ShahinType::Generic(name, args) => {
+            if args.is_empty() {
+                if let Some(primitive) = primitive_alias_to_term(name) {
+                    primitive
+                } else {
+                    TypeTerm::Compound(CompoundType::Named {
+                        name: name.clone(),
+                        args: Vec::new(),
+                    })
+                }
+            } else {
+                TypeTerm::Compound(CompoundType::Named {
+                    name: name.clone(),
+                    args: args.iter().map(shahin_type_to_term).collect(),
+                })
+            }
+        }
         ShahinType::Struct(name, fields) => TypeTerm::Compound(CompoundType::NamedStruct {
             name: name.clone(),
-            fields: fields.iter().map(|(n, t)| (n.clone(), shahin_type_to_term(t))).collect(),
+            fields: fields
+                .iter()
+                .map(|(n, t)| (n.clone(), shahin_type_to_term(t)))
+                .collect(),
         }),
         ShahinType::Enum(name, variants) => TypeTerm::Compound(CompoundType::NamedEnum {
             name: name.clone(),
-            variants: variants.iter().map(|v| {
-                (v.name.clone(), v.fields.iter().map(|(_, t)| shahin_type_to_term(t)).collect())
-            }).collect(),
+            variants: variants
+                .iter()
+                .map(|v| {
+                    (
+                        v.name.clone(),
+                        v.fields
+                            .iter()
+                            .map(|(_, t)| shahin_type_to_term(t))
+                            .collect(),
+                    )
+                })
+                .collect(),
         }),
-        ShahinType::TraitObject(name) => TypeTerm::Compound(CompoundType::TraitObject(name.clone())),
-        ShahinType::Future(inner) => TypeTerm::Compound(CompoundType::Future(
-            Box::new(shahin_type_to_term(inner)),
-        )),
+        ShahinType::TraitObject(name) => {
+            TypeTerm::Compound(CompoundType::TraitObject(name.clone()))
+        }
+        ShahinType::Future(inner) => {
+            TypeTerm::Compound(CompoundType::Future(Box::new(shahin_type_to_term(inner))))
+        }
         ShahinType::EnumVariant(enum_name, variant_name) => {
             TypeTerm::Compound(CompoundType::EnumVariant {
                 enum_name: enum_name.clone(),
@@ -265,9 +315,9 @@ pub fn shahin_type_to_term(ty: &ShahinType) -> TypeTerm {
         }
         ShahinType::Send => TypeTerm::Marker("Send".to_string()),
         ShahinType::Sync => TypeTerm::Marker("Sync".to_string()),
-        ShahinType::Region(inner) => TypeTerm::Compound(CompoundType::Region(
-            Box::new(shahin_type_to_term(inner)),
-        )),
+        ShahinType::Region(inner) => {
+            TypeTerm::Compound(CompoundType::Region(Box::new(shahin_type_to_term(inner))))
+        }
         ShahinType::Unknown => TypeTerm::Unknown,
     }
 }
@@ -352,6 +402,57 @@ mod tests {
         assert_eq!(
             shahin_type_to_term(&ShahinType::TypeVar(42)),
             TypeTerm::Var(TypeVarKind::InferenceVar(42))
+        );
+    }
+
+    #[test]
+    fn test_arabic_and_canonical_primitive_aliases_bridge_to_primitives() {
+        let cases = [
+            ("عدد", PrimitiveType::Number),
+            ("رقم", PrimitiveType::Number),
+            ("عدد32", PrimitiveType::Int32),
+            ("عدد64", PrimitiveType::Int64),
+            ("عشري", PrimitiveType::Float),
+            ("عائم", PrimitiveType::Float),
+            ("عشري32", PrimitiveType::Float32),
+            ("عشري64", PrimitiveType::Float64),
+            ("منطقي", PrimitiveType::Boolean),
+            ("بوليان", PrimitiveType::Boolean),
+            ("منطق", PrimitiveType::Boolean),
+            ("حرف", PrimitiveType::Char),
+            ("بايت", PrimitiveType::Byte),
+            ("نص", PrimitiveType::Str),
+            ("فارغ", PrimitiveType::Void),
+            ("فراغ", PrimitiveType::Void),
+            ("Number", PrimitiveType::Number),
+            ("Int32", PrimitiveType::Int32),
+            ("Int64", PrimitiveType::Int64),
+            ("Float32", PrimitiveType::Float32),
+            ("Float64", PrimitiveType::Float64),
+            ("Boolean", PrimitiveType::Boolean),
+            ("String", PrimitiveType::Str),
+            ("Void", PrimitiveType::Void),
+        ];
+
+        for (name, expected) in cases {
+            let ty = ShahinType::Generic(name.to_string(), Vec::new());
+            assert_eq!(
+                shahin_type_to_term(&ty),
+                TypeTerm::Primitive(expected),
+                "primitive alias {name:?} must map to its canonical primitive term"
+            );
+        }
+    }
+
+    #[test]
+    fn test_unknown_zero_arg_generic_stays_named() {
+        let ty = ShahinType::Generic("Point".to_string(), Vec::new());
+        assert_eq!(
+            shahin_type_to_term(&ty),
+            TypeTerm::Compound(CompoundType::Named {
+                name: "Point".to_string(),
+                args: Vec::new(),
+            })
         );
     }
 }

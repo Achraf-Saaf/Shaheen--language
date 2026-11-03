@@ -32,36 +32,50 @@ impl AnalysisSlot {
             state: AnalysisState::Valid,
         }
     }
-    
-    pub fn generation(&self) -> usize { self.generation }
-    
+
+    pub fn generation(&self) -> usize {
+        self.generation
+    }
+
     pub fn increment_generation(&mut self) {
         self.generation += 1;
         self.state = AnalysisState::Stale;
     }
-    
+
     pub fn get<A: 'static + Send>(&self) -> Option<&A> {
         self.value.downcast_ref::<A>()
     }
-    
+
     pub fn dependencies(&self) -> &[TypeId] {
         &self.dependencies
     }
-    
-    pub fn state(&self) -> AnalysisState { self.state }
-    
-    pub fn mark_valid(&mut self) { self.state = AnalysisState::Valid; }
-    
-    pub fn mark_invalid(&mut self) { self.state = AnalysisState::Invalid; }
-    
-    pub fn is_valid(&self) -> bool { self.state == AnalysisState::Valid }
-    
-    pub fn is_stale(&self) -> bool { self.state == AnalysisState::Stale }
+
+    pub fn state(&self) -> AnalysisState {
+        self.state
+    }
+
+    pub fn mark_valid(&mut self) {
+        self.state = AnalysisState::Valid;
+    }
+
+    pub fn mark_invalid(&mut self) {
+        self.state = AnalysisState::Invalid;
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.state == AnalysisState::Valid
+    }
+
+    pub fn is_stale(&self) -> bool {
+        self.state == AnalysisState::Stale
+    }
 }
 
 /// Trait for analysis implementations
 pub trait Analysis: Send + Sync {
-    fn type_id() -> TypeId where Self: Sized;
+    fn type_id() -> TypeId
+    where
+        Self: Sized;
     fn analyze(&mut self, func: &MirFunction) -> Box<dyn Any + Send>;
     fn dependencies(&self) -> Vec<TypeId>;
     fn name(&self) -> &str;
@@ -82,16 +96,20 @@ impl AnalysisManager {
             function_slots: HashMap::new(),
         }
     }
-    
+
     pub fn register<A: Analysis + 'static>(&mut self, analysis: A) {
         let type_id = A::type_id();
         self.analyses.insert(type_id, Box::new(analysis));
     }
-    
-    pub fn get<A: Analysis + 'static + Send>(&mut self, _func: &MirFunction, _func_id: usize) -> Option<&A> {
+
+    pub fn get<A: Analysis + 'static + Send>(
+        &mut self,
+        _func: &MirFunction,
+        _func_id: usize,
+    ) -> Option<&A> {
         None
     }
-    
+
     pub fn invalidate_function(&mut self, func_id: usize) {
         self.current_generation += 1;
         if let Some(slots) = self.function_slots.get_mut(&func_id) {
@@ -100,7 +118,7 @@ impl AnalysisManager {
             }
         }
     }
-    
+
     pub fn invalidate_analysis<A: Analysis + 'static>(&mut self) {
         let type_id = A::type_id();
         self.current_generation += 1;
@@ -110,7 +128,7 @@ impl AnalysisManager {
             }
         }
     }
-    
+
     pub fn is_cached<A: Analysis + 'static>(&self, func_id: usize) -> bool {
         let type_id = A::type_id();
         self.function_slots
@@ -119,7 +137,7 @@ impl AnalysisManager {
             .map(|slot| slot.is_valid())
             .unwrap_or(false)
     }
-    
+
     pub fn clear(&mut self) {
         self.function_slots.clear();
         self.current_generation = 0;
@@ -127,7 +145,9 @@ impl AnalysisManager {
 }
 
 impl Default for AnalysisManager {
-    fn default() -> Self { Self::new() }
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
@@ -137,20 +157,33 @@ mod tests {
 
     #[derive(Debug, Clone)]
     #[allow(dead_code)]
-    struct MemorySSA { version: usize }
+    struct MemorySSA {
+        version: usize,
+    }
 
-    struct MemorySSAAnalysis { name: String }
+    struct MemorySSAAnalysis {
+        name: String,
+    }
 
     impl Analysis for MemorySSAAnalysis {
-        fn type_id() -> TypeId where Self: Sized { TypeId::of::<Self>() }
-        
+        fn type_id() -> TypeId
+        where
+            Self: Sized,
+        {
+            TypeId::of::<Self>()
+        }
+
         fn analyze(&mut self, _func: &MirFunction) -> Box<dyn Any + Send> {
             Box::new(MemorySSA { version: 1 })
         }
-        
-        fn dependencies(&self) -> Vec<TypeId> { Vec::new() }
-        
-        fn name(&self) -> &str { &self.name }
+
+        fn dependencies(&self) -> Vec<TypeId> {
+            Vec::new()
+        }
+
+        fn name(&self) -> &str {
+            &self.name
+        }
     }
 
     #[test]
@@ -171,7 +204,9 @@ mod tests {
     #[test]
     fn test_analysis_manager_registration() {
         let mut manager = AnalysisManager::new();
-        manager.register(MemorySSAAnalysis { name: "MemorySSA".to_string() });
+        manager.register(MemorySSAAnalysis {
+            name: "MemorySSA".to_string(),
+        });
         assert_eq!(manager.analyses.len(), 1);
     }
 

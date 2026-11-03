@@ -1,0 +1,28 @@
+local None ty=0 shahin=Some(Number)
+Assign(Local { local: 0, projection: [] }, Cast(TypeId(0), Constant(TypeId(0), Int(1)), TypeId(11)))
+TYPE 0 = Number props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 1 = Int32 props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 2 = Int64 props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 3 = Float props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 4 = Float32 props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 5 = Float64 props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 6 = Boolean props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 7 = Str props=TypeProperties { is_copy: false, is_move: true, is_drop: true, is_zero_sized: false, is_trivial: false }
+TYPE 8 = Char props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 9 = Byte props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 10 = Void props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: true, is_trivial: true }
+TYPE 11 = Unknown props=TypeProperties { is_copy: false, is_move: true, is_drop: true, is_zero_sized: false, is_trivial: false }
+TYPE 12 = Array(TypeId(0), None) props=TypeProperties { is_copy: false, is_move: true, is_drop: true, is_zero_sized: false, is_trivial: false }
+TYPE 0 = Number props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 1 = Int32 props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 2 = Int64 props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 3 = Float props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 4 = Float32 props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 5 = Float64 props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 6 = Boolean props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 7 = Str props=TypeProperties { is_copy: false, is_move: true, is_drop: true, is_zero_sized: false, is_trivial: false }
+TYPE 8 = Char props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 9 = Byte props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: false, is_trivial: true }
+TYPE 10 = Void props=TypeProperties { is_copy: true, is_move: true, is_drop: false, is_zero_sized: true, is_trivial: true }
+TYPE 11 = Unknown props=TypeProperties { is_copy: false, is_move: true, is_drop: true, is_zero_sized: false, is_trivial: false }
+TYPE 12 = Array(TypeId(0), None) props=TypeProperties { is_copy: false, is_move: true, is_drop: true, is_zero_sized: false, is_trivial: false }

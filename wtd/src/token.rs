@@ -82,7 +82,7 @@ pub enum Token {
     Default, // افتراضي
 
     // Trait Object
-    Dyn,     // dyn - for trait objects (dynamic dispatch)
+    Dyn, // dyn - for trait objects (dynamic dispatch)
 
     // Type tokens
     Type(String), // نوع مخصص (عدد، نص، منطقي، الخ)
@@ -172,10 +172,10 @@ impl Token {
             Token::TypeAlias => "صنف".to_string(),
             Token::Public => "عام".to_string(),
             Token::Import => "استورد".to_string(),
-    Token::Let => "دع".to_string(),
-    Token::IfLet => "اذا_دع".to_string(),
-    Token::ElseIf => "غير_إذا".to_string(),
-    Token::WhileLet => "بينما_دع".to_string(),
+            Token::Let => "دع".to_string(),
+            Token::IfLet => "اذا_دع".to_string(),
+            Token::ElseIf => "غير_إذا".to_string(),
+            Token::WhileLet => "بينما_دع".to_string(),
             Token::Thread => "خيط".to_string(),
             Token::Spawn => "انشئ_خيط".to_string(),
             Token::Join => "انتظر_الخيط".to_string(),
@@ -189,9 +189,9 @@ impl Token {
             Token::Move => "نقل".to_string(),
             Token::Macro => "ماكرو".to_string(),
             Token::MacroRule => "قاعدة".to_string(),
-    Token::Some => "بعض".to_string(),
-    Token::None => "لا_شئ".to_string(),
-    Token::Null => "فارغ".to_string(),
+            Token::Some => "بعض".to_string(),
+            Token::None => "لا_شئ".to_string(),
+            Token::Null => "فارغ".to_string(),
             Token::Question => "?".to_string(),
             Token::Break => "اكسر".to_string(),
             Token::Continue => "أكمل".to_string(),

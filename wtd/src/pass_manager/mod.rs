@@ -79,26 +79,51 @@ pub fn create_constant_fold_pass_boxed() -> Box<dyn Pass> {
 /// Create DCE (dead code elimination) pass
 pub fn create_dce_pass_boxed() -> Box<dyn Pass> {
     Box::new(
-        FnPass::new(
-            "dce",
-            PassKind::Optimization,
-            |ctx, _analyses| {
-                let mut removed = 0usize;
-                for func in ctx.mir_functions.iter_mut() {
-                    removed += crate::mir_optimize::dead_code_elimination(&mut func.blocks);
+        FnPass::new("dce", PassKind::Optimization, |ctx, _analyses| {
+            let mut removed = 0usize;
+            for func in ctx.mir_functions.iter_mut() {
+                let (removed_here, removed_drop_ids, index_shifts) =
+                    crate::mir_optimize::dead_code_elimination_reporting_indexed(&mut func.blocks);
+                removed += removed_here;
+                // Stage 1A (MIR-RECORD-LOCATION-SYNC-CONTRACT-01): apply the
+                // explicit per-block instruction-index shift map to every
+                // location-keyed record so a record is never left at a stale
+                // statement index after DCE. A record whose serving
+                // instruction DCE removed is marked orphaned (fail-closed),
+                // never silently rebound to a neighbouring instruction.
+                if !index_shifts.is_empty() {
+                    func.apply_dce_index_shifts(&index_shifts);
                 }
-                if removed > 0 {
-                    let mut stats = PassStats::default();
-                    stats.dead_blocks_eliminated = removed;
-                    stats.blocks_removed = removed;
-                    PassResult::ok_changed(stats)
-                } else {
-                    PassResult::ok()
+                // P2, owner condition 3: a destruction site removed with its
+                // unreachable block is EXPLICITLY retired (never silent), so
+                // the gate reports a legitimate removal instead of a false
+                // 1:1 evidence gap.
+                if !removed_drop_ids.is_empty() {
+                    func.retire_drops(&removed_drop_ids, crate::mir::DropRetireReason::Unreachable);
                 }
-            },
-        )
+                // Stage 1B (Design C / C1-3): DCE's Phase-1 `retain` removes
+                // unreachable blocks WITHOUT renumbering, leaving id gaps that
+                // break the gate's `id == index` coordinate assumption. Densify
+                // block ids here — strictly *after* the Stage 1A statement
+                // shifts, which are keyed by the pre-renumber block id — and
+                // migrate every location-keyed record (C1-4).
+                crate::mir_canonicalize::renumber_blocks(func);
+            }
+            if removed > 0 {
+                let mut stats = PassStats::default();
+                stats.dead_blocks_eliminated = removed;
+                stats.blocks_removed = removed;
+                PassResult::ok_changed(stats)
+            } else {
+                PassResult::ok()
+            }
+        })
         .with_deps(vec![AnalysisKind::Cfg])
-        .with_invalidate(vec![AnalysisKind::Cfg, AnalysisKind::Dominators, AnalysisKind::LoopInfo]),
+        .with_invalidate(vec![
+            AnalysisKind::Cfg,
+            AnalysisKind::Dominators,
+            AnalysisKind::LoopInfo,
+        ]),
     )
 }
 
@@ -159,23 +184,19 @@ pub fn create_mir_to_ir_pass_boxed() -> Box<dyn Pass> {
 /// Create GVN (Global Value Numbering) pass
 pub fn create_gvn_pass_boxed() -> Box<dyn Pass> {
     Box::new(
-        FnPass::new(
-            "gvn",
-            PassKind::Optimization,
-            |ctx, _analyses| {
-                // optimizer module exposes `global_value_numbering`.
-                let mut funcs = ctx.mir_functions.clone();
-                let changed = crate::mir_optimize::global_value_numbering(&mut funcs);
+        FnPass::new("gvn", PassKind::Optimization, |ctx, _analyses| {
+            // optimizer module exposes `global_value_numbering`.
+            let mut funcs = ctx.mir_functions.clone();
+            let changed = crate::mir_optimize::global_value_numbering(&mut funcs);
 
-                if changed > 0 {
-                    let mut stats = PassStats::default();
-                    stats.substitutions_made = changed;
-                    PassResult::ok_changed(stats)
-                } else {
-                    PassResult::ok()
-                }
-            },
-        )
+            if changed > 0 {
+                let mut stats = PassStats::default();
+                stats.substitutions_made = changed;
+                PassResult::ok_changed(stats)
+            } else {
+                PassResult::ok()
+            }
+        })
         .with_deps(vec![AnalysisKind::Cfg])
         .with_requires(vec!["CFG", "Dominators"])
         .with_preserves(vec![
@@ -189,29 +210,28 @@ pub fn create_gvn_pass_boxed() -> Box<dyn Pass> {
     )
 }
 
-
 /// Create LICM (Loop Invariant Code Motion) pass
 pub fn create_licm_pass_boxed() -> Box<dyn Pass> {
     Box::new(
-        FnPass::new(
-            "licm",
-            PassKind::Optimization,
-            |ctx, _analyses| {
-                let mut changed = 0usize;
-                for func in ctx.mir_functions.iter_mut() {
-                    let cfg = crate::mir_cfg::MirCfg::build(func);
-                    changed += crate::mir_optimize::loop_invariant_code_motion(func, &cfg);
-                }
-                if changed > 0 {
-                    let mut stats = PassStats::default();
-                    stats.instructions_moved = changed;
-                    PassResult::ok_changed(stats)
-                } else {
-                    PassResult::ok()
-                }
-            },
-        )
-        .with_deps(vec![AnalysisKind::Cfg, AnalysisKind::Dominators, AnalysisKind::LoopInfo]),
+        FnPass::new("licm", PassKind::Optimization, |ctx, _analyses| {
+            let mut changed = 0usize;
+            for func in ctx.mir_functions.iter_mut() {
+                let cfg = crate::mir_cfg::MirCfg::build(func);
+                changed += crate::mir_optimize::loop_invariant_code_motion(func, &cfg);
+            }
+            if changed > 0 {
+                let mut stats = PassStats::default();
+                stats.instructions_moved = changed;
+                PassResult::ok_changed(stats)
+            } else {
+                PassResult::ok()
+            }
+        })
+        .with_deps(vec![
+            AnalysisKind::Cfg,
+            AnalysisKind::Dominators,
+            AnalysisKind::LoopInfo,
+        ]),
     )
 }
 
@@ -257,4 +277,3 @@ pub fn create_canonicalize_pipeline() -> Pipeline {
     p.add(create_mir_validation_pass_boxed());
     p
 }
-

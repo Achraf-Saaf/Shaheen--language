@@ -69,8 +69,11 @@ fn certification_differential_determinism() {
         }
     }
 
-    assert!(non_deterministic.is_empty(),
-        "Non-deterministic differential tests: {:?}", non_deterministic);
+    assert!(
+        non_deterministic.is_empty(),
+        "Non-deterministic differential tests: {:?}",
+        non_deterministic
+    );
 }
 
 #[test]
@@ -84,7 +87,10 @@ fn certification_unicode_no_ice() {
         }));
         if result.is_err() {
             ice_count += 1;
-            eprintln!("ICE in unicode test {} [{}]: {:?}", test.id, test.charset, result);
+            eprintln!(
+                "ICE in unicode test {} [{}]: {:?}",
+                test.id, test.charset, result
+            );
         }
     }
 
@@ -128,24 +134,81 @@ fn load_reproducers() -> Vec<Reproducer> {
 
 fn load_differential_tests() -> Vec<DifferentialTest> {
     vec![
-        DifferentialTest { id: "D-001", source_a: "دالة جمع(س, ص) { ارجع س + ص }", source_b: "دالة جمع(س: عدد, ص: عدد) -> عدد { ارجع س + ص }", must_be_equivalent: true },
-        DifferentialTest { id: "D-002", source_a: "ص نقطة { س: عدد, ص: عدد }", source_b: "ص نقطة { س: عدد, ص: عدد }", must_be_equivalent: true },
-        DifferentialTest { id: "D-003", source_a: "نوع لون { احمر, اخضر }", source_b: "نوع لون { اخضر, احمر }", must_be_equivalent: true },
-        DifferentialTest { id: "D-004", source_a: "دالة اختبار() { مت变量 س = 5 + 3 }", source_b: "دالة اختبار() { مت变量 س = 8 }", must_be_equivalent: true },
-        DifferentialTest { id: "D-005", source_a: "دالة اختبار() { مت变量 س = 5 }", source_b: "دالة اختبار() { مت变量 س = 6 }", must_be_equivalent: false },
+        DifferentialTest {
+            id: "D-001",
+            source_a: "دالة جمع(س, ص) { ارجع س + ص }",
+            source_b: "دالة جمع(س: عدد, ص: عدد) -> عدد { ارجع س + ص }",
+            must_be_equivalent: true,
+        },
+        DifferentialTest {
+            id: "D-002",
+            source_a: "ص نقطة { س: عدد, ص: عدد }",
+            source_b: "ص نقطة { س: عدد, ص: عدد }",
+            must_be_equivalent: true,
+        },
+        DifferentialTest {
+            id: "D-003",
+            source_a: "نوع لون { احمر, اخضر }",
+            source_b: "نوع لون { اخضر, احمر }",
+            must_be_equivalent: true,
+        },
+        DifferentialTest {
+            id: "D-004",
+            source_a: "دالة اختبار() { مت变量 س = 5 + 3 }",
+            source_b: "دالة اختبار() { مت变量 س = 8 }",
+            must_be_equivalent: true,
+        },
+        DifferentialTest {
+            id: "D-005",
+            source_a: "دالة اختبار() { مت变量 س = 5 }",
+            source_b: "دالة اختبار() { مت变量 س = 6 }",
+            must_be_equivalent: false,
+        },
     ]
 }
 
 fn load_unicode_tests() -> Vec<UnicodeTest> {
     vec![
-        UnicodeTest { id: "U-001", source: "مت变量 س = \"مرحبا بالعالم\"", charset: "arabic" },
-        UnicodeTest { id: "U-002", source: "مت变量 س = \"你好世界\"", charset: "cjk" },
-        UnicodeTest { id: "U-003", source: "مت变量 س = \"Привет мир\"", charset: "cyrillic" },
-        UnicodeTest { id: "U-004", source: "مت变量 س = \"🎉🎊🎈\"", charset: "emoji" },
-        UnicodeTest { id: "U-005", source: "مت变量 س = \"αβγδε\"", charset: "greek" },
-        UnicodeTest { id: "U-006", source: "مت变量 س = \"مرحبا + 你好 + Привет\"", charset: "mixed" },
-        UnicodeTest { id: "U-007", source: "// تعليق بالعربية\nمت变量 س = 10", charset: "arabic_comments" },
-        UnicodeTest { id: "U-008", source: "دالة اختبار() { اطبع(\"اختبار\") }", charset: "arabic_function" },
+        UnicodeTest {
+            id: "U-001",
+            source: "مت变量 س = \"مرحبا بالعالم\"",
+            charset: "arabic",
+        },
+        UnicodeTest {
+            id: "U-002",
+            source: "مت变量 س = \"你好世界\"",
+            charset: "cjk",
+        },
+        UnicodeTest {
+            id: "U-003",
+            source: "مت变量 س = \"Привет мир\"",
+            charset: "cyrillic",
+        },
+        UnicodeTest {
+            id: "U-004",
+            source: "مت变量 س = \"🎉🎊🎈\"",
+            charset: "emoji",
+        },
+        UnicodeTest {
+            id: "U-005",
+            source: "مت变量 س = \"αβγδε\"",
+            charset: "greek",
+        },
+        UnicodeTest {
+            id: "U-006",
+            source: "مت变量 س = \"مرحبا + 你好 + Привет\"",
+            charset: "mixed",
+        },
+        UnicodeTest {
+            id: "U-007",
+            source: "// تعليق بالعربية\nمت变量 س = 10",
+            charset: "arabic_comments",
+        },
+        UnicodeTest {
+            id: "U-008",
+            source: "دالة اختبار() { اطبع(\"اختبار\") }",
+            charset: "arabic_function",
+        },
     ]
 }
 

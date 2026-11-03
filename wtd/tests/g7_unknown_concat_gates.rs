@@ -14,7 +14,8 @@ fn test_g7_mixed_concat_num_plus_str_rejected() {
     let errs = res.unwrap_err();
     assert!(
         errs.iter().any(|e| e.contains("العملية '+' غير صالحة")),
-        "Expected invalid '+' operator diagnostic, got: {:?}", errs
+        "Expected invalid '+' operator diagnostic, got: {:?}",
+        errs
     );
 }
 
@@ -31,8 +32,10 @@ fn test_g7_mixed_concat_str_plus_num_rejected() {
     assert!(res.is_err(), "String + Number must be rejected");
     let errs = res.unwrap_err();
     assert!(
-        errs.iter().any(|e| e.contains("العملية '+' غير صالحة") || e.contains("عدم تطابق النوع")),
-        "Expected invalid '+' diagnostic, got: {:?}", errs
+        errs.iter()
+            .any(|e| e.contains("العملية '+' غير صالحة") || e.contains("عدم تطابق النوع")),
+        "Expected invalid '+' diagnostic, got: {:?}",
+        errs
     );
 }
 
@@ -48,7 +51,8 @@ fn test_g7_mixed_concat_char_plus_str_rejected() {
     let errs = res.unwrap_err();
     assert!(
         errs.iter().any(|e| e.contains("العملية '+' غير صالحة")),
-        "Expected invalid '+' diagnostic, got: {:?}", errs
+        "Expected invalid '+' diagnostic, got: {:?}",
+        errs
     );
 }
 
@@ -64,7 +68,8 @@ fn test_g7_mixed_concat_str_plus_char_rejected() {
     let errs = res.unwrap_err();
     assert!(
         errs.iter().any(|e| e.contains("العملية '+' غير صالحة")),
-        "Expected invalid '+' diagnostic, got: {:?}", errs
+        "Expected invalid '+' diagnostic, got: {:?}",
+        errs
     );
 }
 
@@ -102,7 +107,11 @@ fn test_g7_pure_string_concat_accepted() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_ok(), "Pure String + String concat must succeed: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "Pure String + String concat must succeed: {:?}",
+        res.err()
+    );
 }
 
 #[test]
@@ -116,5 +125,9 @@ fn test_g7_numeric_arithmetic_unchanged() {
     }
     "#;
     let res = check(src);
-    assert!(res.is_ok(), "Numeric addition must succeed: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "Numeric addition must succeed: {:?}",
+        res.err()
+    );
 }

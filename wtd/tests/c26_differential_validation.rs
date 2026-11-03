@@ -8,21 +8,19 @@
 ///   2. Curated Corpus — 7 categories × 2-5 programs each
 ///   3. Differential Harness — compare old/new, classify all diffs
 ///   4. Differential Certificate — final pass/fail output
-
 use shahin::ast_arena::Node;
+use shahin::compiler_session::CompilerSession;
 use shahin::convert::convert_program;
 use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
 use shahin::lexer::Lexer;
 use shahin::normalizer;
 use shahin::parser::Parser;
-use shahin::compiler_session::CompilerSession;
-use shahin::source_manager::FileId;
 use shahin::semantic_arena::SemanticArena;
+use shahin::shadow_mode::{compare_and_report, extract_old_facts, run_shadow};
+use shahin::source_manager::FileId;
 use shahin::type_inference::pipeline_bridge::{
-    CanonicalFact, ComparisonReport, DiffClassification,
-    compare_facts, extract_new_facts,
+    compare_facts, extract_new_facts, CanonicalFact, ComparisonReport, DiffClassification,
 };
-use shahin::shadow_mode::{run_shadow, extract_old_facts, compare_and_report};
 use shahin::type_inference::trait_registry::build_std_trait_registry;
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -68,7 +66,8 @@ fn count_fact_type(facts: &[CanonicalFact], pattern: fn(&CanonicalFact) -> bool)
 fn classify_all_diffs(report: &mut ComparisonReport) {
     for diff in &mut report.diffs {
         if matches!(diff.classification, DiffClassification::Unclassified(_)) {
-            diff.classification = classify_single_diff(&diff.fact, &diff.old_value, &diff.new_value);
+            diff.classification =
+                classify_single_diff(&diff.fact, &diff.old_value, &diff.new_value);
         }
     }
 }
@@ -84,14 +83,18 @@ fn classify_single_diff(fact: &str, old_val: &str, new_val: &str) -> DiffClassif
     }
 
     // P2: Generic struct field — TypeVar(id) vs Var(GenericParam(name))
-    if fact.starts_with("struct:") && old_val.contains("TypeVar(") && new_val.contains("GenericParam(") {
+    if fact.starts_with("struct:")
+        && old_val.contains("TypeVar(")
+        && new_val.contains("GenericParam(")
+    {
         return DiffClassification::ExpectedDifference(
             "generic_representation: old engine uses TypeVar(id), new engine uses Var(GenericParam(name)) — equivalent".to_string()
         );
     }
 
     // P3: Enum variant fields — resolved vs InferenceVar
-    if fact.starts_with("enum:") && old_val.contains("Number") && new_val.contains("InferenceVar(") {
+    if fact.starts_with("enum:") && old_val.contains("Number") && new_val.contains("InferenceVar(")
+    {
         return DiffClassification::ExpectedDifference(
             "inference_resolution: old engine resolves enum variant field types, new engine leaves unresolved InferenceVars for unannotated fields".to_string()
         );
@@ -127,14 +130,23 @@ fn classify_single_diff(fact: &str, old_val: &str, new_val: &str) -> DiffClassif
             "type_canonicalization: old engine normalizes return/param types to Number, new engine preserves GenericParam representation".to_string()
         );
     }
-    if fact.starts_with("fn:") && old_val.contains("Number") && !new_val.contains("Number") && !new_val.contains("Void") && !new_val.contains("Unknown") {
+    if fact.starts_with("fn:")
+        && old_val.contains("Number")
+        && !new_val.contains("Number")
+        && !new_val.contains("Void")
+        && !new_val.contains("Unknown")
+    {
         return DiffClassification::ExpectedDifference(
             "type_canonicalization: old engine normalizes function types to English, new engine preserves source representation".to_string()
         );
     }
 
     // P7: Enum type canonicalization
-    if fact.starts_with("enum:") && old_val.contains("Number") && !new_val.contains("Number") && !new_val.contains("InferenceVar(") {
+    if fact.starts_with("enum:")
+        && old_val.contains("Number")
+        && !new_val.contains("Number")
+        && !new_val.contains("InferenceVar(")
+    {
         return DiffClassification::ExpectedDifference(
             "type_canonicalization: old engine normalizes enum variant types to English, new engine uses different representation".to_string()
         );
@@ -148,9 +160,7 @@ fn classify_single_diff(fact: &str, old_val: &str, new_val: &str) -> DiffClassif
     }
 
     // Unclassified — will fail the gate
-    DiffClassification::Unclassified(format!(
-        "UNRECOGNIZED: {}", fact
-    ))
+    DiffClassification::Unclassified(format!("UNRECOGNIZED: {}", fact))
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -167,7 +177,10 @@ fn gate_new_extraction_deterministic() {
     let facts1 = extract_new_facts(&shadow1.resolved);
     let facts2 = extract_new_facts(&shadow2.resolved);
     let report = compare_facts(&facts1, &facts2);
-    assert_eq!(report.diff_count, 0, "new engine extraction must be deterministic");
+    assert_eq!(
+        report.diff_count, 0,
+        "new engine extraction must be deterministic"
+    );
     assert!(report.same_count > 0, "must extract at least one fact");
 }
 
@@ -186,7 +199,10 @@ fn gate_old_extraction_deterministic() {
     let facts2 = extract_old_facts(&sema2, &build_std_trait_registry());
 
     let report = compare_facts(&facts1, &facts2);
-    assert_eq!(report.diff_count, 0, "old engine extraction must be deterministic");
+    assert_eq!(
+        report.diff_count, 0,
+        "old engine extraction must be deterministic"
+    );
     assert!(report.same_count > 0, "must extract at least one fact");
 }
 
@@ -201,14 +217,20 @@ fn gate_both_engines_produce_non_empty_facts() {
         let (arena, root, mut pool) = setup(source);
         let mut reg = build_std_trait_registry();
         let shadow = run_shadow(&arena, root, &pool, &mut reg);
-        assert!(!shadow.new_facts.is_empty(),
-            "new engine must produce facts for: {}", source);
+        assert!(
+            !shadow.new_facts.is_empty(),
+            "new engine must produce facts for: {}",
+            source
+        );
         let mut sema = SemanticArena::new();
         sema.set_pool(std::mem::replace(&mut pool, InternPool::new()));
         sema.analyze(&arena, root);
         let old_facts = extract_old_facts(&sema, &build_std_trait_registry());
-        assert!(!old_facts.is_empty(),
-            "old engine must produce facts for: {}", source);
+        assert!(
+            !old_facts.is_empty(),
+            "old engine must produce facts for: {}",
+            source
+        );
     }
 }
 
@@ -225,10 +247,19 @@ const CAT1_VARIABLES: &[(&str, &str)] = &[
 ];
 
 const CAT2_FUNCTIONS: &[(&str, &str)] = &[
-    ("fn_simple", "دالة مجموع(أ: عدد، ب: عدد) -> عدد { ارجع أ + ب }"),
+    (
+        "fn_simple",
+        "دالة مجموع(أ: عدد، ب: عدد) -> عدد { ارجع أ + ب }",
+    ),
     ("fn_void", "دالة طباعة() { }"),
-    ("fn_nested", "دالة مساعد() -> عدد { ارجع 10 }\nدالة main() -> عدد { ارجع مساعد() }"),
-    ("fn_arabic", "دالة جمع_عددين(أول: عدد، ثاني: عدد) -> عدد { ارجع أول + ثاني }"),
+    (
+        "fn_nested",
+        "دالة مساعد() -> عدد { ارجع 10 }\nدالة main() -> عدد { ارجع مساعد() }",
+    ),
+    (
+        "fn_arabic",
+        "دالة جمع_عددين(أول: عدد، ثاني: عدد) -> عدد { ارجع أول + ثاني }",
+    ),
 ];
 
 const CAT3_STRUCTS: &[(&str, &str)] = &[
@@ -247,12 +278,16 @@ const CAT5_GENERICS: &[(&str, &str)] = &[
     ("generic_fn", "دالة اعادة<ت>(غ: ت) -> ت { ارجع غ }"),
 ];
 
-const CAT6_TRAITS: &[(&str, &str)] = &[
-    ("trait_def", "نوع قابل_للجمع { دالة اجمع(أ: هذا، ب: هذا) -> هذا }"),
-];
+const CAT6_TRAITS: &[(&str, &str)] = &[(
+    "trait_def",
+    "نوع قابل_للجمع { دالة اجمع(أ: هذا، ب: هذا) -> هذا }",
+)];
 
 const CAT7_ARABIC: &[(&str, &str)] = &[
-    ("arabic_all", "دالة احسب_المجموع(أ: عدد، ب: عدد) -> عدد { متغير ن = أ + ب؛ ارجع ن }"),
+    (
+        "arabic_all",
+        "دالة احسب_المجموع(أ: عدد، ب: عدد) -> عدد { متغير ن = أ + ب؛ ارجع ن }",
+    ),
     ("arabic_struct", "هيكل شخص { اسم: نص، عمر: عدد }"),
 ];
 
@@ -265,9 +300,18 @@ fn cat1_variables_differential() {
     for (name, source) in CAT1_VARIABLES {
         let report = run_differential(name, source);
         let (old_facts, _) = full_run(source);
-        let old_var_count = count_fact_type(&old_facts, |f| matches!(f, CanonicalFact::VariableType { .. }));
-        assert!(old_var_count > 0, "[{}] old engine must extract VariableType", name);
-        eprintln!("[{}] same={} diff={}", name, report.same_count, report.diff_count);
+        let old_var_count = count_fact_type(&old_facts, |f| {
+            matches!(f, CanonicalFact::VariableType { .. })
+        });
+        assert!(
+            old_var_count > 0,
+            "[{}] old engine must extract VariableType",
+            name
+        );
+        eprintln!(
+            "[{}] same={} diff={}",
+            name, report.same_count, report.diff_count
+        );
     }
 }
 
@@ -275,10 +319,22 @@ fn cat1_variables_differential() {
 fn cat2_functions_differential() {
     for (name, source) in CAT2_FUNCTIONS {
         let (old_facts, new_facts) = full_run(source);
-        let old_fn_count = count_fact_type(&old_facts, |f| matches!(f, CanonicalFact::FunctionSignature { .. }));
-        let new_fn_count = count_fact_type(&new_facts, |f| matches!(f, CanonicalFact::FunctionSignature { .. }));
-        assert!(old_fn_count > 0, "[{}] old engine must extract FunctionSignature", name);
-        assert!(new_fn_count > 0, "[{}] new engine must extract FunctionSignature", name);
+        let old_fn_count = count_fact_type(&old_facts, |f| {
+            matches!(f, CanonicalFact::FunctionSignature { .. })
+        });
+        let new_fn_count = count_fact_type(&new_facts, |f| {
+            matches!(f, CanonicalFact::FunctionSignature { .. })
+        });
+        assert!(
+            old_fn_count > 0,
+            "[{}] old engine must extract FunctionSignature",
+            name
+        );
+        assert!(
+            new_fn_count > 0,
+            "[{}] new engine must extract FunctionSignature",
+            name
+        );
     }
 }
 
@@ -286,8 +342,14 @@ fn cat2_functions_differential() {
 fn cat3_structs_differential() {
     for (name, source) in CAT3_STRUCTS {
         let (old_facts, _) = full_run(source);
-        let old_struct_count = count_fact_type(&old_facts, |f| matches!(f, CanonicalFact::StructFields { .. }));
-        assert!(old_struct_count > 0, "[{}] old engine must extract StructFields", name);
+        let old_struct_count = count_fact_type(&old_facts, |f| {
+            matches!(f, CanonicalFact::StructFields { .. })
+        });
+        assert!(
+            old_struct_count > 0,
+            "[{}] old engine must extract StructFields",
+            name
+        );
     }
 }
 
@@ -295,8 +357,14 @@ fn cat3_structs_differential() {
 fn cat4_enums_differential() {
     for (name, source) in CAT4_ENUMS {
         let (old_facts, _) = full_run(source);
-        let old_enum_count = count_fact_type(&old_facts, |f| matches!(f, CanonicalFact::EnumVariants { .. }));
-        assert!(old_enum_count > 0, "[{}] old engine must extract EnumVariants", name);
+        let old_enum_count = count_fact_type(&old_facts, |f| {
+            matches!(f, CanonicalFact::EnumVariants { .. })
+        });
+        assert!(
+            old_enum_count > 0,
+            "[{}] old engine must extract EnumVariants",
+            name
+        );
     }
 }
 
@@ -304,8 +372,14 @@ fn cat4_enums_differential() {
 fn cat5_generics_differential() {
     for (name, source) in CAT5_GENERICS {
         let (old_facts, _) = full_run(source);
-        let old_generic_count = count_fact_type(&old_facts, |f| matches!(f, CanonicalFact::GenericParams { .. }));
-        assert!(old_generic_count > 0, "[{}] old engine must extract GenericParams", name);
+        let old_generic_count = count_fact_type(&old_facts, |f| {
+            matches!(f, CanonicalFact::GenericParams { .. })
+        });
+        assert!(
+            old_generic_count > 0,
+            "[{}] old engine must extract GenericParams",
+            name
+        );
     }
 }
 
@@ -320,8 +394,16 @@ fn cat6_traits_differential() {
 fn cat7_arabic_differential() {
     for (name, source) in CAT7_ARABIC {
         let (old_facts, new_facts) = full_run(source);
-        assert!(!old_facts.is_empty(), "[{}] old engine must produce facts", name);
-        assert!(!new_facts.is_empty(), "[{}] new engine must produce facts", name);
+        assert!(
+            !old_facts.is_empty(),
+            "[{}] old engine must produce facts",
+            name
+        );
+        assert!(
+            !new_facts.is_empty(),
+            "[{}] new engine must produce facts",
+            name
+        );
     }
 }
 
@@ -331,7 +413,8 @@ fn cat7_arabic_differential() {
 
 #[test]
 fn differential_certificate() {
-    let all_programs: Vec<(&str, &str)> = CAT1_VARIABLES.iter()
+    let all_programs: Vec<(&str, &str)> = CAT1_VARIABLES
+        .iter()
         .chain(CAT2_FUNCTIONS.iter())
         .chain(CAT3_STRUCTS.iter())
         .chain(CAT4_ENUMS.iter())
@@ -354,14 +437,19 @@ fn differential_certificate() {
         classify_all_diffs(&mut report);
 
         same_total += report.same_count;
-        if report.diff_count == 0 { programs_all_same += 1; }
+        if report.diff_count == 0 {
+            programs_all_same += 1;
+        }
 
         for diff in &report.diffs {
             match &diff.classification {
                 DiffClassification::Unclassified(_) => {
                     unclassified_total += 1;
-                    eprintln!("UNCHECKED: {} | {} | {:?}", _name, diff.fact, diff.classification);
-                },
+                    eprintln!(
+                        "UNCHECKED: {} | {} | {:?}",
+                        _name, diff.fact, diff.classification
+                    );
+                }
                 DiffClassification::ExpectedDifference(_) => expected_total += 1,
                 DiffClassification::BugNewEngine(_) => bug_new_total += 1,
                 DiffClassification::BugOldEngine(_) => bug_old_total += 1,
@@ -387,7 +475,10 @@ fn differential_certificate() {
 
     assert_eq!(bug_new_total, 0, "BUG_NEW must be 0");
     assert_eq!(bug_old_total, 0, "BUG_OLD must be 0");
-    assert_eq!(unclassified_total, 0, "UNCLASSIFIED must be 0 — every diff must be classified");
+    assert_eq!(
+        unclassified_total, 0,
+        "UNCLASSIFIED must be 0 — every diff must be classified"
+    );
 
     println!("  CERTIFICATE: PASS");
     println!("═══════════════════════════════════════════════════");

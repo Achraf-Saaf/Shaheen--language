@@ -45,7 +45,11 @@ impl MemoryMetrics {
         self.peak_heap_bytes as f64 / 1_048_576.0
     }
     pub fn total_mb(&self) -> f64 {
-        (self.peak_heap_bytes + self.arena_bytes + self.mir_bytes
-            + self.llvm_bytes + self.intern_pool_bytes) as f64 / 1_048_576.0
+        (self.peak_heap_bytes
+            + self.arena_bytes
+            + self.mir_bytes
+            + self.llvm_bytes
+            + self.intern_pool_bytes) as f64
+            / 1_048_576.0
     }
 }

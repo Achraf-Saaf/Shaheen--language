@@ -1,7 +1,7 @@
+use crate::ast_arena::ConditionalBranchKind;
+use crate::ast_arena::Node;
 use crate::intern::{Arena, InternPool, NodeId, SymbolId};
 use crate::semantic_arena::ArenaTypeKind;
-use crate::ast_arena::Node;
-use crate::ast_arena::ConditionalBranchKind;
 
 #[derive(Debug, Clone)]
 pub struct MatchDiagnostic {
@@ -60,7 +60,10 @@ pub fn check_match(
             if let Node::MatchArm { pattern, .. } = arena.get(arm_id) {
                 extract_pattern_info(*pattern, arena, pool)
             } else {
-                PatternInfo { kind: PatternKind::Other, node: arm_id }
+                PatternInfo {
+                    kind: PatternKind::Other,
+                    node: arm_id,
+                }
             }
         })
         .collect();
@@ -203,10 +206,7 @@ fn check_exhaustiveness(
                     "صحيح"
                 };
                 diagnostics.push(MatchDiagnostic {
-                    message: format!(
-                        "تعبير 'طابق' للقيمة المنطقية غير شامل. يفتقد: {}",
-                        missing
-                    ),
+                    message: format!("تعبير 'طابق' للقيمة المنطقية غير شامل. يفتقد: {}", missing),
                     node: None,
                 });
             }
@@ -223,15 +223,21 @@ fn check_exhaustiveness(
             });
         }
         ArenaTypeKind::Optional(_) => {
-            let covered_names: Vec<String> = cov.covered_variants.iter()
+            let covered_names: Vec<String> = cov
+                .covered_variants
+                .iter()
                 .map(|v| pool.get(*v).to_string())
                 .collect();
             let has_some = covered_names.iter().any(|n| n == "بعض");
             let has_none = covered_names.iter().any(|n| n == "لا_شئ");
             if !has_some || !has_none {
                 let mut missing = Vec::new();
-                if !has_some { missing.push("بعض(...)".to_string()); }
-                if !has_none { missing.push("لا_شئ".to_string()); }
+                if !has_some {
+                    missing.push("بعض(...)".to_string());
+                }
+                if !has_none {
+                    missing.push("لا_شئ".to_string());
+                }
                 diagnostics.push(MatchDiagnostic {
                     message: format!(
                         "تعبير 'طابق' للنوع الاختياري غير شامل. يفتقد: {}",
@@ -253,16 +259,14 @@ fn check_exhaustiveness(
 }
 
 /// Check arm type consistency given pre-collected body types.
-pub fn check_arm_types(
-    body_types: &[ArenaTypeKind],
-    arm_nodes: &[NodeId],
-) -> Vec<MatchDiagnostic> {
+pub fn check_arm_types(body_types: &[ArenaTypeKind], arm_nodes: &[NodeId]) -> Vec<MatchDiagnostic> {
     let mut diagnostics = Vec::new();
     if body_types.is_empty() {
         return diagnostics;
     }
     let first = &body_types[0];
-    let skippable = |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
+    let skippable =
+        |k: &ArenaTypeKind| matches!(k, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_));
     if skippable(first) {
         return diagnostics;
     }
@@ -299,7 +303,12 @@ pub fn validate_match_patterns(
     for branch in branches {
         if let ConditionalBranchKind::Pattern(pid) = branch.kind {
             validate_pattern(
-                arena, pool, scrutinee_type, pid, &mut diagnostics, &mut invalid_bindings,
+                arena,
+                pool,
+                scrutinee_type,
+                pid,
+                &mut diagnostics,
+                &mut invalid_bindings,
             );
         }
     }
@@ -315,8 +324,17 @@ fn validate_pattern(
     invalid_bindings: &mut Vec<SymbolId>,
 ) {
     match arena.get(pid) {
-        Node::PatternEnum { name, variant, args, .. } => {
-            let vname = if pool.get(*variant).is_empty() { *name } else { *variant };
+        Node::PatternEnum {
+            name,
+            variant,
+            args,
+            ..
+        } => {
+            let vname = if pool.get(*variant).is_empty() {
+                *name
+            } else {
+                *variant
+            };
             let vstr = pool.get(vname).to_string();
             match scr {
                 ArenaTypeKind::Enum(_ename, variants) => {
@@ -325,12 +343,13 @@ fn validate_pattern(
                             diagnostics.push(MatchDiagnostic {
                                 message: format!(
                                     "لم يُعثر على المتغير '{}' في التعداد '{}'",
-                                    vstr, pool.get(*_ename)
+                                    vstr,
+                                    pool.get(*_ename)
                                 ),
                                 node: Some(pid),
                             });
                             collect_binding_names(arena, args, invalid_bindings);
-                        },
+                        }
                         Some(vi) => {
                             let n = vi.fields.len();
                             let a = args.len();
@@ -351,63 +370,57 @@ fn validate_pattern(
                             }
                         }
                     }
-                },
-                ArenaTypeKind::Optional(_) => {
-                    match vstr.as_str() {
-                        "بعض" => {
-                            if args.len() != 1 {
-                                diagnostics.push(MatchDiagnostic {
-                                    message: "نمط 'بعض(...)' يمرِّر قيمة واحدة بالضبط للحمولة".to_string(),
-                                    node: Some(pid),
-                                });
-                                collect_binding_names(arena, args, invalid_bindings);
-                            }
-                        },
-                        "لا_شئ" => {
-                            if !args.is_empty() {
-                                diagnostics.push(MatchDiagnostic {
-                                    message: "النمط 'لا_شئ' لا يقبل أي حمولة".to_string(),
-                                    node: Some(pid),
-                                });
-                                collect_binding_names(arena, args, invalid_bindings);
-                            }
-                        },
-                        other => {
+                }
+                ArenaTypeKind::Optional(_) => match vstr.as_str() {
+                    "بعض" => {
+                        if args.len() != 1 {
                             diagnostics.push(MatchDiagnostic {
-                                message: format!(
-                                    "النمط '{}' غير صالح للنوع الاختياري؛ استخدم بعض(...) أو لا_شئ",
-                                    other
-                                ),
+                                message: "نمط 'بعض(...)' يمرِّر قيمة واحدة بالضبط للحمولة"
+                                    .to_string(),
                                 node: Some(pid),
                             });
                             collect_binding_names(arena, args, invalid_bindings);
                         }
                     }
-                },
-                ArenaTypeKind::Result(_, _) => {
-                    match vstr.as_str() {
-                        "نجاح" | "فشل" => {
-                            if args.len() != 1 {
-                                diagnostics.push(MatchDiagnostic {
-                                    message: format!(
-                                        "نمط '{}' يمرِّر قيمة واحدة بالضبط للحمولة",
-                                        vstr
-                                    ),
-                                    node: Some(pid),
-                                });
-                                collect_binding_names(arena, args, invalid_bindings);
-                            }
-                        },
-                        other => {
+                    "لا_شئ" => {
+                        if !args.is_empty() {
                             diagnostics.push(MatchDiagnostic {
-                                message: format!(
-                                    "النمط '{}' غير صالح للنوع نتيجه؛ استخدم نجاح(...) أو فشل(...)",
-                                    other
-                                ),
+                                message: "النمط 'لا_شئ' لا يقبل أي حمولة".to_string(),
                                 node: Some(pid),
                             });
                             collect_binding_names(arena, args, invalid_bindings);
                         }
+                    }
+                    other => {
+                        diagnostics.push(MatchDiagnostic {
+                            message: format!(
+                                "النمط '{}' غير صالح للنوع الاختياري؛ استخدم بعض(...) أو لا_شئ",
+                                other
+                            ),
+                            node: Some(pid),
+                        });
+                        collect_binding_names(arena, args, invalid_bindings);
+                    }
+                },
+                ArenaTypeKind::Result(_, _) => match vstr.as_str() {
+                    "نجاح" | "فشل" => {
+                        if args.len() != 1 {
+                            diagnostics.push(MatchDiagnostic {
+                                message: format!("نمط '{}' يمرِّر قيمة واحدة بالضبط للحمولة", vstr),
+                                node: Some(pid),
+                            });
+                            collect_binding_names(arena, args, invalid_bindings);
+                        }
+                    }
+                    other => {
+                        diagnostics.push(MatchDiagnostic {
+                            message: format!(
+                                "النمط '{}' غير صالح للنوع نتيجه؛ استخدم نجاح(...) أو فشل(...)",
+                                other
+                            ),
+                            node: Some(pid),
+                        });
+                        collect_binding_names(arena, args, invalid_bindings);
                     }
                 },
                 ArenaTypeKind::Number
@@ -425,16 +438,16 @@ fn validate_pattern(
                         node: Some(pid),
                     });
                     collect_binding_names(arena, args, invalid_bindings);
-                },
-                _ => {},
+                }
+                _ => {}
             }
-        },
+        }
         Node::PatternOr { patterns, .. } => {
             for p in patterns {
                 validate_pattern(arena, pool, scr, *p, diagnostics, invalid_bindings);
             }
-        },
-        _ => {},
+        }
+        _ => {}
     }
 }
 
@@ -442,26 +455,38 @@ fn collect_binding_names(arena: &Arena<Node>, args: &[NodeId], out: &mut Vec<Sym
     for arg in args {
         match arena.get(*arg) {
             Node::PatternIdentifier { name, .. } => out.push(*name),
-            Node::PatternEnum { args: inner_args, .. } => collect_binding_names(arena, inner_args, out),
+            Node::PatternEnum {
+                args: inner_args, ..
+            } => collect_binding_names(arena, inner_args, out),
             Node::PatternOr { patterns, .. } => collect_binding_names(arena, patterns, out),
-            _ => {},
+            _ => {}
         }
     }
 }
 
 fn extract_pattern_info(node: NodeId, arena: &Arena<Node>, pool: &InternPool) -> PatternInfo {
     match arena.get(node) {
-        Node::PatternWildcard { .. } => PatternInfo { kind: PatternKind::Wildcard, node },
-        Node::PatternIdentifier { name, .. } => PatternInfo { kind: PatternKind::Binding(*name), node },
+        Node::PatternWildcard { .. } => PatternInfo {
+            kind: PatternKind::Wildcard,
+            node,
+        },
+        Node::PatternIdentifier { name, .. } => PatternInfo {
+            kind: PatternKind::Binding(*name),
+            node,
+        },
         Node::PatternEnum { name, variant, .. } => {
             // convert.rs stores variant name in `name`, empty string in `variant`.
             // Use whichever field has the actual variant name for coverage tracking.
-            let vname = if pool.get(*variant).is_empty() { *name } else { *variant };
+            let vname = if pool.get(*variant).is_empty() {
+                *name
+            } else {
+                *variant
+            };
             PatternInfo {
                 kind: PatternKind::EnumVariant(*name, vname),
                 node,
             }
-        },
+        }
         Node::PatternLiteral { value, .. } => PatternInfo {
             kind: match arena.get(*value) {
                 Node::BoolLiteral { value, .. } => PatternKind::BoolLiteral(*value),
@@ -471,7 +496,10 @@ fn extract_pattern_info(node: NodeId, arena: &Arena<Node>, pool: &InternPool) ->
             },
             node,
         },
-        _ => PatternInfo { kind: PatternKind::Other, node },
+        _ => PatternInfo {
+            kind: PatternKind::Other,
+            node,
+        },
     }
 }
 
@@ -479,7 +507,9 @@ fn extract_pattern_info(node: NodeId, arena: &Arena<Node>, pool: &InternPool) ->
 mod tests {
     use super::*;
 
-    fn sp() -> crate::intern::SpanId { crate::intern::SpanId(0) }
+    fn sp() -> crate::intern::SpanId {
+        crate::intern::SpanId(0)
+    }
 
     #[test]
     fn pattern_info_wildcard() {
@@ -494,8 +524,14 @@ mod tests {
     fn pattern_info_bool_literal() {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
-        let lit = arena.alloc(Node::BoolLiteral { value: true, span: sp() });
-        let pat = arena.alloc(Node::PatternLiteral { value: lit, span: sp() });
+        let lit = arena.alloc(Node::BoolLiteral {
+            value: true,
+            span: sp(),
+        });
+        let pat = arena.alloc(Node::PatternLiteral {
+            value: lit,
+            span: sp(),
+        });
         let info = extract_pattern_info(pat, &arena, &pool);
         assert_eq!(info.kind, PatternKind::BoolLiteral(true));
     }
@@ -504,10 +540,24 @@ mod tests {
     fn bool_incomplete_exhaustiveness() {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
-        let body = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
-        let lit = arena.alloc(Node::BoolLiteral { value: true, span: sp() });
-        let pat = arena.alloc(Node::PatternLiteral { value: lit, span: sp() });
-        let arm = arena.alloc(Node::MatchArm { pattern: pat, guard: None, body, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 1,
+            span: sp(),
+        });
+        let lit = arena.alloc(Node::BoolLiteral {
+            value: true,
+            span: sp(),
+        });
+        let pat = arena.alloc(Node::PatternLiteral {
+            value: lit,
+            span: sp(),
+        });
+        let arm = arena.alloc(Node::MatchArm {
+            pattern: pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let diagnostics = check_match(&ArenaTypeKind::Boolean, &[arm], &arena, &pool);
         assert_eq!(diagnostics.len(), 1);
         assert!(diagnostics[0].message.contains("غير شامل"));
@@ -517,13 +567,38 @@ mod tests {
     fn bool_complete_no_error() {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
-        let body = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
-        let t_lit = arena.alloc(Node::BoolLiteral { value: true, span: sp() });
-        let t_pat = arena.alloc(Node::PatternLiteral { value: t_lit, span: sp() });
-        let t_arm = arena.alloc(Node::MatchArm { pattern: t_pat, guard: None, body, span: sp() });
-        let f_lit = arena.alloc(Node::BoolLiteral { value: false, span: sp() });
-        let f_pat = arena.alloc(Node::PatternLiteral { value: f_lit, span: sp() });
-        let f_arm = arena.alloc(Node::MatchArm { pattern: f_pat, guard: None, body, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 1,
+            span: sp(),
+        });
+        let t_lit = arena.alloc(Node::BoolLiteral {
+            value: true,
+            span: sp(),
+        });
+        let t_pat = arena.alloc(Node::PatternLiteral {
+            value: t_lit,
+            span: sp(),
+        });
+        let t_arm = arena.alloc(Node::MatchArm {
+            pattern: t_pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
+        let f_lit = arena.alloc(Node::BoolLiteral {
+            value: false,
+            span: sp(),
+        });
+        let f_pat = arena.alloc(Node::PatternLiteral {
+            value: f_lit,
+            span: sp(),
+        });
+        let f_arm = arena.alloc(Node::MatchArm {
+            pattern: f_pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let diagnostics = check_match(&ArenaTypeKind::Boolean, &[t_arm, f_arm], &arena, &pool);
         assert!(diagnostics.is_empty());
     }
@@ -532,12 +607,31 @@ mod tests {
     fn wildcard_satisfies_exhaustiveness() {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
-        let body = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
-        let t_lit = arena.alloc(Node::BoolLiteral { value: true, span: sp() });
-        let t_pat = arena.alloc(Node::PatternLiteral { value: t_lit, span: sp() });
-        let t_arm = arena.alloc(Node::MatchArm { pattern: t_pat, guard: None, body, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 1,
+            span: sp(),
+        });
+        let t_lit = arena.alloc(Node::BoolLiteral {
+            value: true,
+            span: sp(),
+        });
+        let t_pat = arena.alloc(Node::PatternLiteral {
+            value: t_lit,
+            span: sp(),
+        });
+        let t_arm = arena.alloc(Node::MatchArm {
+            pattern: t_pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
-        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm {
+            pattern: w_pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let diagnostics = check_match(&ArenaTypeKind::Boolean, &[t_arm, w_arm], &arena, &pool);
         assert!(diagnostics.is_empty());
     }
@@ -566,17 +660,37 @@ mod tests {
         let sym_a = pool.intern("بعض");
         let sym_b = pool.intern("لا_شئ");
         let sym_t = pool.intern("خيار");
-        let enum_ty = ArenaTypeKind::Enum(sym_t, vec![
-            crate::semantic_arena::ArenaEnumVariantInfo {
-                name: sym_a, fields: vec![], discriminant: 0,
-            },
-            crate::semantic_arena::ArenaEnumVariantInfo {
-                name: sym_b, fields: vec![], discriminant: 1,
-            },
-        ]);
-        let body = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
-        let pat = arena.alloc(Node::PatternEnum { name: sym_t, variant: sym_a, args: vec![], span: sp() });
-        let arm = arena.alloc(Node::MatchArm { pattern: pat, guard: None, body, span: sp() });
+        let enum_ty = ArenaTypeKind::Enum(
+            sym_t,
+            vec![
+                crate::semantic_arena::ArenaEnumVariantInfo {
+                    name: sym_a,
+                    fields: vec![],
+                    discriminant: 0,
+                },
+                crate::semantic_arena::ArenaEnumVariantInfo {
+                    name: sym_b,
+                    fields: vec![],
+                    discriminant: 1,
+                },
+            ],
+        );
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 1,
+            span: sp(),
+        });
+        let pat = arena.alloc(Node::PatternEnum {
+            name: sym_t,
+            variant: sym_a,
+            args: vec![],
+            span: sp(),
+        });
+        let arm = arena.alloc(Node::MatchArm {
+            pattern: pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let diagnostics = check_match(&enum_ty, &[arm], &arena, &pool);
         assert_eq!(diagnostics.len(), 1);
         assert!(diagnostics[0].message.contains("لا_شئ"));
@@ -586,8 +700,14 @@ mod tests {
     fn pattern_info_number_literal() {
         let mut arena = Arena::new();
         let pool = InternPool::new();
-        let lit = arena.alloc(Node::NumberLiteral { value: 42, span: sp() });
-        let pat = arena.alloc(Node::PatternLiteral { value: lit, span: sp() });
+        let lit = arena.alloc(Node::NumberLiteral {
+            value: 42,
+            span: sp(),
+        });
+        let pat = arena.alloc(Node::PatternLiteral {
+            value: lit,
+            span: sp(),
+        });
         let info = extract_pattern_info(pat, &arena, &pool);
         assert_eq!(info.kind, PatternKind::NumberLiteral(42));
     }
@@ -597,8 +717,14 @@ mod tests {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
         let sym = pool.intern("مرحبا");
-        let lit = arena.alloc(Node::StringLiteral { value: sym, span: sp() });
-        let pat = arena.alloc(Node::PatternLiteral { value: lit, span: sp() });
+        let lit = arena.alloc(Node::StringLiteral {
+            value: sym,
+            span: sp(),
+        });
+        let pat = arena.alloc(Node::PatternLiteral {
+            value: lit,
+            span: sp(),
+        });
         let info = extract_pattern_info(pat, &arena, &pool);
         assert_eq!(info.kind, PatternKind::StringLiteral(sym));
     }
@@ -607,34 +733,101 @@ mod tests {
     fn number_literal_no_redundancy_across_values() {
         let mut arena = Arena::new();
         let pool = InternPool::new();
-        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
-        let lit1 = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
-        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
-        let arm1 = arena.alloc(Node::MatchArm { pattern: pat1, guard: None, body, span: sp() });
-        let lit2 = arena.alloc(Node::NumberLiteral { value: 2, span: sp() });
-        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
-        let arm2 = arena.alloc(Node::MatchArm { pattern: pat2, guard: None, body, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 0,
+            span: sp(),
+        });
+        let lit1 = arena.alloc(Node::NumberLiteral {
+            value: 1,
+            span: sp(),
+        });
+        let pat1 = arena.alloc(Node::PatternLiteral {
+            value: lit1,
+            span: sp(),
+        });
+        let arm1 = arena.alloc(Node::MatchArm {
+            pattern: pat1,
+            guard: None,
+            body,
+            span: sp(),
+        });
+        let lit2 = arena.alloc(Node::NumberLiteral {
+            value: 2,
+            span: sp(),
+        });
+        let pat2 = arena.alloc(Node::PatternLiteral {
+            value: lit2,
+            span: sp(),
+        });
+        let arm2 = arena.alloc(Node::MatchArm {
+            pattern: pat2,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
-        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm {
+            pattern: w_pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let diagnostics = check_match(&ArenaTypeKind::Number, &[arm1, arm2, w_arm], &arena, &pool);
-        assert!(diagnostics.is_empty(), "distinct number literals + wildcard should be clean");
+        assert!(
+            diagnostics.is_empty(),
+            "distinct number literals + wildcard should be clean"
+        );
     }
 
     #[test]
     fn number_literal_duplicate_redundancy() {
         let mut arena = Arena::new();
         let pool = InternPool::new();
-        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
-        let lit1 = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
-        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
-        let arm1 = arena.alloc(Node::MatchArm { pattern: pat1, guard: None, body, span: sp() });
-        let lit2 = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
-        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
-        let arm2 = arena.alloc(Node::MatchArm { pattern: pat2, guard: None, body, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 0,
+            span: sp(),
+        });
+        let lit1 = arena.alloc(Node::NumberLiteral {
+            value: 1,
+            span: sp(),
+        });
+        let pat1 = arena.alloc(Node::PatternLiteral {
+            value: lit1,
+            span: sp(),
+        });
+        let arm1 = arena.alloc(Node::MatchArm {
+            pattern: pat1,
+            guard: None,
+            body,
+            span: sp(),
+        });
+        let lit2 = arena.alloc(Node::NumberLiteral {
+            value: 1,
+            span: sp(),
+        });
+        let pat2 = arena.alloc(Node::PatternLiteral {
+            value: lit2,
+            span: sp(),
+        });
+        let arm2 = arena.alloc(Node::MatchArm {
+            pattern: pat2,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
-        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm {
+            pattern: w_pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let diagnostics = check_match(&ArenaTypeKind::Number, &[arm1, arm2, w_arm], &arena, &pool);
-        assert_eq!(diagnostics.len(), 1, "duplicate number literal should be flagged");
+        assert_eq!(
+            diagnostics.len(),
+            1,
+            "duplicate number literal should be flagged"
+        );
         assert!(diagnostics[0].message.contains("غير قابل للوصول"));
     }
 
@@ -644,17 +837,50 @@ mod tests {
         let mut pool = InternPool::new();
         let s1 = pool.intern("foo");
         let s2 = pool.intern("bar");
-        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
-        let lit1 = arena.alloc(Node::StringLiteral { value: s1, span: sp() });
-        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
-        let arm1 = arena.alloc(Node::MatchArm { pattern: pat1, guard: None, body, span: sp() });
-        let lit2 = arena.alloc(Node::StringLiteral { value: s2, span: sp() });
-        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
-        let arm2 = arena.alloc(Node::MatchArm { pattern: pat2, guard: None, body, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 0,
+            span: sp(),
+        });
+        let lit1 = arena.alloc(Node::StringLiteral {
+            value: s1,
+            span: sp(),
+        });
+        let pat1 = arena.alloc(Node::PatternLiteral {
+            value: lit1,
+            span: sp(),
+        });
+        let arm1 = arena.alloc(Node::MatchArm {
+            pattern: pat1,
+            guard: None,
+            body,
+            span: sp(),
+        });
+        let lit2 = arena.alloc(Node::StringLiteral {
+            value: s2,
+            span: sp(),
+        });
+        let pat2 = arena.alloc(Node::PatternLiteral {
+            value: lit2,
+            span: sp(),
+        });
+        let arm2 = arena.alloc(Node::MatchArm {
+            pattern: pat2,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
-        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm {
+            pattern: w_pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let diagnostics = check_match(&ArenaTypeKind::Str, &[arm1, arm2, w_arm], &arena, &pool);
-        assert!(diagnostics.is_empty(), "distinct string literals + wildcard should be clean");
+        assert!(
+            diagnostics.is_empty(),
+            "distinct string literals + wildcard should be clean"
+        );
     }
 
     #[test]
@@ -662,17 +888,51 @@ mod tests {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
         let s = pool.intern("foo");
-        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
-        let lit1 = arena.alloc(Node::StringLiteral { value: s, span: sp() });
-        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
-        let arm1 = arena.alloc(Node::MatchArm { pattern: pat1, guard: None, body, span: sp() });
-        let lit2 = arena.alloc(Node::StringLiteral { value: s, span: sp() });
-        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
-        let arm2 = arena.alloc(Node::MatchArm { pattern: pat2, guard: None, body, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 0,
+            span: sp(),
+        });
+        let lit1 = arena.alloc(Node::StringLiteral {
+            value: s,
+            span: sp(),
+        });
+        let pat1 = arena.alloc(Node::PatternLiteral {
+            value: lit1,
+            span: sp(),
+        });
+        let arm1 = arena.alloc(Node::MatchArm {
+            pattern: pat1,
+            guard: None,
+            body,
+            span: sp(),
+        });
+        let lit2 = arena.alloc(Node::StringLiteral {
+            value: s,
+            span: sp(),
+        });
+        let pat2 = arena.alloc(Node::PatternLiteral {
+            value: lit2,
+            span: sp(),
+        });
+        let arm2 = arena.alloc(Node::MatchArm {
+            pattern: pat2,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
-        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm {
+            pattern: w_pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let diagnostics = check_match(&ArenaTypeKind::Str, &[arm1, arm2, w_arm], &arena, &pool);
-        assert_eq!(diagnostics.len(), 1, "duplicate string literal should be flagged");
+        assert_eq!(
+            diagnostics.len(),
+            1,
+            "duplicate string literal should be flagged"
+        );
         assert!(diagnostics[0].message.contains("غير قابل للوصول"));
     }
 
@@ -681,14 +941,36 @@ mod tests {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
         let s = pool.intern("foo");
-        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
-        let lit = arena.alloc(Node::StringLiteral { value: s, span: sp() });
-        let pat = arena.alloc(Node::PatternLiteral { value: lit, span: sp() });
-        let arm = arena.alloc(Node::MatchArm { pattern: pat, guard: None, body, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 0,
+            span: sp(),
+        });
+        let lit = arena.alloc(Node::StringLiteral {
+            value: s,
+            span: sp(),
+        });
+        let pat = arena.alloc(Node::PatternLiteral {
+            value: lit,
+            span: sp(),
+        });
+        let arm = arena.alloc(Node::MatchArm {
+            pattern: pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
-        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm {
+            pattern: w_pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let diagnostics = check_match(&ArenaTypeKind::Str, &[arm, w_arm], &arena, &pool);
-        assert!(diagnostics.is_empty(), "string literal + wildcard should be valid");
+        assert!(
+            diagnostics.is_empty(),
+            "string literal + wildcard should be valid"
+        );
     }
 
     #[test]
@@ -697,17 +979,50 @@ mod tests {
         let mut pool = InternPool::new();
         let s1 = pool.intern("foo");
         let s2 = pool.intern("bar");
-        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
-        let lit1 = arena.alloc(Node::StringLiteral { value: s1, span: sp() });
-        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
-        let arm1 = arena.alloc(Node::MatchArm { pattern: pat1, guard: None, body, span: sp() });
-        let lit2 = arena.alloc(Node::StringLiteral { value: s2, span: sp() });
-        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
-        let arm2 = arena.alloc(Node::MatchArm { pattern: pat2, guard: None, body, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 0,
+            span: sp(),
+        });
+        let lit1 = arena.alloc(Node::StringLiteral {
+            value: s1,
+            span: sp(),
+        });
+        let pat1 = arena.alloc(Node::PatternLiteral {
+            value: lit1,
+            span: sp(),
+        });
+        let arm1 = arena.alloc(Node::MatchArm {
+            pattern: pat1,
+            guard: None,
+            body,
+            span: sp(),
+        });
+        let lit2 = arena.alloc(Node::StringLiteral {
+            value: s2,
+            span: sp(),
+        });
+        let pat2 = arena.alloc(Node::PatternLiteral {
+            value: lit2,
+            span: sp(),
+        });
+        let arm2 = arena.alloc(Node::MatchArm {
+            pattern: pat2,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
-        let w_arm = arena.alloc(Node::MatchArm { pattern: w_pat, guard: None, body, span: sp() });
+        let w_arm = arena.alloc(Node::MatchArm {
+            pattern: w_pat,
+            guard: None,
+            body,
+            span: sp(),
+        });
         let diagnostics = check_match(&ArenaTypeKind::Str, &[arm1, arm2, w_arm], &arena, &pool);
-        assert!(diagnostics.is_empty(), "two distinct strings + wildcard should be valid");
+        assert!(
+            diagnostics.is_empty(),
+            "two distinct strings + wildcard should be valid"
+        );
     }
 
     #[test]
@@ -716,11 +1031,26 @@ mod tests {
         let mut pool = InternPool::new();
         let s1 = pool.intern("مرحبا");
         let s2 = pool.intern("عالم");
-        let body = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
-        let lit1 = arena.alloc(Node::StringLiteral { value: s1, span: sp() });
-        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
-        let lit2 = arena.alloc(Node::StringLiteral { value: s2, span: sp() });
-        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 1,
+            span: sp(),
+        });
+        let lit1 = arena.alloc(Node::StringLiteral {
+            value: s1,
+            span: sp(),
+        });
+        let pat1 = arena.alloc(Node::PatternLiteral {
+            value: lit1,
+            span: sp(),
+        });
+        let lit2 = arena.alloc(Node::StringLiteral {
+            value: s2,
+            span: sp(),
+        });
+        let pat2 = arena.alloc(Node::PatternLiteral {
+            value: lit2,
+            span: sp(),
+        });
         let branches = vec![
             crate::ast_arena::ConditionalBranch {
                 kind: ConditionalBranchKind::Pattern(pat1),
@@ -731,10 +1061,13 @@ mod tests {
                 consequence: body,
             },
         ];
-        let diagnostics = check_match_conditional(
-            &ArenaTypeKind::Str, &branches, false, &arena, &pool,
+        let diagnostics =
+            check_match_conditional(&ArenaTypeKind::Str, &branches, false, &arena, &pool);
+        assert_eq!(
+            diagnostics.len(),
+            1,
+            "string match without wildcard should error"
         );
-        assert_eq!(diagnostics.len(), 1, "string match without wildcard should error");
     }
 
     #[test]
@@ -742,11 +1075,26 @@ mod tests {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
         let s = pool.intern("foo");
-        let body = arena.alloc(Node::NumberLiteral { value: 0, span: sp() });
-        let lit1 = arena.alloc(Node::StringLiteral { value: s, span: sp() });
-        let pat1 = arena.alloc(Node::PatternLiteral { value: lit1, span: sp() });
-        let lit2 = arena.alloc(Node::StringLiteral { value: s, span: sp() });
-        let pat2 = arena.alloc(Node::PatternLiteral { value: lit2, span: sp() });
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 0,
+            span: sp(),
+        });
+        let lit1 = arena.alloc(Node::StringLiteral {
+            value: s,
+            span: sp(),
+        });
+        let pat1 = arena.alloc(Node::PatternLiteral {
+            value: lit1,
+            span: sp(),
+        });
+        let lit2 = arena.alloc(Node::StringLiteral {
+            value: s,
+            span: sp(),
+        });
+        let pat2 = arena.alloc(Node::PatternLiteral {
+            value: lit2,
+            span: sp(),
+        });
         let w_pat = arena.alloc(Node::PatternWildcard { span: sp() });
         let branches = vec![
             crate::ast_arena::ConditionalBranch {
@@ -762,28 +1110,37 @@ mod tests {
                 consequence: body,
             },
         ];
-        let diagnostics = check_match_conditional(
-            &ArenaTypeKind::Str, &branches, false, &arena, &pool,
+        let diagnostics =
+            check_match_conditional(&ArenaTypeKind::Str, &branches, false, &arena, &pool);
+        assert_eq!(
+            diagnostics.len(),
+            1,
+            "duplicate string in conditional should error"
         );
-        assert_eq!(diagnostics.len(), 1, "duplicate string in conditional should error");
     }
 
     #[test]
     fn bool_incomplete_conditional_exhaustiveness() {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
-        let body = arena.alloc(Node::NumberLiteral { value: 1, span: sp() });
-        let t_lit = arena.alloc(Node::BoolLiteral { value: true, span: sp() });
-        let t_pat = arena.alloc(Node::PatternLiteral { value: t_lit, span: sp() });
-        let branches = vec![
-            crate::ast_arena::ConditionalBranch {
-                kind: ConditionalBranchKind::Pattern(t_pat),
-                consequence: body,
-            },
-        ];
-        let diagnostics = check_match_conditional(
-            &ArenaTypeKind::Boolean, &branches, false, &arena, &pool,
-        );
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 1,
+            span: sp(),
+        });
+        let t_lit = arena.alloc(Node::BoolLiteral {
+            value: true,
+            span: sp(),
+        });
+        let t_pat = arena.alloc(Node::PatternLiteral {
+            value: t_lit,
+            span: sp(),
+        });
+        let branches = vec![crate::ast_arena::ConditionalBranch {
+            kind: ConditionalBranchKind::Pattern(t_pat),
+            consequence: body,
+        }];
+        let diagnostics =
+            check_match_conditional(&ArenaTypeKind::Boolean, &branches, false, &arena, &pool);
         assert_eq!(diagnostics.len(), 1, "bool match missing arm should error");
     }
 }

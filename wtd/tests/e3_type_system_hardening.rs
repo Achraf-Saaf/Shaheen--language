@@ -33,8 +33,13 @@ fn must_fail_with(src: &str, label: &str, needle: &str) {
     let e = type_err(src);
     assert!(e.is_some(), "{}: expected error but got OK: {}", label, src);
     let msg = e.unwrap();
-    assert!(msg.contains(needle),
-        "{}: expected '{}' in error but got: {}", label, needle, msg);
+    assert!(
+        msg.contains(needle),
+        "{}: expected '{}' in error but got: {}",
+        label,
+        needle,
+        msg
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -104,11 +109,7 @@ fn e3_c1_num_add_str_rejected() {
 
 #[test]
 fn e3_c1_str_sub_rejected() {
-    must_fail_with(
-        "متغير س = \"أ\" - \"ب\"",
-        "str - str",
-        "تطلب أرقاماً",
-    );
+    must_fail_with("متغير س = \"أ\" - \"ب\"", "str - str", "تطلب أرقاماً");
 }
 
 #[test]
@@ -429,18 +430,12 @@ fn e3_c8_return_bool_and_ok() {
 
 #[test]
 fn e3_c8_return_str_mul_rejected() {
-    must_fail(
-        "دالة foo() -> نص { ارجع \"أ\" * 2 }",
-        "return str * num",
-    );
+    must_fail("دالة foo() -> نص { ارجع \"أ\" * 2 }", "return str * num");
 }
 
 #[test]
 fn e3_c8_return_bool_neg_rejected() {
-    must_fail(
-        "دالة foo() -> منطق { ارجع -صحيح }",
-        "return -bool",
-    );
+    must_fail("دالة foo() -> منطق { ارجع -صحيح }", "return -bool");
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -734,10 +729,7 @@ fn e3_c19_num_result_used_as_bool_rejected() {
 
 #[test]
 fn e3_c19_bool_result_used_as_num_rejected() {
-    must_fail(
-        "متغير س: عدد = 1 == 2",
-        "bool assigned to num",
-    );
+    must_fail("متغير س: عدد = 1 == 2", "bool assigned to num");
 }
 
 // ═══════════════════════════════════════════════════════════════════════

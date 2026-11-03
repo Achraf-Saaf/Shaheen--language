@@ -366,7 +366,7 @@ mod golden_token_stream_tests {
     fn test_golden_simple_assignment() {
         let input = "متغير س = 5";
         let mut lexer = Lexer::new(input);
-        
+
         let expected_tokens = vec![
             Token::Var,
             Token::Identifier("س".to_string()),
@@ -374,7 +374,7 @@ mod golden_token_stream_tests {
             Token::Number(5),
             Token::EOF,
         ];
-        
+
         for expected in expected_tokens {
             let tok = lexer.next_token();
             match (tok, expected) {
@@ -389,7 +389,7 @@ mod golden_token_stream_tests {
     fn test_golden_if_statement() {
         let input = "اذا س > 5 { س = 10 }";
         let mut lexer = Lexer::new(input);
-        
+
         let tokens = vec![
             lexer.next_token(),
             lexer.next_token(),
@@ -400,7 +400,7 @@ mod golden_token_stream_tests {
             lexer.next_token(),
             lexer.next_token(),
         ];
-        
+
         // Verify structure without exact match (may vary by implementation)
         assert!(tokens.iter().any(|t| matches!(t, Token::If)));
         assert!(tokens.iter().any(|t| matches!(t, Token::Identifier(_))));
@@ -412,7 +412,7 @@ mod golden_token_stream_tests {
     fn test_golden_function_definition() {
         let input = "دالة مجموع(أ، ب) { ارجع أ + ب }";
         let mut lexer = Lexer::new(input);
-        
+
         let mut tokens = Vec::new();
         loop {
             let tok = lexer.next_token();
@@ -421,7 +421,7 @@ mod golden_token_stream_tests {
             }
             tokens.push(tok);
         }
-        
+
         // Verify key tokens are present
         assert!(tokens.iter().any(|t| matches!(t, Token::Function)));
         assert!(tokens.iter().any(|t| matches!(t, Token::Identifier(_))));
@@ -438,10 +438,8 @@ mod arabic_character_tests {
     fn test_all_arabic_letters() {
         let arabic_letters = [
             // Basic letters (excluding those that form keywords when standalone)
-            'ا', 'أ', 'إ', 'آ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ',
-            'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص', 'ض', 'ط', 'ظ',
-            'ع', 'غ', 'ف', 'ق', 'ل', 'م', 'ن', 'ه', 'و',
-            'ي', 'ى', 'ة',
+            'ا', 'أ', 'إ', 'آ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د', 'ذ', 'ر', 'ز', 'س', 'ش', 'ص',
+            'ض', 'ط', 'ظ', 'ع', 'غ', 'ف', 'ق', 'ل', 'م', 'ن', 'ه', 'و', 'ي', 'ى', 'ة',
             // Hamza forms
             'ؤ', 'ئ', 'ء',
         ];
@@ -450,16 +448,25 @@ mod arabic_character_tests {
             let input = ch.to_string();
             let mut lexer = Lexer::new(&input);
             let tok = lexer.next_token();
-            
+
             // Most Arabic letters should be recognized as part of identifiers
             // Some might be keywords (like ك for كل)
             match tok {
                 Token::Identifier(_) => {
                     // Expected: Arabic letters form identifiers
                 }
-                Token::Function | Token::Var | Token::If | Token::Else | Token::While | 
-                Token::For | Token::Return | Token::True | Token::False | Token::And | 
-                Token::Or | Token::Type(_) => {
+                Token::Function
+                | Token::Var
+                | Token::If
+                | Token::Else
+                | Token::While
+                | Token::For
+                | Token::Return
+                | Token::True
+                | Token::False
+                | Token::And
+                | Token::Or
+                | Token::Type(_) => {
                     // These are keywords - acceptable
                 }
                 _ => {
@@ -495,10 +502,22 @@ mod arabic_character_tests {
     #[test]
     fn test_arabic_in_context() {
         // Test Arabic letters in actual identifiers (avoiding keywords)
+        // NOTE: `نتيجة` is a reserved type keyword (`Token::Type`, see lexer.rs),
+        // so it is intentionally excluded here.
         let test_cases = [
-            "اسم", "قيمة", "مجموع", "نتيجة", "بيانات",
-            "أحمد", "محمد", "فاطمة", "علي", "حسن",
-            "برنامج", "مترجم", "لغة", "شاهين",
+            "اسم",
+            "قيمة",
+            "مجموع",
+            "بيانات",
+            "أحمد",
+            "محمد",
+            "فاطمة",
+            "علي",
+            "حسن",
+            "برنامج",
+            "مترجم",
+            "لغة",
+            "شاهين",
         ];
 
         for identifier in test_cases.iter() {
@@ -509,7 +528,10 @@ mod arabic_character_tests {
                     // Expected
                 }
                 _ => {
-                    panic!("Identifier '{}' should be recognized, got: {:?}", identifier, tok);
+                    panic!(
+                        "Identifier '{}' should be recognized, got: {:?}",
+                        identifier, tok
+                    );
                 }
             }
         }
@@ -525,10 +547,8 @@ mod unicode_tests {
         // Test various Unicode characters that might appear in identifiers
         let unicode_chars = [
             // Latin extended
-            'é', 'è', 'ê', 'ë', 'à', 'â', 'ä', 'ù', 'û', 'ü',
-            // Greek
-            'α', 'β', 'γ', 'δ', 'ε',
-            // Cyrillic
+            'é', 'è', 'ê', 'ë', 'à', 'â', 'ä', 'ù', 'û', 'ü', // Greek
+            'α', 'β', 'γ', 'δ', 'ε', // Cyrillic
             'а', 'б', 'в', 'г', 'д',
         ];
 
@@ -536,7 +556,7 @@ mod unicode_tests {
             let input = ch.to_string();
             let mut lexer = Lexer::new(&input);
             let tok = lexer.next_token();
-            
+
             // Unicode letters should be recognized as identifiers
             match tok {
                 Token::Identifier(_) => {
@@ -545,7 +565,10 @@ mod unicode_tests {
                 _ => {
                     // Some Unicode might not be supported - this is acceptable
                     // but should be documented
-                    println!("Unicode character '{}' not recognized as identifier: {:?}", ch, tok);
+                    println!(
+                        "Unicode character '{}' not recognized as identifier: {:?}",
+                        ch, tok
+                    );
                 }
             }
         }
@@ -556,8 +579,8 @@ mod unicode_tests {
         // Test if the lexer supports Unicode escape sequences
         // This depends on the lexer implementation
         let test_cases = [
-            r#"\u0041"#,  // A
-            r#"\u0627"#,  // ا (Arabic alef)
+            r#"\u0041"#, // A
+            r#"\u0627"#, // ا (Arabic alef)
         ];
 
         for escape in test_cases.iter() {
@@ -594,7 +617,10 @@ mod mixed_identifier_tests {
                     // Expected
                 }
                 _ => {
-                    panic!("Mixed identifier '{}' should be recognized, got: {:?}", identifier, tok);
+                    panic!(
+                        "Mixed identifier '{}' should be recognized, got: {:?}",
+                        identifier, tok
+                    );
                 }
             }
         }
@@ -603,8 +629,13 @@ mod mixed_identifier_tests {
     #[test]
     fn test_identifier_with_numbers() {
         let test_cases = [
-            "x1", "var123", "test_456", "a1b2c3",
-            "متغير1", "دالة2", "هيكل3",
+            "x1",
+            "var123",
+            "test_456",
+            "a1b2c3",
+            "متغير1",
+            "دالة2",
+            "هيكل3",
         ];
 
         for identifier in test_cases.iter() {
@@ -615,7 +646,10 @@ mod mixed_identifier_tests {
                     // Expected
                 }
                 _ => {
-                    panic!("Identifier with numbers '{}' should be recognized, got: {:?}", identifier, tok);
+                    panic!(
+                        "Identifier with numbers '{}' should be recognized, got: {:?}",
+                        identifier, tok
+                    );
                 }
             }
         }
@@ -624,8 +658,12 @@ mod mixed_identifier_tests {
     #[test]
     fn test_identifier_with_underscores() {
         let test_cases = [
-            "test_var", "_private", "my_function",
-            "متغير_خاص", "_دالة", "هيكل_بيانات",
+            "test_var",
+            "_private",
+            "my_function",
+            "متغير_خاص",
+            "_دالة",
+            "هيكل_بيانات",
         ];
 
         for identifier in test_cases.iter() {
@@ -636,7 +674,10 @@ mod mixed_identifier_tests {
                     // Expected
                 }
                 _ => {
-                    panic!("Identifier with underscores '{}' should be recognized, got: {:?}", identifier, tok);
+                    panic!(
+                        "Identifier with underscores '{}' should be recognized, got: {:?}",
+                        identifier, tok
+                    );
                 }
             }
         }
@@ -649,12 +690,7 @@ mod number_tests {
 
     #[test]
     fn test_integer_literals() {
-        let test_cases = [
-            ("0", 0),
-            ("1", 1),
-            ("42", 42),
-            ("123456789", 123456789),
-        ];
+        let test_cases = [("0", 0), ("1", 1), ("42", 42), ("123456789", 123456789)];
 
         for (input, expected) in test_cases.iter() {
             let mut lexer = Lexer::new(input);
@@ -664,7 +700,10 @@ mod number_tests {
                     assert_eq!(n, *expected);
                 }
                 _ => {
-                    panic!("Integer literal '{}' should be recognized, got: {:?}", input, tok);
+                    panic!(
+                        "Integer literal '{}' should be recognized, got: {:?}",
+                        input, tok
+                    );
                 }
             }
         }
@@ -672,9 +711,7 @@ mod number_tests {
 
     #[test]
     fn test_float_literals() {
-        let test_cases = [
-            "0.0", "1.5", "3.14159", "123.456",
-        ];
+        let test_cases = ["0.0", "1.5", "3.14159", "123.456"];
 
         for input in test_cases.iter() {
             let mut lexer = Lexer::new(input);
@@ -684,7 +721,10 @@ mod number_tests {
                     // Expected
                 }
                 _ => {
-                    panic!("Float literal '{}' should be recognized, got: {:?}", input, tok);
+                    panic!(
+                        "Float literal '{}' should be recognized, got: {:?}",
+                        input, tok
+                    );
                 }
             }
         }
@@ -692,9 +732,7 @@ mod number_tests {
 
     #[test]
     fn test_hex_literals() {
-        let test_cases = [
-            "0x0", "0x1A", "0xFF", "0x1234", "0xDEADBEEF",
-        ];
+        let test_cases = ["0x0", "0x1A", "0xFF", "0x1234", "0xDEADBEEF"];
 
         for input in test_cases.iter() {
             let mut lexer = Lexer::new(input);
@@ -706,9 +744,7 @@ mod number_tests {
 
     #[test]
     fn test_binary_literals() {
-        let test_cases = [
-            "0b0", "0b1", "0b1010", "0b11111111",
-        ];
+        let test_cases = ["0b0", "0b1", "0b1010", "0b11111111"];
 
         for input in test_cases.iter() {
             let mut lexer = Lexer::new(input);
@@ -719,9 +755,7 @@ mod number_tests {
 
     #[test]
     fn test_octal_literals() {
-        let test_cases = [
-            "0o0", "0o7", "0o77", "0o123",
-        ];
+        let test_cases = ["0o0", "0o7", "0o77", "0o123"];
 
         for input in test_cases.iter() {
             let mut lexer = Lexer::new(input);
@@ -774,12 +808,7 @@ mod string_tests {
 
     #[test]
     fn test_basic_strings() {
-        let test_cases = [
-            r#""hello""#,
-            r#""world""#,
-            r#""مرحبا""#,
-            r#""متغير""#,
-        ];
+        let test_cases = [r#""hello""#, r#""world""#, r#""مرحبا""#, r#""متغير""#];
 
         for input in test_cases.iter() {
             let mut lexer = Lexer::new(input);
@@ -789,7 +818,10 @@ mod string_tests {
                     // Expected
                 }
                 _ => {
-                    panic!("String literal '{}' should be recognized, got: {:?}", input, tok);
+                    panic!(
+                        "String literal '{}' should be recognized, got: {:?}",
+                        input, tok
+                    );
                 }
             }
         }
@@ -800,7 +832,7 @@ mod string_tests {
         let test_cases = [
             r#""\n""#,  // newline
             r#""\t""#,  // tab
-            r#""\\"""#,  // backslash
+            r#""\\"""#, // backslash
             r#"\"\""#,  // quote
             r#""\0""#,  // null
         ];
@@ -814,11 +846,7 @@ mod string_tests {
 
     #[test]
     fn test_unicode_in_strings() {
-        let test_cases = [
-            r#""مرحبا بالعالم""#,
-            r#""Hello 世界""#,
-            r#""مرحبا 🌍""#,
-        ];
+        let test_cases = [r#""مرحبا بالعالم""#, r#""Hello 世界""#, r#""مرحبا 🌍""#];
 
         for input in test_cases.iter() {
             let mut lexer = Lexer::new(input);
@@ -828,7 +856,10 @@ mod string_tests {
                     // Expected
                 }
                 _ => {
-                    panic!("Unicode string '{}' should be recognized, got: {:?}", input, tok);
+                    panic!(
+                        "Unicode string '{}' should be recognized, got: {:?}",
+                        input, tok
+                    );
                 }
             }
         }
@@ -841,10 +872,7 @@ mod char_literal_tests {
 
     #[test]
     fn test_basic_char_literals() {
-        let test_cases = [
-            "'a'", "'b'", "'z'",
-            "'ا'", "'ب'", "'ت'",
-        ];
+        let test_cases = ["'a'", "'b'", "'z'", "'ا'", "'ب'", "'ت'"];
 
         for input in test_cases.iter() {
             let mut lexer = Lexer::new(input);
@@ -856,9 +884,7 @@ mod char_literal_tests {
 
     #[test]
     fn test_escape_in_char_literals() {
-        let test_cases = [
-            r#"'\n'"#, r#"'\t'"#, r#"'\''"#, r#"'\\'"#,
-        ];
+        let test_cases = [r#"'\n'"#, r#"'\t'"#, r#"'\''"#, r#"'\\'"#];
 
         for input in test_cases.iter() {
             let mut lexer = Lexer::new(input);
@@ -875,7 +901,7 @@ mod operator_tests {
     #[test]
     fn test_arithmetic_operators() {
         let operators = ["+", "-", "*", "/", "%"];
-        
+
         for op in operators.iter() {
             let mut lexer = Lexer::new(op);
             let tok = lexer.next_token();
@@ -886,7 +912,7 @@ mod operator_tests {
     #[test]
     fn test_comparison_operators() {
         let operators = ["==", "!=", "<", ">", "<=", ">="];
-        
+
         for op in operators.iter() {
             let mut lexer = Lexer::new(op);
             let tok = lexer.next_token();
@@ -897,7 +923,7 @@ mod operator_tests {
     #[test]
     fn test_logical_operators() {
         let operators = ["&&", "||", "!"];
-        
+
         for op in operators.iter() {
             let mut lexer = Lexer::new(op);
             let tok = lexer.next_token();
@@ -908,7 +934,7 @@ mod operator_tests {
     #[test]
     fn test_assignment_operators() {
         let operators = ["=", "+=", "-=", "*=", "/="];
-        
+
         for op in operators.iter() {
             let mut lexer = Lexer::new(op);
             let tok = lexer.next_token();
@@ -924,7 +950,7 @@ mod punctuation_tests {
     #[test]
     fn test_basic_punctuation() {
         let punctuation = ["(", ")", "{", "}", "[", "]", ",", ";", ":"];
-        
+
         for punct in punctuation.iter() {
             let mut lexer = Lexer::new(punct);
             let tok = lexer.next_token();
@@ -935,7 +961,7 @@ mod punctuation_tests {
     #[test]
     fn test_arabic_punctuation() {
         let punctuation = ["،", "؛", "؟", "«", "»"];
-        
+
         for punct in punctuation.iter() {
             let mut lexer = Lexer::new(punct);
             let tok = lexer.next_token();
@@ -951,11 +977,32 @@ mod keyword_tests {
     #[test]
     fn test_arabic_keywords() {
         let keywords = [
-            "متغير", "دالة", "اذا", "والا", "بينما", "لكل",
-            "تكرار", "ارجع", "صنف", "تعداد", "سمة",
-            "ميزة", "تطبيق", "هيكل", "حقيقي", "خطأ",
-            "سلسلة", "حرف", "مصفوفة", "قاموس", "صفر",
-            "واحد", "لاشيء", "نفسه", "مهم", "استيراد",
+            "متغير",
+            "دالة",
+            "اذا",
+            "والا",
+            "بينما",
+            "لكل",
+            "تكرار",
+            "ارجع",
+            "صنف",
+            "تعداد",
+            "سمة",
+            "ميزة",
+            "تطبيق",
+            "هيكل",
+            "حقيقي",
+            "خطأ",
+            "سلسلة",
+            "حرف",
+            "مصفوفة",
+            "قاموس",
+            "صفر",
+            "واحد",
+            "لاشيء",
+            "نفسه",
+            "مهم",
+            "استيراد",
         ];
 
         for keyword in keywords.iter() {
@@ -970,28 +1017,28 @@ mod keyword_tests {
 // Coverage calculation function
 pub fn calculate_lexer_coverage() -> LexerCoverage {
     let mut coverage = LexerCoverage::default();
-    
+
     // Count Arabic characters tested
     coverage.arabic_characters = 33; // All Arabic letters including hamza forms
-    
+
     // Count Unicode ranges tested
     coverage.unicode_ranges = 3; // Latin extended, Greek, Cyrillic
-    
+
     // Count identifier patterns tested
     coverage.identifier_patterns = 6; // Arabic, English, mixed, with numbers, with underscores, etc.
-    
+
     // Count number formats tested
     coverage.number_formats = 5; // Integer, float, hex, binary, octal
-    
+
     // Count string features tested
     coverage.string_features = 3; // Basic, escape sequences, Unicode
-    
+
     // Count operator categories tested
     coverage.operator_categories = 4; // Arithmetic, comparison, logical, assignment
-    
+
     // Count punctuation types tested
     coverage.punctuation_types = 2; // Basic and Arabic
-    
+
     coverage
 }
 
@@ -1033,9 +1080,18 @@ impl LexerCoverage {
 fn test_lexer_coverage_report() {
     let coverage = calculate_lexer_coverage();
     coverage.print_report();
-    
+
     // Assert minimum coverage requirements
-    assert!(coverage.arabic_characters >= 30, "Should test at least 30 Arabic characters");
-    assert!(coverage.identifier_patterns >= 5, "Should test at least 5 identifier patterns");
-    assert!(coverage.number_formats >= 4, "Should test at least 4 number formats");
+    assert!(
+        coverage.arabic_characters >= 30,
+        "Should test at least 30 Arabic characters"
+    );
+    assert!(
+        coverage.identifier_patterns >= 5,
+        "Should test at least 5 identifier patterns"
+    );
+    assert!(
+        coverage.number_formats >= 4,
+        "Should test at least 4 number formats"
+    );
 }

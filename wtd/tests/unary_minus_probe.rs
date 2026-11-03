@@ -59,7 +59,10 @@ fn unary_minus_probe_08_func_return_neg() {
 
 #[test]
 fn unary_minus_probe_09_while() {
-    probe("while -5 < 0", "متغير س = 0\nبينما -5 < 0 {\n    س = س + 1\n}");
+    probe(
+        "while -5 < 0",
+        "متغير س = 0\nبينما -5 < 0 {\n    س = س + 1\n}",
+    );
 }
 
 #[test]

@@ -34,11 +34,31 @@ pub const E_INVALID_OPERATION: u16 = 17;
 
 /// The full C2 diagnostic code table: (code, category, role).
 pub const C2_CODE_TABLE: &[(u16, DiagnosticCategory, &str)] = &[
-    (E_NOT_CONST, DiagnosticCategory::Type, "not a const expression"),
-    (E_OVERFLOW, DiagnosticCategory::Type, "u64 overflow/underflow"),
-    (E_DIVISION_BY_ZERO, DiagnosticCategory::Type, "division/remainder by zero"),
-    (E_UNKNOWN_NAME, DiagnosticCategory::Type, "unknown name in const expression"),
-    (E_INVALID_OPERATION, DiagnosticCategory::Type, "type mismatch / invalid operation"),
+    (
+        E_NOT_CONST,
+        DiagnosticCategory::Type,
+        "not a const expression",
+    ),
+    (
+        E_OVERFLOW,
+        DiagnosticCategory::Type,
+        "u64 overflow/underflow",
+    ),
+    (
+        E_DIVISION_BY_ZERO,
+        DiagnosticCategory::Type,
+        "division/remainder by zero",
+    ),
+    (
+        E_UNKNOWN_NAME,
+        DiagnosticCategory::Type,
+        "unknown name in const expression",
+    ),
+    (
+        E_INVALID_OPERATION,
+        DiagnosticCategory::Type,
+        "type mismatch / invalid operation",
+    ),
 ];
 
 /// Map a `ConstError` produced by the const-eval engine to its stable code.
@@ -57,15 +77,11 @@ pub fn const_error_to_code(err: &ConstError) -> ErrorCode {
 /// Structured Arabic message for a `ConstError` (the contract text).
 pub fn const_error_message(err: &ConstError) -> String {
     match err {
-        ConstError::NotConstExpression => {
-            "التعبير ليس تعبيرًا ثابتًا (const expression)".to_string()
-        }
+        ConstError::NotConstExpression => "التعبير ليس تعبيرًا ثابتًا (const expression)".to_string(),
         ConstError::Overflow => {
             "تجاوز في النطاق غير الموقّع (u64) أثناء تقييم التعبير الثابت".to_string()
         }
-        ConstError::DivisionByZero => {
-            "القسمة أو باقي القسمة على صفر في تعبير ثابت".to_string()
-        }
+        ConstError::DivisionByZero => "القسمة أو باقي القسمة على صفر في تعبير ثابت".to_string(),
         ConstError::UnknownConstant(name) => {
             format!("اسم غير معرّف في تعبير ثابت: {}", name)
         }
@@ -153,7 +169,11 @@ mod tests {
             by_code.insert(code, const_error_message(&c));
         }
         let distinct: std::collections::HashSet<String> = by_code.values().cloned().collect();
-        assert_eq!(distinct.len(), by_code.len(), "each code must have its own message");
+        assert_eq!(
+            distinct.len(),
+            by_code.len(),
+            "each code must have its own message"
+        );
         // The E20017 pair shares the contract text.
         assert_eq!(
             const_error_message(&ConstError::InvalidOperation),

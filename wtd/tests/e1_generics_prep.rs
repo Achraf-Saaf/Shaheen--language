@@ -112,11 +112,23 @@ fn both_params_reach_arena() {
     let mut saw_fn = false;
     for (_id, node) in arena.iter() {
         if let Node::FunctionDeclaration { name, generics, .. } = node {
-            if *name != pool.intern("زوج") { continue; }
+            if *name != pool.intern("زوج") {
+                continue;
+            }
             saw_fn = true;
-            assert_eq!(generics.len(), 2, "silent param loss must stay fixed at Arena level");
-            assert_eq!(get_node_name(arena.get(generics[0])), Some(pool.intern("ت")));
-            assert_eq!(get_node_name(arena.get(generics[1])), Some(pool.intern("ص")));
+            assert_eq!(
+                generics.len(),
+                2,
+                "silent param loss must stay fixed at Arena level"
+            );
+            assert_eq!(
+                get_node_name(arena.get(generics[0])),
+                Some(pool.intern("ت"))
+            );
+            assert_eq!(
+                get_node_name(arena.get(generics[1])),
+                Some(pool.intern("ص"))
+            );
         }
     }
     assert!(saw_fn);
@@ -155,9 +167,16 @@ fn generic_fn_single_trait_bound() {
 fn generic_fn_multi_bounds_require_plus() {
     let program = parse("دالة مجموع<ت: قابل_للجمع + قابل_للطباعة>(أ: ت) -> ت { رجع أ }");
     let f = first_function(&program);
-    assert_eq!(f.type_params[0].bounds.len(), 2, "'+' separated bounds both captured");
+    assert_eq!(
+        f.type_params[0].bounds.len(),
+        2,
+        "'+' separated bounds both captured"
+    );
     assert_eq!(f.type_params[0].bounds[0].value, "قابل_للجمع");
-    assert_eq!(f.type_params[0].bounds[1].value, "قابل_للطباعه", "ة→ه folding applies to bounds too");
+    assert_eq!(
+        f.type_params[0].bounds[1].value, "قابل_للطباعه",
+        "ة→ه folding applies to bounds too"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -243,18 +262,30 @@ fn turbofish_generic_args_reach_arena() {
     let mut saw_call_with_args = false;
     for (_id, node) in arena.iter() {
         if let Node::CallExpression { generic_args, .. } = node {
-            if generic_args.is_empty() { continue; }
+            if generic_args.is_empty() {
+                continue;
+            }
             saw_call_with_args = true;
             assert_eq!(generic_args.len(), 1);
             match arena.get(generic_args[0]) {
                 Node::Identifier { name, .. } => {
-                    assert_eq!(*name, pool.intern("عدد"), "type-name text preserved verbatim");
+                    assert_eq!(
+                        *name,
+                        pool.intern("عدد"),
+                        "type-name text preserved verbatim"
+                    );
                 }
-                other => panic!("generic arg must be Identifier-named today, got {:?}", std::mem::discriminant(other)),
+                other => panic!(
+                    "generic arg must be Identifier-named today, got {:?}",
+                    std::mem::discriminant(other)
+                ),
             }
         }
     }
-    assert!(saw_call_with_args, "turbofish args must survive conversion into Arena");
+    assert!(
+        saw_call_with_args,
+        "turbofish args must survive conversion into Arena"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -310,9 +341,18 @@ fn conversion_fn_generics_reach_arena() {
                 continue;
             }
             saw_fn = true;
-            assert_eq!(generics.len(), 1, "FunctionDeclaration.generics must carry params");
+            assert_eq!(
+                generics.len(),
+                1,
+                "FunctionDeclaration.generics must carry params"
+            );
             match arena.get(generics[0]) {
-                Node::GenericParam { name, bounds, const_type, .. } => {
+                Node::GenericParam {
+                    name,
+                    bounds,
+                    const_type,
+                    ..
+                } => {
                     assert_eq!(*name, te, "GenericParam name must intern to 'ت'");
                     assert_eq!(bounds.len(), 1, "bound must be carried into arena");
                     if let Node::TypeAnnotation { name: bn, .. } = arena.get(bounds[0]) {
@@ -322,11 +362,17 @@ fn conversion_fn_generics_reach_arena() {
                     }
                     assert!(const_type.is_none(), "type param must not be const");
                 }
-                other => panic!("generics entry must be GenericParam, got {:?}", get_node_name(other)),
+                other => panic!(
+                    "generics entry must be GenericParam, got {:?}",
+                    get_node_name(other)
+                ),
             }
         }
     }
-    assert!(saw_fn, "converted FunctionDeclaration 'مجموع' not found in arena");
+    assert!(
+        saw_fn,
+        "converted FunctionDeclaration 'مجموع' not found in arena"
+    );
 }
 
 #[test]
@@ -353,5 +399,8 @@ fn conversion_struct_generics_reach_arena() {
             }
         }
     }
-    assert!(saw_struct, "converted StructDeclaration 'صندوق' not found in arena");
+    assert!(
+        saw_struct,
+        "converted StructDeclaration 'صندوق' not found in arena"
+    );
 }

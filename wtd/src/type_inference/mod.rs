@@ -4,40 +4,41 @@
 // C2.4 — Generic Type System
 // C2.5 — Pipeline Bridge
 
-pub mod error;
+pub mod constraint_gen;
 pub mod constraint_generator;
 pub mod constraint_solver;
+pub mod diagnostics;
+pub mod error;
+pub mod generics;
+pub mod integration_gates;
+pub mod integration_tests;
+pub mod pipeline_bridge;
+pub mod probe_tests;
 pub mod trait_aware_solver;
 pub mod trait_registry;
-pub mod generics;
 pub mod type_resolver;
-pub mod integration_tests;
-pub mod probe_tests;
-pub mod constraint_gen;
-pub mod pipeline_bridge;
-pub mod integration_gates;
-pub mod diagnostics;
 
-pub use error::{
-    CompoundType, ConstraintOrigin, PrimitiveType, TypeError, TypeConstraint, TypeTerm,
-    TypeVarKind,
-};
 pub use constraint_generator::{shahin_type_to_term, ConstraintGenerator};
 pub use constraint_solver::{ConstraintSolver, Solution};
-pub use trait_aware_solver::TraitAwareSolver;
-pub use trait_registry::{TraitRegistry, TraitDefinition, TraitMethodInfo, TraitResolution, AssociatedTypeEntry, build_std_trait_registry};
+pub use diagnostics::{
+    RelatedSpan, RelatedSpanStyle, SemanticClassification, TypeDiagnostic, TypeDiagnosticCode,
+};
+pub use error::{
+    CompoundType, ConstraintOrigin, PrimitiveType, TypeConstraint, TypeError, TypeTerm, TypeVarKind,
+};
 pub use generics::{
-    GenericContext, GenericSignature, GenericParamDecl, GenericSubstitution,
-    GenericBoundError, instantiate_type, check_generic_bounds,
+    check_generic_bounds, instantiate_type, GenericBoundError, GenericContext, GenericParamDecl,
+    GenericSignature, GenericSubstitution,
+};
+pub use pipeline_bridge::{
+    compare_facts, extract_new_facts, normalize_type_str, resolve_gen_result,
+    resolve_with_solution, term_to_shahin_type, CanonicalFact, ComparisonReport,
+    DiffClassification, ResolvedResult,
+};
+pub use probe_tests::{ProbeMatrix, ProbeResult};
+pub use trait_aware_solver::TraitAwareSolver;
+pub use trait_registry::{
+    build_std_trait_registry, AssociatedTypeEntry, TraitDefinition, TraitMethodInfo, TraitRegistry,
+    TraitResolution,
 };
 pub use type_resolver::TypeResolver;
-pub use probe_tests::{ProbeMatrix, ProbeResult};
-pub use pipeline_bridge::{
-    term_to_shahin_type, resolve_with_solution, resolve_gen_result,
-    ResolvedResult, CanonicalFact, ComparisonReport, DiffClassification,
-    compare_facts, extract_new_facts, normalize_type_str,
-};
-pub use diagnostics::{
-    TypeDiagnosticCode, TypeDiagnostic, SemanticClassification,
-    RelatedSpan, RelatedSpanStyle,
-};

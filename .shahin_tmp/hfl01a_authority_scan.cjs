@@ -1,0 +1,14 @@
+const fs=require('fs'),path=require('path');
+const root='A:\\wtd\\wtd';
+const {loadAll,normalizationPairs}=require(path.join(root,'shahin_ide/scripts/lexicon-sources.mjs'));
+const a=loadAll();
+const set=x=>new Set(x);
+const names=a.lexer.map(x=>x.word);
+const byToken={};for(const x of a.lexer)(byToken[x.token]??=[]).push(x.word);
+const normPairs=normalizationPairs();
+const farsi=names.filter(x=>/[\u06CC\u06A9]/u.test(x));
+const norm=s=>normPairs.reduce((v,[from,to])=>v.split(from).join(to),s);
+const normalizedGroups={};for(const w of names)(normalizedGroups[norm(w)]??=[]).push(w);
+const duplicateNorm=Object.entries(normalizedGroups).filter(([k,v])=>new Set(v).size>1).map(([k,v])=>({normalized:k,spellings:[...new Set(v)]}));
+const summary={lexerEntries:names.length,lexerUnique:new Set(names).size,tokenKinds:Object.fromEntries(Object.entries(byToken).map(([k,v])=>[k,{entries:v.length,unique:new Set(v).size,words:[...new Set(v)]}])),lsp:{keywordCount:a.lsp.keywords.length,typeCount:a.lsp.types.length,keywordOnly:a.lsp.keywords.filter(x=>!names.includes(x)),typesOnly:a.lsp.types.filter(x=>!names.includes(x))},semantic:{resolvedCount:a.sem.resolved.length,copyScalarCount:a.sem.copyScalars.length,resolvedNotInLsp:a.sem.resolved.filter(x=>!a.lsp.types.includes(x)),copyNotResolved:a.sem.copyScalars.filter(x=>!a.sem.resolved.includes(x))},attributes:a.attributes,builtinCount:a.builtins.length,stdlib:{fileCount:a.stdlib.files.length,nameCount:a.stdlib.names.length},optionResult:a.optionResult,normalizationPairs:normPairs,farsiKeywordSpellings:farsi,normalizedKeywordDuplicates:duplicateNorm};
+console.log(JSON.stringify(summary,null,2));

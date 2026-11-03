@@ -4,7 +4,6 @@ fn kv(key: &str, val: impl std::fmt::Display) -> String {
     format!("  \"{}\": {}", key, val)
 }
 
-
 fn kvf(key: &str, val: f64) -> String {
     if val == (val as i64) as f64 {
         format!("  \"{}\": {:.1}", key, val)
@@ -46,10 +45,19 @@ pub fn metrics_to_json(metrics: &CompilerMetrics) -> String {
 
     // Optimization
     lines.push(kv("opt_before_blocks", metrics.optimization.before_blocks));
-    lines.push(kv("opt_before_instr", metrics.optimization.before_instructions));
+    lines.push(kv(
+        "opt_before_instr",
+        metrics.optimization.before_instructions,
+    ));
     lines.push(kv("opt_after_blocks", metrics.optimization.after_blocks));
-    lines.push(kv("opt_after_instr", metrics.optimization.after_instructions));
-    lines.push(kvf("opt_instr_reduction_pct", metrics.optimization.instruction_reduction_pct()));
+    lines.push(kv(
+        "opt_after_instr",
+        metrics.optimization.after_instructions,
+    ));
+    lines.push(kvf(
+        "opt_instr_reduction_pct",
+        metrics.optimization.instruction_reduction_pct(),
+    ));
 
     lines.push("}".to_string());
 

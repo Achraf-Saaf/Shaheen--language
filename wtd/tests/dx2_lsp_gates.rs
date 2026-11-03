@@ -19,7 +19,10 @@ fn analyze(source: &str) -> Vec<ToolingDiagnostic> {
 }
 
 fn codes(diags: &[ToolingDiagnostic]) -> Vec<&str> {
-    diags.iter().map(|d| d.code.as_deref().unwrap_or("<none>")).collect()
+    diags
+        .iter()
+        .map(|d| d.code.as_deref().unwrap_or("<none>"))
+        .collect()
 }
 
 // ── 1/2/4/5: compiler diagnostics, UTF-16 Arabic, mixed lines ────────────
@@ -27,7 +30,12 @@ fn codes(diags: &[ToolingDiagnostic]) -> Vec<&str> {
 #[test]
 fn unknown_identifier_arabic_range() {
     let diags = analyze("متغير اسم = abc");
-    assert_eq!(diags.len(), 1, "expected exactly one diagnostic, got {:?}", codes(&diags));
+    assert_eq!(
+        diags.len(),
+        1,
+        "expected exactly one diagnostic, got {:?}",
+        codes(&diags)
+    );
     let d = &diags[0];
     assert_eq!(d.severity, ToolingSeverity::Error);
     assert_eq!(d.code.as_deref(), Some("E-UNKNOWN-NAME"));
@@ -49,7 +57,10 @@ fn type_mismatch_code() {
 #[test]
 fn syntax_error_has_position() {
     let diags = analyze("متغير س = ");
-    assert!(!diags.is_empty(), "malformed statement must be a syntax error");
+    assert!(
+        !diags.is_empty(),
+        "malformed statement must be a syntax error"
+    );
     let d = &diags[0];
     assert_eq!(d.code.as_deref(), Some("E-SYNTAX"));
     assert_eq!(d.range.start_line, 0);
@@ -87,7 +98,10 @@ fn utf16_emoji_double_unit_in_lint_channel() {
     let d = &diags[0];
     // Prefix `اطبع("🚀"); ` = 12 units, so `abc` starts at col 12.
     assert_eq!(d.range.start_line, 0);
-    assert_eq!(d.range.start_character, 12, "emoji must count as TWO UTF-16 units");
+    assert_eq!(
+        d.range.start_character, 12,
+        "emoji must count as TWO UTF-16 units"
+    );
 }
 
 // ── 6: multiple diagnostics, order preserved ─────────────────────────────
@@ -96,11 +110,18 @@ fn utf16_emoji_double_unit_in_lint_channel() {
 fn multiple_diagnostics_in_order() {
     let src = "متغير س1 = abc\nمتغير س2 = def";
     let diags = analyze(src);
-    assert!(diags.len() >= 2, "two unknown identifiers must both be reported: {:?}", codes(&diags));
+    assert!(
+        diags.len() >= 2,
+        "two unknown identifiers must both be reported: {:?}",
+        codes(&diags)
+    );
     assert_eq!(diags[0].range.start_line, 0);
     assert_eq!(diags[1].range.start_line, 1);
     assert!(diags[0].range.start_line < diags[1].range.start_line);
-    assert!(diags.iter().all(|d| d.code.is_some()), "every diagnostic must carry a stable code");
+    assert!(
+        diags.iter().all(|d| d.code.is_some()),
+        "every diagnostic must carry a stable code"
+    );
 }
 
 // ── 8: ownership diagnostics with real positions ─────────────────────────
@@ -118,11 +139,21 @@ fn use_after_move_positioned() {
         "}",
     );
     let diags = analyze(src);
-    assert!(!diags.is_empty(), "use-after-move must be reported: {:?}", codes(&diags));
+    assert!(
+        !diags.is_empty(),
+        "use-after-move must be reported: {:?}",
+        codes(&diags)
+    );
     let d = &diags[0];
     assert_eq!(d.code.as_deref(), Some("E-USE-AFTER-MOVE"));
-    assert_eq!(d.range.start_line, 4, "error must point at the `طابق س` line (0-based)");
-    assert!(d.range.start_character >= 7, "must underline `س` in the match line");
+    assert_eq!(
+        d.range.start_line, 4,
+        "error must point at the `طابق س` line (0-based)"
+    );
+    assert!(
+        d.range.start_character >= 7,
+        "must underline `س` in the match line"
+    );
 }
 
 #[test]
@@ -135,10 +166,17 @@ fn borrow_conflict_positioned() {
         "}",
     );
     let diags = analyze(src);
-    assert!(!diags.is_empty(), "borrow conflict must be reported: {:?}", codes(&diags));
+    assert!(
+        !diags.is_empty(),
+        "borrow conflict must be reported: {:?}",
+        codes(&diags)
+    );
     let d = &diags[0];
     assert_eq!(d.code.as_deref(), Some("E-BORROW-CONFLICT"));
-    assert_eq!(d.range.start_line, 3, "error must point at the mutation line (0-based)");
+    assert_eq!(
+        d.range.start_line, 3,
+        "error must point at the mutation line (0-based)"
+    );
 }
 
 #[test]
@@ -155,14 +193,21 @@ fn ownership_message_is_arabic_and_names_variable() {
     );
     let diags = analyze(src);
     assert!(!diags.is_empty());
-    assert!(diags[0].message.contains('س'), "message must name the moved variable: {}", diags[0].message);
+    assert!(
+        diags[0].message.contains('س'),
+        "message must name the moved variable: {}",
+        diags[0].message
+    );
 }
 
 // ── 9: valid code ⇒ empty diagnostics (clear stale) ──────────────────────
 
 #[test]
 fn valid_source_is_empty() {
-    assert!(analyze("متغير س = 5").is_empty(), "valid code must produce no diagnostics");
+    assert!(
+        analyze("متغير س = 5").is_empty(),
+        "valid code must produce no diagnostics"
+    );
     assert!(analyze("دالة foo() {\n    متغير س = 1 + 2\n}").is_empty());
 }
 
@@ -176,11 +221,17 @@ fn workspace_incremental_update_clears_stale() {
 
     ws.document_opened(uri.to_string(), "متغير اسم = abc".to_string());
     let bad = ws.diagnostics_for(uri);
-    assert!(!bad.is_empty(), "open with an error must publish diagnostics");
+    assert!(
+        !bad.is_empty(),
+        "open with an error must publish diagnostics"
+    );
 
     ws.document_changed(uri.to_string(), "متغير س = 5".to_string());
     let good = ws.diagnostics_for(uri);
-    assert!(good.is_empty(), "fixing the code must clear stale diagnostics (publish [])");
+    assert!(
+        good.is_empty(),
+        "fixing the code must clear stale diagnostics (publish [])"
+    );
 
     ws.document_closed(uri);
     assert!(ws.diagnostics_for(uri).is_empty());
@@ -192,7 +243,10 @@ fn workspace_incremental_update_clears_stale() {
 fn check_for_lsp_uses_lint_channel() {
     let result = shahin::check_for_lsp("متغير اسم = abc").unwrap();
     assert_eq!(result.diagnostics.len(), 1);
-    assert_eq!(result.diagnostics[0].code.as_deref(), Some("E-UNKNOWN-NAME"));
+    assert_eq!(
+        result.diagnostics[0].code.as_deref(),
+        Some("E-UNKNOWN-NAME")
+    );
 
     let clean = shahin::check_for_lsp("متغير س = 5").unwrap();
     assert!(clean.diagnostics.is_empty());

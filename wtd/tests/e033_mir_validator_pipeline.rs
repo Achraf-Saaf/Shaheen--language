@@ -24,7 +24,13 @@ use shahin::source_manager::FileId;
 
 /// Full pipeline: Shahin source → Arena → MIR → validate.
 /// Returns (functions, validation_results, mir_errors).
-fn pipeline_validate(source: &str) -> (Vec<shahin::mir::MirFunction>, Vec<(Option<String>, shahin::mir_validator::MirValidationResult)>, Vec<String>) {
+fn pipeline_validate(
+    source: &str,
+) -> (
+    Vec<shahin::mir::MirFunction>,
+    Vec<(Option<String>, shahin::mir_validator::MirValidationResult)>,
+    Vec<String>,
+) {
     let source = source.to_owned();
     shahin::with_compiler_stack(move || {
         let lexer = Lexer::new(&source);
@@ -62,7 +68,8 @@ fn e033_pipeline_empty_function() {
     assert!(errors.is_empty(), "No MIR errors: {:?}", errors);
     assert!(!functions.is_empty(), "Should produce MIR");
     for (name, result) in &results {
-        assert!(result.valid,
+        assert!(
+            result.valid,
             "Validator rejected '{}': {:?}",
             name.as_deref().unwrap_or("<unnamed>"),
             result.errors
@@ -83,7 +90,8 @@ fn e033_pipeline_arithmetic() {
     assert!(errors.is_empty(), "No MIR errors: {:?}", errors);
     assert!(!functions.is_empty());
     for (name, result) in &results {
-        assert!(result.valid,
+        assert!(
+            result.valid,
             "Validator rejected '{}': {:?}",
             name.as_deref().unwrap_or("<unnamed>"),
             result.errors
@@ -94,7 +102,7 @@ fn e033_pipeline_arithmetic() {
 #[test]
 fn e033_pipeline_control_flow() {
     let source = r#"
-        دالة فحص(س) {
+        دالة فحص(س: عدد) {
             اذا س > 0 {
                 اطبع("موجب")
             } والا {
@@ -106,7 +114,8 @@ fn e033_pipeline_control_flow() {
     assert!(errors.is_empty(), "No MIR errors: {:?}", errors);
     assert!(!functions.is_empty());
     for (name, result) in &results {
-        assert!(result.valid,
+        assert!(
+            result.valid,
             "Validator rejected '{}': {:?}",
             name.as_deref().unwrap_or("<unnamed>"),
             result.errors
@@ -128,7 +137,8 @@ fn e033_pipeline_loop() {
     assert!(errors.is_empty(), "No MIR errors: {:?}", errors);
     assert!(!functions.is_empty());
     for (name, result) in &results {
-        assert!(result.valid,
+        assert!(
+            result.valid,
             "Validator rejected '{}': {:?}",
             name.as_deref().unwrap_or("<unnamed>"),
             result.errors
@@ -150,7 +160,8 @@ fn e033_pipeline_function_call() {
     assert!(errors.is_empty(), "No MIR errors: {:?}", errors);
     assert!(!functions.is_empty());
     for (name, result) in &results {
-        assert!(result.valid,
+        assert!(
+            result.valid,
             "Validator rejected '{}': {:?}",
             name.as_deref().unwrap_or("<unnamed>"),
             result.errors
@@ -161,7 +172,7 @@ fn e033_pipeline_function_call() {
 #[test]
 fn e033_pipeline_switch() {
     let source = r#"
-        دالة اختبار(س) {
+        دالة اختبار(س: عدد) {
             اختر (س) {
                 حالة 1 {
                     اطبع("واحد")
@@ -179,7 +190,8 @@ fn e033_pipeline_switch() {
     assert!(errors.is_empty(), "No MIR errors: {:?}", errors);
     assert!(!functions.is_empty());
     for (name, result) in &results {
-        assert!(result.valid,
+        assert!(
+            result.valid,
             "Validator rejected '{}': {:?}",
             name.as_deref().unwrap_or("<unnamed>"),
             result.errors
@@ -203,9 +215,13 @@ fn e033_pipeline_multi_function() {
     "#;
     let (functions, results, errors) = pipeline_validate(source);
     assert!(errors.is_empty(), "No MIR errors: {:?}", errors);
-    assert!(functions.len() >= 2, "Should produce multiple MIR functions");
+    assert!(
+        functions.len() >= 2,
+        "Should produce multiple MIR functions"
+    );
     for (name, result) in &results {
-        assert!(result.valid,
+        assert!(
+            result.valid,
             "Validator rejected '{}': {:?}",
             name.as_deref().unwrap_or("<unnamed>"),
             result.errors
@@ -228,7 +244,8 @@ fn e033_pipeline_nested_struct() {
     assert!(errors.is_empty(), "No MIR errors: {:?}", errors);
     assert!(!functions.is_empty());
     for (name, result) in &results {
-        assert!(result.valid,
+        assert!(
+            result.valid,
             "Validator rejected '{}': {:?}",
             name.as_deref().unwrap_or("<unnamed>"),
             result.errors

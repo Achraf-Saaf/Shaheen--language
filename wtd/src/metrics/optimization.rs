@@ -33,13 +33,17 @@ impl OptimizationReport {
         }
     }
     pub fn instruction_reduction_pct(&self) -> f64 {
-        if self.before_instructions == 0 { return 0.0; }
+        if self.before_instructions == 0 {
+            return 0.0;
+        }
         ((self.before_instructions - self.after_instructions) as f64
-            / self.before_instructions as f64) * 100.0
+            / self.before_instructions as f64)
+            * 100.0
     }
     pub fn block_reduction_pct(&self) -> f64 {
-        if self.before_blocks == 0 { return 0.0; }
-        ((self.before_blocks - self.after_blocks) as f64
-            / self.before_blocks as f64) * 100.0
+        if self.before_blocks == 0 {
+            return 0.0;
+        }
+        ((self.before_blocks - self.after_blocks) as f64 / self.before_blocks as f64) * 100.0
     }
 }

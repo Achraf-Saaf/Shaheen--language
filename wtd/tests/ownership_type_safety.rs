@@ -11,10 +11,10 @@
 //! - Return type safety
 //! - Trait bounds safety
 
-use std::collections::HashMap;
 use shahin::intern::{InternPool, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 fn run_ownership_pass(source: &str) -> OwnershipPass {
     let lexer = shahin::lexer::Lexer::new(source);
@@ -33,7 +33,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -64,7 +66,7 @@ fn type_basic_assignment() {
         متغير ف: حرف = 'أ';
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Basic type assignment should work");
 }
@@ -77,7 +79,7 @@ fn type_basic_assignment_invalid() {
         متغير س: عدد = "نص"; // ERROR: type mismatch
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     // This is caught by semantic analysis, not ownership
     // But ownership system should not interfere
@@ -102,7 +104,7 @@ fn type_confusion_prevention_struct() {
         متغير قيمة = ب.عدد; // Correct type
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Struct field access preserves type");
 }
@@ -125,7 +127,7 @@ fn type_confusion_prevention_enum() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Enum variant types are preserved");
 }
@@ -144,7 +146,7 @@ fn type_unsafe_cast_prevention() {
         // Type system prevents unsafe casts
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Unsafe casts are prevented by type system");
 }
@@ -159,7 +161,7 @@ fn type_safe_conversion() {
         متغير ص = س كعشري; // Hypothetical safe conversion
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Safe conversions should work");
 }
@@ -180,7 +182,7 @@ fn type_generic_basic() {
         // Type parameters are preserved
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Generic types preserve type parameters");
 }
@@ -199,7 +201,7 @@ fn type_generic_function() {
         // Type parameters are preserved
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Generic functions preserve type parameters");
 }
@@ -221,7 +223,7 @@ fn type_trait_bounds_copy() {
         متغير ص = ينسخ(س); // OK: عدد is Copy
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Copy trait bound ensures copyable types");
 }
@@ -239,7 +241,7 @@ fn type_trait_bounds_clone() {
         متغير ص = يستنسخ(س); // OK: نص is Clone
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Clone trait bound ensures cloneable types");
 }
@@ -265,7 +267,7 @@ fn type_struct_field_access() {
         متغير ع = ب.عشري; // نوع: عشري
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Struct field access preserves types");
 }
@@ -283,7 +285,7 @@ fn type_struct_field_assignment() {
         ب.عدد = 10; // OK: same type
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Struct field assignment checks type");
 }
@@ -304,7 +306,7 @@ fn type_function_parameter() {
         يعالج_عدد(5); // OK: عدد parameter
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Function parameter types are checked");
 }
@@ -321,10 +323,13 @@ fn type_function_parameter_invalid() {
         يعالج_عدد("نص"); // ERROR: wrong type
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     // This is caught by semantic analysis
-    assert!(pass.valid(), "Wrong parameter type is semantic analysis concern");
+    assert!(
+        pass.valid(),
+        "Wrong parameter type is semantic analysis concern"
+    );
 }
 
 // ============================================================================
@@ -343,7 +348,7 @@ fn type_return_type() {
         متغير ن = يرجع_عدد(); // نوع: عدد
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Return types are checked");
 }
@@ -356,10 +361,13 @@ fn type_return_type_invalid() {
         ارجع "نص"; // ERROR: wrong return type
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     // This is caught by semantic analysis
-    assert!(pass.valid(), "Wrong return type is semantic analysis concern");
+    assert!(
+        pass.valid(),
+        "Wrong return type is semantic analysis concern"
+    );
 }
 
 // ============================================================================
@@ -375,7 +383,7 @@ fn type_array_element() {
         متغير قيمة = مصفوفة[0]; // نوع: عدد
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Array elements have uniform type");
 }
@@ -388,10 +396,13 @@ fn type_array_mixed_invalid() {
         متغير مصفوفة = [1, "نص", 3.14]; // ERROR: mixed types
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     // This is caught by semantic analysis
-    assert!(pass.valid(), "Mixed array types is semantic analysis concern");
+    assert!(
+        pass.valid(),
+        "Mixed array types is semantic analysis concern"
+    );
 }
 
 // ============================================================================
@@ -407,7 +418,7 @@ fn type_reference_preserves_type() {
         متغير مرجع = &س; // نوع: &عدد
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "References preserve referenced type");
 }
@@ -421,7 +432,7 @@ fn type_mutable_reference_preserves_type() {
         متغير مرجع = &م س; // نوع: &م عدد
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Mutable references preserve referenced type");
 }
@@ -440,7 +451,7 @@ fn type_dereference_preserves_type() {
         متغير قيمة = *مرجع; // نوع: عدد
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Dereferencing preserves pointed type");
 }
@@ -460,7 +471,7 @@ fn type_closure_capture() {
         };
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Closure captures preserve types");
 }
@@ -483,10 +494,13 @@ fn type_match_preserves_type() {
         };
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     // This is caught by semantic analysis
-    assert!(pass.valid(), "Match type mismatch is semantic analysis concern");
+    assert!(
+        pass.valid(),
+        "Match type mismatch is semantic analysis concern"
+    );
 }
 
 // ============================================================================
@@ -503,7 +517,7 @@ fn type_operator_arithmetic() {
         متغير نتيجة = س + ص; // OK: both عدد
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Arithmetic operators require numeric types");
 }
@@ -518,7 +532,7 @@ fn type_operator_arithmetic_invalid() {
         متغير نتيجة = س + ص; // May be valid for string concatenation
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     // String concatenation may be valid
     assert!(pass.valid(), "String concatenation may be valid");
@@ -537,7 +551,7 @@ fn type_coercion_numeric() {
         متغير ص = س كعشري; // Safe coercion
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Numeric coercion should be safe");
 }
@@ -551,7 +565,7 @@ fn type_coercion_unsafe() {
         // Cannot coerce عدد to pointer
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Unsafe coercion is prevented");
 }
@@ -578,7 +592,7 @@ fn type_enum_variant_access() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Enum variant access preserves type");
 }
@@ -597,7 +611,7 @@ fn type_tuple_access() {
         متغير ثاني = زوج.1; // نوع: نص
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Tuple access preserves type");
 }
@@ -624,7 +638,7 @@ fn type_option_unwrap() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Option unwrap preserves type");
 }
@@ -651,7 +665,7 @@ fn type_result_unwrap() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Result unwrap preserves type");
 }
@@ -689,7 +703,7 @@ fn type_complex_safety_scenario() {
         }
     }
     "#;
-    
+
     let pass = run_ownership_pass(source);
     assert!(pass.valid(), "Complex type safety scenario works");
 }

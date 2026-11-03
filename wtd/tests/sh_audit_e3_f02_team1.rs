@@ -89,7 +89,11 @@ fn run_diff(src: &str) -> DiffVerdict {
         sema.diagnostics.iter().map(|d| d.message.clone()).collect()
     }))
     .ok();
-    DiffVerdict { parse_err, legacy, arena }
+    DiffVerdict {
+        parse_err,
+        legacy,
+        arena,
+    }
 }
 
 fn check_verdict(src: &str) -> &'static str {
@@ -144,7 +148,13 @@ fn debug_let_types(src: &str) {
         if let Node::Program { statements, .. } = arena_nodes.get(root) {
             eprintln!("      stmt_count={}", statements.len());
             for &s in statements {
-                if let Node::LetStatement { name, value, type_annotation, .. } = arena_nodes.get(s) {
+                if let Node::LetStatement {
+                    name,
+                    value,
+                    type_annotation,
+                    ..
+                } = arena_nodes.get(s)
+                {
                     let_names.push(*name);
                     values.push((*value, *value));
                     if let Some(ta) = type_annotation {
@@ -261,14 +271,22 @@ fn run_audit() {
             "REJECT_VALID".to_string()
         };
 
-        let parse_repr = if dv.parse_err { "PARSE_ERR" } else { "parse-ok" };
+        let parse_repr = if dv.parse_err {
+            "PARSE_ERR"
+        } else {
+            "parse-ok"
+        };
         let leg = msg_repr(&dv.legacy);
         let are = msg_repr(&dv.arena);
 
         info_rows.push(format!(
             "[{}] check={} legacy={} arena={} expect={} {}\n      src={}\n      note={}",
             p.name,
-            if p.expect == "?" { check.to_string() } else { format!("{} ({})", check, kind) },
+            if p.expect == "?" {
+                check.to_string()
+            } else {
+                format!("{} ({})", check, kind)
+            },
             leg,
             are,
             p.expect,
@@ -290,7 +308,11 @@ fn run_audit() {
         }
     }
 
-    eprintln!("===== SH-AUDIT-E3-F02 (TEAM 1): {}/{} matched (print-only excluded) =====", matched, total - print_only);
+    eprintln!(
+        "===== SH-AUDIT-E3-F02 (TEAM 1): {}/{} matched (print-only excluded) =====",
+        matched,
+        total - print_only
+    );
     eprintln!("--- PER-PROBE ---");
     for row in &info_rows {
         eprintln!("{}", row);

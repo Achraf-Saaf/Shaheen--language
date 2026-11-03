@@ -58,7 +58,13 @@ fn compile(source: &str) -> Output {
 }
 
 #[cfg(debug_assertions)]
-fn compile_stats(source: &str) -> (Vec<String>, Vec<String>, shahin::arena_to_mir::CompilerStats) {
+fn compile_stats(
+    source: &str,
+) -> (
+    Vec<String>,
+    Vec<String>,
+    shahin::arena_to_mir::CompilerStats,
+) {
     let lexer = Lexer::new(source);
     let mut session = CompilerSession::default();
     let mut parser = Parser::new(lexer, &mut session, FileId::new());
@@ -83,7 +89,10 @@ fn compile_stats(source: &str) -> (Vec<String>, Vec<String>, shahin::arena_to_mi
 
 fn count_specializations(names: &[String], fn_name: &str) -> usize {
     let prefix = format!("{}__", normalize_name(fn_name));
-    names.iter().filter(|n| normalize_name(n).starts_with(&prefix)).count()
+    names
+        .iter()
+        .filter(|n| normalize_name(n).starts_with(&prefix))
+        .count()
 }
 
 /// Normalize MIR-mangled names the same way the emitted instantiations are
@@ -129,8 +138,17 @@ fn a2_01_ceiling_at_4096_unique_instances() {
     // and reported once; the resolved request must NOT leak the legacy English
     // "Could not resolve concrete types" error).
     let ceiling_diags: Vec<&String> = out.errors.iter().filter(|e| e.contains("M-2")).collect();
-    assert_eq!(ceiling_diags.len(), 1, "exactly one ceiling diagnostic: {:?}", out.errors);
-    assert!(ceiling_diags[0].contains("4096"), "diagnostic names the limit: {:?}", out.errors);
+    assert_eq!(
+        ceiling_diags.len(),
+        1,
+        "exactly one ceiling diagnostic: {:?}",
+        out.errors
+    );
+    assert!(
+        ceiling_diags[0].contains("4096"),
+        "diagnostic names the limit: {:?}",
+        out.errors
+    );
     assert!(
         out.errors.iter().all(|e| e.contains("M-2")),
         "no other errors must accompany the ceiling: {:?}",
@@ -142,15 +160,26 @@ fn a2_01_ceiling_at_4096_unique_instances() {
         out.mir_names
     );
     // The rejected identity (هو4097) must not have been instantiated.
-    assert_eq!(count_specializations(&out.mir_names, "هو4097"), 0, "{:?}", out.mir_names);
+    assert_eq!(
+        count_specializations(&out.mir_names, "هو4097"),
+        0,
+        "{:?}",
+        out.mir_names
+    );
 
     #[cfg(debug_assertions)]
     {
         let (_names, _errors, stats) = compile_stats(&src);
         // Exactly 4096 unique instances — the 4097th was REJECTED as the
         // "next generation" past the ceiling. Count = unique identities.
-        assert_eq!(stats.instances_created, 4096, "instances stop at the ceiling");
-        assert_eq!(stats.dep_graph_nodes, 4096, "graph nodes == unique instances");
+        assert_eq!(
+            stats.instances_created, 4096,
+            "instances stop at the ceiling"
+        );
+        assert_eq!(
+            stats.dep_graph_nodes, 4096,
+            "graph nodes == unique instances"
+        );
     }
 }
 
@@ -173,13 +202,25 @@ fn a2_02_dedup_identity_not_call_count() {
     src.push_str("ارجع 0 }");
 
     let out = compile(&src);
-    assert!(out.errors.is_empty(), "dedup must not trip the ceiling: {:?}", out.errors);
-    assert_eq!(count_specializations(&out.mir_names, "هوية"), 1, "{:?}", out.mir_names);
+    assert!(
+        out.errors.is_empty(),
+        "dedup must not trip the ceiling: {:?}",
+        out.errors
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "هوية"),
+        1,
+        "{:?}",
+        out.mir_names
+    );
 
     #[cfg(debug_assertions)]
     {
         let (_names, _errors, stats) = compile_stats(&src);
-        assert_eq!(stats.instances_created, 1, "unique identity, not call count");
+        assert_eq!(
+            stats.instances_created, 1,
+            "unique identity, not call count"
+        );
     }
 }
 
@@ -196,8 +237,17 @@ fn a2_03_below_ceiling_unaffected() {
         دالة main() -> عدد { متغير أ = هوية(5); متغير ب = هوية("نص"); ارجع أ }
     "#;
     let out = compile(src);
-    assert!(out.errors.is_empty(), "small programs must be untouched: {:?}", out.errors);
-    assert_eq!(count_specializations(&out.mir_names, "هوية"), 2, "{:?}", out.mir_names);
+    assert!(
+        out.errors.is_empty(),
+        "small programs must be untouched: {:?}",
+        out.errors
+    );
+    assert_eq!(
+        count_specializations(&out.mir_names, "هوية"),
+        2,
+        "{:?}",
+        out.mir_names
+    );
 
     #[cfg(debug_assertions)]
     {

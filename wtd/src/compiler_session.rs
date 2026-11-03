@@ -52,11 +52,11 @@ pub struct CompilerConfig {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OptLevel {
-    O0,  // No optimization
-    O1,  // Basic optimization
-    O2,  // Standard optimization
-    O3,  // Aggressive optimization,
-    Os,  // Optimize for size
+    O0, // No optimization
+    O1, // Basic optimization
+    O2, // Standard optimization
+    O3, // Aggressive optimization,
+    Os, // Optimize for size
 }
 
 impl Default for CompilerConfig {
@@ -129,7 +129,12 @@ impl SourceManager {
         line_starts
     }
 
-    pub fn line_col_to_byte_offset(&self, file_id: usize, line: usize, col: usize) -> Option<usize> {
+    pub fn line_col_to_byte_offset(
+        &self,
+        file_id: usize,
+        line: usize,
+        col: usize,
+    ) -> Option<usize> {
         let file = self.files.get(&file_id)?;
         let line_start = file.line_starts.get(line)?;
         let byte_offset = line_start + col;
@@ -140,9 +145,16 @@ impl SourceManager {
         }
     }
 
-    pub fn byte_offset_to_line_col(&self, file_id: usize, byte_offset: usize) -> Option<(usize, usize)> {
+    pub fn byte_offset_to_line_col(
+        &self,
+        file_id: usize,
+        byte_offset: usize,
+    ) -> Option<(usize, usize)> {
         let file = self.files.get(&file_id)?;
-        let line_idx = file.line_starts.partition_point(|&start| start <= byte_offset).saturating_sub(1);
+        let line_idx = file
+            .line_starts
+            .partition_point(|&start| start <= byte_offset)
+            .saturating_sub(1);
         let line_start = file.line_starts.get(line_idx)?;
         let col = byte_offset - line_start;
         Some((line_idx, col))
@@ -151,7 +163,11 @@ impl SourceManager {
     pub fn get_line(&self, file_id: usize, line: usize) -> Option<&str> {
         let file = self.files.get(&file_id)?;
         let line_start = file.line_starts.get(line)?;
-        let line_end = file.line_starts.get(line + 1).copied().unwrap_or(file.content.len());
+        let line_end = file
+            .line_starts
+            .get(line + 1)
+            .copied()
+            .unwrap_or(file.content.len());
         Some(&file.content[*line_start..line_end])
     }
 }
@@ -197,7 +213,8 @@ impl CompilerSession {
     /// Add a source file to the session
     pub fn add_source_file(&mut self, path: PathBuf, content: String) -> usize {
         let file_id = self.source_manager.add_file(path.clone(), content.clone());
-        self.diagnostics.register_file(content, path.to_string_lossy().to_string());
+        self.diagnostics
+            .register_file(content, path.to_string_lossy().to_string());
         file_id
     }
 
@@ -208,7 +225,8 @@ impl CompilerSession {
 
     /// Get the number of errors
     pub fn error_count(&self) -> usize {
-        self.diagnostics.diagnostics()
+        self.diagnostics
+            .diagnostics()
             .iter()
             .filter(|d| d.severity == crate::diagnostic::Severity::Error)
             .count()
@@ -216,7 +234,8 @@ impl CompilerSession {
 
     /// Get the number of warnings
     pub fn warning_count(&self) -> usize {
-        self.diagnostics.diagnostics()
+        self.diagnostics
+            .diagnostics()
             .iter()
             .filter(|d| d.severity == crate::diagnostic::Severity::Warning)
             .count()

@@ -14,10 +14,10 @@
 //! T1..T6 exercise B.2 (borrow registration on real `Place` values); T9 and
 //! T12 are the B.3 access-pipeline tests that were RED before the pipeline.
 
-use std::collections::HashMap;
 use shahin::intern::{InternPool, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 fn run_ownership_pass(source: &str) -> OwnershipPass {
     let lexer = shahin::lexer::Lexer::new(source);
@@ -37,7 +37,9 @@ fn run_ownership_pass(source: &str) -> OwnershipPass {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -64,10 +66,7 @@ fn foo_with_fields<'a>(statements: &'a str) -> String {
 }
 
 fn foo_with_scalar<'a>(statements: &'a str) -> String {
-    format!(
-        "دالة foo() {{\n    متغير س = 5;\n{}\n}}",
-        statements
-    )
+    format!("دالة foo() {{\n    متغير س = 5;\n{}\n}}", statements)
 }
 
 // ============================================================================
@@ -77,19 +76,18 @@ fn foo_with_scalar<'a>(statements: &'a str) -> String {
 #[test]
 fn r3b_t1_mut_borrow_same_field_twice_conflicts() {
     // &متحرك كائن.أ twice → BorrowConflict
-    let source = foo_with_fields(
-        "    متغير م1 = &متحرك كائن.أ;\n    متغير م2 = &متحرك كائن.أ;",
-    );
+    let source = foo_with_fields("    متغير م1 = &متحرك كائن.أ;\n    متغير م2 = &متحرك كائن.أ;");
     let pass = run_ownership_pass(&source);
-    assert!(!pass.valid(), "T1: two &mut borrows of the same field must conflict");
+    assert!(
+        !pass.valid(),
+        "T1: two &mut borrows of the same field must conflict"
+    );
 }
 
 #[test]
 fn r3b_t2_mut_borrow_disjoint_fields_allowed() {
     // &متحرك كائن.أ then &متحرك كائن.ب → valid (disjoint fields)
-    let source = foo_with_fields(
-        "    متغير م1 = &متحرك كائن.أ;\n    متغير م2 = &متحرك كائن.ب;",
-    );
+    let source = foo_with_fields("    متغير م1 = &متحرك كائن.أ;\n    متغير م2 = &متحرك كائن.ب;");
     let pass = run_ownership_pass(&source);
     assert!(pass.valid(), "T2: &mut of disjoint fields must be valid");
 }
@@ -97,41 +95,45 @@ fn r3b_t2_mut_borrow_disjoint_fields_allowed() {
 #[test]
 fn r3b_t3_borrow_struct_while_field_borrowed_conflicts() {
     // &متحرك كائن.أ then &متحرك كائن → BorrowConflict
-    let source = foo_with_fields(
-        "    متغير م1 = &متحرك كائن.أ;\n    متغير م2 = &متحرك كائن;",
-    );
+    let source = foo_with_fields("    متغير م1 = &متحرك كائن.أ;\n    متغير م2 = &متحرك كائن;");
     let pass = run_ownership_pass(&source);
-    assert!(!pass.valid(), "T3: &mut whole struct while a field is borrowed must conflict");
+    assert!(
+        !pass.valid(),
+        "T3: &mut whole struct while a field is borrowed must conflict"
+    );
 }
 
 #[test]
 fn r3b_t4_borrow_field_while_struct_borrowed_conflicts() {
     // &متحرك كائن then &متحرك كائن.أ → BorrowConflict
-    let source = foo_with_fields(
-        "    متغير م1 = &متحرك كائن;\n    متغير م2 = &متحرك كائن.أ;",
-    );
+    let source = foo_with_fields("    متغير م1 = &متحرك كائن;\n    متغير م2 = &متحرك كائن.أ;");
     let pass = run_ownership_pass(&source);
-    assert!(!pass.valid(), "T4: &mut of a field while the whole struct is borrowed must conflict");
+    assert!(
+        !pass.valid(),
+        "T4: &mut of a field while the whole struct is borrowed must conflict"
+    );
 }
 
 #[test]
 fn r3b_t5_shared_borrow_same_field_twice_allowed() {
     // &كائن.أ then &كائن.أ → valid (shared + shared)
-    let source = foo_with_fields(
-        "    متغير م1 = &كائن.أ;\n    متغير م2 = &كائن.أ;",
-    );
+    let source = foo_with_fields("    متغير م1 = &كائن.أ;\n    متغير م2 = &كائن.أ;");
     let pass = run_ownership_pass(&source);
-    assert!(pass.valid(), "T5: two shared borrows of the same field must be valid");
+    assert!(
+        pass.valid(),
+        "T5: two shared borrows of the same field must be valid"
+    );
 }
 
 #[test]
 fn r3b_t6_mut_then_shared_borrow_field_conflicts() {
     // &متحرك كائن.أ then &كائن.أ → BorrowConflict
-    let source = foo_with_fields(
-        "    متغير م1 = &متحرك كائن.أ;\n    متغير م2 = &كائن.أ;",
-    );
+    let source = foo_with_fields("    متغير م1 = &متحرك كائن.أ;\n    متغير م2 = &كائن.أ;");
     let pass = run_ownership_pass(&source);
-    assert!(!pass.valid(), "T6: shared borrow after &mut of the same field must conflict");
+    assert!(
+        !pass.valid(),
+        "T6: shared borrow after &mut of the same field must conflict"
+    );
 }
 
 // ============================================================================
@@ -141,33 +143,38 @@ fn r3b_t6_mut_then_shared_borrow_field_conflicts() {
 #[test]
 fn r3b_t7_write_root_while_field_borrowed_errors() {
     // P5: `كائن = صف{..}` while `&متحرك كائن.أ` is live → error
-    let source = foo_with_fields(
-        "    متغير ر = &متحرك كائن.أ;\n    كائن = صف { أ: 3, ب: 4 };",
-    );
+    let source = foo_with_fields("    متغير ر = &متحرك كائن.أ;\n    كائن = صف { أ: 3, ب: 4 };");
     let pass = run_ownership_pass(&source);
-    assert!(!pass.valid(), "T7 (P5): writing the whole struct while a field is borrowed must error");
+    assert!(
+        !pass.valid(),
+        "T7 (P5): writing the whole struct while a field is borrowed must error"
+    );
 }
 
 #[test]
 fn r3b_t8_write_disjoint_field_while_field_borrowed_valid() {
     // P4: `كائن.ب = 5` while `&متحرك كائن.أ` is live → valid (disjoint)
-    let source = foo_with_fields(
-        "    متغير ر = &متحرك كائن.أ;\n    كائن.ب = 99;",
-    );
+    let source = foo_with_fields("    متغير ر = &متحرك كائن.أ;\n    كائن.ب = 99;");
     let pass = run_ownership_pass(&source);
-    assert!(pass.valid(), "T8 (P4): writing a disjoint field while another field is borrowed must be valid");
+    assert!(
+        pass.valid(),
+        "T8 (P4): writing a disjoint field while another field is borrowed must be valid"
+    );
 }
 
 #[test]
 fn r3b_t9_write_same_field_while_field_borrowed_errors() {
     // `كائن.أ = 5` while `&متحرك كائن.أ` is live → error
-    let source = foo_with_fields(
-        "    متغير ر = &متحرك كائن.أ;\n    كائن.أ = 5;",
-    );
+    let source = foo_with_fields("    متغير ر = &متحرك كائن.أ;\n    كائن.أ = 5;");
     let pass = run_ownership_pass(&source);
-    assert!(!pass.valid(), "T9: writing the borrowed field itself must error");
     assert!(
-        pass.diagnostics().iter().any(|d| d.message.contains("MutateWhileBorrowed")),
+        !pass.valid(),
+        "T9: writing the borrowed field itself must error"
+    );
+    assert!(
+        pass.diagnostics()
+            .iter()
+            .any(|d| d.message.contains("MutateWhileBorrowed")),
         "T9: the write must be reported via check_access (MutateWhileBorrowed)"
     );
 }
@@ -175,11 +182,12 @@ fn r3b_t9_write_same_field_while_field_borrowed_errors() {
 #[test]
 fn r3b_t10_write_after_borrow_then_deref_errors() {
     // `&متحرك س` then `س = 5` then `اطبع *ص` → error (borrow still live)
-    let source = foo_with_scalar(
-        "    متغير ص = &متحرك س;\n    س = 5;\n    اطبع(*ص);",
-    );
+    let source = foo_with_scalar("    متغير ص = &متحرك س;\n    س = 5;\n    اطبع(*ص);");
     let pass = run_ownership_pass(&source);
-    assert!(!pass.valid(), "T10: writing while the mutable borrow is still live (used later) must error");
+    assert!(
+        !pass.valid(),
+        "T10: writing while the mutable borrow is still live (used later) must error"
+    );
 }
 
 #[test]
@@ -187,23 +195,27 @@ fn r3b_t11_two_prints_then_write_valid() {
     // `&متحرك س`; `اطبع ص`; `اطبع ص`; `س = 5` → valid (borrow ends at last use)
     // R3-B.4: needs REAL spans — the write must be provably AFTER the holder's
     // last use (dummy (0,0) locations cannot express that ordering).
-    let source = foo_with_scalar(
-        "    متغير ص = &متحرك س;\n    اطبع(ص);\n    اطبع(ص);\n    س = 5;",
-    );
+    let source = foo_with_scalar("    متغير ص = &متحرك س;\n    اطبع(ص);\n    اطبع(ص);\n    س = 5;");
     let (pass, _, _, _) = run_ownership_pass_with_spans(&source);
-    assert!(pass.valid(), "T11: writing after the borrow's last use must be valid");
+    assert!(
+        pass.valid(),
+        "T11: writing after the borrow's last use must be valid"
+    );
 }
 
 #[test]
 fn r3b_t12_read_while_mut_borrowed_errors() {
     // P2: `اطبع س` while `&متحرك س` is live → error
-    let source = foo_with_scalar(
-        "    متغير ب = &متحرك س;\n    اطبع(س);",
-    );
+    let source = foo_with_scalar("    متغير ب = &متحرك س;\n    اطبع(س);");
     let pass = run_ownership_pass(&source);
-    assert!(!pass.valid(), "T12 (P2): reading while a mutable borrow is live must error");
     assert!(
-        pass.diagnostics().iter().any(|d| d.message.contains("UseWhileBorrowed")),
+        !pass.valid(),
+        "T12 (P2): reading while a mutable borrow is live must error"
+    );
+    assert!(
+        pass.diagnostics()
+            .iter()
+            .any(|d| d.message.contains("UseWhileBorrowed")),
         "T12: the read must be reported via check_access (UseWhileBorrowed)"
     );
 }
@@ -211,21 +223,23 @@ fn r3b_t12_read_while_mut_borrowed_errors() {
 #[test]
 fn r3b_t13_deref_after_mut_borrow_valid() {
     // `&متحرك س` then `اطبع *ص` → valid (reading through the reference)
-    let source = foo_with_scalar(
-        "    متغير ص = &متحرك س;\n    اطبع(*ص);",
-    );
+    let source = foo_with_scalar("    متغير ص = &متحرك س;\n    اطبع(*ص);");
     let pass = run_ownership_pass(&source);
-    assert!(pass.valid(), "T13: dereferencing the mutable reference must be valid");
+    assert!(
+        pass.valid(),
+        "T13: dereferencing the mutable reference must be valid"
+    );
 }
 
 #[test]
 fn r3b_t14_read_while_shared_borrowed_valid() {
     // `&س` then `اطبع س` → valid (shared read is allowed)
-    let source = foo_with_scalar(
-        "    متغير ب = &س;\n    اطبع(س);",
-    );
+    let source = foo_with_scalar("    متغير ب = &س;\n    اطبع(س);");
     let pass = run_ownership_pass(&source);
-    assert!(pass.valid(), "T14: reading while a shared borrow is live must be valid");
+    assert!(
+        pass.valid(),
+        "T14: reading while a shared borrow is live must be valid"
+    );
 }
 
 #[test]
@@ -237,9 +251,14 @@ fn r3b_t15_use_old_holder_after_reborrow_errors() {
         "    متغير ب = &متحرك س;\n    اطبع(*ب);\n    متغير ب2 = &متحرك س;\n    اطبع(*ب);",
     );
     let (pass, _, _, _) = run_ownership_pass_with_spans(&source);
-    assert!(!pass.valid(), "T15 (P8): using an old holder after reborrow must error (B.4)");
     assert!(
-        pass.diagnostics().iter().any(|d| d.message.contains("انتهاء استعارته")),
+        !pass.valid(),
+        "T15 (P8): using an old holder after reborrow must error (B.4)"
+    );
+    assert!(
+        pass.diagnostics()
+            .iter()
+            .any(|d| d.message.contains("انتهاء استعارته")),
         "T15: the dead-holder deref must be reported via the NLL liveness check"
     );
 }
@@ -249,11 +268,13 @@ fn r3b_t16_reborrow_after_last_use_valid() {
     // P6: `&متحرك س`; `اطبع *ب`; `&متحرك س` → valid (first borrow dead at reborrow)
     // R3-B.4: needs REAL spans — the reborrow must be provably AFTER the
     // holder's last use.
-    let source = foo_with_scalar(
-        "    متغير ب = &متحرك س;\n    اطبع(*ب);\n    متغير ب2 = &متحرك س;",
-    );
+    let source =
+        foo_with_scalar("    متغير ب = &متحرك س;\n    اطبع(*ب);\n    متغير ب2 = &متحرك س;");
     let (pass, _, _, _) = run_ownership_pass_with_spans(&source);
-    assert!(pass.valid(), "T16 (P6): reborrowing after the holder's last use must be valid");
+    assert!(
+        pass.valid(),
+        "T16 (P6): reborrowing after the holder's last use must be valid"
+    );
 }
 
 // ============================================================================
@@ -276,7 +297,12 @@ impl SourceSpanResolver for ManagerResolver<'_> {
         let file = self.sm.get(span.file)?;
         let sl = file.line_col(span.start)?;
         let el = file.line_col(span.end).unwrap_or(sl);
-        Some((sl.line as usize, sl.column as usize, el.line as usize, el.column as usize))
+        Some((
+            sl.line as usize,
+            sl.column as usize,
+            el.line as usize,
+            el.column as usize,
+        ))
     }
 }
 
@@ -291,7 +317,11 @@ struct ConvertedWithSpans {
 fn convert_with_real_spans(source: &str) -> ConvertedWithSpans {
     let id = FileId::new();
     let mut sm = SourceManager::new();
-    sm.add_file_with_id(id, std::path::PathBuf::from("r3b_span.sha"), source.to_string());
+    sm.add_file_with_id(
+        id,
+        std::path::PathBuf::from("r3b_span.sha"),
+        source.to_string(),
+    );
 
     let lexer = shahin::lexer::Lexer::new(source);
     let mut _session = shahin::compiler_session::CompilerSession::default();
@@ -305,7 +335,12 @@ fn convert_with_real_spans(source: &str) -> ConvertedWithSpans {
         let resolver = ManagerResolver { sm: &sm };
         convert_program_with_resolver(&normalized, &mut pool, &mut spans, &resolver)
     };
-    ConvertedWithSpans { arena, root, spans, pool }
+    ConvertedWithSpans {
+        arena,
+        root,
+        spans,
+        pool,
+    }
 }
 
 fn node_lines(c: &ConvertedWithSpans, is_target: impl Fn(&Node) -> bool) -> Vec<usize> {
@@ -380,7 +415,10 @@ fn r3b_b4_real_spans_survive_parser_normalizer_convert() {
 
     // Statement nodes (var + expression statements) must carry real spans too.
     for (id, node) in c.arena.iter() {
-        if matches!(node, Node::LetStatement { .. } | Node::ExpressionStatement { .. }) {
+        if matches!(
+            node,
+            Node::LetStatement { .. } | Node::ExpressionStatement { .. }
+        ) {
             let span = c.spans.get(get_node_span(node));
             assert!(
                 span.start_line >= 1,
@@ -397,10 +435,16 @@ fn r3b_b4_real_spans_survive_parser_normalizer_convert() {
 // OwnershipPass::loc_for into the engine's NLL last-use locations.
 // ============================================================================
 
-fn run_ownership_pass_with_spans(source: &str) -> (OwnershipPass, Arena<Node>, SpanTable, InternPool) {
+fn run_ownership_pass_with_spans(
+    source: &str,
+) -> (OwnershipPass, Arena<Node>, SpanTable, InternPool) {
     let id = FileId::new();
     let mut sm = SourceManager::new();
-    sm.add_file_with_id(id, std::path::PathBuf::from("r3b_b41.sha"), source.to_string());
+    sm.add_file_with_id(
+        id,
+        std::path::PathBuf::from("r3b_b41.sha"),
+        source.to_string(),
+    );
 
     let lexer = shahin::lexer::Lexer::new(source);
     let mut _session = shahin::compiler_session::CompilerSession::default();
@@ -422,7 +466,9 @@ fn run_ownership_pass_with_spans(source: &str) -> (OwnershipPass, Arena<Node>, S
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -475,7 +521,12 @@ fn r3b_b41_real_locations_flow_into_pass_engine() {
         last_use
     );
 
-    // Contrast: the plain harness (no set_spans) records the dummy (0, 0).
+    // Contrast: the plain harness (no set_spans) has no real position to record. It
+    // does NOT get `Location::dummy()` verbatim: `OwnershipContext::stamp` recognises
+    // the untouched (0,0,seq 0) sentinel and replaces the sequence with the walk's own
+    // `visit_seq`, precisely so two accesses at an unstamped position stay
+    // distinguishable to NLL liveness. So the assertion is about the POSITION staying
+    // dummy while `seq` carries the stamp — which is what B.4.1 documents.
     let pass_dummy = run_ownership_pass(source);
     let var_dummy = pass_dummy
         .ctx
@@ -485,6 +536,18 @@ fn r3b_b41_real_locations_flow_into_pass_engine() {
         .ctx
         .last_use_of(var_dummy)
         .expect("`س` must have a recorded last use even with dummy spans");
-    assert_eq!(last_use_dummy, shahin::ownership::Location::dummy());
+    assert_eq!(
+        (last_use_dummy.line, last_use_dummy.column),
+        (
+            shahin::ownership::Location::dummy().line,
+            shahin::ownership::Location::dummy().column,
+        ),
+        "B.4.1: without spans the position must stay the dummy (0, 0), got {:?}",        last_use_dummy
+    );
+    assert!(
+        last_use_dummy.seq > 0,
+        "the walk stamps `visit_seq` into an unstamped location so that repeated dummy \
+         positions are ordered; a zero sequence would mean the stamp was skipped: {:?}",
+        last_use_dummy
+    );
 }
-

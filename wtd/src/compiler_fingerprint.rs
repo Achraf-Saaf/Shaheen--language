@@ -20,7 +20,9 @@ fn run_cmd(cmd: &str, args: &[&str]) -> Option<String> {
         .ok()
         .and_then(|o| {
             if o.status.success() {
-                String::from_utf8(o.stdout).ok().map(|s| s.trim().to_string())
+                String::from_utf8(o.stdout)
+                    .ok()
+                    .map(|s| s.trim().to_string())
             } else {
                 None
             }
@@ -28,13 +30,11 @@ fn run_cmd(cmd: &str, args: &[&str]) -> Option<String> {
 }
 
 fn get_git_commit() -> String {
-    run_cmd("git", &["rev-parse", "HEAD"])
-        .unwrap_or_else(|| "unknown".to_string())
+    run_cmd("git", &["rev-parse", "HEAD"]).unwrap_or_else(|| "unknown".to_string())
 }
 
 fn get_target_triple() -> String {
-    std::env::consts::ARCH.to_string() + "-" +
-    std::env::consts::OS.to_string().as_str()
+    std::env::consts::ARCH.to_string() + "-" + std::env::consts::OS.to_string().as_str()
 }
 
 fn get_llvm_version() -> String {
@@ -60,9 +60,12 @@ pub fn collect_fingerprint() -> CompilerFingerprint {
 fn chrono_now() -> Option<String> {
     let output = std::process::Command::new("powershell")
         .args(["-Command", "Get-Date -Format 'yyyy-MM-ddTHH:mm:ssZ'"])
-        .output().ok()?;
+        .output()
+        .ok()?;
     if output.status.success() {
-        String::from_utf8(output.stdout).ok().map(|s| s.trim().to_string())
+        String::from_utf8(output.stdout)
+            .ok()
+            .map(|s| s.trim().to_string())
     } else {
         None
     }
@@ -81,7 +84,10 @@ impl CompilerFingerprint {
         m.insert("target_triple".into(), self.target_triple.clone());
         m.insert("optimization".into(), self.optimization.clone());
         m.insert("hash_algorithm".into(), self.hash_algorithm.clone());
-        m.insert("specification_version".into(), self.specification_version.clone());
+        m.insert(
+            "specification_version".into(),
+            self.specification_version.clone(),
+        );
         m.insert("grammar_version".into(), self.grammar_version.clone());
         m.insert("build_time".into(), self.build_time.clone());
         m

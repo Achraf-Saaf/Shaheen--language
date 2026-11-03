@@ -6,12 +6,14 @@
 mod tests {
     use crate::ast::Position;
     use crate::diagnostic::{
-        error_codes, Applicability, Diagnostic, DiagnosticBuilder, DiagnosticCategory,
-        Label, Severity, Suggestion,
+        error_codes, Applicability, Diagnostic, DiagnosticBuilder, DiagnosticCategory, Label,
+        Severity, Suggestion,
     };
-    use crate::diagnostic_collector::{DiagnosticCollector, DiagnosticFilter, DiagnosticFilterConfig};
-    use crate::diagnostic_renderer::{DiagnosticRenderer, RenderFormat};
+    use crate::diagnostic_collector::{
+        DiagnosticCollector, DiagnosticFilter, DiagnosticFilterConfig,
+    };
     use crate::diagnostic_explainer::ErrorExplainer;
+    use crate::diagnostic_renderer::{DiagnosticRenderer, RenderFormat};
 
     #[test]
     fn test_error_code_formatting() {
@@ -22,13 +24,20 @@ mod tests {
 
     #[test]
     fn test_diagnostic_builder() {
-        let span = crate::ast::Span { start: Position { line: 1, column: 5 }, end: Position { line: 1, column: 10 } };
+        let span = crate::ast::Span {
+            start: Position { line: 1, column: 5 },
+            end: Position {
+                line: 1,
+                column: 10,
+            },
+        };
 
-        let diagnostic = DiagnosticBuilder::new(error_codes::SEM_UNDEFINED_VARIABLE, "variable not found")
-            .primary_span(span.clone())
-            .with_note("variables must be declared before use")
-            .suggestion("declare the variable", "let x = 42;")
-            .build();
+        let diagnostic =
+            DiagnosticBuilder::new(error_codes::SEM_UNDEFINED_VARIABLE, "variable not found")
+                .primary_span(span.clone())
+                .with_note("variables must be declared before use")
+                .suggestion("declare the variable", "let x = 42;")
+                .build();
 
         assert_eq!(diagnostic.code, error_codes::SEM_UNDEFINED_VARIABLE);
         assert_eq!(diagnostic.severity, Severity::Error);
@@ -46,7 +55,10 @@ mod tests {
 
     #[test]
     fn test_label_styles() {
-        let span = crate::ast::Span { start: Position { line: 1, column: 1 }, end: Position { line: 1, column: 5 } };
+        let span = crate::ast::Span {
+            start: Position { line: 1, column: 1 },
+            end: Position { line: 1, column: 5 },
+        };
 
         let primary = Label::primary(span.clone(), "primary");
         assert_eq!(primary.style, crate::diagnostic::LabelStyle::Primary);
@@ -56,7 +68,7 @@ mod tests {
 
         let suggestion = Label::suggestion(span, "suggestion");
         assert_eq!(suggestion.style, crate::diagnostic::LabelStyle::Suggestion);
-    // suggestion.applicability = Applicability::MachineApplicable; // field removed
+        // suggestion.applicability = Applicability::MachineApplicable; // field removed
     }
 
     #[test]
@@ -70,7 +82,10 @@ mod tests {
     #[test]
     fn test_collector_has_errors() {
         let mut collector = DiagnosticCollector::new();
-        collector.emit(Diagnostic::new(error_codes::SEM_UNDEFINED_VARIABLE, "error"));
+        collector.emit(Diagnostic::new(
+            error_codes::SEM_UNDEFINED_VARIABLE,
+            "error",
+        ));
         assert!(collector.has_errors());
         assert_eq!(collector.error_count(), 1);
     }
@@ -80,8 +95,14 @@ mod tests {
         let collector = DiagnosticCollector::new();
         let file_id = collector.register_file("source".to_string(), "test.sha".to_string());
         assert_eq!(file_id, 0);
-        assert_eq!(collector.get_file_source(file_id), Some("source".to_string()));
-        assert_eq!(collector.get_file_name(file_id), Some("test.sha".to_string()));
+        assert_eq!(
+            collector.get_file_source(file_id),
+            Some("source".to_string())
+        );
+        assert_eq!(
+            collector.get_file_name(file_id),
+            Some("test.sha".to_string())
+        );
     }
 
     #[test]
@@ -125,8 +146,14 @@ mod tests {
 
     #[test]
     fn test_multiple_labels() {
-        let span1 = crate::ast::Span { start: Position { line: 1, column: 1 }, end: Position { line: 1, column: 5 } };
-        let span2 = crate::ast::Span { start: Position { line: 2, column: 1 }, end: Position { line: 2, column: 5 } };
+        let span1 = crate::ast::Span {
+            start: Position { line: 1, column: 1 },
+            end: Position { line: 1, column: 5 },
+        };
+        let span2 = crate::ast::Span {
+            start: Position { line: 2, column: 1 },
+            end: Position { line: 2, column: 5 },
+        };
 
         let diagnostic = DiagnosticBuilder::new(error_codes::SEM_UNDEFINED_VARIABLE, "test")
             .primary_label(span1, "first label")
@@ -138,7 +165,10 @@ mod tests {
 
     #[test]
     fn test_suggestion_with_span() {
-        let span = crate::ast::Span { start: Position { line: 1, column: 1 }, end: Position { line: 1, column: 5 } };
+        let span = crate::ast::Span {
+            start: Position { line: 1, column: 1 },
+            end: Position { line: 1, column: 5 },
+        };
 
         let suggestion = Suggestion::new("fix this", "fixed code")
             .with_span(span.clone())
@@ -151,8 +181,14 @@ mod tests {
     #[test]
     fn test_collector_diagnostics_by_category() {
         let mut collector = DiagnosticCollector::new();
-        collector.emit(Diagnostic::new(error_codes::SEM_UNDEFINED_VARIABLE, "sem error"));
-        collector.emit(Diagnostic::new(error_codes::LINT_UNUSED_VARIABLE, "lint warning"));
+        collector.emit(Diagnostic::new(
+            error_codes::SEM_UNDEFINED_VARIABLE,
+            "sem error",
+        ));
+        collector.emit(Diagnostic::new(
+            error_codes::LINT_UNUSED_VARIABLE,
+            "lint warning",
+        ));
 
         let sem_diags = collector.diagnostics_by_category(DiagnosticCategory::Semantic);
         let lint_diags = collector.diagnostics_by_category(DiagnosticCategory::Lint);
@@ -164,8 +200,14 @@ mod tests {
     #[test]
     fn test_collector_diagnostics_by_severity() {
         let mut collector = DiagnosticCollector::new();
-        collector.emit(Diagnostic::new(error_codes::SEM_UNDEFINED_VARIABLE, "error"));
-        collector.emit(Diagnostic::warning(error_codes::LINT_UNUSED_VARIABLE, "warning"));
+        collector.emit(Diagnostic::new(
+            error_codes::SEM_UNDEFINED_VARIABLE,
+            "error",
+        ));
+        collector.emit(Diagnostic::warning(
+            error_codes::LINT_UNUSED_VARIABLE,
+            "warning",
+        ));
 
         let errors = collector.diagnostics_by_severity(Severity::Error);
         let warnings = collector.diagnostics_by_severity(Severity::Warning);

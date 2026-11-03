@@ -21,15 +21,15 @@
 //   - Ownership terminators (Drop, StorageLive/StorageDead) survive
 // ═══════════════════════════════════════════════════════════════
 
-use shahin::lexer::Lexer;
-use shahin::parser::Parser;
-use shahin::source_manager::FileId;
+use shahin::ast_to_mir::generate_mir_from_program;
 use shahin::compiler_session::CompilerSession;
+use shahin::lexer::Lexer;
+use shahin::mir_canonicalize::canonicalize;
 use shahin::normalizer;
+use shahin::parser::Parser;
 use shahin::semantic::SemanticAnalyzer;
 use shahin::semantic_arena::SemanticArena;
-use shahin::ast_to_mir::generate_mir_from_program;
-use shahin::mir_canonicalize::canonicalize;
+use shahin::source_manager::FileId;
 
 // ── Helpers ──
 
@@ -132,9 +132,14 @@ fn c33_invariant_block_count_never_increases() {
         let after = mir_with_canonical(src).join("\n");
         let blocks_before = count_pattern(&before, "\"id\":");
         let blocks_after = count_pattern(&after, "\"id\":");
-        assert!(blocks_after <= blocks_before,
+        assert!(
+            blocks_after <= blocks_before,
             "block count {} → {} (INCREASED!). Before:\n{}\nAfter:\n{}",
-            blocks_before, blocks_after, before, after);
+            blocks_before,
+            blocks_after,
+            before,
+            after
+        );
     }
 }
 
@@ -151,8 +156,12 @@ fn c33_empty_blocks_removed() {
     let mir = main_mir_canonical(src);
     // Should have minimal blocks (1-2)
     let blocks = count_pattern(&mir, "\"id\":");
-    assert!(blocks <= 2,
-        "simple function should have ≤2 blocks after canonicalization, got {}.\nMIR:\n{}", blocks, mir);
+    assert!(
+        blocks <= 2,
+        "simple function should have ≤2 blocks after canonicalization, got {}.\nMIR:\n{}",
+        blocks,
+        mir
+    );
 }
 
 #[test]
@@ -162,9 +171,12 @@ fn c33_canonicalization_reduces_blocks() {
     let after = main_mir_canonical(src);
     let blocks_before = count_pattern(&before, "\"id\":");
     let blocks_after = count_pattern(&after, "\"id\":");
-    assert!(blocks_after <= blocks_before,
+    assert!(
+        blocks_after <= blocks_before,
         "canonicalization should not increase blocks ({} → {}).",
-        blocks_before, blocks_after);
+        blocks_before,
+        blocks_after
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -184,8 +196,12 @@ fn c33_linear_blocks_merged() {
     let mir = main_mir_canonical(src);
     // Linear function: entry → return should be 1-2 blocks after merge
     let blocks = count_pattern(&mir, "\"id\":");
-    assert!(blocks <= 2,
-        "linear function should have ≤2 blocks after merge, got {}.\nMIR:\n{}", blocks, mir);
+    assert!(
+        blocks <= 2,
+        "linear function should have ≤2 blocks after merge, got {}.\nMIR:\n{}",
+        blocks,
+        mir
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -206,8 +222,11 @@ fn c33_terminator_normalized() {
     let mir = main_mir_canonical(src);
     // If canonicalization preserved the SwitchInt, it should have proper structure
     // Either way, the function must compile
-    assert!(check_shahin(src).is_ok(),
-        "normalized function must compile.\nErrors: {:?}", check_shahin(src).err());
+    assert!(
+        check_shahin(src).is_ok(),
+        "normalized function must compile.\nErrors: {:?}",
+        check_shahin(src).err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -227,8 +246,11 @@ fn c33_negated_branch_normalized() {
     let mir = main_mir_canonical(src);
     // The `ليس` should be eliminated and branches swapped
     // No `Not` should remain in the MIR
-    assert!(!mir.contains("Not("),
-        "negated branch should be normalized away.\nMIR:\n{}", mir);
+    assert!(
+        !mir.contains("Not("),
+        "negated branch should be normalized away.\nMIR:\n{}",
+        mir
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -243,16 +265,22 @@ fn c33_constants_normalized() {
     let src = "دالة الرئيسية() -> عدد { متغير س = 1 + 2; ارجع س }";
     let mir = main_mir_canonical(src);
     // 1+2 should be folded to 3 (by either C3.1 or C3.3)
-    assert!(mir.contains("Int(3)"),
-        "1+2 should be normalized to 3.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("Int(3)"),
+        "1+2 should be normalized to 3.\nMIR:\n{}",
+        mir
+    );
 }
 
 #[test]
 fn c33_constants_multiply_normalized() {
     let src = "دالة الرئيسية() -> عدد { متغير س = 6 * 7; ارجع س }";
     let mir = main_mir_canonical(src);
-    assert!(mir.contains("Int(42)"),
-        "6*7 should be normalized to 42.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("Int(42)"),
+        "6*7 should be normalized to 42.\nMIR:\n{}",
+        mir
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -278,12 +306,18 @@ fn c33_struct_fields_sorted() {
         let age_pos = mir.find("\"عمر\"").unwrap_or(0);
         // After sorting, "اسم" (Arabic name) should come before "عمر" (Arabic age)
         // based on Unicode ordering
-        assert!(name_pos > 0 && age_pos > 0,
-            "both fields should exist in struct_construct.\nMIR:\n{}", mir);
+        assert!(
+            name_pos > 0 && age_pos > 0,
+            "both fields should exist in struct_construct.\nMIR:\n{}",
+            mir
+        );
     }
     // Must compile regardless
-    assert!(check_shahin(src).is_ok(),
-        "struct with canonicalized fields must compile.\nErrors: {:?}", check_shahin(src).err());
+    assert!(
+        check_shahin(src).is_ok(),
+        "struct with canonicalized fields must compile.\nErrors: {:?}",
+        check_shahin(src).err()
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -305,8 +339,11 @@ fn c33_no_dead_assignments_recreated() {
     let dead_after = !mir_after.contains("binop(");
     // If it was eliminated before, it must stay eliminated
     if dead_before {
-        assert!(dead_after,
-            "dead assignment was eliminated by DCE but re-created by canonicalization!\nAfter:\n{}", mir_after);
+        assert!(
+            dead_after,
+            "dead assignment was eliminated by DCE but re-created by canonicalization!\nAfter:\n{}",
+            mir_after
+        );
     }
 }
 
@@ -325,8 +362,12 @@ fn c33_side_effects_preserved() {
 "#;
     let mir = main_mir_canonical(src);
     let call_count = count_pattern(&mir, "Call(");
-    assert!(call_count >= 2,
-        "all اطبع calls must survive canonicalization (got {}).\nMIR:\n{}", call_count, mir);
+    assert!(
+        call_count >= 2,
+        "all اطبع calls must survive canonicalization (got {}).\nMIR:\n{}",
+        call_count,
+        mir
+    );
 }
 
 #[test]
@@ -339,8 +380,11 @@ fn c33_print_with_dead_survives() {
 }
 "#;
     let mir = main_mir_canonical(src);
-    assert!(mir.contains("Call("),
-        "اطبع must survive even with dead assignment.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("Call("),
+        "اطبع must survive even with dead assignment.\nMIR:\n{}",
+        mir
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -358,8 +402,11 @@ fn c33_storage_metadata_survives() {
     let mir = main_mir_canonical(src);
     // StorageLive/StorageDead are metadata — should survive
     // (they might be removed by DCE if variable is dead, but that's before canonicalization)
-    assert!(mir.contains("Return("),
-        "must have valid return.\nMIR:\n{}", mir);
+    assert!(
+        mir.contains("Return("),
+        "must have valid return.\nMIR:\n{}",
+        mir
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -380,10 +427,12 @@ fn c33_block_ids_sequential() {
         let mut max = 0;
         for line in mir.lines() {
             if let Some(pos) = line.find("\"id\":") {
-                let rest = &line[pos+5..].trim();
+                let rest = &line[pos + 5..].trim();
                 if let Some(end) = rest.find(',') {
                     if let Ok(n) = rest[..end].trim().parse::<usize>() {
-                        if n > max { max = n; }
+                        if n > max {
+                            max = n;
+                        }
                     }
                 }
             }
@@ -393,8 +442,12 @@ fn c33_block_ids_sequential() {
     // All IDs from 0..max should exist
     for i in 0..=max_block {
         let pattern = format!("\"id\": {}", i);
-        assert!(mir.contains(&pattern),
-            "block {} missing after renumbering.\nMIR:\n{}", i, mir);
+        assert!(
+            mir.contains(&pattern),
+            "block {} missing after renumbering.\nMIR:\n{}",
+            i,
+            mir
+        );
     }
 }
 
@@ -405,7 +458,11 @@ fn c33_block_ids_sequential() {
 #[test]
 fn c33_runtime_simple_function() {
     let result = check_shahin("دالة الرئيسية() -> عدد { ارجع 42 }");
-    assert!(result.is_ok(), "simple function must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "simple function must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -416,7 +473,11 @@ fn c33_runtime_with_canonical_features() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(), "function with canonical features must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "function with canonical features must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -429,7 +490,11 @@ fn c33_runtime_struct_with_sorted_fields() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(), "struct with sorted fields must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "struct with sorted fields must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -442,7 +507,11 @@ fn c33_runtime_print_preserved() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(), "print + dead code must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "print + dead code must compile.\nErrors: {:?}",
+        result.err()
+    );
 }
 
 #[test]
@@ -453,5 +522,9 @@ fn c33_runtime_negated_condition() {
 }
 "#;
     let result = check_shahin(src);
-    assert!(result.is_ok(), "negated condition must compile.\nErrors: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "negated condition must compile.\nErrors: {:?}",
+        result.err()
+    );
 }

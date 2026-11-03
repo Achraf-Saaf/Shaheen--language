@@ -146,21 +146,21 @@ impl DifferentialLexer {
         let mut lexer = Lexer::new(source);
         let mut tokens = Vec::new();
         let diagnostics = Vec::new();
-        
+
         loop {
             let tok = lexer.next_token();
             if matches!(tok, Token::EOF) {
                 break;
             }
-            
+
             // Capture token information
             let lexeme = self.extract_lexeme(source, &tok);
             let span = self.extract_span(&lexer);
-            
+
             let snapshot = TokenSnapshot::from_token(&tok, &lexeme, &span);
             tokens.push(snapshot);
         }
-        
+
         LexerSnapshot {
             source: source.to_string(),
             tokens,
@@ -347,14 +347,14 @@ impl DifferentialLexer {
         for file_path in file_paths {
             if let Ok(snapshot) = self.capture_snapshot_from_file(Path::new(file_path)) {
                 let result = self.compare(file_path, &snapshot);
-                
+
                 if result.identical {
                     summary.identical_files += 1;
                 } else {
                     summary.different_files += 1;
                     summary.regression_detected = true;
                 }
-                
+
                 summary.total_tokens_compared += result.summary.total_tokens_compared;
                 summary.token_differences += result.summary.token_differences;
                 summary.total_diagnostics_compared += result.summary.total_diagnostics_compared;
@@ -365,7 +365,11 @@ impl DifferentialLexer {
         summary
     }
 
-    fn classify_token_diff(&self, expected: &TokenSnapshot, actual: &TokenSnapshot) -> TokenDiffType {
+    fn classify_token_diff(
+        &self,
+        expected: &TokenSnapshot,
+        actual: &TokenSnapshot,
+    ) -> TokenDiffType {
         if expected.token_kind != actual.token_kind {
             TokenDiffType::KindMismatch
         } else if expected.lexeme != actual.lexeme {
@@ -377,7 +381,11 @@ impl DifferentialLexer {
         }
     }
 
-    fn classify_diagnostic_diff(&self, expected: &Diagnostic, actual: &Diagnostic) -> DiagnosticDiffType {
+    fn classify_diagnostic_diff(
+        &self,
+        expected: &Diagnostic,
+        actual: &Diagnostic,
+    ) -> DiagnosticDiffType {
         if expected.level != actual.level {
             DiagnosticDiffType::LevelMismatch
         } else if expected.message != actual.message {
@@ -436,24 +444,36 @@ fn normalize_arabic(text: &str) -> String {
 /// Generate statistical report
 pub fn generate_report(summary: &DiffSummary) -> String {
     let mut report = String::new();
-    
+
     report.push_str("=== Differential Lexer Audit Report ===\n");
     report.push_str(&format!("Files Tested: {}\n", summary.total_files));
     report.push_str(&format!("Identical: {}\n", summary.identical_files));
     report.push_str(&format!("Different: {}\n", summary.different_files));
-    report.push_str(&format!("Total Tokens Compared: {}\n", summary.total_tokens_compared));
-    report.push_str(&format!("Token Differences: {}\n", summary.token_differences));
-    report.push_str(&format!("Total Diagnostics Compared: {}\n", summary.total_diagnostics_compared));
-    report.push_str(&format!("Diagnostic Differences: {}\n", summary.diagnostic_differences));
-    
+    report.push_str(&format!(
+        "Total Tokens Compared: {}\n",
+        summary.total_tokens_compared
+    ));
+    report.push_str(&format!(
+        "Token Differences: {}\n",
+        summary.token_differences
+    ));
+    report.push_str(&format!(
+        "Total Diagnostics Compared: {}\n",
+        summary.total_diagnostics_compared
+    ));
+    report.push_str(&format!(
+        "Diagnostic Differences: {}\n",
+        summary.diagnostic_differences
+    ));
+
     if summary.regression_detected {
         report.push_str("Regression: YES ⚠️\n");
     } else {
         report.push_str("Regression: NO ✅\n");
     }
-    
+
     report.push_str("====================================\n");
-    
+
     report
 }
 
@@ -471,9 +491,9 @@ mod tests {
             utf8_offset: 0,
             utf16_offset: 0,
         };
-        
+
         let snapshot = TokenSnapshot::from_token(&Token::Number(42), "42", &span);
-        
+
         assert_eq!(snapshot.token_kind, "Number(42)");
         assert_eq!(snapshot.lexeme, "42");
         assert_eq!(snapshot.normalized_lexeme, "42");
@@ -491,32 +511,32 @@ mod tests {
     #[test]
     fn test_differential_lexer_basic() {
         let mut auditor = DifferentialLexer::new();
-        
+
         let source1 = "متغير س = 5";
         let snapshot1 = auditor.capture_snapshot(source1);
-        
+
         let source2 = "متغير س = 5";
         let snapshot2 = auditor.capture_snapshot(source2);
-        
+
         auditor.establish_baseline("test.sh".to_string(), snapshot1);
         let result = auditor.compare("test.sh", &snapshot2);
-        
+
         assert!(result.identical);
     }
 
     #[test]
     fn test_differential_lexer_difference() {
         let mut auditor = DifferentialLexer::new();
-        
+
         let source1 = "متغير س = 5";
         let snapshot1 = auditor.capture_snapshot(source1);
-        
+
         let source2 = "متغير س = 10";
         let snapshot2 = auditor.capture_snapshot(source2);
-        
+
         auditor.establish_baseline("test.sh".to_string(), snapshot1);
         let result = auditor.compare("test.sh", &snapshot2);
-        
+
         // Should detect difference
         assert!(!result.identical || result.summary.token_differences > 0);
     }
@@ -533,9 +553,9 @@ mod tests {
             diagnostic_differences: 3,
             regression_detected: true,
         };
-        
+
         let report = generate_report(&summary);
-        
+
         assert!(report.contains("Files Tested: 100"));
         assert!(report.contains("Identical: 98"));
         assert!(report.contains("Different: 2"));
@@ -545,17 +565,17 @@ mod tests {
     #[test]
     fn test_differential_audit_on_project_files() {
         use std::path::PathBuf;
-        
+
         let mut auditor = DifferentialLexer::new();
-        
+
         // Test on a few known project files
         let test_files = vec![
             "test_simple.sha".to_string(),
             "test_normalizer.sha".to_string(),
         ];
-        
+
         let mut files_compared = 0;
-        
+
         for file_path in test_files {
             let path = PathBuf::from(file_path.clone());
             if path.exists() {
@@ -563,12 +583,15 @@ mod tests {
                     // Establish baseline and compare with itself (should be identical)
                     auditor.establish_baseline(file_path.clone(), snapshot.clone());
                     let result = auditor.compare(&file_path, &snapshot);
-                    assert!(result.identical, "File should be identical when compared with itself");
+                    assert!(
+                        result.identical,
+                        "File should be identical when compared with itself"
+                    );
                     files_compared += 1;
                 }
             }
         }
-        
+
         // At least verify the framework works on available files
         println!("Differential audit tested on {} files", files_compared);
     }

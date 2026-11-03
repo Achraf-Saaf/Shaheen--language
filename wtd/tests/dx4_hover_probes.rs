@@ -34,7 +34,10 @@ fn hover_over_arabic_variable() {
         "variable type resolves to عدد"
     );
     let r = h.range.expect("hover range");
-    assert_eq!((r.start_line, r.start_character, r.end_line, r.end_character), (0, 6, 0, 10));
+    assert_eq!(
+        (r.start_line, r.start_character, r.end_line, r.end_character),
+        (0, 6, 0, 10)
+    );
 }
 
 // ── 2: دالة عربية ──────────────────────────────────────────────────────
@@ -47,8 +50,14 @@ fn hover_over_arabic_function() {
     assert_eq!(h.name, "اضافه");
     assert_eq!(h.kind, SymbolKind::Function);
     let detail = h.detail.expect("function detail");
-    assert!(detail.contains("دالة("), "detail must render the signature: {detail}");
-    assert!(detail.contains("عدد"), "detail must mention the return type: {detail}");
+    assert!(
+        detail.contains("دالة("),
+        "detail must render the signature: {detail}"
+    );
+    assert!(
+        detail.contains("عدد"),
+        "detail must mention the return type: {detail}"
+    );
 }
 
 // ── 3: struct field عربي ───────────────────────────────────────────────
@@ -171,7 +180,10 @@ fn hover_over_keyword_shows_documentation() {
     let source = "متغير س = 5\n";
     let h = hover(source, "file:///p11.sha", (0, 2)).expect("hover over keyword");
     assert_eq!(h.kind, SymbolKind::Keyword);
-    assert!(h.documentation.is_some(), "keywords carry Arabic documentation");
+    assert!(
+        h.documentation.is_some(),
+        "keywords carry Arabic documentation"
+    );
 }
 
 #[test]

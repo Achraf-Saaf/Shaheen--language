@@ -337,7 +337,10 @@ impl SourceManager {
         let line_text = file.line_text(span.start)?;
         let path_display = file.path.to_string_lossy();
 
-        let end_col = file.line_col(span.end).unwrap_or(LineColumn::new(lc.line, lc.column)).column;
+        let end_col = file
+            .line_col(span.end)
+            .unwrap_or(LineColumn::new(lc.line, lc.column))
+            .column;
         let underline_len = if lc.column <= end_col {
             (end_col - lc.column).max(1) as usize
         } else {
@@ -380,10 +383,7 @@ mod tests {
     #[test]
     fn test_add_and_get_file() {
         let mut sm = SourceManager::new();
-        let id = sm.add_file(
-            PathBuf::from("test.sha"),
-            "محتوى الملف".to_string(),
-        );
+        let id = sm.add_file(PathBuf::from("test.sha"), "محتوى الملف".to_string());
         let file = sm.get(id).expect("should find file");
         assert_eq!(file.path.to_str(), Some("test.sha"));
         assert_eq!(file.source, "محتوى الملف");
@@ -393,10 +393,7 @@ mod tests {
     #[test]
     fn test_line_col_single_line() {
         let mut sm = SourceManager::new();
-        let id = sm.add_file(
-            PathBuf::from("a.sha"),
-            "مرحبا بالعالم".to_string(),
-        );
+        let id = sm.add_file(PathBuf::from("a.sha"), "مرحبا بالعالم".to_string());
         let span = SourceSpan::new(id, BytePos::from_u32(0), BytePos::from_u32(3));
         let lc = sm.line_col(span).expect("should compute line/col");
         assert_eq!(lc.line, 1);
@@ -409,9 +406,7 @@ mod tests {
         let source = "السطر الأول\nالسطر الثاني\nالسطر الثالث\n";
         let id = sm.add_file(PathBuf::from("b.sha"), source.to_string());
 
-        let second_line_start = BytePos::from_u32(
-            source.find('\n').unwrap() as u32 + 1,
-        );
+        let second_line_start = BytePos::from_u32(source.find('\n').unwrap() as u32 + 1);
         let span = SourceSpan::new(id, second_line_start, second_line_start);
         let lc = sm.line_col(span).expect("should compute line/col");
         assert_eq!(lc.line, 2);
@@ -421,10 +416,7 @@ mod tests {
     #[test]
     fn test_line_col_middle_of_line() {
         let mut sm = SourceManager::new();
-        let id = sm.add_file(
-            PathBuf::from("c.sha"),
-            "ABCD\nEFGH".to_string(),
-        );
+        let id = sm.add_file(PathBuf::from("c.sha"), "ABCD\nEFGH".to_string());
         // 'F' is at byte offset 6 (0-4 = "ABCD\n", 5 = 'E', 6 = 'F')
         let pos_f = BytePos::from_u32(6);
         let span = SourceSpan::new(id, pos_f, pos_f);
@@ -438,7 +430,11 @@ mod tests {
         let mut sm = SourceManager::new();
         let source = "مرحبا بالعالم".to_string();
         let id = sm.add_file(PathBuf::from("d.sha"), source.clone());
-        let span = SourceSpan::new(id, BytePos::from_u32(0), BytePos::from_u32(source.len() as u32));
+        let span = SourceSpan::new(
+            id,
+            BytePos::from_u32(0),
+            BytePos::from_u32(source.len() as u32),
+        );
         let snippet = sm.snippet(span).expect("should extract snippet");
         assert_eq!(snippet, "مرحبا بالعالم");
     }
@@ -491,10 +487,7 @@ mod tests {
     #[test]
     fn test_display_simple() {
         let mut sm = SourceManager::new();
-        let id = sm.add_file(
-            PathBuf::from("main.sha"),
-            "اطبع(س + ص)".to_string(),
-        );
+        let id = sm.add_file(PathBuf::from("main.sha"), "اطبع(س + ص)".to_string());
         // Point to '(' at byte 5 (0-4 = "اطبع")
         let span = SourceSpan::new(id, BytePos::from_u32(5), BytePos::from_u32(6));
         let out = sm.display(span).expect("display should work");
@@ -509,11 +502,11 @@ mod tests {
         let source = "السطر الأول\nالسطر الثاني\nالسطر الثالث\n";
         let id = sm.add_file(PathBuf::from("test.sha"), source.to_string());
         // Underline the entire second line
-        let second_line_start = BytePos::from_u32(
-            source.find('\n').unwrap() as u32 + 1,
-        );
+        let second_line_start = BytePos::from_u32(source.find('\n').unwrap() as u32 + 1);
         let third_line_start = BytePos::from_u32(
-            source.find('\n').unwrap() as u32 + 1 + source[second_line_start.0 as usize..].find('\n').unwrap() as u32,
+            source.find('\n').unwrap() as u32
+                + 1
+                + source[second_line_start.0 as usize..].find('\n').unwrap() as u32,
         );
         let span = SourceSpan::new(id, second_line_start, third_line_start);
         let out = sm.display(span).expect("display should work");

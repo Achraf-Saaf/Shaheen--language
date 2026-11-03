@@ -1,5 +1,5 @@
-use std::collections::{HashMap, HashSet};
 use crate::mir::*;
+use std::collections::{HashMap, HashSet};
 
 /// Run all 8 canonicalization passes on a MIR function.
 /// Returns total number of changes made.
@@ -29,10 +29,10 @@ pub fn canonicalize(mir: &mut MirFunction) -> usize {
 fn remove_empty_blocks(mir: &mut MirFunction) -> usize {
     let mut _removed = 0usize;
     // Determine which blocks are truly empty (no instructions, Goto terminator)
-    let empty_ids: Vec<BlockId> = mir.blocks.iter()
-        .filter(|b| {
-            b.instructions.is_empty() && matches!(b.terminator, Terminator::Goto(_))
-        })
+    let empty_ids: Vec<BlockId> = mir
+        .blocks
+        .iter()
+        .filter(|b| b.instructions.is_empty() && matches!(b.terminator, Terminator::Goto(_)))
         .map(|b| b.id)
         .collect();
 
@@ -78,7 +78,9 @@ fn remove_empty_blocks(mir: &mut MirFunction) -> usize {
     }
 
     // Remove the empty blocks (must rebuild the block list)
-    let new_blocks: Vec<BasicBlock> = mir.blocks.drain(..)
+    let new_blocks: Vec<BasicBlock> = mir
+        .blocks
+        .drain(..)
         .filter(|b| !empty_ids.contains(&b.id))
         .collect();
 
@@ -102,12 +104,15 @@ fn merge_linear_blocks(mir: &mut MirFunction) -> usize {
     let mut merged = 0usize;
 
     // Find targets that have exactly one predecessor
-    let merge_candidates: Vec<(BlockId, BlockId)> = preds.iter()
+    let merge_candidates: Vec<(BlockId, BlockId)> = preds
+        .iter()
         .filter(|(_, sources)| sources.len() == 1)
         .map(|(b, sources)| (sources[0], *b))
         .filter(|(pred, _)| {
             // pred must end with Goto
-            mir.blocks.iter().any(|b| b.id == *pred && matches!(b.terminator, Terminator::Goto(_)))
+            mir.blocks
+                .iter()
+                .any(|b| b.id == *pred && matches!(b.terminator, Terminator::Goto(_)))
         })
         .collect();
 
@@ -127,18 +132,70 @@ fn merge_linear_blocks(mir: &mut MirFunction) -> usize {
 
         // Find predecessor block
         let pred_idx = mir.blocks.iter().position(|b| b.id == *pred_id).unwrap();
-        let pred = &mut mir.blocks[pred_idx];
+        // Stage 1B (N3): the offset at which the target's instructions begin
+        // once appended to the predecessor, so records that pointed into the
+        // merged-away block can be re-anchored (not orphaned).
+        let base_offset = mir.blocks[pred_idx].instructions.len();
+        let target_instruction_count = target_block.instructions.len();
+        let merged_terminator_statement = base_offset + target_instruction_count;
+        {
+            let pred = &mut mir.blocks[pred_idx];
+            // Move target instructions to predecessor
+            pred.instructions.append(&mut target_block.instructions);
+            pred.terminator = target_block.terminator;
+        }
 
-        // Move target instructions to predecessor
-        pred.instructions.append(&mut target_block.instructions);
-        pred.terminator = target_block.terminator;
+        // Lowering may already have anchored a call-argument transfer at the
+        // predecessor's provisional terminator boundary. Once the successor
+        // instructions are appended, that call now terminates the merged block.
+        // Carry those boundary records to the new terminator position.
+        let remap_pred_boundary = |loc: &mut Location| {
+            if loc.block == *pred_id
+                && loc.statement != ORPHAN_SENTINEL
+                && loc.statement >= base_offset
+            {
+                loc.statement = merged_terminator_statement;
+            }
+        };
+        for b in mir.borrows.iter_mut() {
+            remap_pred_boundary(&mut b.location);
+        }
+        for m in mir.move_records.iter_mut() {
+            remap_pred_boundary(&mut m.location);
+        }
+        for d in mir.drop_records.iter_mut() {
+            remap_pred_boundary(&mut d.location);
+        }
+
+        // Re-anchor every location-keyed record that pointed into the merged-away
+        // target block (N3). The instruction still exists — now at `pred_id`
+        // offset by `base_offset`. A naive renumber would orphan it, producing a
+        // fail-closed false reject of a valid program.
+        let (from, to) = (*target_id, *pred_id);
+        let reanchor = |loc: &mut Location| {
+            if loc.statement != ORPHAN_SENTINEL && loc.block == from {
+                loc.block = to;
+                loc.statement += base_offset;
+            }
+        };
+        for b in mir.borrows.iter_mut() {
+            reanchor(&mut b.location);
+        }
+        for m in mir.move_records.iter_mut() {
+            reanchor(&mut m.location);
+        }
+        for d in mir.drop_records.iter_mut() {
+            reanchor(&mut d.location);
+        }
 
         removed_set.insert(*target_id);
         merged += 1;
     }
 
     if merged > 0 {
-        let new_blocks: Vec<BasicBlock> = mir.blocks.drain(..)
+        let new_blocks: Vec<BasicBlock> = mir
+            .blocks
+            .drain(..)
             .filter(|b| !removed_set.contains(&b.id))
             .collect();
         mir.blocks = new_blocks;
@@ -155,6 +212,50 @@ fn merge_linear_blocks(mir: &mut MirFunction) -> usize {
 ///   - SwitchInt always has `discr` as Operand (not Place that could be a Copy)
 ///   - Goto always targets the earliest valid block
 ///   - Call has consistent field ordering
+/// C1-6 / I2 — locals consumed by a `Move` operand in an rvalue. Mirrors
+/// `get_rvalue_locals` but keeps only `Operand::Move` sources.
+fn moved_from_locals(rvalue: &Rvalue) -> Vec<LocalId> {
+    fn push(op: &Operand, out: &mut Vec<LocalId>) {
+        if let Operand::Move(_, Place::Local { local, .. }) = op {
+            out.push(*local);
+        }
+    }
+    let mut out = Vec::new();
+    match rvalue {
+        Rvalue::Use(_, o) => push(o, &mut out),
+        Rvalue::BinaryOp(_, _, a, b) => {
+            push(a, &mut out);
+            push(b, &mut out);
+        }
+        Rvalue::UnaryOp(_, _, o) => push(o, &mut out),
+        Rvalue::Cast(_, o, _) => push(o, &mut out),
+        Rvalue::FieldAccess { object, .. } => push(object, &mut out),
+        Rvalue::StructConstruct { fields, .. } => {
+            for (_, o) in fields {
+                push(o, &mut out);
+            }
+        }
+        Rvalue::VirtualCall { args, .. } => {
+            for o in args {
+                push(o, &mut out);
+            }
+        }
+        Rvalue::Borrow(..) | Rvalue::Dereference(..) => {}
+    }
+    out
+}
+
+/// A string handle argument must stay a `Copy` of the local at EVERY call, not
+/// only at runtime symbols. The backend duplicates a literal call argument
+/// (`shahin_strdup`) but passes a place's pointer directly, so substituting the
+/// local's known literal hands the callee a different allocation: an explicit
+/// `تحرير(أ)` would free a duplicate and become a no-op, and a user callee that
+/// consumes its string parameter would no longer release the caller's handle —
+/// which hid a real use-after-release. Non-string constants are unaffected.
+fn handle_argument_is_pinned(constant: &Constant) -> bool {
+    matches!(constant, Constant::String(_))
+}
+
 fn normalize_terminators(mir: &mut MirFunction) -> usize {
     let mut changes = 0usize;
     for block in &mut mir.blocks {
@@ -174,10 +275,17 @@ fn normalize_terminators(mir: &mut MirFunction) -> usize {
                         const_map.remove(&place.local());
                     }
                 }
-                Instruction::Assign(place, _) => {
+                Instruction::Assign(place, rvalue) => {
                     const_map.remove(&place.local());
+                    // C1-6 / I2: a `Move` consumes its source. Kill the moved-from
+                    // local too, so a later read of it in this block's terminator is
+                    // not folded to a stale constant — which would hide a genuine
+                    // use-after-move and turn an unsafe program into a false Accept.
+                    for m in moved_from_locals(rvalue) {
+                        const_map.remove(&m);
+                    }
                 }
-                Instruction::Drop(place) => {
+                Instruction::Drop(place, _) => {
                     const_map.remove(&place.local());
                 }
                 _ => {}
@@ -197,10 +305,14 @@ fn normalize_terminators(mir: &mut MirFunction) -> usize {
                 targets.sort_by_key(|(val, _)| *val);
             }
             Terminator::Call { args, .. } => {
-                // Normalize args: replace Copy(const) with Constant
+                // Normalize args: replace Copy(const) with Constant, except for
+                // string handles (see `handle_argument_is_pinned`).
                 for arg in args.iter_mut() {
                     if let Operand::Copy(ty, place) = arg {
                         if let Some(c) = const_map.get(&place.local()) {
+                            if handle_argument_is_pinned(c) {
+                                continue;
+                            }
                             *arg = Operand::Constant(*ty, c.clone());
                             changes += 1;
                         }
@@ -226,7 +338,11 @@ fn normalize_branches(mir: &mut MirFunction) -> usize {
             if let Operand::Copy(_, place) = discr {
                 // Look through the block's instructions for: place = Not(operand)
                 for instr in &block.instructions {
-                    if let Instruction::Assign(dest, Rvalue::UnaryOp(_, UnaryOp::Not, ref operand)) = instr {
+                    if let Instruction::Assign(
+                        dest,
+                        Rvalue::UnaryOp(_, UnaryOp::Not, ref operand),
+                    ) = instr
+                    {
                         if *dest == *place {
                             // We found: place = Not(operand)
                             // Replace discr with the operand and swap the targets
@@ -264,7 +380,9 @@ fn normalize_constants(mir: &mut MirFunction) -> usize {
             if let Instruction::Assign(_, ref mut rvalue) = instr {
                 match rvalue {
                     Rvalue::BinaryOp(ty, op, ref lhs, ref rhs) => {
-                        if let (Some(lv), Some(rv)) = (eval_const_operand(lhs), eval_const_operand(rhs)) {
+                        if let (Some(lv), Some(rv)) =
+                            (eval_const_operand(lhs), eval_const_operand(rhs))
+                        {
                             if let Some(result) = eval_binary_op(*op, lv, rv) {
                                 *rvalue = Rvalue::Use(*ty, Operand::Constant(*ty, result));
                                 changes += 1;
@@ -289,14 +407,22 @@ fn normalize_struct_construct(mir: &mut MirFunction) -> usize {
     let changes = 0usize;
     for block in &mut mir.blocks {
         for instr in &mut block.instructions {
-            if let Instruction::Assign(_, Rvalue::StructConstruct { result_ty: _, fields, .. }) = instr {
+            if let Instruction::Assign(
+                _,
+                Rvalue::StructConstruct {
+                    result_ty: _,
+                    fields,
+                    ..
+                },
+            ) = instr
+            {
                 let len_before = fields.len();
                 fields.sort_by(|a, b| a.0.cmp(&b.0));
                 if fields.len() != len_before || {
                     // Might already be sorted — count only if actually changed
                     let mut was_changed = false;
                     for i in 1..fields.len() {
-                        if fields[i].0 < fields[i-1].0 {
+                        if fields[i].0 < fields[i - 1].0 {
                             was_changed = true;
                             break;
                         }
@@ -331,12 +457,19 @@ fn compute_predecessors(mir: &MirFunction) -> HashMap<BlockId, Vec<BlockId>> {
 fn successor_blocks(term: &Terminator) -> Vec<BlockId> {
     match term {
         Terminator::Goto(b) => vec![*b],
-        Terminator::SwitchInt { targets, otherwise, .. } => {
+        Terminator::SwitchInt {
+            targets, otherwise, ..
+        } => {
             let mut succs: Vec<BlockId> = targets.iter().map(|(_, b)| *b).collect();
             succs.push(*otherwise);
             succs
         }
-        Terminator::Call { destination, target, unwind, .. } => {
+        Terminator::Call {
+            destination,
+            target,
+            unwind,
+            ..
+        } => {
             let mut succs = vec![*target];
             if let Some((_, dest_block)) = destination {
                 succs.push(*dest_block);
@@ -345,13 +478,19 @@ fn successor_blocks(term: &Terminator) -> Vec<BlockId> {
             succs
         }
         Terminator::Return { .. } | Terminator::Unreachable => vec![],
-        Terminator::Throw { catch_block, cleanup_block, .. } => {
+        Terminator::Throw {
+            catch_block,
+            cleanup_block,
+            ..
+        } => {
             vec![*catch_block, *cleanup_block]
         }
         Terminator::TailCall { .. } => vec![],
         Terminator::Yield { resume, .. } => vec![*resume],
         Terminator::InlineAsm { target, .. } => vec![*target],
-        Terminator::CoroutineDrop { continue_target, .. } => vec![*continue_target],
+        Terminator::CoroutineDrop {
+            continue_target, ..
+        } => vec![*continue_target],
         Terminator::Break { target } => vec![*target],
         Terminator::Continue { target } => vec![*target],
         Terminator::DropAndContinue(_, b) => vec![*b],
@@ -370,7 +509,9 @@ fn retarget_terminator(
                 *b = target_map[b];
             }
         }
-        Terminator::SwitchInt { targets, otherwise, .. } => {
+        Terminator::SwitchInt {
+            targets, otherwise, ..
+        } => {
             for (_, target) in targets.iter_mut() {
                 if from_set.contains(target) {
                     *target = target_map[target];
@@ -380,7 +521,12 @@ fn retarget_terminator(
                 *otherwise = target_map[otherwise];
             }
         }
-        Terminator::Call { destination, target, unwind, .. } => {
+        Terminator::Call {
+            destination,
+            target,
+            unwind,
+            ..
+        } => {
             if from_set.contains(target) {
                 *target = target_map[target];
             }
@@ -398,7 +544,11 @@ fn retarget_terminator(
                 *b = target_map[b];
             }
         }
-        Terminator::Throw { catch_block, cleanup_block, .. } => {
+        Terminator::Throw {
+            catch_block,
+            cleanup_block,
+            ..
+        } => {
             if from_set.contains(catch_block) {
                 *catch_block = target_map[catch_block];
             }
@@ -416,7 +566,9 @@ fn retarget_terminator(
                 *target = target_map[target];
             }
         }
-        Terminator::CoroutineDrop { continue_target, .. } => {
+        Terminator::CoroutineDrop {
+            continue_target, ..
+        } => {
             if from_set.contains(continue_target) {
                 *continue_target = target_map[continue_target];
             }
@@ -435,10 +587,20 @@ fn retarget_terminator(
     }
 }
 
-/// Renumber all blocks to be sequential 0..n-1
-fn renumber_blocks(mir: &mut MirFunction) {
+/// Renumber all blocks to be sequential 0..n-1 (Design C, C1-3/C1-4).
+///
+/// Migrates **every** block-id reference, including the location-keyed records
+/// (`borrows`, `move_records`, `drop_records`) that previously kept a stale
+/// `block` after a renumber — the concrete root cause of the AO-MIR-RECORD-
+/// LOCATION-SYNC-1B defect class. A record whose block was removed is orphaned
+/// (`block = ORPHAN_BLOCK_SENTINEL`, `statement = ORPHAN_SENTINEL`) rather than
+/// silently re-pointed. Retaining a deleted numeric block id is unsafe across
+/// repeated renumbering because a surviving block can later acquire that id.
+pub fn renumber_blocks(mir: &mut MirFunction) {
     // Build old→new mapping
-    let old_to_new: HashMap<BlockId, BlockId> = mir.blocks.iter()
+    let old_to_new: HashMap<BlockId, BlockId> = mir
+        .blocks
+        .iter()
         .enumerate()
         .map(|(i, b)| (b.id, i))
         .collect();
@@ -461,6 +623,30 @@ fn renumber_blocks(mir: &mut MirFunction) {
             *rb = new_rb;
         }
     }
+
+    // Stage 1B (Design C / C1-4): migrate every block-id reference held by a
+    // location-keyed record so the `blocks[i].id == i` invariant is preserved
+    // for records too. A record whose block was removed is orphaned
+    // (`statement = ORPHAN_SENTINEL`); it is never silently re-pointed to a
+    // neighbouring block. Terminal records keep their provisional statement
+    // (re-anchored later from the block's final instruction count).
+    let migrate = |loc: &mut Location| match old_to_new.get(&loc.block) {
+        Some(&new) if loc.block != crate::mir::ORPHAN_BLOCK_SENTINEL => loc.block = new,
+        Some(_) => {}
+        None => {
+            loc.block = crate::mir::ORPHAN_BLOCK_SENTINEL;
+            loc.statement = ORPHAN_SENTINEL;
+        }
+    };
+    for b in mir.borrows.iter_mut() {
+        migrate(&mut b.location);
+    }
+    for m in mir.move_records.iter_mut() {
+        migrate(&mut m.location);
+    }
+    for d in mir.drop_records.iter_mut() {
+        migrate(&mut d.location);
+    }
 }
 
 /// Update all block references in a terminator using the mapping
@@ -471,7 +657,9 @@ fn update_block_refs(term: &mut Terminator, mapping: &HashMap<BlockId, BlockId>)
                 *b = new;
             }
         }
-        Terminator::SwitchInt { targets, otherwise, .. } => {
+        Terminator::SwitchInt {
+            targets, otherwise, ..
+        } => {
             for (_, target) in targets.iter_mut() {
                 if let Some(&new) = mapping.get(target) {
                     *target = new;
@@ -481,7 +669,12 @@ fn update_block_refs(term: &mut Terminator, mapping: &HashMap<BlockId, BlockId>)
                 *otherwise = new;
             }
         }
-        Terminator::Call { destination, target, unwind, .. } => {
+        Terminator::Call {
+            destination,
+            target,
+            unwind,
+            ..
+        } => {
             if let Some(&new) = mapping.get(target) {
                 *target = new;
             }
@@ -499,7 +692,11 @@ fn update_block_refs(term: &mut Terminator, mapping: &HashMap<BlockId, BlockId>)
                 *b = new;
             }
         }
-        Terminator::Throw { catch_block, cleanup_block, .. } => {
+        Terminator::Throw {
+            catch_block,
+            cleanup_block,
+            ..
+        } => {
             if let Some(&new) = mapping.get(catch_block) {
                 *catch_block = new;
             }
@@ -517,7 +714,9 @@ fn update_block_refs(term: &mut Terminator, mapping: &HashMap<BlockId, BlockId>)
                 *target = new;
             }
         }
-        Terminator::CoroutineDrop { continue_target, .. } => {
+        Terminator::CoroutineDrop {
+            continue_target, ..
+        } => {
             if let Some(&new) = mapping.get(continue_target) {
                 *continue_target = new;
             }
@@ -562,8 +761,12 @@ fn eval_binary_op(op: BinaryOp, lhs: i64, rhs: i64) -> Option<Constant> {
         // AO-POST-AUDIT-02 O-2: only evaluate shifts with a statically valid
         // amount in [0, 63]. Out-of-range amounts are left unevaluated so the
         // runtime guard/trap is the single source of behavior.
-        BinaryOp::Shl if (0..64).contains(&rhs) => Some(Constant::Int(lhs.wrapping_shl(rhs as u32))),
-        BinaryOp::Shr if (0..64).contains(&rhs) => Some(Constant::Int(lhs.wrapping_shr(rhs as u32))),
+        BinaryOp::Shl if (0..64).contains(&rhs) => {
+            Some(Constant::Int(lhs.wrapping_shl(rhs as u32)))
+        }
+        BinaryOp::Shr if (0..64).contains(&rhs) => {
+            Some(Constant::Int(lhs.wrapping_shr(rhs as u32)))
+        }
         BinaryOp::Eq => Some(Constant::Int(if lhs == rhs { 1 } else { 0 })),
         BinaryOp::Ne => Some(Constant::Int(if lhs != rhs { 1 } else { 0 })),
         BinaryOp::Lt => Some(Constant::Int(if lhs < rhs { 1 } else { 0 })),
@@ -580,6 +783,7 @@ mod tests {
 
     fn make_simple_mir() -> MirFunction {
         let mir = MirFunction {
+            escape_drop_sites: Default::default(),
             name: Some("test".to_string()),
             param_count: 0,
             locals: vec![],
@@ -599,6 +803,8 @@ mod tests {
             typed_locals_count: 0,
             borrow_source: vec![],
             method_origins: std::collections::HashMap::new(),
+            struct_layouts: std::collections::HashMap::new(),
+            pointer_params: Vec::new(),
         };
         mir
     }
@@ -609,7 +815,8 @@ mod tests {
         let mut b0 = BasicBlock::new(0);
         b0.instructions.push(Instruction::Assign(
             Place::local_only(0),
-            Rvalue::BinaryOp(TypeId(0), 
+            Rvalue::BinaryOp(
+                TypeId(0),
                 BinaryOp::Add,
                 Operand::Constant(TypeId(0), Constant::Int(1)),
                 Operand::Constant(TypeId(0), Constant::Int(2)),
@@ -648,6 +855,16 @@ mod tests {
             Place::local_only(0),
             Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
         ));
+        mir.move_records.push(MirMoveRecord {
+            place: Place::local_only(0),
+            ty: TypeId(0),
+            location: Location {
+                block: 0,
+                statement: b0.instructions.len(),
+            },
+            terminal: false,
+            fact: None,
+        });
         b0.terminator = Terminator::Goto(1);
         mir.blocks.push(b0);
 
@@ -666,5 +883,155 @@ mod tests {
         assert_eq!(mir.blocks.len(), 1);
         // The single remaining block should have both instructions and Return terminator
         assert_eq!(mir.blocks[0].instructions.len(), 2);
+        assert_eq!(
+            mir.move_records[0].location,
+            Location {
+                block: 0,
+                statement: 2
+            },
+            "predecessor terminator-boundary records follow the merged call terminator"
+        );
+    }
+
+    #[test]
+    fn repeated_renumbering_never_rebinds_removed_record_block() {
+        let mut mir = make_simple_mir();
+        let mut b0 = BasicBlock::new(0);
+        b0.terminator = Terminator::Return { value: None };
+        let mut b2 = BasicBlock::new(2);
+        b2.terminator = Terminator::Unreachable;
+        mir.blocks.extend([b0, b2]);
+        mir.entry = 0;
+        mir.move_records.push(MirMoveRecord {
+            place: Place::local_only(0),
+            ty: TypeId(0),
+            location: Location {
+                block: 1,
+                statement: 0,
+            },
+            terminal: false,
+            fact: None,
+        });
+
+        renumber_blocks(&mut mir);
+        assert_eq!(
+            mir.move_records[0].location,
+            Location {
+                block: crate::mir::ORPHAN_BLOCK_SENTINEL,
+                statement: ORPHAN_SENTINEL,
+            }
+        );
+        renumber_blocks(&mut mir);
+        assert_eq!(
+            mir.move_records[0].location,
+            Location {
+                block: crate::mir::ORPHAN_BLOCK_SENTINEL,
+                statement: ORPHAN_SENTINEL,
+            },
+            "a surviving block must never inherit the removed block's record"
+        );
+    }
+
+    fn literal_then_call(func: Constant, arg: Operand) -> MirFunction {
+        let mut mir = make_simple_mir();
+        let mut block = BasicBlock::new(0);
+        block.instructions.push(Instruction::Assign(
+            Place::local_only(0),
+            Rvalue::Use(
+                TypeId(0),
+                Operand::Constant(TypeId(0), Constant::String("أ".to_string())),
+            ),
+        ));
+        block.terminator = Terminator::Call {
+            func: Operand::Constant(TypeId(99), func),
+            args: vec![arg],
+            destination: None,
+            target: 1,
+            unwind: 1,
+            return_type: None,
+        };
+        mir.blocks.push(block);
+        let mut ret = BasicBlock::new(1);
+        ret.terminator = Terminator::Return { value: None };
+        mir.blocks.push(ret);
+        mir.entry = 0;
+        mir
+    }
+
+    fn first_call_arg(mir: &MirFunction) -> &Operand {
+        match &mir.blocks[0].terminator {
+            Terminator::Call { args, .. } => &args[0],
+            other => panic!("expected a Call terminator, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn string_handle_arguments_are_not_const_folded_at_memory_calls() {
+        let handle = Operand::Copy(TypeId(0), Place::local_only(0));
+
+        // `تحرير(أ)` on a literal-bound local: the backend duplicates a literal
+        // argument, so folding the handle would free a copy instead of `أ`'s
+        // allocation and silently turn an explicit free into a no-op.
+        let mut free =
+            literal_then_call(Constant::String("shahin_free".to_string()), handle.clone());
+        normalize_terminators(&mut free);
+        assert!(
+            matches!(first_call_arg(&free), Operand::Copy(_, place) if place.local() == 0),
+            "a release argument must stay a Copy of its local"
+        );
+
+        // The `اطبع` intrinsic (a string reader) is equally pinned.
+        let mut print = literal_then_call(Constant::Int(-1), handle.clone());
+        normalize_terminators(&mut print);
+        assert!(
+            matches!(first_call_arg(&print), Operand::Copy(_, place) if place.local() == 0),
+            "a print argument must stay a Copy of its local"
+        );
+
+        // A USER callee is pinned too: folding would hand it a fresh duplicate,
+        // so a callee that consumes the parameter would no longer release the
+        // caller's handle and the caller's later use would go unjudged.
+        let mut user = literal_then_call(
+            Constant::String("some_function".to_string()),
+            handle.clone(),
+        );
+        normalize_terminators(&mut user);
+        assert!(
+            matches!(first_call_arg(&user), Operand::Copy(_, place) if place.local() == 0),
+            "a handle argument keeps its place at user calls as well"
+        );
+    }
+
+    #[test]
+    fn non_string_arguments_still_fold_at_memory_calls() {
+        let mut mir = make_simple_mir();
+        let mut block = BasicBlock::new(0);
+        block.instructions.push(Instruction::Assign(
+            Place::local_only(0),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(7))),
+        ));
+        block.terminator = Terminator::Call {
+            func: Operand::Constant(
+                TypeId(99),
+                Constant::String("shahin_zero_memory".to_string()),
+            ),
+            args: vec![Operand::Copy(TypeId(0), Place::local_only(0))],
+            destination: None,
+            target: 1,
+            unwind: 1,
+            return_type: None,
+        };
+        mir.blocks.push(block);
+        let mut ret = BasicBlock::new(1);
+        ret.terminator = Terminator::Return { value: None };
+        mir.blocks.push(ret);
+        mir.entry = 0;
+
+        normalize_terminators(&mut mir);
+
+        assert!(
+            matches!(first_call_arg(&mir), Operand::Constant(_, Constant::Int(7))),
+            "a size argument is a value, not a handle, and must still fold"
+        );
     }
 }

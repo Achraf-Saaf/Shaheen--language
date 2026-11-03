@@ -41,7 +41,11 @@ fn variable_usage_jumps_to_its_definition() {
     let d = definition(source, "file:///d1.sha", (1, 7), &[]).expect("usage سرعة must resolve");
     assert_eq!(d.name, "سرعه", "lexer normalizes ة→ه");
     assert_eq!(d.kind, SymbolKind::Variable);
-    assert_eq!(range4(&d), (0, 6, 0, 10), "definition = the declaration name token");
+    assert_eq!(
+        range4(&d),
+        (0, 6, 0, 10),
+        "definition = the declaration name token"
+    );
     assert_eq!(d.uri, "file:///d1.sha");
 }
 
@@ -87,7 +91,8 @@ fn field_member_access_jumps_to_field_definition() {
 fn struct_type_usage_jumps_to_struct_definition() {
     let source = "هيكل شخص { الاسم: نص }\nمتغير ضيف = شخص { الاسم: \"م\" }\n";
     // Line 1: `متغير ضيف = ` = 12 units; the type usage شخص spans [12, 15).
-    let d = definition(source, "file:///d5.sha", (1, 13), &[]).expect("type usage شخص must resolve");
+    let d =
+        definition(source, "file:///d5.sha", (1, 13), &[]).expect("type usage شخص must resolve");
     assert_eq!(d.name, "شخص");
     assert_eq!(d.kind, SymbolKind::Struct);
     assert_eq!(range4(&d), (0, 5, 0, 8));
@@ -97,7 +102,8 @@ fn struct_type_usage_jumps_to_struct_definition() {
 fn enum_type_usage_jumps_to_enum_definition() {
     let source = "نوع لون { احمر, اخضر }\nمتغير ل = لون.احمر\n";
     // Line 1: `متغير ل = ` = 10 units; لون spans [10, 13).
-    let d = definition(source, "file:///d5b.sha", (1, 11), &[]).expect("type usage لون must resolve");
+    let d =
+        definition(source, "file:///d5b.sha", (1, 11), &[]).expect("type usage لون must resolve");
     assert_eq!(d.name, "لون");
     assert_eq!(d.kind, SymbolKind::Enum);
     assert_eq!(range4(&d), (0, 4, 0, 7));
@@ -109,12 +115,18 @@ fn enum_type_usage_jumps_to_enum_definition() {
 fn cross_file_definition_resolves_in_another_open_document() {
     let source = "استورد \"utils\"\nاطبع(العمر)\n";
     // Line 1: `اطبع(` = 6 units; العمر spans [6, 11). Not declared here.
-    let others = vec![("file:///utils.sha".to_string(), "متغير العمر = 30\n".to_string())];
+    let others = vec![(
+        "file:///utils.sha".to_string(),
+        "متغير العمر = 30\n".to_string(),
+    )];
     let d = definition(source, "file:///main.sha", (1, 7), &others)
         .expect("cross-file العمر must resolve");
     assert_eq!(d.name, "العمر");
     assert_eq!(d.kind, SymbolKind::Variable);
-    assert_eq!(d.uri, "file:///utils.sha", "definition lives in the other file");
+    assert_eq!(
+        d.uri, "file:///utils.sha",
+        "definition lives in the other file"
+    );
     assert_eq!(range4(&d), (0, 6, 0, 11));
 }
 
@@ -139,7 +151,11 @@ fn every_interior_column_of_a_usage_resolves() {
     // inside must jump to the same declaration — never panic, never None.
     for col in 5..=9 {
         let d = definition(source, "file:///d8.sha", (1, col), &[]);
-        assert_eq!(d.as_ref().map(|x| x.name.as_str()), Some("مرحبا"), "column {col}");
+        assert_eq!(
+            d.as_ref().map(|x| x.name.as_str()),
+            Some("مرحبا"),
+            "column {col}"
+        );
         assert_eq!(range4(&d.unwrap()), (0, 6, 0, 11));
     }
 }
@@ -179,7 +195,11 @@ fn shadowed_inner_usage_jumps_to_inner_declaration() {
     // Line 4: `  اطبع(` = 8 units; the inner usage س spans [8, 9).
     let d = definition(source, "file:///d11.sha", (4, 8), &[]).expect("inner س must resolve");
     assert_eq!(d.name, "س");
-    assert_eq!(range4(&d), (3, 8, 3, 9), "inner usage → inner declaration (line 3)");
+    assert_eq!(
+        range4(&d),
+        (3, 8, 3, 9),
+        "inner usage → inner declaration (line 3)"
+    );
 }
 
 #[test]
@@ -190,7 +210,11 @@ fn outer_usage_outside_scope_jumps_to_outer_declaration() {
     // shadowed inner one.
     let d = definition(source, "file:///d11b.sha", (6, 6), &[]).expect("outer س must resolve");
     assert_eq!(d.name, "س");
-    assert_eq!(range4(&d), (0, 6, 0, 7), "outer usage → global declaration (line 0)");
+    assert_eq!(
+        range4(&d),
+        (0, 6, 0, 7),
+        "outer usage → global declaration (line 0)"
+    );
 }
 
 // ── 12: member access — شخص.الاسم ──────────────────────────────────────
@@ -199,7 +223,8 @@ fn outer_usage_outside_scope_jumps_to_outer_declaration() {
 fn struct_literal_field_key_jumps_to_field_declaration() {
     let source = "هيكل شخص { الاسم: نص }\nمتغير ضيف = شخص { الاسم: \"م\" }\n";
     // Line 1: `متغير ضيف = شخص { ` = 18 units; the field key الاسم spans [18, 23).
-    let d = definition(source, "file:///d12.sha", (1, 19), &[]).expect("field key الاسم must resolve");
+    let d =
+        definition(source, "file:///d12.sha", (1, 19), &[]).expect("field key الاسم must resolve");
     assert_eq!(d.name, "الاسم");
     assert_eq!(d.kind, SymbolKind::Field);
     assert_eq!(range4(&d), (0, 11, 0, 16));
@@ -230,9 +255,22 @@ fn definition_targets_declaration_while_hover_targets_cursor_token() {
     assert_eq!(range4(&d), (0, 5, 0, 10));
     // Hover → the CURSOR token (the usage on line 1). They MUST differ.
     let hr = h.range.expect("hover range");
-    assert_eq!((hr.start_line, hr.start_character, hr.end_line, hr.end_character), (1, 5, 1, 10));
+    assert_eq!(
+        (
+            hr.start_line,
+            hr.start_character,
+            hr.end_line,
+            hr.end_character
+        ),
+        (1, 5, 1, 10)
+    );
     assert_ne!(
-        (hr.start_line, hr.start_character, hr.end_line, hr.end_character),
+        (
+            hr.start_line,
+            hr.start_character,
+            hr.end_line,
+            hr.end_character
+        ),
         range4(&d),
         "definition and hover must point at different tokens on a usage"
     );
@@ -246,7 +284,12 @@ fn definition_and_hover_agree_on_the_declaration_itself() {
     let h = hover(source, "file:///d14b.sha", (0, 6)).expect("hover");
     let hr = h.range.expect("hover range");
     assert_eq!(
-        (hr.start_line, hr.start_character, hr.end_line, hr.end_character),
+        (
+            hr.start_line,
+            hr.start_character,
+            hr.end_line,
+            hr.end_character
+        ),
         range4(&d),
         "on a declaration, hover and definition share the name token"
     );

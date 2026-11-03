@@ -7,8 +7,8 @@
 // - ADR-024: Unified Semantic Identity
 // - INV-MD17: Type Resolution Uses TypeId Only After Resolution
 
-use std::collections::HashMap;
 use crate::symbol_identity::{SymbolId, SymbolKind};
+use std::collections::HashMap;
 
 /// TypeId placeholder - will be unified with existing TypeId from mir::TypeId
 /// For now, we use SymbolId with Kind::Type as a temporary placeholder.
@@ -82,10 +82,7 @@ impl SymbolTypeRegistry {
         let type_id = metadata.id;
 
         if self.types.contains_key(&type_id) {
-            return Err(format!(
-                "Type with ID {:?} already registered",
-                type_id
-            ));
+            return Err(format!("Type with ID {:?} already registered", type_id));
         }
 
         self.types.insert(type_id, metadata);
@@ -109,7 +106,9 @@ impl SymbolTypeRegistry {
     ///
     /// Returns None if the type is not registered.
     pub fn get_type_kind(&self, type_id: TypeId) -> Option<TypeKind> {
-        self.types.get(&type_id).map(|metadata| metadata.kind.clone())
+        self.types
+            .get(&type_id)
+            .map(|metadata| metadata.kind.clone())
     }
 
     /// Check if a type is registered.
@@ -298,29 +297,38 @@ mod tests {
         let struct_id = symbols.register("قائمة".to_string(), SymbolKind::Type, None);
         let enum_id = symbols.register("خيار".to_string(), SymbolKind::Type, None);
 
-        registry.register_type(TypeMetadata {
-            id: primitive_id,
-            kind: TypeKind::Primitive,
-            fields: Vec::new(),
-            display_name: None,
-        }).unwrap();
+        registry
+            .register_type(TypeMetadata {
+                id: primitive_id,
+                kind: TypeKind::Primitive,
+                fields: Vec::new(),
+                display_name: None,
+            })
+            .unwrap();
 
-        registry.register_type(TypeMetadata {
-            id: struct_id,
-            kind: TypeKind::Struct,
-            fields: Vec::new(),
-            display_name: None,
-        }).unwrap();
+        registry
+            .register_type(TypeMetadata {
+                id: struct_id,
+                kind: TypeKind::Struct,
+                fields: Vec::new(),
+                display_name: None,
+            })
+            .unwrap();
 
-        registry.register_type(TypeMetadata {
-            id: enum_id,
-            kind: TypeKind::Enum,
-            fields: Vec::new(),
-            display_name: None,
-        }).unwrap();
+        registry
+            .register_type(TypeMetadata {
+                id: enum_id,
+                kind: TypeKind::Enum,
+                fields: Vec::new(),
+                display_name: None,
+            })
+            .unwrap();
 
         // Verify type kinds
-        assert_eq!(registry.get_type_kind(primitive_id), Some(TypeKind::Primitive));
+        assert_eq!(
+            registry.get_type_kind(primitive_id),
+            Some(TypeKind::Primitive)
+        );
         assert_eq!(registry.get_type_kind(struct_id), Some(TypeKind::Struct));
         assert_eq!(registry.get_type_kind(enum_id), Some(TypeKind::Enum));
     }

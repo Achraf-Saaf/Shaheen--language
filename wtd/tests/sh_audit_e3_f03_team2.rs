@@ -54,7 +54,11 @@ fn legacy_verdict(src: &str) -> Result<Vec<String>, Vec<String>> {
     let mut legacy = SemanticAnalyzer::new();
     legacy.analyze(&normalized);
     let errs = legacy.errors();
-    if errs.is_empty() { Ok(errs) } else { Err(errs) }
+    if errs.is_empty() {
+        Ok(errs)
+    } else {
+        Err(errs)
+    }
 }
 
 fn cps(s: &str) -> Vec<u32> {
@@ -273,8 +277,14 @@ fn run_probe(p: &Probe) -> (bool, bool, String, String) {
     let l = legacy_verdict(p.src);
     let a_ok = a.is_ok();
     let l_ok = l.is_ok();
-    let a_err = match a { Ok(_) => String::new(), Err(e) => format!("{:?}", e.first().map(|m| cps(m)).unwrap_or_default()) };
-    let l_err = match l { Ok(_) => String::new(), Err(e) => format!("{:?}", e.first().map(|m| cps(m)).unwrap_or_default()) };
+    let a_err = match a {
+        Ok(_) => String::new(),
+        Err(e) => format!("{:?}", e.first().map(|m| cps(m)).unwrap_or_default()),
+    };
+    let l_err = match l {
+        Ok(_) => String::new(),
+        Err(e) => format!("{:?}", e.first().map(|m| cps(m)).unwrap_or_default()),
+    };
     (a_ok, l_ok, a_err, l_err)
 }
 
@@ -288,7 +298,9 @@ fn sh_audit_e3_f03_team2() {
     for p in PROBES {
         total += 1;
         let (a_ok, l_ok, a_err, l_err) = run_probe(p);
-        if a_ok == l_ok { agreed += 1; }
+        if a_ok == l_ok {
+            agreed += 1;
+        }
 
         let a_verdict = if a_ok { "PASS" } else { "REJECT" };
         let l_verdict = if l_ok { "PASS" } else { "REJECT" };
@@ -306,8 +318,15 @@ fn sh_audit_e3_f03_team2() {
         );
         eprintln!("{}", line);
         if p.expect_ok != a_ok {
-            let kind = if a_ok { "ACCEPT_INVALID" } else { "REJECT_VALID" };
-            mismatches.push(format!("  {}: {} (arena) vs legacy={} — {}", kind, p.name, l_verdict, p.note));
+            let kind = if a_ok {
+                "ACCEPT_INVALID"
+            } else {
+                "REJECT_VALID"
+            };
+            mismatches.push(format!(
+                "  {}: {} (arena) vs legacy={} — {}",
+                kind, p.name, l_verdict, p.note
+            ));
         }
         if !a_ok == !l_ok {} // keep agree used
         if a_ok != p.expect_ok || (p.expect_ok && a_ok != l_ok) {
@@ -315,9 +334,16 @@ fn sh_audit_e3_f03_team2() {
         }
     }
 
-    eprintln!("===== SH-AUDIT-E3-F03-TEAM2: probes={} arena/legacy-agree={} =====", total, agreed);
+    eprintln!(
+        "===== SH-AUDIT-E3-F03-TEAM2: probes={} arena/legacy-agree={} =====",
+        total, agreed
+    );
     eprintln!("--- ORACLE MISMATCHES ({}) ---", mismatches.len());
-    for m in &mismatches { eprintln!("{}", m); }
+    for m in &mismatches {
+        eprintln!("{}", m);
+    }
     eprintln!("--- FINDINGS ---");
-    for f in &findings { eprintln!("{}", f); }
+    for f in &findings {
+        eprintln!("{}", f);
+    }
 }

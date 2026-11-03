@@ -1,0 +1,366 @@
+== b1a_mir\diagnostic_sha_A.mir
+   functions: 14
+   fn w_x646x637x627x642_x62cx62fx64ax62f: blocks=3 drop_stmts=0 drop_records=0
+   fn w_x646x637x627x642_x648x647x645x64a: blocks=4 drop_stmts=0 drop_records=0
+   fn w_x62fx645x62c_x627x644x646x637x627x642x627x62a: blocks=3 drop_stmts=0 drop_records=0
+   fn w_x646x637x627x642_x627x644x64a_x646x635: blocks=8 drop_stmts=14 drop_records=14
+   fn w_x645x62cx645x639_x62cx62fx64ax62f: blocks=8 drop_stmts=2 drop_records=2
+   fn w_x627x636x641_x62ex637x627: blocks=3 drop_stmts=2 drop_records=2
+   fn w_x627x636x641_x62ax62dx630x64ax631: blocks=3 drop_stmts=2 drop_records=2
+   fn w_x627x636x641_x645x644x627x62dx638x647: blocks=3 drop_stmts=1 drop_records=1
+   fn w_x627x636x641_x62ax644x645x64ax62d: blocks=3 drop_stmts=1 drop_records=1
+   fn w_x627x636x641_x62ax634x62ex64ax635: blocks=2 drop_stmts=7 drop_records=7
+   fn w_x647x644_x647x646x627x643_x62ex637x627: blocks=3 drop_stmts=15 drop_records=15
+   fn w_x639x62fx62f_x627x62ex637x627x621_x627x644x62ax634x62ex64ax635: blocks=3 drop_stmts=15 drop_records=15
+   fn w_x639x62fx62f_x627x644x62ax62dx630x64ax631x627x62a: blocks=3 drop_stmts=0 drop_records=0
+   fn w_x627x637x628x639_x627x644x62ax634x62ex64ax635x627x62a: blocks=8 drop_stmts=12 drop_records=12
+     w_x646 stmt b5   s01 Drop( Local { local: 8, projection: [], }, 0, )
+     w_x646 stmt b5   s03 Drop( Local { local: 7, projection: [], }, 1, )
+     w_x646 stmt b5   s07 Drop( Local { local: 4, projection: [], }, 2, )
+     w_x646 stmt b5   s09 Drop( Local { local: 3, projection: [], }, 3, )
+     w_x646 stmt b6   s00 Drop( Local { local: 9, projection: [], }, 4, )
+     w_x646 stmt b6   s01 Drop( Local { local: 9, projection: [], }, 5, )
+     w_x646 stmt b6   s03 Drop( Local { local: 8, projection: [], }, 6, )
+     w_x646 stmt b6   s04 Drop( Local { local: 8, projection: [], }, 7, )
+     w_x646 stmt b6   s06 Drop( Local { local: 7, projection: [], }, 8, )
+     w_x646 stmt b6   s07 Drop( Local { local: 7, projection: [], }, 9, )
+     w_x646 stmt b6   s11 Drop( Local { local: 4, projection: [], }, 10, )
+     w_x646 stmt b6   s12 Drop( Local { local: 4, projection: [], }, 11, )
+     w_x646 stmt b6   s14 Drop( Local { local: 3, projection: [], }, 12, )
+     w_x646 stmt b6   s15 Drop( Local { local: 3, projection: [], }, 13, )
+     w_x646 rec b-2     MirDropRecord { id: 0, place: Local { local: 8, projection: [], }, ty: TypeId( 7, ), location: Location { block: 5, statement: 1, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 1, place: Local { local: 7, projection: [], }, ty: TypeId( 7, ), location: Location { block: 5, statement: 3, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 2, place: Local { local: 4, projection: [], }, ty: TypeId( 7, ), location: Location { block: 5, statement: 7, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 3, place: Local { local: 3, projection: [], }, ty: TypeId( 7, ), location: Location { block: 5, statement: 9, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 4, place: Local { local: 9, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 0, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 5, place: Local { local: 9, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 1, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 6, place: Local { local: 8, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 3, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 7, place: Local { local: 8, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 4, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 8, place: Local { local: 7, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 6, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 9, place: Local { local: 7, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 7, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 10, place: Local { local: 4, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 11, }, terminal: false
+     w_x646 rec b-2     MirDropRecord { id: 11, place: Local { local: 4, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 12, }, terminal: false
+     w_x646 rec b-2     MirDropRecord { id: 12, place: Local { local: 3, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 14, }, terminal: false
+     w_x646 rec b-2     MirDropRecord { id: 13, place: Local { local: 3, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 15, }, terminal: false
+     w_x645 stmt b6   s05 Drop( Local { local: 0, projection: [], }, 0, )
+     w_x645 stmt b6   s06 Drop( Local { local: 0, projection: [], }, 1, )
+     w_x645 rec b-2     MirDropRecord { id: 0, place: Local { local: 0, projection: [], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 5, }, terminal: false,
+     w_x645 rec b-2     MirDropRecord { id: 1, place: Local { local: 0, projection: [], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 6, }, terminal: false,
+     w_x627 stmt b2   s02 Drop( Local { local: 2, projection: [], }, 0, )
+     w_x627 stmt b2   s04 Drop( Local { local: 1, projection: [], }, 1, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 2, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 2, }, terminal: false, 
+     w_x627 rec b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 4, }, terminal: false, 
+     w_x627 stmt b2   s02 Drop( Local { local: 2, projection: [], }, 0, )
+     w_x627 stmt b2   s04 Drop( Local { local: 1, projection: [], }, 1, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 2, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 2, }, terminal: false, 
+     w_x627 rec b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 4, }, terminal: false, 
+     w_x627 stmt b2   s02 Drop( Local { local: 1, projection: [], }, 0, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 2, }, terminal: false, 
+     w_x627 stmt b2   s02 Drop( Local { local: 1, projection: [], }, 0, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 2, }, terminal: false, 
+     w_x627 stmt b1   s02 Drop( Local { local: 5, projection: [ Field( 0, ), ], }, 0, )
+     w_x627 stmt b1   s03 Drop( Local { local: 5, projection: [ Field( 1, ), ], }, 1, )
+     w_x627 stmt b1   s04 Drop( Local { local: 5, projection: [ Field( 2, ), ], }, 2, )
+     w_x627 stmt b1   s05 Drop( Local { local: 5, projection: [ Field( 3, ), ], }, 3, )
+     w_x627 stmt b1   s06 Drop( Local { local: 5, projection: [ Field( 4, ), ], }, 4, )
+     w_x627 stmt b1   s09 Drop( Local { local: 3, projection: [], }, 5, )
+     w_x627 stmt b1   s11 Drop( Local { local: 2, projection: [], }, 6, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 5, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 2, }, te
+     w_x627 rec b-2     MirDropRecord { id: 1, place: Local { local: 5, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 3, }, te
+     w_x627 rec b-2     MirDropRecord { id: 2, place: Local { local: 5, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 4, }, te
+     w_x627 rec b-2     MirDropRecord { id: 3, place: Local { local: 5, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 5, }, te
+     w_x627 rec b-2     MirDropRecord { id: 4, place: Local { local: 5, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 6, }, te
+     w_x627 rec b-2     MirDropRecord { id: 5, place: Local { local: 3, projection: [], }, ty: TypeId( 7, ), location: Location { block: 1, statement: 9, }, terminal: false, 
+     w_x627 rec b-2     MirDropRecord { id: 6, place: Local { local: 2, projection: [], }, ty: TypeId( 7, ), location: Location { block: 1, statement: 11, }, terminal: false,
+     w_x647 stmt b0   s05 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 0, )
+     w_x647 stmt b0   s06 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 1, )
+     w_x647 stmt b0   s07 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 2, )
+     w_x647 stmt b0   s08 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 3, )
+     w_x647 stmt b0   s09 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 4, )
+     w_x647 stmt b2   s02 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 5, )
+     w_x647 stmt b2   s03 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 6, )
+     w_x647 stmt b2   s04 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 7, )
+     w_x647 stmt b2   s05 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 8, )
+     w_x647 stmt b2   s06 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 9, )
+     w_x647 stmt b2   s07 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 10, )
+     w_x647 stmt b2   s08 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 11, )
+     w_x647 stmt b2   s09 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 12, )
+     w_x647 stmt b2   s10 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 13, )
+     w_x647 stmt b2   s11 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 14, )
+     w_x647 rec b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 5, }, te
+     w_x647 rec b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 6, }, te
+     w_x647 rec b-2     MirDropRecord { id: 2, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 7, }, te
+     w_x647 rec b-2     MirDropRecord { id: 3, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 8, }, te
+     w_x647 rec b-2     MirDropRecord { id: 4, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 9, }, te
+     w_x647 rec b-2     MirDropRecord { id: 5, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 2, }, te
+     w_x647 rec b-2     MirDropRecord { id: 6, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 3, }, te
+     w_x647 rec b-2     MirDropRecord { id: 7, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 4, }, te
+     w_x647 rec b-2     MirDropRecord { id: 8, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 5, }, te
+     w_x647 rec b-2     MirDropRecord { id: 9, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 6, }, te
+     w_x647 rec b-2     MirDropRecord { id: 10, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 7, }, t
+     w_x647 rec b-2     MirDropRecord { id: 11, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 8, }, t
+     w_x647 rec b-2     MirDropRecord { id: 12, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 9, }, t
+     w_x647 rec b-2     MirDropRecord { id: 13, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 10, }, 
+     w_x647 rec b-2     MirDropRecord { id: 14, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 11, }, 
+     w_x639 stmt b0   s03 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 0, )
+     w_x639 stmt b0   s04 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 1, )
+     w_x639 stmt b0   s05 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 2, )
+     w_x639 stmt b0   s06 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 3, )
+     w_x639 stmt b0   s07 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 4, )
+     w_x639 stmt b2   s01 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 5, )
+     w_x639 stmt b2   s02 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 6, )
+     w_x639 stmt b2   s03 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 7, )
+     w_x639 stmt b2   s04 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 8, )
+     w_x639 stmt b2   s05 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 9, )
+     w_x639 stmt b2   s06 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 10, )
+     w_x639 stmt b2   s07 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 11, )
+     w_x639 stmt b2   s08 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 12, )
+     w_x639 stmt b2   s09 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 13, )
+     w_x639 stmt b2   s10 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 14, )
+     w_x639 rec b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 3, }, te
+     w_x639 rec b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 4, }, te
+     w_x639 rec b-2     MirDropRecord { id: 2, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 5, }, te
+     w_x639 rec b-2     MirDropRecord { id: 3, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 6, }, te
+     w_x639 rec b-2     MirDropRecord { id: 4, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 7, }, te
+     w_x639 rec b-2     MirDropRecord { id: 5, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 1, }, te
+     w_x639 rec b-2     MirDropRecord { id: 6, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 2, }, te
+     w_x639 rec b-2     MirDropRecord { id: 7, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 3, }, te
+     w_x639 rec b-2     MirDropRecord { id: 8, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 4, }, te
+     w_x639 rec b-2     MirDropRecord { id: 9, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 5, }, te
+     w_x639 rec b-2     MirDropRecord { id: 10, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 6, }, t
+     w_x639 rec b-2     MirDropRecord { id: 11, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 7, }, t
+     w_x639 rec b-2     MirDropRecord { id: 12, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 8, }, t
+     w_x639 rec b-2     MirDropRecord { id: 13, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 9, }, t
+     w_x639 rec b-2     MirDropRecord { id: 14, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 10, }, 
+     w_x627 stmt b6   s00 Drop( Local { local: 7, projection: [], }, 0, )
+     w_x627 stmt b6   s02 Drop( Local { local: 6, projection: [], }, 1, )
+     w_x627 stmt b6   s05 Drop( Local { local: 4, projection: [ Field( 0, ), ], }, 2, )
+     w_x627 stmt b6   s06 Drop( Local { local: 4, projection: [ Field( 1, ), ], }, 3, )
+     w_x627 stmt b6   s07 Drop( Local { local: 4, projection: [ Field( 2, ), ], }, 4, )
+     w_x627 stmt b6   s08 Drop( Local { local: 4, projection: [ Field( 3, ), ], }, 5, )
+     w_x627 stmt b6   s09 Drop( Local { local: 4, projection: [ Field( 4, ), ], }, 6, )
+     w_x627 stmt b7   s07 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 7, )
+     w_x627 stmt b7   s08 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 8, )
+     w_x627 stmt b7   s09 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 9, )
+     w_x627 stmt b7   s10 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 10, )
+     w_x627 stmt b7   s11 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 11, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 7, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 0, }, terminal: false, 
+     w_x627 rec b-2     MirDropRecord { id: 1, place: Local { local: 6, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 2, }, terminal: false, 
+     w_x627 rec b-2     MirDropRecord { id: 2, place: Local { local: 4, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 5, }, te
+     w_x627 rec b-2     MirDropRecord { id: 3, place: Local { local: 4, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 6, }, te
+     w_x627 rec b-2     MirDropRecord { id: 4, place: Local { local: 4, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 7, }, te
+     w_x627 rec b-2     MirDropRecord { id: 5, place: Local { local: 4, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 8, }, te
+     w_x627 rec b-2     MirDropRecord { id: 6, place: Local { local: 4, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 9, }, te
+     w_x627 rec b-2     MirDropRecord { id: 7, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 7, }, te
+     w_x627 rec b-2     MirDropRecord { id: 8, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 8, }, te
+     w_x627 rec b-2     MirDropRecord { id: 9, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 9, }, te
+     w_x627 rec b-2     MirDropRecord { id: 10, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 10, }, 
+     w_x627 rec b-2     MirDropRecord { id: 11, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 11, }, 
+== b1a_mir\diagnostic_sha_B.mir
+   functions: 14
+   fn w_x646x637x627x642_x62cx62fx64ax62f: blocks=3 drop_stmts=0 drop_records=0
+   fn w_x646x637x627x642_x648x647x645x64a: blocks=4 drop_stmts=0 drop_records=0
+   fn w_x62fx645x62c_x627x644x646x637x627x642x627x62a: blocks=3 drop_stmts=0 drop_records=0
+   fn w_x646x637x627x642_x627x644x64a_x646x635: blocks=8 drop_stmts=14 drop_records=14
+   fn w_x645x62cx645x639_x62cx62fx64ax62f: blocks=8 drop_stmts=2 drop_records=2
+   fn w_x627x636x641_x62ex637x627: blocks=3 drop_stmts=2 drop_records=2
+   fn w_x627x636x641_x62ax62dx630x64ax631: blocks=3 drop_stmts=2 drop_records=2
+   fn w_x627x636x641_x645x644x627x62dx638x647: blocks=3 drop_stmts=1 drop_records=1
+   fn w_x627x636x641_x62ax644x645x64ax62d: blocks=3 drop_stmts=1 drop_records=1
+   fn w_x627x636x641_x62ax634x62ex64ax635: blocks=2 drop_stmts=3 drop_records=3
+   fn w_x647x644_x647x646x627x643_x62ex637x627: blocks=3 drop_stmts=3 drop_records=3
+   fn w_x639x62fx62f_x627x62ex637x627x621_x627x644x62ax634x62ex64ax635: blocks=3 drop_stmts=3 drop_records=3
+   fn w_x639x62fx62f_x627x644x62ax62dx630x64ax631x627x62a: blocks=3 drop_stmts=0 drop_records=0
+   fn w_x627x637x628x639_x627x644x62ax634x62ex64ax635x627x62a: blocks=8 drop_stmts=4 drop_records=4
+     w_x646 stmt b5   s01 Drop( Local { local: 8, projection: [], }, 0, )
+     w_x646 stmt b5   s03 Drop( Local { local: 7, projection: [], }, 1, )
+     w_x646 stmt b5   s07 Drop( Local { local: 4, projection: [], }, 2, )
+     w_x646 stmt b5   s09 Drop( Local { local: 3, projection: [], }, 3, )
+     w_x646 stmt b6   s00 Drop( Local { local: 9, projection: [], }, 4, )
+     w_x646 stmt b6   s01 Drop( Local { local: 9, projection: [], }, 5, )
+     w_x646 stmt b6   s03 Drop( Local { local: 8, projection: [], }, 6, )
+     w_x646 stmt b6   s04 Drop( Local { local: 8, projection: [], }, 7, )
+     w_x646 stmt b6   s06 Drop( Local { local: 7, projection: [], }, 8, )
+     w_x646 stmt b6   s07 Drop( Local { local: 7, projection: [], }, 9, )
+     w_x646 stmt b6   s11 Drop( Local { local: 4, projection: [], }, 10, )
+     w_x646 stmt b6   s12 Drop( Local { local: 4, projection: [], }, 11, )
+     w_x646 stmt b6   s14 Drop( Local { local: 3, projection: [], }, 12, )
+     w_x646 stmt b6   s15 Drop( Local { local: 3, projection: [], }, 13, )
+     w_x646 rec b-2     MirDropRecord { id: 0, place: Local { local: 8, projection: [], }, ty: TypeId( 7, ), location: Location { block: 5, statement: 1, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 1, place: Local { local: 7, projection: [], }, ty: TypeId( 7, ), location: Location { block: 5, statement: 3, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 2, place: Local { local: 4, projection: [], }, ty: TypeId( 7, ), location: Location { block: 5, statement: 7, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 3, place: Local { local: 3, projection: [], }, ty: TypeId( 7, ), location: Location { block: 5, statement: 9, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 4, place: Local { local: 9, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 0, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 5, place: Local { local: 9, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 1, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 6, place: Local { local: 8, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 3, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 7, place: Local { local: 8, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 4, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 8, place: Local { local: 7, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 6, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 9, place: Local { local: 7, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 7, }, terminal: false, 
+     w_x646 rec b-2     MirDropRecord { id: 10, place: Local { local: 4, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 11, }, terminal: false
+     w_x646 rec b-2     MirDropRecord { id: 11, place: Local { local: 4, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 12, }, terminal: false
+     w_x646 rec b-2     MirDropRecord { id: 12, place: Local { local: 3, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 14, }, terminal: false
+     w_x646 rec b-2     MirDropRecord { id: 13, place: Local { local: 3, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 15, }, terminal: false
+     w_x645 stmt b6   s05 Drop( Local { local: 0, projection: [], }, 0, )
+     w_x645 stmt b6   s06 Drop( Local { local: 0, projection: [], }, 1, )
+     w_x645 rec b-2     MirDropRecord { id: 0, place: Local { local: 0, projection: [], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 5, }, terminal: false,
+     w_x645 rec b-2     MirDropRecord { id: 1, place: Local { local: 0, projection: [], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 6, }, terminal: false,
+     w_x627 stmt b2   s02 Drop( Local { local: 2, projection: [], }, 0, )
+     w_x627 stmt b2   s04 Drop( Local { local: 1, projection: [], }, 1, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 2, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 2, }, terminal: false, 
+     w_x627 rec b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 4, }, terminal: false, 
+     w_x627 stmt b2   s02 Drop( Local { local: 2, projection: [], }, 0, )
+     w_x627 stmt b2   s04 Drop( Local { local: 1, projection: [], }, 1, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 2, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 2, }, terminal: false, 
+     w_x627 rec b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 4, }, terminal: false, 
+     w_x627 stmt b2   s02 Drop( Local { local: 1, projection: [], }, 0, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 2, }, terminal: false, 
+     w_x627 stmt b2   s02 Drop( Local { local: 1, projection: [], }, 0, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [], }, ty: TypeId( 7, ), location: Location { block: 2, statement: 2, }, terminal: false, 
+     w_x627 stmt b1   s02 Drop( Local { local: 5, projection: [], }, 0, )
+     w_x627 stmt b1   s05 Drop( Local { local: 3, projection: [], }, 1, )
+     w_x627 stmt b1   s07 Drop( Local { local: 2, projection: [], }, 2, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 5, projection: [], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 2, }, terminal: false,
+     w_x627 rec b-2     MirDropRecord { id: 1, place: Local { local: 3, projection: [], }, ty: TypeId( 7, ), location: Location { block: 1, statement: 5, }, terminal: false, 
+     w_x627 rec b-2     MirDropRecord { id: 2, place: Local { local: 2, projection: [], }, ty: TypeId( 7, ), location: Location { block: 1, statement: 7, }, terminal: false, 
+     w_x647 stmt b0   s05 Drop( Local { local: 1, projection: [], }, 0, )
+     w_x647 stmt b2   s02 Drop( Local { local: 1, projection: [], }, 1, )
+     w_x647 stmt b2   s03 Drop( Local { local: 1, projection: [], }, 2, )
+     w_x647 rec b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 5, }, terminal: false,
+     w_x647 rec b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 2, }, terminal: false,
+     w_x647 rec b-2     MirDropRecord { id: 2, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 3, }, terminal: false,
+     w_x639 stmt b0   s03 Drop( Local { local: 1, projection: [], }, 0, )
+     w_x639 stmt b2   s01 Drop( Local { local: 1, projection: [], }, 1, )
+     w_x639 stmt b2   s02 Drop( Local { local: 1, projection: [], }, 2, )
+     w_x639 rec b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 3, }, terminal: false,
+     w_x639 rec b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 1, }, terminal: false,
+     w_x639 rec b-2     MirDropRecord { id: 2, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 2, }, terminal: false,
+     w_x627 stmt b6   s00 Drop( Local { local: 7, projection: [], }, 0, )
+     w_x627 stmt b6   s02 Drop( Local { local: 6, projection: [], }, 1, )
+     w_x627 stmt b6   s05 Drop( Local { local: 4, projection: [], }, 2, )
+     w_x627 stmt b7   s07 Drop( Local { local: 1, projection: [], }, 3, )
+     w_x627 rec b-2     MirDropRecord { id: 0, place: Local { local: 7, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 0, }, terminal: false, 
+     w_x627 rec b-2     MirDropRecord { id: 1, place: Local { local: 6, projection: [], }, ty: TypeId( 7, ), location: Location { block: 6, statement: 2, }, terminal: false, 
+     w_x627 rec b-2     MirDropRecord { id: 2, place: Local { local: 4, projection: [], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 5, }, terminal: false,
+     w_x627 rec b-2     MirDropRecord { id: 3, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 7, }, terminal: false,
+== location-aligned comparison
+   A drops=142  B drops=70
+   ONLY-IN-A: 94
+     w_x627 b-2     MirDropRecord { id: 6, place: Local { local: 2, projection: [], }, ty: TypeId( 7, ), location: Location { block: 1, statement: 11, }, terminal: false, fact: None, retired
+     w_x627 b-2     MirDropRecord { id: 4, place: Local { local: 5, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 6, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 5, place: Local { local: 3, projection: [], }, ty: TypeId( 7, ), location: Location { block: 1, statement: 9, }, terminal: false, fact: None, retired:
+     w_x627 b-2     MirDropRecord { id: 0, place: Local { local: 5, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 2, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 1, place: Local { local: 5, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 3, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 3, place: Local { local: 5, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 5, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 2, place: Local { local: 5, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 4, }, terminal: false, fact:
+     w_x627 b1   s02 Drop( Local { local: 5, projection: [ Field( 0, ), ], }, 0, )
+     w_x627 b1   s03 Drop( Local { local: 5, projection: [ Field( 1, ), ], }, 1, )
+     w_x627 b1   s04 Drop( Local { local: 5, projection: [ Field( 2, ), ], }, 2, )
+     w_x627 b1   s05 Drop( Local { local: 5, projection: [ Field( 3, ), ], }, 3, )
+     w_x627 b1   s06 Drop( Local { local: 5, projection: [ Field( 4, ), ], }, 4, )
+     w_x627 b1   s09 Drop( Local { local: 3, projection: [], }, 5, )
+     w_x627 b1   s11 Drop( Local { local: 2, projection: [], }, 6, )
+     w_x627 b-2     MirDropRecord { id: 9, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 9, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 7, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 7, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 5, place: Local { local: 4, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 8, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 4, place: Local { local: 4, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 7, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 8, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 8, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 2, place: Local { local: 4, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 5, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 3, place: Local { local: 4, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 6, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 6, place: Local { local: 4, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 9, }, terminal: false, fact:
+     w_x627 b-2     MirDropRecord { id: 10, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 10, }, terminal: false, fac
+     w_x627 b-2     MirDropRecord { id: 11, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 11, }, terminal: false, fac
+     w_x627 b6   s05 Drop( Local { local: 4, projection: [ Field( 0, ), ], }, 2, )
+     w_x627 b6   s06 Drop( Local { local: 4, projection: [ Field( 1, ), ], }, 3, )
+     w_x627 b6   s07 Drop( Local { local: 4, projection: [ Field( 2, ), ], }, 4, )
+     w_x627 b6   s08 Drop( Local { local: 4, projection: [ Field( 3, ), ], }, 5, )
+     w_x627 b6   s09 Drop( Local { local: 4, projection: [ Field( 4, ), ], }, 6, )
+     w_x627 b7   s07 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 7, )
+     w_x627 b7   s08 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 8, )
+     w_x627 b7   s09 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 9, )
+     w_x627 b7   s10 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 10, )
+     w_x627 b7   s11 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 11, )
+     w_x639 b-2     MirDropRecord { id: 2, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 5, }, terminal: false, fact:
+     w_x639 b-2     MirDropRecord { id: 5, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 1, }, terminal: false, fact:
+     w_x639 b-2     MirDropRecord { id: 13, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 9, }, terminal: false, fact
+     w_x639 b-2     MirDropRecord { id: 7, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 3, }, terminal: false, fact:
+     w_x639 b-2     MirDropRecord { id: 8, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 4, }, terminal: false, fact:
+     w_x639 b-2     MirDropRecord { id: 14, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 10, }, terminal: false, fac
+     w_x639 b-2     MirDropRecord { id: 11, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 7, }, terminal: false, fact
+     w_x639 b-2     MirDropRecord { id: 9, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 5, }, terminal: false, fact:
+     w_x639 b-2     MirDropRecord { id: 12, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 8, }, terminal: false, fact
+     w_x639 b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 4, }, terminal: false, fact:
+     w_x639 b-2     MirDropRecord { id: 6, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 2, }, terminal: false, fact:
+     w_x639 b-2     MirDropRecord { id: 10, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 6, }, terminal: false, fact
+     w_x639 b-2     MirDropRecord { id: 3, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 6, }, terminal: false, fact:
+     w_x639 b-2     MirDropRecord { id: 4, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 7, }, terminal: false, fact:
+     w_x639 b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 3, }, terminal: false, fact:
+     w_x639 b0   s03 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 0, )
+     w_x639 b0   s04 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 1, )
+     w_x639 b0   s05 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 2, )
+     w_x639 b0   s06 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 3, )
+     w_x639 b0   s07 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 4, )
+     w_x639 b2   s01 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 5, )
+     w_x639 b2   s02 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 6, )
+     w_x639 b2   s03 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 7, )
+     w_x639 b2   s04 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 8, )
+     w_x639 b2   s05 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 9, )
+     w_x639 b2   s06 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 10, )
+     w_x639 b2   s07 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 11, )
+     w_x639 b2   s08 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 12, )
+     w_x639 b2   s09 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 13, )
+     w_x639 b2   s10 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 14, )
+     w_x647 b-2     MirDropRecord { id: 6, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 3, }, terminal: false, fact:
+     w_x647 b-2     MirDropRecord { id: 14, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 11, }, terminal: false, fac
+     w_x647 b-2     MirDropRecord { id: 12, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 9, }, terminal: false, fact
+     w_x647 b-2     MirDropRecord { id: 3, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 8, }, terminal: false, fact:
+     w_x647 b-2     MirDropRecord { id: 11, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 8, }, terminal: false, fact
+     w_x647 b-2     MirDropRecord { id: 7, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 4, }, terminal: false, fact:
+     w_x647 b-2     MirDropRecord { id: 9, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 6, }, terminal: false, fact:
+     w_x647 b-2     MirDropRecord { id: 10, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 7, }, terminal: false, fact
+     w_x647 b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 5, }, terminal: false, fact:
+     w_x647 b-2     MirDropRecord { id: 5, place: Local { local: 1, projection: [ Field( 0, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 2, }, terminal: false, fact:
+     w_x647 b-2     MirDropRecord { id: 8, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 5, }, terminal: false, fact:
+     w_x647 b-2     MirDropRecord { id: 13, place: Local { local: 1, projection: [ Field( 3, ), ], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 10, }, terminal: false, fac
+     w_x647 b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [ Field( 1, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 6, }, terminal: false, fact:
+     w_x647 b-2     MirDropRecord { id: 4, place: Local { local: 1, projection: [ Field( 4, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 9, }, terminal: false, fact:
+     w_x647 b-2     MirDropRecord { id: 2, place: Local { local: 1, projection: [ Field( 2, ), ], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 7, }, terminal: false, fact:
+     w_x647 b0   s05 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 0, )
+     w_x647 b0   s06 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 1, )
+     w_x647 b0   s07 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 2, )
+     w_x647 b0   s08 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 3, )
+     w_x647 b0   s09 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 4, )
+     w_x647 b2   s02 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 5, )
+     w_x647 b2   s03 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 6, )
+     w_x647 b2   s04 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 7, )
+     w_x647 b2   s05 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 8, )
+     w_x647 b2   s06 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 9, )
+     w_x647 b2   s07 Drop( Local { local: 1, projection: [ Field( 0, ), ], }, 10, )
+     w_x647 b2   s08 Drop( Local { local: 1, projection: [ Field( 1, ), ], }, 11, )
+     w_x647 b2   s09 Drop( Local { local: 1, projection: [ Field( 2, ), ], }, 12, )
+     w_x647 b2   s10 Drop( Local { local: 1, projection: [ Field( 3, ), ], }, 13, )
+     w_x647 b2   s11 Drop( Local { local: 1, projection: [ Field( 4, ), ], }, 14, )
+   ONLY-IN-B: 22
+     w_x627 b-2     MirDropRecord { id: 1, place: Local { local: 3, projection: [], }, ty: TypeId( 7, ), location: Location { block: 1, statement: 5, }, terminal: false, fact: None, retired:
+     w_x627 b-2     MirDropRecord { id: 0, place: Local { local: 5, projection: [], }, ty: TypeId( 14, ), location: Location { block: 1, statement: 2, }, terminal: false, fact: None, retired
+     w_x627 b-2     MirDropRecord { id: 2, place: Local { local: 2, projection: [], }, ty: TypeId( 7, ), location: Location { block: 1, statement: 7, }, terminal: false, fact: None, retired:
+     w_x627 b1   s02 Drop( Local { local: 5, projection: [], }, 0, )
+     w_x627 b1   s05 Drop( Local { local: 3, projection: [], }, 1, )
+     w_x627 b1   s07 Drop( Local { local: 2, projection: [], }, 2, )
+     w_x627 b-2     MirDropRecord { id: 2, place: Local { local: 4, projection: [], }, ty: TypeId( 14, ), location: Location { block: 6, statement: 5, }, terminal: false, fact: None, retired
+     w_x627 b-2     MirDropRecord { id: 3, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 7, statement: 7, }, terminal: false, fact: None, retired
+     w_x627 b6   s05 Drop( Local { local: 4, projection: [], }, 2, )
+     w_x627 b7   s07 Drop( Local { local: 1, projection: [], }, 3, )
+     w_x639 b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 1, }, terminal: false, fact: None, retired
+     w_x639 b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 3, }, terminal: false, fact: None, retired
+     w_x639 b-2     MirDropRecord { id: 2, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 2, }, terminal: false, fact: None, retired
+     w_x639 b0   s03 Drop( Local { local: 1, projection: [], }, 0, )
+     w_x639 b2   s01 Drop( Local { local: 1, projection: [], }, 1, )
+     w_x639 b2   s02 Drop( Local { local: 1, projection: [], }, 2, )
+     w_x647 b-2     MirDropRecord { id: 0, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 0, statement: 5, }, terminal: false, fact: None, retired
+     w_x647 b-2     MirDropRecord { id: 1, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 2, }, terminal: false, fact: None, retired
+     w_x647 b-2     MirDropRecord { id: 2, place: Local { local: 1, projection: [], }, ty: TypeId( 14, ), location: Location { block: 2, statement: 3, }, terminal: false, fact: None, retired
+     w_x647 b0   s05 Drop( Local { local: 1, projection: [], }, 0, )
+     w_x647 b2   s02 Drop( Local { local: 1, projection: [], }, 1, )
+     w_x647 b2   s03 Drop( Local { local: 1, projection: [], }, 2, )
+   blocks(A-only)=[]
+   blocks(B-only)=[]

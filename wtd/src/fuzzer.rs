@@ -1,7 +1,7 @@
-use std::collections::HashMap;
-use std::panic;
-use std::fs;
 use crate::semantic_arena::SemanticArena;
+use std::collections::HashMap;
+use std::fs;
+use std::panic;
 
 /// Classification of a fuzzing result by compiler stage
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,13 +27,28 @@ pub struct FuzzOutcome {
 
 impl FuzzOutcome {
     pub fn ok() -> Self {
-        FuzzOutcome { crashed: false, hang: false, stage: FuzzStage::General, message: String::new() }
+        FuzzOutcome {
+            crashed: false,
+            hang: false,
+            stage: FuzzStage::General,
+            message: String::new(),
+        }
     }
     pub fn crash(stage: FuzzStage, message: impl Into<String>) -> Self {
-        FuzzOutcome { crashed: true, hang: false, stage, message: message.into() }
+        FuzzOutcome {
+            crashed: true,
+            hang: false,
+            stage,
+            message: message.into(),
+        }
     }
     pub fn hang() -> Self {
-        FuzzOutcome { crashed: false, hang: true, stage: FuzzStage::Runtime, message: "timeout".into() }
+        FuzzOutcome {
+            crashed: false,
+            hang: true,
+            stage: FuzzStage::Runtime,
+            message: "timeout".into(),
+        }
     }
     pub fn stage_name(&self) -> &'static str {
         match self.stage {
@@ -48,7 +63,6 @@ impl FuzzOutcome {
         }
     }
 }
-
 
 /// Pseudo-random number generator using Xorshift64
 pub struct SimpleRng {
@@ -144,7 +158,10 @@ fn gen_stmt(rng: &mut SimpleRng, depth: usize) -> String {
             let var = rng.choose(&["ل", "د", "ح", "و"]);
             let arm1 = gen_stmt(rng, depth + 1);
             let arm2 = gen_stmt(rng, depth + 1);
-            format!("طابق ({}) {{ أحمر => {{ {} }} أخضر => {{ {} }} _ => {{}} }}\n", var, arm1, arm2)
+            format!(
+                "طابق ({}) {{ أحمر => {{ {} }} أخضر => {{ {} }} _ => {{}} }}\n",
+                var, arm1, arm2
+            )
         }
         8 => {
             // Closure variable
@@ -165,12 +182,20 @@ fn gen_expr(rng: &mut SimpleRng, depth: usize) -> String {
         match rng.gen_range(0, 6) {
             0 => rng.gen_range(0, 100).to_string(),
             1 => rng.choose(&["صحيح", "خطأ"]).to_string(),
-            2 => rng.choose(&["س", "ص", "ع", "م", "ن", "ف", "ك", "ل"]).to_string(),
-            3 => format!("\"{}\"", rng.choose(&["نص_تجريبي", "شاهين", "مرحبا", "اختبار"])),
-            4 => format!("[{}]", (0..rng.gen_range(1, 4))
-                .map(|_| gen_expr(rng, depth + 1))
-                .collect::<Vec<_>>()
-                .join(", ")),
+            2 => rng
+                .choose(&["س", "ص", "ع", "م", "ن", "ف", "ك", "ل"])
+                .to_string(),
+            3 => format!(
+                "\"{}\"",
+                rng.choose(&["نص_تجريبي", "شاهين", "مرحبا", "اختبار"])
+            ),
+            4 => format!(
+                "[{}]",
+                (0..rng.gen_range(1, 4))
+                    .map(|_| gen_expr(rng, depth + 1))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
             _ => rng.gen_range(0, 100).to_string(),
         }
     } else {
@@ -178,7 +203,12 @@ fn gen_expr(rng: &mut SimpleRng, depth: usize) -> String {
             0 => {
                 // Binary operator
                 let op = rng.choose(&["+", "-", "*", "/", ">", "<", "==", "!=", "&&", "||"]);
-                format!("({} {} {})", gen_expr(rng, depth + 1), op, gen_expr(rng, depth + 1))
+                format!(
+                    "({} {} {})",
+                    gen_expr(rng, depth + 1),
+                    op,
+                    gen_expr(rng, depth + 1)
+                )
             }
             1 => {
                 // Prefix operator
@@ -324,7 +354,9 @@ pub fn generate_random_program(rng: &mut SimpleRng) -> String {
         let mut chars: Vec<char> = code.chars().collect();
         if !chars.is_empty() {
             let pos = rng.gen_range(0, chars.len());
-            let corrupt_char = rng.choose(&['{', '}', ';', '!', '@', '#', '$', '%', '^', '*', '\\', '/', '?']);
+            let corrupt_char = rng.choose(&[
+                '{', '}', ';', '!', '@', '#', '$', '%', '^', '*', '\\', '/', '?',
+            ]);
             chars[pos] = *corrupt_char;
         }
         code = chars.into_iter().collect();
@@ -342,7 +374,7 @@ pub fn test_compile_with_timeout(source: &str, timeout_ms: u64) -> FuzzOutcome {
     let src = source.to_string();
     let (tx, rx) = mpsc::channel();
     let handle = std::thread::spawn(move || {
-let result = test_compile(&src);
+        let result = test_compile(&src);
         let stage = classify_crash_message(&result);
         let msg = result.err().unwrap_or_default();
         let _ = tx.send(FuzzOutcome::crash(stage, msg));
@@ -374,7 +406,8 @@ fn classify_crash_message(result: &Result<(), String>) -> FuzzStage {
                 FuzzStage::Lexer
             } else if m.contains("parser") || m.contains("نحوي") || m.contains("parse") {
                 FuzzStage::Parser
-            } else if m.contains("semantic") || m.contains("دلالي") || m.contains("type check") {
+            } else if m.contains("semantic") || m.contains("دلالي") || m.contains("type check")
+            {
                 FuzzStage::Semantic
             } else if m.contains("mir") || m.contains("arena_to_mir") || m.contains("ast_to_mir") {
                 FuzzStage::MIR
@@ -421,9 +454,12 @@ pub fn test_compile(source: &str) -> Result<(), String> {
         }
 
         // AST to MIR
+        // `semantic` outlives the lowering on purpose: it owns the `TypeId`
+        // space the MIR refers to, and the backend below has to read the types
+        // back from the same table.
+        let mut semantic = SemanticArena::new();
         let (mir_functions, mir_errors) = {
             let programs = [&normalized];
-            let mut semantic = crate::semantic_arena::SemanticArena::new();
             crate::ast_to_mir::generate_mir_from_program(
                 &programs[..],
                 &analyzer.get_structs_snapshot(),
@@ -453,21 +489,20 @@ pub fn test_compile(source: &str) -> Result<(), String> {
         }
 
         // MIR to IR
-        let mut fuzz_arena = SemanticArena::new();
         let _mir_ir = crate::mir_to_ir::generate_ir_from_mir(
             &mir_functions,
             "fuzz_module",
-            &mut fuzz_arena,
+            &mut semantic,
             &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
 
-// Now run the Arena pipeline
+        // Now run the Arena pipeline
         let mut pool = crate::intern::InternPool::new();
         let mut spans = crate::intern::SpanTable::new();
         let (arena, root) = crate::convert::convert_program(&normalized, &mut pool, &mut spans);
 
-        let mut sema = crate::semantic_arena::SemanticArena::new();
+        let mut sema = SemanticArena::new();
         sema.set_pool(pool);
         sema.analyze(&arena, root);
 
@@ -532,9 +567,18 @@ pub fn run_fuzz_with_options(iterations: usize, save_crashes: bool, crash_dir: &
         } else {
             let kind = if outcome.hang { "HANG" } else { "CRASH" };
             crash_count += 1;
-            if outcome.hang { hang_count += 1; }
-            *stage_counts.entry(outcome.stage_name().to_string()).or_insert(0) += 1;
-            println!("\n❌ {} detected at iteration {}! (stage: {})", kind, i, outcome.stage_name());
+            if outcome.hang {
+                hang_count += 1;
+            }
+            *stage_counts
+                .entry(outcome.stage_name().to_string())
+                .or_insert(0) += 1;
+            println!(
+                "\n❌ {} detected at iteration {}! (stage: {})",
+                kind,
+                i,
+                outcome.stage_name()
+            );
             println!("--- PANIC ---");
             println!("{}", outcome.message);
             println!("--- SOURCE CODE ---");
@@ -552,9 +596,15 @@ pub fn run_fuzz_with_options(iterations: usize, save_crashes: bool, crash_dir: &
 
     println!();
     if crash_count == 0 {
-        println!("✅ Fuzzing finished: 0 crashes found out of {} programs generated.", iterations);
+        println!(
+            "✅ Fuzzing finished: 0 crashes found out of {} programs generated.",
+            iterations
+        );
     } else {
-        println!("❌ Fuzzing finished: {}/{} programs crashed ({} hangs).", crash_count, iterations, hang_count);
+        println!(
+            "❌ Fuzzing finished: {}/{} programs crashed ({} hangs).",
+            crash_count, iterations, hang_count
+        );
         println!("   Stage breakdown:");
         let mut stages: Vec<_> = stage_counts.iter().collect();
         stages.sort_by(|a, b| b.1.cmp(a.1));

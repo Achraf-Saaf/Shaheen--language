@@ -124,7 +124,10 @@ impl TypePropertyMap {
     /// Returns `unresolved()` (NEITHER Copy NOR Move) for unregistered types —
     /// absence is an evidence gap, never an implied Move (invariant B2).
     pub fn get(&self, type_id: usize) -> TypeProperties {
-        self.props.get(&type_id).cloned().unwrap_or_else(TypeProperties::unresolved)
+        self.props
+            .get(&type_id)
+            .cloned()
+            .unwrap_or_else(TypeProperties::unresolved)
     }
 
     /// The authoritative tri-state classification (invariant B2). Only this

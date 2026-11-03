@@ -27,7 +27,8 @@ impl PassStats {
             constants_folded: self.constants_folded + other.constants_folded,
             copies_propagated: self.copies_propagated + other.copies_propagated,
             dead_blocks_eliminated: self.dead_blocks_eliminated + other.dead_blocks_eliminated,
-            dead_instructions_eliminated: self.dead_instructions_eliminated + other.dead_instructions_eliminated,
+            dead_instructions_eliminated: self.dead_instructions_eliminated
+                + other.dead_instructions_eliminated,
             substitutions_made: self.substitutions_made + other.substitutions_made,
             instructions_moved: self.instructions_moved + other.instructions_moved,
         }
@@ -35,21 +36,46 @@ impl PassStats {
 
     pub fn format(&self, pass_name: &str) -> String {
         let mut parts = Vec::new();
-        if self.instructions_removed > 0 { parts.push(format!("-{} instr", self.instructions_removed)); }
-        if self.instructions_added > 0 { parts.push(format!("+{} instr", self.instructions_added)); }
-        if self.blocks_changed > 0 { parts.push(format!("~{} blocks", self.blocks_changed)); }
-        if self.blocks_removed > 0 { parts.push(format!("-{} blocks", self.blocks_removed)); }
-        if self.constants_folded > 0 { parts.push(format!("{} folded", self.constants_folded)); }
-        if self.copies_propagated > 0 { parts.push(format!("{} propagated", self.copies_propagated)); }
-        if self.dead_blocks_eliminated > 0 { parts.push(format!("-{} dead blocks", self.dead_blocks_eliminated)); }
-        if self.dead_instructions_eliminated > 0 { parts.push(format!("-{} dead instr", self.dead_instructions_eliminated)); }
-        if self.substitutions_made > 0 { parts.push(format!("{} gvn", self.substitutions_made)); }
-        if self.instructions_moved > 0 { parts.push(format!("{} licm", self.instructions_moved)); }
+        if self.instructions_removed > 0 {
+            parts.push(format!("-{} instr", self.instructions_removed));
+        }
+        if self.instructions_added > 0 {
+            parts.push(format!("+{} instr", self.instructions_added));
+        }
+        if self.blocks_changed > 0 {
+            parts.push(format!("~{} blocks", self.blocks_changed));
+        }
+        if self.blocks_removed > 0 {
+            parts.push(format!("-{} blocks", self.blocks_removed));
+        }
+        if self.constants_folded > 0 {
+            parts.push(format!("{} folded", self.constants_folded));
+        }
+        if self.copies_propagated > 0 {
+            parts.push(format!("{} propagated", self.copies_propagated));
+        }
+        if self.dead_blocks_eliminated > 0 {
+            parts.push(format!("-{} dead blocks", self.dead_blocks_eliminated));
+        }
+        if self.dead_instructions_eliminated > 0 {
+            parts.push(format!("-{} dead instr", self.dead_instructions_eliminated));
+        }
+        if self.substitutions_made > 0 {
+            parts.push(format!("{} gvn", self.substitutions_made));
+        }
+        if self.instructions_moved > 0 {
+            parts.push(format!("{} licm", self.instructions_moved));
+        }
 
         if parts.is_empty() {
             format!("  {:<30} {:>8.2} ms", pass_name, self.elapsed_ms)
         } else {
-            format!("  {:<30} {:>8.2} ms  ({})", pass_name, self.elapsed_ms, parts.join(", "))
+            format!(
+                "  {:<30} {:>8.2} ms  ({})",
+                pass_name,
+                self.elapsed_ms,
+                parts.join(", ")
+            )
         }
     }
 }
@@ -109,7 +135,9 @@ pub struct PipelineResult {
 }
 
 impl PipelineResult {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn add(&mut self, name: &str, result: PassResult) {
         if !result.success {
@@ -132,7 +160,10 @@ impl PipelineResult {
                 println!("    ⚠️  {}", warn);
             }
         }
-        println!("  {:<30} {:>8.2} ms", "──────────────────────────────", "──────────");
+        println!(
+            "  {:<30} {:>8.2} ms",
+            "──────────────────────────────", "──────────"
+        );
         println!("  {:<30} {:>8.2} ms", "Total Pipeline", total_ms);
     }
 }

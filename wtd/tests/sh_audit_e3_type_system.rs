@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use shahin::arena_to_mir::ArenaToMir;
 use shahin::compiler_session::CompilerSession;
 use shahin::convert::convert_program;
@@ -10,6 +9,7 @@ use shahin::parser::Parser;
 use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::FileId;
 use shahin::type_inference::trait_registry::build_std_trait_registry;
+use std::collections::HashMap;
 
 struct Probe {
     name: &'static str,
@@ -32,7 +32,10 @@ fn full_pipeline(src: &str) -> Vec<String> {
     sema.analyze(&arena, root);
     let mut ownership = OwnershipPass::new();
     ownership.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.iter_node_type_ids().map(|(n, tid)| (n, tid.0)).collect();
+    let node_type_ids: HashMap<_, _> = sema
+        .iter_node_type_ids()
+        .map(|(n, tid)| (n, tid.0))
+        .collect();
     ownership.set_node_type_ids(node_type_ids);
     let mut symbol_strings: HashMap<SymbolId, String> = HashMap::new();
     for i in 0..sema.pool().len() {

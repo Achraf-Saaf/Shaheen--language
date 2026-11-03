@@ -26,8 +26,8 @@ use crate::mir::*;
 use crate::nll::NllAnalyzer;
 // E3.3: TypeContext import removed — uses SemanticArena + InternPool directly.
 use crate::polonius::{
-    self, FactDatabase, FakeBorrowKind, FakeBorrowStore, PoloniusEngine,
-    PoloniusErrorKind, PoloniusNextEngine,
+    self, FactDatabase, FakeBorrowKind, FakeBorrowStore, PoloniusEngine, PoloniusErrorKind,
+    PoloniusNextEngine,
 };
 use crate::region_inference::{
     ClosureRegionRequirements, OutlivesConstraint, OutlivesConstraintSet, RegionInferenceContext,
@@ -211,7 +211,11 @@ impl UnifiedBorrowChecker {
 
     /// توليد قيود البقاء من تعليمات MIR
     /// هذا يمثل خطوة `type_check` في راست
-    pub fn generate_constraints(&mut self, mir: &MirFunction) -> OutlivesConstraintSet {
+    pub fn generate_constraints(
+        &mut self,
+        mir: &MirFunction,
+        semantic: &crate::semantic_arena::SemanticArena,
+    ) -> OutlivesConstraintSet {
         let mut constraints = OutlivesConstraintSet::new();
 
         for (block_id, block) in mir.blocks.iter().enumerate() {
@@ -232,6 +236,7 @@ impl UnifiedBorrowChecker {
                 block_id,
                 block.instructions.len(),
                 mir,
+                semantic,
             );
         }
 
@@ -259,7 +264,7 @@ impl UnifiedBorrowChecker {
                     mir,
                 );
             }
-            Instruction::Drop(place) => {
+            Instruction::Drop(place, _) => {
                 // Drop ينهي جميع الاستعارات على هذا المكان
                 let local = place.local();
                 // إضافة قيد: كل استعارة على هذا المتغير يجب أن تنتهي قبل Drop
@@ -437,7 +442,8 @@ impl UnifiedBorrowChecker {
                 // عملية أحادية — operand يجب أن يكون صالحاً
                 self.check_operand_liveness(operand, constraints, stmt_idx, mir);
             }
-            Rvalue::FieldAccess { result_ty: _,
+            Rvalue::FieldAccess {
+                result_ty: _,
                 object,
                 field: _,
                 struct_type: _,
@@ -474,7 +480,8 @@ impl UnifiedBorrowChecker {
                     Operand::Constant(_, _) => {}
                 }
             }
-            Rvalue::StructConstruct { result_ty: _,
+            Rvalue::StructConstruct {
+                result_ty: _,
                 struct_type: _,
                 fields,
             } => {
@@ -483,10 +490,25 @@ impl UnifiedBorrowChecker {
                     self.check_operand_liveness(operand, constraints, stmt_idx, mir);
                 }
             }
-            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            Rvalue::VirtualCall {
+                receiver,
+                vtable,
+                args,
+                ..
+            } => {
                 // VirtualCall - dynamic dispatch, check receiver, vtable, and args
-                self.check_operand_liveness(&Operand::Copy(TypeId(0), receiver.clone()), constraints, stmt_idx, mir);
-                self.check_operand_liveness(&Operand::Copy(TypeId(0), vtable.clone()), constraints, stmt_idx, mir);
+                self.check_operand_liveness(
+                    &Operand::Copy(TypeId(0), receiver.clone()),
+                    constraints,
+                    stmt_idx,
+                    mir,
+                );
+                self.check_operand_liveness(
+                    &Operand::Copy(TypeId(0), vtable.clone()),
+                    constraints,
+                    stmt_idx,
+                    mir,
+                );
                 for arg in args {
                     self.check_operand_liveness(arg, constraints, stmt_idx, mir);
                 }
@@ -539,28 +561,37 @@ impl UnifiedBorrowChecker {
         block_id: usize,
         stmt_idx: usize,
         mir: &MirFunction,
+        semantic: &crate::semantic_arena::SemanticArena,
     ) {
         match terminator {
             Terminator::Return { value } => {
-                // إذا كان الإرجاع مرجع، يجب أن يعيش أطول من دالة
-                if let Some(Operand::Copy(_, place)) = value {
-                    let local = place.local();
-                    // التحقق: هل هذا مرجع لمتغير محلي؟
-                    for borrow in &mir.borrows {
-                        if borrow.place.local() == local {
-                            // مرجع مُرجع: يجب أن البيانات المُشار إليها تعيش
-                            self.type_tests.add_region_outlives(
-                                borrow.region,
-                                self.universal_regions.fr_fn_body,
-                                format!("return reference at block {}", block_id),
-                            );
+                // إذا كان الإرجاع مرجعاً فعلاً، يجب أن يعيش أطول من الدالة.
+                // مهم: مجرّد وجود استعارة على نفس المحلّي لا يعني أن الإرجاع
+                // مرجع — يجب التحقق من أن نوع القيمة المُرجَعة مرجع (Ref)
+                // أصلاً. بدون هذا الفحص يُصنَّف إرجاع بنية/قيمة بالقيمة
+                // خطأً كإرجاع مرجع (إيجابية كاذبة).
+                if let Some(Operand::Copy(ty, place)) = value {
+                    let returns_reference = matches!(
+                        semantic.type_id_to_shahin_type_opt(*ty),
+                        Some(crate::semantic::ShahinType::Ref(_, _))
+                    );
+                    if returns_reference {
+                        let local = place.local();
+                        // التحقق: هل هذا مرجع لمتغير محلي؟
+                        for borrow in &mir.borrows {
+                            if borrow.place.local() == local {
+                                // مرجع مُرجع: يجب أن البيانات المُشار إليها تعيش
+                                self.type_tests.add_region_outlives(
+                                    borrow.region,
+                                    self.universal_regions.fr_fn_body,
+                                    format!("return reference at block {}", block_id),
+                                );
+                            }
                         }
                     }
                 }
             }
-            Terminator::Call {
-                args,  ..
-            } => {
+            Terminator::Call { args, .. } => {
                 // استدعاء دالة: نقل أو استعارة المعاملات
                 for arg in args {
                     if let Operand::Move(_, place) = arg {
@@ -599,7 +630,7 @@ impl UnifiedBorrowChecker {
                 // يُنفَّذ في run_combined_dataflow حيث borrow_liveness متاح
             }
             // Yield — يطابق Rust: التحقق من عدم وجود borrows عبر yield في coroutines قابلة للنقل
-            Terminator::Yield { value,  .. } => {
+            Terminator::Yield { value, .. } => {
                 // استهلاك القيمة المُرجعة
                 if let Operand::Move(_, place) = value {
                     let local = place.local();
@@ -675,21 +706,43 @@ impl UnifiedBorrowChecker {
     }
 
     /// فحص الإبطالات عند الخروج من الدالة
-    /// يطابق راست: يبلغ فقط إذا كان borrow لا يزال حياً عند الخروج
-    /// أي: منطقة الـ borrow تمتد خارج جسم الدالة
+    /// يطابق راست: يبلغ فقط إذا كان المرجع نفسه (قيمة الاستعارة) يهرب فعلاً
+    /// مع قيمة الإرجاع/الذيل — لا يكفي أن الاستعارة "حيّة" عند الخروج، لأن
+    /// استعارةً استُهلكت بـ `*مرجع` تُنتج قيمة منقولة/منسوخة وليست مرجعاً.
     fn check_invalidations_at_exit(
         &mut self,
         mir: &MirFunction,
+        semantic: &crate::semantic_arena::SemanticArena,
         block_id: usize,
         stmt_idx: usize,
         borrow_liveness: &[HashSet<usize>],
     ) {
+        let block = &mir.blocks[block_id];
+        let escaped = match &block.terminator {
+            Terminator::Return { value } => {
+                let operands: Vec<&Operand> = value.iter().collect();
+                self.locals_escaping_through(mir, semantic, &operands)
+            }
+            Terminator::TailCall { func, args } => {
+                let mut operands = vec![func];
+                operands.extend(args.iter());
+                self.locals_escaping_through(mir, semantic, &operands)
+            }
+            // إسقاط coroutine لا يُخرج أي قيمة إلى المتصل
+            Terminator::CoroutineDrop { .. } => return,
+            _ => return,
+        };
+
+        if escaped.is_empty() {
+            return;
+        }
+
         let location = Location {
             block: block_id,
             statement: stmt_idx,
         };
 
-        // نتحقق فقط من borrows التي لا تزال حياً في كتلة الخروج
+        // نتحقق فقط من borrows التي لا تزال حيّة في كتلة الخروج
         let live_borrows = &borrow_liveness[block_id];
 
         for &borrow_idx in live_borrows {
@@ -701,31 +754,39 @@ impl UnifiedBorrowChecker {
                 continue;
             }
 
-            // نتحقق: هل منطقة الـ borrow تمتد خارج جسم الدالة؟
-            // في راست: إذا كانت region_universe تتجاوز fr_fn_body
-            // نتحقق من أن الـ borrow له region مرتبطة بالمنطقة العالمية
-            if let Some(ref regioncx) = self.region_inference {
-                let borrow_region = borrow.region;
-                let fn_body_region = self.universal_regions.fr_fn_body;
-                // إذا كانت منطقة الـ borrow تتجاوز منطقة جسم الدالة → مرجع معلق
-                if !regioncx.outlives_satisfied(borrow_region, fn_body_region) {
-                    continue; // القيد محقق — لا خطأ
-                }
+            // يجب أن تكون قيمة الاستعارة نفسها (المحلّي الحامل لها) هي
+            // التي تهرب. استعارة حيّة لكن قيمتها لم تُرجع ليست مرجعاً معلقاً.
+            let Some(holder) = Self::borrow_ref_local(mir, borrow) else {
+                continue;
+            };
+            if !escaped.contains(&holder) {
+                continue;
             }
 
-            let var_name = mir
-                .locals
-                .get(local)
-                .and_then(|l| l.name.as_ref())
-                .map(|s| s.as_str())
-                .unwrap_or("?");
+            // `&*r` / `&r.حقل`: الأساس مرجع، فإن كان مشتقاً من معامل فبياناته
+            // مملوكة للمتصل وليست محلية.
+            if borrow
+                .place
+                .projection()
+                .iter()
+                .any(|p| matches!(p, Projection::Deref))
+                && self.local_provenance_is_external(mir, local, &mut HashSet::new())
+            {
+                continue;
+            }
+
+            let var_name = crate::mir::local_subject_ar(
+                mir.locals.get(local).and_then(|l| l.name.as_ref()),
+                local,
+            );
 
             self.errors.push(BorrowCheckError {
                 kind: BorrowCheckErrorKind::ReturnReferenceToLocal,
                 location,
                 message: format!(
-                    "مرجع معلق: الاستعارة على '{}' لا تزال حية عند الخروج من الدالة في {:?}",
-                    var_name, borrow.location
+                    "مرجع معلق: الاستعارة على {} تعود إلى المتصل عبر المرجع المحلي في {}",
+                    var_name,
+                    borrow.location.describe_ar()
                 ),
                 suggestions: vec![
                     "لا تُرجع مراجع لمتغيرات محلية".to_string(),
@@ -734,6 +795,184 @@ impl UnifiedBorrowChecker {
                 ],
             });
         }
+    }
+
+    /// جمع المحلّيات التي تتكوّن منها القيم الخارجة من الدالة.
+    ///
+    /// يبدأ من مواضع المعاملات المُخرَجة ثم يعود عبر النسخ/النقل إلى الخلف
+    /// (Use/Cast/FieldAccess/Deref حين يحمل الناتج مرجعاً، وحقول بناء الهيكل).
+    /// لا يعبر `Dereference` إلا إذا كان الناتج نفسه قد يحمل مرجعاً — ولذلك
+    /// `*مرجع` الذي ينتج عدداً لا يُدخل `مرجع` في مجموعة الهاربين.
+    fn locals_escaping_through(
+        &self,
+        mir: &MirFunction,
+        semantic: &crate::semantic_arena::SemanticArena,
+        operands: &[&Operand],
+    ) -> HashSet<LocalId> {
+        let mut escaped: HashSet<LocalId> = HashSet::new();
+        for op in operands {
+            match op {
+                Operand::Copy(_, place) | Operand::Move(_, place) => {
+                    escaped.insert(place.local());
+                }
+                Operand::Constant(..) => {}
+            }
+        }
+        if escaped.is_empty() {
+            return escaped;
+        }
+
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for block in &mir.blocks {
+                for instr in &block.instructions {
+                    let Instruction::Assign(dest, rvalue) = instr else {
+                        continue;
+                    };
+                    if !escaped.contains(&dest.local()) {
+                        continue;
+                    }
+                    let dest_carries_ref =
+                        self.local_type_may_carry_reference(mir, semantic, dest.local());
+                    let mut absorb = |src: &Place, changed: &mut bool| {
+                        if escaped.insert(src.local()) {
+                            *changed = true;
+                        }
+                    };
+                    match rvalue {
+                        Rvalue::Use(_, Operand::Copy(_, src) | Operand::Move(_, src)) => {
+                            absorb(src, &mut changed);
+                        }
+                        Rvalue::Cast(_, Operand::Copy(_, src) | Operand::Move(_, src), _)
+                            if dest_carries_ref =>
+                        {
+                            absorb(src, &mut changed);
+                        }
+                        Rvalue::Dereference(_, src) if dest_carries_ref => {
+                            absorb(src, &mut changed);
+                        }
+                        Rvalue::FieldAccess {
+                            object: Operand::Copy(_, src) | Operand::Move(_, src),
+                            ..
+                        } if dest_carries_ref => {
+                            absorb(src, &mut changed);
+                        }
+                        Rvalue::StructConstruct { fields, .. } => {
+                            for (_, op) in fields {
+                                if let Operand::Copy(_, src) | Operand::Move(_, src) = op {
+                                    absorb(src, &mut changed);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        escaped
+    }
+
+    /// هل قد يحمل نوع هذا المحلّي مرجعاً (مباشرة أو داخل حقل/عنصر)؟
+    fn local_type_may_carry_reference(
+        &self,
+        mir: &MirFunction,
+        semantic: &crate::semantic_arena::SemanticArena,
+        local: LocalId,
+    ) -> bool {
+        mir.locals
+            .get(local)
+            .and_then(|decl| semantic.type_id_to_shahin_type_opt(decl.ty))
+            .map(|ty| Self::shahin_type_may_carry_reference(&ty))
+            .unwrap_or(true)
+    }
+
+    fn shahin_type_may_carry_reference(ty: &crate::semantic::ShahinType) -> bool {
+        use crate::semantic::ShahinType;
+        match ty {
+            ShahinType::Ref(..) => true,
+            ShahinType::Struct(_, fields) => fields
+                .iter()
+                .any(|(_, field_ty)| Self::shahin_type_may_carry_reference(field_ty)),
+            ShahinType::Enum(_, variants) => variants.iter().any(|variant| {
+                variant
+                    .fields
+                    .iter()
+                    .any(|(_, field_ty)| Self::shahin_type_may_carry_reference(field_ty))
+            }),
+            ShahinType::Array(inner, _)
+            | ShahinType::Optional(inner)
+            | ShahinType::Region(inner) => Self::shahin_type_may_carry_reference(inner),
+            ShahinType::Generic(_, args) => args.iter().any(Self::shahin_type_may_carry_reference),
+            _ => false,
+        }
+    }
+
+    /// هل قيمة هذا المحلّي مشتقة من معامل (أي أن بياناته خارج جسم الدالة)؟
+    fn local_provenance_is_external(
+        &self,
+        mir: &MirFunction,
+        local: LocalId,
+        visiting: &mut HashSet<LocalId>,
+    ) -> bool {
+        if local < mir.param_count {
+            return true;
+        }
+        if !visiting.insert(local) {
+            return false;
+        }
+        for block in &mir.blocks {
+            for instr in &block.instructions {
+                let Instruction::Assign(dest, rvalue) = instr else {
+                    continue;
+                };
+                if dest.local() != local {
+                    continue;
+                }
+                match rvalue {
+                    Rvalue::Use(_, Operand::Copy(_, src) | Operand::Move(_, src))
+                    | Rvalue::Cast(_, Operand::Copy(_, src) | Operand::Move(_, src), _)
+                    | Rvalue::Dereference(_, src) => {
+                        if self.local_provenance_is_external(mir, src.local(), visiting) {
+                            return true;
+                        }
+                    }
+                    Rvalue::Borrow(_, _, place) => {
+                        let base = place.local();
+                        if base < mir.param_count {
+                            return true;
+                        }
+                        let behind_deref = place
+                            .projection()
+                            .iter()
+                            .any(|p| matches!(p, Projection::Deref));
+                        if behind_deref && self.local_provenance_is_external(mir, base, visiting) {
+                            return true;
+                        }
+                    }
+                    Rvalue::FieldAccess {
+                        object: Operand::Copy(_, src) | Operand::Move(_, src),
+                        ..
+                    } => {
+                        if self.local_provenance_is_external(mir, src.local(), visiting) {
+                            return true;
+                        }
+                    }
+                    Rvalue::StructConstruct { fields, .. } => {
+                        for (_, op) in fields {
+                            if let Operand::Copy(_, src) | Operand::Move(_, src) = op {
+                                if self.local_provenance_is_external(mir, src.local(), visiting) {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        false
     }
 
     /// فحص عدم وجود borrows عبر yield — تحليل حقيقي يطابق راست
@@ -805,22 +1044,22 @@ impl UnifiedBorrowChecker {
             // التحقق من المسار: إذا كان borrow على حقل من متغير محلي، فهذا أيضاً خطأ
             let Place::Local { ref projection, .. } = borrow.place;
             if !projection.is_empty() {
-                    // borrow على حقل — تحقق من أن الجذر محلي
-                    if locals_in_this_fn.contains(&local) && !upvars.contains(&local) {
-                        self.errors.push(BorrowCheckError {
-                            kind: BorrowCheckErrorKind::BorrowConflict,
-                            location: Location {
-                                block: block_id,
-                                statement: stmt_idx,
-                            },
-                            message: format!(
-                                "لا يمكن حمل استعارة على حقل من متغير محلي عبر yield\
+                // borrow على حقل — تحقق من أن الجذر محلي
+                if locals_in_this_fn.contains(&local) && !upvars.contains(&local) {
+                    self.errors.push(BorrowCheckError {
+                        kind: BorrowCheckErrorKind::BorrowConflict,
+                        location: Location {
+                            block: block_id,
+                            statement: stmt_idx,
+                        },
+                        message: format!(
+                            "لا يمكن حمل استعارة على حقل من متغير محلي عبر yield\
                                  في coroutine قابلة للنقل"
-                            ),
-                            suggestions: vec!["انقل القيمة إلى متغير جديد قبل yield".to_string()],
-                        });
-                    }
+                        ),
+                        suggestions: vec!["انقل القيمة إلى متغير جديد قبل yield".to_string()],
+                    });
                 }
+            }
         }
     }
 
@@ -886,8 +1125,13 @@ impl UnifiedBorrowChecker {
 
     /// تنفيذ الإسقاط المتقدم
     /// E3.3: Uses SemanticArena + InternPool instead of TypeContext.
-    fn run_drop_elaboration(&self, mir: &mut MirFunction, semantic: &crate::semantic_arena::SemanticArena, bool_type: TypeId) {
-        crate::drop_elaboration::elaborate_drops(mir, semantic, bool_type);
+    fn run_drop_elaboration(
+        &self,
+        mir: &mut MirFunction,
+        semantic: &crate::semantic_arena::SemanticArena,
+        bool_type: TypeId,
+    ) -> Vec<String> {
+        crate::drop_elaboration::elaborate_drops(mir, semantic, bool_type)
     }
 
     // ========================================================================
@@ -917,7 +1161,13 @@ impl UnifiedBorrowChecker {
     // ========================================================================
 
     /// تحليل البياناتي الموحد
-    fn run_combined_dataflow(&mut self, mir: &MirFunction) {
+    ///
+    /// Returns the block-entry borrow liveness map so the exit check can run
+    /// AFTER region inference is solved (the exit check's region filter needs
+    /// `self.region_inference`; running it here meant the filter was always
+    /// skipped and every borrow live-in to a `Return` block was reported as
+    /// dangling, even when it was consumed by a deref before the return).
+    fn run_combined_dataflow(&mut self, mir: &MirFunction) -> Vec<HashSet<usize>> {
         let cfg = mir.build_cfg();
         let num_blocks = mir.blocks.len();
 
@@ -935,18 +1185,28 @@ impl UnifiedBorrowChecker {
         // 4. دمج النتائج واكتشاف الأخطاء
         self.check_combined_dataflow_errors(mir, &maybe_uninit, &ever_init, &borrow_liveness);
 
-        // 5. فحص الإبطالات عند الخروج — بديل عن الإجراء أثناء توليد القيود
+        borrow_liveness
+    }
+
+    /// فحص الإبطالات عند الخروج من الدالة (بعد حل قيود المناطق).
+    fn check_invalidations_at_all_exits(
+        &mut self,
+        mir: &MirFunction,
+        semantic: &crate::semantic_arena::SemanticArena,
+        borrow_liveness: &[HashSet<usize>],
+    ) {
         for (block_id, block) in mir.blocks.iter().enumerate() {
             match &block.terminator {
                 Terminator::TailCall { .. } | Terminator::CoroutineDrop { .. } => {
-                    self.check_invalidations_at_exit(mir, block_id, 0, &borrow_liveness);
+                    self.check_invalidations_at_exit(mir, semantic, block_id, 0, borrow_liveness);
                 }
                 Terminator::Return { .. } => {
                     self.check_invalidations_at_exit(
                         mir,
+                        semantic,
                         block_id,
                         block.instructions.len(),
-                        &borrow_liveness,
+                        borrow_liveness,
                     );
                 }
                 _ => {}
@@ -988,7 +1248,7 @@ impl UnifiedBorrowChecker {
                             // تهيئة المكان — يزالة من MaybeUninit
                             state.remove(&place.local());
                         }
-                        Instruction::Drop(place) => {
+                        Instruction::Drop(place, _) => {
                             // حذف المكان — يُرجع إلى MaybeUninit
                             state.insert(place.local());
                         }
@@ -1002,7 +1262,11 @@ impl UnifiedBorrowChecker {
                 }
 
                 // Handle terminator effects (e.g., Call writes to destination)
-                if let Terminator::Call { destination: Some((dest, _)), .. } = &mir.blocks[block_id].terminator {
+                if let Terminator::Call {
+                    destination: Some((dest, _)),
+                    ..
+                } = &mir.blocks[block_id].terminator
+                {
                     state.remove(&dest.local());
                 }
 
@@ -1111,7 +1375,7 @@ impl UnifiedBorrowChecker {
                                 state.remove(&kill);
                             }
                         }
-                        Instruction::Drop(place) => {
+                        Instruction::Drop(place, _) => {
                             let killed =
                                 Self::kill_borrows_on_place(&state, &mir.borrows, place, mir);
                             for kill in killed {
@@ -1168,6 +1432,18 @@ impl UnifiedBorrowChecker {
         killed
     }
 
+    /// إرجاع المحلّي المؤقّت الذي يخزّن قيمة الاستعارة (المرجع) لهذه الاستعارة،
+    /// مشتقّاً من موقع إنشائها (`_t = &_src`). يُستخدم لإنهاء عمر الاستعارة
+    /// عند موت تخزين مؤقّتها (`StorageDead`).
+    fn borrow_ref_local(mir: &MirFunction, borrow: &crate::mir::BorrowData) -> Option<LocalId> {
+        let blk = mir.blocks.get(borrow.location.block)?;
+        let ins = blk.instructions.get(borrow.location.statement)?;
+        match ins {
+            Instruction::Assign(place, Rvalue::Borrow(_, _, _)) => Some(place.local()),
+            _ => None,
+        }
+    }
+
     /// فحص أخطاء البياناتي الموحد — يطابق راست
     /// يجمع MaybeUninit + BorrowLive + EverInit لاكتشاف:
     /// 1. استخدام متغير غير مُهيأ
@@ -1183,15 +1459,30 @@ impl UnifiedBorrowChecker {
         for (block_id, block) in mir.blocks.iter().enumerate() {
             // Per-instruction tracking of uninitialized state within the block
             let mut state: HashSet<LocalId> = maybe_uninit[block_id].clone();
-            for instr in &block.instructions {
+            // تتبّع لكل تعليمة للاستعارات الحيّة داخل الكتلة.
+            //
+            // `borrow_liveness[block_id]` هي مجموعة مدخل الكتلة. نُحسّنها
+            // تعليمةً بتعليمة كي لا تُحتسب استعارة مات تخزين مؤقّتها
+            // (`StorageDead`) في نفس الكتلة حيّةً عند `Drop` لاحق. بدون هذا
+            // يُبلَّغ عن إسقاط مُجدول يقع بعد موت تخزين الاستعارة خطأً
+            // كـ«إسقاط مع استعارة نشطة».
+            let mut live_borrows: HashSet<usize> = borrow_liveness[block_id].clone();
+            for (stmt_idx, instr) in block.instructions.iter().enumerate() {
                 match instr {
                     Instruction::Assign(place, rvalue) => {
                         self.check_uses_against_uninit(rvalue, block_id, &state, mir);
                         state.remove(&place.local());
+                        // الكتابة إلى مكان تُنهي الاستعارات المتعارضة معه.
+                        let killed =
+                            Self::kill_borrows_on_place(&live_borrows, &mir.borrows, place, mir);
+                        for bi in killed {
+                            live_borrows.remove(&bi);
+                        }
                     }
-                    Instruction::Drop(place) => {
+                    Instruction::Drop(place, _) => {
                         state.insert(place.local());
-                        for &borrow_idx in &borrow_liveness[block_id] {
+                        let live_snapshot: Vec<usize> = live_borrows.iter().copied().collect();
+                        for borrow_idx in live_snapshot {
                             if borrow_idx < mir.borrows.len() {
                                 let borrow = &mir.borrows[borrow_idx];
                                 if borrow.place.local() == place.local() {
@@ -1214,11 +1505,34 @@ impl UnifiedBorrowChecker {
                                 }
                             }
                         }
+                        // الإسقاط يُنهي الاستعارات المتعارضة.
+                        let killed =
+                            Self::kill_borrows_on_place(&live_borrows, &mir.borrows, place, mir);
+                        for bi in killed {
+                            live_borrows.remove(&bi);
+                        }
                     }
                     Instruction::StorageLive(local) => {
                         state.remove(local);
                     }
-                    Instruction::StorageDead(_) => {} // StorageDead لا يُعيد إلى MaybeUninit
+                    Instruction::StorageDead(local) => {
+                        // الاستعارة تموت عند موت تخزين مؤقّت مرجعها.
+                        let dead_local = *local;
+                        live_borrows.retain(|&bi| {
+                            let borrow = match mir.borrows.get(bi) {
+                                Some(b) => b,
+                                None => return false,
+                            };
+                            // لا تقتل استعارة أُنشئت بعد هذه النقطة.
+                            let created_before = borrow.location.block < block_id
+                                || (borrow.location.block == block_id
+                                    && borrow.location.statement < stmt_idx);
+                            if !created_before {
+                                return true;
+                            }
+                            Self::borrow_ref_local(mir, borrow) != Some(dead_local)
+                        });
+                    }
                 }
             }
         }
@@ -1280,12 +1594,20 @@ impl UnifiedBorrowChecker {
                     check_local(place.local());
                 }
             }
-            Rvalue::FieldAccess { result_ty: _, object, .. } => {
+            Rvalue::FieldAccess {
+                result_ty: _,
+                object,
+                ..
+            } => {
                 if let Operand::Move(_, place) | Operand::Copy(_, place) = object {
                     check_local(place.local());
                 }
             }
-            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+            Rvalue::StructConstruct {
+                result_ty: _,
+                fields,
+                ..
+            } => {
                 for (_, op) in fields {
                     if let Operand::Move(_, place) | Operand::Copy(_, place) = op {
                         check_local(place.local());
@@ -1298,7 +1620,12 @@ impl UnifiedBorrowChecker {
             Rvalue::Dereference(_, place) => {
                 check_local(place.local());
             }
-            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            Rvalue::VirtualCall {
+                receiver,
+                vtable,
+                args,
+                ..
+            } => {
                 check_local(receiver.local());
                 check_local(vtable.local());
                 for arg in args {
@@ -1315,7 +1642,11 @@ impl UnifiedBorrowChecker {
     // ========================================================================
 
     /// حل قيود المنطقة
-    fn solve_region_constraints(&mut self, mut constraints: OutlivesConstraintSet, mir: &MirFunction) {
+    fn solve_region_constraints(
+        &mut self,
+        mut constraints: OutlivesConstraintSet,
+        mir: &MirFunction,
+    ) {
         let universal = self.universal_regions.universal_regions();
         // Merge universal region relations (e.g., 'static: 'param) into the constraint set
         // so the solver can propagate them correctly
@@ -1363,8 +1694,20 @@ impl UnifiedBorrowChecker {
         let mut engine = PoloniusEngine::new(fact_db);
         let engine_errors = engine.analyze(mir);
 
-        // تحويل أخطاء Polonius إلى BorrowCheckErrors
+        // تحويل أخطاء Polonius إلى BorrowCheckErrors.
+        //
+        // NLL is the canonical reporter on the compiler pipeline
+        // (`nll::validate_nll_with_db`), which runs on the same MIR first; the
+        // lowering stage drops a borrow-check error whose message is
+        // byte-identical to one NLL already reported. The conversion stays here
+        // because `borrow_check` is also a public API consumed directly (and
+        // tested) without the NLL channel.
         for error in engine_errors {
+            // Use-after-move has one canonical channel of its own
+            // (`nll::validate_move_violations`, E30003), not this one.
+            if error.kind == PoloniusErrorKind::UseAfterMove {
+                continue;
+            }
             let kind = match error.kind {
                 PoloniusErrorKind::UseAfterMove => BorrowCheckErrorKind::UseAfterMove,
                 PoloniusErrorKind::BorrowConflict => BorrowCheckErrorKind::BorrowConflict,
@@ -1428,11 +1771,11 @@ impl UnifiedBorrowChecker {
                     match instr {
                         Instruction::Assign(_, rvalue) => {
                             // إذا كان Rvalue يقرأ من مكان Discr، قد يكون guard
-                            if let Rvalue::Use(_, Operand::Copy(_, p)) | Rvalue::Use(_, Operand::Move(_, p)) =
-                                rvalue
+                            if let Rvalue::Use(_, Operand::Copy(_, p))
+                            | Rvalue::Use(_, Operand::Move(_, p)) = rvalue
                             {
-                                if let Operand::Copy(_, discr_place) | Operand::Move(_, discr_place) =
-                                    discr
+                                if let Operand::Copy(_, discr_place)
+                                | Operand::Move(_, discr_place) = discr
                                 {
                                     if p.local() == discr_place.local() {
                                         has_guard_like_pattern = true;
@@ -1510,7 +1853,7 @@ impl UnifiedBorrowChecker {
                                 // لكن تعديل الحقول الفرعية مسموح
                                 let Place::Local { ref projection, .. } = place;
                                 if projection.is_empty() {
-                                        self.errors.push(BorrowCheckError {
+                                    self.errors.push(BorrowCheckError {
                                             kind: BorrowCheckErrorKind::FakeBorrowViolation,
                                             location,
                                             message: format!(
@@ -1529,7 +1872,7 @@ impl UnifiedBorrowChecker {
                             }
                         }
                     }
-                    Instruction::Drop(place) => {
+                    Instruction::Drop(place, _) => {
                         // Drop يُعامل كتعديل للغرض fake borrows
                         if self.fake_borrows.is_fake_borrowed(place, &location) {
                             self.errors.push(BorrowCheckError {
@@ -1669,7 +2012,12 @@ impl UnifiedBorrowChecker {
     ///
     /// يطابق `borrowck_fns` في Rust
     /// E3.3: Uses SemanticArena + InternPool instead of TypeContext.
-    pub fn check(&mut self, mir: &mut MirFunction, semantic: &crate::semantic_arena::SemanticArena, bool_type: TypeId) -> BorrowCheckResult {
+    pub fn check(
+        &mut self,
+        mir: &mut MirFunction,
+        semantic: &crate::semantic_arena::SemanticArena,
+        bool_type: TypeId,
+    ) -> BorrowCheckResult {
         self.errors.clear();
         self.warnings.clear();
 
@@ -1677,19 +2025,42 @@ impl UnifiedBorrowChecker {
         self.build_universal_regions(mir);
 
         // الخطوة 2: توليد القيود من MIR
-        let constraints = self.generate_constraints(mir);
+        let constraints = self.generate_constraints(mir, semantic);
 
         // الخطوة 3: Drop Elaboration
-        self.run_drop_elaboration(mir, semantic, bool_type);
+        // Drop elaboration is part of the safety proof. Propagate unsupported
+        // MaybeInit destruction instead of allowing this pass to fail open —
+        // but only for a message this pass itself PRODUCED. The carrier runs an
+        // elaboration pass of its own before this one (and reports its own
+        // findings); re-raising those here would reject a function twice for a
+        // failure that this pass, with full per-point state, resolves.
+        let drop_errors = self.run_drop_elaboration(mir, semantic, bool_type);
+        for message in drop_errors {
+            self.errors.push(BorrowCheckError {
+                kind: BorrowCheckErrorKind::TypeError,
+                location: Location {
+                    block: mir.entry,
+                    statement: 0,
+                },
+                message,
+                suggestions: vec![
+                    "Initialize or move the value consistently on every control-flow path".into(),
+                ],
+            });
+        }
 
         // الخطوة 4: تحليل NLL
         let _nll_analyzer = self.run_nll_analysis(mir);
 
         // الخطوة 4b: تحليل البياناتي الموحد (Borrows + MaybeUninit + EverInit)
-        self.run_combined_dataflow(mir);
+        let borrow_liveness = self.run_combined_dataflow(mir);
 
         // الخطوة 5: استنتاج المنطقة وحل القيود
         self.solve_region_constraints(constraints.clone(), mir);
+
+        // الخطوة 5b: فحص الإبطالات عند الخروج — بعد حل المناطق حتى يكون
+        // مرشّح `outlives_satisfied` متاحاً (كان يُتخطّى دائماً قبله).
+        self.check_invalidations_at_all_exits(mir, semantic, &borrow_liveness);
 
         // الخطوة 6: تحليل Polonius (يستخدم FactDatabase)
         let fact_db = FactDatabase::build_from_mir(mir);
@@ -1752,7 +2123,9 @@ impl UnifiedBorrowChecker {
             let mut visited = vec![false; n_blocks];
             let mut stack = vec![start];
             while let Some(b) = stack.pop() {
-                if visited[b] { continue; }
+                if visited[b] {
+                    continue;
+                }
                 visited[b] = true;
                 reaches_return[start][b] = true;
                 for &succ in cfg.successors(b) {
@@ -1776,8 +2149,10 @@ impl UnifiedBorrowChecker {
                         if borrow.place.local() == local {
                             for (bid, b) in mir.blocks.iter().enumerate() {
                                 for (sid, instr) in b.instructions.iter().enumerate() {
-                                    if let Instruction::Drop(drop_place) = instr {
-                                        if drop_place.local() == local && reaches_return[bid][block_id] {
+                                    if let Instruction::Drop(drop_place, _) = instr {
+                                        if drop_place.local() == local
+                                            && reaches_return[bid][block_id]
+                                        {
                                             self.errors.push(BorrowCheckError {
                                                 kind: BorrowCheckErrorKind::DanglingReference,
                                                 location: Location {
@@ -1832,7 +2207,7 @@ impl UnifiedBorrowChecker {
                         Instruction::Assign(place, _) => {
                             state.remove(&place.local());
                         }
-                        Instruction::Drop(place) => {
+                        Instruction::Drop(place, _) => {
                             state.insert(place.local());
                         }
                         Instruction::StorageLive(l) => {
@@ -1842,7 +2217,11 @@ impl UnifiedBorrowChecker {
                     }
                 }
                 // Handle terminator effects (e.g., Call writes to destination)
-                if let Terminator::Call { destination: Some((dest, _)), .. } = &mir.blocks[block_id].terminator {
+                if let Terminator::Call {
+                    destination: Some((dest, _)),
+                    ..
+                } = &mir.blocks[block_id].terminator
+                {
                     state.remove(&dest.local());
                 }
                 for succ in cfg.successors(block_id) {
@@ -1875,13 +2254,17 @@ impl UnifiedBorrowChecker {
                         local_uninit.remove(local);
                     }
                     Instruction::StorageDead(_) => {} // StorageDead لا يُعيد إلى MaybeUninit
-                    Instruction::Drop(place) => {
+                    Instruction::Drop(place, _) => {
                         local_uninit.insert(place.local());
                     }
                 }
             }
             // Handle terminator effects
-            if let Terminator::Call { destination: Some((dest, _)), .. } = &block.terminator {
+            if let Terminator::Call {
+                destination: Some((dest, _)),
+                ..
+            } = &block.terminator
+            {
                 local_uninit.remove(&dest.local());
             }
         }
@@ -1909,10 +2292,18 @@ impl UnifiedBorrowChecker {
             Rvalue::Cast(_, op, _) => {
                 self.check_operand_init(op, initialized, location, mir);
             }
-            Rvalue::FieldAccess { result_ty: _, object, .. } => {
+            Rvalue::FieldAccess {
+                result_ty: _,
+                object,
+                ..
+            } => {
                 self.check_operand_init(object, initialized, location, mir);
             }
-            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+            Rvalue::StructConstruct {
+                result_ty: _,
+                fields,
+                ..
+            } => {
                 for (_, op) in fields {
                     self.check_operand_init(op, initialized, location, mir);
                 }
@@ -1944,7 +2335,12 @@ impl UnifiedBorrowChecker {
                     });
                 }
             }
-            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            Rvalue::VirtualCall {
+                receiver,
+                vtable,
+                args,
+                ..
+            } => {
                 if initialized.contains(&receiver.local()) {
                     self.errors.push(BorrowCheckError {
                         kind: BorrowCheckErrorKind::UseOfUninitialized,
@@ -2114,7 +2510,7 @@ impl UnifiedBorrowChecker {
                             opaque.name
                         ),
                         suggestions: vec![
-                            "تأكد من أن هذا الاستخدام المُعرّف يكشف نوعاً محدداً".to_string(),
+                            "تأكد من أن هذا الاستخدام المُعرّف يكشف نوعاً محدداً".to_string()
                         ],
                     });
                 }
@@ -2238,7 +2634,12 @@ impl UnifiedBorrowChecker {
     /// 3. أي منطقة حية في الثابت يجب أن تبقى حيّة في موقع الاستخدام
     /// 4. فئة القيد (Return, UseAsConst) تُعاد تصنيفها إلى Boring
     /// E3.3: Uses SemanticArena + InternPool instead of TypeContext.
-    fn check_promoted_constants(&mut self, mir: &MirFunction, semantic: &crate::semantic_arena::SemanticArena, bool_type: TypeId) {
+    fn check_promoted_constants(
+        &mut self,
+        mir: &MirFunction,
+        semantic: &crate::semantic_arena::SemanticArena,
+        bool_type: TypeId,
+    ) {
         for (idx, promoted) in mir.promoted.iter().enumerate() {
             // الخطوة 1: فحص الثابت المُرقّ بشكل مستقل
             let promoted_result = borrow_check(&mut promoted.clone(), semantic, bool_type);
@@ -2443,17 +2844,705 @@ impl UnifiedBorrowChecker {
 // واجهة عامة — تحليل دالة واحدة
 // ============================================================================
 
+/// Result of the Arena MIR borrow-conflict check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArenaBorrowConflictResult {
+    Pass,
+    Conflict { location: Location, message: String },
+    Unavailable { reason: String },
+}
+
+pub fn check_arena_borrow_conflicts(mir: &MirFunction) -> ArenaBorrowConflictResult {
+    if mir.blocks.is_empty() {
+        return ArenaBorrowConflictResult::Pass;
+    }
+    for (bi, b) in mir.blocks.iter().enumerate() {
+        for (si, instr) in b.instructions.iter().enumerate() {
+            if let Instruction::Drop(_, _) = instr {}
+        }
+    }
+    if mir.borrows.is_empty() {
+        return ArenaBorrowConflictResult::Pass;
+    }
+
+    let cfg = mir.build_cfg();
+    let num_blocks = mir.blocks.len();
+
+    // Step 1: Compute per-block Gen/Kill sets for local liveness.
+    let mut gen = vec![std::collections::HashSet::new(); num_blocks];
+    let mut kill = vec![std::collections::HashSet::new(); num_blocks];
+
+    for (i, block) in mir.blocks.iter().enumerate() {
+        for instr in &block.instructions {
+            match instr {
+                Instruction::Assign(place, rvalue) => {
+                    kill[i].insert(place.local());
+                    collect_rvalue_uses_arena(rvalue, &mut gen[i]);
+                }
+                Instruction::Drop(place, _) => {
+                    let use_id = place.local();
+                    if !kill[i].contains(&use_id) {
+                        gen[i].insert(use_id);
+                    }
+                }
+                _ => {}
+            }
+        }
+        collect_terminator_uses_arena(&block.terminator, &mut gen[i]);
+    }
+
+    // Step 2: Fixed-point liveness (LiveIn/LiveOut per block).
+    let mut live_in = vec![std::collections::HashSet::new(); num_blocks];
+    let mut live_out = vec![std::collections::HashSet::new(); num_blocks];
+    let mut changed = true;
+    let max_iters = num_blocks * num_blocks + 10;
+    let mut iters = 0;
+    while changed && iters < max_iters {
+        changed = false;
+        iters += 1;
+        for i in (0..num_blocks).rev() {
+            let mut new_live_out = std::collections::HashSet::new();
+            for &succ in cfg.successors(i) {
+                if succ < num_blocks {
+                    new_live_out.extend(live_in[succ].iter().cloned());
+                }
+            }
+            if new_live_out != live_out[i] {
+                live_out[i] = new_live_out;
+                changed = true;
+            }
+            let mut new_live_in = gen[i].clone();
+            for &id in &live_out[i] {
+                if !kill[i].contains(&id) {
+                    new_live_in.insert(id);
+                }
+            }
+            if new_live_in != live_in[i] {
+                live_in[i] = new_live_in;
+                changed = true;
+            }
+        }
+    }
+    if iters >= max_iters {
+        return ArenaBorrowConflictResult::Unavailable {
+            reason: "liveness analysis did not converge".to_string(),
+        };
+    }
+
+    // Step 3: per-point borrow-holder state (SH-OWNSEC-ARENA-BORROW-HOLDER-FLOW-02).
+    //
+    // A borrow is LIVE at a point iff some local that HOLDS it is live there.
+    // A single global holder set cannot express that: a holder overwritten on
+    // one branch stayed a holder on every path, so a legal program was rejected
+    // ("r = &mut x; r = 5; drop(x)" conflicted with a dead borrow). The state is
+    // tracked per block through the CFG, with a may-analysis at joins:
+    //   * `Borrow(dest, _, place)` at this borrow's location -> dest holds it
+    //   * `dest = copy holder`                              -> dest holds it
+    //   * `dest = move holder`                              -> dest holds it, the
+    //                                                          source no longer does
+    //   * any other write to dest                           -> dest stops holding it
+    //   * a write/drop conflicting with the borrowed place  -> this borrow is dead
+    let mut holders_in: Vec<Vec<std::collections::HashSet<LocalId>>> =
+        vec![vec![std::collections::HashSet::new(); num_blocks]; mir.borrows.len()];
+    let mut holders_out: Vec<Vec<std::collections::HashSet<LocalId>>> =
+        vec![vec![std::collections::HashSet::new(); num_blocks]; mir.borrows.len()];
+    let holder_max_iters = num_blocks * num_blocks + 10;
+    let mut holder_iters = 0;
+    let mut holders_changed = true;
+    while holders_changed && holder_iters < holder_max_iters {
+        holders_changed = false;
+        holder_iters += 1;
+        for b in 0..num_blocks {
+            for (bid, borrow) in mir.borrows.iter().enumerate() {
+                let mut state = std::collections::HashSet::new();
+                for pred in 0..num_blocks {
+                    if cfg.successors(pred).contains(&b) {
+                        state.extend(holders_out[bid][pred].iter().cloned());
+                    }
+                }
+                if state != holders_in[bid][b] {
+                    holders_in[bid][b] = state.clone();
+                    holders_changed = true;
+                }
+                for (stmt_idx, instr) in mir.blocks[b].instructions.iter().enumerate() {
+                    apply_holder_transfer(bid, borrow, b, stmt_idx, instr, &mut state);
+                }
+                if state != holders_out[bid][b] {
+                    holders_out[bid][b] = state;
+                    holders_changed = true;
+                }
+            }
+        }
+    }
+    if holder_iters >= holder_max_iters {
+        return ArenaBorrowConflictResult::Unavailable {
+            reason: "borrow-holder state did not converge".to_string(),
+        };
+    }
+
+    // A borrow whose creation site never yields a holder is an evidence gap
+    // (fail-closed): no row can tell which local carries it.
+    //
+    // The evidence must be read AT the creation point, not at the end of its
+    // block. The holder is legitimately cleared by the scope-exit `Drop` of the
+    // borrowed root (same block), so an end-of-block probe reports a false
+    // evidence gap for every borrow whose scope ends where it was created --
+    // e.g. `متغير ر = &mut ن.حقل` followed by the drops of `ن`. Replay the
+    // deterministic transfer from the block's entry state up to and including
+    // the creation instruction and require the holder set to be non-empty
+    // there (that is exactly what verifies the `Borrow` row's place/kind/
+    // location match the MIR assignment).
+    for (bid, _created) in holders_out.iter().enumerate() {
+        let borrow = &mir.borrows[bid];
+        let creation_block = borrow.location.block;
+        let creation_stmt = borrow.location.statement;
+        let creation_ok = creation_block < num_blocks
+            && creation_stmt < mir.blocks[creation_block].instructions.len()
+            && {
+                let mut state = holders_in[bid][creation_block].clone();
+                for (stmt_idx, instr) in mir.blocks[creation_block]
+                    .instructions
+                    .iter()
+                    .enumerate()
+                    .take(creation_stmt + 1)
+                {
+                    apply_holder_transfer(bid, borrow, creation_block, stmt_idx, instr, &mut state);
+                }
+                !state.is_empty()
+            };
+        let recorded_ok = mir
+            .blocks
+            .iter()
+            .enumerate()
+            .any(|(b, _)| !holders_out[bid][b].is_empty());
+        if !creation_ok && !recorded_ok {
+            return ArenaBorrowConflictResult::Unavailable {
+                reason: "borrow with no identifiable reference holder".to_string(),
+            };
+        }
+    }
+
+    // Detect loop blocks: a block is in a loop if it can reach itself.
+    let mut in_loop = vec![false; num_blocks];
+    for b in 0..num_blocks {
+        let mut visited = vec![false; num_blocks];
+        let mut queue = std::collections::VecDeque::new();
+        for &succ in cfg.successors(b) {
+            if succ < num_blocks {
+                visited[succ] = true;
+                queue.push_back(succ);
+            }
+        }
+        while let Some(cur) = queue.pop_front() {
+            if cur == b {
+                in_loop[b] = true;
+                break;
+            }
+            for &succ in cfg.successors(cur) {
+                if succ < num_blocks && !visited[succ] {
+                    visited[succ] = true;
+                    queue.push_back(succ);
+                }
+            }
+        }
+    }
+
+    // If a block is in a loop and contains borrows created later in the
+    // same block, the same-block creation-order check is unsound.
+    // Return UNAVAILABLE for such blocks.
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        if !in_loop[block_id] {
+            continue;
+        }
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            for (bid, borrow) in mir.borrows.iter().enumerate() {
+                if borrow.location.block == block_id && borrow.location.statement > stmt_idx {
+                    let is_conflict_op =
+                        matches!(instr, Instruction::Assign(_, _) | Instruction::Drop(_, _));
+                    if is_conflict_op {
+                        return ArenaBorrowConflictResult::Unavailable {
+                            reason: format!(
+                                "loop back-edge: borrow {} created at stmt {} may be live at stmt {} in block {}",
+                                bid, borrow.location.statement, stmt_idx, block_id
+                            ),
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    // Step 4: CFG-aware borrow liveness via fixed-point dataflow.
+    // Track which borrows are live at each program point.
+    // borrow_live_in[block] = borrows live at block entry.
+    // borrow_live_out[block] = borrows live at block exit.
+    // Transfer: for each instruction, first check conflicts using incoming
+    // state, then apply gen (new borrows) and kill (borrows killed by
+    // conflicting writes that did NOT conflict, i.e., disjoint writes).
+    // Join: borrow_live_in[block] = union of borrow_live_out[pred].
+    // Fixed-point iteration handles branches, joins, and loop back-edges.
+
+    let mut borrow_live_in: Vec<std::collections::HashSet<usize>> =
+        vec![std::collections::HashSet::new(); num_blocks];
+    let mut borrow_live_out: Vec<std::collections::HashSet<usize>> =
+        vec![std::collections::HashSet::new(); num_blocks];
+
+    let mut changed = true;
+    let max_iters = num_blocks * num_blocks + 10;
+    let mut iters = 0;
+    // We need to check conflicts during the dataflow. But conflicts cause
+    // early return. So we do the dataflow first, then check conflicts.
+    // However, kill depends on conflicts (a conflicting write kills the
+    // borrow). So we need to check conflicts during transfer.
+    // To handle this, we do a single forward pass with conflict checking.
+    // If no conflict, we iterate to fixpoint for liveness precision.
+    // For simplicity, we do fixed-point on borrow liveness first (without
+    // kills), then check conflicts using the computed liveness.
+    while changed && iters < max_iters {
+        changed = false;
+        iters += 1;
+        for i in 0..num_blocks {
+            // Join: union of predecessors' live_out.
+            let mut new_live_in = std::collections::HashSet::new();
+            // Find predecessors.
+            for pred in 0..num_blocks {
+                if cfg.successors(pred).contains(&i) {
+                    new_live_in.extend(borrow_live_out[pred].iter().cloned());
+                }
+            }
+            // Also include borrows created in this block (gen).
+            // (Borrows are added during transfer, not here.)
+            if new_live_in != borrow_live_in[i] {
+                borrow_live_in[i] = new_live_in;
+                changed = true;
+            }
+
+            // Transfer: scan instructions forward.
+            let mut current = borrow_live_in[i].clone();
+            for (stmt_idx, instr) in mir.blocks[i].instructions.iter().enumerate() {
+                // Gen: if this instruction creates a borrow, add it.
+                if let Instruction::Assign(_, Rvalue::Borrow(_, _, _)) = instr {
+                    for (bid, borrow) in mir.borrows.iter().enumerate() {
+                        if borrow.location.block == i && borrow.location.statement == stmt_idx {
+                            current.insert(bid);
+                        }
+                    }
+                }
+                // Kill: if this is a write/move/drop to a place, remove
+                // borrows that conflict with that place (but only if the
+                // write is NOT a conflict — if it conflicts, we return
+                // Conflict). Since we check conflicts separately, here we
+                // just remove borrows that would be killed by a disjoint
+                // write. For simplicity, we don't kill (conservative).
+            }
+            let new_live_out = current;
+            if new_live_out != borrow_live_out[i] {
+                borrow_live_out[i] = new_live_out;
+                changed = true;
+            }
+        }
+    }
+    if iters >= max_iters {
+        return ArenaBorrowConflictResult::Unavailable {
+            reason: "borrow liveness analysis did not converge".to_string(),
+        };
+    }
+
+    // Step 5: Check conflicts using computed borrow liveness.
+    // For each block, scan instructions forward. At each instruction,
+    // the live borrows are those in borrow_live_in (plus borrows created
+    // earlier in this block). Check conflicts before applying transfer.
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        let mut current_live: std::collections::HashSet<usize> = borrow_live_in[block_id].clone();
+        // Holders at this point, maintained alongside the statement walk.
+        let mut point_holders: Vec<std::collections::HashSet<LocalId>> = mir
+            .borrows
+            .iter()
+            .enumerate()
+            .map(|(bid, _)| holders_in[bid][block_id].clone())
+            .collect();
+
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            let loc = Location {
+                block: block_id,
+                statement: stmt_idx,
+            };
+
+            // Add borrows created before this statement in the same block.
+            for (bid, borrow) in mir.borrows.iter().enumerate() {
+                if borrow.location.block == block_id && borrow.location.statement < stmt_idx {
+                    current_live.insert(bid);
+                }
+            }
+
+            // Determine live borrows at this instruction (reachable check).
+            let mut live_borrows: Vec<usize> = Vec::new();
+            for &bid in &current_live {
+                if bid < mir.borrows.len() {
+                    live_borrows.push(bid);
+                }
+            }
+
+            // Check conflict for this instruction.
+            let conflict = if let Instruction::Drop(place, _) = instr {
+                // Compute LocalId liveness at this instruction via backward scan.
+                let mut local_live: std::collections::HashSet<LocalId> = live_out[block_id].clone();
+                // Scan backward from end of block to this statement.
+                for j in (stmt_idx + 1..block.instructions.len()).rev() {
+                    match &block.instructions[j] {
+                        Instruction::Assign(p, rv) => {
+                            local_live.remove(&p.local());
+                            let mut uses = std::collections::HashSet::new();
+                            collect_rvalue_uses_arena(rv, &mut uses);
+                            for u in uses {
+                                local_live.insert(u);
+                            }
+                        }
+                        Instruction::Drop(p, _) => {
+                            local_live.insert(p.local());
+                        }
+                        _ => {}
+                    }
+                }
+                let drop_local = place.local();
+                let mut drop_conflict = None;
+                for &bid in &live_borrows {
+                    if bid >= mir.borrows.len() {
+                        continue;
+                    }
+                    let borrow = &mir.borrows[bid];
+                    if borrow.place.local() != drop_local {
+                        continue;
+                    }
+                    if !crate::polonius::borrow_place_conflicts(&borrow.place, place, borrow.kind) {
+                        continue;
+                    }
+                    let holders = &point_holders[bid];
+                    if holders.is_empty() {
+                        // The borrow is reachable here yet no path carries a
+                        // holder for it: undecidable, never "safe".
+                        drop_conflict = Some(format!(
+                            "UNAVAILABLE: drop of borrowed place, borrow {} liveness undetermined",
+                            bid
+                        ));
+                        break;
+                    }
+                    // The borrow is live iff one of its holders is live here.
+                    let is_live = holders.iter().any(|h| local_live.contains(h));
+                    if is_live {
+                        drop_conflict = Some(format!(
+                            "drop conflicts with live borrow {} at {}",
+                            bid,
+                            loc.describe_ar()
+                        ));
+                        break;
+                    }
+                    // Borrow is dead at this Drop point (no holder live).
+                    // No conflict. Continue to next borrow.
+                }
+                drop_conflict
+            } else {
+                check_arena_instr_conflict3(mir, instr, &live_borrows, &loc)
+            };
+            if let Some(msg) = conflict {
+                return ArenaBorrowConflictResult::Conflict {
+                    location: loc,
+                    message: msg,
+                };
+            }
+
+            // Apply transfer: add borrows created at this instruction.
+            if let Instruction::Assign(_, Rvalue::Borrow(_, _, _)) = instr {
+                for (bid, borrow) in mir.borrows.iter().enumerate() {
+                    if borrow.location.block == block_id && borrow.location.statement == stmt_idx {
+                        current_live.insert(bid);
+                    }
+                }
+            }
+            // Keep the point's holder state in step with the dataflow's own
+            // transfer, so a check always sees the state BEFORE the instruction.
+            for (bid, borrow) in mir.borrows.iter().enumerate() {
+                apply_holder_transfer(
+                    bid,
+                    borrow,
+                    block_id,
+                    stmt_idx,
+                    instr,
+                    &mut point_holders[bid],
+                );
+            }
+        }
+    }
+
+    ArenaBorrowConflictResult::Pass
+}
+
+fn check_arena_instr_conflict3(
+    mir: &MirFunction,
+    instr: &Instruction,
+    live_borrows: &[usize],
+    loc: &Location,
+) -> Option<String> {
+    match instr {
+        Instruction::Assign(place, rvalue) => {
+            if matches!(rvalue, Rvalue::Borrow(_, _, _)) {
+                if let Rvalue::Borrow(_, kind, borrowed_place) = rvalue {
+                    for &bid in live_borrows {
+                        if bid >= mir.borrows.len() {
+                            continue;
+                        }
+                        let borrow = &mir.borrows[bid];
+                        if borrow.location == *loc {
+                            continue;
+                        }
+                        if borrow.place.local() != borrowed_place.local() {
+                            continue;
+                        }
+                        if crate::polonius::borrow_place_conflicts(
+                            &borrow.place,
+                            borrowed_place,
+                            borrow.kind,
+                        ) {
+                            if borrow.kind == BorrowKind::Mutable || *kind == BorrowKind::Mutable {
+                                return Some(format!(
+                                    "borrow conflicts with live borrow {} at {}",
+                                    bid,
+                                    loc.describe_ar()
+                                ));
+                            }
+                        }
+                    }
+                }
+                return None;
+            }
+
+            let write_place = place.clone();
+
+            // Move source check.
+            if let Rvalue::Use(_, op) = rvalue {
+                if let Operand::Move(_, src_place) = op {
+                    let src_local = src_place.local();
+                    for &bid in live_borrows {
+                        if bid >= mir.borrows.len() {
+                            continue;
+                        }
+                        let borrow = &mir.borrows[bid];
+                        if borrow.place.local() != src_local {
+                            continue;
+                        }
+                        if crate::polonius::borrow_place_conflicts(
+                            &borrow.place,
+                            src_place,
+                            borrow.kind,
+                        ) {
+                            return Some(format!(
+                                "move conflicts with live borrow {} at {}",
+                                bid,
+                                loc.describe_ar()
+                            ));
+                        }
+                    }
+                }
+            }
+
+            // Write place check.
+            let write_local = write_place.local();
+            for &bid in live_borrows {
+                if bid >= mir.borrows.len() {
+                    continue;
+                }
+                let borrow = &mir.borrows[bid];
+                if borrow.place.local() != write_local {
+                    continue;
+                }
+                if crate::polonius::borrow_place_conflicts(&borrow.place, &write_place, borrow.kind)
+                {
+                    return Some(format!(
+                        "write conflicts with live borrow {} at {}",
+                        bid,
+                        loc.describe_ar()
+                    ));
+                }
+            }
+
+            // StructConstruct field moves.
+            if let Rvalue::StructConstruct { fields, .. } = rvalue {
+                for (_, op) in fields {
+                    if let Operand::Move(_, src_place) = op {
+                        let src_local = src_place.local();
+                        for &bid in live_borrows {
+                            if bid >= mir.borrows.len() {
+                                continue;
+                            }
+                            let borrow = &mir.borrows[bid];
+                            if borrow.place.local() != src_local {
+                                continue;
+                            }
+                            if crate::polonius::borrow_place_conflicts(
+                                &borrow.place,
+                                src_place,
+                                borrow.kind,
+                            ) {
+                                return Some(format!(
+                                    "struct field move conflicts with live borrow {} at {}",
+                                    bid,
+                                    loc.describe_ar()
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+
+            None
+        }
+        // Drop is handled in the main loop (see below).
+        Instruction::Drop(_, _) => None,
+        _ => None,
+    }
+}
+
+/// Transfer one borrow's holder set across one instruction.
+///
+/// `holders` are the locals that hold THIS borrow (`bid`, created at
+/// `borrow.location`) at this point. The rule is point-wise, not global:
+/// an overwritten holder stops holding, a moved-from holder stops holding,
+/// and a write or drop of a conflicting place kills the borrow outright.
+fn apply_holder_transfer(
+    bid: usize,
+    borrow: &BorrowData,
+    block: usize,
+    stmt: usize,
+    instr: &Instruction,
+    holders: &mut std::collections::HashSet<LocalId>,
+) {
+    let _ = bid;
+    match instr {
+        Instruction::Assign(dest, rvalue) => {
+            let dest_local = dest.local();
+            let mut gains = false;
+            let mut moved_from: Option<LocalId> = None;
+            match rvalue {
+                Rvalue::Borrow(_, _, borrowed_place) => {
+                    // The holder is created only at the borrow's own location.
+                    if borrow.location.block == block
+                        && borrow.location.statement == stmt
+                        && *borrowed_place == borrow.place
+                    {
+                        gains = true;
+                    }
+                }
+                Rvalue::Use(_, Operand::Copy(_, place)) => {
+                    gains = holders.contains(&place.local());
+                }
+                Rvalue::Use(_, Operand::Move(_, place)) => {
+                    gains = holders.contains(&place.local());
+                    if gains && place.is_simple() {
+                        moved_from = Some(place.local());
+                    }
+                }
+                _ => {}
+            }
+            if let Some(src) = moved_from {
+                holders.remove(&src);
+            }
+            // Whatever the destination held before is overwritten.
+            holders.remove(&dest_local);
+            if gains {
+                holders.insert(dest_local);
+            }
+            // A conflicting write ends the borrow's life.
+            if crate::polonius::borrow_place_conflicts(&borrow.place, dest, borrow.kind) {
+                holders.clear();
+            }
+        }
+        Instruction::Drop(place, _) => {
+            // A projected drop destroys ONE field: a borrow of the same struct
+            // that only overlaps through the ROOT is still held, exactly as the
+            // drop-point check treats it (`borrow_place_conflicts` is consulted
+            // there and skips it). Only a whole-place drop, or a drop of the
+            // borrowed place itself, ends the borrow.
+            let same_place = place == &borrow.place;
+            let whole_root = place.is_simple() && place.local() == borrow.place.local();
+            if same_place || whole_root {
+                holders.clear();
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_rvalue_uses_arena(rvalue: &Rvalue, uses: &mut std::collections::HashSet<LocalId>) {
+    match rvalue {
+        Rvalue::Use(_, op) => collect_operand_uses_arena(op, uses),
+        Rvalue::UnaryOp(_, _, op) => collect_operand_uses_arena(op, uses),
+        Rvalue::Cast(_, op, _) => collect_operand_uses_arena(op, uses),
+        Rvalue::BinaryOp(_, _, a, b) => {
+            collect_operand_uses_arena(a, uses);
+            collect_operand_uses_arena(b, uses);
+        }
+        Rvalue::Borrow(_, _, place) => {
+            uses.insert(place.local());
+        }
+        Rvalue::FieldAccess { object, .. } => {
+            if let Operand::Move(_, p) | Operand::Copy(_, p) = object {
+                uses.insert(p.local());
+            }
+        }
+        Rvalue::StructConstruct { fields, .. } => {
+            for (_, op) in fields {
+                collect_operand_uses_arena(op, uses);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_operand_uses_arena(op: &Operand, uses: &mut std::collections::HashSet<LocalId>) {
+    if let Operand::Move(_, p) | Operand::Copy(_, p) = op {
+        uses.insert(p.local());
+    }
+}
+
+fn collect_terminator_uses_arena(term: &Terminator, uses: &mut std::collections::HashSet<LocalId>) {
+    match term {
+        Terminator::Call { args, .. } | Terminator::TailCall { args, .. } => {
+            for arg in args {
+                if let Operand::Move(_, p) | Operand::Copy(_, p) = arg {
+                    uses.insert(p.local());
+                }
+            }
+        }
+        Terminator::Return { value: Some(op) } | Terminator::Throw { value: op, .. } => {
+            if let Operand::Move(_, p) | Operand::Copy(_, p) = op {
+                uses.insert(p.local());
+            }
+        }
+        _ => {}
+    }
+}
+
+/// فحص استعارات دالة MIR واحد
+
 /// فحص استعارات دالة MIR واحدة
 /// هذا هو الدالة الرئيسية التي تستدعى من بقية المترجم
 /// E3.3: Uses SemanticArena + InternPool instead of TypeContext.
-pub fn borrow_check(mir: &mut MirFunction, semantic: &crate::semantic_arena::SemanticArena, bool_type: TypeId) -> BorrowCheckResult {
+pub fn borrow_check(
+    mir: &mut MirFunction,
+    semantic: &crate::semantic_arena::SemanticArena,
+    bool_type: TypeId,
+) -> BorrowCheckResult {
     let mut checker = UnifiedBorrowChecker::new();
     checker.check(mir, semantic, bool_type)
 }
 
 /// فحص استعارات مع تشخيص مفصل
 /// E3.3: Uses SemanticArena + InternPool instead of TypeContext.
-pub fn borrow_check_with_diagnostics(mir: &mut MirFunction, semantic: &crate::semantic_arena::SemanticArena, bool_type: TypeId) -> (BorrowCheckResult, String) {
+pub fn borrow_check_with_diagnostics(
+    mir: &mut MirFunction,
+    semantic: &crate::semantic_arena::SemanticArena,
+    bool_type: TypeId,
+) -> (BorrowCheckResult, String) {
     let result = borrow_check(mir, semantic, bool_type);
 
     let mut diagnostics = String::new();
@@ -2520,6 +3609,88 @@ mod tests {
     }
 
     #[test]
+    fn maybe_initialized_field_drop_failure_reaches_borrow_check_result() {
+        use crate::semantic::ShahinType;
+
+        let mut sa = SemanticArena::new();
+        sa.register_struct_legacy(
+            "Pair",
+            vec![
+                ("first".to_string(), ShahinType::Str),
+                ("second".to_string(), ShahinType::Str),
+            ],
+        );
+        let pair_ty = sa.lookup_type_id_by_name("Pair").unwrap();
+        let str_ty = sa.string_type();
+        let bool_ty = sa.boolean_type();
+
+        let mut mir = MirFunction::new();
+        mir.add_local(pair_ty, Mutability::Mutable, Some("pair".into()));
+        mir.add_local(str_ty, Mutability::Mutable, Some("taken".into()));
+        let entry = mir.add_block();
+        let moved = mir.add_block();
+        let kept = mir.add_block();
+        let merge = mir.add_block();
+        mir.entry = entry;
+        mir.blocks[entry].push_instruction(Instruction::Assign(
+            Place::local_only(0),
+            Rvalue::StructConstruct {
+                result_ty: pair_ty,
+                struct_type: "Pair".into(),
+                fields: vec![
+                    (
+                        "first".into(),
+                        Operand::Constant(str_ty, Constant::String("a".into())),
+                    ),
+                    (
+                        "second".into(),
+                        Operand::Constant(str_ty, Constant::String("b".into())),
+                    ),
+                ],
+            },
+        ));
+        mir.blocks[entry].terminator = Terminator::SwitchInt {
+            discr: Operand::Constant(bool_ty, Constant::Bool(true)),
+            targets: vec![(1, moved)],
+            otherwise: kept,
+        };
+        mir.blocks[moved].push_instruction(Instruction::Assign(
+            Place::local_only(1),
+            Rvalue::Use(
+                str_ty,
+                Operand::Move(
+                    str_ty,
+                    Place::Local {
+                        local: 0,
+                        projection: vec![Projection::Field(0)],
+                    },
+                ),
+            ),
+        ));
+        mir.blocks[moved].terminator = Terminator::Goto(merge);
+        mir.blocks[kept].terminator = Terminator::Goto(merge);
+        mir.blocks[merge].push_instruction(Instruction::Drop(
+            Place::local_only(0),
+            crate::mir::DROP_ID_UNASSIGNED,
+        ));
+        mir.blocks[merge].terminator = Terminator::Return { value: None };
+
+        let result = borrow_check(&mut mir, &sa, bool_ty);
+        assert!(
+            !result.is_clean,
+            "unsupported conditional field drop must reject"
+        );
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|error| error.message.contains("MaybeInit field 0")),
+            "drop elaboration failure must be preserved in borrow-check diagnostics: {:?}",
+            result.errors
+        );
+    }
+
+    #[test]
     fn test_unified_checker_borrow_conflict() {
         let sa = SemanticArena::new();
         let mut mir = MirFunction::new();
@@ -2552,6 +3723,7 @@ mod tests {
                 statement: 1,
             },
             fact: None,
+            origin: BorrowOrigin::Source,
         });
         mir.add_borrow(BorrowData {
             place: Place::local_only(0),
@@ -2562,6 +3734,7 @@ mod tests {
                 statement: 2,
             },
             fact: None,
+            origin: BorrowOrigin::Source,
         });
 
         let result = borrow_check(&mut mir, &sa, TypeId(0));
@@ -2573,6 +3746,107 @@ mod tests {
                     .iter()
                     .any(|e| e.kind == BorrowCheckErrorKind::BorrowConflict),
             "Expected borrow conflict error"
+        );
+    }
+
+    #[test]
+    fn returned_deref_value_does_not_escape_local_borrow() {
+        // `متغير قيمة = 100; متغير مرجع = &قيمة; رجع *مرجع`
+        // القيمة المُرجَعة عدد منسوخ من خلف المرجع، وليست المرجع نفسه،
+        // فلا يجوز الإبلاغ عن مرجع معلق.
+        let mut sa = SemanticArena::new();
+        let number_ty = sa.number_type();
+        let ref_ty = sa.ref_type(number_ty, false);
+        let bool_ty = sa.boolean_type();
+
+        let mut mir = MirFunction::new();
+        mir.add_local(number_ty, Mutability::Mutable, Some("قيمه".into()));
+        mir.add_local(number_ty, Mutability::Mutable, None);
+        mir.add_local(ref_ty, Mutability::Mutable, Some("مرجع".into()));
+        mir.add_local(number_ty, Mutability::Immutable, Some("ناتج".into()));
+
+        let block = mir.add_block();
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            Place::local_only(0),
+            Rvalue::Use(number_ty, Operand::Constant(number_ty, Constant::Int(100))),
+        ));
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            Place::local_only(2),
+            Rvalue::Borrow(ref_ty, BorrowKind::Shared, Place::local_only(0)),
+        ));
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            Place::local_only(3),
+            Rvalue::Dereference(number_ty, Place::local_only(2)),
+        ));
+        mir.add_borrow(BorrowData {
+            place: Place::local_only(0),
+            kind: BorrowKind::Shared,
+            region: 0,
+            location: Location {
+                block,
+                statement: 1,
+            },
+            fact: None,
+            origin: BorrowOrigin::Source,
+        });
+        mir.blocks[block].terminator = Terminator::Return {
+            value: Some(Operand::Copy(number_ty, Place::local_only(3))),
+        };
+
+        let result = borrow_check(&mut mir, &sa, bool_ty);
+        assert!(
+            !result
+                .errors
+                .iter()
+                .any(|e| e.message.contains("تعود إلى المتصل")),
+            "a copied deref result must not escape the borrow: {:?}",
+            result.errors
+        );
+    }
+
+    #[test]
+    fn returned_local_borrow_escapes_to_caller() {
+        let mut sa = SemanticArena::new();
+        let number_ty = sa.number_type();
+        let ref_ty = sa.ref_type(number_ty, false);
+        let bool_ty = sa.boolean_type();
+
+        let mut mir = MirFunction::new();
+        mir.add_local(number_ty, Mutability::Mutable, Some("س".into()));
+        mir.add_local(ref_ty, Mutability::Immutable, Some("ر".into()));
+
+        let block = mir.add_block();
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            Place::local_only(0),
+            Rvalue::Use(number_ty, Operand::Constant(number_ty, Constant::Int(5))),
+        ));
+        mir.blocks[block].push_instruction(Instruction::Assign(
+            Place::local_only(1),
+            Rvalue::Borrow(ref_ty, BorrowKind::Shared, Place::local_only(0)),
+        ));
+        mir.add_borrow(BorrowData {
+            place: Place::local_only(0),
+            kind: BorrowKind::Shared,
+            region: 0,
+            location: Location {
+                block,
+                statement: 1,
+            },
+            fact: None,
+            origin: BorrowOrigin::Source,
+        });
+        mir.blocks[block].terminator = Terminator::Return {
+            value: Some(Operand::Copy(ref_ty, Place::local_only(1))),
+        };
+
+        let result = borrow_check(&mut mir, &sa, bool_ty);
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|e| e.message.contains("تعود إلى المتصل")),
+            "returning the borrow itself must be reported: {:?}",
+            result.errors
         );
     }
 
@@ -2685,6 +3959,7 @@ mod tests {
                 statement: 0,
             },
             fact: None,
+            origin: BorrowOrigin::Source,
         });
 
         let result = borrow_check(&mut mir, &sa, TypeId(0));

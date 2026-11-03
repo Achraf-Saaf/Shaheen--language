@@ -7,7 +7,6 @@
 //!   shahin build file.sha --compare
 //!   or programmatically via `compare_pipelines(source)`
 
-use std::collections::HashMap;
 use crate::convert::convert_program;
 use crate::intern::{InternPool, SpanTable};
 use crate::lexer::Lexer;
@@ -17,6 +16,7 @@ use crate::normalizer::normalize_program;
 use crate::parser::Parser;
 use crate::semantic::SemanticAnalyzer;
 use crate::semantic_arena::SemanticArena;
+use std::collections::HashMap;
 
 // ── Result Types ──────────────────────────────────────────────
 
@@ -35,6 +35,7 @@ pub struct PipelineSnapshot {
     pub mir_per_function: Vec<MirFunctionSummary>,
     pub mir_errors: Vec<String>,
     pub llvm_ir: Option<String>,
+    pub llvm_ir_error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -65,7 +66,9 @@ pub struct ComparisonReport {
 
 // ── Arena Node Counter ────────────────────────────────────────
 
-fn count_arena_nodes(arena: &crate::intern::Arena<crate::ast_arena::Node>) -> (usize, HashMap<String, usize>) {
+fn count_arena_nodes(
+    arena: &crate::intern::Arena<crate::ast_arena::Node>,
+) -> (usize, HashMap<String, usize>) {
     let mut count = 0;
     let mut types = HashMap::new();
     for (_, node) in arena.iter() {
@@ -149,7 +152,11 @@ fn count_old_nodes(program: &crate::ast::Program) -> (usize, HashMap<String, usi
     (count, types)
 }
 
-fn count_old_statement(stmt: &dyn crate::ast::Statement, count: &mut usize, types: &mut HashMap<String, usize>) {
+fn count_old_statement(
+    stmt: &dyn crate::ast::Statement,
+    count: &mut usize,
+    types: &mut HashMap<String, usize>,
+) {
     *count += 1;
     let any = stmt.as_any();
 
@@ -210,7 +217,11 @@ fn count_old_statement(stmt: &dyn crate::ast::Statement, count: &mut usize, type
     }
 }
 
-fn count_old_expression(expr: &dyn crate::ast::Expression, count: &mut usize, types: &mut HashMap<String, usize>) {
+fn count_old_expression(
+    expr: &dyn crate::ast::Expression,
+    count: &mut usize,
+    types: &mut HashMap<String, usize>,
+) {
     *count += 1;
     let any = expr.as_any();
 
@@ -322,6 +333,7 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
             mir_per_function: Vec::new(),
             mir_errors: Vec::new(),
             llvm_ir: None,
+            llvm_ir_error: None,
         };
     }
 
@@ -335,7 +347,10 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
     let mut enum_count = 0;
     for stmt in &normalized.statements {
         let any = stmt.as_any();
-        if any.downcast_ref::<crate::ast::FunctionStatement>().is_some() {
+        if any
+            .downcast_ref::<crate::ast::FunctionStatement>()
+            .is_some()
+        {
             function_count += 1;
         }
         if any.downcast_ref::<crate::ast::StructStatement>().is_some() {
@@ -349,12 +364,16 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
     let mut analyzer = SemanticAnalyzer::with_stdlib(String::new());
     analyzer.analyze(&normalized);
     let semantic_valid = analyzer.errors().is_empty();
-    let semantic_errors: Vec<String> = analyzer.errors().iter()
+    let semantic_errors: Vec<String> = analyzer
+        .errors()
+        .iter()
         .map(|e| format!("{:?}", e))
         .collect();
 
+    // Hoisted out of the lowering branch: this arena owns the `TypeId`s the MIR
+    // carries, so it is the only table the backend may read them from.
+    let mut semantic = crate::semantic_arena::SemanticArena::new();
     let (mir_functions, mut mir_errors) = if semantic_valid {
-        let mut semantic = crate::semantic_arena::SemanticArena::new();
         let _pool = crate::intern::InternPool::new();
         crate::ast_to_mir::generate_mir_from_program(
             &[&normalized],
@@ -375,25 +394,32 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
         for (name, res) in validation_res {
             if !res.valid {
                 for err in res.errors {
-                    mir_errors.push_message(format!("MIR Validation error in {}: {}", name.as_deref().unwrap_or("<unnamed>"), err.message));
+                    mir_errors.push_message(format!(
+                        "MIR Validation error in {}: {}",
+                        name.as_deref().unwrap_or("<unnamed>"),
+                        err.message
+                    ));
                 }
             }
         }
     }
 
-    let mir_summaries: Vec<MirFunctionSummary> = mir_functions.iter().map(|f| summarize_mir(f)).collect();
+    let mir_summaries: Vec<MirFunctionSummary> =
+        mir_functions.iter().map(|f| summarize_mir(f)).collect();
 
-    let llvm_ir = if mir_errors.is_empty() && !mir_functions.is_empty() {
-        let mut arena = SemanticArena::new();
-        Some(generate_ir_from_mir(
+    let (llvm_ir, llvm_ir_error) = if mir_errors.is_empty() && !mir_functions.is_empty() {
+        match generate_ir_from_mir(
             &mir_functions,
             "old_module",
-            &mut arena,
+            &mut semantic,
             &HashMap::new(),
             &HashMap::new(),
-        ))
+        ) {
+            Ok(ir) => (Some(ir), None),
+            Err(e) => (None, Some(e)),
+        }
     } else {
-        None
+        (None, None)
     };
 
     PipelineSnapshot {
@@ -408,8 +434,13 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
         semantic_errors,
         mir_function_count: mir_functions.len(),
         mir_per_function: mir_summaries,
-        mir_errors: mir_errors.diagnostics().iter().map(|d| d.message.clone()).collect(),
+        mir_errors: mir_errors
+            .diagnostics()
+            .iter()
+            .map(|d| d.message.clone())
+            .collect(),
         llvm_ir,
+        llvm_ir_error,
     }
 }
 
@@ -438,6 +469,7 @@ fn run_arena_pipeline(source: &str) -> PipelineSnapshot {
             mir_per_function: Vec::new(),
             mir_errors: Vec::new(),
             llvm_ir: None,
+            llvm_ir_error: None,
         };
     }
 
@@ -475,9 +507,14 @@ fn run_arena_pipeline(source: &str) -> PipelineSnapshot {
         let (fns, errs) = a2m.generate_mir(&arena, &sema, root);
         (fns, errs)
     } else {
-        (Vec::new(), vec!["Semantic errors, skipping MIR".to_string()])
+        (
+            Vec::new(),
+            vec!["Semantic errors, skipping MIR".to_string()],
+        )
     };
-    let _pool = sema.take_pool();
+    // NOTE: `sema` keeps its intern pool. It used to be `take_pool()`ed here
+    // and discarded, which left the arena name-blind; the backend below reads
+    // struct/field names out of this same arena, so the pool has to stay.
     let mir_functions = arena_mir_functions;
 
     if mir_errors.is_empty() {
@@ -485,25 +522,34 @@ fn run_arena_pipeline(source: &str) -> PipelineSnapshot {
         for (name, res) in validation_res {
             if !res.valid {
                 for err in res.errors {
-                    mir_errors.push(format!("MIR Validation error in {}: {}", name.as_deref().unwrap_or("<unnamed>"), err.message));
+                    mir_errors.push(format!(
+                        "MIR Validation error in {}: {}",
+                        name.as_deref().unwrap_or("<unnamed>"),
+                        err.message
+                    ));
                 }
             }
         }
     }
 
-    let mir_summaries: Vec<MirFunctionSummary> = mir_functions.iter().map(|f| summarize_mir(f)).collect();
+    let mir_summaries: Vec<MirFunctionSummary> =
+        mir_functions.iter().map(|f| summarize_mir(f)).collect();
 
-    let llvm_ir = if mir_errors.is_empty() && !mir_functions.is_empty() {
-        let mut arena = SemanticArena::new();
-        Some(generate_ir_from_mir(
+    let (llvm_ir, llvm_ir_error) = if mir_errors.is_empty() && !mir_functions.is_empty() {
+        // `sema` is the arena that analysed this program and interned every
+        // `TypeId` its MIR carries — the backend must use it, not a fresh table.
+        match generate_ir_from_mir(
             &mir_functions,
             "arena_module",
-            &mut arena,
+            &mut sema,
             &HashMap::new(),
             &HashMap::new(),
-        ))
+        ) {
+            Ok(ir) => (Some(ir), None),
+            Err(e) => (None, Some(e)),
+        }
     } else {
-        None
+        (None, None)
     };
 
     PipelineSnapshot {
@@ -520,6 +566,7 @@ fn run_arena_pipeline(source: &str) -> PipelineSnapshot {
         mir_per_function: mir_summaries,
         mir_errors,
         llvm_ir,
+        llvm_ir_error,
     }
 }
 
@@ -573,10 +620,17 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     // 2. AST Node Count
     let ast_total_match = old.ast_node_count == new.ast_node_count;
     if !ast_total_match {
-        diffs.push(format!("AST node count: old={}, new={}", old.ast_node_count, new.ast_node_count));
+        diffs.push(format!(
+            "AST node count: old={}, new={}",
+            old.ast_node_count, new.ast_node_count
+        ));
     }
     let mut ast_details = Vec::new();
-    let mut all_keys: Vec<&String> = old.ast_type_counts.keys().chain(new.ast_type_counts.keys()).collect();
+    let mut all_keys: Vec<&String> = old
+        .ast_type_counts
+        .keys()
+        .chain(new.ast_type_counts.keys())
+        .collect();
     all_keys.sort();
     all_keys.dedup();
     for key in all_keys {
@@ -601,16 +655,25 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     if !dec_match {
         diffs.push(format!(
             "Declarations differ: funcs old={} new={}, structs old={} new={}, enums old={} new={}",
-            old.function_count, new.function_count,
-            old.struct_count, new.struct_count,
-            old.enum_count, new.enum_count,
+            old.function_count,
+            new.function_count,
+            old.struct_count,
+            new.struct_count,
+            old.enum_count,
+            new.enum_count,
         ));
     }
     sections.push(ComparisonSection {
         label: "Declarations".to_string(),
         matched: dec_match,
-        old_value: format!("fns={}, structs={}, enums={}", old.function_count, old.struct_count, old.enum_count),
-        new_value: format!("fns={}, structs={}, enums={}", new.function_count, new.struct_count, new.enum_count),
+        old_value: format!(
+            "fns={}, structs={}, enums={}",
+            old.function_count, old.struct_count, old.enum_count
+        ),
+        new_value: format!(
+            "fns={}, structs={}, enums={}",
+            new.function_count, new.struct_count, new.enum_count
+        ),
         details: vec![],
     });
 
@@ -620,27 +683,45 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     if !sem_match {
         diffs.push(format!(
             "Semantic differ: old valid={} ({} errors), new valid={} ({} errors)",
-            old.semantic_valid, old.semantic_errors.len(),
-            new.semantic_valid, new.semantic_errors.len(),
+            old.semantic_valid,
+            old.semantic_errors.len(),
+            new.semantic_valid,
+            new.semantic_errors.len(),
         ));
     }
     let mut sem_details = Vec::new();
     if old.semantic_errors != new.semantic_errors {
         for (i, e) in old.semantic_errors.iter().enumerate() {
-            let ne = new.semantic_errors.get(i).map(|s| s.as_str()).unwrap_or("<missing>");
+            let ne = new
+                .semantic_errors
+                .get(i)
+                .map(|s| s.as_str())
+                .unwrap_or("<missing>");
             if e != ne {
                 sem_details.push(format!("  Error {}: old='{}' new='{}'", i, e, ne));
             }
         }
         if old.semantic_errors.len() != new.semantic_errors.len() {
-            sem_details.push(format!("  Count: old={} new={}", old.semantic_errors.len(), new.semantic_errors.len()));
+            sem_details.push(format!(
+                "  Count: old={} new={}",
+                old.semantic_errors.len(),
+                new.semantic_errors.len()
+            ));
         }
     }
     sections.push(ComparisonSection {
         label: "Semantic".to_string(),
         matched: sem_match,
-        old_value: format!("valid={}, errors={}", old.semantic_valid, old.semantic_errors.len()),
-        new_value: format!("valid={}, errors={}", new.semantic_valid, new.semantic_errors.len()),
+        old_value: format!(
+            "valid={}, errors={}",
+            old.semantic_valid,
+            old.semantic_errors.len()
+        ),
+        new_value: format!(
+            "valid={}, errors={}",
+            new.semantic_valid,
+            new.semantic_errors.len()
+        ),
         details: sem_details,
     });
 
@@ -651,35 +732,64 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     if !mir_match {
         diffs.push(format!(
             "MIR differ: old {} fns ({} errors), new {} fns ({} errors)",
-            old.mir_function_count, old.mir_errors.len(),
-            new.mir_function_count, new.mir_errors.len(),
+            old.mir_function_count,
+            old.mir_errors.len(),
+            new.mir_function_count,
+            new.mir_errors.len(),
         ));
     }
     let mut mir_details = Vec::new();
-    for (i, (old_f, new_f)) in old.mir_per_function.iter().zip(new.mir_per_function.iter()).enumerate() {
+    for (i, (old_f, new_f)) in old
+        .mir_per_function
+        .iter()
+        .zip(new.mir_per_function.iter())
+        .enumerate()
+    {
         if old_f.block_count != new_f.block_count {
-            mir_details.push(format!("  Function #{} ({}): blocks old={} new={}", i, old_f.name, old_f.block_count, new_f.block_count));
+            mir_details.push(format!(
+                "  Function #{} ({}): blocks old={} new={}",
+                i, old_f.name, old_f.block_count, new_f.block_count
+            ));
         }
         if old_f.instruction_count != new_f.instruction_count {
-            mir_details.push(format!("  Function #{} ({}): instructions old={} new={}", i, old_f.name, old_f.instruction_count, new_f.instruction_count));
+            mir_details.push(format!(
+                "  Function #{} ({}): instructions old={} new={}",
+                i, old_f.name, old_f.instruction_count, new_f.instruction_count
+            ));
         }
     }
     if old.mir_per_function.len() != new.mir_per_function.len() {
-        mir_details.push(format!("  Function count: old={} new={}", old.mir_per_function.len(), new.mir_per_function.len()));
+        mir_details.push(format!(
+            "  Function count: old={} new={}",
+            old.mir_per_function.len(),
+            new.mir_per_function.len()
+        ));
     }
     sections.push(ComparisonSection {
         label: "MIR".to_string(),
         matched: mir_match,
-        old_value: format!("{} functions, {} errors", old.mir_function_count, old.mir_errors.len()),
-        new_value: format!("{} functions, {} errors", new.mir_function_count, new.mir_errors.len()),
+        old_value: format!(
+            "{} functions, {} errors",
+            old.mir_function_count,
+            old.mir_errors.len()
+        ),
+        new_value: format!(
+            "{} functions, {} errors",
+            new.mir_function_count,
+            new.mir_errors.len()
+        ),
         details: mir_details,
     });
 
     // 6. IR comparison
-    let ir_match = match (&old.llvm_ir, &new.llvm_ir) {
-        (Some(a), Some(b)) => normalize_ir(a) == normalize_ir(b),
-        (None, None) => true,
-        _ => false,
+    let ir_match = if old.llvm_ir_error.is_some() || new.llvm_ir_error.is_some() {
+        false
+    } else {
+        match (&old.llvm_ir, &new.llvm_ir) {
+            (Some(a), Some(b)) => normalize_ir(a) == normalize_ir(b),
+            (None, None) => true,
+            _ => false,
+        }
     };
     if !ir_match {
         diffs.push("LLVM IR output differs".to_string());
@@ -687,15 +797,27 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     sections.push(ComparisonSection {
         label: "LLVM IR".to_string(),
         matched: ir_match,
-        old_value: if old.llvm_ir.is_some() { format!("{} chars", old.llvm_ir.as_ref().unwrap().len()) } else { "None".to_string() },
-        new_value: if new.llvm_ir.is_some() { format!("{} chars", new.llvm_ir.as_ref().unwrap().len()) } else { "None".to_string() },
+        old_value: if old.llvm_ir.is_some() {
+            format!("{} chars", old.llvm_ir.as_ref().unwrap().len())
+        } else {
+            "None".to_string()
+        },
+        new_value: if new.llvm_ir.is_some() {
+            format!("{} chars", new.llvm_ir.as_ref().unwrap().len())
+        } else {
+            "None".to_string()
+        },
         details: vec![],
     });
 
     // Overall: only strict sections determine pass/fail
     let critical_sections = ["Parser", "Declarations", "Semantic"];
     let overall_match = critical_sections.iter().all(|&name| {
-        sections.iter().find(|s| s.label == name).map(|s| s.matched).unwrap_or(false)
+        sections
+            .iter()
+            .find(|s| s.label == name)
+            .map(|s| s.matched)
+            .unwrap_or(false)
     });
 
     ComparisonReport {
@@ -728,8 +850,8 @@ fn normalize_ir(ir: &str) -> String {
         .filter(|l| !l.is_empty() && !l.starts_with("source_filename"))
         .map(|l| {
             l.replace("old_module", "__MODULE__")
-             .replace("arena_module", "__MODULE__")
-             .replace("test_module", "__MODULE__")
+                .replace("arena_module", "__MODULE__")
+                .replace("test_module", "__MODULE__")
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -794,92 +916,296 @@ mod tests {
     #[test]
     fn test_compare_empty_function() {
         let r = check_report("دالة foo() { }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched, "Parser should match");
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched, "Declarations should match");
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched, "Semantic should match");
-        eprintln!("Empty function: AST old={} new={}, MIR old={} new={}",
-            r.sections.iter().find(|s| s.label == "AST").unwrap().old_value,
-            r.sections.iter().find(|s| s.label == "AST").unwrap().new_value,
-            r.sections.iter().find(|s| s.label == "MIR").unwrap().old_value,
-            r.sections.iter().find(|s| s.label == "MIR").unwrap().new_value,
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched,
+            "Parser should match"
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched,
+            "Declarations should match"
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched,
+            "Semantic should match"
+        );
+        eprintln!(
+            "Empty function: AST old={} new={}, MIR old={} new={}",
+            r.sections
+                .iter()
+                .find(|s| s.label == "AST")
+                .unwrap()
+                .old_value,
+            r.sections
+                .iter()
+                .find(|s| s.label == "AST")
+                .unwrap()
+                .new_value,
+            r.sections
+                .iter()
+                .find(|s| s.label == "MIR")
+                .unwrap()
+                .old_value,
+            r.sections
+                .iter()
+                .find(|s| s.label == "MIR")
+                .unwrap()
+                .new_value,
         );
     }
 
     #[test]
     fn test_compare_let_number() {
         let r = check_report("دالة foo() { متغير س = 42; }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_binary_add() {
         let r = check_report("دالة foo() { متغير س = 1 + 2; }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_if_else() {
-        let r = check_report("دالة foo() { متغير س = 10; إذا (س > 5) { متغير ص = 1; } وإلا { متغير ص = 2; } }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched);
+        let r = check_report(
+            "دالة foo() { متغير س = 10; إذا (س > 5) { متغير ص = 1; } وإلا { متغير ص = 2; } }",
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_return() {
         let r = check_report("دالة foo() -> عدد { أعد 42; }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_for_loop() {
         let r = check_report("دالة foo() { لكل س من 1 إلى 5 { متغير ص = س; } }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_struct_literal() {
-        let r = check_report("هيكل نقطة { س: عدد, ص: عدد, } دالة foo() { متغير ن = نقطة { س: 1, ص: 2 }; }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
+        let r = check_report(
+            "هيكل نقطة { س: عدد, ص: عدد, } دالة foo() { متغير ن = نقطة { س: 1, ص: 2 }; }",
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_field_access() {
         let r = check_report("هيكل نقطة { س: عدد, ص: عدد, } دالة foo() { متغير ن = نقطة { س: 1, ص: 2 }; متغير س = ن.س; }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_not_prefix() {
         let r = check_report("دالة foo() { متغير س = !1; }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_multiple_functions() {
         let r = check_report("دالة foo() { } دالة bar() { }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_complex_expression() {
         let r = check_report("دالة foo() { متغير س = 1 + 2 * 3 - 4 / 5; }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
@@ -897,45 +1223,136 @@ mod tests {
         let r = compare_pipelines(source);
         r.print_report();
         // Just check parser and declarations match
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_impl_method() {
         let r = check_report("هيكل نقطة {} دالة نقطة#احسب() {}");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_method_call() {
         let r = check_report("هيكل نقطة { س: عدد, } دالة نقطة#احسب(ذات) {} دالة foo() { متغير ن = نقطة { س: 1 }; ن.احسب(); }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_trait_impl() {
         let r = check_report("سمة قابل_للطباعة { دالة اطبع(ذات); } هيكل نقطة {} تطبيق قابل_للطباعة لـ نقطة { دالة اطبع(ذات) {} }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_implicit_main() {
         let r = check_report("متغير س = 42; متغير ص = س + 1;");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched);
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched
+        );
     }
 
     #[test]
     fn test_compare_method_return_type() {
-        let r = check_report("هيكل نقطة { س: عدد, } دالة نقطة#جديد() -> نقطة { أعد نقطة { س: 0 }; }");
-        assert!(r.sections.iter().find(|s| s.label == "Parser").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Declarations").unwrap().matched);
-        assert!(r.sections.iter().find(|s| s.label == "Semantic").unwrap().matched);
+        let r =
+            check_report("هيكل نقطة { س: عدد, } دالة نقطة#جديد() -> نقطة { أعد نقطة { س: 0 }; }");
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Parser")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Declarations")
+                .unwrap()
+                .matched
+        );
+        assert!(
+            r.sections
+                .iter()
+                .find(|s| s.label == "Semantic")
+                .unwrap()
+                .matched
+        );
     }
 }

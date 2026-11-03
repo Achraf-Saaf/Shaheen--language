@@ -86,11 +86,19 @@ impl VisibilityChecker {
     /// * `symbol_id` - Existing symbol identifier
     /// * `visibility` - Visibility level
     /// * `defining_module` - Module that defines this symbol
-    pub fn register_visibility(&mut self, symbol_id: SymbolId, visibility: Visibility, defining_module: ModuleId) {
-        self.visibility_info.insert(symbol_id, VisibilityInfo {
-            visibility,
-            defining_module,
-        });
+    pub fn register_visibility(
+        &mut self,
+        symbol_id: SymbolId,
+        visibility: Visibility,
+        defining_module: ModuleId,
+    ) {
+        self.visibility_info.insert(
+            symbol_id,
+            VisibilityInfo {
+                visibility,
+                defining_module,
+            },
+        );
     }
 
     /// Check if access to a symbol is allowed from a given module.
@@ -104,9 +112,15 @@ impl VisibilityChecker {
     ///
     /// # Returns
     /// Ok(()) if access allowed, Err(VisibilityError) otherwise
-    pub fn check_access(&self, symbol_id: SymbolId, from_module: ModuleId) -> Result<(), VisibilityError> {
+    pub fn check_access(
+        &self,
+        symbol_id: SymbolId,
+        from_module: ModuleId,
+    ) -> Result<(), VisibilityError> {
         // Get visibility info
-        let info = self.visibility_info.get(&symbol_id)
+        let info = self
+            .visibility_info
+            .get(&symbol_id)
             .ok_or_else(|| VisibilityError::NotFound(symbol_id))?;
 
         // Check visibility rules
@@ -198,7 +212,10 @@ mod tests {
         // Private should not be accessible from different module
         let result = checker.check_access(symbol_id, requesting_module);
         assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), VisibilityError::VisibilityDenied(_)));
+        assert!(matches!(
+            result.unwrap_err(),
+            VisibilityError::VisibilityDenied(_)
+        ));
     }
 
     #[test]

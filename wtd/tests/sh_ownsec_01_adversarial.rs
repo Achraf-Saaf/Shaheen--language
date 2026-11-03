@@ -308,7 +308,7 @@ fn ownsec_19_struct_copy_field_reuse_accepted() {
     // Copy fields in a struct can be reused.
     assert_accepted(
         "ownsec_19_copy_field_reuse",
-        r#"هيكل نقطة { س عدد ص عدد } دالة main() -> عدد { متغير ن = نقطة { س: 1 ص: 2 }; اطبع(ن.س); اطبع(ن.ص); ارجع ن.س }"#,
+        r#"هيكل نقطة { س: عدد, ص: عدد } دالة main() -> عدد { متغير ن = نقطة { س: 1, ص: 2 }; اطبع(ن.س); اطبع(ن.ص); ارجع ن.س }"#,
     );
 }
 
@@ -436,8 +436,7 @@ fn ownsec_29_gate_fixture_field_borrow_reaches_mir() {
     // This fixture (b23_probe_field_borrow.sha) is supposed to be REJECTED
     // by the gate, but since the gate is unwired, the legacy path may accept it.
     // We verify it reaches MIR generation without crashing.
-    let src = std::fs::read_to_string("tests/b23_probe_field_borrow.sha")
-        .unwrap_or_default();
+    let src = std::fs::read_to_string("tests/b23_probe_field_borrow.sha").unwrap_or_default();
     if !src.is_empty() {
         let result = audit_probe(&src);
         // The test is about crash-freedom, not about the verdict.
@@ -463,8 +462,7 @@ fn ownsec_29_gate_fixture_field_borrow_reaches_mir() {
 #[test]
 fn ownsec_30_gate_fixture_borrow_behavior() {
     // b23_probe_borrow.sha — gate expects ACCEPT, legacy rejects with E40001.
-    let src = std::fs::read_to_string("tests/b23_probe_borrow.sha")
-        .unwrap_or_default();
+    let src = std::fs::read_to_string("tests/b23_probe_borrow.sha").unwrap_or_default();
     if !src.is_empty() {
         let result = audit_probe(&src);
         match &result {
@@ -607,7 +605,7 @@ fn ownsec_36_document_vacuous_assertion() {
     //
     // Note: We can't call the sh_soundness_audit function directly,
     // but we can run some of the same probes.
-    
+
     // op10_division_by_zero_literal: marked must_compile=true, compiles OK.
     // This is correct behavior for the probe, but the MISSING runtime guard
     // for sdiv by zero is a separate finding.

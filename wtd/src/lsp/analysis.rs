@@ -47,12 +47,7 @@ pub struct ToolingRange {
 }
 
 impl ToolingRange {
-    pub fn new(
-        start_line: u32,
-        start_character: u32,
-        end_line: u32,
-        end_character: u32,
-    ) -> Self {
+    pub fn new(start_line: u32, start_character: u32, end_line: u32, end_character: u32) -> Self {
         Self {
             start_line,
             start_character,

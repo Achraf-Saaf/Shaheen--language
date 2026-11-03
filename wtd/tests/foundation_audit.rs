@@ -16,9 +16,9 @@ use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 
 use shahin::ast::Program;
+use shahin::ast_arena::Node;
 use shahin::ast_to_mir::generate_mir_from_program;
 use shahin::compiler_session::CompilerSession;
-use shahin::ast_arena::Node;
 use shahin::intern::{Arena, InternPool, NodeId, Span, SpanId, SpanTable, SymbolId};
 use shahin::lexer::Lexer;
 use shahin::mir::MirFunction;
@@ -188,13 +188,22 @@ fn A3_lexer_basic_keyword_tokens() {
         .take_while(|t| !matches!(t, Token::EOF))
         .map(|t| format!("{:?}", t))
         .collect();
-    assert_eq!(toks.len(), 9, "expected 9 keyword tokens, got {}", toks.len());
+    assert_eq!(
+        toks.len(),
+        9,
+        "expected 9 keyword tokens, got {}",
+        toks.len()
+    );
 }
 
 #[test]
 fn A4_lexer_arabic_indic_numerals() {
     let toks = lex_tokens("١٢٣ ٠ ٤٥");
-    assert_eq!(toks.len(), 3, "arabic-indic numerals not tokenized correctly");
+    assert_eq!(
+        toks.len(),
+        3,
+        "arabic-indic numerals not tokenized correctly"
+    );
 }
 
 #[test]
@@ -216,7 +225,10 @@ fn A5_lexer_arabic_normalization() {
 #[test]
 fn A6_lexer_unterminated_string_is_recoverable() {
     let toks = lex_tokens("متغير س = \"نص غير مغلق");
-    assert!(!toks.is_empty(), "lexer produced no tokens for unterminated string");
+    assert!(
+        !toks.is_empty(),
+        "lexer produced no tokens for unterminated string"
+    );
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -236,11 +248,7 @@ fn B1_parser_accepts_valid_programs() {
         let res = does_not_panic(|| shahin::check(src));
         assert!(res.is_some(), "check() panicked on valid input: {:?}", src);
         let ok = res.unwrap().is_ok();
-        assert!(
-            ok,
-            "valid program rejected by parser/semantic: {:?}",
-            src
-        );
+        assert!(ok, "valid program rejected by parser/semantic: {:?}", src);
     }
 }
 
@@ -255,7 +263,11 @@ fn B2_parser_reports_errors_on_malformed_input() {
     ];
     for src in malformed {
         let res = does_not_panic(|| shahin::check(src));
-        assert!(res.is_some(), "check() panicked on malformed input: {:?}", src);
+        assert!(
+            res.is_some(),
+            "check() panicked on malformed input: {:?}",
+            src
+        );
         let r = res.unwrap();
         assert!(
             r.is_err(),
@@ -306,7 +318,12 @@ fn C1_type_inference_accepts_well_typed() {
     ];
     for src in cases {
         let r = shahin::check(src);
-        assert!(r.is_ok(), "well-typed program rejected: {:?} -> {:?}", src, r);
+        assert!(
+            r.is_ok(),
+            "well-typed program rejected: {:?} -> {:?}",
+            src,
+            r
+        );
     }
 }
 
@@ -352,9 +369,7 @@ fn D1_ownership_valid_simple_program() {
 
 #[test]
 fn D2_ownership_rejects_use_after_move() {
-    let pass = run_ownership_pass(
-        "دالة ف() { متغير س = \"مرحبا\"; متغير ص = س; اطبع(س); }",
-    );
+    let pass = run_ownership_pass("دالة ف() { متغير س = \"مرحبا\"; متغير ص = س; اطبع(س); }");
     assert!(
         !pass.valid(),
         "USE-AFTER-MOVE not detected — memory-safety claim violated (INV-MEM-05)"
@@ -363,9 +378,8 @@ fn D2_ownership_rejects_use_after_move() {
 
 #[test]
 fn D3_ownership_rejects_double_move() {
-    let pass = run_ownership_pass(
-        "دالة ف() { متغير س = \"مرحبا\"; متغير ص = س; متغير ع = س; اطبع(ص); }",
-    );
+    let pass =
+        run_ownership_pass("دالة ف() { متغير س = \"مرحبا\"; متغير ص = س; متغير ع = س; اطبع(ص); }");
     assert!(
         !pass.valid(),
         "DOUBLE-MOVE not detected — memory-safety claim violated"
@@ -388,17 +402,13 @@ fn D5_ownership_allows_multiple_shared_borrows() {
     let pass = run_ownership_pass(
         "دالة ف() { متغير س = \"مرحبا\"; متغير ر1 = &س; متغير ر2 = &س; اطبع(ر1); اطبع(ر2); }",
     );
-    assert!(
-        pass.valid(),
-        "multiple shared borrows should be allowed"
-    );
+    assert!(pass.valid(), "multiple shared borrows should be allowed");
 }
 
 #[test]
 fn D6_ownership_nll_borrow_ends_before_reuse() {
-    let pass = run_ownership_pass(
-        "دالة ف() { متغير س = \"مرحبا\"; { متغير ر = &س; اطبع(ر); } اطبع(س); }",
-    );
+    let pass =
+        run_ownership_pass("دالة ف() { متغير س = \"مرحبا\"; { متغير ر = &س; اطبع(ر); } اطبع(س); }");
     assert!(
         pass.valid(),
         "NLL: borrow ending before reuse should be valid"
@@ -426,10 +436,22 @@ fn D9_ownership_context_conflicting_borrow() {
     let span: SpanId = spans.alloc(Span::dummy());
     let node = arena.alloc(Node::NumberLiteral { value: 1, span });
     let name = pool.intern("س");
-    let var_id = ctx.declare_variable(name, node, 0, 0, span, false, "س", TypeProperties::move_type());
+    let var_id = ctx.declare_variable(
+        name,
+        node,
+        0,
+        0,
+        span,
+        false,
+        "س",
+        TypeProperties::move_type(),
+    );
     assert!(ctx.borrow_shared(var_id, node, shahin::ownership::Location::dummy()));
     let mutable_ok = ctx.borrow_mutable(var_id, node, shahin::ownership::Location::dummy());
-    assert!(!mutable_ok, "mutable borrow under active shared borrow must be rejected");
+    assert!(
+        !mutable_ok,
+        "mutable borrow under active shared borrow must be rejected"
+    );
 }
 
 #[test]
@@ -462,7 +484,11 @@ fn D11_ownership_partial_move_untouched_field_ok() {
 
 fn assert_mir_pipeline_clean(source: &str, label: &str) {
     let mir = run_mir(source);
-    assert!(!mir.is_empty(), "[{}] MIR generation produced no functions", label);
+    assert!(
+        !mir.is_empty(),
+        "[{}] MIR generation produced no functions",
+        label
+    );
 
     for f in &mir {
         let name = f.name.clone().unwrap_or_else(|| "<anon>".to_string());
@@ -470,19 +496,17 @@ fn assert_mir_pipeline_clean(source: &str, label: &str) {
         assert!(
             validated.valid,
             "[{}] structural MIR validation failed for '{}': {:?}",
-            label,
-            name,
-            validated.errors
+            label, name, validated.errors
         );
-        let results = verifier::validate_mir_at_levels(f, &[VerifierLevel::Structural, VerifierLevel::Ownership]);
+        let results = verifier::validate_mir_at_levels(
+            f,
+            &[VerifierLevel::Structural, VerifierLevel::Ownership],
+        );
         for r in &results {
             assert!(
                 r.valid,
                 "[{}] verifier({:?}) failed for '{}': {:?}",
-                label,
-                r.level,
-                name,
-                r.errors
+                label, r.level, name, r.errors
             );
         }
         let own_errs = nll::validate_ownership(f);
@@ -617,10 +641,37 @@ fn seeded_rng(seed: &mut u64) -> u64 {
 
 fn fuzz_corpus(seed: u64) -> Vec<String> {
     let frags = [
-        "متغير ", "س", "ص", " = ", "5", "1", " \"نص\"", " + ", " - ", " * ",
-        "(", ")", "{", "}", ";", "دالة ف(", ")", "{ متغير س = 1; }", " ارجع س",
-        " اذا س > 0 {", " } والا {", " طالما س > 0 {", " اطبع(س)", " س = س + 1",
-        "عدد", "نص", "صحيح", "\n", "&س", "&متحرك س", "، ",
+        "متغير ",
+        "س",
+        "ص",
+        " = ",
+        "5",
+        "1",
+        " \"نص\"",
+        " + ",
+        " - ",
+        " * ",
+        "(",
+        ")",
+        "{",
+        "}",
+        ";",
+        "دالة ف(",
+        ")",
+        "{ متغير س = 1; }",
+        " ارجع س",
+        " اذا س > 0 {",
+        " } والا {",
+        " طالما س > 0 {",
+        " اطبع(س)",
+        " س = س + 1",
+        "عدد",
+        "نص",
+        "صحيح",
+        "\n",
+        "&س",
+        "&متحرك س",
+        "، ",
     ];
     let mut out = Vec::new();
     let mut s = seed;
@@ -651,7 +702,13 @@ fn G1_fuzz_no_compiler_panic() {
             None => panics += 1,
         }
     }
-    assert_eq!(panics, 0, "compiler panicked on {} / {} fuzz inputs", panics, corpus.len());
+    assert_eq!(
+        panics,
+        0,
+        "compiler panicked on {} / {} fuzz inputs",
+        panics,
+        corpus.len()
+    );
     assert!(
         ok + err == corpus.len(),
         "every input must resolve to Ok or Err, not a panic"
@@ -663,7 +720,11 @@ fn G2_empty_and_trivial_inputs_no_panic() {
     let trivial = ["", "   ", "// تعليق فقط", "/* كتلة */", "\n\n\n", "   \t  "];
     for src in trivial {
         let res = does_not_panic(|| shahin::check(src));
-        assert!(res.is_some(), "check() panicked on trivial input: {:?}", src);
+        assert!(
+            res.is_some(),
+            "check() panicked on trivial input: {:?}",
+            src
+        );
     }
 }
 
@@ -676,7 +737,13 @@ fn G3_lexer_no_panic_on_garbage_corpus() {
             panics += 1;
         }
     }
-    assert_eq!(panics, 0, "lexer panicked on {} / {} garbage inputs", panics, corpus.len());
+    assert_eq!(
+        panics,
+        0,
+        "lexer panicked on {} / {} garbage inputs",
+        panics,
+        corpus.len()
+    );
 }
 
 #[test]

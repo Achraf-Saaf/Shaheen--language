@@ -2,10 +2,10 @@
 // This module eliminates duplication between semantic.rs and semantic_arena.rs
 // by providing a single implementation that either pipeline can use.
 
-use std::collections::{HashMap, HashSet};
 use crate::semantic::{ShahinType, TraitInfo};
-use crate::symbol_identity::{TraitId, SymbolId};
 use crate::symbol_identity::FunctionId;
+use crate::symbol_identity::{SymbolId, TraitId};
+use std::collections::{HashMap, HashSet};
 
 // ── Type alias ─────────────────────────────────────────────────────
 
@@ -22,7 +22,7 @@ pub enum ImplOrigin {
 /// The canonical type for the trait implementation registry (legacy String-based).
 ///
 /// Structure: `trait_name → type_name → (origin, method_name → (param_types, return_type))`
-/// 
+///
 /// I11.0.5 Phase 4.4A.1: This is being replaced by SymbolTraitImplRegistry for canonical identity-based storage.
 pub type TraitImplRegistry =
     HashMap<String, HashMap<String, (ImplOrigin, HashMap<String, (Vec<ShahinType>, ShahinType)>)>>;
@@ -30,11 +30,19 @@ pub type TraitImplRegistry =
 /// The canonical type for the trait implementation registry (identity-based).
 ///
 /// Structure: `trait_id → type_id → (origin, method_id → (param_types, return_type))`
-/// 
+///
 /// I11.0.5 Phase 4.4A.1: Canonical identity-based storage for trait implementations.
 /// All semantic decisions should use this registry, not the legacy String-based TraitImplRegistry.
-pub type SymbolTraitImplRegistry =
-    HashMap<TraitId, HashMap<SymbolId, (ImplOrigin, HashMap<FunctionId, (Vec<ShahinType>, ShahinType)>)>>;
+pub type SymbolTraitImplRegistry = HashMap<
+    TraitId,
+    HashMap<
+        SymbolId,
+        (
+            ImplOrigin,
+            HashMap<FunctionId, (Vec<ShahinType>, ShahinType)>,
+        ),
+    >,
+>;
 
 /// I11.0.5 CRITICAL: Canonical identity-based trait info registry.
 /// Structure: `trait_id → TraitInfo`
@@ -101,8 +109,7 @@ pub fn check_standard_trait(type_name: &str, trait_name: &str) -> bool {
         "قابل_للطباعة" | "printable" => {
             matches!(
                 type_name,
-                "نص"
-                    | "عدد"
+                "نص" | "عدد"
                     | "صحيح32"
                     | "صحيح64"
                     | "عشري"
@@ -130,8 +137,7 @@ pub fn check_trait_bounds(
 ) -> bool {
     bounds.iter().all(|bound| {
         let normalized = normalize_arabic_name(bound);
-        check_standard_trait(type_name, &normalized)
-            || has_custom_impl(&normalized, type_name)
+        check_standard_trait(type_name, &normalized) || has_custom_impl(&normalized, type_name)
     })
 }
 
@@ -167,8 +173,7 @@ impl<'a> TraitChecker<'a> {
     /// Check if a resolved type name satisfies a single trait.
     pub fn type_implements_trait(&self, type_name: &str, trait_name: &str) -> bool {
         let normalized = normalize_arabic_name(trait_name);
-        check_standard_trait(type_name, &normalized)
-            || (self.has_impl)(&normalized, type_name)
+        check_standard_trait(type_name, &normalized) || (self.has_impl)(&normalized, type_name)
     }
 
     /// Check if a resolved type name satisfies all given bounds.
@@ -237,7 +242,13 @@ fn check_super_trait_requirements(
         if !bound_satisfied {
             return false;
         }
-        if !check_super_trait_requirements(type_name, &bound.trait_name, trait_registry, has_custom_impl, visited) {
+        if !check_super_trait_requirements(
+            type_name,
+            &bound.trait_name,
+            trait_registry,
+            has_custom_impl,
+            visited,
+        ) {
             return false;
         }
     }
@@ -269,7 +280,14 @@ fn check_super_trait_requirements_canonical(
             if !bound_satisfied {
                 return false;
             }
-            if !check_super_trait_requirements_canonical(type_name, bound_id, trait_registry, has_custom_impl, visited, symbol_table) {
+            if !check_super_trait_requirements_canonical(
+                type_name,
+                bound_id,
+                trait_registry,
+                has_custom_impl,
+                visited,
+                symbol_table,
+            ) {
                 return false;
             }
         }
@@ -296,13 +314,18 @@ pub fn check_trait_bounds_with_supertraits(
 ) -> bool {
     bounds.iter().all(|bound| {
         let normalized = normalize_arabic_name(bound);
-        if !check_standard_trait(type_name, &normalized)
-            && !has_custom_impl(&normalized, type_name)
+        if !check_standard_trait(type_name, &normalized) && !has_custom_impl(&normalized, type_name)
         {
             return false;
         }
         let mut visited = HashSet::new();
-        check_super_trait_requirements(type_name, &normalized, trait_registry, &has_custom_impl, &mut visited)
+        check_super_trait_requirements(
+            type_name,
+            &normalized,
+            trait_registry,
+            &has_custom_impl,
+            &mut visited,
+        )
     })
 }
 
@@ -317,7 +340,14 @@ pub fn check_trait_bounds_with_supertraits_canonical(
 ) -> bool {
     bounds.iter().all(|trait_id| {
         let mut visited = HashSet::new();
-        check_super_trait_requirements_canonical(type_name, *trait_id, trait_registry, &has_custom_impl, &mut visited, symbol_table)
+        check_super_trait_requirements_canonical(
+            type_name,
+            *trait_id,
+            trait_registry,
+            &has_custom_impl,
+            &mut visited,
+            symbol_table,
+        )
     })
 }
 
@@ -400,9 +430,7 @@ pub struct OverlapInfo {
 /// Right now, without generic impls, any overlap is also a **duplicate** and
 /// will have been caught by `detect_duplicate_impls`. This function exists
 /// as the structural foundation for future generic overlap detection.
-pub fn detect_overlapping_impls(
-    trait_impls: &TraitImplRegistry,
-) -> Vec<OverlapInfo> {
+pub fn detect_overlapping_impls(trait_impls: &TraitImplRegistry) -> Vec<OverlapInfo> {
     let mut overlaps = Vec::new();
     for (trait_name, impls_for_trait) in trait_impls {
         let type_names: Vec<&String> = impls_for_trait.keys().collect();
@@ -519,7 +547,11 @@ mod tests {
     #[test]
     fn test_check_trait_bounds_success() {
         let impls: HashMap<String, Vec<String>> = HashMap::new();
-        assert!(check_trait_bounds("عدد", &vec!["قابل_للطباعة".to_string()], |_, _| false));
+        assert!(check_trait_bounds(
+            "عدد",
+            &vec!["قابل_للطباعة".to_string()],
+            |_, _| false
+        ));
     }
 
     #[test]
@@ -590,13 +622,19 @@ mod tests {
         assert_eq!(violations[0].0, 0);
     }
 
-    fn make_method(name: &str, params: Vec<ShahinType>, ret: ShahinType) -> HashMap<String, (Vec<ShahinType>, ShahinType)> {
+    fn make_method(
+        name: &str,
+        params: Vec<ShahinType>,
+        ret: ShahinType,
+    ) -> HashMap<String, (Vec<ShahinType>, ShahinType)> {
         let mut m = HashMap::new();
         m.insert(name.to_string(), (params, ret));
         m
     }
 
-    fn make_entry(methods: HashMap<String, (Vec<ShahinType>, ShahinType)>) -> (ImplOrigin, HashMap<String, (Vec<ShahinType>, ShahinType)>) {
+    fn make_entry(
+        methods: HashMap<String, (Vec<ShahinType>, ShahinType)>,
+    ) -> (ImplOrigin, HashMap<String, (Vec<ShahinType>, ShahinType)>) {
         (ImplOrigin::Local, methods)
     }
 
@@ -604,11 +642,17 @@ mod tests {
     fn test_overlap_no_overlaps_for_different_types() {
         let mut impls: TraitImplRegistry = HashMap::new();
         let mut inner = HashMap::new();
-        inner.insert("شخص".to_string(), make_entry(make_method("صوت", vec![], ShahinType::Void)));
+        inner.insert(
+            "شخص".to_string(),
+            make_entry(make_method("صوت", vec![], ShahinType::Void)),
+        );
         impls.insert("قابل_للطباعة".to_string(), inner);
         // Same trait, different type → no overlap
         let mut inner2 = HashMap::new();
-        inner2.insert("حيوان".to_string(), make_entry(make_method("صوت", vec![], ShahinType::Void)));
+        inner2.insert(
+            "حيوان".to_string(),
+            make_entry(make_method("صوت", vec![], ShahinType::Void)),
+        );
         impls.insert("قابل_للطباعة".to_string(), inner2);
         let overlaps = detect_overlapping_impls(&impls);
         assert!(overlaps.is_empty(), "Different types should not overlap");
@@ -617,9 +661,13 @@ mod tests {
     #[test]
     fn test_overlap_different_traits_no_overlap() {
         let mut impls: TraitImplRegistry = HashMap::new();
-        for &(trait_name, type_name) in &[("قابل_للطباعة", "شخص"), ("قابل_للحركة", "شخص")] {
+        for &(trait_name, type_name) in &[("قابل_للطباعة", "شخص"), ("قابل_للحركة", "شخص")]
+        {
             let mut inner = HashMap::new();
-            inner.insert(type_name.to_string(), make_entry(make_method("صوت", vec![], ShahinType::Void)));
+            inner.insert(
+                type_name.to_string(),
+                make_entry(make_method("صوت", vec![], ShahinType::Void)),
+            );
             impls.insert(trait_name.to_string(), inner);
         }
         assert!(detect_overlapping_impls(&impls).is_empty());
@@ -642,7 +690,10 @@ mod tests {
     fn test_coherence_no_errors_for_valid_registry() {
         let mut registry: TraitImplRegistry = HashMap::new();
         let mut inner = HashMap::new();
-        inner.insert("شخص".to_string(), make_entry(make_method("صوت", vec![], ShahinType::Void)));
+        inner.insert(
+            "شخص".to_string(),
+            make_entry(make_method("صوت", vec![], ShahinType::Void)),
+        );
         registry.insert("قابل_للطباعة".to_string(), inner);
         let errors = check_trait_coherence(&registry);
         assert!(errors.is_empty());
@@ -664,32 +715,21 @@ mod tests {
 /// Recursively substitute TypeVar IDs with concrete types in a ShahinType tree.
 pub fn apply_subst(ty: ShahinType, subst: &HashMap<usize, ShahinType>) -> ShahinType {
     match ty {
-        ShahinType::TypeVar(id) => {
-            subst.get(&id).cloned().unwrap_or(ty)
-        }
+        ShahinType::TypeVar(id) => subst.get(&id).cloned().unwrap_or(ty),
         ShahinType::Array(inner, size) => {
             ShahinType::Array(Box::new(apply_subst(*inner, subst)), size)
         }
-        ShahinType::Pointer(inner) => {
-            ShahinType::Pointer(Box::new(apply_subst(*inner, subst)))
-        }
-        ShahinType::Optional(inner) => {
-            ShahinType::Optional(Box::new(apply_subst(*inner, subst)))
-        }
+        ShahinType::Pointer(inner) => ShahinType::Pointer(Box::new(apply_subst(*inner, subst))),
+        ShahinType::Optional(inner) => ShahinType::Optional(Box::new(apply_subst(*inner, subst))),
         ShahinType::Ref(inner, mutable) => {
             ShahinType::Ref(Box::new(apply_subst(*inner, subst)), mutable)
         }
         ShahinType::Function(params, ret) => {
-            let s_params = params
-                .into_iter()
-                .map(|p| apply_subst(p, subst))
-                .collect();
+            let s_params = params.into_iter().map(|p| apply_subst(p, subst)).collect();
             let s_ret = Box::new(apply_subst(*ret, subst));
             ShahinType::Function(s_params, s_ret)
         }
-        ShahinType::Future(inner) => {
-            ShahinType::Future(Box::new(apply_subst(*inner, subst)))
-        }
+        ShahinType::Future(inner) => ShahinType::Future(Box::new(apply_subst(*inner, subst))),
         ShahinType::Struct(name, fields) => {
             let s_fields = fields
                 .into_iter()
@@ -698,10 +738,7 @@ pub fn apply_subst(ty: ShahinType, subst: &HashMap<usize, ShahinType>) -> Shahin
             ShahinType::Struct(name, s_fields)
         }
         ShahinType::Generic(name, params) => {
-            let s_params = params
-                .into_iter()
-                .map(|p| apply_subst(p, subst))
-                .collect();
+            let s_params = params.into_iter().map(|p| apply_subst(p, subst)).collect();
             ShahinType::Generic(name, s_params)
         }
         _ => ty,
@@ -711,10 +748,21 @@ pub fn apply_subst(ty: ShahinType, subst: &HashMap<usize, ShahinType>) -> Shahin
 /// Check if a ShahinType is a numeric type.
 /// SST for numeric type classification used by both pipelines.
 pub fn is_numeric_type(ty: &ShahinType) -> bool {
-    matches!(ty, ShahinType::Number | ShahinType::Float | ShahinType::Int32 | ShahinType::Int64 | ShahinType::Float32 | ShahinType::Float64)
+    matches!(
+        ty,
+        ShahinType::Number
+            | ShahinType::Float
+            | ShahinType::Int32
+            | ShahinType::Int64
+            | ShahinType::Float32
+            | ShahinType::Float64
+    )
 }
 
 /// Check if a type name (Arabic string) represents a numeric type.
 pub fn is_numeric_type_name(name: &str) -> bool {
-    matches!(name, "عدد" | "عائم" | "صحيح32" | "صحيح64" | "عائم32" | "عائم64")
+    matches!(
+        name,
+        "عدد" | "عائم" | "صحيح32" | "صحيح64" | "عائم32" | "عائم64"
+    )
 }

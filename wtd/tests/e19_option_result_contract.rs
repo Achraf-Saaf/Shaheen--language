@@ -63,13 +63,16 @@ fn compile(source: &str, want_ir: bool) -> Output {
         for f in &fns {
             mir_dump.push_str(&format!("{:?}\n", f));
         }
-        ir = Some(generate_ir_from_mir(
-            &fns,
-            "e19_module",
-            &mut sema,
-            &HashMap::new(),
-            &HashMap::new(),
-        ));
+        ir = Some(
+            generate_ir_from_mir(
+                &fns,
+                "e19_module",
+                &mut sema,
+                &HashMap::new(),
+                &HashMap::new(),
+            )
+            .expect("generate LLVM IR for Option/Result contract fixture"),
+        );
     }
     Output {
         mir_names: fns.iter().filter_map(|f| f.name.clone()).collect(),
@@ -122,7 +125,10 @@ fn e19_01_option_some_none_match_to_mir() {
     );
     // LLVM IR must carry the two-variant tagged layout through.
     let ir = out.ir.expect("IR requested");
-    assert!(ir.contains("@e19_module") || ir.contains("define"), "IR text produced");
+    assert!(
+        ir.contains("@e19_module") || ir.contains("define"),
+        "IR text produced"
+    );
 }
 
 #[test]
@@ -203,7 +209,11 @@ fn e19_02b_result_executable_selects_both_sides() {
     shahin::qamar::compile::compile_to_exe(&ir, &exe_str, false)
         .expect("capstone: IR must link into an executable");
     let stdout = shahin::qamar::compile::run_exe(&exe_str).expect("capstone: executable runs");
-    assert!(stdout.contains("5"), "نجاح arm prints 10/2, got {:?}", stdout);
+    assert!(
+        stdout.contains("5"),
+        "نجاح arm prints 10/2, got {:?}",
+        stdout
+    );
     assert!(
         stdout.contains("-7"),
         "فشل arm must be selected for division by zero, got {:?}",
@@ -380,10 +390,7 @@ fn e19_06_capstone_real_program_runs_end_to_end() {
         out.errors
     );
     let ir = out.ir.expect("capstone needs LLVM IR");
-    assert!(
-        ir.contains("define"),
-        "capstone must reach real LLVM IR"
-    );
+    assert!(ir.contains("define"), "capstone must reach real LLVM IR");
     let dir = std::env::temp_dir().join("shahin_e19");
     let _ = std::fs::create_dir_all(&dir);
     let exe = dir.join("e19_capstone.exe");

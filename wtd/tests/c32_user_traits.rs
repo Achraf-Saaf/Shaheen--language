@@ -14,10 +14,9 @@
 //   G9: ConstraintGen auto-registers from AST
 // ═══════════════════════════════════════════════════════════════════════
 
-use shahin::type_inference::error::{TypeTerm, TypeVarKind, PrimitiveType};
+use shahin::type_inference::error::{PrimitiveType, TypeTerm, TypeVarKind};
 use shahin::type_inference::trait_registry::{
-    TraitRegistry, TraitDefinition, TraitMethodInfo, build_std_trait_registry,
-    TraitResolution,
+    build_std_trait_registry, TraitDefinition, TraitMethodInfo, TraitRegistry, TraitResolution,
 };
 
 // ─── G0: User-defined trait registration ───────────────────────────
@@ -29,7 +28,8 @@ fn g32_g0_register_custom_trait() {
         name: "قابل_للتصيير".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     assert!(r.has_trait("قابل_للتصيير"));
     assert_eq!(r.trait_count(), 1);
@@ -50,7 +50,8 @@ fn g32_g1_register_custom_impl() {
         name: "drawable".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     r.register_impl("drawable", "Circle");
     r.register_impl("drawable", "Rectangle");
@@ -73,7 +74,8 @@ fn g32_g1_impl_not_satisfied() {
         name: "drawable".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     r.register_impl("drawable", "Circle");
 
@@ -90,14 +92,27 @@ fn g32_g1_register_impls_batch() {
         name: "printable".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     r.register_impls("printable", &["number", "string", "boolean"]);
 
-    assert_eq!(r.check_trait("number", "printable"), TraitResolution::Solved);
-    assert_eq!(r.check_trait("string", "printable"), TraitResolution::Solved);
-    assert_eq!(r.check_trait("boolean", "printable"), TraitResolution::Solved);
-    assert!(matches!(r.check_trait("void", "printable"), TraitResolution::Unsatisfied { .. }));
+    assert_eq!(
+        r.check_trait("number", "printable"),
+        TraitResolution::Solved
+    );
+    assert_eq!(
+        r.check_trait("string", "printable"),
+        TraitResolution::Solved
+    );
+    assert_eq!(
+        r.check_trait("boolean", "printable"),
+        TraitResolution::Solved
+    );
+    assert!(matches!(
+        r.check_trait("void", "printable"),
+        TraitResolution::Unsatisfied { .. }
+    ));
 }
 
 // ─── G2: Trait methods stored with signatures ──────────────────────
@@ -108,12 +123,25 @@ fn g32_g2_trait_methods_stored() {
     r.register_trait(TraitDefinition {
         name: "closure_trait".to_string(),
         methods: vec![
-            TraitMethodInfo { name: "draw".to_string(), params: vec![], return_type: "void".to_string() },
-            TraitMethodInfo { name: "area".to_string(), params: vec![], return_type: "number".to_string() },
-            TraitMethodInfo { name: "resize".to_string(), params: vec!["number".to_string()], return_type: "void".to_string() },
+            TraitMethodInfo {
+                name: "draw".to_string(),
+                params: vec![],
+                return_type: "void".to_string(),
+            },
+            TraitMethodInfo {
+                name: "area".to_string(),
+                params: vec![],
+                return_type: "number".to_string(),
+            },
+            TraitMethodInfo {
+                name: "resize".to_string(),
+                params: vec!["number".to_string()],
+                return_type: "void".to_string(),
+            },
         ],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
 
     assert!(r.has_trait_method("closure_trait", "draw"));
@@ -137,7 +165,8 @@ fn g32_g3_type_term_primitive() {
         name: "numeric".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     r.register_impl("numeric", "عدد");
 
@@ -145,20 +174,29 @@ fn g32_g3_type_term_primitive() {
     assert_eq!(r.check_type_term(&term, "numeric"), TraitResolution::Solved);
 
     let term_f = TypeTerm::Primitive(PrimitiveType::Float);
-    assert!(matches!(r.check_type_term(&term_f, "numeric"), TraitResolution::Unsatisfied { .. }));
+    assert!(matches!(
+        r.check_type_term(&term_f, "numeric"),
+        TraitResolution::Unsatisfied { .. }
+    ));
 }
 
 #[test]
 fn g32_g3_type_term_var() {
     let r = build_std_trait_registry();
     let term = TypeTerm::Var(TypeVarKind::InferenceVar(42));
-    assert_eq!(r.check_type_term(&term, "نسخ"), TraitResolution::NotYetKnown);
+    assert_eq!(
+        r.check_type_term(&term, "نسخ"),
+        TraitResolution::NotYetKnown
+    );
 }
 
 #[test]
 fn g32_g3_type_term_unknown() {
     let r = build_std_trait_registry();
-    assert_eq!(r.check_type_term(&TypeTerm::Unknown, "نسخ"), TraitResolution::NotYetKnown);
+    assert_eq!(
+        r.check_type_term(&TypeTerm::Unknown, "نسخ"),
+        TraitResolution::NotYetKnown
+    );
 }
 
 // ─── G4: Multiple traits for same type ─────────────────────────────
@@ -166,29 +204,65 @@ fn g32_g3_type_term_unknown() {
 #[test]
 fn g32_g4_multiple_traits() {
     let mut r = TraitRegistry::new();
-    r.register_trait(TraitDefinition { name: "drawable".to_string(), methods: vec![], has_default_impl: false, super_traits: vec![], associated_types: vec![] });
-    r.register_trait(TraitDefinition { name: "printable".to_string(), methods: vec![], has_default_impl: false, super_traits: vec![], associated_types: vec![] });
-    r.register_trait(TraitDefinition { name: "clonable".to_string(), methods: vec![], has_default_impl: false, super_traits: vec![], associated_types: vec![] });
+    r.register_trait(TraitDefinition {
+        name: "drawable".to_string(),
+        methods: vec![],
+        has_default_impl: false,
+        super_traits: vec![],
+        associated_types: vec![],
+    });
+    r.register_trait(TraitDefinition {
+        name: "printable".to_string(),
+        methods: vec![],
+        has_default_impl: false,
+        super_traits: vec![],
+        associated_types: vec![],
+    });
+    r.register_trait(TraitDefinition {
+        name: "clonable".to_string(),
+        methods: vec![],
+        has_default_impl: false,
+        super_traits: vec![],
+        associated_types: vec![],
+    });
 
     r.register_impl("drawable", "Circle");
     r.register_impl("printable", "Circle");
     r.register_impl("clonable", "Circle");
 
     assert_eq!(r.check_trait("Circle", "drawable"), TraitResolution::Solved);
-    assert_eq!(r.check_trait("Circle", "printable"), TraitResolution::Solved);
+    assert_eq!(
+        r.check_trait("Circle", "printable"),
+        TraitResolution::Solved
+    );
     assert_eq!(r.check_trait("Circle", "clonable"), TraitResolution::Solved);
 }
 
 #[test]
 fn g32_g4_partial_impl() {
     let mut r = TraitRegistry::new();
-    r.register_trait(TraitDefinition { name: "a".to_string(), methods: vec![], has_default_impl: false, super_traits: vec![], associated_types: vec![] });
-    r.register_trait(TraitDefinition { name: "b".to_string(), methods: vec![], has_default_impl: false, super_traits: vec![], associated_types: vec![] });
+    r.register_trait(TraitDefinition {
+        name: "a".to_string(),
+        methods: vec![],
+        has_default_impl: false,
+        super_traits: vec![],
+        associated_types: vec![],
+    });
+    r.register_trait(TraitDefinition {
+        name: "b".to_string(),
+        methods: vec![],
+        has_default_impl: false,
+        super_traits: vec![],
+        associated_types: vec![],
+    });
 
     r.register_impl("a", "X");
 
     assert_eq!(r.check_trait("X", "a"), TraitResolution::Solved);
-    assert!(matches!(r.check_trait("X", "b"), TraitResolution::Unsatisfied { .. }));
+    assert!(matches!(
+        r.check_trait("X", "b"),
+        TraitResolution::Unsatisfied { .. }
+    ));
 }
 
 // ─── G5: Method query on user-defined traits ───────────────────────
@@ -198,16 +272,23 @@ fn g32_g5_impl_method_query() {
     let mut r = TraitRegistry::new();
     r.register_trait(TraitDefinition {
         name: " stringify".to_string(),
-        methods: vec![
-            TraitMethodInfo { name: "to_string".to_string(), params: vec![], return_type: "string".to_string() },
-        ],
+        methods: vec![TraitMethodInfo {
+            name: "to_string".to_string(),
+            params: vec![],
+            return_type: "string".to_string(),
+        }],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     r.register_impl_method(
         " stringify",
         "MyType",
-        TraitMethodInfo { name: "to_string".to_string(), params: vec![], return_type: "string".to_string() },
+        TraitMethodInfo {
+            name: "to_string".to_string(),
+            params: vec![],
+            return_type: "string".to_string(),
+        },
     );
 
     let methods = r.get_impl_methods(" stringify", "MyType");
@@ -220,11 +301,21 @@ fn g32_g5_impl_method_query() {
 #[test]
 fn g32_g5_no_method_for_different_type() {
     let mut r = TraitRegistry::new();
-    r.register_trait(TraitDefinition { name: "foo".to_string(), methods: vec![], has_default_impl: false, super_traits: vec![], associated_types: vec![] });
+    r.register_trait(TraitDefinition {
+        name: "foo".to_string(),
+        methods: vec![],
+        has_default_impl: false,
+        super_traits: vec![],
+        associated_types: vec![],
+    });
     r.register_impl_method(
         "foo",
         "A",
-        TraitMethodInfo { name: "bar".to_string(), params: vec![], return_type: "void".to_string() },
+        TraitMethodInfo {
+            name: "bar".to_string(),
+            params: vec![],
+            return_type: "void".to_string(),
+        },
     );
 
     assert!(r.get_impl_methods("foo", "A").is_some());
@@ -240,13 +331,15 @@ fn g32_g6_super_traits() {
         name: "Equatable".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     r.register_trait(TraitDefinition {
         name: "Hashable".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec!["Equatable".to_string()], associated_types: vec![],
+        super_traits: vec!["Equatable".to_string()],
+        associated_types: vec![],
     });
 
     let def = r.get_trait("Hashable").unwrap();
@@ -265,7 +358,8 @@ fn g32_g7_named_struct_impl() {
         name: "drawable".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     r.register_impl("drawable", "نقطه");
 
@@ -273,7 +367,10 @@ fn g32_g7_named_struct_impl() {
         name: "نقطه".to_string(),
         fields: vec![("x".to_string(), TypeTerm::Primitive(PrimitiveType::Number))],
     });
-    assert_eq!(r.check_type_term(&term, "drawable"), TraitResolution::Solved);
+    assert_eq!(
+        r.check_type_term(&term, "drawable"),
+        TraitResolution::Solved
+    );
 }
 
 #[test]
@@ -283,7 +380,8 @@ fn g32_g7_named_enum_impl() {
         name: "displayable".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     r.register_impl("displayable", "لون");
 
@@ -291,7 +389,10 @@ fn g32_g7_named_enum_impl() {
         name: "لون".to_string(),
         variants: vec![],
     });
-    assert_eq!(r.check_type_term(&term, "displayable"), TraitResolution::Solved);
+    assert_eq!(
+        r.check_type_term(&term, "displayable"),
+        TraitResolution::Solved
+    );
 }
 
 #[test]
@@ -301,7 +402,8 @@ fn g32_g7_named_struct_not_registered() {
         name: "foo".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     r.register_impl("foo", "bar");
 
@@ -309,7 +411,10 @@ fn g32_g7_named_struct_not_registered() {
         name: "baz".to_string(),
         fields: vec![],
     });
-    assert!(matches!(r.check_type_term(&term, "foo"), TraitResolution::Unsatisfied { .. }));
+    assert!(matches!(
+        r.check_type_term(&term, "foo"),
+        TraitResolution::Unsatisfied { .. }
+    ));
 }
 
 // ─── G8: Registry isolation ────────────────────────────────────────
@@ -326,7 +431,13 @@ fn g32_g8_std_registry_unchanged() {
 #[test]
 fn g32_g8_user_registry_isolation() {
     let mut r = TraitRegistry::new();
-    r.register_trait(TraitDefinition { name: "custom".to_string(), methods: vec![], has_default_impl: false, super_traits: vec![], associated_types: vec![] });
+    r.register_trait(TraitDefinition {
+        name: "custom".to_string(),
+        methods: vec![],
+        has_default_impl: false,
+        super_traits: vec![],
+        associated_types: vec![],
+    });
     assert!(r.has_trait("custom"));
     // Doesn't have std traits
     assert!(!r.has_trait("نسخ"));
@@ -342,16 +453,39 @@ fn g32_g9_registry_methods_count() {
     r.register_trait(TraitDefinition {
         name: "traits_with_methods".to_string(),
         methods: vec![
-            TraitMethodInfo { name: "m1".to_string(), params: vec![], return_type: "void".to_string() },
-            TraitMethodInfo { name: "m2".to_string(), params: vec!["int".to_string()], return_type: "bool".to_string() },
+            TraitMethodInfo {
+                name: "m1".to_string(),
+                params: vec![],
+                return_type: "void".to_string(),
+            },
+            TraitMethodInfo {
+                name: "m2".to_string(),
+                params: vec!["int".to_string()],
+                return_type: "bool".to_string(),
+            },
         ],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
-    r.register_impl_method("traits_with_methods", "A",
-        TraitMethodInfo { name: "m1".to_string(), params: vec![], return_type: "void".to_string() });
-    r.register_impl_method("traits_with_methods", "A",
-        TraitMethodInfo { name: "m2".to_string(), params: vec!["int".to_string()], return_type: "bool".to_string() });
+    r.register_impl_method(
+        "traits_with_methods",
+        "A",
+        TraitMethodInfo {
+            name: "m1".to_string(),
+            params: vec![],
+            return_type: "void".to_string(),
+        },
+    );
+    r.register_impl_method(
+        "traits_with_methods",
+        "A",
+        TraitMethodInfo {
+            name: "m2".to_string(),
+            params: vec!["int".to_string()],
+            return_type: "bool".to_string(),
+        },
+    );
 
     assert_eq!(r.trait_count(), 1);
     assert_eq!(r.impl_count(), 1); // 1 type implements it
@@ -366,7 +500,8 @@ fn g32_g9_empty_methods_trait() {
         name: "marker".to_string(),
         methods: vec![],
         has_default_impl: false,
-        super_traits: vec![], associated_types: vec![],
+        super_traits: vec![],
+        associated_types: vec![],
     });
     r.register_impl("marker", "MyType");
     assert!(r.has_trait("marker"));
@@ -377,7 +512,13 @@ fn g32_g9_empty_methods_trait() {
 #[test]
 fn g32_g9_impl_count() {
     let mut r = TraitRegistry::new();
-    r.register_trait(TraitDefinition { name: "t".to_string(), methods: vec![], has_default_impl: false, super_traits: vec![], associated_types: vec![] });
+    r.register_trait(TraitDefinition {
+        name: "t".to_string(),
+        methods: vec![],
+        has_default_impl: false,
+        super_traits: vec![],
+        associated_types: vec![],
+    });
     r.register_impl("t", "A");
     r.register_impl("t", "B");
     r.register_impl("t", "C");

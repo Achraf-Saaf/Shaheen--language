@@ -1,10 +1,10 @@
-use std::collections::HashMap;
-use md5::Md5;
 use digest::Digest;
+use md5::Md5;
+use std::collections::HashMap;
 
 use crate::ast::Program;
-use crate::pass_manager::{PassManager, PassContext, DebugFlags};
 use crate::metrics::CompilerMetrics;
+use crate::pass_manager::{DebugFlags, PassContext, PassManager};
 use crate::semantic_arena::SemanticArena;
 
 #[derive(Clone)]
@@ -16,6 +16,7 @@ pub struct DeterminismReport {
     pub mir_hash: String,
     pub mir_opt_hash: String,
     pub llvm_ir_hash: String,
+    pub llvm_ir_error: Option<String>,
 }
 
 pub fn hash_bytes(data: &[u8]) -> String {
@@ -26,7 +27,9 @@ pub fn hash_str(s: &str) -> String {
     hash_bytes(s.as_bytes())
 }
 
-pub fn hash_map_sorted<K: Ord + std::fmt::Debug, V: std::fmt::Debug>(map: &HashMap<K, V>) -> String {
+pub fn hash_map_sorted<K: Ord + std::fmt::Debug, V: std::fmt::Debug>(
+    map: &HashMap<K, V>,
+) -> String {
     let mut pairs: Vec<(&K, &V)> = map.iter().collect();
     pairs.sort_by(|a, b| a.0.cmp(b.0));
     hash_str(&format!("{:?}", pairs))
@@ -45,7 +48,8 @@ pub fn run_determinism_pipeline(source: &str) -> DeterminismReport {
 
     let l = crate::lexer::Lexer::new(source);
     let mut session = crate::compiler_session::CompilerSession::default();
-    let mut parser = crate::parser::Parser::new(l, &mut session, crate::source_manager::FileId::new());
+    let mut parser =
+        crate::parser::Parser::new(l, &mut session, crate::source_manager::FileId::new());
     let program = parser.parse_program();
     let ast_json = crate::serializer::program_to_json(&program);
     let ast_hash = hash_str(&ast_json);
@@ -63,7 +67,7 @@ pub fn run_determinism_pipeline(source: &str) -> DeterminismReport {
     ));
 
     let all_programs: Vec<&Program> = vec![&normalized_program];
-    let mut semantic = crate::semantic_arena::SemanticArena::new();
+    let mut semantic = SemanticArena::new();
     let (mut mir_functions, _) = crate::ast_to_mir::generate_mir_from_program(
         &all_programs[..],
         &analyzer.get_structs_snapshot(),
@@ -100,15 +104,19 @@ pub fn run_determinism_pipeline(source: &str) -> DeterminismReport {
         hash_str(&format!("{:?}", opt_funcs))
     };
 
-    let mut type_arena = SemanticArena::new();
-    let llvm_ir = crate::mir_to_ir::generate_ir_from_mir(
+    // The backend resolves MIR `TypeId`s through this arena, so it must be the
+    // one that produced them (`semantic`, above). A fresh arena would resolve
+    // the same `TypeId` against a different table and fabricate a type.
+    let (llvm_ir_hash, llvm_ir_error) = match crate::mir_to_ir::generate_ir_from_mir(
         &mir_functions,
         "determinism_test",
-        &mut type_arena,
+        &mut semantic,
         &analyzer.get_instantiated_struct_types_snapshot(),
         &analyzer.get_function_return_types_snapshot(),
-    );
-    let llvm_ir_hash = hash_str(&llvm_ir);
+    ) {
+        Ok(ir) => (hash_str(&ir), None),
+        Err(e) => (String::new(), Some(e)),
+    };
 
     DeterminismReport {
         input_hash,
@@ -118,17 +126,32 @@ pub fn run_determinism_pipeline(source: &str) -> DeterminismReport {
         mir_hash,
         mir_opt_hash,
         llvm_ir_hash,
+        llvm_ir_error,
     }
 }
 
 pub fn assert_reports_equal(a: &DeterminismReport, b: &DeterminismReport) {
     assert_eq!(a.input_hash, b.input_hash, "input_hash differs");
     assert_eq!(a.ast_hash, b.ast_hash, "ast_hash differs");
-    assert_eq!(a.normalized_ast_hash, b.normalized_ast_hash, "normalized_ast_hash differs");
+    assert_eq!(
+        a.normalized_ast_hash, b.normalized_ast_hash,
+        "normalized_ast_hash differs"
+    );
     assert_eq!(a.semantic_hash, b.semantic_hash, "semantic_hash differs");
     assert_eq!(a.mir_hash, b.mir_hash, "mir_hash differs");
     assert_eq!(a.mir_opt_hash, b.mir_opt_hash, "mir_opt_hash differs");
+    assert!(
+        a.llvm_ir_error.is_none(),
+        "backend IR generation failed: {:?}",
+        a.llvm_ir_error
+    );
+    assert!(
+        b.llvm_ir_error.is_none(),
+        "backend IR generation failed: {:?}",
+        b.llvm_ir_error
+    );
     assert_eq!(a.llvm_ir_hash, b.llvm_ir_hash, "llvm_ir_hash differs");
+    assert_eq!(a.llvm_ir_error, b.llvm_ir_error, "llvm_ir_error differs");
 }
 
 #[cfg(test)]

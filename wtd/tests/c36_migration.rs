@@ -28,24 +28,21 @@
 // RULE: UNCLASSIFIED > 0 = FAIL
 // ═══════════════════════════════════════════════════════════════════════
 
-use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
 use shahin::ast_arena::Node;
+use shahin::intern::{Arena, InternPool, NodeId, SpanTable};
+use shahin::semantic_arena::SemanticArena;
+use shahin::shadow_mode::{extract_old_facts, run_shadow, ShadowResult};
 use shahin::type_inference::{
-    ConstraintSolver,
-    error::{ConstraintOrigin, TypeError, TypeTerm, PrimitiveType},
-    diagnostics::{
-        TypeDiagnostic, TypeDiagnosticCode, SemanticClassification,
-    },
     constraint_gen::ConstraintGen,
+    diagnostics::{SemanticClassification, TypeDiagnostic, TypeDiagnosticCode},
+    error::{ConstraintOrigin, PrimitiveType, TypeError, TypeTerm},
     pipeline_bridge::{
-        resolve_gen_result, extract_new_facts, normalize_type_str,
-        CanonicalFact, ComparisonReport, DiffClassification,
-        compare_facts,
+        compare_facts, extract_new_facts, normalize_type_str, resolve_gen_result, CanonicalFact,
+        ComparisonReport, DiffClassification,
     },
     trait_registry::build_std_trait_registry,
+    ConstraintSolver,
 };
-use shahin::shadow_mode::{run_shadow, extract_old_facts, ShadowResult};
-use shahin::semantic_arena::SemanticArena;
 
 // ── Test Harness ───────────────────────────────────────────────────────
 
@@ -56,11 +53,11 @@ struct TestHarness {
 }
 
 fn parse_source(source: &str) -> TestHarness {
-    use shahin::lexer::Lexer;
-    use shahin::parser::Parser;
     use shahin::compiler_session::CompilerSession;
-    use shahin::normalizer::normalize_program;
     use shahin::convert::convert_program;
+    use shahin::lexer::Lexer;
+    use shahin::normalizer::normalize_program;
+    use shahin::parser::Parser;
 
     let mut session = CompilerSession::default();
     let file_id = shahin::source_manager::FileId::new();
@@ -82,42 +79,44 @@ fn auto_classify(old_val: &str, new_val: &str) -> DiffClassification {
     // Identity gate: Struct vs NamedStruct — same semantic meaning
     if is_representation_equiv(old_val, new_val) {
         return DiffClassification::ExpectedDifference(
-            "representation difference: Struct/Enum vs NamedStruct/NamedEnum — same meaning".to_string()
+            "representation difference: Struct/Enum vs NamedStruct/NamedEnum — same meaning"
+                .to_string(),
         );
     }
 
     // Inference variable numbering differences
     if has_var_numbering_diff(old_val, new_val) {
         return DiffClassification::ExpectedDifference(
-            "different inference variable numbering — semantically equivalent".to_string()
+            "different inference variable numbering — semantically equivalent".to_string(),
         );
     }
 
     // Unknown in old, concrete in new → new engine is more precise
     if old_val.contains("Unknown") && !new_val.contains("Unknown") && !new_val.contains("MISSING") {
         return DiffClassification::ExpectedDifference(
-            "new engine resolves type that old engine leaves Unknown".to_string()
+            "new engine resolves type that old engine leaves Unknown".to_string(),
         );
     }
 
     // MISSING in new → unsupported
     if new_val == "MISSING" {
         return DiffClassification::Unsupported(
-            "new engine does not produce this fact yet".to_string()
+            "new engine does not produce this fact yet".to_string(),
         );
     }
 
     // MISSING in old → old engine doesn't produce, new does → new engine extra fact
     if old_val == "MISSING" {
         return DiffClassification::ExpectedDifference(
-            "new engine extracts additional fact not in old engine".to_string()
+            "new engine extracts additional fact not in old engine".to_string(),
         );
     }
 
     // Default: unclassified — must be reviewed
-    DiffClassification::Unclassified(
-        format!("engines disagree: old='{}' new='{}'", old_val, new_val)
-    )
+    DiffClassification::Unclassified(format!(
+        "engines disagree: old='{}' new='{}'",
+        old_val, new_val
+    ))
 }
 
 /// Check if two values are representation-equivalent (Struct ≈ NamedStruct).
@@ -174,7 +173,9 @@ fn regex_simple(s: &str, prefix: &str, replacement: &str) -> String {
     let prefix_chars: Vec<char> = prefix.chars().collect();
     let mut i = 0;
     while i < chars.len() {
-        if i + prefix_chars.len() <= chars.len() && chars[i..i+prefix_chars.len()] == prefix_chars[..] {
+        if i + prefix_chars.len() <= chars.len()
+            && chars[i..i + prefix_chars.len()] == prefix_chars[..]
+        {
             // Check if followed by digits
             let mut j = i + prefix_chars.len();
             while j < chars.len() && chars[j].is_ascii_digit() {
@@ -365,14 +366,12 @@ fn g36_g0_comparison_same_program() {
 #[test]
 fn g36_g0_classification_counts() {
     let report = ComparisonReport {
-        diffs: vec![
-            shahin::type_inference::pipeline_bridge::DiffEntry {
-                fact: "var:x".into(),
-                old_value: "Number".into(),
-                new_value: "Number".into(),
-                classification: DiffClassification::Unclassified("test".into()),
-            },
-        ],
+        diffs: vec![shahin::type_inference::pipeline_bridge::DiffEntry {
+            fact: "var:x".into(),
+            old_value: "Number".into(),
+            new_value: "Number".into(),
+            classification: DiffClassification::Unclassified("test".into()),
+        }],
         same_count: 5,
         diff_count: 1,
     };
@@ -387,7 +386,10 @@ fn g36_g0_classification_counts() {
 
 #[test]
 fn g36_g1_struct_named_struct_equivalence() {
-    assert!(is_representation_equiv("Struct(User, [name: Str])", "Struct(User, [name: Str])"));
+    assert!(is_representation_equiv(
+        "Struct(User, [name: Str])",
+        "Struct(User, [name: Str])"
+    ));
     assert!(is_representation_equiv(
         "Struct(User, [name: Str])",
         "NamedStruct(User, [name: Str])"
@@ -396,7 +398,10 @@ fn g36_g1_struct_named_struct_equivalence() {
 
 #[test]
 fn g36_g1_enum_named_enum_equivalence() {
-    assert!(is_representation_equiv("Enum(Color, [Red, Blue])", "Enum(Color, [Red, Blue])"));
+    assert!(is_representation_equiv(
+        "Enum(Color, [Red, Blue])",
+        "Enum(Color, [Red, Blue])"
+    ));
     assert!(is_representation_equiv(
         "Enum(Color, [Red, Blue])",
         "NamedEnum(Color, [Red, Blue])"
@@ -405,7 +410,10 @@ fn g36_g1_enum_named_enum_equivalence() {
 
 #[test]
 fn g36_g1_different_types_not_equivalent() {
-    assert!(!is_representation_equiv("Struct(User, [name: Str])", "Enum(User, [Red])"));
+    assert!(!is_representation_equiv(
+        "Struct(User, [name: Str])",
+        "Enum(User, [Red])"
+    ));
     assert!(!is_representation_equiv("Number", "Str"));
 }
 
@@ -456,8 +464,11 @@ fn g36_g3_valid_programs_produce_facts() {
         let h = parse_source(entry.source);
         let mut reg = build_std_trait_registry();
         let shadow = run_shadow(&h.arena, h.root, &h.pool, &mut reg);
-        assert!(shadow.new_facts.len() > 0 || shadow.success,
-            "program '{}' should produce facts or succeed", entry.name);
+        assert!(
+            shadow.new_facts.len() > 0 || shadow.success,
+            "program '{}' should produce facts or succeed",
+            entry.name
+        );
     }
 }
 
@@ -470,8 +481,11 @@ fn g36_g3_valid_programs_no_new_bugs() {
 
         // Compare new engine facts against itself (trivial sanity)
         let report = compare_facts(&shadow.new_facts, &shadow.new_facts);
-        assert_eq!(report.diff_count, 0,
-            "program '{}' has self-disagreement", entry.name);
+        assert_eq!(
+            report.diff_count, 0,
+            "program '{}' has self-disagreement",
+            entry.name
+        );
     }
 }
 
@@ -513,7 +527,10 @@ fn g36_g5_diagnostic_parity_type_mismatch() {
 #[test]
 fn g36_g5_diagnostic_parity_trait_not_implemented() {
     let td = TypeDiagnostic::trait_not_implemented("شخص".into(), "قابل_للطباعة".into());
-    assert_eq!(td.classification(), SemanticClassification::TraitNotImplemented);
+    assert_eq!(
+        td.classification(),
+        SemanticClassification::TraitNotImplemented
+    );
     assert_eq!(td.code.as_tooling_code(), "E-TRAIT-010");
 }
 
@@ -542,7 +559,11 @@ fn g36_g5_diagnostic_parity_all_codes_stable() {
     for code in &codes {
         let tooling_code = code.as_tooling_code();
         assert!(!tooling_code.is_empty());
-        assert!(seen.insert(tooling_code), "duplicate tooling code: {}", tooling_code);
+        assert!(
+            seen.insert(tooling_code),
+            "duplicate tooling code: {}",
+            tooling_code
+        );
     }
 }
 
@@ -572,8 +593,10 @@ fn g36_g6_shadow_comparison_no_unclassified() {
         total_unclassified += migration.unclassified_count;
     }
 
-    assert_eq!(total_unclassified, 0,
-        "UNCLASSIFIED > 0: migration certificate FAIL");
+    assert_eq!(
+        total_unclassified, 0,
+        "UNCLASSIFIED > 0: migration certificate FAIL"
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -585,9 +608,13 @@ fn g36_g7_extracts_variable_types() {
     let h = parse_source("متغير س = 5");
     let mut reg = build_std_trait_registry();
     let shadow = run_shadow(&h.arena, h.root, &h.pool, &mut reg);
-    assert!(shadow.new_facts.iter().any(|f|
-        matches!(f, CanonicalFact::VariableType { name, .. } if name == "س")
-    ), "must extract variable type for 'س'");
+    assert!(
+        shadow
+            .new_facts
+            .iter()
+            .any(|f| matches!(f, CanonicalFact::VariableType { name, .. } if name == "س")),
+        "must extract variable type for 'س'"
+    );
 }
 
 #[test]
@@ -595,9 +622,13 @@ fn g36_g7_extracts_function_signatures() {
     let h = parse_source("دالة مجموع(أ: عدد، ب: عدد) -> عدد { رجع أ + ب }");
     let mut reg = build_std_trait_registry();
     let shadow = run_shadow(&h.arena, h.root, &h.pool, &mut reg);
-    assert!(shadow.new_facts.iter().any(|f|
-        matches!(f, CanonicalFact::FunctionSignature { name, .. } if name == "مجموع")
-    ), "must extract function signature for 'مجموع'");
+    assert!(
+        shadow
+            .new_facts
+            .iter()
+            .any(|f| matches!(f, CanonicalFact::FunctionSignature { name, .. } if name == "مجموع")),
+        "must extract function signature for 'مجموع'"
+    );
 }
 
 #[test]
@@ -606,9 +637,10 @@ fn g36_g7_extracts_trait_implementations() {
     let mut reg = build_std_trait_registry();
     let shadow = run_shadow(&h.arena, h.root, &h.pool, &mut reg);
     // Should extract at least a struct type
-    let has_struct = shadow.new_facts.iter().any(|f|
-        matches!(f, CanonicalFact::StructFields { name, .. } if name == "شخص")
-    );
+    let has_struct = shadow
+        .new_facts
+        .iter()
+        .any(|f| matches!(f, CanonicalFact::StructFields { name, .. } if name == "شخص"));
     // Facts may come from struct_fields extraction
     // Just verify no crash
     let _ = has_struct;
@@ -654,8 +686,11 @@ fn g36_g9_migration_certificate_self_consistency() {
         let mut reg = build_std_trait_registry();
         let shadow = run_shadow(&h.arena, h.root, &h.pool, &mut reg);
         let report = compare_facts(&shadow.new_facts, &shadow.new_facts);
-        assert_eq!(report.diff_count, 0,
-            "self-comparison must have 0 diffs for: {}", source);
+        assert_eq!(
+            report.diff_count, 0,
+            "self-comparison must have 0 diffs for: {}",
+            source
+        );
     }
 }
 
@@ -667,8 +702,11 @@ fn g36_g9_shadow_result_is_valid() {
         let mut reg = build_std_trait_registry();
         let shadow = run_shadow(&h.arena, h.root, &h.pool, &mut reg);
         // ShadowResult must have a solution
-        assert!(shadow.solution.success || !shadow.new_facts.is_empty(),
-            "program '{}' must have solution or facts", entry.name);
+        assert!(
+            shadow.solution.success || !shadow.new_facts.is_empty(),
+            "program '{}' must have solution or facts",
+            entry.name
+        );
     }
 }
 
@@ -710,7 +748,10 @@ fn g36_e2e_valid_programs_self_consistent() {
         let mut reg = build_std_trait_registry();
         let shadow = run_shadow(&h.arena, h.root, &h.pool, &mut reg);
         let report = compare_facts(&shadow.new_facts, &shadow.new_facts);
-        assert_eq!(report.diff_count, 0,
-            "self-consistency failed for valid program '{}'", entry.name);
+        assert_eq!(
+            report.diff_count, 0,
+            "self-consistency failed for valid program '{}'",
+            entry.name
+        );
     }
 }

@@ -2,26 +2,36 @@
 // C3.4 — Super Traits + Method Resolution Gate Tests
 // ═══════════════════════════════════════════════════════════════════════
 
-use shahin::type_inference::error::{TypeTerm, PrimitiveType};
+use shahin::type_inference::error::{PrimitiveType, TypeTerm};
 use shahin::type_inference::trait_registry::{
-    TraitRegistry, TraitDefinition, TraitMethodInfo, TraitResolution,
+    TraitDefinition, TraitMethodInfo, TraitRegistry, TraitResolution,
 };
 
 fn tinfo(name: &str, methods: Vec<&str>, super_traits: Vec<&str>) -> TraitDefinition {
     TraitDefinition {
         name: name.to_string(),
-        methods: methods.into_iter().map(|m| TraitMethodInfo {
-            name: m.to_string(), params: vec![], return_type: "Void".to_string()
-        }).collect(),
+        methods: methods
+            .into_iter()
+            .map(|m| TraitMethodInfo {
+                name: m.to_string(),
+                params: vec![],
+                return_type: "Void".to_string(),
+            })
+            .collect(),
         has_default_impl: false,
         super_traits: super_traits.into_iter().map(|s| s.to_string()).collect(),
         associated_types: vec![],
     }
 }
 
-fn solved() -> TraitResolution { TraitResolution::Solved }
+fn solved() -> TraitResolution {
+    TraitResolution::Solved
+}
 fn unsatisfied(type_name: &str, trait_name: &str) -> TraitResolution {
-    TraitResolution::Unsatisfied { type_name: type_name.to_string(), trait_name: trait_name.to_string() }
+    TraitResolution::Unsatisfied {
+        type_name: type_name.to_string(),
+        trait_name: trait_name.to_string(),
+    }
 }
 
 // ─── G0: Direct super trait ────────────────────────────────────────
@@ -91,10 +101,14 @@ fn g34_g3_typeterm_super_trait() {
     r.register_impl("Writable", "File");
 
     let term_str = TypeTerm::Primitive(PrimitiveType::Str);
-    assert_eq!(r.check_type_term(&term_str, "Readable"), unsatisfied("نص", "Readable"));
+    assert_eq!(
+        r.check_type_term(&term_str, "Readable"),
+        unsatisfied("نص", "Readable")
+    );
 
     let term_file = TypeTerm::Compound(shahin::type_inference::error::CompoundType::Named {
-        name: "File".to_string(), args: vec![],
+        name: "File".to_string(),
+        args: vec![],
     });
     assert_eq!(r.check_type_term(&term_file, "Readable"), solved());
     assert_eq!(r.check_type_term(&term_file, "Writable"), solved());
@@ -108,8 +122,16 @@ fn g34_g4_resolve_direct_method() {
     r.register_trait(tinfo("Math", vec!["add", "sub"], vec![]));
     r.register_impl("Math", "Num");
 
-    let add = TraitMethodInfo { name: "add".to_string(), params: vec!["x".to_string()], return_type: "Num".to_string() };
-    let sub = TraitMethodInfo { name: "sub".to_string(), params: vec!["x".to_string()], return_type: "Num".to_string() };
+    let add = TraitMethodInfo {
+        name: "add".to_string(),
+        params: vec!["x".to_string()],
+        return_type: "Num".to_string(),
+    };
+    let sub = TraitMethodInfo {
+        name: "sub".to_string(),
+        params: vec!["x".to_string()],
+        return_type: "Num".to_string(),
+    };
     r.register_impl_method("Math", "Num", add);
     r.register_impl_method("Math", "Num", sub);
 
@@ -155,7 +177,8 @@ fn g34_g6_resolve_deep_chain() {
 
     let root_method = TraitMethodInfo {
         name: "root_method".to_string(),
-        params: vec![], return_type: "void".to_string(),
+        params: vec![],
+        return_type: "void".to_string(),
     };
     r.register_impl_method("Root", "DeepObj", root_method);
 
@@ -181,7 +204,11 @@ fn g34_g7_method_not_found_different_type() {
     r.register_trait(tinfo("A", vec!["a_method"], vec![]));
     r.register_impl("A", "X");
 
-    let m = TraitMethodInfo { name: "a_method".to_string(), params: vec![], return_type: "void".to_string() };
+    let m = TraitMethodInfo {
+        name: "a_method".to_string(),
+        params: vec![],
+        return_type: "void".to_string(),
+    };
     r.register_impl_method("A", "X", m);
 
     assert!(r.resolve_method("A", "Y", "a_method").is_none());
@@ -219,20 +246,48 @@ fn g34_g8_has_method_deep_chain() {
 fn g34_g9_mixed_scenario() {
     let mut r = TraitRegistry::new();
     r.register_trait(tinfo("Printable", vec!["print"], vec![]));
-    r.register_trait(tinfo("Debuggable", vec!["debug", "print"], vec!["Printable"]));
+    r.register_trait(tinfo(
+        "Debuggable",
+        vec!["debug", "print"],
+        vec!["Printable"],
+    ));
 
     r.register_impl("Printable", "A");
-    r.register_impl_method("Printable", "A",
-        TraitMethodInfo { name: "print".to_string(), params: vec![], return_type: "void".to_string() });
+    r.register_impl_method(
+        "Printable",
+        "A",
+        TraitMethodInfo {
+            name: "print".to_string(),
+            params: vec![],
+            return_type: "void".to_string(),
+        },
+    );
 
     r.register_impl("Debuggable", "B");
-    r.register_impl_method("Debuggable", "B",
-        TraitMethodInfo { name: "debug".to_string(), params: vec![], return_type: "void".to_string() });
-    r.register_impl_method("Printable", "B",
-        TraitMethodInfo { name: "print".to_string(), params: vec![], return_type: "void".to_string() });
+    r.register_impl_method(
+        "Debuggable",
+        "B",
+        TraitMethodInfo {
+            name: "debug".to_string(),
+            params: vec![],
+            return_type: "void".to_string(),
+        },
+    );
+    r.register_impl_method(
+        "Printable",
+        "B",
+        TraitMethodInfo {
+            name: "print".to_string(),
+            params: vec![],
+            return_type: "void".to_string(),
+        },
+    );
 
     assert_eq!(r.check_trait("A", "Printable"), solved());
-    assert_eq!(r.check_trait("A", "Debuggable"), unsatisfied("A", "Debuggable"));
+    assert_eq!(
+        r.check_trait("A", "Debuggable"),
+        unsatisfied("A", "Debuggable")
+    );
 
     assert_eq!(r.check_trait("B", "Debuggable"), solved());
     assert_eq!(r.check_trait("B", "Printable"), solved());

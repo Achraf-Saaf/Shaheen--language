@@ -49,7 +49,11 @@ fn d2_arena_bitwise_integral_produces_number_semantic() {
         }
     "#;
     let (functions, mir_errors, _sem_errors) = lower_arena(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
 }
 
@@ -62,7 +66,11 @@ fn d2_arena_bitwise_chained_preserves_number() {
         }
     "#;
     let (functions, mir_errors, _sem_errors) = lower_arena(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
 }
 
@@ -79,7 +87,11 @@ fn d2_arena_comparisons_still_boolean() {
         }
     "#;
     let (functions, mir_errors, _sem_errors) = lower_arena(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
 }
 
@@ -92,7 +104,11 @@ fn d2_arena_logical_still_boolean() {
         }
     "#;
     let (functions, mir_errors, _sem_errors) = lower_arena(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
 }
 
@@ -127,8 +143,14 @@ fn d2_arena_if_bitwise_numeric_rejected() {
         }
     "#;
     let (_functions, _mir_errors, sem_errors) = lower_arena(source);
-    let has_condition_err = sem_errors.iter().any(|e| e.contains("الشرط") && e.contains("منطقياً"));
-    assert!(has_condition_err, "expected Boolean condition error, got: {:?}", sem_errors);
+    let has_condition_err = sem_errors
+        .iter()
+        .any(|e| e.contains("الشرط") && e.contains("منطقياً"));
+    assert!(
+        has_condition_err,
+        "expected Boolean condition error, got: {:?}",
+        sem_errors
+    );
 }
 
 #[test]
@@ -140,8 +162,15 @@ fn d2_arena_bitwise_ir_has_shahin_main_and_mir_ok() {
         }
     "#;
     let (functions, mir_errors, _sem_errors) = lower_arena(source);
-    assert!(mir_errors.is_empty(), "unexpected arena MIR errors: {:?}", mir_errors);
+    assert!(
+        mir_errors.is_empty(),
+        "unexpected arena MIR errors: {:?}",
+        mir_errors
+    );
     assert!(!functions.is_empty());
-    let fnames: Vec<_> = functions.iter().map(|f| f.name.clone().unwrap_or_default()).collect();
+    let fnames: Vec<_> = functions
+        .iter()
+        .map(|f| f.name.clone().unwrap_or_default())
+        .collect();
     assert!(fnames.iter().any(|n| n == "shahin_main"));
 }

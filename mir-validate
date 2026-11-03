@@ -1,0 +1,363 @@
+; Shahin MIR dump -- shipping MIR, after the pass pipeline
+; functions: 1
+
+MirFunction {
+    name: Some(
+        "w_foo",
+    ),
+    param_count: 0,
+    locals: [
+        LocalDecl {
+            ty: TypeId(
+                7,
+            ),
+            mutability: Immutable,
+            name: Some(
+                "س",
+            ),
+        },
+        LocalDecl {
+            ty: TypeId(
+                7,
+            ),
+            mutability: Immutable,
+            name: Some(
+                "ص",
+            ),
+        },
+        LocalDecl {
+            ty: TypeId(
+                7,
+            ),
+            mutability: Immutable,
+            name: Some(
+                "ع",
+            ),
+        },
+        LocalDecl {
+            ty: TypeId(
+                7,
+            ),
+            mutability: Immutable,
+            name: Some(
+                "ق",
+            ),
+        },
+    ],
+    blocks: [
+        BasicBlock {
+            id: 0,
+            instructions: [
+                StorageLive(
+                    0,
+                ),
+                Assign(
+                    Local {
+                        local: 0,
+                        projection: [],
+                    },
+                    Use(
+                        TypeId(
+                            7,
+                        ),
+                        Constant(
+                            TypeId(
+                                7,
+                            ),
+                            String(
+                                "أ",
+                            ),
+                        ),
+                    ),
+                ),
+                StorageLive(
+                    1,
+                ),
+                Assign(
+                    Local {
+                        local: 1,
+                        projection: [],
+                    },
+                    Use(
+                        TypeId(
+                            7,
+                        ),
+                        Move(
+                            TypeId(
+                                7,
+                            ),
+                            Local {
+                                local: 0,
+                                projection: [],
+                            },
+                        ),
+                    ),
+                ),
+                StorageLive(
+                    2,
+                ),
+                Assign(
+                    Local {
+                        local: 2,
+                        projection: [],
+                    },
+                    Use(
+                        TypeId(
+                            7,
+                        ),
+                        Constant(
+                            TypeId(
+                                7,
+                            ),
+                            String(
+                                "ب",
+                            ),
+                        ),
+                    ),
+                ),
+                StorageLive(
+                    3,
+                ),
+                Assign(
+                    Local {
+                        local: 3,
+                        projection: [],
+                    },
+                    Use(
+                        TypeId(
+                            7,
+                        ),
+                        Move(
+                            TypeId(
+                                7,
+                            ),
+                            Local {
+                                local: 2,
+                                projection: [],
+                            },
+                        ),
+                    ),
+                ),
+                Drop(
+                    Local {
+                        local: 3,
+                        projection: [],
+                    },
+                    0,
+                ),
+                StorageDead(
+                    3,
+                ),
+                StorageDead(
+                    2,
+                ),
+                Drop(
+                    Local {
+                        local: 1,
+                        projection: [],
+                    },
+                    1,
+                ),
+                StorageDead(
+                    1,
+                ),
+                StorageDead(
+                    0,
+                ),
+                StorageDead(
+                    3,
+                ),
+                StorageDead(
+                    2,
+                ),
+                StorageDead(
+                    1,
+                ),
+                StorageDead(
+                    0,
+                ),
+            ],
+            terminator: Return {
+                value: Some(
+                    Constant(
+                        TypeId(
+                            0,
+                        ),
+                        Int(
+                            0,
+                        ),
+                    ),
+                ),
+            },
+        },
+    ],
+    entry: 0,
+    return_block: None,
+    borrows: [],
+    move_records: [
+        MirMoveRecord {
+            place: Local {
+                local: 0,
+                projection: [],
+            },
+            ty: TypeId(
+                7,
+            ),
+            location: Location {
+                block: 0,
+                statement: 3,
+            },
+            terminal: false,
+            fact: Some(
+                FactId(
+                    0,
+                ),
+            ),
+        },
+        MirMoveRecord {
+            place: Local {
+                local: 2,
+                projection: [],
+            },
+            ty: TypeId(
+                7,
+            ),
+            location: Location {
+                block: 0,
+                statement: 7,
+            },
+            terminal: false,
+            fact: Some(
+                FactId(
+                    1,
+                ),
+            ),
+        },
+    ],
+    drop_records: [
+        MirDropRecord {
+            id: 0,
+            place: Local {
+                local: 3,
+                projection: [],
+            },
+            ty: TypeId(
+                7,
+            ),
+            location: Location {
+                block: 0,
+                statement: 8,
+            },
+            terminal: false,
+            fact: None,
+            retired: None,
+        },
+        MirDropRecord {
+            id: 1,
+            place: Local {
+                local: 1,
+                projection: [],
+            },
+            ty: TypeId(
+                7,
+            ),
+            location: Location {
+                block: 0,
+                statement: 11,
+            },
+            terminal: false,
+            fact: None,
+            retired: None,
+        },
+        MirDropRecord {
+            id: 2,
+            place: Local {
+                local: 3,
+                projection: [],
+            },
+            ty: TypeId(
+                7,
+            ),
+            location: Location {
+                block: 2,
+                statement: 18446744073709551615,
+            },
+            terminal: false,
+            fact: None,
+            retired: Some(
+                Unreachable,
+            ),
+        },
+        MirDropRecord {
+            id: 3,
+            place: Local {
+                local: 3,
+                projection: [],
+            },
+            ty: TypeId(
+                7,
+            ),
+            location: Location {
+                block: 2,
+                statement: 18446744073709551615,
+            },
+            terminal: false,
+            fact: None,
+            retired: Some(
+                Unreachable,
+            ),
+        },
+        MirDropRecord {
+            id: 4,
+            place: Local {
+                local: 1,
+                projection: [],
+            },
+            ty: TypeId(
+                7,
+            ),
+            location: Location {
+                block: 2,
+                statement: 18446744073709551615,
+            },
+            terminal: false,
+            fact: None,
+            retired: Some(
+                Unreachable,
+            ),
+        },
+        MirDropRecord {
+            id: 5,
+            place: Local {
+                local: 1,
+                projection: [],
+            },
+            ty: TypeId(
+                7,
+            ),
+            location: Location {
+                block: 2,
+                statement: 18446744073709551615,
+            },
+            terminal: false,
+            fact: None,
+            retired: Some(
+                Unreachable,
+            ),
+        },
+    ],
+    returns_struct: false,
+    return_type: Some(
+        TypeId(
+            0,
+        ),
+    ),
+    is_entry: false,
+    entry_priority: 4294967295,
+    opaque_types: [],
+    promoted: [],
+    coroutine_info: None,
+    typed_locals_count: 0,
+    borrow_source: [],
+    method_origins: {},
+}

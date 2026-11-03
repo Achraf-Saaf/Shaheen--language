@@ -61,8 +61,12 @@ impl std::fmt::Display for NameResolutionError {
         match self {
             NameResolutionError::NotFound(name) => write!(f, "Symbol '{}' not found", name),
             NameResolutionError::Ambiguous(name) => write!(f, "Symbol '{}' is ambiguous", name),
-            NameResolutionError::VisibilityDenied(name) => write!(f, "Symbol '{}' visibility denied", name),
-            NameResolutionError::AliasConflict(name) => write!(f, "Alias '{}' conflicts with existing symbol", name),
+            NameResolutionError::VisibilityDenied(name) => {
+                write!(f, "Symbol '{}' visibility denied", name)
+            }
+            NameResolutionError::AliasConflict(name) => {
+                write!(f, "Alias '{}' conflicts with existing symbol", name)
+            }
         }
     }
 }
@@ -192,11 +196,15 @@ impl NameResolver {
     /// Ok(ResolvedIdentifier) if found, Err(NameResolutionError) otherwise
     pub fn resolve(&self, identifier: &str) -> Result<ResolvedIdentifier, NameResolutionError> {
         // Look up in scope
-        let symbol_id = self.scope.lookup(identifier)
+        let symbol_id = self
+            .scope
+            .lookup(identifier)
             .ok_or_else(|| NameResolutionError::NotFound(identifier.to_string()))?;
 
         // Get symbol kind from symbol table
-        let kind = self.symbols.get_kind(symbol_id)
+        let kind = self
+            .symbols
+            .get_kind(symbol_id)
             .ok_or_else(|| NameResolutionError::NotFound(identifier.to_string()))?;
 
         // For now, assume public visibility
@@ -272,7 +280,10 @@ mod tests {
         let result = resolver.resolve("Nonexistent");
 
         assert!(result.is_err());
-        assert!(matches!(result.unwrap_err(), NameResolutionError::NotFound(_)));
+        assert!(matches!(
+            result.unwrap_err(),
+            NameResolutionError::NotFound(_)
+        ));
     }
 
     #[test]

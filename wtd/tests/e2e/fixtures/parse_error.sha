@@ -1,0 +1,5 @@
+// AO-E2E-SWEEP-01 witness: must fail before the ownership gate is ever reached,
+// so the instrument classifies it PRE-GATE rather than treating it as a tool failure.
+دالة رئيسي( {
+    اطبع(1)
+}

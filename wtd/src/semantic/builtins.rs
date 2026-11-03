@@ -10,6 +10,6 @@
 //! - Builtin function return type resolution
 
 pub use crate::builtin_registry::{
-    StdTraitMeta, StdTraitMethodMeta, builtin_ownership_signatures,
-    builtin_return_type_name, std_trait_metadata,
+    builtin_ownership_signatures, builtin_return_type_name, std_trait_metadata, StdTraitMeta,
+    StdTraitMethodMeta,
 };

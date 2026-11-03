@@ -12,42 +12,34 @@ use crate::semantic::ShahinType;
 
 use crate::semantic_arena::SemanticArena;
 
-
-
+#[derive(Clone, Copy)]
 struct LoopContext {
-
     break_target: BlockId,
 
     continue_target: BlockId,
 
+    /// Scope stack depth at the loop-body boundary. Break and continue must
+    /// close every body-local owner before transferring control outside it.
+    scope_depth: usize,
 }
-
-
 
 /// AST template for a generic function, saved for later specialization.
 
 struct GenericFnTemplate {
-
     params: Vec<NodeId>,
 
     body: NodeId,
 
     #[allow(dead_code)]
-
     type_params: Vec<NodeId>,
 
     /// Original function name SymbolId (for return type lookup during monomorphization)
-
     original_name: SymbolId,
-
 }
-
-
 
 /// AST template for a generic method, saved for later specialization.
 
 struct GenericMethodTemplate {
-
     struct_name: String,
 
     name: SymbolId,
@@ -57,43 +49,30 @@ struct GenericMethodTemplate {
     body: NodeId,
 
     #[allow(dead_code)]
-
     type_params: Vec<NodeId>,
-
 }
-
-
 
 /// Concrete type arguments that monomorphize one function.
 
 struct RequiredInstantiation {
-
     fn_key: String,
 
     /// TypeVar ID → concrete ShahinType (pre-built, no positional assumptions)
-
     typevar_map: HashMap<usize, ShahinType>,
 
     /// Cache key for dedup / graph node identity
-
     cache_key: String,
-
 }
-
-
 
 /// I8.7.2: Compiler instrumentation counters (debug builds only).
 
 /// Tracks key metrics for performance regression detection.
 
 #[cfg(debug_assertions)]
-
 #[derive(Clone, Debug, Default)]
 
 pub struct CompilerStats {
-
     /// Total number of generic instances created
-
     pub instances_created: usize,
 
     pub queue_pushes: usize,
@@ -109,10 +88,7 @@ pub struct CompilerStats {
     pub dep_graph_nodes: usize,
 
     pub dep_graph_edges: usize,
-
 }
-
-
 
 /// I8.6: Dependency graph for generic instantiations.
 
@@ -123,157 +99,104 @@ pub struct CompilerStats {
 /// provides topological ordering, and detects cycles.
 
 struct GenericInstanceGraph {
-
     /// Outgoing edges: node_cache_key → set of dependency cache_keys
-
     edges: HashMap<String, Vec<String>>,
 
     /// Incoming edges (reverse graph): node_cache_key → set of dependent cache_keys
-
     reverse_edges: HashMap<String, Vec<String>>,
-
 }
 
-
-
 impl GenericInstanceGraph {
-
     fn new() -> Self {
-
         GenericInstanceGraph {
-
             edges: HashMap::new(),
 
             reverse_edges: HashMap::new(),
-
         }
-
     }
-
-
 
     /// Register a dependency from `from` to `to`.
 
     fn add_dependency(&mut self, from: &str, to: &str) {
-
-        self.edges.entry(from.to_string())
-
+        self.edges
+            .entry(from.to_string())
             .or_insert_with(Vec::new)
-
             .push(to.to_string());
 
-        self.reverse_edges.entry(to.to_string())
-
+        self.reverse_edges
+            .entry(to.to_string())
             .or_insert_with(Vec::new)
-
             .push(from.to_string());
-
     }
-
-
 
     /// Return a topological ordering of the given nodes.
 
     /// Uses Kahn's algorithm. Returns `None` if a cycle is detected.
 
     fn topological_sort(&self, nodes: &[String]) -> Option<Vec<String>> {
-
         let mut in_degree: HashMap<&str, usize> = HashMap::new();
 
         for node in nodes {
-
             in_degree.entry(node).or_insert(0);
-
         }
 
         for (_from, tos) in &self.edges {
-
             for to in tos {
-
                 if in_degree.contains_key(to.as_str()) {
-
                     *in_degree.entry(to.as_str()).or_insert(0) += 1;
-
                 }
-
             }
-
         }
 
-
-
-        let mut queue: Vec<&str> = nodes.iter()
-
+        let mut queue: Vec<&str> = nodes
+            .iter()
             .filter(|n| *in_degree.get(n.as_str()).unwrap_or(&0) == 0)
-
             .map(|s| s.as_str())
-
             .collect();
 
         let mut sorted = Vec::new();
 
-
-
         while let Some(node) = queue.pop() {
-
             sorted.push(node.to_string());
 
             if let Some(tos) = self.edges.get(node) {
-
                 for to in tos {
-
                     if let Some(deg) = in_degree.get_mut(to.as_str()) {
-
                         *deg -= 1;
 
                         if *deg == 0 {
-
                             queue.push(to);
-
                         }
-
                     }
-
                 }
-
             }
-
         }
-
-
 
         if sorted.len() == nodes.len() {
-
             Some(sorted)
-
         } else {
-
             None
-
         }
-
     }
-
-
 
     /// Detect cycles in the given set of nodes.
 
     fn has_cycle(&self, nodes: &[String]) -> bool {
-
         self.topological_sort(nodes).is_none()
-
     }
-
 }
 
-
-
 pub struct ArenaToMir {
-
     var_map_stack: Vec<HashMap<SymbolId, LocalId>>,
 
-    /// Maps variable names to their TypeId (for type-aware MIR generation)
+    /// Locals introduced in each lexical scope. Popped scopes are folded into
+    /// their parent until an enclosing loop/function exit materializes drops.
+    scope_local_stack: Vec<Vec<LocalId>>,
 
+    /// Locals whose scope-exit Drop is already materialized in MIR.
+    scoped_drop_locals: std::collections::HashSet<LocalId>,
+
+    /// Maps variable names to their TypeId (for type-aware MIR generation)
     var_type_map: HashMap<SymbolId, TypeId>,
 
     loop_stack: Vec<LoopContext>,
@@ -281,7 +204,6 @@ pub struct ArenaToMir {
     /// AO-POST-AUDIT-02 Slice 2: diagnostics captured while lowering (e.g. an
     /// operator with no canonical `BinaryOp` mapping). Drained into the error
     /// list returned by `generate_mir`; never silently dropped.
-
     lower_errors: Vec<String>,
 
     next_local_id: usize,
@@ -293,18 +215,15 @@ pub struct ArenaToMir {
     number_type: Option<TypeId>,
 
     /// Tracks struct SymbolId → struct name string for lookup
-
     struct_names: HashMap<SymbolId, String>,
 
     /// Maps mangled method name "StructName#method" → return TypeId (legacy String-based)
-
     method_return_types: HashMap<String, TypeId>,
 
     /// I11.0.5 Phase 4.4A.3: Canonical identity-based method return types
     method_return_types_by_id: HashMap<crate::symbol_identity::FunctionId, TypeId>,
 
     /// Maps function name → return TypeId for regular function calls (legacy String-based)
-
     fn_return_types: HashMap<String, TypeId>,
 
     /// I11.0.5 Phase 4.4A.3: Canonical identity-based function return types
@@ -321,7 +240,6 @@ pub struct ArenaToMir {
     current_fn_return_type: Option<TypeId>,
 
     /// Maps mangled method name to receiver kind (for mutability tracking)
-
     pub method_receiver_kinds: HashMap<String, crate::ast::Receiver>,
 
     /// Cache: SemanticArena TypeId → MIR TypeId.
@@ -331,44 +249,38 @@ pub struct ArenaToMir {
     /// The ShahinType bridge is internal; lowering sites never see it.
 
     #[allow(dead_code)]
-
     sem_to_mir: HashMap<crate::semantic_arena::TypeId, TypeId>,
 
     /// Templates for generic functions (Phase C monomorphization) (legacy String-based)
-
     generic_fn_templates: HashMap<String, GenericFnTemplate>,
 
     /// I11.0.5 Phase 4.4A.3: Canonical identity-based generic function templates
     generic_fn_templates_by_id: HashMap<crate::symbol_identity::FunctionId, GenericFnTemplate>,
 
     /// Templates for generic methods (Phase C monomorphization) (legacy String-based)
-
     generic_method_templates: HashMap<String, GenericMethodTemplate>,
 
     /// I11.0.5 Phase 4.4A.3: Canonical identity-based generic method templates
-    generic_method_templates_by_id: HashMap<crate::symbol_identity::FunctionId, GenericMethodTemplate>,
+    generic_method_templates_by_id:
+        HashMap<crate::symbol_identity::FunctionId, GenericMethodTemplate>,
 
     /// Required instantiations collected from SemanticArena (Phase C)
 
     /// I8.5: VecDeque enables work-queue style monomorphization.
-
     required_instantiations: VecDeque<RequiredInstantiation>,
 
     /// I8.4: Instance cache — maps cache_key → index into required_instantiations (legacy String-based)
-
     instantiation_cache: HashMap<String, usize>,
 
     /// I11.0.5 Phase 4.4A.3: Canonical identity-based instantiation cache
     instantiation_cache_by_id: HashMap<crate::symbol_identity::FunctionId, usize>,
 
     /// I8.6: Dependency graph for generic instantiations
-
     instance_graph: GenericInstanceGraph,
 
     /// I8.7.2: Compiler instrumentation counters (debug builds)
 
     #[cfg(debug_assertions)]
-
     pub stats: CompilerStats,
 
     /// Maps (fn_name, concrete_types) → mangled name (Phase C)
@@ -378,25 +290,20 @@ pub struct ArenaToMir {
     /// Current type parameter mapping during specialization (Phase D)
 
     /// Maps TypeVar ID → concrete ShahinType during monomorphization.
-
     current_type_mapping: HashMap<usize, ShahinType>,
 
     /// Instantiated struct types from the arena path
 
     #[allow(dead_code)]
-
     instantiated_struct_types_map: HashMap<String, TypeId>,
 
     /// Closure function counter (for generating unique closure names)
-
     closure_counter: usize,
 
     /// Closure functions collected during lowering
-
     pub closure_functions: Vec<MirFunction>,
 
     /// Default MIR for trait methods, keyed by "TraitName@method" (legacy String-based)
-
     pub default_trait_mirs: HashMap<String, MirFunction>,
 
     /// I11.0.5 Phase 4.4A.3: Canonical identity-based default trait MIRs
@@ -405,17 +312,70 @@ pub struct ArenaToMir {
     /// Authoritative trait registry attached by the driver before lowering
     authoritative_registry: Option<crate::type_inference::trait_registry::TraitRegistry>,
 
+    /// The binding place offered to a direct call initialiser, keyed by the
+    /// call's node id. A call lowered on its own materialises a temporary
+    /// owner; copying that temporary into the binding gave the program two
+    /// owners of one buffer and the scope sweep freed both (double free across
+    /// the call boundary). Handing the binding's own slot to the call as its
+    /// destination means the binding is the single owner from the start.
+    call_dest_hint: Option<(NodeId, LocalId)>,
+
+    /// Names the source program declares as functions, collected by the
+    /// `generate_mir` pre-pass so it is complete before any body is lowered.
+    /// Used to tell a real user-defined function apart from a builtin that the
+    /// semantic registry happens to answer for the same spelling: the semantic
+    /// function registry has no provenance, so it cannot make that
+    /// distinction at a call site.
+    declared_fn_names: std::collections::HashSet<String>,
 }
 
+/// AO-ARENA-GENERIC-PRINT-01.
+///
+/// The arena pipeline has no print statement. The front end rewrites every
+/// `PrintStatement` into a call expression whose callee is the interned
+/// display keyword, so display lowers as an ordinary named call and the
+/// name-based runtime table decides the callee. That table freezes the generic
+/// display keyword on a single runtime function whatever the argument is,
+/// while the legacy pipeline lowers the same statement to a call whose callee
+/// is the sentinel `Constant::Int(-1)` and lets the IR backend pick the
+/// runtime function from the argument's resolved type.
+///
+/// This recognises the generic display keyword so the arena can emit the same
+/// sentinel and share that one dispatch. It deliberately does not cover the
+/// type-specific display forms: those names carry their own runtime function
+/// and are already right.
+fn is_generic_display_name(name: &str) -> bool {
+    matches!(name, "اطبع")
+}
 
+/// The argument types the display dispatch can resolve a callee for: the
+/// primitives with a runtime printing function. Anything else (an aggregate, a
+/// trait object, an unresolved type) keeps the behaviour it has today, so the
+/// change is confined to the calls that were being mis-routed.
+fn is_displayable_primitive(ty: &ShahinType) -> bool {
+    matches!(
+        ty,
+        ShahinType::Number
+            | ShahinType::Int32
+            | ShahinType::Int64
+            | ShahinType::Float
+            | ShahinType::Float32
+            | ShahinType::Float64
+            | ShahinType::Str
+            | ShahinType::Boolean
+            | ShahinType::Char
+            | ShahinType::Byte
+    )
+}
 
 impl ArenaToMir {
-
     pub fn new(semantic: &SemanticArena) -> Self {
-
         ArenaToMir {
-
             var_map_stack: vec![HashMap::new()],
+
+            scope_local_stack: vec![Vec::new()],
+
+            scoped_drop_locals: std::collections::HashSet::new(),
 
             var_type_map: HashMap::new(),
 
@@ -471,7 +431,6 @@ impl ArenaToMir {
             instance_graph: GenericInstanceGraph::new(),
 
             #[cfg(debug_assertions)]
-
             stats: CompilerStats::default(),
 
             current_type_mapping: HashMap::new(),
@@ -489,8 +448,10 @@ impl ArenaToMir {
 
             authoritative_registry: None,
 
-        }
+            call_dest_hint: None,
 
+            declared_fn_names: std::collections::HashSet::new(),
+        }
     }
 
     pub fn set_authoritative_registry(
@@ -512,8 +473,6 @@ impl ArenaToMir {
         keys
     }
 
-
-
     /// Create a reference-to-TypeId in MIR's type system.
 
     /// A2.3.6: Looks up the Ref type directly from SemanticArena.
@@ -521,7 +480,6 @@ impl ArenaToMir {
     /// No intern_type() call — the Arena TypeId IS the MIR TypeId.
 
     fn ref_type_of(
-
         &mut self,
 
         semantic: &crate::semantic_arena::SemanticArena,
@@ -529,20 +487,13 @@ impl ArenaToMir {
         inner: TypeId,
 
         is_mut: bool,
-
     ) -> TypeId {
-
         // Look up the Ref type directly from SemanticArena
 
         let kind = crate::semantic_arena::ArenaTypeKind::Ref(inner, is_mut);
 
-        semantic.find_type_id_by_kind(&kind)
-
-            .unwrap_or(TypeId(0)) // Fallback to Void
-
+        semantic.find_type_id_by_kind(&kind).unwrap_or(TypeId(0)) // Fallback to Void
     }
-
-
 
     /// Translate a SemanticArena TypeId to a MIR TypeId.
 
@@ -551,39 +502,29 @@ impl ArenaToMir {
     /// No conversion or interning needed — the Arena TypeId IS the MIR TypeId.
 
     fn mir_type_id_of(
-
         &mut self,
 
         _semantic: &crate::semantic_arena::SemanticArena,
 
         sem_tid: crate::semantic_arena::TypeId,
-
     ) -> TypeId {
-
         // A2.3.6: Identity — no intern_type() call needed.
 
         // The Arena TypeId is the canonical MIR TypeId.
 
         sem_tid
-
     }
 
-
-
     pub fn map_semantic_type(
-
         &mut self,
 
         semantic: &crate::semantic_arena::SemanticArena,
 
         arena_type_id: crate::semantic_arena::TypeId,
-
     ) -> ShahinType {
-
         let kind = &semantic.types[arena_type_id.0];
 
         match kind {
-
             crate::semantic_arena::ArenaTypeKind::Number => ShahinType::Number,
 
             crate::semantic_arena::ArenaTypeKind::Float => ShahinType::Float,
@@ -607,117 +548,93 @@ impl ArenaToMir {
             crate::semantic_arena::ArenaTypeKind::Void => ShahinType::Void,
 
             crate::semantic_arena::ArenaTypeKind::Function(params, ret) => {
-
                 let mapped_params = params
-
                     .iter()
-
                     .map(|p| self.map_semantic_type(semantic, *p))
-
                     .collect();
 
                 let mapped_ret = self.map_semantic_type(semantic, *ret);
 
                 ShahinType::Function(mapped_params, Box::new(mapped_ret))
+            }
 
+            crate::semantic_arena::ArenaTypeKind::UnsafeFunction(params, ret) => {
+                let mapped_params = params
+                    .iter()
+                    .map(|p| self.map_semantic_type(semantic, *p))
+                    .collect();
+                let mapped_ret = self.map_semantic_type(semantic, *ret);
+                ShahinType::UnsafeFunction(mapped_params, Box::new(mapped_ret))
             }
 
             crate::semantic_arena::ArenaTypeKind::Future(inner) => {
-
                 let mapped = self.map_semantic_type(semantic, *inner);
 
                 ShahinType::Future(Box::new(mapped))
-
             }
 
             crate::semantic_arena::ArenaTypeKind::Array(inner, size) => {
-
                 let mapped = self.map_semantic_type(semantic, *inner);
 
                 ShahinType::Array(Box::new(mapped), size.clone())
-
             }
 
             crate::semantic_arena::ArenaTypeKind::Pointer(inner) => {
-
                 let mapped = self.map_semantic_type(semantic, *inner);
 
                 ShahinType::Pointer(Box::new(mapped))
-
             }
 
             crate::semantic_arena::ArenaTypeKind::Ref(inner, is_mut) => {
-
                 let mapped = self.map_semantic_type(semantic, *inner);
 
                 ShahinType::Ref(Box::new(mapped), *is_mut)
-
             }
 
             crate::semantic_arena::ArenaTypeKind::Optional(inner) => {
-
                 let mapped = self.map_semantic_type(semantic, *inner);
 
                 ShahinType::Optional(Box::new(mapped))
-
             }
 
             crate::semantic_arena::ArenaTypeKind::Struct(sym, fields) => {
-
                 let name = self.sym_str(*sym);
 
                 let mapped_fields = fields
-
                     .iter()
-
                     .map(|(f_sym, f_ty)| {
-
                         (
-
                             self.sym_str(*f_sym),
-
                             self.map_semantic_type(semantic, *f_ty),
-
                         )
-
                     })
-
                     .collect();
 
                 ShahinType::Struct(name, mapped_fields)
-
             }
 
             crate::semantic_arena::ArenaTypeKind::Enum(sym, _) => {
-
                 // Simplified enum mapping for now (since EnumVariantInfo isn't fully mapped)
 
                 let name = self.sym_str(*sym);
 
                 ShahinType::Enum(name, Vec::new())
-
             }
 
             crate::semantic_arena::ArenaTypeKind::EnumVariant(enum_sym, var_sym) => {
-
                 let enum_name = self.sym_str(*enum_sym);
 
                 let var_name = self.sym_str(*var_sym);
 
                 ShahinType::EnumVariant(enum_name, var_name)
-
             }
 
             crate::semantic_arena::ArenaTypeKind::TypeVar(id) => {
-
                 // During monomorphization, substitute with the concrete type from current_type_mapping
 
                 if let Some(concrete) = self.current_type_mapping.get(id) {
-
                     concrete.clone()
-
                 } else {
-
                     // Phase 2 (template collection): mapping is empty, TypeVars kept as-is
 
                     // Phase 5 (monomorphization): every TypeVar must be resolvable
@@ -735,21 +652,15 @@ impl ArenaToMir {
                     );
 
                     ShahinType::TypeVar(*id)
-
                 }
-
             }
 
             crate::semantic_arena::ArenaTypeKind::Generic(sym, args) => {
-
                 let name = self.sym_str(*sym);
 
                 let mapped_args: Vec<ShahinType> = args
-
                     .iter()
-
                     .map(|a| self.map_semantic_type(semantic, *a))
-
                     .collect();
 
                 // After substitution, if all args are concrete, this is a concrete generic type.
@@ -757,7 +668,6 @@ impl ArenaToMir {
                 // Phase F will resolve these to concrete struct types during call/struct lowering.
 
                 ShahinType::Generic(name, mapped_args)
-
             }
 
             crate::semantic_arena::ArenaTypeKind::Send => ShahinType::Send,
@@ -765,19 +675,15 @@ impl ArenaToMir {
             crate::semantic_arena::ArenaTypeKind::Sync => ShahinType::Sync,
 
             crate::semantic_arena::ArenaTypeKind::Region(inner) => {
-
                 let mapped = self.map_semantic_type(semantic, *inner);
 
                 ShahinType::Region(Box::new(mapped))
-
             }
 
             crate::semantic_arena::ArenaTypeKind::TraitObject(sym) => {
-
                 let name = self.sym_str(*sym);
 
                 ShahinType::TraitObject(name)
-
             }
 
             crate::semantic_arena::ArenaTypeKind::Result(_ok_id, _err_id) => {
@@ -786,133 +692,297 @@ impl ArenaToMir {
             }
 
             crate::semantic_arena::ArenaTypeKind::Unknown => ShahinType::Unknown,
-
         }
-
     }
-
-
 
     fn number_type(&self) -> TypeId {
-
-        self.number_type.expect("init_primitive_types must be called from generate_mir before number_type is used")
-
+        self.number_type.expect(
+            "init_primitive_types must be called from generate_mir before number_type is used",
+        )
     }
-
-
 
     /// Initialize primitive TypeIds from SemanticArena.
 
     /// A2.3.6: No intern_type() calls — Arena TypeId IS the MIR TypeId.
 
     fn init_primitive_types(&mut self, semantic: &crate::semantic_arena::SemanticArena) {
-
         // Capture number_type for MIR default uses
 
-        if let Some(sem_tid) = semantic.find_type_id_by_kind(&crate::semantic_arena::ArenaTypeKind::Number) {
-
+        if let Some(sem_tid) =
+            semantic.find_type_id_by_kind(&crate::semantic_arena::ArenaTypeKind::Number)
+        {
             self.number_type = Some(sem_tid);
-
         } else {
-
             // Unreachable in production — primitives are always registered
 
             self.number_type = Some(TypeId(0));
-
         }
-
     }
-
-
 
     fn pool(&self) -> &InternPool {
-
         unsafe { &*self.pool }
-
     }
-
-
 
     fn semantic(&self) -> &SemanticArena {
-
         unsafe { &*self.semantic }
-
     }
-
-
 
     fn shahin_type_of(&self, type_id: TypeId) -> Option<ShahinType> {
-
         self.semantic().type_id_to_shahin_type_opt(type_id)
-
     }
-
-
 
     fn sym_str(&self, sym: SymbolId) -> String {
-
         self.pool().get(sym).to_string()
-
     }
-
-
 
     fn pool_str_intern(&self, s: &str) -> SymbolId {
-
         unsafe { &mut *(self.pool as *mut InternPool) }.intern(s)
-
     }
-
-
 
     fn enter_scope(&mut self) {
-
         self.var_map_stack.push(HashMap::new());
-
+        self.scope_local_stack.push(Vec::new());
     }
-
-
 
     fn exit_scope(&mut self) {
-
         self.var_map_stack.pop();
-
-    }
-
-
-
-    fn define_var(&mut self, name: SymbolId, id: LocalId) {
-
-        if let Some(scope) = self.var_map_stack.last_mut() {
-
-            scope.insert(name, id);
-
+        if let Some(locals) = self.scope_local_stack.pop() {
+            if let Some(parent) = self.scope_local_stack.last_mut() {
+                for local in locals {
+                    if !self.scoped_drop_locals.contains(&local) && !parent.contains(&local) {
+                        parent.push(local);
+                    }
+                }
+            }
         }
-
     }
 
+    /// The place a block's `Return` terminator consumes when that place is a
+    /// local. The projection may be empty (a whole local leaves the function) or
+    /// a field path (a sub-place escape such as `ارجع ه.س`).
+    fn returned_place(mir: &MirFunction, block: BlockId) -> Option<(LocalId, Vec<Projection>)> {
+        match &mir.blocks.get(block)?.terminator {
+            Terminator::Return {
+                value: Some(Operand::Move(_, place) | Operand::Copy(_, place)),
+            } => match place {
+                Place::Local { local, projection } => Some((*local, projection.clone())),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
 
+    /// AO-ARENA-LOOP-PROJ-RETURN-01: the owners a destruction sweep must still
+    /// destroy when the terminator escapes a SUB-PLACE of `local`.
+    ///
+    /// A projected return transfers one field, not the aggregate it sits in.
+    /// Destroying the aggregate on that path releases the escaping sub-place
+    /// before the terminator consumes it, so the arena's own MIR carries a real
+    /// use-after-release — the gate reports `DBLFREE-RELEASE-U1` while the
+    /// legacy path accepts the same source (continuation 64.3, 64.5). Excluding
+    /// the root wholesale instead, which is what the function-end LIFO sweep did,
+    /// is the mirror image of the same granularity error: every sibling owner of
+    /// that aggregate is then silently never destroyed.
+    ///
+    /// The walk therefore descends the escape path and collects, at each level,
+    /// the fields that are NOT on that path and whose own type needs drop. It
+    /// returns `None` rather than guessing when a step is not a field projection
+    /// (index/downcast/subslice), a layout on the way is not registered, or a
+    /// field type cannot be resolved: the caller keeps its current behaviour and
+    /// the ownership gate stays in charge.
+    ///
+    /// Field identity is read from the semantic registry, not
+    /// `MirFunction::struct_layouts`: that map is materialised by
+    /// `attach_struct_layouts_from_arena` AFTER lowering, so during the sweeps
+    /// below it is still empty. The registry is the same source both the
+    /// projection indices and the layouts come from, and
+    /// `commit_drop_schedule` re-resolves a projected drop's recorded type from
+    /// the layouts once they exist.
+    fn siblings_around_escape(
+        &self,
+        root_ty: TypeId,
+        local: LocalId,
+        path: &[Projection],
+    ) -> Option<Vec<(Place, TypeId)>> {
+        use crate::semantic_arena::ArenaTypeKind;
 
-    fn lookup_var(&self, name: SymbolId) -> Option<LocalId> {
+        let mut out: Vec<(Place, TypeId)> = Vec::new();
+        let mut prefix: Vec<Projection> = Vec::new();
+        let mut ty = root_ty;
 
-        for scope in self.var_map_stack.iter().rev() {
+        for step in path {
+            let Projection::Field(index) = step else {
+                return None;
+            };
+            let fields = match self.semantic().lookup_type_by_id(ty) {
+                Some(ArenaTypeKind::Struct(_, fields)) => fields.clone(),
+                _ => return None,
+            };
+            let escaped = *index as usize;
+            let (_, escaped_field_ty) = fields.get(escaped)?;
 
-            if let Some(&id) = scope.get(&name) {
-
-                return Some(id);
-
+            for (ordinal, (_, field_ty_id)) in fields.iter().enumerate() {
+                if ordinal == escaped {
+                    continue;
+                }
+                let field_ty = self.shahin_type_of(*field_ty_id)?;
+                if !Self::type_needs_drop_static(&field_ty) {
+                    continue;
+                }
+                let mut projection = prefix.clone();
+                projection.push(Projection::Field(ordinal as FieldId));
+                out.push((
+                    Place::Local {
+                        local,
+                        projection,
+                    },
+                    *field_ty_id,
+                ));
             }
 
+            prefix.push(Projection::Field(escaped as FieldId));
+            ty = *escaped_field_ty;
+        }
+
+        Some(out)
+    }
+
+    /// Materialize lexical-scope destruction on the path leaving that scope.
+    /// This is used at loop-body exits so a body-local owner is destroyed on
+    /// each entered iteration, never on the condition-to-exit edge (zero runs).
+    fn drop_scope_locals(&mut self, mir: &mut MirFunction, block: BlockId, depth: usize) {
+        let mut seen = std::collections::HashSet::new();
+        let locals: Vec<LocalId> = self
+            .scope_local_stack
+            .iter()
+            .skip(depth)
+            .flat_map(|scope| scope.iter().copied())
+            .filter(|local| seen.insert(*local))
+            .collect();
+
+        for local_id in locals.into_iter().rev() {
+            let Some(decl) = mir.locals.get(local_id) else {
+                continue;
+            };
+            let ty = decl.ty;
+            let needs_drop = self
+                .shahin_type_of(ty)
+                .map_or(false, |ty| Self::type_needs_drop_static(&ty));
+
+            // A ReturnStatement has already swept this scope while excluding
+            // its returned operand. Do not re-introduce a Drop for that owner:
+            // the return terminator is the consuming transfer and the value
+            // must remain alive until the caller receives it. This applies to
+            // every lexical-scope cleanup (loop bodies, branches and match arms).
+            //
+            // The exclusion is sub-place aware (AO-ARENA-LOOP-PROJ-RETURN-01):
+            // when the terminator escapes `ه.حقل`, the sweep must not destroy `ه`
+            // as a whole — that releases the escaping field first — but it must
+            // still destroy the sibling owners the escape does not transfer.
+            let escape = Self::returned_place(mir, block)
+                .filter(|(returned, _)| *returned == local_id)
+                .map(|(_, projection)| projection);
+            let is_whole_return = escape.as_ref().map_or(false, |path| path.is_empty());
+            let sibling_plan = match &escape {
+                Some(path) if !path.is_empty() => {
+                    self.siblings_around_escape(ty, local_id, path)
+                }
+                _ => None,
+            };
+
+            let already_dropped_here = mir.blocks.get(block).map_or(false, |bb| {
+                bb.instructions.iter().any(|instruction| {
+                    matches!(
+                        instruction,
+                        Instruction::Drop(Place::Local { local, projection }, _)
+                            if *local == local_id && projection.is_empty()
+                    )
+                })
+            });
+
+            if needs_drop && !already_dropped_here && !is_whole_return {
+                let destructions: Vec<(Place, TypeId)> = match sibling_plan {
+                    Some(plan) => plan,
+                    None => vec![(Place::local_only(local_id), ty)],
+                };
+
+                for (place, placed_ty) in destructions {
+                    let statement = mir.blocks.get(block).map_or(0, |bb| bb.instructions.len());
+                    let drop_id = mir.drop_records.len();
+                    if let Some(bb) = mir.blocks.get_mut(block) {
+                        bb.push_instruction(Instruction::Drop(place.clone(), drop_id));
+                    }
+                    mir.drop_records.push(MirDropRecord {
+                        id: drop_id,
+                        place,
+                        ty: placed_ty,
+                        location: Location { block, statement },
+                        terminal: false,
+                        fact: None,
+                        retired: None,
+                    });
+                }
+            }
+
+            let has_storage_live = mir.blocks.iter().any(|bb| {
+                bb.instructions
+                    .iter()
+                    .any(|instruction| matches!(instruction, Instruction::StorageLive(id) if *id == local_id))
+            });
+            let has_storage_dead_here = mir.blocks.get(block).map_or(false, |bb| {
+                bb.instructions
+                    .iter()
+                    .any(|instruction| matches!(instruction, Instruction::StorageDead(id) if *id == local_id))
+            });
+            if has_storage_live && !has_storage_dead_here && escape.is_none() {
+                if let Some(bb) = mir.blocks.get_mut(block) {
+                    bb.push_instruction(Instruction::StorageDead(local_id));
+                }
+            }
+
+            self.scoped_drop_locals.insert(local_id);
+        }
+    }
+
+    fn define_var(&mut self, name: SymbolId, id: LocalId) {
+        if let Some(scope) = self.var_map_stack.last_mut() {
+            scope.insert(name, id);
+        }
+        if let Some(scope) = self.scope_local_stack.last_mut() {
+            if !scope.contains(&id) {
+                scope.push(id);
+            }
+        }
+    }
+
+    fn lookup_var(&self, name: SymbolId) -> Option<LocalId> {
+        for scope in self.var_map_stack.iter().rev() {
+            if let Some(&id) = scope.get(&name) {
+                return Some(id);
+            }
         }
 
         None
-
     }
 
-
+    /// The `TypeId` a cast target denotes: the arena's own id for it, else the
+    /// base name with the pointer form re-applied. Returns `None` when the
+    /// spelling is unknown (never a guessed type).
+    fn cast_target_type_id(
+        &self,
+        semantic: &crate::semantic_arena::SemanticArena,
+        target: crate::intern::NodeId,
+        _is_unsafe: bool,
+    ) -> Option<TypeId> {
+        semantic.type_of(target).filter(|tid| {
+            !matches!(
+                semantic.types.get(tid.0),
+                Some(crate::semantic_arena::ArenaTypeKind::Unknown) | None
+            )
+        })
+    }
 
     fn fresh_local_typed(&mut self, mir: &mut MirFunction, ty: TypeId) -> LocalId {
-
         mir.typed_locals_count += 1;
 
         let id = self.next_local_id;
@@ -922,13 +992,29 @@ impl ArenaToMir {
         mir.add_local(ty, Mutability::Immutable, None);
 
         id
-
     }
 
+    /// A source-level binding carries its name so the validator can apply the
+    /// defined-default contract (continuation 32): a named slot is zeroed by
+    /// the IR prologue, a compiler temporary is not.
+    fn fresh_local_typed_named(
+        &mut self,
+        mir: &mut MirFunction,
+        ty: TypeId,
+        name: String,
+    ) -> LocalId {
+        mir.typed_locals_count += 1;
 
+        let id = self.next_local_id;
+
+        self.next_local_id += 1;
+
+        mir.add_local(ty, Mutability::Immutable, Some(name));
+
+        id
+    }
 
     fn drop_all_active_locals(
-
         &self,
 
         mir: &mut MirFunction,
@@ -936,73 +1022,241 @@ impl ArenaToMir {
         block: BlockId,
 
         exclude: Option<&Operand>,
-
     ) {
-
         let total = mir.locals.len();
+        let n = mir.blocks.len();
+
+        // B5: every `StorageDead` must be paired with a preceding
+        // `StorageLive`. Expression lowering creates temporary locals and
+        // assigns them without a `StorageLive`, so the LIFO sweep used to emit
+        // a `StorageDead` for a local that was never live — the split-borrow
+        // fixture reported `StorageLive count (3) differs from StorageDead
+        // count (6)`. Count the markers already present per local and only
+        // emit a `StorageDead` while the local still has an unmatched
+        // `StorageLive`.
+        //
+        // Continuation 39: a `Drop` is a USE of the slot, so the slot has to
+        // hold a value on the paths that arrive here. Scanning the whole
+        // function for writes made a temporary written only in a sibling
+        // branch live at this point — the `Result` arm of `اذا` that
+        // constructs its value in one block and returns it there was
+        // destroyed at the end of the other block, and the validator reported
+        // `Local 3 read before being assigned at b1:2`. A slot has a value
+        // here only when a block that can REACH `block` writes it or opens it;
+        // a write on a branch that cannot get here cannot have happened.
+        //
+        // ONE pass collects all of it — the global live/dead counters, the
+        // slots each block gives a value, and the CFG predecessor edges — so
+        // the reachability filter is a traversal and not a second scan of the
+        // function. The arena stress project budgets that: a second scan
+        // doubled the sweep and pushed project P2 past its 20 s budget.
+        let mut live_count = vec![0usize; total];
+        let mut dead_count = vec![0usize; total];
+        // Per block: slots this block makes hold a value, as (local, is a
+        // whole-place write). A `StorageLive` opens a slot but does not write
+        // it, so it counts for the drop but never for the parameter rule.
+        let mut block_opens: Vec<Vec<(usize, bool)>> = vec![Vec::new(); n];
+        let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); n];
+
+        for (idx, blk) in mir.blocks.iter().enumerate() {
+            for ins in &blk.instructions {
+                match ins {
+                    Instruction::StorageLive(id) if (*id as usize) < total => {
+                        live_count[*id as usize] += 1;
+                        block_opens[idx].push((*id as usize, false));
+                    }
+                    Instruction::StorageDead(id) if (*id as usize) < total => {
+                        dead_count[*id as usize] += 1;
+                    }
+                    Instruction::Assign(Place::Local { local, projection }, _)
+                        if (*local as usize) < total =>
+                    {
+                        block_opens[idx].push((*local as usize, projection.is_empty()));
+                    }
+                    _ => {}
+                }
+            }
+            if let Terminator::Call {
+                destination: Some((Place::Local { local, projection }, _)),
+                ..
+            } = &blk.terminator
+            {
+                if (*local as usize) < total {
+                    block_opens[idx].push((*local as usize, projection.is_empty()));
+                }
+            }
+            // Successors come from the validator's own edge function, so the
+            // lowering and the validation cannot disagree about the CFG.
+            for target in crate::mir_validator::terminator_targets(&blk.terminator) {
+                if target < n {
+                    predecessors[target].push(idx);
+                }
+            }
+        }
+
+        // Reverse traversal from `block`: every block that can arrive here.
+        let mut reaching = vec![false; n];
+        let mut queue = VecDeque::new();
+        if block < n {
+            reaching[block] = true;
+            queue.push_back(block);
+        }
+        while let Some(idx) = queue.pop_front() {
+            for &p in &predecessors[idx] {
+                if !reaching[p] {
+                    reaching[p] = true;
+                    queue.push_back(p);
+                }
+            }
+        }
+
+        // Any write (whole place or a projection of it) or `StorageLive` on a
+        // reaching block gives the sweep a value to destroy. A parameter slot
+        // is CALLER memory (continuation 20): it is the callee's to destroy
+        // only once the callee rewrites it wholesale.
+        let mut has_value = vec![false; total];
+        let mut param_written = vec![false; total];
+        for (idx, opens) in block_opens.iter().enumerate() {
+            if !reaching[idx] {
+                continue;
+            }
+            for &(local, whole) in opens {
+                if !has_value[local] {
+                    has_value[local] = true;
+                }
+                if whole && !param_written[local] {
+                    param_written[local] = true;
+                }
+            }
+        }
+
+        // AO-ARENA-LOOP-PROJ-RETURN-01 (mirror half of the scope sweep): a
+        // projected return used to exclude its whole root local from this sweep,
+        // so every sibling owner of that aggregate left the function never
+        // destroyed — a silent destruction loss. Plan the sibling destruction
+        // while `mir` is still readable, then let the sweep below destroy them.
+        // An unresolvable plan keeps today's exclusion rather than guessing, so
+        // no source that used to compile starts being mis-destroyed here.
+        let mut escape_plan: Option<(LocalId, Vec<(Place, TypeId)>)> = None;
+        if let Some(Operand::Move(_, place) | Operand::Copy(_, place)) = exclude {
+            if let Place::Local { local, projection } = place {
+                if !projection.is_empty() {
+                    if let Some(decl) = mir.locals.get(*local) {
+                        let root_ty = decl.ty;
+                        if let Some(plan) =
+                            self.siblings_around_escape(root_ty, *local, projection)
+                        {
+                            escape_plan = Some((*local, plan));
+                        }
+                    }
+                }
+            }
+        }
 
         if let Some(b) = mir.blocks.get_mut(block) {
-
             for local_id in (0..total).rev() {
-
                 let mut is_excluded = false;
+                let mut is_returned_whole_local = false;
+
+                let has_plan_here = escape_plan
+                    .as_ref()
+                    .map_or(false, |(planned, _)| *planned == local_id);
 
                 if let Some(Operand::Copy(_, p) | Operand::Move(_, p)) = exclude {
-
                     if p.local() == local_id {
-
-                        is_excluded = true;
-
+                        // A whole local returned by the terminator must stay
+                        // live until that terminator consumes it.
+                        is_returned_whole_local = p.projection().is_empty();
+                        // A projected return is excluded only when its sibling
+                        // plan could not be resolved; otherwise the root stays
+                        // in the sweep and the plan destroys exactly the
+                        // transferred field's siblings.
+                        is_excluded = is_returned_whole_local || !has_plan_here;
                     }
+                }
 
+                // No path to this block produces a value in the slot: there is
+                // nothing to destroy here (destroying it anyway reads an
+                // uninitialised local).
+                if !has_value[local_id] {
+                    is_excluded = true;
+                }
+
+                // A lexical scope exit (notably a loop-body exit) already
+                // materialized this local's Drop on every exit edge.
+                if self.scoped_drop_locals.contains(&local_id) {
+                    is_excluded = true;
+                }
+
+                // Never destroy a parameter slot: it is CALLER memory
+                // (continuation 20) unless the callee rewrites it wholesale.
+                // A declaration without an initialiser is zero-initialised by
+                // the IR prologue (continuation 32), so dropping it is a
+                // defined null release.
+                if local_id < mir.param_count && !param_written[local_id] {
+                    is_excluded = true;
                 }
 
                 if !is_excluded {
-
                     let decl = &mir.locals[local_id];
 
-                    let needs_drop = self.shahin_type_of(decl.ty)
-
+                    let needs_drop = self
+                        .shahin_type_of(decl.ty)
                         .map_or(false, |ty| Self::type_needs_drop_static(&ty));
 
                     if needs_drop {
+                        let destructions: Vec<(Place, TypeId)> = if has_plan_here {
+                            escape_plan
+                                .as_ref()
+                                .map(|(_, plan)| plan.clone())
+                                .unwrap_or_default()
+                        } else {
+                            vec![(Place::local_only(local_id), decl.ty)]
+                        };
 
-                        let place = Place::local_only(local_id);
+                        for (place, placed_ty) in destructions {
+                            let statement = b.instructions.len();
 
-                        let statement = b.instructions.len();
+                            let drop_id = mir.drop_records.len();
 
-                        b.push_instruction(Instruction::Drop(place.clone()));
+                            b.push_instruction(Instruction::Drop(place.clone(), drop_id));
 
-                        // S6 (AC-DROP-I-1/2, INV-D-I-1): carrier-only append —
-                        // the LIFO sweep, its order and every emitted `Drop`
-                        // instruction are byte-unchanged. The record is the
-                        // scheduling evidence for OGA-DROP; it never changes
-                        // codegen.
+                            // S6 (AC-DROP-I-1/2, INV-D-I-1): carrier-only append —
+                            // the LIFO sweep, its order and every emitted `Drop`
+                            // instruction are byte-unchanged. The record is the
+                            // scheduling evidence for OGA-DROP; it never changes
+                            // codegen.
 
-                        mir.drop_records.push(MirDropRecord {
+                            mir.drop_records.push(MirDropRecord {
+                                id: drop_id,
 
-                            place,
+                                place,
 
-                            ty: decl.ty,
+                                ty: placed_ty,
 
-                            location: Location { block, statement },
+                                location: Location { block, statement },
 
-                            terminal: false,
+                                terminal: false,
 
-                            fact: None,
+                                fact: None,
 
-                        });
-
+                                retired: None,
+                            });
+                        }
                     }
-
                 }
 
-                b.push_instruction(Instruction::StorageDead(local_id));
-
+                // B5: only close a local that was actually opened. A temporary
+                // with no `StorageLive` must not contribute an unmatched
+                // `StorageDead`.
+                if live_count[local_id] > dead_count[local_id]
+                    && !is_returned_whole_local
+                    && !has_plan_here
+                {
+                    b.push_instruction(Instruction::StorageDead(local_id));
+                }
             }
-
         }
-
     }
 
     /// S6 (D.4 / AC-PROD-2/3/4): the single door through which the Arena
@@ -1016,7 +1270,6 @@ impl ArenaToMir {
     /// carried as `Operand::Copy`; it is never replaced by a fabricated move.
 
     fn consuming_transfer(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -1034,42 +1287,58 @@ impl ArenaToMir {
         statement: usize,
 
         terminal: bool,
-
     ) -> Operand {
-
         if let Operand::Copy(ty, ref place) = op {
-
             if let Some(fact) = semantic.move_fact_for_node(source_node) {
-
                 // AO-SH-OWNSEC-S6-PROJECTION-GUARD-01 (Option A — conservative
-                // rejection). The Arena MIR/drop model can only represent a
-                // whole-local transfer: `MirMoveRecord` and `null_moved_place`
-                // target a whole local. A *projected* source (`a.b`, `a[i]`,
-                // nested) at a transfer host cannot be lowered soundly — the
-                // FieldAccess/Index lowering materializes the projected read
-                // into a fresh temp local, so any flip would record/null the
-                // temp instead of the projected origin, and a later root drop
-                // would re-destroy the moved-out sub-place (R2 double-free).
-                // Reject through the existing lowering-diagnostics channel,
-                // which `main.rs` treats as fatal before executable generation
-                // (not bypassable by `--force`).
-                // A projected source is a FieldAccess/Index place rooted at a
-                // *value*. `Type::Variant` construction shares the FieldAccess
-                // shape, but its root identifier names a type (the lowering's
-                // own enum/associated-constructor discriminator), so it is not
-                // a projection and must keep the supported path.
-                let source_is_projected = match arena.get(source_node) {
+                // rejection) rejected every projected source, because the Arena
+                // MIR/drop model was read as whole-local only: the FieldAccess
+                // lowering materializes a projected read into a fresh temp, so a
+                // flip would record/null the temp instead of the projected origin
+                // and a later root drop would re-destroy the moved-out sub-place
+                // (R2 double-free). Rejections go through the lowering-diagnostics
+                // channel, which `main.rs` treats as fatal before executable
+                // generation (not bypassable by `--force`).
+                // AO-PROJECTION-MOVE-CARRIER-01 supersedes the source half of this
+                // rejection. The origin reason — "the projected read is
+                // materialized into a temp, so a flip would record/null the temp
+                // instead of the projected origin, and the root drop would then
+                // re-destroy the moved-out sub-place" — is answered by resolving
+                // the transfer against the *origin place* (`س.الاسم` ⇒ `س` +
+                // `[Field(i)]`, the same projection path
+                // `borrow_target_place` already builds for `&ن.حقل`). Codegen
+                // loads through that projection and `null_moved_place` already
+                // walks an all-`Field` projection to zero the owning cell
+                // (mir_to_ir.rs:3501), so the root drop frees a null pointer, not
+                // a live buffer: the sub-representation is no longer aliased.
+                // The materialized temp is simply dead, and the move record keeps
+                // the projected place so the Gate sees the same path codegen did.
+                let source_projection = match arena.get(source_node) {
                     Node::FieldAccess { object, .. } => match arena.get(*object) {
                         Node::Identifier { name, .. } => {
-                            self.semantic().lookup_type_id_by_name(&self.sym_str(*name)).is_none()
+                            if self
+                                .semantic()
+                                .lookup_type_id_by_name(&self.sym_str(*name))
+                                .is_some()
+                            {
+                                // `Type::Variant` construction shares the
+                                // FieldAccess shape; its root names a type, so it
+                                // is not a projection and keeps the supported path.
+                                None
+                            } else {
+                                Some("حقل")
+                            }
                         }
-                        _ => true,
+                        _ => Some("حقل"),
                     },
-                    Node::IndexExpression { .. } => true,
-                    _ => false,
+                    // An element move is still unsupported: the backend nulls
+                    // `Field` paths only, and an indexed cell needs the
+                    // runtime-mediated element lvalue. Rejected, never dropped.
+                    Node::IndexExpression { .. } => Some("عنصر"),
+                    _ => None,
                 };
 
-                if source_is_projected || !place.projection().is_empty() {
+                if !place.projection().is_empty() || source_projection == Some("عنصر") {
                     self.lower_errors.push(format!(
                         "خطأ: نقل من حقل/عنصر مسقط (projection move) غير مدعوم في نموذج الملكية الحالي (العقدة {})",
                         source_node.0
@@ -1077,8 +1346,54 @@ impl ArenaToMir {
                     return op;
                 }
 
-                mir.add_move_record(MirMoveRecord {
+                if source_projection == Some("حقل") {
+                    let Some((origin, _origin_ty)) = self.borrow_target_place(arena, source_node)
+                    else {
+                        // No resolvable origin (unknown layout, non-addressable
+                        // root) — fail closed exactly as before.
+                        self.lower_errors.push(format!(
+                            "خطأ: نقل من حقل/عنصر مسقط (projection move) غير مدعوم في نموذج الملكية الحالي (العقدة {})",
+                            source_node.0
+                        ));
+                        return op;
+                    };
 
+                    // Depth limit. Codegen can null an all-`Field` path of any
+                    // depth, but the destruction schedule cannot: drop
+                    // elaboration tracks a partial move at the ROOT's field
+                    // granularity (`drop_elaboration::PointState::fields` is
+                    // keyed `(LocalId, FieldId)`), so for `ن.داخلي.حقل` the
+                    // intermediate `ن.داخلي` stays `Init` and its per-field drop
+                    // is a covering destroy of the moved cell — which the
+                    // ratified DBLFREE table rejects as R2
+                    // (`ownership_gate.rs:257`, `:1683`). Rejected here, at the
+                    // transfer, with the reason, instead of surfacing a gate
+                    // message about a drop the program never wrote.
+                    if origin.projection().len() > 1 {
+                        self.lower_errors.push(format!(
+                            "خطأ: نقل من حقل متداخل (عمق {}) غير مدعوم: إسقاط الحقل الأوسط يغطي الخلية المنقولة (العقدة {})",
+                            origin.projection().len(),
+                            source_node.0
+                        ));
+                        return op;
+                    }
+
+                    mir.add_move_record(MirMoveRecord {
+                        place: origin.clone(),
+
+                        ty,
+
+                        location: Location { block, statement },
+
+                        terminal,
+
+                        fact: Some(fact),
+                    });
+
+                    return Operand::Move(ty, origin);
+                }
+
+                mir.add_move_record(MirMoveRecord {
                     place: (*place).clone(),
 
                     ty,
@@ -1088,17 +1403,13 @@ impl ArenaToMir {
                     terminal,
 
                     fact: Some(fact),
-
                 });
 
                 return Operand::Move(ty, (*place).clone());
-
             }
-
         }
 
         op
-
     }
 
     /// S6: true when the block already terminated in `Return`. A scope-exit
@@ -1107,233 +1418,234 @@ impl ArenaToMir {
     /// the escaped return value before the `ret` reads it.
 
     fn block_already_returned(mir: &MirFunction, block: BlockId) -> bool {
-
         mir.blocks
-
             .get(block)
-
             .map_or(false, |b| matches!(b.terminator, Terminator::Return { .. }))
-
     }
 
     fn type_needs_drop_static(ty: &ShahinType) -> bool {
-
         match ty {
-
             ShahinType::Str | ShahinType::Array(..) => true,
 
-            ShahinType::Struct(_, fields) => {
-
-                fields.iter().any(|(_, f_ty)| Self::type_needs_drop_static(f_ty))
-
-            }
-
-            ShahinType::Enum(_, variants) => variants
-
+            ShahinType::Struct(_, fields) => fields
                 .iter()
+                .any(|(_, f_ty)| Self::type_needs_drop_static(f_ty)),
 
-                .any(|v| v.fields.iter().any(|(_, f_ty)| Self::type_needs_drop_static(f_ty))),
+            ShahinType::Enum(_, variants) => variants.iter().any(|v| {
+                v.fields
+                    .iter()
+                    .any(|(_, f_ty)| Self::type_needs_drop_static(f_ty))
+            }),
 
             ShahinType::Optional(inner) => Self::type_needs_drop_static(inner),
 
-            ShahinType::Generic(_, params) => params.iter().any(|p| Self::type_needs_drop_static(p)),
+            ShahinType::Generic(name, params) => {
+                ShahinType::is_builtin_collection_type(name, params.len())
+                    || params.iter().any(|p| Self::type_needs_drop_static(p))
+            }
 
             _ => false,
-
         }
-
     }
 
-
-
     fn resolve_self_field(&self, mir: &MirFunction, field_name: &str) -> Option<()> {
-
         let self_name_sym = self.pool_str_intern("ذات");
 
         let self_local_id = self.lookup_var(self_name_sym)?;
 
         if self_local_id >= mir.locals.len() {
-
             return None;
-
         }
 
         let local = &mir.locals[self_local_id];
 
         let mut ty = match self.shahin_type_of(local.ty) {
-
             Some(t) => t,
 
             None => return None,
-
         };
 
         while let ShahinType::Ref(inner, _) = &ty {
-
             ty = (**inner).clone();
-
         }
 
         match &ty {
-
             ShahinType::Struct(_, fields) => {
-
                 fields.iter().find(|(n, _)| n == field_name).map(|_| ())
-
             }
 
             ShahinType::Generic(_, _) => Some(()),
 
             _ => None,
-
         }
-
     }
 
-
-
     fn get_self_struct_name(&self, mir: &MirFunction) -> String {
-
         let self_name_sym = self.pool_str_intern("ذات");
 
         if let Some(self_local_id) = self.lookup_var(self_name_sym) {
-
             if self_local_id < mir.locals.len() {
-
                 let local = &mir.locals[self_local_id];
 
                 if let Some(mut ty) = self.shahin_type_of(local.ty) {
-
                     while let ShahinType::Ref(inner, _) = &ty {
-
                         ty = (**inner).clone();
-
                     }
 
                     match &ty {
-
                         ShahinType::Struct(name, _) => return name.clone(),
 
                         ShahinType::Generic(name, _) => return name.clone(),
 
                         _ => {}
-
                     }
-
                 }
-
             }
-
         }
 
         String::new()
-
     }
 
-
-
     fn get_reference_inner_type(&self, op: &Operand, mir: &MirFunction) -> Option<ShahinType> {
-
         if let Operand::Copy(_, place) | Operand::Move(_, place) = op {
-
             let local_id = place.local();
 
             if local_id < mir.locals.len() {
-
                 let local = &mir.locals[local_id];
 
                 if let Some(ty) = self.shahin_type_of(local.ty) {
-
                     if let ShahinType::Ref(inner, _) = &ty {
-
                         return Some((**inner).clone());
-
                     }
-
                 }
-
             }
-
         }
 
         None
-
     }
 
+    /// True when the arena has a real kind for this TypeId — not `Unknown`, not
+    /// out of bounds. The same filter `cast_target_type_id` applies: an
+    /// unresolved type is never a licence to guess one.
+    fn type_is_resolved(
+        &self,
+        semantic: &crate::semantic_arena::SemanticArena,
+        tid: TypeId,
+    ) -> bool {
+        !matches!(
+            semantic.types.get(tid.0),
+            Some(crate::semantic_arena::ArenaTypeKind::Unknown) | None
+        )
+    }
 
+    /// The `TypeId` a struct's declared field carries, read from the arena's own
+    /// layout (AO-STRUCT-LAYOUT-01). This is the authority the backend lowers the
+    /// aggregate from, so a field read and a field store agree by construction
+    /// instead of by two independent guesses.
+    fn struct_field_type_id(&self, struct_name: &str, field: &str) -> Option<TypeId> {
+        if struct_name.is_empty() {
+            return None;
+        }
+        let normalized = struct_name.replace('\u{0647}', "\u{0629}");
+        for name in [struct_name, normalized.as_str()] {
+            let tid = match self.semantic().lookup_type_id_by_name(name) {
+                Some(tid) => tid,
+                None => continue,
+            };
+            if let Some(crate::semantic_arena::ArenaTypeKind::Struct(_, fields)) =
+                self.semantic().lookup_type_by_id(tid)
+            {
+                for (fsym, ftid) in fields.iter() {
+                    let fname = self.semantic().pool().get(*fsym);
+                    if fname == field
+                        || fname.replace('\u{0647}', "\u{0629}")
+                            == field.replace('\u{0647}', "\u{0629}")
+                    {
+                        return Some(*ftid);
+                    }
+                }
+            }
+        }
+        None
+    }
 
     fn get_struct_name_from_local(&self, local_id: LocalId, mir: &MirFunction) -> String {
-
         if local_id < mir.locals.len() {
-
             let local = &mir.locals[local_id];
 
             if let Some(ty) = self.shahin_type_of(local.ty) {
-
                 match &ty {
-
                     ShahinType::Struct(name, _) => return name.clone(),
 
                     ShahinType::Generic(name, _) => return name.clone(),
 
                     _ => {}
-
                 }
-
             }
-
         }
 
         String::new()
-
     }
-
-
 
     /// Helper to convert a semantic type into a MIR TypeId via the cache.
 
-    fn mir_type_of(
+    /// Resolve a semantic type through the active monomorphization mapping.
+    /// The Arena and MIR share TypeId values, but a generic TypeVar must be
+    /// replaced by the concrete type before it is written into specialized MIR.
+    fn specialize_type_id(
+        &mut self,
+        semantic: &crate::semantic_arena::SemanticArena,
+        type_id: TypeId,
+    ) -> TypeId {
+        if self.current_type_mapping.is_empty() {
+            return type_id;
+        }
 
+        let specialized = self.map_semantic_type(semantic, type_id);
+        semantic
+            .types
+            .iter()
+            .enumerate()
+            .find_map(|(index, _)| {
+                semantic
+                    .type_id_to_shahin_type_opt(TypeId(index))
+                    .filter(|candidate| candidate == &specialized)
+                    .map(|_| TypeId(index))
+            })
+            .unwrap_or(type_id)
+    }
+
+    fn mir_type_of(
         &mut self,
 
         semantic: &crate::semantic_arena::SemanticArena,
 
         node_id: NodeId,
-
     ) -> Option<TypeId> {
-
-        semantic.type_of(node_id).map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-
+        semantic
+            .type_of(node_id)
+            .map(|sem_tid| self.specialize_type_id(semantic, sem_tid))
     }
-
-
 
     /// Extract the struct name from a SemanticArena TypeId.
 
     /// No longer requires TypeContext or ShahinType conversion for name extraction.
 
     fn extract_struct_name_from_type_id(
-
         &self,
 
         semantic: &crate::semantic_arena::SemanticArena,
 
         arena_type_id: crate::semantic_arena::TypeId,
-
     ) -> Option<String> {
-
         semantic.struct_name(arena_type_id)
-
     }
-
-
 
     /// Resolve a field's ShahinType from an object type and field name.
 
     /// Returns the TypeId for the field type, or the default number type if unknown.
 
     pub fn print_metrics(&self, fns: &[MirFunction]) {
-
         let mut number = 0;
 
         let mut string = 0;
@@ -1350,18 +1662,12 @@ impl ArenaToMir {
 
         let mut total_typed = 0;
 
-
-
         for f in fns {
-
             total_typed += f.typed_locals_count;
 
             for local in &f.locals {
-
                 if let Some(ty) = self.shahin_type_of(local.ty) {
-
                     match &ty {
-
                         ShahinType::Number | ShahinType::Int64 | ShahinType::Float64 => number += 1,
 
                         ShahinType::Str => string += 1,
@@ -1375,20 +1681,12 @@ impl ArenaToMir {
                         ShahinType::Char => char_count += 1,
 
                         _ => other += 1,
-
                     }
-
                 } else {
-
                     other += 1;
-
                 }
-
             }
-
         }
-
-
 
         let total = total_typed;
 
@@ -1415,13 +1713,9 @@ impl ArenaToMir {
         println!("  Other:   {}", other);
 
         println!("--------------------------\n");
-
     }
 
-
-
     pub fn generate_mir(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -1429,111 +1723,87 @@ impl ArenaToMir {
         semantic: &crate::semantic_arena::SemanticArena,
 
         root: NodeId,
-
     ) -> (Vec<MirFunction>, Vec<String>) {
-
         let mut functions = Vec::new();
 
         let mut errors = Vec::new();
-
-
 
         // Store semantic reference for helper methods
 
         self.semantic = semantic as *const SemanticArena;
 
-
-
         // Ensure primitive types are initialized from SemanticArena
 
         if self.number_type.is_none() {
-
             self.init_primitive_types(semantic);
-
         }
-
-
 
         let program = arena.get(root);
 
         let statements = match program {
-
             Node::Program { statements, .. } => statements.clone(),
 
             _ => {
-
                 errors.push("Root node is not a Program ".to_string());
 
                 return (functions, errors);
-
             }
-
         };
-
-
 
         // Phase 1: register all struct types and collect method signatures
 
         for stmt_id in &statements {
-
             match arena.get(*stmt_id) {
-
                 Node::StructDeclaration { name, fields, .. } => {
-
                     self.register_struct_type(arena, semantic, *name, fields);
+                }
 
+                Node::FunctionDeclaration { name, .. } => {
+                    self.declared_fn_names.insert(self.sym_str(*name));
                 }
 
                 Node::EnumDeclaration { name, variants, .. } => {
-
                     self.register_enum_type(arena, semantic, *name, variants);
-
                 }
 
-                Node::ImplDeclaration { type_name, methods, .. } => {
-
+                Node::ImplDeclaration {
+                    type_name, methods, ..
+                } => {
                     self.register_impl_methods(arena, semantic, *type_name, methods);
-
                 }
 
                 _ => {}
-
             }
-
         }
-
-
 
         // Phase 2: lower function declarations + impl/trait methods to MIR
 
         // First pass: record all struct type names for self-param detection
 
         for stmt_id in &statements {
-
             if let Node::StructDeclaration { name, .. } = arena.get(*stmt_id) {
-
                 self.struct_names.insert(*name, self.sym_str(*name));
-
             }
-
         }
 
         // Second pass: lower function declarations
 
         for stmt_id in &statements {
-
             match arena.get(*stmt_id) {
-
-                Node::FunctionDeclaration { name, params, return_type, body, generics, .. } => {
-
+                Node::FunctionDeclaration {
+                    name,
+                    params,
+                    return_type,
+                    body,
+                    generics,
+                    ..
+                } => {
                     let fn_name = self.sym_str(*name);
 
                     // Record the return type for this function
 
                     if let Some(ret_ann) = return_type {
-
                         if let Some(sem_tid) = semantic.type_of(*ret_ann) {
-
                             let ret_tid = self.mir_type_id_of(semantic, sem_tid);
 
                             self.fn_return_types.insert(fn_name.clone(), ret_tid);
@@ -1541,9 +1811,7 @@ impl ArenaToMir {
                             // I11.0.5 Phase 4.4A.3: Also register in canonical map by FunctionId
                             let func_id = semantic.symbols.get_or_create_function_id(&fn_name);
                             self.fn_return_types_by_id.insert(func_id, ret_tid);
-
                         }
-
                     }
 
                     // M1-ABI-AUTHORITY / A.2: an omitted `->` must still record a
@@ -1557,64 +1825,107 @@ impl ArenaToMir {
                     if !self.fn_return_types.contains_key(&fn_name) {
                         if let Some(sig) = semantic.lookup_function_id(*name) {
                             let func_id = semantic.symbols.get_or_create_function_id(&fn_name);
-                            self.fn_return_types.insert(fn_name.clone(), sig.return_type);
+                            self.fn_return_types
+                                .insert(fn_name.clone(), sig.return_type);
                             self.fn_return_types_by_id.insert(func_id, sig.return_type);
                         }
                     }
 
+                    // E17 inferred templates carry their return contract as a
+                    // TypeVar tied to one of the inferred value parameters. Keep
+                    // that semantic fact in the same canonical return map; the
+                    // monomorphization pass resolves it through current_type_mapping.
+                    if !self.fn_return_types.contains_key(&fn_name) {
+                        if let Some(&return_var) = semantic.inferred_return_typevar.get(&fn_name) {
+                            if let Some(return_tid) = semantic.find_type_id_by_kind(
+                                &crate::semantic_arena::ArenaTypeKind::TypeVar(return_var),
+                            ) {
+                                let func_id = semantic.symbols.get_or_create_function_id(&fn_name);
+                                self.fn_return_types.insert(fn_name.clone(), return_tid);
+                                self.fn_return_types_by_id.insert(func_id, return_tid);
+                            }
+                        } else {
+                            // Declared generic functions are intentionally omitted from
+                            // function_registry, and an omitted return annotation may still
+                            // be represented by an inferred placeholder NodeId in the AST.
+                            // When no canonical return fact was recorded above, recover it
+                            // from the already-typed body (including an implicit Void result)
+                            // and keep the same canonical TypeId for monomorphization.
+                            if let Some(inferred_kind) =
+                                semantic.infer_body_value_type(arena, *body)
+                            {
+                                if let Some(return_tid) =
+                                    semantic.find_type_id_by_kind(&inferred_kind)
+                                {
+                                    let func_id =
+                                        semantic.symbols.get_or_create_function_id(&fn_name);
+                                    self.fn_return_types.insert(fn_name.clone(), return_tid);
+                                    self.fn_return_types_by_id.insert(func_id, return_tid);
+                                }
+                            }
+                        }
+                    }
+
                     // Single consumer of the canonical fact: both maps are now
-                    // populated for annotated and unannotated functions alike.
+                    // populated for annotated, inferred-generic, declared-generic
+                    // (when body inference supplies a type), and unannotated
+                    // functions alike.
                     self.current_fn_return_type = self.fn_return_types.get(&fn_name).copied();
 
-                    if generics.is_empty() {
+                    // The semantic pass can infer generic parameters from
+                    // unannotated value parameters even when the source AST has
+                    // no explicit type-parameter list. Such functions must remain
+                    // templates for call-site monomorphization; lowering them as
+                    // ordinary functions leaves required_instantiations without a template.
+                    let is_semantically_generic = semantic.has_generic_function_legacy(&fn_name);
 
+                    if generics.is_empty() && !is_semantically_generic {
                         self.current_fn_option_instance = None;
 
                         match self.lower_function(arena, semantic, *name, params, *body) {
-
                             Ok(mir_fn) => functions.push(mir_fn),
 
                             Err(e) => errors.push(e),
-
                         }
-
                     } else {
-
                         let fn_name_for_canonical = fn_name.clone();
 
-                        self.generic_fn_templates.insert(fn_name, GenericFnTemplate {
+                        self.generic_fn_templates.insert(
+                            fn_name,
+                            GenericFnTemplate {
+                                params: params.clone(),
 
-                            params: params.clone(),
+                                body: *body,
 
-                            body: *body,
+                                type_params: generics.clone(),
 
-                            type_params: generics.clone(),
-
-                            original_name: *name,
-
-                        });
+                                original_name: *name,
+                            },
+                        );
 
                         // I11.0.5 Phase 4.4A.3: Also register in canonical map by FunctionId
-                        let func_id = semantic.symbols.get_or_create_function_id(&fn_name_for_canonical);
-                        self.generic_fn_templates_by_id.insert(func_id, GenericFnTemplate {
-                            params: params.clone(),
-                            body: *body,
-                            type_params: generics.clone(),
-                            original_name: *name,
-                        });
-
+                        let func_id = semantic
+                            .symbols
+                            .get_or_create_function_id(&fn_name_for_canonical);
+                        self.generic_fn_templates_by_id.insert(
+                            func_id,
+                            GenericFnTemplate {
+                                params: params.clone(),
+                                body: *body,
+                                type_params: generics.clone(),
+                                original_name: *name,
+                            },
+                        );
                     }
-
                 }
 
-                Node::ImplDeclaration { type_name, methods, .. } => {
-
+                Node::ImplDeclaration {
+                    type_name, methods, ..
+                } => {
                     let raw_struct_name = match arena.get(*type_name) {
-
                         Node::Identifier { name, .. } => self.sym_str(*name),
 
                         _ => continue,
-
                     };
 
                     let struct_name = raw_struct_name.replace('\u{0647}', "\u{0629}");
@@ -1622,9 +1933,15 @@ impl ArenaToMir {
                     // Lower each method in the impl block
 
                     for method_id in methods {
-
-                        if let Node::FunctionDeclaration { name, params, return_type, body, generics, .. } = arena.get(*method_id) {
-
+                        if let Node::FunctionDeclaration {
+                            name,
+                            params,
+                            return_type,
+                            body,
+                            generics,
+                            ..
+                        } = arena.get(*method_id)
+                        {
                             let method_name = self.sym_str(*name);
 
                             let mangled = format!("{}#{}", struct_name, method_name);
@@ -1632,70 +1949,75 @@ impl ArenaToMir {
                             // Record return type using mangled name
 
                             if let Some(ret_ann) = return_type {
+                                if let Some(sem_tid) = semantic.type_of(*ret_ann) {
+                                    let ret_tid = self.mir_type_id_of(semantic, sem_tid);
 
-                            if let Some(sem_tid) = semantic.type_of(*ret_ann) {
+                                    self.method_return_types.insert(mangled.clone(), ret_tid);
 
-                                let ret_tid = self.mir_type_id_of(semantic, sem_tid);
-
-                                self.method_return_types.insert(mangled.clone(), ret_tid);
-
-                                // I11.0.5 Phase 4.4A.3: Also register in canonical map by FunctionId
-                                use crate::symbol_identity::CanonicalSymbolTable;
-                                let func_id = semantic.symbols.get_or_create_function_id(&mangled);
-                                self.method_return_types_by_id.insert(func_id, ret_tid);
-
-                            }
-
+                                    // I11.0.5 Phase 4.4A.3: Also register in canonical map by FunctionId
+                                    use crate::symbol_identity::CanonicalSymbolTable;
+                                    let func_id =
+                                        semantic.symbols.get_or_create_function_id(&mangled);
+                                    self.method_return_types_by_id.insert(func_id, ret_tid);
+                                }
                             }
 
                             if generics.is_empty() {
-
-                                match self.lower_method(arena, semantic, &struct_name, *name, params, *body, &mangled) {
-
+                                match self.lower_method(
+                                    arena,
+                                    semantic,
+                                    &struct_name,
+                                    *name,
+                                    params,
+                                    *body,
+                                    &mangled,
+                                ) {
                                     Ok(mir_fn) => functions.push(mir_fn),
 
                                     Err(e) => errors.push(e),
-
                                 }
-
                             } else {
-
                                 let mangled_for_canonical = mangled.clone();
 
-                                self.generic_method_templates.insert(mangled, GenericMethodTemplate {
+                                self.generic_method_templates.insert(
+                                    mangled,
+                                    GenericMethodTemplate {
+                                        struct_name: struct_name.clone(),
 
-                                    struct_name: struct_name.clone(),
+                                        name: *name,
 
-                                    name: *name,
+                                        params: params.clone(),
 
-                                    params: params.clone(),
+                                        body: *body,
 
-                                    body: *body,
-
-                                    type_params: generics.clone(),
-
-                                });
+                                        type_params: generics.clone(),
+                                    },
+                                );
 
                                 // I11.0.5 Phase 4.4A.3: Also register in canonical map by FunctionId
-                                let func_id = semantic.symbols.get_or_create_function_id(&mangled_for_canonical);
-                                self.generic_method_templates_by_id.insert(func_id, GenericMethodTemplate {
-                                    struct_name: struct_name.clone(),
-                                    name: *name,
-                                    params: params.clone(),
-                                    body: *body,
-                                    type_params: generics.clone(),
-                                });
-
+                                let func_id = semantic
+                                    .symbols
+                                    .get_or_create_function_id(&mangled_for_canonical);
+                                self.generic_method_templates_by_id.insert(
+                                    func_id,
+                                    GenericMethodTemplate {
+                                        struct_name: struct_name.clone(),
+                                        name: *name,
+                                        params: params.clone(),
+                                        body: *body,
+                                        type_params: generics.clone(),
+                                    },
+                                );
                             }
-
                         }
-
                     }
-
                 }
 
-                Node::TraitDeclaration { name: trait_name_sym, methods: trait_methods, .. } => {
-
+                Node::TraitDeclaration {
+                    name: trait_name_sym,
+                    methods: trait_methods,
+                    ..
+                } => {
                     let raw_trait_name = self.sym_str(*trait_name_sym);
 
                     let trait_name = crate::trait_checker::normalize_arabic_name(&raw_trait_name);
@@ -1703,11 +2025,15 @@ impl ArenaToMir {
                     // Lower default methods in the trait declaration
 
                     for method_id in trait_methods {
-
-                        if let Node::TraitMethod { name: mname, params, return_type, default_body, .. } = arena.get(*method_id) {
-
+                        if let Node::TraitMethod {
+                            name: mname,
+                            params,
+                            return_type,
+                            default_body,
+                            ..
+                        } = arena.get(*method_id)
+                        {
                             if let Some(body_id) = default_body {
-
                                 let method_name = self.sym_str(*mname);
 
                                 let mangled = format!("{}@{}", trait_name, method_name);
@@ -1715,65 +2041,48 @@ impl ArenaToMir {
                                 // Record return type
 
                                 if let Some(ret_ann) = return_type {
-
                                     if let Some(sem_tid) = semantic.type_of(*ret_ann) {
-
                                         let ret_tid = self.mir_type_id_of(semantic, sem_tid);
 
                                         self.fn_return_types.insert(mangled.clone(), ret_tid);
-
                                     }
-
                                 }
 
-                                match self.lower_function(arena, semantic, *mname, params, *body_id) {
-
+                                match self.lower_function(arena, semantic, *mname, params, *body_id)
+                                {
                                     Ok(mir_fn) => {
-
                                         let mangled_for_canonical = mangled.clone();
 
                                         self.default_trait_mirs.insert(mangled, mir_fn.clone());
 
                                         // I11.0.5 Phase 4.4A.3: Also register in canonical map by FunctionId
-                                        let func_id = semantic.symbols.get_or_create_function_id(&mangled_for_canonical);
+                                        let func_id = semantic
+                                            .symbols
+                                            .get_or_create_function_id(&mangled_for_canonical);
                                         self.default_trait_mirs_by_id.insert(func_id, mir_fn);
-
                                     }
 
                                     Err(e) => errors.push(e),
-
                                 }
-
                             }
-
                         }
-
                     }
-
                 }
 
                 _ => {}
-
             }
-
         }
-
-
 
         // Phase 3: collect required instantiations from SemanticArena
 
         // instantiation_requests is Vec<(InstantiationTarget, Vec<(param_name, concrete_type_name)>)>
 
         for (target, param_pairs) in &semantic.instantiation_requests {
-
             // I11.0.5 Phase 4.4B.1: Handle canonical variants (Type/Function) and legacy variants (transitional)
 
             let fn_name = match target {
-
                 // Canonical variants - extract name from canonical symbol table for now (transitional)
-
                 crate::semantic_arena::InstantiationTarget::Type(type_id) => {
-
                     // TODO: Use TypeId directly instead of extracting name
 
                     // For now, extract name for compatibility with existing logic
@@ -1781,19 +2090,13 @@ impl ArenaToMir {
                     let semantic = unsafe { &*self.semantic };
 
                     if let Some(name) = semantic.symbols.get_type_name(*type_id) {
-
                         name.clone()
-
                     } else {
-
                         continue; // Skip if name not available
-
                     }
-
                 }
 
                 crate::semantic_arena::InstantiationTarget::Function(function_id) => {
-
                     // TODO: Use FunctionId directly instead of extracting name
 
                     // For now, extract name for compatibility with existing logic
@@ -1801,33 +2104,21 @@ impl ArenaToMir {
                     let semantic = unsafe { &*self.semantic };
 
                     if let Some(name) = semantic.symbols.get_function_name(*function_id) {
-
                         name.clone()
-
                     } else {
-
                         continue; // Skip if name not available
-
                     }
-
                 }
-
             };
-
-
 
             let mut typevar_map: HashMap<usize, ShahinType> = HashMap::new();
 
             let mut all_resolved = true;
 
-
-
             for (param_name, type_name) in param_pairs {
-
                 // Resolve the concrete ShahinType
 
                 let shahin_type = match type_name.as_str() {
-
                     "عدد" | "Number" => ShahinType::Number,
 
                     "عائم" | "Float" => ShahinType::Float,
@@ -1851,86 +2142,64 @@ impl ArenaToMir {
                     "خلاء" | "Void" | "()" => ShahinType::Void,
 
                     other => {
-
-                        if semantic.has_struct_legacy(other) || semantic.has_generic_struct_legacy(other) {
-
+                        if semantic.has_struct_legacy(other)
+                            || semantic.has_generic_struct_legacy(other)
+                        {
                             ShahinType::Struct(other.to_string(), vec![])
-
                         } else {
-
                             all_resolved = false;
 
                             break;
-
                         }
-
                     }
-
                 };
-
-
 
                 // Find the TypeVar ID for this param name via GenericParamInfo
 
                 let mut found = false;
 
                 if let Some(params) = semantic.lookup_generic_function_legacy(&fn_name) {
-
                     if let Some(info) = params.iter().find(|p| p.name == *param_name) {
-
                         typevar_map.insert(info.type_var, shahin_type.clone());
 
                         found = true;
-
                     }
-
                 }
 
                 if !found {
-
                     if let Some(hash_pos) = fn_name.find('#') {
-
                         let struct_name = &fn_name[..hash_pos];
 
                         if let Some(params) = semantic.lookup_generic_struct_legacy(struct_name) {
-
                             if let Some(info) = params.iter().find(|p| p.name == *param_name) {
-
                                 typevar_map.insert(info.type_var, shahin_type);
 
                                 found = true;
-
                             }
-
                         }
-
                     }
-
                 }
 
                 if !found {
-
                     all_resolved = false;
 
                     break;
-
                 }
-
             }
 
-
-
             if all_resolved && !typevar_map.is_empty() {
-
                 // I8.4: Instance cache — O(1) dedup using hash-based cache key
 
                 let cache_key = self.instantiation_cache_key(&fn_name, &typevar_map);
 
                 if !self.instantiation_cache.contains_key(&cache_key) {
-
                     // I8.7.2: Stats — cache miss, new instance
 
-                    #[cfg(debug_assertions)] { self.stats.cache_misses += 1; self.stats.instances_created += 1; }
+                    #[cfg(debug_assertions)]
+                    {
+                        self.stats.cache_misses += 1;
+                        self.stats.instances_created += 1;
+                    }
 
                     let idx = self.required_instantiations.len();
 
@@ -1943,83 +2212,85 @@ impl ArenaToMir {
 
                     // I8.7.2: Stats — queue push
 
-                    #[cfg(debug_assertions)] { self.stats.queue_pushes += 1; }
+                    #[cfg(debug_assertions)]
+                    {
+                        self.stats.queue_pushes += 1;
+                    }
 
-                    self.required_instantiations.push_back(RequiredInstantiation {
+                    self.required_instantiations
+                        .push_back(RequiredInstantiation {
+                            fn_key: fn_name.clone(),
 
-                        fn_key: fn_name.clone(),
+                            typevar_map,
 
-                        typevar_map,
-
-                        cache_key: cache_key.clone(),
-
-                    });
+                            cache_key: cache_key.clone(),
+                        });
 
                     // I8.6: Register node in the dependency graph
 
-                    self.instance_graph.edges.entry(cache_key.clone()).or_insert_with(Vec::new);
+                    self.instance_graph
+                        .edges
+                        .entry(cache_key.clone())
+                        .or_insert_with(Vec::new);
 
-                    self.instance_graph.reverse_edges.entry(cache_key.clone()).or_insert_with(Vec::new);
-
+                    self.instance_graph
+                        .reverse_edges
+                        .entry(cache_key.clone())
+                        .or_insert_with(Vec::new);
                 } else {
-
                     // I8.7.2: Stats — cache hit
 
-                    #[cfg(debug_assertions)] { self.stats.cache_hits += 1; }
-
+                    #[cfg(debug_assertions)]
+                    {
+                        self.stats.cache_hits += 1;
+                    }
                 }
-
             } else if !param_pairs.is_empty() {
-
-                errors.push(format!("Could not resolve concrete types for generic call: {}", fn_name));
-
+                errors.push(format!(
+                    "Could not resolve concrete types for generic call: {}",
+                    fn_name
+                ));
             }
-
         }
-
-
 
         // Phase 4: Implicit main function for top-level statements
 
         let mut top_level_statements = Vec::new();
 
         for stmt_id in &statements {
-
             match arena.get(*stmt_id) {
-
                 Node::StructDeclaration { .. }
-
                 | Node::EnumDeclaration { .. }
-
                 | Node::FunctionDeclaration { .. }
-
                 | Node::ImplDeclaration { .. }
-
                 | Node::TraitDeclaration { .. }
-
                 | Node::ExternStatement { .. } => {
 
                     // Ignore top-level declarations
-
                 }
 
                 _ => {
-
                     top_level_statements.push(*stmt_id);
-
                 }
-
             }
-
         }
 
-
-
         if !top_level_statements.is_empty() {
-
             let mut mir = MirFunction::new();
 
             mir.name = Some("shahin_main".to_string());
+            if std::env::var_os("SHAHIN_TRACE_FN_BUILD").is_some() {
+                {
+                    eprintln!(
+                        "[BUILD] {}:{} name={:?} params={} locals={}",
+                        file!(),
+                        line!() - 1,
+                        mir.name,
+                        mir.param_count,
+                        mir.locals.len()
+                    );
+                }
+            }
 
             mir.is_entry = true;
 
@@ -2030,13 +2301,9 @@ impl ArenaToMir {
             // materialised on the MirFunction rather than guessed in codegen.
             mir.return_type = Some(self.number_type());
 
-
-
             let entry = mir.add_block();
 
             mir.entry = entry;
-
-
 
             self.var_map_stack = vec![HashMap::new()];
 
@@ -2044,37 +2311,23 @@ impl ArenaToMir {
 
             self.next_local_id = 0;
 
-
-
             let mut current_block = entry;
 
             for stmt_id in top_level_statements {
-
-                current_block = self.lower_statement(arena, semantic, stmt_id, &mut mir, current_block);
-
+                current_block =
+                    self.lower_statement(arena, semantic, stmt_id, &mut mir, current_block);
             }
 
-
-
             let already_returned = matches!(
-
                 mir.blocks.get(current_block).map(|b| &b.terminator),
-
                 Some(Terminator::Return { .. }),
-
             );
 
             if let Some(block) = mir.blocks.get_mut(current_block) {
-
                 if matches!(block.terminator, Terminator::Unreachable) {
-
                     block.terminator = Terminator::Return { value: None };
-
                 }
-
             }
-
-
 
             // S6: a scope-exit sweep must not run on a block that already
             // terminated in `Return` — its `ReturnStatement` arm already swept
@@ -2082,16 +2335,11 @@ impl ArenaToMir {
             // destroy the escaped return value before the `ret` reads it.
 
             if !already_returned {
-
                 self.drop_all_active_locals(&mut mir, current_block, None);
-
             }
 
             functions.push(mir);
-
         }
-
-
 
         // Phase 5: Monomorphization — work-queue lowering of specialized generic functions
 
@@ -2101,22 +2349,28 @@ impl ArenaToMir {
 
         // I8.6: Track dependency edges and detect cycles in generic instantiations.
 
-        eprintln!("[DEBUG] Monomorphization loop: {} required_instantiations", self.required_instantiations.len());
+        eprintln!(
+            "[DEBUG] Monomorphization loop: {} required_instantiations",
+            self.required_instantiations.len()
+        );
 
         while let Some(inst) = self.required_instantiations.pop_front() {
-
-            eprintln!("[DEBUG] Processing instantiation: fn_key={:?} typevar_map={:?}", inst.fn_key, inst.typevar_map);
+            eprintln!(
+                "[DEBUG] Processing instantiation: fn_key={:?} typevar_map={:?}",
+                inst.fn_key, inst.typevar_map
+            );
 
             // I8.7.2: Stats — queue pop + max depth tracking
 
-            #[cfg(debug_assertions)] {
-
+            #[cfg(debug_assertions)]
+            {
                 self.stats.queue_pops += 1;
 
                 let depth = self.required_instantiations.len() + 1;
 
-                if depth > self.stats.max_queue_depth { self.stats.max_queue_depth = depth; }
-
+                if depth > self.stats.max_queue_depth {
+                    self.stats.max_queue_depth = depth;
+                }
             }
 
             // I8.3: Verify trait bounds before monomorphization.
@@ -2128,83 +2382,68 @@ impl ArenaToMir {
             // the bound and reach candidate selection instead of being rejected.
 
             let bounds_ok = self.verify_trait_bounds_for_instantiation(
-
                 semantic,
-
                 &inst.fn_key,
-
                 &inst.typevar_map,
-
                 &semantic.iter_generic_impls_legacy(),
-
             );
 
             if !bounds_ok.is_empty() {
-
                 for bound_error in &bounds_ok {
-
                     errors.push(bound_error.clone());
-
                 }
 
                 continue;
-
             }
-
-
 
             let type_mapping = inst.typevar_map.clone();
 
             let cache_key = inst.cache_key;
 
-
-
-            let result = if let Some((params, body, orig_name)) = self.generic_fn_templates.get(&inst.fn_key).map(|t| (t.params.clone(), t.body, t.original_name)) {
-
+            let result = if let Some((params, body, orig_name)) = self
+                .generic_fn_templates
+                .get(&inst.fn_key)
+                .map(|t| (t.params.clone(), t.body, t.original_name))
+            {
                 let old_mapping = std::mem::replace(&mut self.current_type_mapping, type_mapping);
 
                 let mangled_name = self.mangle_name_from_map(&inst.fn_key, &inst.typevar_map);
-
-
 
                 let res = self.lower_function(arena, semantic, orig_name, &params, body);
 
                 self.current_type_mapping = old_mapping;
 
                 (res, mangled_name)
-
-            } else if let Some((struct_name, method_name, params, body)) = self.generic_method_templates.get(&inst.fn_key).map(|t| {
-
-                (t.struct_name.clone(), t.name, t.params.clone(), t.body)
-
-            }) {
-
+            } else if let Some((struct_name, method_name, params, body)) = self
+                .generic_method_templates
+                .get(&inst.fn_key)
+                .map(|t| (t.struct_name.clone(), t.name, t.params.clone(), t.body))
+            {
                 let old_mapping = std::mem::replace(&mut self.current_type_mapping, type_mapping);
 
                 let mangled_name = self.mangle_name_from_map(&inst.fn_key, &inst.typevar_map);
 
-
-
-                let res = self.lower_method(arena, semantic, &struct_name, method_name, &params, body, &mangled_name);
+                let res = self.lower_method(
+                    arena,
+                    semantic,
+                    &struct_name,
+                    method_name,
+                    &params,
+                    body,
+                    &mangled_name,
+                );
 
                 self.current_type_mapping = old_mapping;
 
                 (res, mangled_name)
-
             } else {
-
                 errors.push(format!("No generic template found for: {}", inst.fn_key));
 
                 continue;
-
             };
 
-
-
             match result {
-
                 (Ok(mut mir_fn), mangled_name) => {
-
                     mir_fn.name = Some(mangled_name.clone());
 
                     let impls = semantic.get_trait_impls();
@@ -2213,96 +2452,91 @@ impl ArenaToMir {
 
                     let generic_impls = semantic.iter_generic_impls_legacy();
 
-                    self.patch_trait_bound_calls(semantic, &mut mir_fn, &inst.typevar_map, &impls, &generic_impls, &mut functions, &mut errors);
+                    self.patch_trait_bound_calls(
+                        semantic,
+                        &mut mir_fn,
+                        &inst.typevar_map,
+                        &impls,
+                        &generic_impls,
+                        &mut functions,
+                        &mut errors,
+                    );
 
                     // I8.6: Scan for generic calls and register dependency edges
 
                     for block in &mir_fn.blocks {
-
                         if let Terminator::Call { ref func, .. } = block.terminator {
-
                             if let Operand::Constant(_, Constant::String(ref callee)) = func {
-
                                 if self.instantiation_cache.contains_key(callee) {
-
                                     self.instance_graph.add_dependency(&cache_key, callee);
 
-                                    #[cfg(debug_assertions)] { self.stats.dep_graph_edges += 1; }
-
+                                    #[cfg(debug_assertions)]
+                                    {
+                                        self.stats.dep_graph_edges += 1;
+                                    }
                                 }
-
                             }
-
                         }
-
                     }
 
                     functions.push(mir_fn);
-
                 }
 
                 (Err(e), _) => errors.push(e),
-
             }
-
         }
-
-
 
         // I8.6: Detect cycles in generic instantiation graph
 
         let all_nodes: Vec<String> = self.instance_graph.edges.keys().cloned().collect();
 
         if !all_nodes.is_empty() && self.instance_graph.has_cycle(&all_nodes) {
-
             errors.push("I8.6: سلسلة مرجعية دائرية في الاستنساخ العام (cyclic dependency in generic instantiation)"
 
                 .to_string());
-
         }
 
-
-
         functions.extend(self.closure_functions.drain(..));
-
-
 
         // AO-POST-AUDIT-02 Slice 2: surface lowering diagnostics (unsupported
         // operator reached the canonical binop path) instead of dropping them.
 
         errors.extend(self.lower_errors.drain(..));
 
-
+        // E0.3.3: MIR validation is part of the arena pipeline's contract,
+        // exactly as it is for the shipping pipeline. A validation failure is
+        // a compiler error, never a silently accepted function.
+        for (name, result) in crate::mir_validator::validate_all_mir(&functions) {
+            if !result.valid {
+                let name = name.unwrap_or_else(|| "<unknown>".to_string());
+                for err in result.errors {
+                    errors.push(format!("MIR validation error in {}: {}", name, err.message));
+                }
+            }
+        }
 
         (functions, errors)
-
     }
-
-
 
     /// Mangle a function name with its concrete type parameters (ordered list).
 
     #[allow(dead_code)]
 
     fn mangle_name(&self, fn_key: &str, types: &[ShahinType]) -> String {
-
         crate::mangling::mangle_name(fn_key, types)
-
     }
-
-
 
     /// Mangle a function name from a pre-built TypeVar map.
 
     /// Sorts by TypeVar ID for deterministic output.
 
-    fn mangle_name_from_map(&self, fn_key: &str, typevar_map: &HashMap<usize, ShahinType>) -> String {
-
+    fn mangle_name_from_map(
+        &self,
+        fn_key: &str,
+        typevar_map: &HashMap<usize, ShahinType>,
+    ) -> String {
         crate::mangling::mangle_name_from_map(fn_key, typevar_map)
-
     }
-
-
 
     /// I8.7.2: Finalize compiler stats after all phases complete.
 
@@ -2311,23 +2545,17 @@ impl ArenaToMir {
     #[cfg(debug_assertions)]
 
     pub fn finalize_stats(&mut self) -> CompilerStats {
-
         self.stats.dep_graph_nodes = self.instance_graph.edges.len();
 
         self.stats.dep_graph_edges = self.instance_graph.reverse_edges.len();
 
         self.stats.clone()
-
     }
-
-
 
     /// Convert a type name string to ShahinType. Used for explicit generic type args.
 
     fn name_to_shahin_type(&self, name: &str) -> ShahinType {
-
         match name {
-
             "عدد" | "Number" => ShahinType::Number,
 
             "عائم" | "Float" => ShahinType::Float,
@@ -2351,28 +2579,18 @@ impl ArenaToMir {
             "خلاء" | "Void" | "()" => ShahinType::Void,
 
             other => {
-
                 // Try struct lookup via semantic arena
 
                 let sem = unsafe { &*self.semantic };
 
                 if sem.has_struct_legacy(other) || sem.has_generic_struct_legacy(other) {
-
                     ShahinType::Struct(other.to_string(), vec![])
-
                 } else {
-
                     ShahinType::Unknown
-
                 }
-
             }
-
         }
-
     }
-
-
 
     /// Extract the concrete type name from a ShahinType (for trait_impls lookup).
 
@@ -2381,14 +2599,14 @@ impl ArenaToMir {
     /// or None for TypeVar/Function/Unknown.
 
     fn concrete_type_name_from_shahin(ty: &ShahinType) -> Option<String> {
-
         match ty {
-
             ShahinType::Struct(name, _) => Some(name.clone()),
 
             ShahinType::Number | ShahinType::Int64 | ShahinType::Int32 => Some("عدد".to_string()),
 
-            ShahinType::Float | ShahinType::Float64 | ShahinType::Float32 => Some("عائم".to_string()),
+            ShahinType::Float | ShahinType::Float64 | ShahinType::Float32 => {
+                Some("عائم".to_string())
+            }
 
             ShahinType::Boolean => Some("منطق".to_string()),
 
@@ -2399,19 +2617,14 @@ impl ArenaToMir {
             ShahinType::Str => Some("نص".to_string()),
 
             _ => None,
-
         }
-
     }
-
-
 
     /// I8.3: Verify trait bounds for a generic function instantiation.
 
     /// Returns a list of error messages if any bound is violated.
 
     fn verify_trait_bounds_for_instantiation(
-
         &self,
 
         semantic: &crate::semantic_arena::SemanticArena,
@@ -2421,40 +2634,39 @@ impl ArenaToMir {
         typevar_map: &HashMap<usize, ShahinType>,
 
         generic_impls: &[crate::semantic_arena::GenericImplCandidate],
-
     ) -> Vec<String> {
-
         let mut errors = Vec::new();
 
-        eprintln!("[DEBUG] verify_trait_bounds: fn_key={:?} typevar_map={:?}", fn_key, typevar_map);
+        eprintln!(
+            "[DEBUG] verify_trait_bounds: fn_key={:?} typevar_map={:?}",
+            fn_key, typevar_map
+        );
 
         // Look up generic param info
 
         let params = if let Some(p) = semantic.lookup_generic_function_legacy(fn_key) {
-
             eprintln!("[DEBUG] Found {} generic params for {:?}", p.len(), fn_key);
 
             p.to_vec()
-
         } else if let Some(hash_pos) = fn_key.find('#') {
-
             let struct_name = &fn_key[..hash_pos];
 
-            semantic.lookup_generic_struct_legacy(struct_name)
-
-                .map(|p| { eprintln!("[DEBUG] Found {} struct generic params for {:?}", p.len(), struct_name); p.to_vec() })
-
+            semantic
+                .lookup_generic_struct_legacy(struct_name)
+                .map(|p| {
+                    eprintln!(
+                        "[DEBUG] Found {} struct generic params for {:?}",
+                        p.len(),
+                        struct_name
+                    );
+                    p.to_vec()
+                })
                 .unwrap_or_default()
-
         } else {
-
             eprintln!("[DEBUG] No generic params found for {:?}", fn_key);
 
             return errors; // No generic params → no bounds to check
-
         };
-
-
 
         // I9.3: A bound is satisfied by a built-in standard trait, a concrete
 
@@ -2469,47 +2681,36 @@ impl ArenaToMir {
         // `check_trait_bounds` calls the callback as (trait_name, type_name).
 
         let has_impl = |trait_name: &str, type_name: &str| {
-
             type_implements_trait(semantic, generic_impls, type_name, trait_name)
-
         };
 
-
-
         for param in &params {
-
             if param.bounds.is_empty() {
-
                 eprintln!("[DEBUG] param {:?} has empty bounds, skipping", param.name);
 
                 continue; // No bounds → always satisfied
-
             }
 
             // Get the concrete type for this TypeVar
 
             if let Some(concrete) = typevar_map.get(&param.type_var) {
-
                 if let Some(type_name) = Self::concrete_type_name_from_shahin(concrete) {
-
                     // Check if the concrete type satisfies all bounds
 
-                    eprintln!("[DEBUG] Checking bound: type={:?} bounds={:?}", type_name, param.bounds);
+                    eprintln!(
+                        "[DEBUG] Checking bound: type={:?} bounds={:?}",
+                        type_name, param.bounds
+                    );
 
                     let bounds_ok = crate::trait_checker::check_trait_bounds(
-
                         &type_name,
-
                         &param.bounds,
-
                         &has_impl,
-
                     );
 
                     eprintln!("[DEBUG] bounds_ok={}", bounds_ok);
 
                     if !bounds_ok {
-
                         errors.push(format!(
 
                             "I8.3: النوع '{}' لا يحقق القيود المطلوبة للمعامل العام '{}' في الدالة '{}': {:?}",
@@ -2517,67 +2718,60 @@ impl ArenaToMir {
                             type_name, param.name, fn_key, param.bounds
 
                         ));
-
                     }
-
                 } else {
 
                     // Can't determine concrete type name (TypeVar, Generic, etc.) — skip check
-
                 }
-
             } else {
-
-                eprintln!("[DEBUG] param {:?} type_var {} not found in typevar_map", param.name, param.type_var);
-
+                eprintln!(
+                    "[DEBUG] param {:?} type_var {} not found in typevar_map",
+                    param.name, param.type_var
+                );
             }
-
         }
 
         errors
-
     }
-
-
 
     /// I8.4: Compute a deterministic cache key for an instantiation.
 
     /// Uses fn_name + sorted TypeVar mappings to ensure same args → same key.
 
-    fn instantiation_cache_key(&self, fn_name: &str, typevar_map: &HashMap<usize, ShahinType>) -> String {
-
+    fn instantiation_cache_key(
+        &self,
+        fn_name: &str,
+        typevar_map: &HashMap<usize, ShahinType>,
+    ) -> String {
         let mut pairs: Vec<_> = typevar_map.iter().collect();
 
         pairs.sort_by_key(|(id, _)| **id);
 
-        let type_str: Vec<String> = pairs.iter()
-
+        let type_str: Vec<String> = pairs
+            .iter()
             .map(|(id, ty)| format!("{}:{:?}", id, ty))
-
             .collect();
 
         format!("{}|{}", fn_name, type_str.join(","))
-
     }
-
-
 
     /// Look up a default trait method MIR by normalized trait and method name.
 
-    fn lookup_default_trait_mir(&self, trait_name: &str, method_name: &str) -> Option<&MirFunction> {
-
-        let key = format!("{}@{}", 
-
+    fn lookup_default_trait_mir(
+        &self,
+        trait_name: &str,
+        method_name: &str,
+    ) -> Option<&MirFunction> {
+        let key = format!(
+            "{}@{}",
             crate::trait_checker::normalize_arabic_name(trait_name),
-
-            crate::trait_checker::normalize_arabic_name(method_name));
+            crate::trait_checker::normalize_arabic_name(method_name)
+        );
 
         // Try exact key first
 
         if let Some(mir) = self.default_trait_mirs.get(&key) {
-
             return Some(mir);
-
         }
 
         // Fallback: un-normalized trait name (the key was stored with whatever sym_str returned)
@@ -2585,10 +2779,7 @@ impl ArenaToMir {
         let raw_key = format!("{}@{}", trait_name, method_name);
 
         self.default_trait_mirs.get(&raw_key)
-
     }
-
-
 
     /// Patch `Trait@method` Call terminators in a monomorphized function.
 
@@ -2605,7 +2796,6 @@ impl ArenaToMir {
     /// When no concrete impl exists, falls back to cloning the default trait MIR.
 
     fn patch_trait_bound_calls(
-
         &self,
 
         semantic: &crate::semantic_arena::SemanticArena,
@@ -2621,68 +2811,55 @@ impl ArenaToMir {
         functions: &mut Vec<MirFunction>,
 
         errors: &mut Vec<String>,
-
     ) {
-
-        let origins: Vec<(BlockId, MethodOrigin)> = mir_fn.method_origins.iter()
-
+        let origins: Vec<(BlockId, MethodOrigin)> = mir_fn
+            .method_origins
+            .iter()
             .map(|(k, v)| (*k, v.clone()))
-
             .collect();
 
-
-
         for (block_id, origin) in origins {
-
-            if let MethodOrigin::TraitBound { typevar_id, ref trait_name, ref method_name } = origin {
-
+            if let MethodOrigin::TraitBound {
+                typevar_id,
+                ref trait_name,
+                ref method_name,
+            } = origin
+            {
                 // 1. Get concrete type from the TypeVar substitution map
 
                 let concrete_shahin = match typevar_map.get(&typevar_id) {
-
                     Some(ty) => ty,
 
                     None => {
-
                         errors.push(coded_trait_message(
-
                             &crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
-
-                                format!("{}@{} (TypeVar {} غير معوض)", trait_name, method_name, typevar_id),
-
+                                format!(
+                                    "{}@{} (TypeVar {} غير معوض)",
+                                    trait_name, method_name, typevar_id
+                                ),
                             ),
-
                         ));
 
                         continue;
-
                     }
-
                 };
 
                 let concrete_name = match Self::concrete_type_name_from_shahin(concrete_shahin) {
-
                     Some(name) => name,
 
                     None => {
-
                         errors.push(coded_trait_message(
-
                             &crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
-
-                                format!("{}@{} (نوع غير قابل للحل: {:?})", trait_name, method_name, concrete_shahin),
-
+                                format!(
+                                    "{}@{} (نوع غير قابل للحل: {:?})",
+                                    trait_name, method_name, concrete_shahin
+                                ),
                             ),
-
                         ));
 
                         continue;
-
                     }
-
                 };
-
-
 
                 // 2. I9.2 Phase A: collect → rank → select → dispatch
 
@@ -2693,39 +2870,38 @@ impl ArenaToMir {
                 // I9.3 (F9): real trait facts for generic-impl bound checking.
 
                 let has_impl = |type_name: &str, trait_name: &str| {
-
                     type_implements_trait(semantic, generic_impls, type_name, trait_name)
-
                 };
 
                 let generic_provider = GenericCandidateProvider::new(generic_impls, has_impl);
 
                 let default_provider = DefaultMethodProvider::new(&self.default_trait_mirs);
 
-                let composite = CompositeCandidateProvider::new(vec![&registry_provider, &generic_provider, &default_provider]);
+                let composite = CompositeCandidateProvider::new(vec![
+                    &registry_provider,
+                    &generic_provider,
+                    &default_provider,
+                ]);
 
-                let candidates = composite.collect_candidates(trait_name, &concrete_name, method_name);
+                let candidates =
+                    composite.collect_candidates(trait_name, &concrete_name, method_name);
 
                 let ranked = rank_candidates(candidates);
 
                 let resolved_name = match select_winner(ranked) {
-
                     Ok(winner) => {
-
                         // Materialize the default MIR as a concrete fn when it wins.
 
                         if winner.source == CandidateSource::DefaultMethod {
-
-                            if let Some(default_mir) = self.lookup_default_trait_mir(trait_name, method_name) {
-
+                            if let Some(default_mir) =
+                                self.lookup_default_trait_mir(trait_name, method_name)
+                            {
                                 let mut concrete_fn = default_mir.clone();
 
                                 concrete_fn.name = Some(winner.mir_name.clone());
 
                                 functions.push(concrete_fn);
-
                             } else {
-
                                 errors.push(coded_trait_message(
 
                                     &crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
@@ -2737,33 +2913,30 @@ impl ArenaToMir {
                                 ));
 
                                 continue;
-
                             }
-
                         }
 
                         winner.mir_name
-
                     }
 
                     Err(SelectionError::NoCandidates) => {
-
                         errors.push(coded_trait_message(
-
                             &crate::trait_diagnostics::TraitDiagnostic::unresolved_trait_call(
-
-                                format!("{}@{} على النوع {}", trait_name, method_name, concrete_name),
-
+                                format!(
+                                    "{}@{} على النوع {}",
+                                    trait_name, method_name, concrete_name
+                                ),
                             ),
-
                         ));
 
                         continue;
-
                     }
 
-                    Err(SelectionError::Ambiguous { best_rank, count, names }) => {
-
+                    Err(SelectionError::Ambiguous {
+                        best_rank,
+                        count,
+                        names,
+                    }) => {
                         // I9.4 (D1/D2/D6): an ambiguous call at the best rank is
 
                         // its OWN formal error (AmbiguousMethodCall, E20012), not
@@ -2773,67 +2946,40 @@ impl ArenaToMir {
                         // deterministic order produced by `rank_candidates` (D3).
 
                         let td = ambiguous_call_diagnostic(
-
                             trait_name,
-
                             method_name,
-
                             &concrete_name,
-
                             SelectionError::Ambiguous {
-
                                 best_rank,
 
                                 count,
 
                                 names,
-
                             },
-
                         )
-
                         .expect("Ambiguous SelectionError always maps to a diagnostic");
 
                         errors.push(coded_trait_message(&td));
 
                         continue;
-
                     }
-
                 };
-
-
 
                 // 3. Patch the Call terminator's func operand
 
                 if let Some(block) = mir_fn.blocks.get_mut(block_id) {
-
                     if let Terminator::Call { ref mut func, .. } = block.terminator {
-
-                        *func = Operand::Constant(
-
-                            self.number_type(),
-
-                            Constant::String(resolved_name),
-
-                        );
-
+                        *func =
+                            Operand::Constant(self.number_type(), Constant::String(resolved_name));
                     }
-
                 }
-
             }
-
         }
-
     }
-
-
 
     /// Build a TypeVar ID → ShahinType mapping (legacy, kept for compatibility).
 
     fn build_typevar_mapping(
-
         &self,
 
         semantic: &crate::semantic_arena::SemanticArena,
@@ -2841,144 +2987,103 @@ impl ArenaToMir {
         fn_key: &str,
 
         concrete_types: &[ShahinType],
-
     ) -> HashMap<usize, ShahinType> {
-
         let mut mapping = HashMap::new();
 
         // Try generic functions first
 
         if let Some(params) = semantic.lookup_generic_function_legacy(fn_key) {
-
             for (i, param) in params.iter().enumerate() {
-
                 let var_id = param.type_var;
 
                 if let Some(concrete) = concrete_types.get(i) {
-
                     mapping.insert(var_id, concrete.clone());
-
                 }
-
             }
-
         }
 
         // If not found, try generic struct methods (key format: "StructName#methodName")
 
         if mapping.is_empty() {
-
             if let Some(hash_pos) = fn_key.find('#') {
-
                 let struct_name = &fn_key[..hash_pos];
 
                 if let Some(params) = semantic.lookup_generic_struct_legacy(struct_name) {
-
                     for (i, param) in params.iter().enumerate() {
-
                         let var_id = param.type_var;
 
                         if let Some(concrete) = concrete_types.get(i) {
-
                             mapping.insert(var_id, concrete.clone());
-
                         }
-
                     }
-
                 }
-
             }
-
         }
 
         mapping
-
     }
-
-
 
     /// Short encoding of a ShahinType for mangling.
 
     /// Delegates to crate::mangling — see there for SST.
 
     fn shahin_type_encoding(&self, t: &ShahinType) -> String {
-
         crate::mangling::shahin_type_encoding(t)
-
     }
-
-
 
     fn type_name_to_encoding(&self, name: &str) -> String {
-
         crate::mangling::type_name_to_encoding(name)
-
     }
-
-
 
     /// Register a struct type by reference from SemanticArena.
 
     /// No longer builds ShahinType::Struct from AST — queries the canonical identity.
 
     fn register_struct_type(
-
         &mut self,
 
         _arena: &Arena<Node>,
 
-        semantic: &crate::semantic_arena::SemanticArena, name: SymbolId, _fields: &[NodeId]) {
-
+        semantic: &crate::semantic_arena::SemanticArena,
+        name: SymbolId,
+        _fields: &[NodeId],
+    ) {
         let struct_name = self.sym_str(name);
 
         if let Some(sem_tid) = semantic.lookup_type_id_by_name(&struct_name) {
-
             self.mir_type_id_of(semantic, sem_tid);
-
         }
 
         self.struct_names.insert(name, struct_name);
-
     }
-
-
 
     /// Register an enum type by reference from SemanticArena.
 
     fn register_enum_type(
-
         &mut self,
 
         _arena: &Arena<Node>,
 
-        semantic: &crate::semantic_arena::SemanticArena, name: SymbolId, _variants: &[NodeId]) {
-
+        semantic: &crate::semantic_arena::SemanticArena,
+        name: SymbolId,
+        _variants: &[NodeId],
+    ) {
         let enum_name = self.sym_str(name);
 
         if let Some(sem_tid) = semantic.lookup_type_id_by_name(&enum_name) {
-
             self.mir_type_id_of(semantic, sem_tid);
-
         }
-
     }
-
-
 
     /// The MIR `TypeId` an operand was produced with, if it carries one.
     /// `Constant` operands are not useful here: their type is the constant's
     /// own type, not the type of the value being projected.
     fn operand_type_id(&self, op: &Operand) -> Option<TypeId> {
-
         match op {
-
             Operand::Copy(t, _) | Operand::Move(t, _) => Some(*t),
 
             Operand::Constant(..) => None,
-
         }
-
     }
 
     /// Concrete instance name (e.g. `خيار<عدد>`, `نتيجه<عدد, نص>`) for a
@@ -2987,23 +3092,16 @@ impl ArenaToMir {
     /// Returns `None` when `ty` is not a built-in Option/Result, or when a
     /// type argument has no concrete name yet.
     fn builtin_enum_instance_name_of(ty: &ShahinType) -> Option<String> {
-
         let args_of = |params: &[ShahinType]| -> Option<String> {
-
             let args: Vec<String> = params
-
                 .iter()
-
                 .map(Self::concrete_type_name_from_shahin)
-
                 .collect::<Option<Vec<_>>>()?;
 
             Some(args.join(", "))
-
         };
 
         match ty {
-
             ShahinType::Optional(inner) => Some(format!(
                 "خيار<{}>",
                 Self::concrete_type_name_from_shahin(inner)?
@@ -3022,18 +3120,14 @@ impl ArenaToMir {
             }
 
             _ => None,
-
         }
-
     }
 
     /// Same as [`Self::builtin_enum_instance_name_of`] but for a MIR `TypeId`,
     /// with the built-in base names as a last resort so a bare `لا_شيء` still
     /// lowers to a usable instance.
     fn builtin_enum_instance_name(&self, tid: TypeId) -> Option<String> {
-
         Self::builtin_enum_instance_name_of(&self.shahin_type_of(tid)?)
-
     }
 
     /// Resolve the concrete instance name for a built-in Result value.
@@ -3046,33 +3140,21 @@ impl ArenaToMir {
         semantic: &crate::semantic_arena::SemanticArena,
         expr_id: NodeId,
     ) -> String {
-
         if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-
             if let Some(st) = self.shahin_type_of(ty) {
-
                 if let Some(n) = Self::builtin_enum_instance_name_of(&st) {
-
                     return n;
-
                 }
-
             }
-
         }
 
         if let Some(t) = self.current_fn_return_type {
-
             if let Some(n) = self.builtin_enum_instance_name(t) {
-
                 return n;
-
             }
-
         }
 
         "نتيجه".to_string()
-
     }
 
     /// Resolve the concrete instance name for a built-in Option/Result value.
@@ -3086,52 +3168,35 @@ impl ArenaToMir {
         expr_id: NodeId,
         _has_payload: bool,
     ) -> String {
-
         // 1. Semantic type of the constructor expression itself. `لا_شيء` types
         //    as Optional(Unknown), so an unresolved payload keeps looking.
 
         if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-
             if let Some(st) = self.shahin_type_of(ty) {
-
                 if let Some(n) = Self::builtin_enum_instance_name_of(&st) {
-
                     return n;
-
                 }
-
             }
-
         }
 
         // 2. The enclosing function's declared return type.
 
         if let Some(t) = self.current_fn_return_type {
-
             if let Some(n) = self.builtin_enum_instance_name(t) {
-
                 self.current_fn_option_instance = Some(n.clone());
 
                 return n;
-
             }
-
         }
 
         // 3. An instance a sibling `بعض(x)` already established in this body.
 
         if let Some(n) = self.current_fn_option_instance.clone() {
-
             return n;
-
         }
 
         "خيار".to_string()
-
     }
-
-
-
 
     /// Emit a built-in Option/Result constructor as a tagged aggregate.
     ///
@@ -3149,23 +3214,35 @@ impl ArenaToMir {
         mir: &mut MirFunction,
         block: BlockId,
     ) -> (Operand, BlockId) {
-
-        let result_ty = self.current_fn_return_type.unwrap_or_else(|| self.number_type());
+        let result_ty = self
+            .current_fn_return_type
+            .unwrap_or_else(|| self.number_type());
 
         let num_tid = self.number_type();
 
         let local_id = self.fresh_local_typed(mir, result_ty);
 
-        let place = Place::Local { local: local_id, projection: vec![] };
+        let place = Place::Local {
+            local: local_id,
+            projection: vec![],
+        };
 
         // One payload slot per declared type argument of the instance.
         let slot_count = Self::builtin_enum_instance_name_of(
-            &self.shahin_type_of(result_ty).unwrap_or(ShahinType::Unknown),
+            &self
+                .shahin_type_of(result_ty)
+                .unwrap_or(ShahinType::Unknown),
         )
-        .and_then(|n| n.split_once('<').map(|(_, rest)| {
-            let inner = rest.trim_end_matches('>');
-            if inner.trim().is_empty() { 0 } else { inner.split(',').count() }
-        }))
+        .and_then(|n| {
+            n.split_once('<').map(|(_, rest)| {
+                let inner = rest.trim_end_matches('>');
+                if inner.trim().is_empty() {
+                    0
+                } else {
+                    inner.split(',').count()
+                }
+            })
+        })
         .unwrap_or(payloads.len().max(1));
 
         let mut fields: Vec<(String, Operand)> = vec![(
@@ -3174,47 +3251,35 @@ impl ArenaToMir {
         )];
 
         for slot in 0..slot_count {
-
             let operand = if slot >= first_slot {
-
-                payloads.get(slot - first_slot).cloned().unwrap_or(
-                    Operand::Constant(num_tid, Constant::Int(0)),
-                )
-
+                payloads
+                    .get(slot - first_slot)
+                    .cloned()
+                    .unwrap_or(Operand::Constant(num_tid, Constant::Int(0)))
             } else {
-
                 Operand::Constant(num_tid, Constant::Int(0))
-
             };
 
             fields.push((format!("data{}", slot), operand));
-
         }
 
         if let Some(b) = mir.blocks.get_mut(block) {
-
             b.push_instruction(Instruction::Assign(
-
                 place.clone(),
-
                 Rvalue::StructConstruct {
                     result_ty,
                     struct_type: format!("enum_{}", instance_name),
                     fields,
                 },
-
             ));
-
         }
 
         (Operand::Copy(result_ty, place), block)
-
     }
 
     /// Lower an enum constructor (EnumName::VariantName(args)) to a StructConstruct
 
     fn lower_enum_constructor(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -3228,48 +3293,35 @@ impl ArenaToMir {
         mir: &mut MirFunction,
 
         block: BlockId,
-
     ) -> (Operand, BlockId) {
-
         let parts: Vec<&str> = fn_str.splitn(2, "::").collect();
 
         if parts.len() != 2 {
-
-            return (Operand::Constant(self.number_type(), Constant::Int(0)), block);
-
+            return (
+                Operand::Constant(self.number_type(), Constant::Int(0)),
+                block,
+            );
         }
 
         let enum_name = parts[0];
 
         let variant_name = parts[1];
 
-
-
         // Find the variant discriminant
 
         let mut discriminant = 0i64;
 
         if let Some(type_id) = self.semantic().lookup_type_id_by_name(enum_name) {
-
             if let Some(ShahinType::Enum(_, variants)) = self.shahin_type_of(type_id) {
-
                 for v in &variants {
-
                     if v.name == variant_name {
-
                         discriminant = v.discriminant;
 
                         break;
-
                     }
-
                 }
-
             }
-
         }
-
-
 
         // Lower arguments
 
@@ -3278,69 +3330,56 @@ impl ArenaToMir {
         let mut data_op = Operand::Constant(self.number_type(), Constant::Int(0));
 
         for arg_id in arguments {
-
             let (op, blk) = self.lower_expression(arena, semantic, *arg_id, mir, block_current);
 
             data_op = op;
 
             block_current = blk;
-
         }
-
-
 
         // Create local typed as the enum
 
-        let enum_type_id = self.semantic().lookup_type_id_by_name(enum_name)
-
+        let enum_type_id = self
+            .semantic()
+            .lookup_type_id_by_name(enum_name)
             .unwrap_or_else(|| self.number_type());
 
         let local_id = self.fresh_local_typed(mir, enum_type_id);
 
-        let place = Place::Local { local: local_id, projection: vec![] };
-
-
+        let place = Place::Local {
+            local: local_id,
+            projection: vec![],
+        };
 
         // Emit StructConstruct: { tag: discriminant, data: arg }
 
         if let Some(b) = mir.blocks.get_mut(block_current) {
-
             b.push_instruction(Instruction::Assign(
-
                 place.clone(),
-
-                Rvalue::StructConstruct { result_ty: enum_type_id,
+                Rvalue::StructConstruct {
+                    result_ty: enum_type_id,
 
                     struct_type: format!("enum_{}", enum_name),
 
                     fields: vec![
-
-                        ("tag".to_string(), Operand::Constant(self.number_type(), Constant::Int(discriminant))),
-
+                        (
+                            "tag".to_string(),
+                            Operand::Constant(self.number_type(), Constant::Int(discriminant)),
+                        ),
                         ("data".to_string(), data_op),
-
                     ],
-
                 },
-
             ));
-
         }
 
-
-
         (Operand::Copy(enum_type_id, place), block_current)
-
     }
-
-
 
     /// Lower an enum variant access (EnumName::VariantName) to a StructConstruct
 
     /// with the variant's discriminant and a default (zero) data value.
 
     fn lower_enum_variant_access(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -3352,23 +3391,17 @@ impl ArenaToMir {
         mir: &mut MirFunction,
 
         block: BlockId,
-
     ) -> (Operand, BlockId) {
-
         // Reuse lower_enum_constructor with no arguments
 
         self.lower_enum_constructor(arena, semantic, fn_str, &[], mir, block)
-
     }
-
-
 
     /// Lower a trait-bound method call (TypeVar receiver resolved through trait bounds).
 
     /// Uses intermediate mangled name `Trait@method` and stores MethodOrigin::TraitBound.
 
     fn lower_trait_bound_method_call(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -3390,14 +3423,10 @@ impl ArenaToMir {
         mir: &mut MirFunction,
 
         block: BlockId,
-
     ) -> (Operand, BlockId) {
-
         // 1. Lower the receiver
 
         let (receiver_op, mut cur) = self.lower_expression(arena, semantic, object, mir, block);
-
-
 
         // 2. Intermediate mangled name: Trait@method
 
@@ -3407,46 +3436,39 @@ impl ArenaToMir {
 
         let func_op = Operand::Constant(self.number_type(), Constant::String(func_name));
 
-
-
         // 3. Receiver is the first argument
 
         let mut args = vec![receiver_op];
 
         for arg_id in arguments {
-
             let (arg_op, blk) = self.lower_expression(arena, semantic, *arg_id, mir, cur);
 
             cur = blk;
 
             args.push(arg_op);
-
         }
-
-
 
         // 4. Return type from semantic arena (the method call node's type)
 
-        let ret_type = self.mir_type_of(semantic, expr_id)
-
+        let ret_type = self
+            .mir_type_of(semantic, expr_id)
             .unwrap_or_else(|| self.number_type());
-
-
 
         // 5. Emit the Call terminator
 
-                let local_id = self.fresh_local_typed(mir, ret_type);
+        let local_id = self.fresh_local_typed(mir, ret_type);
 
-                let dest = Place::Local { local: local_id, projection: vec![] };
+        let dest = Place::Local {
+            local: local_id,
+            projection: vec![],
+        };
 
-                let next_block = mir.add_block();
+        let next_block = mir.add_block();
 
         if let Some(b) = mir.blocks.get_mut(cur) {
-
             b.push_instruction(Instruction::StorageLive(local_id));
 
             b.terminator = Terminator::Call {
-
                 func: func_op,
 
                 args,
@@ -3458,167 +3480,136 @@ impl ArenaToMir {
                 unwind: next_block,
 
                 return_type: Some(ret_type),
-
             };
 
             // Store the method origin for downstream consumers
 
-            mir.method_origins.insert(cur, MethodOrigin::TraitBound {
+            mir.method_origins.insert(
+                cur,
+                MethodOrigin::TraitBound {
+                    typevar_id,
 
-                typevar_id,
+                    trait_name: trait_name.to_string(),
 
-                trait_name: trait_name.to_string(),
-
-                method_name: method_name.to_string(),
-
-            });
-
+                    method_name: method_name.to_string(),
+                },
+            );
         }
 
         (Operand::Copy(ret_type, dest), next_block)
-
     }
-
-
 
     /// Register methods from an impl block for return type lookup.
 
     /// Uses SemanticArena return type info instead of string matching.
 
     fn register_impl_methods(
-
         &mut self,
 
         arena: &Arena<Node>,
 
-        semantic: &crate::semantic_arena::SemanticArena, type_name: NodeId, methods: &[NodeId]) {
-
+        semantic: &crate::semantic_arena::SemanticArena,
+        type_name: NodeId,
+        methods: &[NodeId],
+    ) {
         // Resolve the struct name from the type_name node
 
         let struct_name = match arena.get(type_name) {
-
             Node::Identifier { name, .. } => {
-
                 let raw = self.sym_str(*name);
 
                 raw.replace('\u{0647}', "\u{0629}")
-
             }
 
             _ => return,
-
         };
 
-
-
         for m in methods {
-
             match arena.get(*m) {
-
-                Node::FunctionDeclaration { name, params, return_type, .. } => {
-
+                Node::FunctionDeclaration {
+                    name,
+                    params,
+                    return_type,
+                    ..
+                } => {
                     let method_name = self.sym_str(*name);
 
                     let mangled = format!("{}#{}", struct_name, method_name);
 
-
-
                     // Resolve return type via SemanticArena
 
-                    let tid = return_type.as_ref()
-
+                    // An omitted method return annotation is Void, never
+                    // the ordinary-function Number fallback.
+                    let tid = return_type
+                        .as_ref()
                         .and_then(|rt| semantic.type_of(*rt))
-
                         .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-
-                        .unwrap_or_else(|| self.number_type());
+                        .unwrap_or_else(|| semantic.void_type());
 
                     self.method_return_types.insert(mangled.clone(), tid);
-
-
 
                     // Track receiver parameter for self type inference
 
                     if !params.is_empty() {
-
-                        if let Node::FunctionParameter { name: pname, type_annotation, .. } = arena.get(params[0]) {
-
-                        let pname_str = self.sym_str(*pname);
+                        if let Node::FunctionParameter {
+                            name: pname,
+                            type_annotation,
+                            ..
+                        } = arena.get(params[0])
+                        {
+                            let pname_str = self.sym_str(*pname);
 
                             if pname_str == "ذات" || pname_str == "هذا" {
-
                                 // Determine receiver kind from type annotation
 
                                 let is_mut_self = type_annotation.map_or(false, |ta| {
-
-                                    if let Node::TypeAnnotation { name: ta_name, .. } = arena.get(ta) {
-
+                                    if let Node::TypeAnnotation { name: ta_name, .. } =
+                                        arena.get(ta)
+                                    {
                                         let tv = self.sym_str(*ta_name);
 
-                                        tv.starts_with("&mut ") || tv.starts_with("&\u{0645}\u{062A}\u{062D}\u{0631}\u{0643} ")
-
+                                        tv.starts_with("&mut ")
+                                            || tv.starts_with(
+                                                "&\u{0645}\u{062A}\u{062D}\u{0631}\u{0643} ",
+                                            )
                                     } else {
-
                                         false
-
                                     }
-
                                 });
 
                                 let is_ref_self = type_annotation.map_or(false, |ta| {
-
-                                    if let Node::TypeAnnotation { name: ta_name, .. } = arena.get(ta) {
-
+                                    if let Node::TypeAnnotation { name: ta_name, .. } =
+                                        arena.get(ta)
+                                    {
                                         let tv = self.sym_str(*ta_name);
 
                                         tv.starts_with("&")
-
                                     } else {
-
                                         false
-
                                     }
-
                                 });
 
-                                
-
                                 let receiver_kind = if is_mut_self {
-
                                     crate::ast::Receiver::SelfMutRef
-
                                 } else if is_ref_self {
-
                                     crate::ast::Receiver::SelfRef
-
                                 } else {
-
                                     crate::ast::Receiver::SelfValue
-
                                 };
 
-                                self.method_receiver_kinds.insert(mangled.clone(), receiver_kind);
-
+                                self.method_receiver_kinds
+                                    .insert(mangled.clone(), receiver_kind);
                             }
-
                         }
-
                     }
-
                 }
 
                 _ => {}
-
             }
-
         }
-
     }
 
-
-
     fn lower_function(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -3630,27 +3621,29 @@ impl ArenaToMir {
         params: &[NodeId],
 
         body: NodeId,
-
     ) -> Result<MirFunction, String> {
-
         let mut mir = MirFunction::new();
-
-
 
         let func_name = self.sym_str(name);
 
         // Check if function returns a struct type (for sret) BEFORE moving func_name
 
-        let is_struct_ret = self.fn_return_types.get(&func_name)
-
+        let is_struct_ret = self
+            .fn_return_types
+            .get(&func_name)
             .and_then(|ret_type_id| self.shahin_type_of(*ret_type_id))
-
-            .map_or(false, |shahin_ty| matches!(shahin_ty, ShahinType::Struct(_, _)));
+            .map_or(false, |shahin_ty| {
+                matches!(shahin_ty, ShahinType::Struct(_, _))
+            });
 
         // M1-ABI-AUTHORITY / A.2: carry the canonical return type onto the MIR
         // function. This is the single fact codegen is allowed to consult;
         // it must not be re-derived from terminators.
-        mir.return_type = self.fn_return_types.get(&func_name).copied();
+        mir.return_type = self
+            .fn_return_types
+            .get(&func_name)
+            .copied()
+            .map(|type_id| self.specialize_type_id(semantic, type_id));
 
         let is_main = matches!(
             func_name.as_str(),
@@ -3658,71 +3651,71 @@ impl ArenaToMir {
         );
 
         let ir_name = if is_main {
-
             "shahin_main".to_string()
-
         } else {
-
             func_name
-
         };
 
         mir.name = Some(ir_name);
+        if std::env::var_os("SHAHIN_TRACE_FN_BUILD").is_some() {
+            {
+                eprintln!(
+                    "[BUILD] {}:{} name={:?} params={} locals={}",
+                    file!(),
+                    line!() - 1,
+                    mir.name,
+                    mir.param_count,
+                    mir.locals.len()
+                );
+            }
+        }
 
         if is_main {
-
             mir.is_entry = true;
 
             mir.entry_priority = 1;
-
         }
 
         mir.param_count = params.len();
 
         if is_struct_ret {
-
             mir.returns_struct = true;
-
         }
-
-
 
         let entry = mir.add_block();
 
         mir.entry = entry;
 
-
-
         self.var_map_stack = vec![HashMap::new()];
+
+        self.scope_local_stack = vec![Vec::new()];
+
+        self.scoped_drop_locals.clear();
 
         self.var_type_map = HashMap::new();
 
         self.next_local_id = 0;
 
-
-
         for param_id in params {
-
             match arena.get(*param_id) {
-
-                Node::FunctionParameter { name: pname, type_annotation, .. } => {
-
+                Node::FunctionParameter {
+                    name: pname,
+                    type_annotation,
+                    ..
+                } => {
                     let pname_str = self.sym_str(*pname);
 
                     // If the parameter is "ذات" or "هذا" (self), try to infer struct type
 
                     let local_id = if pname_str == "ذات" || pname_str == "هذا" {
-
                         // Search for a struct type in our registry for the self param
 
                         let self_type = if let Some(struct_sym) = self.struct_names.keys().next() {
-
                             let sn = self.sym_str(*struct_sym);
 
-                            let struct_tid = semantic.lookup_type_id_by_name(&sn)
-
+                            let struct_tid = semantic
+                                .lookup_type_id_by_name(&sn)
                                 .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-
                                 .unwrap_or(TypeId(0)); // Fallback to Void
 
                             let tid = self.ref_type_of(semantic, struct_tid, false);
@@ -3730,33 +3723,23 @@ impl ArenaToMir {
                             self.var_type_map.insert(*pname, tid);
 
                             tid
-
                         } else {
-
                             self.number_type()
-
                         };
 
                         let id = self.fresh_local_typed(&mut mir, self_type);
 
                         id
-
                     } else {
-
                         // Try to get the type from the annotation
 
                         let param_type = if let Some(type_ann_id) = type_annotation {
-
-                            semantic.type_of(*type_ann_id)
-
-                                .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-
+                            semantic
+                                .type_of(*type_ann_id)
+                                .map(|sem_tid| self.specialize_type_id(semantic, sem_tid))
                                 .unwrap_or_else(|| self.number_type())
-
                         } else {
-
                             self.number_type()
-
                         };
 
                         let id = self.fresh_local_typed(&mut mir, param_type);
@@ -3766,55 +3749,35 @@ impl ArenaToMir {
                         self.define_var(*pname, id);
 
                         id
-
                     };
 
                     self.define_var(*pname, local_id);
-
                 }
 
                 _ => return Err("Expected FunctionParameter ".to_string()),
-
             }
-
         }
 
-
-
         let end_block = self.lower_block_body(arena, semantic, body, &mut mir, entry);
-
-
 
         // S6: skip the scope-exit sweep when the block already terminated in
         // `Return` — its `ReturnStatement` arm swept it (excluding the escaped
         // operand); re-sweeping would destroy the return value before `ret`.
 
         if !Self::block_already_returned(&mir, end_block) {
-
             self.drop_all_active_locals(&mut mir, end_block, None);
-
         }
 
         if let Some(block) = mir.blocks.get_mut(end_block) {
-
             if matches!(block.terminator, Terminator::Unreachable) {
-
                 block.terminator = Terminator::Return { value: None };
-
             }
-
         }
 
-
-
         Ok(mir)
-
     }
 
-
-
     fn lower_method(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -3830,29 +3793,37 @@ impl ArenaToMir {
         body: NodeId,
 
         mangled_name: &str,
-
     ) -> Result<MirFunction, String> {
-
         let mut mir = MirFunction::new();
 
-        let is_struct_ret = self.method_return_types.get(mangled_name)
-
+        let is_struct_ret = self
+            .method_return_types
+            .get(mangled_name)
             .and_then(|ret_type_id| self.shahin_type_of(*ret_type_id))
-
-            .map_or(false, |shahin_ty| matches!(shahin_ty, ShahinType::Struct(_, _)));
-
-
+            .map_or(false, |shahin_ty| {
+                matches!(shahin_ty, ShahinType::Struct(_, _))
+            });
 
         let ir_name = crate::name_sanitizer::NameSanitizer::sanitize(mangled_name);
 
         mir.name = Some(ir_name);
+        if std::env::var_os("SHAHIN_TRACE_FN_BUILD").is_some() {
+            {
+                eprintln!(
+                    "[BUILD] {}:{} name={:?} params={} locals={}",
+                    file!(),
+                    line!() - 1,
+                    mir.name,
+                    mir.param_count,
+                    mir.locals.len()
+                );
+            }
+        }
 
         mir.param_count = params.len();
 
         if is_struct_ret {
-
             mir.returns_struct = true;
-
         }
 
         // M1-ABI-AUTHORITY / A.2: materialise the canonical method return type.
@@ -3865,84 +3836,62 @@ impl ArenaToMir {
                 .unwrap_or_else(|| semantic.void_type()),
         );
 
-
-
         let entry = mir.add_block();
 
         mir.entry = entry;
 
-
-
         self.var_map_stack = vec![HashMap::new()];
+
+        self.scope_local_stack = vec![Vec::new()];
+
+        self.scoped_drop_locals.clear();
 
         self.var_type_map = HashMap::new();
 
         self.next_local_id = 0;
 
-        
-
         let receiver_kind = self.method_receiver_kinds.get(mangled_name).cloned();
 
-
-
         for (i, param_id) in params.iter().enumerate() {
-
             match arena.get(*param_id) {
-
-                Node::FunctionParameter { name: pname, type_annotation, .. } => {
-
+                Node::FunctionParameter {
+                    name: pname,
+                    type_annotation,
+                    ..
+                } => {
                     let pname_str = self.sym_str(*pname);
 
-                        let local_id = if (pname_str == "ذات" || pname_str == "هذا") && i == 0 {
-
+                    let local_id = if (pname_str == "ذات" || pname_str == "هذا") && i == 0 {
                         // Get struct TypeId from SemanticArena (or default for tests)
 
-                        let struct_tid = semantic.lookup_type_id_by_name(struct_name)
-
+                        let struct_tid = semantic
+                            .lookup_type_id_by_name(struct_name)
                             .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-
                             .unwrap_or(TypeId(0)); // Fallback to Void
-
-
 
                         let is_mut = receiver_kind == Some(crate::ast::Receiver::SelfMutRef);
 
                         let is_ref = is_mut || receiver_kind == Some(crate::ast::Receiver::SelfRef);
 
-
-
                         let tid = if is_ref {
-
                             self.ref_type_of(semantic, struct_tid, is_mut)
-
                         } else {
-
                             struct_tid
-
                         };
-
-
 
                         self.var_type_map.insert(*pname, tid);
 
                         let id = self.fresh_local_typed(&mut mir, tid);
 
                         id
-
                     } else {
-
                         let param_type = if let Some(type_ann_id) = type_annotation {
-
-                            semantic.type_of(*type_ann_id)
-
-                                .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-
+                            semantic
+                                .type_of(*type_ann_id)
+                                .map(|sem_tid| self.specialize_type_id(semantic, sem_tid))
                                 .unwrap_or_else(|| self.number_type())
-
                         } else {
-
                             self.number_type()
-
                         };
 
                         let id = self.fresh_local_typed(&mut mir, param_type);
@@ -3952,55 +3901,35 @@ impl ArenaToMir {
                         self.define_var(*pname, id);
 
                         id
-
                     };
 
                     self.define_var(*pname, local_id);
-
                 }
 
                 _ => return Err("Expected FunctionParameter".to_string()),
-
             }
-
         }
 
-
-
         let end_block = self.lower_block_body(arena, semantic, body, &mut mir, entry);
-
-
 
         // S6: skip the scope-exit sweep when the block already terminated in
         // `Return` — its `ReturnStatement` arm swept it (excluding the escaped
         // operand); re-sweeping would destroy the return value before `ret`.
 
         if !Self::block_already_returned(&mir, end_block) {
-
             self.drop_all_active_locals(&mut mir, end_block, None);
-
         }
 
         if let Some(block) = mir.blocks.get_mut(end_block) {
-
             if matches!(block.terminator, Terminator::Unreachable) {
-
                 block.terminator = Terminator::Return { value: None };
-
             }
-
         }
 
-
-
         Ok(mir)
-
     }
 
-
-
     fn lower_block_body(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -4012,45 +3941,29 @@ impl ArenaToMir {
         mir: &mut MirFunction,
 
         mut current_block: BlockId,
-
     ) -> BlockId {
-
         let block = arena.get(block_id);
 
         let stmts = match block {
-
             Node::BlockStatement { statements, .. } => statements.clone(),
 
             _other => {
-
                 return self.lower_statement(arena, semantic, block_id, mir, current_block);
-
             }
-
         };
 
-
-
         for stmt_id in &stmts {
-
             current_block = self.lower_statement(arena, semantic, *stmt_id, mir, current_block);
-
         }
 
-
-
         current_block
-
     }
-
-
 
     /// Lower a block and return both the result operand and the ending block.
 
     /// Used by IfExpression and other expression contexts that need the value.
 
     fn lower_block_with_result(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -4062,75 +3975,64 @@ impl ArenaToMir {
         mir: &mut MirFunction,
 
         mut current_block: BlockId,
-
     ) -> (Operand, BlockId) {
-
         let node = arena.get(block_id);
 
         match node {
-
             Node::BlockStatement { statements, .. } => {
-
                 if statements.is_empty() {
-
-                    return (Operand::Constant(self.number_type(), Constant::Int(0)), current_block);
-
+                    return (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        current_block,
+                    );
                 }
 
                 let last_idx = statements.len() - 1;
 
                 for (i, &stmt_id) in statements.iter().enumerate() {
-
                     if i == last_idx {
-
                         match arena.get(stmt_id) {
-
                             Node::ExpressionStatement { expression, .. } => {
-
-                                return self.lower_expression(arena, semantic, *expression, mir, current_block);
-
+                                return self.lower_expression(
+                                    arena,
+                                    semantic,
+                                    *expression,
+                                    mir,
+                                    current_block,
+                                );
                             }
 
                             _ => {
-
-                                current_block = self.lower_statement(arena, semantic, stmt_id, mir, current_block);
-
+                                current_block = self.lower_statement(
+                                    arena,
+                                    semantic,
+                                    stmt_id,
+                                    mir,
+                                    current_block,
+                                );
                             }
-
                         }
-
                     } else {
-
-                        current_block = self.lower_statement(arena, semantic, stmt_id, mir, current_block);
-
+                        current_block =
+                            self.lower_statement(arena, semantic, stmt_id, mir, current_block);
                     }
-
                 }
 
-                (Operand::Constant(self.number_type(), Constant::Int(0)), current_block)
-
+                (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    current_block,
+                )
             }
 
             Node::ExpressionStatement { expression, .. } => {
-
                 self.lower_expression(arena, semantic, *expression, mir, current_block)
-
             }
 
-            _ => {
-
-                self.lower_expression(arena, semantic, block_id, mir, current_block)
-
-            }
-
+            _ => self.lower_expression(arena, semantic, block_id, mir, current_block),
         }
-
     }
 
-
-
     fn lower_statement(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -4142,29 +4044,28 @@ impl ArenaToMir {
         mir: &mut MirFunction,
 
         mut block: BlockId,
-
     ) -> BlockId {
-
         match arena.get(stmt_id) {
-
-            Node::LetStatement { name, value, mutable: _, .. } => {
-
+            Node::LetStatement {
+                name,
+                value,
+                mutable: _,
+                ..
+            } => {
                 // C1: Use semantic type for the variable local
 
                 let local_id = if let Some(ty) = self.mir_type_of(semantic, *value) {
+                    let local_name = self.sym_str(*name);
 
-                    let id = self.fresh_local_typed(mir, ty);
+                    let id = self.fresh_local_typed_named(mir, ty, local_name);
 
                     self.var_type_map.insert(*name, ty);
 
                     id
-
                 } else {
-
                     // C1: Fallback for unmigrated nodes - will be removed after migration
 
                     self.fresh_local_typed(mir, self.number_type())
-
                 };
 
                 self.define_var(*name, local_id);
@@ -4173,34 +4074,91 @@ impl ArenaToMir {
 
                 b.push_instruction(Instruction::StorageLive(local_id));
 
+                // An annotated declaration without an initializer carries its
+                // TypeAnnotation node as the value. There is no RHS to lower
+                // and no value to materialise: the slot stays uninitialized
+                // rather than being filled with a default value.
+                if matches!(arena.get(*value), Node::TypeAnnotation { .. }) {
+                    return block;
+                }
 
+                // Arena counterpart of the legacy `call_dest_hint`: offer the
+                // binding's own slot to a direct call initialiser. Lowering the
+                // call on its own materialises a temporary owner; copying that
+                // temporary into the binding left two owners of one buffer and
+                // the scope sweep freed both (double free across the call).
+                if matches!(arena.get(*value), Node::CallExpression { .. }) {
+                    self.call_dest_hint = Some((*value, local_id));
+                }
 
                 let (rhs, new_block) = self.lower_expression(arena, semantic, *value, mir, block);
 
+                self.call_dest_hint = None;
+
                 block = new_block;
 
-                let place = Place::Local { local: local_id, projection: vec![] };
+                // D3-A (arena): the call consumed the hint and already wrote
+                // the binding's slot; a self-assignment would be a no-op copy.
+                let bound_in_place = matches!(
+                    &rhs,
+                    Operand::Copy(_, p) if p.projection().is_empty() && p.local() == local_id
+                );
 
-                let value_ty = self.mir_type_of(semantic, *value).unwrap_or_else(|| self.number_type());
+                if bound_in_place {
+                    return block;
+                }
+
+                let place = Place::Local {
+                    local: local_id,
+                    projection: vec![],
+                };
+
+                // AO-STRUCT-LAYOUT-01: the semantic node-type table does not yet
+                // type a struct literal — measured on `متغير ن = نقطة { س: 10, ص: 20 }`,
+                // where `ن` was declared `Unknown`. An `Unknown` binding hides the
+                // aggregate from every later lowering: the field read of `ن.س` then
+                // reached codegen with an empty `struct_type` and no type to
+                // recover the layout from, and the backend's (then-silent) defaults
+                // stored both fields into slot 0. The operand the MIR just produced
+                // does carry the type, so it is used — and the binding's slot is
+                // retyped to match, so the local table, the copy and the read agree.
+                let node_ty = self
+                    .mir_type_of(semantic, *value)
+                    .filter(|tid| self.type_is_resolved(semantic, *tid));
+                let operand_ty = match &rhs {
+                    Operand::Copy(ty, _) | Operand::Move(ty, _) => {
+                        Some(*ty).filter(|tid| self.type_is_resolved(semantic, *tid))
+                    }
+                    Operand::Constant(_, _) => None,
+                };
+                let value_ty = node_ty
+                    .or(operand_ty)
+                    .unwrap_or_else(|| self.number_type());
+
+                if local_id < mir.locals.len()
+                    && !self.type_is_resolved(semantic, mir.locals[local_id].ty)
+                {
+                    mir.locals[local_id].ty = value_ty;
+                    self.var_type_map.insert(*name, value_ty);
+                }
 
                 let stmt_idx = mir.blocks.get(block).map_or(0, |b| b.instructions.len());
 
-                let rhs = self.consuming_transfer(arena, mir, semantic, *value, rhs, block, stmt_idx, false);
+                let rhs = self
+                    .consuming_transfer(arena, mir, semantic, *value, rhs, block, stmt_idx, false);
 
                 let b = mir.block_mut(block);
 
                 b.push_instruction(Instruction::Assign(place, Rvalue::Use(value_ty, rhs)));
 
                 block
-
             }
 
             Node::ExpressionStatement { expression, .. } => {
-
-                let (_op, new_block) = self.lower_expression(arena, semantic, *expression, mir, block);
+                let (_op, new_block) =
+                    self.lower_expression(arena, semantic, *expression, mir, block);
 
                 new_block
-
             }
 
             // A bare call in statement position: the converter can place a
@@ -4208,22 +4166,17 @@ impl ArenaToMir {
             // CallExpression directly in a statement list (e.g. a match arm body
 
             // holding `اطبع(x)`). Without this arm the call is silently dropped.
-
             Node::CallExpression { .. } => {
-
                 let (_op, new_block) = self.lower_expression(arena, semantic, stmt_id, mir, block);
 
                 new_block
-
             }
 
             Node::ReturnStatement { value, .. } => {
-
                 let (val, block) = match value {
-
                     Some(v) => {
-
-                        let (op, new_block) = self.lower_expression(arena, semantic, *v, mir, block);
+                        let (op, new_block) =
+                            self.lower_expression(arena, semantic, *v, mir, block);
 
                         // S6: terminal move — the returned operand is a golden
                         // move-fact transfer host (Return class). The record's
@@ -4231,39 +4184,52 @@ impl ArenaToMir {
                         // block terminator) and is re-anchored by the OGA
                         // mirror rule for terminal records.
 
-                        let terminal_idx = mir.blocks.get(new_block).map_or(0, |b| b.instructions.len());
+                        let terminal_idx = mir
+                            .blocks
+                            .get(new_block)
+                            .map_or(0, |b| b.instructions.len());
 
-                        let op = self.consuming_transfer(arena, mir, semantic, *v, op, new_block, terminal_idx, true);
+                        let op = self.consuming_transfer(
+                            arena,
+                            mir,
+                            semantic,
+                            *v,
+                            op,
+                            new_block,
+                            terminal_idx,
+                            true,
+                        );
 
                         (Some(op), new_block)
-
                     }
 
                     None => (None, block),
-
                 };
 
                 self.drop_all_active_locals(mir, block, val.as_ref());
 
                 if let Some(b) = mir.blocks.get_mut(block) {
-
                     b.terminator = Terminator::Return { value: val };
-
                 }
 
                 block
-
             }
 
-            Node::ForStatement { variable, iterable, end, body, .. } => {
-
+            Node::ForStatement {
+                variable,
+                iterable,
+                end,
+                body,
+                ..
+            } => {
                 let ident = match arena.get(*variable) {
-
                     Node::Identifier { name, .. } => *name,
 
                     _ => return block,
-
                 };
+
+                let outer_scope_depth = self.scope_local_stack.len();
+                self.enter_scope();
 
                 let var_local = self.fresh_local_typed(mir, self.number_type());
 
@@ -4273,17 +4239,20 @@ impl ArenaToMir {
 
                 b.push_instruction(Instruction::StorageLive(var_local));
 
+                let (start_op, block) =
+                    self.lower_expression(arena, semantic, *iterable, mir, block);
 
-
-                let (start_op, block) = self.lower_expression(arena, semantic, *iterable, mir, block);
-
-                let start_place = Place::Local { local: var_local, projection: vec![] };
+                let start_place = Place::Local {
+                    local: var_local,
+                    projection: vec![],
+                };
 
                 let b = mir.block_mut(block);
 
-                b.push_instruction(Instruction::Assign(start_place.clone(), Rvalue::Use(self.number_type(), start_op)));
-
-
+                b.push_instruction(Instruction::Assign(
+                    start_place.clone(),
+                    Rvalue::Use(self.number_type(), start_op),
+                ));
 
                 let cond_block = mir.add_block();
 
@@ -4293,250 +4262,320 @@ impl ArenaToMir {
 
                 let exit_block = mir.add_block();
 
-
-
                 if let Some(b) = mir.blocks.get_mut(block) {
-
                     if matches!(b.terminator, Terminator::Unreachable) {
-
                         b.terminator = Terminator::Goto(cond_block);
-
                     }
-
                 }
 
+                let body_scope_depth = self.scope_local_stack.len();
+                self.loop_stack.push(LoopContext {
+                    break_target: exit_block,
+                    continue_target: inc_block,
+                    scope_depth: body_scope_depth,
+                });
 
-
-                self.loop_stack.push(LoopContext { break_target: exit_block, continue_target: inc_block });
-
-
-
-                let (end_op, cond_block) = self.lower_expression(arena, semantic, *end, mir, cond_block);
+                let (end_op, cond_block) =
+                    self.lower_expression(arena, semantic, *end, mir, cond_block);
 
                 let le_local = self.fresh_local_typed(mir, self.number_type());
 
-                let le_place = Place::Local { local: le_local, projection: vec![] };
+                let le_place = Place::Local {
+                    local: le_local,
+                    projection: vec![],
+                };
 
                 let b = mir.block_mut(cond_block);
 
                 b.push_instruction(Instruction::Assign(
-
                     le_place.clone(),
-
-                    Rvalue::BinaryOp(self.number_type(), BinaryOp::Le, Operand::Copy(self.number_type(), start_place.clone()), end_op),
-
+                    Rvalue::BinaryOp(
+                        self.number_type(),
+                        BinaryOp::Le,
+                        Operand::Copy(self.number_type(), start_place.clone()),
+                        end_op,
+                    ),
                 ));
 
                 if let Some(b) = mir.blocks.get_mut(cond_block) {
-
                     b.terminator = Terminator::SwitchInt {
-
                         discr: Operand::Copy(self.number_type(), le_place),
 
                         targets: vec![(1, body_block)],
 
                         otherwise: exit_block,
-
                     };
-
                 }
-
-
 
                 self.enter_scope();
 
                 let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
 
                 if let Some(b) = mir.blocks.get_mut(body_end) {
-
                     if matches!(b.terminator, Terminator::Unreachable) {
-
                         b.terminator = Terminator::Goto(inc_block);
-
                     }
-
                 }
 
+                self.drop_scope_locals(mir, body_end, body_scope_depth);
                 self.exit_scope();
-
-
 
                 let one_local = self.fresh_local_typed(mir, self.number_type());
 
-                let one_place = Place::Local { local: one_local, projection: vec![] };
+                let one_place = Place::Local {
+                    local: one_local,
+                    projection: vec![],
+                };
 
                 let b = mir.block_mut(inc_block);
 
                 b.push_instruction(Instruction::Assign(
-
                     one_place.clone(),
-
-                    Rvalue::Use(self.number_type(), Operand::Constant(self.number_type(), Constant::Int(1))),
-
+                    Rvalue::Use(
+                        self.number_type(),
+                        Operand::Constant(self.number_type(), Constant::Int(1)),
+                    ),
                 ));
 
                 let add_local = self.fresh_local_typed(mir, self.number_type());
 
-                let add_place = Place::Local { local: add_local, projection: vec![] };
+                let add_place = Place::Local {
+                    local: add_local,
+                    projection: vec![],
+                };
 
                 let b = mir.block_mut(inc_block);
 
                 b.push_instruction(Instruction::Assign(
-
                     add_place.clone(),
-
-                    Rvalue::BinaryOp(self.number_type(), BinaryOp::Add, Operand::Copy(self.number_type(), start_place.clone()), Operand::Copy(self.number_type(), one_place)),
-
+                    Rvalue::BinaryOp(
+                        self.number_type(),
+                        BinaryOp::Add,
+                        Operand::Copy(self.number_type(), start_place.clone()),
+                        Operand::Copy(self.number_type(), one_place),
+                    ),
                 ));
 
                 let b = mir.block_mut(inc_block);
 
-                b.push_instruction(Instruction::Assign(start_place.clone(), Rvalue::Use(self.number_type(), Operand::Copy(self.number_type(), add_place))));
+                b.push_instruction(Instruction::Assign(
+                    start_place.clone(),
+                    Rvalue::Use(
+                        self.number_type(),
+                        Operand::Copy(self.number_type(), add_place),
+                    ),
+                ));
 
                 if let Some(b) = mir.blocks.get_mut(inc_block) {
-
                     b.terminator = Terminator::Goto(cond_block);
-
                 }
-
-
 
                 self.loop_stack.pop();
 
-
+                self.drop_scope_locals(mir, exit_block, outer_scope_depth);
+                self.exit_scope();
 
                 exit_block
+            }
 
+            // AO-ARENA-LOWER-SILENT-DROP-01 — `لكل (تهيئة; شرط; تحديث) { جسم }`.
+            //
+            // This arm did not exist. `convert` maps the parser's
+            // `CForStatement` to `Node::CStyleForStatement`, the statement
+            // dispatch below had no arm for it, and its catch-all returned the
+            // incoming block — so the init, condition, body and update were all
+            // dropped without a diagnostic and the build still "succeeded".
+            // Measured: `شاهين --arena .temp/probe62/cfor.shahin` (a loop that
+            // prints `س` three times) produced a single `b0: Return` block and
+            // ran with empty output, while the same source on the default CLI
+            // prints 0,1,2. `SemanticArena` (:4755) and
+            // `OwnershipPass::visit_c_style_for_statement` (:765) already walk
+            // this node, so only lowering was missing.
+            //
+            // Shape mirrors the legacy `ast_to_mir::lower_c_for_statement`:
+            // init → cond(SwitchInt) → body → update → cond, exit on false.
+            // `أكمل` targets the UPDATE block (the loop variable advances on a
+            // continue — the E4 finding this cell pins), `اكسر` the exit block.
+            Node::CStyleForStatement {
+                init,
+                condition,
+                update,
+                body,
+                ..
+            } => {
+                let outer_scope_depth = self.scope_local_stack.len();
+                self.enter_scope();
+
+                let mut entry_block = block;
+
+                if let Some(init) = init {
+                    entry_block = self.lower_statement(arena, semantic, *init, mir, entry_block);
+                }
+
+                let cond_block = mir.add_block();
+                let body_block = mir.add_block();
+                let update_block = mir.add_block();
+                let exit_block = mir.add_block();
+
+                if let Some(b) = mir.blocks.get_mut(entry_block) {
+                    if matches!(b.terminator, Terminator::Unreachable) {
+                        b.terminator = Terminator::Goto(cond_block);
+                    }
+                }
+
+                let body_scope_depth = self.scope_local_stack.len();
+                self.loop_stack.push(LoopContext {
+                    break_target: exit_block,
+                    continue_target: update_block,
+                    scope_depth: body_scope_depth,
+                });
+
+                if let Some(cond) = condition {
+                    let (cond_op, cond_end) =
+                        self.lower_expression(arena, semantic, *cond, mir, cond_block);
+
+                    if let Some(b) = mir.blocks.get_mut(cond_end) {
+                        b.terminator = Terminator::SwitchInt {
+                            discr: cond_op,
+                            targets: vec![(1, body_block)],
+                            otherwise: exit_block,
+                        };
+                    }
+                } else if let Some(b) = mir.blocks.get_mut(cond_block) {
+                    // No condition is an infinite loop, same as the legacy path.
+                    b.terminator = Terminator::Goto(body_block);
+                }
+
+                self.enter_scope();
+
+                let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
+
+                if let Some(b) = mir.blocks.get_mut(body_end) {
+                    if matches!(b.terminator, Terminator::Unreachable) {
+                        b.terminator = Terminator::Goto(update_block);
+                    }
+                }
+
+                self.drop_scope_locals(mir, body_end, body_scope_depth);
+                self.exit_scope();
+
+                if let Some(update) = update {
+                    let (_, update_end) =
+                        self.lower_expression(arena, semantic, *update, mir, update_block);
+
+                    if let Some(b) = mir.blocks.get_mut(update_end) {
+                        if matches!(b.terminator, Terminator::Unreachable) {
+                            b.terminator = Terminator::Goto(cond_block);
+                        }
+                    }
+                } else if let Some(b) = mir.blocks.get_mut(update_block) {
+                    if matches!(b.terminator, Terminator::Unreachable) {
+                        b.terminator = Terminator::Goto(cond_block);
+                    }
+                }
+
+                self.loop_stack.pop();
+                self.drop_scope_locals(mir, exit_block, outer_scope_depth);
+                self.exit_scope();
+
+                exit_block
             }
 
             Node::BlockStatement { .. } => {
-
                 self.lower_block_body(arena, semantic, stmt_id, mir, block)
-
+            }
+            Node::UnsafeBlockStatement { body, .. } => {
+                self.lower_statement(arena, semantic, *body, mir, block)
             }
 
-            Node::WhileStatement { condition, body, .. } => {
-
+            Node::WhileStatement {
+                condition, body, ..
+            } => {
                 let cond_block = mir.add_block();
 
                 let body_block = mir.add_block();
 
                 let exit_block = mir.add_block();
 
-
-
                 if let Some(b) = mir.blocks.get_mut(block) {
-
                     if matches!(b.terminator, Terminator::Unreachable) {
-
                         b.terminator = Terminator::Goto(cond_block);
-
                     }
-
                 }
 
+                let body_scope_depth = self.scope_local_stack.len();
+                self.loop_stack.push(LoopContext {
+                    break_target: exit_block,
+                    continue_target: cond_block,
+                    scope_depth: body_scope_depth,
+                });
 
-
-                self.loop_stack.push(LoopContext { break_target: exit_block, continue_target: cond_block });
-
-
-
-                let (cond_op, cond_block) = self.lower_expression(arena, semantic, *condition, mir, cond_block);
+                let (cond_op, cond_block) =
+                    self.lower_expression(arena, semantic, *condition, mir, cond_block);
 
                 if let Some(b) = mir.blocks.get_mut(cond_block) {
-
                     b.terminator = Terminator::SwitchInt {
-
                         discr: cond_op,
 
                         targets: vec![(1, body_block)],
 
                         otherwise: exit_block,
-
                     };
-
                 }
-
-
 
                 self.enter_scope();
 
                 let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
 
                 if let Some(b) = mir.blocks.get_mut(body_end) {
-
                     if matches!(b.terminator, Terminator::Unreachable) {
-
                         b.terminator = Terminator::Goto(cond_block);
-
                     }
-
                 }
 
+                self.drop_scope_locals(mir, body_end, body_scope_depth);
                 self.exit_scope();
-
-
 
                 self.loop_stack.pop();
 
-
-
                 exit_block
-
             }
 
             Node::BreakStatement { .. } => {
-
-                if let Some(ctx) = self.loop_stack.last() {
-
+                if let Some(ctx) = self.loop_stack.last().copied() {
+                    self.drop_scope_locals(mir, block, ctx.scope_depth);
                     if let Some(b) = mir.blocks.get_mut(block) {
-
                         b.terminator = Terminator::Goto(ctx.break_target);
-
                     }
-
                 }
 
                 block
-
             }
 
             Node::ContinueStatement { .. } => {
-
-                if let Some(ctx) = self.loop_stack.last() {
-
+                if let Some(ctx) = self.loop_stack.last().copied() {
+                    self.drop_scope_locals(mir, block, ctx.scope_depth);
                     if let Some(b) = mir.blocks.get_mut(block) {
-
                         b.terminator = Terminator::Goto(ctx.continue_target);
-
                     }
-
                 }
 
                 block
-
             }
 
             Node::ConditionalExpression { .. } => {
-
                 let (_op, new_block) = self.lower_expression(arena, semantic, stmt_id, mir, block);
 
                 new_block
-
             }
 
             Node::ConstStatement { name, value, .. } => {
-
                 // C1: Use semantic type for const local
 
                 let local_id = if let Some(ty) = self.mir_type_of(semantic, *value) {
-
                     self.fresh_local_typed(mir, ty)
-
                 } else {
-
                     self.fresh_local_typed(mir, self.number_type())
-
                 };
 
                 self.define_var(*name, local_id);
@@ -4545,31 +4584,79 @@ impl ArenaToMir {
 
                 b.push_instruction(Instruction::StorageLive(local_id));
 
+                if matches!(arena.get(*value), Node::CallExpression { .. }) {
+                    self.call_dest_hint = Some((*value, local_id));
+                }
+
                 let (rhs, new_block) = self.lower_expression(arena, semantic, *value, mir, block);
+
+                self.call_dest_hint = None;
 
                 block = new_block;
 
-                let place = Place::Local { local: local_id, projection: vec![] };
+                let bound_in_place = matches!(
+                    &rhs,
+                    Operand::Copy(_, p) if p.projection().is_empty() && p.local() == local_id
+                );
 
-                let value_ty = self.mir_type_of(semantic, *value).unwrap_or_else(|| self.number_type());
+                if bound_in_place {
+                    return block;
+                }
+
+                let place = Place::Local {
+                    local: local_id,
+                    projection: vec![],
+                };
+
+                // AO-STRUCT-LAYOUT-01: the semantic node-type table does not yet
+                // type a struct literal — measured on `متغير ن = نقطة { س: 10, ص: 20 }`,
+                // where `ن` was declared `Unknown`. An `Unknown` binding hides the
+                // aggregate from every later lowering: the field read of `ن.س` then
+                // reached codegen with an empty `struct_type` and no type to
+                // recover the layout from, and the backend's (then-silent) defaults
+                // stored both fields into slot 0. The operand the MIR just produced
+                // does carry the type, so it is used — and the binding's slot is
+                // retyped to match, so the local table, the copy and the read agree.
+                let node_ty = self
+                    .mir_type_of(semantic, *value)
+                    .filter(|tid| self.type_is_resolved(semantic, *tid));
+                let operand_ty = match &rhs {
+                    Operand::Copy(ty, _) | Operand::Move(ty, _) => {
+                        Some(*ty).filter(|tid| self.type_is_resolved(semantic, *tid))
+                    }
+                    Operand::Constant(_, _) => None,
+                };
+                let value_ty = node_ty
+                    .or(operand_ty)
+                    .unwrap_or_else(|| self.number_type());
+
+                if local_id < mir.locals.len()
+                    && !self.type_is_resolved(semantic, mir.locals[local_id].ty)
+                {
+                    mir.locals[local_id].ty = value_ty;
+                    self.var_type_map.insert(*name, value_ty);
+                }
 
                 let stmt_idx = mir.blocks.get(block).map_or(0, |b| b.instructions.len());
 
-                let rhs = self.consuming_transfer(arena, mir, semantic, *value, rhs, block, stmt_idx, false);
+                let rhs = self
+                    .consuming_transfer(arena, mir, semantic, *value, rhs, block, stmt_idx, false);
 
                 let b = mir.block_mut(block);
 
                 b.push_instruction(Instruction::Assign(place, Rvalue::Use(value_ty, rhs)));
 
                 block
-
             }
 
-            Node::IfStatement { condition, consequence, alternative, .. } => {
-
-                let (cond_op, block) = self.lower_expression(arena, semantic, *condition, mir, block);
-
-
+            Node::IfStatement {
+                condition,
+                consequence,
+                alternative,
+                ..
+            } => {
+                let (cond_op, block) =
+                    self.lower_expression(arena, semantic, *condition, mir, block);
 
                 let then_block = mir.add_block();
 
@@ -4577,86 +4664,156 @@ impl ArenaToMir {
 
                 let merge_block = mir.add_block();
 
-
-
                 if let Some(b) = mir.blocks.get_mut(block) {
-
                     b.terminator = Terminator::SwitchInt {
-
                         discr: cond_op,
 
                         targets: vec![(1, then_block)],
 
                         otherwise: else_block,
-
                     };
-
                 }
 
-
-
+                let then_scope_depth = self.scope_local_stack.len();
                 self.enter_scope();
 
-                let then_end = self.lower_block_body(arena, semantic, *consequence, mir, then_block);
+                let then_end =
+                    self.lower_block_body(arena, semantic, *consequence, mir, then_block);
 
                 if let Some(b) = mir.blocks.get_mut(then_end) {
-
                     if matches!(b.terminator, Terminator::Unreachable) {
-
                         b.terminator = Terminator::Goto(merge_block);
-
                     }
-
                 }
 
+                self.drop_scope_locals(mir, then_end, then_scope_depth);
                 self.exit_scope();
 
-
-
                 if let Some(alt) = alternative {
-
+                    let else_scope_depth = self.scope_local_stack.len();
                     self.enter_scope();
 
                     let else_end = self.lower_block_body(arena, semantic, *alt, mir, else_block);
 
                     if let Some(b) = mir.blocks.get_mut(else_end) {
-
                         if matches!(b.terminator, Terminator::Unreachable) {
-
                             b.terminator = Terminator::Goto(merge_block);
-
                         }
-
                     }
 
+                    self.drop_scope_locals(mir, else_end, else_scope_depth);
                     self.exit_scope();
-
                 } else {
-
                     if let Some(b) = mir.blocks.get_mut(else_block) {
-
                         b.terminator = Terminator::Goto(merge_block);
-
                     }
-
                 }
 
-
-
                 merge_block
-
             }
 
-            _ => block,
+            // Items are not statements to this pass: `Struct`/`Enum`/`Trait`/
+            // `Impl`/`TypeAlias` layouts and method bodies are registered in the
+            // phase-1/phase-2 sweeps above, and each `FunctionDeclaration`
+            // becomes its own `MirFunction`. The top-level sweep at
+            // (`for stmt_id in top_level_statements`) still walks every program
+            // node through this dispatcher, so these kinds arrive here — as
+            // deliberate no-ops. Listing them explicitly is the point: a new
+            // statement kind can no longer fall through unremarked.
+            Node::StructDeclaration { .. }
+            | Node::EnumDeclaration { .. }
+            | Node::TraitDeclaration { .. }
+            | Node::ImplDeclaration { .. }
+            | Node::TypeAliasDeclaration { .. }
+            | Node::FunctionDeclaration { .. }
+            | Node::ImportStatement { .. }
+            | Node::ExternStatement { .. }
+            | Node::Program { .. } => block,
 
+            // AO-ARENA-LOWER-SILENT-DROP-01 — fail closed, never drop silently.
+            //
+            // This arm used to be `_ => block`: a statement node the lowering does
+            // not arm was removed from the program in silence — no MIR, no
+            // diagnostic, exit 0. That is exactly where the missing
+            // `Node::CStyleForStatement` arm hid (see the arm above), and the same
+            // class of hole AO-LOOP-BODY-BLIND-SPOT-01 closed on the semantic side.
+            // An un-armed statement is now a recorded lowering error, which
+            // `main.rs` treats as fatal before executable generation. A node kind
+            // that legitimately emits nothing in statement position must say so
+            // with its own arm, not by falling through here.
+            other => {
+                self.lower_errors.push(format!(
+                    "خطأ: العبارة '{other}' (العقدة {}) لا يخفضها مسار Arena-to-MIR؛ الحذف الصامت للمصدر ممنوع (AO-ARENA-LOWER-SILENT-DROP-01)",
+                    stmt_id.0
+                ));
+
+                block
+            }
         }
-
     }
 
+    /// Resolve a `&<lvalue>` borrow target to its exact MIR `Place` plus the
+    /// referent `TypeId`, walking an identifier root and any struct-field
+    /// projections (`&ن.حقل` ⇒ `ن` + `[Field(حقل)]`). Returns `None` when the
+    /// target is not an addressable lvalue, so the caller can fall back.
+    fn borrow_target_place(&self, arena: &Arena<Node>, target: NodeId) -> Option<(Place, TypeId)> {
+        match arena.get(target) {
+            Node::Identifier { name, .. } => {
+                let local = self.lookup_var(*name)?;
+                let ty = self
+                    .var_type_map
+                    .get(name)
+                    .copied()
+                    .or_else(|| self.semantic().type_of(target))
+                    .unwrap_or_else(|| self.number_type());
+                Some((
+                    Place::Local {
+                        local,
+                        projection: vec![],
+                    },
+                    ty,
+                ))
+            }
+            Node::FieldAccess { object, field, .. } => {
+                let (base, _) = self.borrow_target_place(arena, *object)?;
+                let field_idx = self.field_projection_index(*object, *field)?;
+                let mut projection = base.projection().to_vec();
+                projection.push(Projection::Field(field_idx));
+                let ty = self
+                    .semantic()
+                    .type_of(target)
+                    .unwrap_or_else(|| self.number_type());
+                Some((
+                    Place::Local {
+                        local: base.local(),
+                        projection,
+                    },
+                    ty,
+                ))
+            }
+            _ => None,
+        }
+    }
 
+    /// Field index of `field` on the struct type of `object` — the projection
+    /// pushed for a projected borrow such as `&ن.حقل`.
+    fn field_projection_index(&self, object: NodeId, field: SymbolId) -> Option<u32> {
+        let type_id = self.semantic().type_of(object)?;
+        let struct_name = self.extract_struct_name_from_type_id(self.semantic(), type_id)?;
+        let struct_tid = self.semantic().lookup_type_id_by_name(&struct_name)?;
+        match self.shahin_type_of(struct_tid) {
+            Some(ShahinType::Struct(_, fields)) => {
+                let field_name = self.sym_str(field);
+                fields
+                    .iter()
+                    .position(|(n, _)| *n == field_name)
+                    .map(|i| i as u32)
+            }
+            _ => None,
+        }
+    }
 
     fn lower_expression(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -4668,87 +4825,124 @@ impl ArenaToMir {
         mir: &mut MirFunction,
 
         block: BlockId,
-
     ) -> (Operand, BlockId) {
-
         match arena.get(expr_id) {
+            Node::NumberLiteral { value, .. } => (
+                Operand::Constant(
+                    self.mir_type_of(semantic, expr_id)
+                        .unwrap_or_else(|| self.number_type()),
+                    Constant::Int(*value),
+                ),
+                block,
+            ),
 
-            Node::NumberLiteral { value, .. } => (Operand::Constant(self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type()), Constant::Int(*value)), block),
+            Node::FloatLiteral { value, .. } => (
+                Operand::Constant(
+                    self.mir_type_of(semantic, expr_id)
+                        .unwrap_or_else(|| self.number_type()),
+                    Constant::Float(*value),
+                ),
+                block,
+            ),
 
-            Node::FloatLiteral { value, .. } => (Operand::Constant(self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type()), Constant::Float(*value)), block),
+            Node::BoolLiteral { value, .. } => (
+                Operand::Constant(
+                    self.mir_type_of(semantic, expr_id)
+                        .unwrap_or_else(|| self.number_type()),
+                    Constant::Int(if *value { 1 } else { 0 }),
+                ),
+                block,
+            ),
 
-            Node::BoolLiteral { value, .. } => {
-
-                (Operand::Constant(self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type()), Constant::Int(if *value { 1 } else { 0 })), block)
-
-            }
-
-            Node::StringLiteral { value, .. } => {
-
-                (Operand::Constant(self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type()), Constant::String(self.sym_str(*value))), block)
-
-            }
+            Node::StringLiteral { value, .. } => (
+                Operand::Constant(
+                    self.mir_type_of(semantic, expr_id)
+                        .unwrap_or_else(|| self.number_type()),
+                    Constant::String(self.sym_str(*value)),
+                ),
+                block,
+            ),
 
             Node::Identifier { name, .. } => {
-
                 if let Some(local_id) = self.lookup_var(*name) {
+                    let var_ty = self
+                        .var_type_map
+                        .get(name)
+                        .copied()
+                        .unwrap_or_else(|| self.number_type());
 
-                    let var_ty = self.var_type_map.get(name).copied().unwrap_or_else(|| self.number_type());
-
-                    (Operand::Copy(var_ty, Place::Local { local: local_id, projection: vec![] }), block)
-
+                    (
+                        Operand::Copy(
+                            var_ty,
+                            Place::Local {
+                                local: local_id,
+                                projection: vec![],
+                            },
+                        ),
+                        block,
+                    )
                 } else {
-
                     let field_name = self.sym_str(*name);
 
                     if self.resolve_self_field(mir, &field_name).is_some() {
-
                         let self_name_sym = self.pool_str_intern("ذات");
 
                         if let Some(self_local_id) = self.lookup_var(self_name_sym) {
-
                             let local_id = self.fresh_local_typed(mir, self.number_type());
 
-                            let field_place = Place::Local { local: local_id, projection: vec![] };
+                            let field_place = Place::Local {
+                                local: local_id,
+                                projection: vec![],
+                            };
 
                             let struct_type = self.get_self_struct_name(mir);
 
-                            let field_ty = self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type());
+                            let field_ty = self
+                                .mir_type_of(semantic, expr_id)
+                                .unwrap_or_else(|| self.number_type());
 
                             if let Some(b) = mir.blocks.get_mut(block) {
+                                b.push_instruction(Instruction::Assign(
+                                    field_place.clone(),
+                                    Rvalue::FieldAccess {
+                                        result_ty: field_ty,
 
-                                b.push_instruction(Instruction::Assign(field_place.clone(), Rvalue::FieldAccess { result_ty: field_ty,
+                                        object: Operand::Copy(
+                                            self.number_type(),
+                                            Place::Local {
+                                                local: self_local_id,
+                                                projection: vec![],
+                                            },
+                                        ),
 
-                                    object: Operand::Copy(self.number_type(), Place::Local { local: self_local_id, projection: vec![] }),
+                                        field: field_name,
 
-                                    field: field_name,
-
-                                    struct_type,
-
-                                }));
-
+                                        struct_type,
+                                    },
+                                ));
                             }
 
                             return (Operand::Copy(field_ty, field_place), block);
-
                         }
-
                     }
 
-                    (Operand::Constant(self.number_type(), Constant::Int(0)), block)
-
+                    (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    )
                 }
-
             }
 
-            Node::InfixExpression { left, operator, right, .. } => {
-
+            Node::InfixExpression {
+                left,
+                operator,
+                right,
+                ..
+            } => {
                 let op_str = self.sym_str(*operator);
 
                 if op_str == "=" {
-
                     return self.lower_assignment(arena, semantic, *left, *right, mir, block);
-
                 }
 
                 let (lhs, block) = self.lower_expression(arena, semantic, *left, mir, block);
@@ -4756,7 +4950,6 @@ impl ArenaToMir {
                 let (rhs, block) = self.lower_expression(arena, semantic, *right, mir, block);
 
                 let binop = match op_str.as_str() {
-
                     "+" => BinaryOp::Add,
 
                     "-" => BinaryOp::Sub,
@@ -4790,7 +4983,6 @@ impl ArenaToMir {
                     ">>" => BinaryOp::Shr,
 
                     _ => {
-
                         // AO-POST-AUDIT-02 Slice 2: never silently lower an
                         // unknown operator to `Int(0)`. Record a hard diagnostic;
                         // the recovery value is unreachable in any successful
@@ -4804,21 +4996,19 @@ impl ArenaToMir {
 
                         ));
 
-                        return (Operand::Constant(self.number_type(), Constant::Int(0)), block);
-
+                        return (
+                            Operand::Constant(self.number_type(), Constant::Int(0)),
+                            block,
+                        );
                     }
-
                 };
 
                 // AO-POST-AUDIT-02 O-2 (Slice 3): a statically known shift amount
                 // outside [0, 63] is a compile-time error; never silently wrap.
 
                 if matches!(binop, BinaryOp::Shl | BinaryOp::Shr) {
-
                     if let Node::NumberLiteral { value, .. } = arena.get(*right) {
-
                         if !(0..64).contains(value) {
-
                             self.lower_errors.push(format!(
 
                                 "AO-POST-AUDIT-02: مقدار الإزاحة {} خارج المجال الصالح [0, 63] للمشغّل '{}'",
@@ -4826,141 +5016,292 @@ impl ArenaToMir {
                                 value, op_str
 
                             ));
-
                         }
-
                     }
-
                 }
 
-                // C1: Use semantic type for binary expression result
-
-                let local_id = if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-
-                    self.fresh_local_typed(mir, ty)
-
+                // C1: Use the semantic result when resolved. During generic
+                // monomorphization the legacy semantic result can still be
+                // Unknown even though both operands have concrete substituted
+                // types; in that case preserve their shared type in the result
+                // local and Rvalue so LLVM sees one consistent ABI type.
+                let semantic_result_ty = self.mir_type_of(semantic, expr_id);
+                let result_is_unresolved = semantic_result_ty.map_or(true, |type_id| {
+                    matches!(
+                        semantic.types.get(type_id.0),
+                        Some(
+                            crate::semantic_arena::ArenaTypeKind::Unknown
+                                | crate::semantic_arena::ArenaTypeKind::TypeVar(_)
+                        )
+                    )
+                });
+                let arithmetic_result = matches!(
+                    binop,
+                    BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod
+                );
+                let operand_result_ty = if result_is_unresolved && arithmetic_result {
+                    match (self.operand_type_id(&lhs), self.operand_type_id(&rhs)) {
+                        (Some(left_ty), Some(right_ty)) if left_ty == right_ty => Some(left_ty),
+                        _ => None,
+                    }
                 } else {
+                    None
+                };
+                let result_ty = operand_result_ty
+                    .or(semantic_result_ty)
+                    .unwrap_or_else(|| self.number_type());
 
-                    self.fresh_local_typed(mir, self.number_type())
-
+                let local_id = self.fresh_local_typed(mir, result_ty);
+                let place = Place::Local {
+                    local: local_id,
+                    projection: vec![],
                 };
 
-                let place = Place::Local { local: local_id, projection: vec![] };
-
-                let b = mir.block_mut(block);
-
-                let result_ty = self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type());
-
-                b.push_instruction(Instruction::Assign(place.clone(), Rvalue::BinaryOp(result_ty, binop, lhs, rhs)));
+                mir.block_mut(block).push_instruction(Instruction::Assign(
+                    place.clone(),
+                    Rvalue::BinaryOp(result_ty, binop, lhs, rhs),
+                ));
 
                 (Operand::Copy(result_ty, place), block)
-
             }
 
-            Node::PrefixExpression { operator, right, .. } => {
+            // The cast's own arena node is always 2 after its operand (operand
+            // @N, annotation @N+1, cast @N+2): the AST carriers hand the parent a
+            // `NodeId` equal to their private arena id, so this holds even when
+            // `expr_id` is a synthetic host id (it then names another node, and
+            // its type is not this cast's type).
+            Node::CastExpression {
+                expression,
+                target_type,
+                is_unsafe,
+                ..
+            } => {
+                let cast_id = crate::intern::NodeId(expression.0 + 2);
+                let (operand, block) =
+                    self.lower_expression(arena, semantic, *expression, mir, block);
+                // The result type is the TARGET annotation. A conversion the
+                // analyzer could not type keeps the operand's type instead of
+                // being silently narrowed to a number.
+                let operand_kind = match &operand {
+                    Operand::Copy(ty, _) | Operand::Move(ty, _) => {
+                        semantic.types.get(ty.0).cloned()
+                    }
+                    Operand::Constant(ty, _) => semantic.types.get(ty.0).cloned(),
+                    _ => None,
+                };
+                let result_ty = self
+                    .cast_target_type_id(semantic, *target_type, *is_unsafe)
+                    .map(|tid| crate::semantic_arena::TypeId(tid.0))
+                    .filter(|tid| {
+                        !matches!(
+                            semantic.types.get(tid.0),
+                            Some(crate::semantic_arena::ArenaTypeKind::Unknown) | None
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        // No annotated target: the conversion is representation-
+                        // preserving, so the result keeps the operand's type.
+                        operand_kind
+                            .and_then(|kind| {
+                                semantic
+                                    .types
+                                    .iter()
+                                    .position(|k| *k == kind)
+                                    .map(crate::semantic_arena::TypeId)
+                            })
+                            .or_else(|| self.mir_type_of(semantic, cast_id))
+                            .unwrap_or_else(|| self.number_type())
+                    });
+                let local = self.fresh_local_typed(mir, result_ty);
+                let place = Place::Local {
+                    local,
+                    projection: vec![],
+                };
+                mir.block_mut(block).push_instruction(Instruction::Assign(
+                    place.clone(),
+                    Rvalue::Cast(result_ty, operand, result_ty),
+                ));
+                (Operand::Copy(result_ty, place), block)
+            }
 
+            Node::PrefixExpression {
+                operator, right, ..
+            } => {
                 let op_str = self.sym_str(*operator);
 
                 let (rhs, block) = self.lower_expression(arena, semantic, *right, mir, block);
 
                 if op_str == "-" {
-
                     // C1: Use semantic type for neg result
 
                     let local_id = if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-
                         self.fresh_local_typed(mir, ty)
-
                     } else {
-
                         self.fresh_local_typed(mir, self.number_type())
-
                     };
 
-                    let place = Place::Local { local: local_id, projection: vec![] };
+                    let place = Place::Local {
+                        local: local_id,
+                        projection: vec![],
+                    };
 
                     let b = mir.block_mut(block);
 
-                    let result_ty = self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type());
+                    let result_ty = self
+                        .mir_type_of(semantic, expr_id)
+                        .unwrap_or_else(|| self.number_type());
 
-                    b.push_instruction(Instruction::Assign(place.clone(), Rvalue::UnaryOp(result_ty, UnaryOp::Neg, rhs)));
+                    b.push_instruction(Instruction::Assign(
+                        place.clone(),
+                        Rvalue::UnaryOp(result_ty, UnaryOp::Neg, rhs),
+                    ));
 
                     (Operand::Copy(result_ty, place), block)
-
                 } else if op_str == "!" {
-
                     // C1: Use semantic type for not result
 
                     let local_id = if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-
                         self.fresh_local_typed(mir, ty)
-
                     } else {
-
                         self.fresh_local_typed(mir, self.number_type())
-
                     };
 
-                    let place = Place::Local { local: local_id, projection: vec![] };
+                    let place = Place::Local {
+                        local: local_id,
+                        projection: vec![],
+                    };
 
                     let b = mir.block_mut(block);
 
-                    let result_ty = self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type());
+                    let result_ty = self
+                        .mir_type_of(semantic, expr_id)
+                        .unwrap_or_else(|| self.number_type());
 
-                    b.push_instruction(Instruction::Assign(place.clone(), Rvalue::UnaryOp(result_ty, UnaryOp::Not, rhs)));
+                    b.push_instruction(Instruction::Assign(
+                        place.clone(),
+                        Rvalue::UnaryOp(result_ty, UnaryOp::Not, rhs),
+                    ));
 
                     (Operand::Copy(result_ty, place), block)
+                } else if op_str == "*" {
+                    // B3 (arena split-borrow): a source-level `*p` is a
+                    // `PrefixExpression` with operator `*`. Returning the
+                    // pointer operand unchanged made every read observe the
+                    // ADDRESS as if it were the pointee — the split-borrow
+                    // probe printed the raw pointer twice instead of `1, 2`.
+                    // Lower it to a real `Rvalue::Dereference` of the pointer
+                    // place so the value behind the reference is loaded.
+                    let result_ty = self
+                        .mir_type_of(semantic, expr_id)
+                        .unwrap_or_else(|| self.number_type());
 
+                    let local_id = self.fresh_local_typed(mir, result_ty);
+
+                    let dest = Place::Local {
+                        local: local_id,
+                        projection: vec![],
+                    };
+
+                    let ptr_place = match &rhs {
+                        Operand::Copy(_, p) | Operand::Move(_, p) => p.clone(),
+                        _ => Place::Local {
+                            local: 0,
+                            projection: vec![],
+                        },
+                    };
+
+                    let b = mir.block_mut(block);
+
+                    b.push_instruction(Instruction::Assign(
+                        dest.clone(),
+                        Rvalue::Dereference(result_ty, ptr_place),
+                    ));
+
+                    (Operand::Copy(result_ty, dest), block)
                 } else {
-
                     (rhs, block)
-
                 }
-
             }
 
-            Node::ReferenceExpression { target, mutable, .. } => {
+            Node::ReferenceExpression {
+                target, mutable, ..
+            } => {
+                // M5 (RES-5): a `&target` is lowered to a real
+                // `Rvalue::Borrow` bound to the target's exact MIR place —
+                // a whole variable (`&أ`) or a projected place (`&ن.حقل`
+                // ⇒ `ن` + `[Field(حقل)]`). Every emitted borrow is served by
+                // a `BorrowData` row at the EXACT (location, place, kind),
+                // anchored to the golden `BorrowFact` that `SemanticArena`
+                // recorded for this `ReferenceExpression` node
+                // (`borrow_fact_for_node`). The Arena carrier is the only
+                // producer here; `mir.borrows` stays an execution record —
+                // the fact is owned by SemanticArena. Without this row the
+                // Gate reports a false record and no borrow ever classifies.
+                //
+                // A PROJECTED borrow has no variable-anchored golden fact
+                // (the frozen `BorrowFact` channel has no projector
+                // representation), so its row arrives with `fact = None`.
+                // The Gate grades that muting as an honest evidence gap —
+                // never a fabricated false record/promise.
+                if let Some((borrow_place, ref_ty)) = self.borrow_target_place(arena, *target) {
+                    let local_id2 = self.fresh_local_typed(mir, self.number_type());
 
-                match arena.get(*target) {
+                    let dest = Place::Local {
+                        local: local_id2,
+                        projection: vec![],
+                    };
 
-                    Node::Identifier { name, .. } => {
+                    let kind = if *mutable {
+                        BorrowKind::Mutable
+                    } else {
+                        BorrowKind::Shared
+                    };
 
-                        if let Some(local_id) = self.lookup_var(*name) {
+                    let borrow_ty = self.ref_type_of(semantic, ref_ty, *mutable);
 
-                            let borrow_place = Place::Local { local: local_id, projection: vec![] };
+                    let stmt_idx = {
+                        let b = mir.block_mut(block);
+                        let idx = b.instructions.len();
+                        b.push_instruction(Instruction::Assign(
+                            dest.clone(),
+                            Rvalue::Borrow(borrow_ty, kind, borrow_place.clone()),
+                        ));
+                        idx
+                    };
 
-                            let local_id2 = self.fresh_local_typed(mir, self.number_type());
+                    let fact = semantic.borrow_fact_for_node(expr_id);
 
-                            let dest = Place::Local { local: local_id2, projection: vec![] };
+                    mir.add_borrow(BorrowData {
+                        place: borrow_place,
 
-                            let kind = if *mutable { BorrowKind::Mutable } else { BorrowKind::Shared };
+                        kind,
 
-                            let ref_ty = self.var_type_map.get(name).copied().unwrap_or_else(|| self.number_type());
+                        region: 0,
 
-                            let borrow_ty = self.ref_type_of(semantic, ref_ty, *mutable);
+                        location: Location {
+                            block,
+                            statement: stmt_idx,
+                        },
 
-                            let b = mir.block_mut(block);
+                        fact,
+                        origin: BorrowOrigin::Source,
+                    });
 
-                            b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::Borrow(borrow_ty, kind, borrow_place)));
-
-                            (Operand::Copy(borrow_ty, dest), block)
-
-                        } else {
-
-                            (Operand::Constant(self.number_type(), Constant::Int(0)), block)
-
-                        }
-
-                    }
-
-                    _ => (Operand::Constant(self.number_type(), Constant::Int(0)), block),
-
+                    (Operand::Copy(borrow_ty, dest), block)
+                } else {
+                    (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    )
                 }
-
             }
 
-            Node::ConditionalExpression { discriminant, branches, default, .. } => {
-
+            Node::ConditionalExpression {
+                discriminant,
+                branches,
+                default,
+                ..
+            } => {
                 let mut cond_block = block;
 
                 let merge_block = mir.add_block();
@@ -4974,175 +5315,173 @@ impl ArenaToMir {
                 let mut disc_op: Option<Operand> = None;
 
                 if let Some(d) = discriminant {
-
-                    let (op, op_block) = self.lower_expression(arena, semantic, *d, mir, cond_block);
+                    let (op, op_block) =
+                        self.lower_expression(arena, semantic, *d, mir, cond_block);
 
                     disc_op = Some(op);
 
                     cond_block = op_block;
-
                 }
 
-
-
                 for branch in branches {
-
                     match &branch.kind {
-
                         crate::ast_arena::ConditionalBranchKind::Pattern(pat) => {
-
                             let disc = match disc_op.clone() {
-
                                 Some(op) => op,
 
-                                None => (Operand::Constant(self.number_type(), Constant::Int(0)), cond_block).0,
-
+                                None => {
+                                    (
+                                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                                        cond_block,
+                                    )
+                                        .0
+                                }
                             };
 
                             let pattern_block = mir.add_block();
 
                             let pattern_next = mir.add_block();
 
-                            self.lower_match_pattern(
-
-                                arena, semantic, *pat, &disc, cond_block, pattern_block, pattern_next, mir,
-
-                            );
-
+                            let branch_scope_depth = self.scope_local_stack.len();
                             self.enter_scope();
 
-                            let body_end = self.lower_block_body(arena, semantic, branch.consequence, mir, pattern_block);
+                            self.lower_match_pattern(
+                                arena,
+                                semantic,
+                                *pat,
+                                &disc,
+                                cond_block,
+                                pattern_block,
+                                pattern_next,
+                                mir,
+                            );
+
+                            let body_end = self.lower_block_body(
+                                arena,
+                                semantic,
+                                branch.consequence,
+                                mir,
+                                pattern_block,
+                            );
 
                             if let Some(b) = mir.blocks.get_mut(body_end) {
-
                                 if matches!(b.terminator, Terminator::Unreachable) {
-
                                     b.terminator = Terminator::Goto(merge_block);
-
                                 }
-
                             }
 
+                            self.drop_scope_locals(mir, body_end, branch_scope_depth);
+                            // Pattern bindings are not initialized when the
+                            // pattern fails, but their storage lifetime still
+                            // ends on the failure edge.
+                            self.drop_scope_locals(mir, pattern_next, branch_scope_depth);
                             self.exit_scope();
 
                             cond_block = pattern_next;
-
                         }
 
                         crate::ast_arena::ConditionalBranchKind::Condition(cond) => {
-
-                            let (cond_op, op_block) = self.lower_expression(arena, semantic, *cond, mir, cond_block);
+                            let (cond_op, op_block) =
+                                self.lower_expression(arena, semantic, *cond, mir, cond_block);
 
                             let then_block = mir.add_block();
 
                             let else_block = mir.add_block();
 
-
-
                             if let Some(b) = mir.blocks.get_mut(op_block) {
-
                                 b.terminator = Terminator::SwitchInt {
-
                                     discr: cond_op,
 
                                     targets: vec![(1, then_block)],
 
                                     otherwise: else_block,
-
                                 };
-
                             }
 
-
-
+                            let branch_scope_depth = self.scope_local_stack.len();
                             self.enter_scope();
 
-                            let then_end = self.lower_block_body(arena, semantic, branch.consequence, mir, then_block);
+                            let then_end = self.lower_block_body(
+                                arena,
+                                semantic,
+                                branch.consequence,
+                                mir,
+                                then_block,
+                            );
 
                             if let Some(b) = mir.blocks.get_mut(then_end) {
-
                                 if matches!(b.terminator, Terminator::Unreachable) {
-
                                     b.terminator = Terminator::Goto(merge_block);
-
                                 }
-
                             }
 
+                            self.drop_scope_locals(mir, then_end, branch_scope_depth);
                             self.exit_scope();
 
-
-
                             cond_block = else_block;
-
                         }
 
                         _ => {}
-
                     }
-
                 }
-
-
 
                 // Lower the else (default) branch if present
 
                 if let Some(default_id) = default {
-
+                    let default_scope_depth = self.scope_local_stack.len();
                     self.enter_scope();
 
-                    let else_end = self.lower_block_body(arena, semantic, *default_id, mir, cond_block);
+                    let else_end =
+                        self.lower_block_body(arena, semantic, *default_id, mir, cond_block);
 
                     if let Some(b) = mir.blocks.get_mut(else_end) {
-
                         if matches!(b.terminator, Terminator::Unreachable) {
-
                             b.terminator = Terminator::Goto(merge_block);
-
                         }
-
                     }
 
+                    self.drop_scope_locals(mir, else_end, default_scope_depth);
                     self.exit_scope();
-
                 } else {
-
                     if let Some(b) = mir.blocks.get_mut(cond_block) {
-
                         if matches!(b.terminator, Terminator::Unreachable) {
-
                             b.terminator = Terminator::Goto(merge_block);
-
                         }
-
                     }
-
                 }
 
-
-
-                (Operand::Constant(self.number_type(), Constant::Int(0)), merge_block)
-
+                (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    merge_block,
+                )
             }
 
-            Node::MatchExpression { value: match_value, arms, .. } => {
-
-                return self.lower_match_expression(arena, semantic, *match_value, arms, mir, block);
-
+            Node::MatchExpression {
+                value: match_value,
+                arms,
+                ..
+            } => {
+                return self.lower_match_expression(
+                    arena,
+                    semantic,
+                    *match_value,
+                    arms,
+                    mir,
+                    block,
+                );
             }
 
             // `بعض(x)` / `لا_شيء` reach MIR as OptionalValue. Without this arm
             // they fall to the catch-all and every Option-returning function
             // returns a literal 0, so no match arm can ever observe a tag.
-
             Node::OptionalValue { inner, .. } => {
-
                 let (data_op, cur_block) = match inner {
-
                     Some(inner_id) => self.lower_expression(arena, semantic, *inner_id, mir, block),
 
-                    None => (Operand::Constant(self.number_type(), Constant::Int(0)), block),
-
+                    None => (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    ),
                 };
 
                 // `بعض` is discriminant 0 and owns payload slot 0; `لا_شيء` is
@@ -5171,11 +5510,9 @@ impl ArenaToMir {
                     mir,
                     cur_block,
                 );
-
             }
 
             Node::StructLiteral { name, fields, .. } => {
-
                 let struct_name = self.sym_str(*name);
 
                 let mut field_ops = Vec::new();
@@ -5185,81 +5522,86 @@ impl ArenaToMir {
                 let mut cur_block = block;
 
                 for field_id in fields {
-
-                    if let Node::StructFieldValue { name: fname, value, .. } = arena.get(*field_id) {
-
-                        let (op, nb) = self.lower_expression(arena, semantic, *value, mir, cur_block);
+                    if let Node::StructFieldValue {
+                        name: fname, value, ..
+                    } = arena.get(*field_id)
+                    {
+                        let (op, nb) =
+                            self.lower_expression(arena, semantic, *value, mir, cur_block);
 
                         cur_block = nb;
 
                         field_sources.push(*value);
 
                         field_ops.push((self.sym_str(*fname), op));
-
                     }
-
                 }
 
                 // Phase F: handle generic struct instantiations
 
                 let struct_type_id = if struct_name.contains('<') {
-
                     if let Some(sem_tid) = semantic.lookup_type_id_by_name(&struct_name) {
-
                         self.mir_type_id_of(semantic, sem_tid)
-
                     } else {
-
                         self.number_type()
-
                     }
-
                 } else {
-
-                    self.semantic().lookup_type_id_by_name(&struct_name)
-
+                    self.semantic()
+                        .lookup_type_id_by_name(&struct_name)
                         .unwrap_or_else(|| self.number_type())
-
                 };
 
                 let local_id = self.fresh_local_typed(mir, struct_type_id);
 
-                let place = Place::Local { local: local_id, projection: vec![] };
+                let place = Place::Local {
+                    local: local_id,
+                    projection: vec![],
+                };
 
                 // S6: struct-field values are golden move-fact transfer hosts
                 // (StructField class). Flip each field operand that carries a
                 // fact; the record anchors to the StructConstruct assign.
 
-                let construct_stmt_idx = mir.blocks.get(cur_block).map_or(0, |b| b.instructions.len());
+                let construct_stmt_idx = mir
+                    .blocks
+                    .get(cur_block)
+                    .map_or(0, |b| b.instructions.len());
 
-                let mut resolved_field_ops: Vec<(String, Operand)> = Vec::with_capacity(field_ops.len());
+                let mut resolved_field_ops: Vec<(String, Operand)> =
+                    Vec::with_capacity(field_ops.len());
 
                 for ((fname, op), src) in field_ops.into_iter().zip(field_sources.into_iter()) {
-
-                    let op = self.consuming_transfer(arena, mir, semantic, src, op, cur_block, construct_stmt_idx, false);
+                    let op = self.consuming_transfer(
+                        arena,
+                        mir,
+                        semantic,
+                        src,
+                        op,
+                        cur_block,
+                        construct_stmt_idx,
+                        false,
+                    );
 
                     resolved_field_ops.push((fname, op));
-
                 }
 
                 if let Some(b) = mir.blocks.get_mut(cur_block) {
+                    b.push_instruction(Instruction::Assign(
+                        place.clone(),
+                        Rvalue::StructConstruct {
+                            result_ty: struct_type_id,
 
-                    b.push_instruction(Instruction::Assign(place.clone(), Rvalue::StructConstruct { result_ty: struct_type_id,
+                            struct_type: struct_name,
 
-                        struct_type: struct_name,
-
-                        fields: resolved_field_ops,
-
-                    }));
-
+                            fields: resolved_field_ops,
+                        },
+                    ));
                 }
 
                 (Operand::Copy(struct_type_id, place), cur_block)
-
             }
 
             Node::FieldAccess { object, field, .. } => {
-
                 // Check if this is actually an enum variant access (EnumName::VariantName)
 
                 // The parser treats :: and . the same way, so EnumName::VariantName becomes
@@ -5267,153 +5609,150 @@ impl ArenaToMir {
                 // FieldAccess(Identifier("EnumName"), "VariantName")
 
                 if let Node::Identifier { name: obj_name, .. } = arena.get(*object) {
-
                     let obj_str = self.sym_str(*obj_name);
 
                     let field_str = self.sym_str(*field);
 
                     let qualified = format!("{}::{}", obj_str, field_str);
 
-                    eprintln!("[SH-DBG] FieldAccess object={} field={} qualified={}", obj_str, field_str, qualified);
+                    eprintln!(
+                        "[SH-DBG] FieldAccess object={} field={} qualified={}",
+                        obj_str, field_str, qualified
+                    );
 
                     if let Some(type_id) = self.semantic().lookup_type_id_by_name(&obj_str) {
-
                         if let Some(ShahinType::Enum(_, _)) = self.shahin_type_of(type_id) {
+                            eprintln!(
+                                "[SH-DBG]   -> enum variant access, lowering enum ctor for {}",
+                                qualified
+                            );
 
-                            eprintln!("[SH-DBG]   -> enum variant access, lowering enum ctor for {}", qualified);
-
-                            return self.lower_enum_variant_access(arena, semantic, &qualified, mir, block);
-
+                            return self.lower_enum_variant_access(
+                                arena, semantic, &qualified, mir, block,
+                            );
                         } else {
-
                             eprintln!("[SH-DBG]   -> type found but NOT enum");
-
                         }
-
                     } else {
-
                         eprintln!("[SH-DBG]   -> type NOT found for {}", obj_str);
-
                     }
-
                 }
 
                 let (mut obj_op, blk) = self.lower_expression(arena, semantic, *object, mir, block);
 
                 while let Some(_inner_ty) = self.get_reference_inner_type(&obj_op, mir) {
-
                     let deref_local = self.fresh_local_typed(mir, self.number_type());
 
-                    let deref_place = Place::Local { local: deref_local, projection: vec![] };
+                    let deref_place = Place::Local {
+                        local: deref_local,
+                        projection: vec![],
+                    };
 
                     if let Operand::Copy(_, p) | Operand::Move(_, p) = &obj_op {
-
                         if let Some(b) = mir.blocks.get_mut(blk) {
-
                             b.push_instruction(Instruction::Assign(
-
                                 deref_place.clone(),
-
                                 Rvalue::Dereference(self.number_type(), p.clone()),
-
                             ));
-
                         }
 
                         obj_op = Operand::Copy(self.number_type(), deref_place);
-
                     } else {
-
                         break;
-
                     }
-
                 }
 
                 let field_name = self.sym_str(*field);
 
-                // C1: Use semantic type for field access result
-
-                let local_id = if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-
-                    self.fresh_local_typed(mir, ty)
-
-                } else {
-
-                    self.fresh_local_typed(mir, self.number_type())
-
+                // AO-STRUCT-LAYOUT-01: the aggregate the read sits on is resolved
+                // FIRST — from the MIR local table, then from the object node's own
+                // type — and the destination's type is then taken from that
+                // layout's declared field. Order matters: the previous version
+                // allocated the destination from the node-type table before
+                // resolving the name, so an `Unknown` in that table became an
+                // `Unknown` local, an empty `struct_type` and a read the backend
+                // could only guess at.
+                let by_name = semantic
+                    .type_of(*object)
+                    .and_then(|tid| self.extract_struct_name_from_type_id(semantic, tid))
+                    .unwrap_or_default();
+                let struct_type_name = match &obj_op {
+                    Operand::Copy(_, p) | Operand::Move(_, p) => {
+                        let by_local = self.get_struct_name_from_local(p.local(), mir);
+                        if by_local.is_empty() {
+                            by_name
+                        } else {
+                            by_local
+                        }
+                    }
+                    Operand::Constant(_, _) => by_name,
                 };
 
-                let dest = Place::Local { local: local_id, projection: vec![] };
+                let declared_ty = self
+                    .mir_type_of(semantic, expr_id)
+                    .filter(|tid| self.type_is_resolved(semantic, *tid))
+                    .or_else(|| self.struct_field_type_id(&struct_type_name, &field_name));
+                let result_ty = declared_ty.unwrap_or_else(|| self.number_type());
 
-                let struct_type_name = if let Operand::Copy(_, p) | Operand::Move(_, p) = &obj_op {
+                let local_id = self.fresh_local_typed(mir, result_ty);
 
-                    self.get_struct_name_from_local(p.local(), mir)
-
-                } else {
-
-                    semantic.type_of(*object)
-
-                        .and_then(|tid| self.extract_struct_name_from_type_id(semantic, tid))
-
-                        .unwrap_or_default()
-
+                let dest = Place::Local {
+                    local: local_id,
+                    projection: vec![],
                 };
-
-                let result_ty = self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type());
 
                 if let Some(b) = mir.blocks.get_mut(blk) {
+                    b.push_instruction(Instruction::Assign(
+                        dest.clone(),
+                        Rvalue::FieldAccess {
+                            result_ty,
 
-                    b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::FieldAccess { result_ty,
+                            object: obj_op,
 
-                        object: obj_op,
+                            field: field_name,
 
-                        field: field_name,
-
-                        struct_type: struct_type_name,
-
-                    }));
-
+                            struct_type: struct_type_name,
+                        },
+                    ));
                 }
 
                 (Operand::Copy(result_ty, dest), blk)
-
             }
 
-            Node::CallExpression { function, arguments, generic_args, .. } => {
-
+            Node::CallExpression {
+                function,
+                arguments,
+                generic_args,
+                ..
+            } => {
                 // Check if this is an enum constructor (EnumName::VariantName)
 
                 // Parser handles EnumName::VariantName as FieldAccess(EnumName, VariantName)
 
                 if let Node::FieldAccess { object, field, .. } = arena.get(*function) {
-
                     if let Node::Identifier { name: obj_name, .. } = arena.get(*object) {
-
                         let enum_name = self.sym_str(*obj_name);
 
                         let variant_name = self.sym_str(*field);
 
-                    let qualified = format!("{}::{}", enum_name, variant_name);
+                        let qualified = format!("{}::{}", enum_name, variant_name);
 
-                    return self.lower_enum_constructor(arena, semantic, &qualified, arguments, mir, block);
-
+                        return self.lower_enum_constructor(
+                            arena, semantic, &qualified, arguments, mir, block,
+                        );
                     }
-
                 }
 
                 // Also check for Identifier with "::" (from normalizer)
 
                 if let Node::Identifier { name: fn_name, .. } = arena.get(*function) {
-
                     let fn_str = self.sym_str(*fn_name);
 
                     if fn_str.contains("::") {
-
-                        return self.lower_enum_constructor(arena, semantic, &fn_str, arguments, mir, block);
-
+                        return self.lower_enum_constructor(
+                            arena, semantic, &fn_str, arguments, mir, block,
+                        );
                     }
-
                 }
 
                 // `نجاح(x)` / `فشل(y)` reach MIR as a bare call. They are Result
@@ -5421,26 +5760,23 @@ impl ArenaToMir {
                 // calls to an undefined `@نجاح`, so nothing was ever returned.
 
                 if let Node::Identifier { name: bare, .. } = arena.get(*function) {
-
                     let variant = self.sym_str(*bare);
 
                     if Self::builtin_variant_discriminant("نتيجه", &variant).is_some() {
-
-                        let discriminant = Self::builtin_variant_discriminant("نتيجه", &variant).unwrap();
+                        let discriminant =
+                            Self::builtin_variant_discriminant("نتيجه", &variant).unwrap();
 
                         let mut cur_block = block;
 
                         let mut payloads = Vec::new();
 
                         for arg_id in arguments {
-
                             let (op, nb) =
                                 self.lower_expression(arena, semantic, *arg_id, mir, cur_block);
 
                             cur_block = nb;
 
                             payloads.push(op);
-
                         }
 
                         let instance_name = self.result_instance_name(semantic, expr_id);
@@ -5453,97 +5789,134 @@ impl ArenaToMir {
                             mir,
                             cur_block,
                         );
-
                     }
-
                 }
 
                 // Extract function name directly from the AST instead of lowering as an expression.
 
                 let func_op = match arena.get(*function) {
-
                     Node::Identifier { name, .. } => {
-
                         let fn_str = self.sym_str(*name);
 
                         // Phase F: Check for generic function call → use mangled name
 
                         if self.generic_fn_templates.contains_key(&fn_str) {
-
                             // Collect explicit type arg names from generic_args if present
 
-                            let explicit_type_names: Vec<ShahinType> = generic_args.iter()
-
+                            let explicit_type_names: Vec<ShahinType> = generic_args
+                                .iter()
                                 .filter_map(|ga| {
-
                                     if let Node::Identifier { name: ga_name, .. } = arena.get(*ga) {
-
                                         let name_str = self.sym_str(*ga_name);
 
                                         Some(self.name_to_shahin_type(&name_str))
-
                                     } else {
-
                                         None
-
                                     }
-
                                 })
-
                                 .collect();
 
-                            let concrete_types: Vec<ShahinType> = if !explicit_type_names.is_empty() {
-
+                            let concrete_types: Vec<ShahinType> = if !explicit_type_names.is_empty()
+                            {
                                 explicit_type_names
-
                             } else {
-
-                                arguments.iter()
-
+                                arguments
+                                    .iter()
                                     .filter_map(|arg_id| {
-
                                         let tid = semantic.type_of(*arg_id)?;
 
                                         Some(self.map_semantic_type(semantic, tid))
-
                                     })
-
                                     .collect()
-
                             };
 
-                            let type_mapping = self.build_typevar_mapping(semantic, &fn_str, &concrete_types);
+                            let type_mapping =
+                                self.build_typevar_mapping(semantic, &fn_str, &concrete_types);
 
                             let mangled = if type_mapping.is_empty() {
-
                                 // Fallback to runtime name if no type mapping
 
                                 crate::ast_to_mir::get_c_runtime_name(&fn_str)
-
                             } else {
-
                                 crate::mangling::mangle_name_from_map(&fn_str, &type_mapping)
-
                             };
 
                             Operand::Constant(self.number_type(), Constant::String(mangled))
+                        } else if is_generic_display_name(&fn_str)
+                            && arguments.len() == 1
+                            && !self.declared_fn_names.contains(&fn_str)
+                        {
+                            // AO-ARENA-TRAIT-PRINT-01: concrete aggregate display
+                            // calls lower to the selected Type#method implementation.
+                            let concrete_trait_target = semantic
+                                .type_of(arguments[0])
+                                .and_then(|arg_tid| {
+                                    match self.map_semantic_type(semantic, arg_tid) {
+                                        ShahinType::Struct(type_name, _) => semantic
+                                            .lookup_trait_impl_legacy(
+                                                "قابل_للطباعة",
+                                                &type_name,
+                                            )
+                                            .and_then(|methods| {
+                                                methods.get(&fn_str).map(|(params, _)| {
+                                                    (type_name, params.len())
+                                                })
+                                            }),
+                                        _ => None,
+                                    }
+                                });
 
+                            if let Some((type_name, parameter_count)) = concrete_trait_target {
+                                if parameter_count == 1 {
+                                    // Impl lowering restores the source spelling ة
+                                    // from the semantic arena's canonical ه spelling.
+                                    let source_type_name =
+                                        type_name.replace('\u{0647}', "\u{0629}");
+                                    let raw_name = format!("{}#{}", source_type_name, fn_str);
+                                    let function_name =
+                                        crate::name_sanitizer::NameSanitizer::sanitize(&raw_name);
+                                    Operand::Constant(
+                                        self.number_type(),
+                                        Constant::String(function_name),
+                                    )
+                                } else {
+                                    Operand::Constant(
+                                        self.number_type(),
+                                        Constant::String("__INVALID_TRAIT_METHOD_SIGNATURE".into()),
+                                    )
+                                }
+                            } else {
+                                let displayable = semantic
+                                    .type_of(arguments[0])
+                                    .map_or(false, |arg_tid| {
+                                        is_displayable_primitive(&self.map_semantic_type(
+                                            semantic, arg_tid,
+                                        ))
+                                    });
+
+                                if displayable {
+                                    Operand::Constant(self.number_type(), Constant::Int(-1))
+                                } else {
+                                    let runtime_name =
+                                        crate::ast_to_mir::get_c_runtime_name(&fn_str);
+
+                                    Operand::Constant(
+                                        self.number_type(),
+                                        Constant::String(runtime_name),
+                                    )
+                                }
+                            }
                         } else {
-
                             let runtime_name = crate::ast_to_mir::get_c_runtime_name(&fn_str);
 
                             Operand::Constant(self.number_type(), Constant::String(runtime_name))
-
                         }
-
                     }
 
                     _other => {
-
-                        self.lower_expression(arena, semantic, *function, mir, block).0
-
+                        self.lower_expression(arena, semantic, *function, mir, block)
+                            .0
                     }
-
                 };
 
                 let mut block_current = block;
@@ -5551,51 +5924,40 @@ impl ArenaToMir {
                 let mut args = Vec::new();
 
                 for arg_id in arguments {
-
-                    let (arg_op, new_block) = self.lower_expression(arena, semantic, *arg_id, mir, block_current);
+                    let (arg_op, new_block) =
+                        self.lower_expression(arena, semantic, *arg_id, mir, block_current);
 
                     block_current = new_block;
 
                     args.push(arg_op);
-
                 }
 
                 // C1: Use semantic type for function call result
 
                 // Special case for stdlib functions with type mismatches
 
-                let ret_type = if let Node::Identifier { name: fn_name, .. } = arena.get(*function) {
-
+                let ret_type = if let Node::Identifier { name: fn_name, .. } = arena.get(*function)
+                {
                     let fn_str = self.sym_str(*fn_name);
 
                     match fn_str.as_str() {
-
                         "حرف_في_موضع" => self.number_type(), // Returns i64 (character code)
 
                         _ => {
-
                             if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-
                                 ty
-
                             } else {
-
-                                self.fn_return_types.get(&fn_str).copied().unwrap_or_else(|| self.number_type())
-
+                                self.fn_return_types
+                                    .get(&fn_str)
+                                    .copied()
+                                    .unwrap_or_else(|| self.number_type())
                             }
-
                         }
-
                     }
-
                 } else if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-
                     ty
-
                 } else {
-
                     self.number_type()
-
                 };
 
                 // A void-returning call must not allocate a result local: LLVM
@@ -5603,13 +5965,16 @@ impl ArenaToMir {
                 // yield a unit operand.
 
                 if matches!(self.shahin_type_of(ret_type), Some(ShahinType::Void)) {
+                    // A void result has no slot to write; drop a matching hint so
+                    // it cannot leak into the next call in the same expression.
+                    if matches!(self.call_dest_hint, Some((hint_node, _)) if hint_node == expr_id) {
+                        self.call_dest_hint = None;
+                    }
 
                     let void_next = mir.add_block();
 
                     if let Some(b) = mir.blocks.get_mut(block_current) {
-
                         b.terminator = Terminator::Call {
-
                             func: func_op,
 
                             args,
@@ -5621,25 +5986,38 @@ impl ArenaToMir {
                             unwind: void_next,
 
                             return_type: Some(ret_type),
-
                         };
-
                     }
 
                     return (Operand::Constant(ret_type, Constant::Int(0)), void_next);
-
                 }
 
-                let local_id = self.fresh_local_typed(mir, ret_type);
+                // The enclosing `متغير`/`ثابت` offered its own slot when this is
+                // the initialiser call: write straight into it instead of
+                // materialising a temporary owner that the binding would copy.
+                let local_id = match self.call_dest_hint {
+                    Some((hint_node, hint_local))
+                        if hint_node == expr_id
+                            && mir
+                                .locals
+                                .get(hint_local as usize)
+                                .map_or(false, |decl| decl.ty == ret_type) =>
+                    {
+                        self.call_dest_hint = None;
+                        hint_local
+                    }
+                    _ => self.fresh_local_typed(mir, ret_type),
+                };
 
-                let dest = Place::Local { local: local_id, projection: vec![] };
+                let dest = Place::Local {
+                    local: local_id,
+                    projection: vec![],
+                };
 
                 let next_block = mir.add_block();
 
                 if let Some(b) = mir.blocks.get_mut(block_current) {
-
                     b.terminator = Terminator::Call {
-
                         func: func_op,
 
                         args,
@@ -5651,45 +6029,41 @@ impl ArenaToMir {
                         unwind: next_block,
 
                         return_type: Some(ret_type),
-
                     };
-
                 }
 
                 (Operand::Copy(ret_type, dest), next_block)
-
             }
 
-            Node::MethodCall { object, method, arguments, .. } => {
-
+            Node::MethodCall {
+                object,
+                method,
+                arguments,
+                ..
+            } => {
                 // Check if this is an enum constructor: EnumName::VariantName(args)
 
                 // The parser treats "EnumName::VariantName(" as MethodCall
 
                 if let Node::Identifier { name: obj_name, .. } = arena.get(*object) {
-
                     let enum_name = self.sym_str(*obj_name);
 
                     if self.semantic().lookup_type_id_by_name(&enum_name).is_some() {
-
                         let method_str = self.sym_str(*method);
 
                         let qualified = format!("{}::{}", enum_name, method_str);
 
-                        return self.lower_enum_constructor(arena, semantic, &qualified, arguments, mir, block);
-
+                        return self.lower_enum_constructor(
+                            arena, semantic, &qualified, arguments, mir, block,
+                        );
                     }
-
                 }
 
                 // Check if semantic arena has a pre-computed method resolution
 
                 if let Some(resolution) = semantic.lookup_method_resolution(expr_id) {
-
                     match resolution {
-
                         crate::semantic_arena::MethodResolution::TraitImplSpecialization {
-
                             ref trait_name,
 
                             ref concrete_type,
@@ -5697,11 +6071,8 @@ impl ArenaToMir {
                             ref method_name,
 
                             ref substitution,
-
                             ..
-
                         } => {
-
                             // I9.4.4: Handle trait impl specialization with substitution
 
                             // For now, use the concrete type to generate the function name
@@ -5710,42 +6081,43 @@ impl ArenaToMir {
 
                             let raw_func_name = format!("{}#{}", concrete_type, method_name);
 
-                            let func_name = crate::name_sanitizer::NameSanitizer::sanitize(&raw_func_name);
+                            let func_name =
+                                crate::name_sanitizer::NameSanitizer::sanitize(&raw_func_name);
 
-                            let func_op = Operand::Constant(self.number_type(), Constant::String(func_name));
+                            let func_op =
+                                Operand::Constant(self.number_type(), Constant::String(func_name));
 
-
-
-                            let (receiver_op, mut cur) = self.lower_expression(arena, semantic, *object, mir, block);
+                            let (receiver_op, mut cur) =
+                                self.lower_expression(arena, semantic, *object, mir, block);
 
                             let mut args = vec![receiver_op];
 
                             for arg_id in arguments {
-
-                                let (arg_op, blk) = self.lower_expression(arena, semantic, *arg_id, mir, cur);
+                                let (arg_op, blk) =
+                                    self.lower_expression(arena, semantic, *arg_id, mir, cur);
 
                                 cur = blk;
 
                                 args.push(arg_op);
-
                             }
 
-                            let ret_type = self.mir_type_of(semantic, expr_id)
-
+                            let ret_type = self
+                                .mir_type_of(semantic, expr_id)
                                 .unwrap_or_else(|| self.number_type());
 
                             let local_id = self.fresh_local_typed(mir, ret_type);
 
-                            let dest = Place::Local { local: local_id, projection: vec![] };
+                            let dest = Place::Local {
+                                local: local_id,
+                                projection: vec![],
+                            };
 
                             let next_block = mir.add_block();
 
                             if let Some(b) = mir.blocks.get_mut(cur) {
-
                                 b.push_instruction(Instruction::StorageLive(local_id));
 
                                 b.terminator = Terminator::Call {
-
                                     func: func_op,
 
                                     args,
@@ -5757,37 +6129,37 @@ impl ArenaToMir {
                                     unwind: next_block,
 
                                     return_type: Some(ret_type),
-
                                 };
-
                             }
 
                             return (Operand::Copy(self.number_type(), dest), next_block);
-
                         }
 
                         crate::semantic_arena::MethodResolution::TraitBoundMethod {
-
-                            typevar_id, ref trait_name, ref method_name, ..
-
+                            typevar_id,
+                            ref trait_name,
+                            ref method_name,
+                            ..
                         } => {
-
                             return self.lower_trait_bound_method_call(
-
-                                arena, semantic, *typevar_id, trait_name, method_name,
-
-                                *object, expr_id, arguments, mir, block,
-
+                                arena,
+                                semantic,
+                                *typevar_id,
+                                trait_name,
+                                method_name,
+                                *object,
+                                expr_id,
+                                arguments,
+                                mir,
+                                block,
                             );
-
                         }
 
                         crate::semantic_arena::MethodResolution::StructMethod {
-
-                            ref struct_name, ref method_name, ..
-
+                            ref struct_name,
+                            ref method_name,
+                            ..
                         } => {
-
                             let method_str = self.sym_str(*method);
 
                             // Struct method — proceed with struct#method mangling below,
@@ -5796,42 +6168,43 @@ impl ArenaToMir {
 
                             let raw_func_name = format!("{}#{}", struct_name, method_str);
 
-                            let func_name = crate::name_sanitizer::NameSanitizer::sanitize(&raw_func_name);
+                            let func_name =
+                                crate::name_sanitizer::NameSanitizer::sanitize(&raw_func_name);
 
-                            let func_op = Operand::Constant(self.number_type(), Constant::String(func_name));
+                            let func_op =
+                                Operand::Constant(self.number_type(), Constant::String(func_name));
 
-
-
-                            let (receiver_op, mut cur) = self.lower_expression(arena, semantic, *object, mir, block);
+                            let (receiver_op, mut cur) =
+                                self.lower_expression(arena, semantic, *object, mir, block);
 
                             let mut args = vec![receiver_op];
 
                             for arg_id in arguments {
-
-                                let (arg_op, blk) = self.lower_expression(arena, semantic, *arg_id, mir, cur);
+                                let (arg_op, blk) =
+                                    self.lower_expression(arena, semantic, *arg_id, mir, cur);
 
                                 cur = blk;
 
                                 args.push(arg_op);
-
                             }
 
-                            let ret_type = self.mir_type_of(semantic, expr_id)
-
+                            let ret_type = self
+                                .mir_type_of(semantic, expr_id)
                                 .unwrap_or_else(|| self.number_type());
 
                             let local_id = self.fresh_local_typed(mir, ret_type);
 
-                            let dest = Place::Local { local: local_id, projection: vec![] };
+                            let dest = Place::Local {
+                                local: local_id,
+                                projection: vec![],
+                            };
 
                             let next_block = mir.add_block();
 
                             if let Some(b) = mir.blocks.get_mut(cur) {
-
                                 b.push_instruction(Instruction::StorageLive(local_id));
 
                                 b.terminator = Terminator::Call {
-
                                     func: func_op,
 
                                     args,
@@ -5843,33 +6216,28 @@ impl ArenaToMir {
                                     unwind: next_block,
 
                                     return_type: Some(ret_type),
-
                                 };
 
-                                mir.method_origins.insert(cur, MethodOrigin::Struct(struct_name.clone()));
-
+                                mir.method_origins
+                                    .insert(cur, MethodOrigin::Struct(struct_name.clone()));
                             }
 
                             return (Operand::Copy(ret_type, dest), next_block);
-
                         }
-
                     }
-
                 }
 
                 // 1. Lower the receiver (object) expression
 
-                let (receiver_op, mut cur) = self.lower_expression(arena, semantic, *object, mir, block);
-
- 
+                let (receiver_op, mut cur) =
+                    self.lower_expression(arena, semantic, *object, mir, block);
 
                 // 2. Determine the struct name from the object node for name mangling
 
                 // Uses semantic_arena::TypeId directly — no identity recreation.
 
-                let struct_name = semantic.type_of(*object)
-
+                let struct_name = semantic
+                    .type_of(*object)
                     .and_then(|sem_tid| self.extract_struct_name_from_type_id(semantic, sem_tid));
 
                 // 3. Build the mangled function name: StructName#methodName[__types]
@@ -5877,105 +6245,76 @@ impl ArenaToMir {
                 let method_str = self.sym_str(*method);
 
                 let mut raw_func_name = if let Some(ref sn) = struct_name {
-
                     format!("{}#{}", sn, method_str)
-
                 } else {
-
                     method_str.clone()
-
                 };
 
                 // For generic methods, append type argument suffixes
 
                 if let Some(obj_tid) = semantic.type_of(*object) {
-
                     if let Some(concrete_type_args) = semantic.struct_type_args.get(&obj_tid) {
-
                         if !concrete_type_args.is_empty() {
-
                             for type_arg_name in concrete_type_args {
-
-                                let encoding = crate::mangling::type_name_to_encoding(type_arg_name);
+                                let encoding =
+                                    crate::mangling::type_name_to_encoding(type_arg_name);
 
                                 raw_func_name.push_str(&format!("__{}", encoding));
-
                             }
-
                         }
-
                     }
-
                 }
 
                 let func_name = crate::name_sanitizer::NameSanitizer::sanitize(&raw_func_name);
 
                 let func_op = Operand::Constant(self.number_type(), Constant::String(func_name));
 
-
-
                 // 4. Receiver is the first argument (matching legacy pipeline)
 
                 let mut args = vec![receiver_op];
 
                 for arg_id in arguments {
-
                     let (arg_op, blk) = self.lower_expression(arena, semantic, *arg_id, mir, cur);
 
                     cur = blk;
 
                     args.push(arg_op);
-
                 }
-
-
 
                 // 5. C1: Use semantic type for method call result
 
                 let ret_type = if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-
                     ty
-
                 } else {
-
                     // Fallback: look up method return type
 
                     let method_key = if let Some(ref sn) = struct_name {
-
                         format!("{}#{}", sn, method_str)
-
                     } else {
-
                         method_str.clone()
-
                     };
 
                     self.method_return_types
-
                         .get(&method_key)
-
                         .copied()
-
                         .unwrap_or_else(|| self.number_type())
-
                 };
-
-
 
                 // 6. Emit the Call terminator
 
                 let local_id = self.fresh_local_typed(mir, ret_type);
 
-                let dest = Place::Local { local: local_id, projection: vec![] };
+                let dest = Place::Local {
+                    local: local_id,
+                    projection: vec![],
+                };
 
                 let next_block = mir.add_block();
 
                 if let Some(b) = mir.blocks.get_mut(cur) {
-
                     b.push_instruction(Instruction::StorageLive(local_id));
 
                     b.terminator = Terminator::Call {
-
                         func: func_op,
 
                         args,
@@ -5987,18 +6326,20 @@ impl ArenaToMir {
                         unwind: next_block,
 
                         return_type: Some(ret_type),
-
                     };
-
                 }
 
                 (Operand::Copy(ret_type, dest), next_block)
-
             }
 
-            Node::IfExpression { condition, consequence, alternative, .. } => {
-
-                let (cond_op, block) = self.lower_expression(arena, semantic, *condition, mir, block);
+            Node::IfExpression {
+                condition,
+                consequence,
+                alternative,
+                ..
+            } => {
+                let (cond_op, block) =
+                    self.lower_expression(arena, semantic, *condition, mir, block);
 
                 let then_block = mir.add_block();
 
@@ -6007,498 +6348,503 @@ impl ArenaToMir {
                 let merge_block = mir.add_block();
 
                 if let Some(b) = mir.blocks.get_mut(block) {
-
                     b.terminator = Terminator::SwitchInt {
-
                         discr: cond_op,
 
                         targets: vec![(1, then_block)],
 
                         otherwise: else_block,
-
                     };
-
                 }
 
-                let result_type = self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type());
+                let result_type = self
+                    .mir_type_of(semantic, expr_id)
+                    .unwrap_or_else(|| self.number_type());
 
                 let result_local = self.fresh_local_typed(mir, result_type);
 
-                let result_place = Place::Local { local: result_local, projection: vec![] };
+                let result_place = Place::Local {
+                    local: result_local,
+                    projection: vec![],
+                };
 
+                let then_scope_depth = self.scope_local_stack.len();
                 self.enter_scope();
 
-                let (then_op, then_end) = self.lower_block_with_result(arena, semantic, *consequence, mir, then_block);
+                let (then_op, then_end) =
+                    self.lower_block_with_result(arena, semantic, *consequence, mir, then_block);
 
                 if let Some(b) = mir.blocks.get_mut(then_end) {
-
-                    b.push_instruction(Instruction::Assign(result_place.clone(), Rvalue::Use(result_type, then_op)));
+                    b.push_instruction(Instruction::Assign(
+                        result_place.clone(),
+                        Rvalue::Use(result_type, then_op),
+                    ));
 
                     if matches!(b.terminator, Terminator::Unreachable) {
-
                         b.terminator = Terminator::Goto(merge_block);
-
                     } else if !matches!(b.terminator, Terminator::Goto(_)) {
-
                         b.terminator = Terminator::Goto(merge_block);
-
                     }
-
                 }
 
+                self.drop_scope_locals(mir, then_end, then_scope_depth);
                 self.exit_scope();
 
+                let else_scope_depth = self.scope_local_stack.len();
                 self.enter_scope();
 
                 let else_end = if let Some(alt) = alternative {
-
-                    let (else_op, else_end) = self.lower_block_with_result(arena, semantic, *alt, mir, else_block);
+                    let (else_op, else_end) =
+                        self.lower_block_with_result(arena, semantic, *alt, mir, else_block);
 
                     if let Some(b) = mir.blocks.get_mut(else_end) {
-
-                        b.push_instruction(Instruction::Assign(result_place.clone(), Rvalue::Use(result_type, else_op)));
-
-                        if matches!(b.terminator, Terminator::Unreachable) {
-
-                            b.terminator = Terminator::Goto(merge_block);
-
-                        } else if !matches!(b.terminator, Terminator::Goto(_)) {
-
-                            b.terminator = Terminator::Goto(merge_block);
-
-                        }
-
-                    }
-
-                    else_end
-
-                } else {
-
-                    if let Some(b) = mir.blocks.get_mut(else_block) {
-
                         b.push_instruction(Instruction::Assign(
-
                             result_place.clone(),
-
-                            Rvalue::Use(result_type, Operand::Constant(self.number_type(), Constant::Int(0))),
-
+                            Rvalue::Use(result_type, else_op),
                         ));
 
                         if matches!(b.terminator, Terminator::Unreachable) {
-
                             b.terminator = Terminator::Goto(merge_block);
-
                         } else if !matches!(b.terminator, Terminator::Goto(_)) {
-
                             b.terminator = Terminator::Goto(merge_block);
-
                         }
+                    }
 
+                    else_end
+                } else {
+                    if let Some(b) = mir.blocks.get_mut(else_block) {
+                        b.push_instruction(Instruction::Assign(
+                            result_place.clone(),
+                            Rvalue::Use(
+                                result_type,
+                                Operand::Constant(self.number_type(), Constant::Int(0)),
+                            ),
+                        ));
+
+                        if matches!(b.terminator, Terminator::Unreachable) {
+                            b.terminator = Terminator::Goto(merge_block);
+                        } else if !matches!(b.terminator, Terminator::Goto(_)) {
+                            b.terminator = Terminator::Goto(merge_block);
+                        }
                     }
 
                     else_block
-
                 };
 
                 let _ = else_end;
 
+                self.drop_scope_locals(mir, else_end, else_scope_depth);
                 self.exit_scope();
 
                 (Operand::Copy(result_type, result_place), merge_block)
-
             }
 
-            Node::LoopExpression { kind, body, .. } => {
+            Node::LoopExpression { kind, body, .. } => match kind {
+                LoopKind::While(cond_id) => {
+                    let cond_block = mir.add_block();
 
-                match kind {
+                    let body_block = mir.add_block();
 
-                    LoopKind::While(cond_id) => {
+                    let exit_block = mir.add_block();
 
-                        let cond_block = mir.add_block();
-
-                        let body_block = mir.add_block();
-
-                        let exit_block = mir.add_block();
-
-                        if let Some(b) = mir.blocks.get_mut(block) {
-
-                            if matches!(b.terminator, Terminator::Unreachable) {
-
-                                b.terminator = Terminator::Goto(cond_block);
-
-                            }
-
+                    if let Some(b) = mir.blocks.get_mut(block) {
+                        if matches!(b.terminator, Terminator::Unreachable) {
+                            b.terminator = Terminator::Goto(cond_block);
                         }
-
-                        self.loop_stack.push(LoopContext { break_target: exit_block, continue_target: cond_block });
-
-                        let (cond_op, cond_block) = self.lower_expression(arena, semantic, *cond_id, mir, cond_block);
-
-                        if let Some(b) = mir.blocks.get_mut(cond_block) {
-
-                            b.terminator = Terminator::SwitchInt {
-
-                                discr: cond_op,
-
-                                targets: vec![(1, body_block)],
-
-                                otherwise: exit_block,
-
-                            };
-
-                        }
-
-                        self.enter_scope();
-
-                        let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
-
-                        if let Some(b) = mir.blocks.get_mut(body_end) {
-
-                            if matches!(b.terminator, Terminator::Unreachable) {
-
-                                b.terminator = Terminator::Goto(cond_block);
-
-                            }
-
-                        }
-
-                        self.exit_scope();
-
-                        self.loop_stack.pop();
-
-                        (Operand::Constant(self.number_type(), Constant::Int(0)), exit_block)
-
                     }
 
-                    LoopKind::Loop => {
+                    let body_scope_depth = self.scope_local_stack.len();
+                    self.loop_stack.push(LoopContext {
+                        break_target: exit_block,
+                        continue_target: cond_block,
+                        scope_depth: body_scope_depth,
+                    });
 
-                        let body_block = mir.add_block();
+                    let (cond_op, cond_block) =
+                        self.lower_expression(arena, semantic, *cond_id, mir, cond_block);
 
-                        let exit_block = mir.add_block();
+                    if let Some(b) = mir.blocks.get_mut(cond_block) {
+                        b.terminator = Terminator::SwitchInt {
+                            discr: cond_op,
 
-                        if let Some(b) = mir.blocks.get_mut(block) {
+                            targets: vec![(1, body_block)],
 
-                            if matches!(b.terminator, Terminator::Unreachable) {
-
-                                b.terminator = Terminator::Goto(body_block);
-
-                            }
-
-                        }
-
-                        self.loop_stack.push(LoopContext { break_target: exit_block, continue_target: body_block });
-
-                        self.enter_scope();
-
-                        let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
-
-                        if let Some(b) = mir.blocks.get_mut(body_end) {
-
-                            if matches!(b.terminator, Terminator::Unreachable) {
-
-                                b.terminator = Terminator::Goto(body_block);
-
-                            }
-
-                        }
-
-                        self.exit_scope();
-
-                        self.loop_stack.pop();
-
-                        (Operand::Constant(self.number_type(), Constant::Int(0)), exit_block)
-
+                            otherwise: exit_block,
+                        };
                     }
 
-                    LoopKind::Repeat(count_id) => {
+                    self.enter_scope();
 
-                        let cond_block = mir.add_block();
+                    let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
 
-                        let body_block = mir.add_block();
-
-                        let inc_block = mir.add_block();
-
-                        let exit_block = mir.add_block();
-
-                        if let Some(b) = mir.blocks.get_mut(block) {
-
-                            if matches!(b.terminator, Terminator::Unreachable) {
-
-                                b.terminator = Terminator::Goto(cond_block);
-
-                            }
-
+                    if let Some(b) = mir.blocks.get_mut(body_end) {
+                        if matches!(b.terminator, Terminator::Unreachable) {
+                            b.terminator = Terminator::Goto(cond_block);
                         }
-
-                        let counter_local = self.fresh_local_typed(mir, self.number_type());
-
-                        let counter_place = Place::Local { local: counter_local, projection: vec![] };
-
-                        let b = mir.block_mut(cond_block);
-
-                        b.push_instruction(Instruction::StorageLive(counter_local));
-
-                        let (count_op, after_count) = self.lower_expression(arena, semantic, *count_id, mir, cond_block);
-
-                        let b = mir.block_mut(after_count);
-
-                        b.push_instruction(Instruction::Assign(counter_place.clone(), Rvalue::Use(self.number_type(), count_op)));
-
-                        let one_local = self.fresh_local_typed(mir, self.number_type());
-
-                        let one_place = Place::Local { local: one_local, projection: vec![] };
-
-                        let b = mir.block_mut(after_count);
-
-                        b.push_instruction(Instruction::StorageLive(one_local));
-
-                        b.push_instruction(Instruction::Assign(one_place.clone(), Rvalue::Use(self.number_type(), Operand::Constant(self.number_type(), Constant::Int(1)))));
-
-                        let zero_local = self.fresh_local_typed(mir, self.number_type());
-
-                        let zero_place = Place::Local { local: zero_local, projection: vec![] };
-
-                        let b = mir.block_mut(after_count);
-
-                        b.push_instruction(Instruction::StorageLive(zero_local));
-
-                        b.push_instruction(Instruction::Assign(zero_place.clone(), Rvalue::Use(self.number_type(), Operand::Constant(self.number_type(), Constant::Int(0)))));
-
-                        if let Some(b) = mir.blocks.get_mut(after_count) {
-
-                            b.terminator = Terminator::SwitchInt {
-
-                                discr: Operand::Copy(self.number_type(), counter_place.clone()),
-
-                                targets: vec![(1, body_block)],
-
-                                otherwise: exit_block,
-
-                            };
-
-                        }
-
-                        self.loop_stack.push(LoopContext { break_target: exit_block, continue_target: inc_block });
-
-                        self.enter_scope();
-
-                        let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
-
-                        self.exit_scope();
-
-                        if let Some(b) = mir.blocks.get_mut(body_end) {
-
-                            if matches!(b.terminator, Terminator::Unreachable) {
-
-                                b.terminator = Terminator::Goto(inc_block);
-
-                            }
-
-                        }
-
-                        let sub_local = self.fresh_local_typed(mir, self.number_type());
-
-                        let sub_place = Place::Local { local: sub_local, projection: vec![] };
-
-                        mir.block_mut(inc_block).push_instruction(Instruction::StorageLive(sub_local));
-
-                        mir.block_mut(inc_block).push_instruction(Instruction::Assign(
-
-                            sub_place.clone(),
-
-                            Rvalue::BinaryOp(self.number_type(), BinaryOp::Sub, Operand::Copy(self.number_type(), counter_place.clone()), Operand::Copy(self.number_type(), one_place)),
-
-                        ));
-
-                        mir.block_mut(inc_block).push_instruction(Instruction::Assign(counter_place.clone(), Rvalue::Use(self.number_type(), Operand::Copy(self.number_type(), sub_place))));
-
-                        mir.block_mut(inc_block).terminator = Terminator::Goto(cond_block);
-
-                        self.loop_stack.pop();
-
-                        (Operand::Constant(self.number_type(), Constant::Int(0)), exit_block)
-
                     }
 
-                    _ => (Operand::Constant(self.number_type(), Constant::Int(0)), block),
+                    self.drop_scope_locals(mir, body_end, body_scope_depth);
+                    self.exit_scope();
 
+                    self.loop_stack.pop();
+
+                    (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        exit_block,
+                    )
                 }
 
-            }
+                LoopKind::Loop => {
+                    let body_block = mir.add_block();
+
+                    let exit_block = mir.add_block();
+
+                    if let Some(b) = mir.blocks.get_mut(block) {
+                        if matches!(b.terminator, Terminator::Unreachable) {
+                            b.terminator = Terminator::Goto(body_block);
+                        }
+                    }
+
+                    let body_scope_depth = self.scope_local_stack.len();
+                    self.loop_stack.push(LoopContext {
+                        break_target: exit_block,
+                        continue_target: body_block,
+                        scope_depth: body_scope_depth,
+                    });
+
+                    self.enter_scope();
+
+                    let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
+
+                    if let Some(b) = mir.blocks.get_mut(body_end) {
+                        if matches!(b.terminator, Terminator::Unreachable) {
+                            b.terminator = Terminator::Goto(body_block);
+                        }
+                    }
+
+                    self.drop_scope_locals(mir, body_end, body_scope_depth);
+                    self.exit_scope();
+
+                    self.loop_stack.pop();
+
+                    (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        exit_block,
+                    )
+                }
+
+                LoopKind::Repeat(count_id) => {
+                    let cond_block = mir.add_block();
+
+                    let body_block = mir.add_block();
+
+                    let inc_block = mir.add_block();
+
+                    let exit_block = mir.add_block();
+
+                    if let Some(b) = mir.blocks.get_mut(block) {
+                        if matches!(b.terminator, Terminator::Unreachable) {
+                            b.terminator = Terminator::Goto(cond_block);
+                        }
+                    }
+
+                    let counter_local = self.fresh_local_typed(mir, self.number_type());
+
+                    let counter_place = Place::Local {
+                        local: counter_local,
+                        projection: vec![],
+                    };
+
+                    let b = mir.block_mut(cond_block);
+
+                    b.push_instruction(Instruction::StorageLive(counter_local));
+
+                    let (count_op, after_count) =
+                        self.lower_expression(arena, semantic, *count_id, mir, cond_block);
+
+                    let b = mir.block_mut(after_count);
+
+                    b.push_instruction(Instruction::Assign(
+                        counter_place.clone(),
+                        Rvalue::Use(self.number_type(), count_op),
+                    ));
+
+                    let one_local = self.fresh_local_typed(mir, self.number_type());
+
+                    let one_place = Place::Local {
+                        local: one_local,
+                        projection: vec![],
+                    };
+
+                    let b = mir.block_mut(after_count);
+
+                    b.push_instruction(Instruction::StorageLive(one_local));
+
+                    b.push_instruction(Instruction::Assign(
+                        one_place.clone(),
+                        Rvalue::Use(
+                            self.number_type(),
+                            Operand::Constant(self.number_type(), Constant::Int(1)),
+                        ),
+                    ));
+
+                    let zero_local = self.fresh_local_typed(mir, self.number_type());
+
+                    let zero_place = Place::Local {
+                        local: zero_local,
+                        projection: vec![],
+                    };
+
+                    let b = mir.block_mut(after_count);
+
+                    b.push_instruction(Instruction::StorageLive(zero_local));
+
+                    b.push_instruction(Instruction::Assign(
+                        zero_place.clone(),
+                        Rvalue::Use(
+                            self.number_type(),
+                            Operand::Constant(self.number_type(), Constant::Int(0)),
+                        ),
+                    ));
+
+                    if let Some(b) = mir.blocks.get_mut(after_count) {
+                        b.terminator = Terminator::SwitchInt {
+                            discr: Operand::Copy(self.number_type(), counter_place.clone()),
+
+                            targets: vec![(1, body_block)],
+
+                            otherwise: exit_block,
+                        };
+                    }
+
+                    let body_scope_depth = self.scope_local_stack.len();
+                    self.loop_stack.push(LoopContext {
+                        break_target: exit_block,
+                        continue_target: inc_block,
+                        scope_depth: body_scope_depth,
+                    });
+
+                    self.enter_scope();
+
+                    let body_end = self.lower_block_body(arena, semantic, *body, mir, body_block);
+
+                    if let Some(b) = mir.blocks.get_mut(body_end) {
+                        if matches!(b.terminator, Terminator::Unreachable) {
+                            b.terminator = Terminator::Goto(inc_block);
+                        }
+                    }
+
+                    self.drop_scope_locals(mir, body_end, body_scope_depth);
+                    self.exit_scope();
+
+                    let sub_local = self.fresh_local_typed(mir, self.number_type());
+
+                    let sub_place = Place::Local {
+                        local: sub_local,
+                        projection: vec![],
+                    };
+
+                    mir.block_mut(inc_block)
+                        .push_instruction(Instruction::StorageLive(sub_local));
+
+                    mir.block_mut(inc_block)
+                        .push_instruction(Instruction::Assign(
+                            sub_place.clone(),
+                            Rvalue::BinaryOp(
+                                self.number_type(),
+                                BinaryOp::Sub,
+                                Operand::Copy(self.number_type(), counter_place.clone()),
+                                Operand::Copy(self.number_type(), one_place),
+                            ),
+                        ));
+
+                    mir.block_mut(inc_block)
+                        .push_instruction(Instruction::Assign(
+                            counter_place.clone(),
+                            Rvalue::Use(
+                                self.number_type(),
+                                Operand::Copy(self.number_type(), sub_place),
+                            ),
+                        ));
+
+                    mir.block_mut(inc_block).terminator = Terminator::Goto(cond_block);
+
+                    self.loop_stack.pop();
+
+                    (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        exit_block,
+                    )
+                }
+
+                _ => (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                ),
+            },
 
             Node::ArrayLiteral { elements, .. } => {
+                // The Arena frontend is experimental and non-shipping (owner
+                // disposition U-2(a)); the legacy `ast_to_mir` path is the
+                // authority for array literals (it builds the runtime handle
+                // with `shahin_array_new`/`shahin_array_set`). This arm used to
+                // type the slot as NUMBER and store each element into a field
+                // projection of that number, which produced `%1 = alloca i64`
+                // read as `i8*` -- `shahin_array_free` then received a
+                // non-pointer and the process died with heap corruption. A
+                // wrong-typed value must not be emitted silently, so the
+                // feature fails closed with an explicit diagnostic (the error
+                // aborts before LLVM IR generation).
+                self.lower_errors.push(format!(
+                    "AO-ARENA-ARRAY-LITERAL: حرف المصفوفة غير مدعوم في مسار Arena التجريبي ({} عنصرًا)؛ استخدم المسار الافتراضي أو أنشئ المصفوفة عبر واجهة runtime",
+                    elements.len()
+                ));
 
-                let mut cur = block;
+                (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                )
+            }
 
-                let local_id = self.fresh_local_typed(mir, self.number_type());
+            Node::IndexExpression { .. } => {
+                // Previously lowered `a[i]` as `a + i` (integer addition on the
+                // array handle) typed as `number` — a silent miscompile. The
+                // experimental Arena carrier has no array/index runtime model,
+                // so reject instead of producing a wrong value.
+                self.lower_errors.push(format!(
+                    "AO-ARENA-INDEX: التعبير الفهرس غير مدعوم في مسار Arena التجريبي (العقدة {})؛ استخدم المسار الافتراضي",
+                    expr_id.0
+                ));
+                (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                )
+            }
 
-                let place = Place::Local { local: local_id, projection: vec![] };
+            Node::DereferenceExpression { target, .. } => match arena.get(*target) {
+                Node::Identifier { name, .. } => {
+                    if let Some(ptr_local) = self.lookup_var(*name) {
+                        let local_id = self.fresh_local_typed(mir, self.number_type());
 
-                let b = mir.block_mut(cur);
+                        let dest = Place::Local {
+                            local: local_id,
+                            projection: vec![],
+                        };
 
-                b.push_instruction(Instruction::StorageLive(local_id));
+                        let ptr_place = Place::Local {
+                            local: ptr_local,
+                            projection: vec![],
+                        };
 
-                for (i, elem_id) in elements.iter().enumerate() {
+                        let b = mir.block_mut(block);
 
-                    let (op, blk) = self.lower_expression(arena, semantic, *elem_id, mir, cur);
+                        b.push_instruction(Instruction::Assign(
+                            dest.clone(),
+                            Rvalue::Dereference(self.number_type(), ptr_place),
+                        ));
 
-                    cur = blk;
+                        (Operand::Copy(self.number_type(), dest), block)
+                    } else {
+                        self.lower_errors.push(format!(
+                            "AO-ARENA-DEREF: إلغاء مرجع متغير غير معروف '{}' (العقدة {})",
+                            self.sym_str(*name),
+                            expr_id.0
+                        ));
+                        (
+                            Operand::Constant(self.number_type(), Constant::Int(0)),
+                            block,
+                        )
+                    }
+                }
 
-                    let field_place = Place::Local {
+                _ => {
+                    let (op, cur) = self.lower_expression(arena, semantic, *target, mir, block);
 
+                    let local_id = self.fresh_local_typed(mir, self.number_type());
+
+                    let dest = Place::Local {
                         local: local_id,
+                        projection: vec![],
+                    };
 
-                        projection: vec![Projection::Field(i as u32)],
+                    let ptr_place = match &op {
+                        Operand::Copy(_, p) | Operand::Move(_, p) => p.clone(),
 
+                        _ => {
+                            self.lower_errors.push(format!(
+                                "AO-ARENA-DEREF: إلغاء مرجع قيمة ليست مكانًا (العقدة {})",
+                                expr_id.0
+                            ));
+                            Place::local_only(self.fresh_local_typed(mir, self.number_type()))
+                        }
                     };
 
                     let b = mir.block_mut(cur);
 
-                    b.push_instruction(Instruction::Assign(field_place, Rvalue::Use(self.number_type(), op)));
-
-                }
-
-                (Operand::Copy(self.number_type(), place), cur)
-
-            }
-
-            Node::IndexExpression { left, index, .. } => {
-
-                let (obj_op, blk) = self.lower_expression(arena, semantic, *left, mir, block);
-
-                let (idx_op, cur) = self.lower_expression(arena, semantic, *index, mir, blk);
-
-                let local_id = self.fresh_local_typed(mir, self.number_type());
-
-                let dest = Place::Local { local: local_id, projection: vec![] };
-
-                let b = mir.block_mut(cur);
-
-                b.push_instruction(Instruction::Assign(
-
-                    dest.clone(),
-
-                    Rvalue::BinaryOp(self.number_type(), BinaryOp::Add, obj_op, idx_op),
-
-                ));
-
-                (Operand::Copy(self.number_type(), dest), cur)
-
-            }
-
-            Node::DereferenceExpression { target, .. } => {
-
-                match arena.get(*target) {
-
-                    Node::Identifier { name, .. } => {
-
-                        if let Some(ptr_local) = self.lookup_var(*name) {
-
-                            let local_id = self.fresh_local_typed(mir, self.number_type());
-
-                            let dest = Place::Local { local: local_id, projection: vec![] };
-
-                            let ptr_place = Place::Local { local: ptr_local, projection: vec![] };
-
-                            let b = mir.block_mut(block);
-
-                            b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::Dereference(self.number_type(), ptr_place)));
-
-                            (Operand::Copy(self.number_type(), dest), block)
-
-                        } else {
-
-                            (Operand::Constant(self.number_type(), Constant::Int(0)), block)
-
-                        }
-
-                    }
-
-                    _ => {
-
-                        let (op, cur) = self.lower_expression(arena, semantic, *target, mir, block);
-
-                        let local_id = self.fresh_local_typed(mir, self.number_type());
-
-                        let dest = Place::Local { local: local_id, projection: vec![] };
-
-                        let b = mir.block_mut(cur);
-
-                        let ptr_place = match &op {
-
-                            Operand::Copy(_, p) | Operand::Move(_, p) => p.clone(),
-
-                            _ => Place::Local { local: 0, projection: vec![] },
-
-                        };
-
-                        b.push_instruction(Instruction::Assign(dest.clone(), Rvalue::Dereference(self.number_type(), ptr_place)));
-
-                        (Operand::Copy(self.number_type(), dest), cur)
-
-                    }
-
-                }
-
-            }
-
-            Node::CharLiteral { value, .. } => {
-
-                (Operand::Constant(self.mir_type_of(semantic, expr_id).unwrap_or_else(|| self.number_type()), Constant::Char(*value)), block)
-
-            }
-
-            Node::MapLiteral { pairs: _, .. } => {
-
-                // Map literal: { key1: val1, key2: val2 }
-
-                // We represent maps as an opaque reference type for now
-
-                let local_id = self.fresh_local_typed(mir, self.number_type());
-
-                let place = Place::Local { local: local_id, projection: vec![] };
-
-                if let Some(b) = mir.blocks.get_mut(block) {
-
-                    b.push_instruction(Instruction::StorageLive(local_id));
-
                     b.push_instruction(Instruction::Assign(
-
-                        place.clone(),
-
-                        Rvalue::Use(self.number_type(), Operand::Constant(self.number_type(), Constant::Int(0))), // placeholder
-
+                        dest.clone(),
+                        Rvalue::Dereference(self.number_type(), ptr_place),
                     ));
 
+                    (Operand::Copy(self.number_type(), dest), cur)
                 }
+            },
 
-                (Operand::Copy(self.number_type(), place), block)
+            Node::CharLiteral { value, .. } => (
+                Operand::Constant(
+                    self.mir_type_of(semantic, expr_id)
+                        .unwrap_or_else(|| self.number_type()),
+                    Constant::Char(*value),
+                ),
+                block,
+            ),
 
+            Node::MapLiteral { .. } => {
+                // Previously produced an all-zero `number` "opaque reference":
+                // any downstream use read a fake handle. There is no map
+                // runtime model in the experimental carrier — fail closed.
+                self.lower_errors.push(format!(
+                    "AO-ARENA-MAP-LITERAL: حرف الخريطة غير مدعوم في مسار Arena التجريبي (العقدة {})؛ استخدم المسار الافتراضي",
+                    expr_id.0
+                ));
+                (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                )
             }
 
             Node::FunctionLiteral { params, body, .. } => {
-
                 self.closure_counter += 1;
 
                 let closure_name = format!("closure_{}", self.closure_counter);
 
-                let captures = semantic.closure_captures.get(&expr_id).cloned().unwrap_or_default();
-
-
+                let captures = semantic
+                    .closure_captures
+                    .get(&expr_id)
+                    .cloned()
+                    .unwrap_or_default();
 
                 let mut closure_mir = MirFunction::new();
 
                 closure_mir.name = Some(closure_name.clone());
+                if std::env::var_os("SHAHIN_TRACE_FN_BUILD").is_some() {
+                    {
+                        eprintln!(
+                            "[BUILD] {}:{} name={:?} params={} locals={}",
+                            file!(),
+                            line!() - 1,
+                            closure_mir.name,
+                            closure_mir.param_count,
+                            closure_mir.locals.len()
+                        );
+                    }
+                }
 
                 closure_mir.param_count = captures.len() + params.len();
-
-
 
                 let entry = closure_mir.add_block();
 
                 closure_mir.entry = entry;
-
-
 
                 let saved_var_map_stack = self.var_map_stack.clone();
 
@@ -6508,76 +6854,59 @@ impl ArenaToMir {
 
                 self.next_local_id = 0;
 
-
-
                 for (cap_name, _cap_mode) in &captures {
-
                     let cap_sym = self.pool_str_intern(cap_name);
 
                     let local_id = self.next_local_id;
 
                     self.next_local_id += 1;
 
-                    closure_mir.add_local(self.number_type(), Mutability::Immutable, Some(cap_name.clone()));
+                    closure_mir.add_local(
+                        self.number_type(),
+                        Mutability::Immutable,
+                        Some(cap_name.clone()),
+                    );
 
                     self.define_var(cap_sym, local_id);
-
                 }
 
-
-
                 for param_id in params {
-
-                    if let Node::FunctionParameter { name: pname, type_annotation, .. } = arena.get(*param_id) {
-
+                    if let Node::FunctionParameter {
+                        name: pname,
+                        type_annotation,
+                        ..
+                    } = arena.get(*param_id)
+                    {
                         let _pname_str = self.sym_str(*pname);
 
                         let param_type = type_annotation
-
                             .and_then(|ta| semantic.type_of(ta))
-
                             .map(|sem_tid| self.mir_type_id_of(semantic, sem_tid))
-
                             .unwrap_or_else(|| self.number_type());
 
                         let local_id = self.fresh_local_typed(&mut closure_mir, param_type);
 
                         self.define_var(*pname, local_id);
-
                     }
-
                 }
 
-
-
-                let end_block = self.lower_block_body(arena, semantic, *body, &mut closure_mir, entry);
-
-
+                let end_block =
+                    self.lower_block_body(arena, semantic, *body, &mut closure_mir, entry);
 
                 // S6: a scope-exit sweep must not run on a block that already
                 // terminated in `Return` (mirrors `lower_function`).
 
                 if !Self::block_already_returned(&closure_mir, end_block) {
-
                     self.drop_all_active_locals(&mut closure_mir, end_block, None);
-
                 }
 
                 if let Some(b) = closure_mir.blocks.get_mut(end_block) {
-
                     if matches!(b.terminator, Terminator::Unreachable) {
-
                         b.terminator = Terminator::Return { value: None };
-
                     }
-
                 }
 
-
-
                 self.closure_functions.push(closure_mir);
-
-
 
                 self.var_map_stack = saved_var_map_stack;
 
@@ -6585,14 +6914,13 @@ impl ArenaToMir {
 
                 self.next_local_id = saved_next_local_id;
 
-
-
-                (Operand::Constant(self.number_type(), Constant::String(closure_name)), block)
-
+                (
+                    Operand::Constant(self.number_type(), Constant::String(closure_name)),
+                    block,
+                )
             }
 
             Node::BlockStatement { .. } => {
-
                 // A block in expression position (match arm body, block-valued
 
                 // expression): lower its statements. Without this arm every
@@ -6601,20 +6929,30 @@ impl ArenaToMir {
 
                 let end_block = self.lower_block_body(arena, semantic, expr_id, mir, block);
 
-                (Operand::Constant(self.number_type(), Constant::Int(0)), end_block)
-
+                (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    end_block,
+                )
             }
 
-            _ => (Operand::Constant(self.number_type(), Constant::Int(0)), block),
-
+            node => {
+                // Any expression kind without an Arena lowering used to fall
+                // through to a silent `Constant::Int(0)`. That turns an
+                // unimplemented construct into a wrong program instead of a
+                // diagnostic; the experimental carrier is fail-closed.
+                self.lower_errors.push(format!(
+                    "AO-ARENA-UNSUPPORTED-EXPR: تعبير غير مدعوم في مسار Arena التجريبي (العقدة {}, {:?})؛ يُرفض بدل تخفيضه إلى صفر",
+                    expr_id.0,
+                    std::mem::discriminant(node)
+                ));
+                (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                )
+            }
         }
-
     }
-
-
-
     fn lower_assignment(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -6628,20 +6966,22 @@ impl ArenaToMir {
         mir: &mut MirFunction,
 
         block: BlockId,
-
     ) -> (Operand, BlockId) {
-
         match arena.get(left) {
-
             Node::Identifier { name, .. } => {
-
                 if let Some(local_id) = self.lookup_var(*name) {
-
                     let (rhs, block) = self.lower_expression(arena, semantic, right, mir, block);
 
-                    let place = Place::Local { local: local_id, projection: vec![] };
+                    let place = Place::Local {
+                        local: local_id,
+                        projection: vec![],
+                    };
 
-                    let var_ty = self.var_type_map.get(name).copied().unwrap_or_else(|| self.number_type());
+                    let var_ty = self
+                        .var_type_map
+                        .get(name)
+                        .copied()
+                        .unwrap_or_else(|| self.number_type());
 
                     // S6: an assignment RHS is a golden move-fact transfer host
                     // (Assign class) when the LHS is a bound identifier of a
@@ -6650,150 +6990,168 @@ impl ArenaToMir {
 
                     let stmt_idx = mir.blocks.get(block).map_or(0, |b| b.instructions.len());
 
-                    let rhs = self.consuming_transfer(arena, mir, semantic, right, rhs, block, stmt_idx, false);
+                    let rhs = self.consuming_transfer(
+                        arena, mir, semantic, right, rhs, block, stmt_idx, false,
+                    );
 
                     let b = mir.block_mut(block);
 
                     b.push_instruction(Instruction::Assign(place, Rvalue::Use(var_ty, rhs)));
 
-                    return (Operand::Constant(self.number_type(), Constant::Int(0)), block);
-
+                    return (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    );
                 }
-
             }
 
             Node::FieldAccess { object, field, .. } => {
-
-                let (mut obj_op, mut cur) = self.lower_expression(arena, semantic, *object, mir, block);
+                let (mut obj_op, mut cur) =
+                    self.lower_expression(arena, semantic, *object, mir, block);
 
                 while let Some(_inner_ty) = self.get_reference_inner_type(&obj_op, mir) {
-
                     let deref_local = self.fresh_local_typed(mir, self.number_type());
 
-                    let deref_place = Place::Local { local: deref_local, projection: vec![] };
+                    let deref_place = Place::Local {
+                        local: deref_local,
+                        projection: vec![],
+                    };
 
                     if let Operand::Copy(_, p) | Operand::Move(_, p) = &obj_op {
-
                         if let Some(b) = mir.blocks.get_mut(cur) {
-
                             b.push_instruction(Instruction::Assign(
-
                                 deref_place.clone(),
-
                                 Rvalue::Dereference(self.number_type(), p.clone()),
-
                             ));
-
                         }
 
                         obj_op = Operand::Copy(self.number_type(), deref_place);
-
                     } else {
-
                         break;
-
                     }
-
                 }
 
                 let (mut rhs, blk) = self.lower_expression(arena, semantic, right, mir, cur);
 
                 cur = blk;
 
+                let struct_type_name = if let Operand::Copy(_, p) | Operand::Move(_, p) = &obj_op {
+                    self.get_struct_name_from_local(p.local(), mir)
+                } else {
+                    semantic
+                        .type_of(*object)
+                        .and_then(|tid| self.extract_struct_name_from_type_id(semantic, tid))
+                        .unwrap_or_default()
+                };
+
+                // AO-FIELD-STORE-DEAD-READ-01: resolve the projected destination
+                // BEFORE materializing anything. The old shape emitted
+                // `Assign(#temp, FieldAccess{object: Copy(س), field: حقل})` first and
+                // then `Assign(س[Field(i)], Use(rhs))`, so the temp read was dead in
+                // the projected-store case. A dead read is not harmless here: the
+                // Gate's UAM axis reads MIR as ownership evidence, so a store of
+                // the form `field = new` after `let x = rec.field` looked like a
+                // *use* of the vacated cell (OGA-UAM-USE) even though the source
+                // performs a reinitializing store — which the ratified table
+                // returns to `Initialized`. The store's destination place is
+                // statically known, so no address read is needed; the temp stays
+                // only in the fallback path that actually returns it as the
+                // expression's value.
+                let mut projected_store: Option<Place> = None;
+                if let Operand::Copy(_, struct_place) | Operand::Move(_, struct_place) = &obj_op {
+                    let field_name_str = self.sym_str(*field);
+                    if let Some(struct_tid) =
+                        self.semantic().lookup_type_id_by_name(&struct_type_name)
+                    {
+                        if let Some(ShahinType::Struct(_, fields)) =
+                            self.shahin_type_of(struct_tid)
+                        {
+                            if let Some(field_idx) =
+                                fields.iter().position(|(n, _)| *n == field_name_str)
+                            {
+                                projected_store = Some(Place::Local {
+                                    local: struct_place.local(),
+                                    projection: vec![Projection::Field(field_idx as u32)],
+                                });
+                            }
+                        }
+                    }
+                }
+
+                if let Some(field_place) = projected_store {
+                    // S6: field-store RHS transfer host (Assign class, field LHS).
+                    // `rhs` is converted only when a golden move fact exists for it.
+                    let field_stmt_idx = mir.blocks.get(cur).map_or(0, |b| b.instructions.len());
+
+                    rhs = self.consuming_transfer(
+                        arena,
+                        mir,
+                        semantic,
+                        right,
+                        rhs,
+                        cur,
+                        field_stmt_idx,
+                        false,
+                    );
+
+                    let b = mir.block_mut(cur);
+
+                    b.push_instruction(Instruction::Assign(
+                        field_place,
+                        Rvalue::Use(self.number_type(), rhs),
+                    ));
+
+                    return (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        cur,
+                    );
+                }
+
                 let local_id = self.fresh_local_typed(mir, self.number_type());
 
-                let dest = Place::Local { local: local_id, projection: vec![] };
-
-                let struct_type_name = if let Operand::Copy(_, p) | Operand::Move(_, p) = &obj_op {
-
-                    self.get_struct_name_from_local(p.local(), mir)
-
-                } else {
-
-                    semantic.type_of(*object)
-
-                        .and_then(|tid| self.extract_struct_name_from_type_id(semantic, tid))
-
-                        .unwrap_or_default()
-
+                let dest = Place::Local {
+                    local: local_id,
+                    projection: vec![],
                 };
 
                 let b = mir.block_mut(cur);
 
                 b.push_instruction(Instruction::Assign(
-
                     dest.clone(),
-
-                    Rvalue::FieldAccess { result_ty: self.number_type(),
+                    Rvalue::FieldAccess {
+                        result_ty: self.number_type(),
 
                         object: obj_op.clone(),
 
                         field: self.sym_str(*field),
 
                         struct_type: struct_type_name.clone(),
-
                     },
-
                 ));
 
-                if let Operand::Copy(_, struct_place) | Operand::Move(_, struct_place) = obj_op {
-
-                    let field_name_str = self.sym_str(*field);
-
-                    if let Some(struct_tid) = self.semantic().lookup_type_id_by_name(&struct_type_name) {
-
-                        if let Some(ShahinType::Struct(_, fields)) = self.shahin_type_of(struct_tid) {
-
-                            if let Some(field_idx) = fields.iter().position(|(n, _)| *n == field_name_str) {
-
-                                let field_place = Place::Local {
-
-                                    local: struct_place.local(),
-
-                                    projection: vec![Projection::Field(field_idx as u32)],
-
-                                };
-
-                                // S6: field-store RHS transfer host (Assign
-                                // class, field LHS). `rhs` is converted only
-                                // when a golden move fact exists for it.
-
-                                let field_stmt_idx = mir.blocks.get(cur).map_or(0, |b| b.instructions.len());
-
-                                let rhs = self.consuming_transfer(arena, mir, semantic, right, rhs, cur, field_stmt_idx, false);
-
-                                let b = mir.block_mut(cur);
-
-                                b.push_instruction(Instruction::Assign(field_place, Rvalue::Use(self.number_type(), rhs)));
-
-                                return (Operand::Constant(self.number_type(), Constant::Int(0)), cur);
-
-                            }
-
-                        }
-
-                    }
-
-                }
-
                 return (Operand::Copy(self.number_type(), dest), cur);
-
             }
 
-            _ => {}
-
+            node => {
+                // An assignment target with no Arena lowering used to fall
+                // through to a silent zero. Reject it instead.
+                self.lower_errors.push(format!(
+                    "AO-ARENA-UNSUPPORTED-ASSIGN: هدف إسناد غير مدعوم في مسار Arena التجريبي (العقدة {}, {:?})؛ يُرفض بدل تخفيضه إلى صفر",
+                    left.0,
+                    std::mem::discriminant(node)
+                ));
+            }
         }
 
-        (Operand::Constant(self.number_type(), Constant::Int(0)), block)
-
+        (
+            Operand::Constant(self.number_type(), Constant::Int(0)),
+            block,
+        )
     }
-
-
 
     /// Lower a match expression to SwitchInt-based control flow.
 
     fn lower_match_expression(
-
         &mut self,
 
         arena: &Arena<Node>,
@@ -6807,118 +7165,124 @@ impl ArenaToMir {
         mir: &mut MirFunction,
 
         block: BlockId,
-
     ) -> (Operand, BlockId) {
-
         // Lower the matched value
 
         let (val_op, val_block) = self.lower_expression(arena, semantic, value, mir, block);
 
-
-
         let merge_block = mir.add_block();
-
-
 
         // Result type inferred from the match expression's semantic type
 
-        let result_type = self.mir_type_of(semantic, value).unwrap_or_else(|| self.number_type());
+        let result_type = self
+            .mir_type_of(semantic, value)
+            .unwrap_or_else(|| self.number_type());
 
         let result_local = self.fresh_local_typed(mir, result_type);
 
-        let result_place = Place::Local { local: result_local, projection: vec![] };
-
-
+        let result_place = Place::Local {
+            local: result_local,
+            projection: vec![],
+        };
 
         let mut current_block = val_block;
 
-
-
         for &arm_id in arms {
-
-            if let Node::MatchArm { pattern, guard: _guard, body, .. } = arena.get(arm_id) {
-
+            if let Node::MatchArm {
+                pattern,
+                guard: _guard,
+                body,
+                ..
+            } = arena.get(arm_id)
+            {
                 let arm_body_block = mir.add_block();
 
                 let next_eval_block = mir.add_block();
 
-
-
                 // Match pattern — sets terminator on current_block
 
+                // Pattern bindings and the arm body share one lexical scope.
+                let arm_scope_depth = self.scope_local_stack.len();
+                self.enter_scope();
+
                 self.lower_match_pattern(
-
-                    arena, semantic, *pattern, &val_op,
-
-                    current_block, arm_body_block, next_eval_block, mir,
-
+                    arena,
+                    semantic,
+                    *pattern,
+                    &val_op,
+                    current_block,
+                    arm_body_block,
+                    next_eval_block,
+                    mir,
                 );
-
-
 
                 // Lower arm body in arm_body_block
 
-                self.enter_scope();
-
-                let (arm_op, arm_end) = self.lower_expression(arena, semantic, *body, mir, arm_body_block);
+                let (arm_op, arm_end) =
+                    self.lower_expression(arena, semantic, *body, mir, arm_body_block);
 
                 if let Some(b) = mir.blocks.get_mut(arm_end) {
-
                     b.push_instruction(Instruction::Assign(
-
                         result_place.clone(),
-
                         Rvalue::Use(result_type, arm_op),
-
                     ));
 
                     b.terminator = Terminator::Goto(merge_block);
-
                 }
 
+                self.drop_scope_locals(mir, arm_end, arm_scope_depth);
+                self.drop_scope_locals(mir, next_eval_block, arm_scope_depth);
                 self.exit_scope();
 
-
-
                 current_block = next_eval_block;
-
             }
-
         }
-
-
 
         // Fallthrough to merge for unmatched patterns
 
         if let Some(b) = mir.blocks.get_mut(current_block) {
-
             if matches!(b.terminator, Terminator::Unreachable) {
-
                 b.terminator = Terminator::Goto(merge_block);
-
             }
-
         }
 
-
-
         (Operand::Copy(result_type, result_place), merge_block)
-
     }
-
-
 
     /// Lower a single match arm pattern — emits comparison instructions and a terminator
 
     /// on `current_block`, and returns the block where execution continues after lowering.
 
-    fn lower_match_pattern(
+    fn require_pattern_binding_type(
+        &mut self,
+        semantic: &SemanticArena,
+        pattern: NodeId,
+    ) -> Option<TypeId> {
+        let Some(semantic_ty) = semantic.type_of(pattern) else {
+            self.lower_errors.push(format!(
+                "E-Arena-Pattern-Type: pattern binding {:?} has no semantic type; refusing numeric fallback",
+                pattern
+            ));
+            return None;
+        };
+        if semantic.type_prop_map.classify(semantic_ty.0)
+            == crate::type_properties::PropertyClass::Unresolved
+        {
+            self.lower_errors.push(format!(
+                "E-Arena-Pattern-Type: pattern binding {:?} has unresolved type {:?}; refusing numeric fallback",
+                pattern, semantic_ty
+            ));
+            return None;
+        }
+        Some(self.mir_type_id_of(semantic, semantic_ty))
+    }
 
+    fn lower_match_pattern(
         &mut self,
 
         arena: &Arena<Node>,
 
-        _semantic: &SemanticArena,
+        semantic: &SemanticArena,
 
         pattern: NodeId,
 
@@ -6931,177 +7295,175 @@ impl ArenaToMir {
         next_block: BlockId,
 
         mir: &mut MirFunction,
-
     ) -> BlockId {
-
-        let bool_tid = _semantic.find_type_id_by_kind(&crate::semantic_arena::ArenaTypeKind::Boolean)
-
+        let bool_tid = semantic
+            .find_type_id_by_kind(&crate::semantic_arena::ArenaTypeKind::Boolean)
             .unwrap_or(TypeId(0));
 
-        let num_tid = _semantic.find_type_id_by_kind(&crate::semantic_arena::ArenaTypeKind::Number)
-
+        let num_tid = semantic
+            .find_type_id_by_kind(&crate::semantic_arena::ArenaTypeKind::Number)
             .unwrap_or(TypeId(0));
 
         match arena.get(pattern) {
-
             Node::PatternWildcard { .. } => {
-
                 let b = mir.block_mut(current_block);
 
                 b.terminator = Terminator::Goto(match_block);
-
             }
 
-            Node::PatternLiteral { value: lit_val, .. } => {
+            Node::PatternLiteral { value: lit_val, .. } => match arena.get(*lit_val) {
+                Node::NumberLiteral { value, .. } => {
+                    let cond_local = self.fresh_local_typed(mir, bool_tid);
 
-                match arena.get(*lit_val) {
+                    let cond_place = Place::Local {
+                        local: cond_local,
+                        projection: vec![],
+                    };
 
-                    Node::NumberLiteral { value, .. } => {
+                    let b = mir.block_mut(current_block);
 
-                        let cond_local = self.fresh_local_typed(mir, bool_tid);
+                    b.push_instruction(Instruction::Assign(
+                        cond_place.clone(),
+                        Rvalue::BinaryOp(
+                            bool_tid,
+                            BinaryOp::Eq,
+                            val_op.clone(),
+                            Operand::Constant(num_tid, Constant::Int(*value)),
+                        ),
+                    ));
 
-                        let cond_place = Place::Local { local: cond_local, projection: vec![] };
+                    b.terminator = Terminator::SwitchInt {
+                        discr: Operand::Copy(bool_tid, cond_place),
 
-                        let b = mir.block_mut(current_block);
+                        targets: vec![(1, match_block)],
 
-                        b.push_instruction(Instruction::Assign(
-
-                            cond_place.clone(),
-
-                            Rvalue::BinaryOp(bool_tid, BinaryOp::Eq, val_op.clone(), Operand::Constant(num_tid, Constant::Int(*value))),
-
-                        ));
-
-                        b.terminator = Terminator::SwitchInt {
-
-                            discr: Operand::Copy(bool_tid, cond_place),
-
-                            targets: vec![(1, match_block)],
-
-                            otherwise: next_block,
-
-                        };
-
-                    }
-
-                    Node::BoolLiteral { value, .. } => {
-
-                        let cond_local = self.fresh_local_typed(mir, bool_tid);
-
-                        let cond_place = Place::Local { local: cond_local, projection: vec![] };
-
-                        let b = mir.block_mut(current_block);
-
-                        b.push_instruction(Instruction::Assign(
-
-                            cond_place.clone(),
-
-                            Rvalue::BinaryOp(bool_tid, BinaryOp::Eq, val_op.clone(), Operand::Constant(bool_tid, Constant::Int(if *value { 1 } else { 0 }))),
-
-                        ));
-
-                        b.terminator = Terminator::SwitchInt {
-
-                            discr: Operand::Copy(bool_tid, cond_place),
-
-                            targets: vec![(1, match_block)],
-
-                            otherwise: next_block,
-
-                        };
-
-                    }
-
-                    _ => {
-
-                        let b = mir.block_mut(current_block);
-
-                        b.terminator = Terminator::Goto(next_block);
-
-                    }
-
+                        otherwise: next_block,
+                    };
                 }
 
-            }
+                Node::BoolLiteral { value, .. } => {
+                    let cond_local = self.fresh_local_typed(mir, bool_tid);
+
+                    let cond_place = Place::Local {
+                        local: cond_local,
+                        projection: vec![],
+                    };
+
+                    let b = mir.block_mut(current_block);
+
+                    b.push_instruction(Instruction::Assign(
+                        cond_place.clone(),
+                        Rvalue::BinaryOp(
+                            bool_tid,
+                            BinaryOp::Eq,
+                            val_op.clone(),
+                            Operand::Constant(bool_tid, Constant::Int(if *value { 1 } else { 0 })),
+                        ),
+                    ));
+
+                    b.terminator = Terminator::SwitchInt {
+                        discr: Operand::Copy(bool_tid, cond_place),
+
+                        targets: vec![(1, match_block)],
+
+                        otherwise: next_block,
+                    };
+                }
+
+                _ => {
+                    let b = mir.block_mut(current_block);
+
+                    b.terminator = Terminator::Goto(next_block);
+                }
+            },
 
             Node::PatternIdentifier { name, .. } => {
+                let Some(binding_ty) = self.require_pattern_binding_type(semantic, pattern) else {
+                    mir.block_mut(current_block).terminator = Terminator::Goto(next_block);
+                    return next_block;
+                };
+                let local_id = self.fresh_local_typed(mir, binding_ty);
 
-                let local_id = self.fresh_local_typed(mir, num_tid);
-
-                let place = Place::Local { local: local_id, projection: vec![] };
+                let place = Place::Local {
+                    local: local_id,
+                    projection: vec![],
+                };
 
                 let b = mir.block_mut(current_block);
 
-                b.push_instruction(Instruction::Assign(place, Rvalue::Use(num_tid, val_op.clone())));
+                b.push_instruction(Instruction::Assign(
+                    place,
+                    Rvalue::Use(binding_ty, val_op.clone()),
+                ));
 
                 b.terminator = Terminator::Goto(match_block);
 
                 self.define_var(*name, local_id);
-
             }
 
-            Node::PatternEnum { name, variant, args, .. } => {
-
+            Node::PatternEnum {
+                name,
+                variant,
+                args,
+                ..
+            } => {
                 let enum_name = self.sym_str(*name);
 
                 let var_name = self.sym_str(*variant);
-
-
 
                 // Find variant discriminant
 
                 let discriminant = self.find_variant_discriminant(&enum_name, &var_name);
 
-
                 // The scrutinee carries the concrete instance type, so the match
                 // arm reads the same instance layout the constructor wrote.
 
                 let instance_name = self
-
                     .operand_type_id(val_op)
-
                     .and_then(|t| self.builtin_enum_instance_name(t))
-
                     .unwrap_or_else(|| enum_name.clone());
 
                 let struct_type_name = format!("enum_{}", instance_name);
-
 
                 // Extract tag field
 
                 let tag_local = self.fresh_local_typed(mir, num_tid);
 
-                let tag_place = Place::Local { local: tag_local, projection: vec![] };
+                let tag_place = Place::Local {
+                    local: tag_local,
+                    projection: vec![],
+                };
 
                 let b = mir.block_mut(current_block);
 
                 b.push_instruction(Instruction::Assign(
-
                     tag_place.clone(),
-
-                    Rvalue::FieldAccess { result_ty: num_tid,
+                    Rvalue::FieldAccess {
+                        result_ty: num_tid,
 
                         object: val_op.clone(),
 
                         field: "tag".to_string(),
 
                         struct_type: struct_type_name.clone(),
-
                     },
-
                 ));
-
-
 
                 // Extract payload fields (for enum variants with data)
 
                 for (i, &arg_id) in args.iter().enumerate() {
-
                     if let Node::PatternIdentifier { name: arg_name, .. } = arena.get(arg_id) {
+                        let Some(payload_ty) =
+                            self.require_pattern_binding_type(semantic, arg_id)
+                        else {
+                            continue;
+                        };
+                        let payload_local = self.fresh_local_typed(mir, payload_ty);
 
-                        let payload_local = self.fresh_local_typed(mir, num_tid);
-
-                        let payload_place = Place::Local { local: payload_local, projection: vec![] };
+                        let payload_place = Place::Local {
+                            local: payload_local,
+                            projection: vec![],
+                        };
 
                         // Each variant owns the payload slot at its own
                         // discriminant, so `نجاح` reads slot 0 and `فشل` slot 1.
@@ -7111,60 +7473,46 @@ impl ArenaToMir {
                         let b = mir.block_mut(current_block);
 
                         b.push_instruction(Instruction::Assign(
-
                             payload_place,
-
-                            Rvalue::FieldAccess { result_ty: num_tid,
+                            Rvalue::FieldAccess {
+                                result_ty: payload_ty,
 
                                 object: val_op.clone(),
 
                                 field: format!("data{}", slot),
 
                                 struct_type: struct_type_name.clone(),
-
                             },
-
                         ));
 
                         self.define_var(*arg_name, payload_local);
-
                     }
-
                 }
 
-
-
-                // SwitchInt on tag
-
+                // SwitchInt only inspects the discriminant. The tag is a
+                // fresh integer temporary (Copy), not a consuming transfer of
+                // the enum scrutinee; marking it Move creates a carrier-less
+                // ownership event and falsely rejects valid Option/Result matches.
                 let b = mir.block_mut(current_block);
 
                 b.terminator = Terminator::SwitchInt {
-
-                    discr: Operand::Move(num_tid, tag_place),
+                    discr: Operand::Copy(num_tid, tag_place),
 
                     targets: vec![(discriminant, match_block)],
 
                     otherwise: next_block,
-
                 };
-
             }
 
             _ => {
-
                 let b = mir.block_mut(current_block);
 
                 b.terminator = Terminator::Goto(next_block);
-
             }
-
         }
 
         current_block
-
     }
-
-
 
     /// Find the discriminant value for an enum variant by name.
 
@@ -7172,15 +7520,12 @@ impl ArenaToMir {
     /// form (`لا_شيء`), the lexer/parser form (`لا_شئ`) and the enum-table form
     /// all compare equal.
     fn normalize_builtin_variant(variant_name: &str) -> String {
-
         crate::trait_checker::normalize_arabic_name(variant_name)
-
             .replace('\u{0626}', "\u{064A}") // ئ → ي
             .replace('\u{0623}', "\u{0627}") // أ → ا
             .replace('\u{0625}', "\u{0627}") // إ → ا
             .replace('\u{0622}', "\u{0627}") // آ → ا
             .replace('\u{0629}', "\u{0647}") // ة → ه
-
     }
 
     /// Discriminant of a variant in the built-in Option/Result enums.
@@ -7189,7 +7534,6 @@ impl ArenaToMir {
     /// the constructors emit, so they are resolved from a fixed table rather
     /// than from a user enum declaration (which never exists for built-ins).
     fn builtin_variant_discriminant(enum_name: &str, variant_name: &str) -> Option<i64> {
-
         let e = crate::trait_checker::normalize_arabic_name(enum_name);
 
         let v = Self::normalize_builtin_variant(variant_name);
@@ -7199,74 +7543,49 @@ impl ArenaToMir {
         let is_result = matches!(e.as_str(), "نتيجه" | "نتيجة" | "result" | "Result");
 
         if is_option {
-
             return match v.as_str() {
-
                 "بعض" | "حعض" | "Some" | "some" => Some(0),
 
                 "لا_شي" | "لا_شئ" | "لا_شيء" | "None" | "none" => Some(1),
 
                 _ => None,
-
             };
-
         }
 
         if is_result {
-
             return match v.as_str() {
-
                 "نجاح" | "نجحت" | "Ok" | "ok" => Some(0),
 
                 "فشل" | "خطا" | "خطإ" | "Err" | "err" => Some(1),
 
                 _ => None,
-
             };
-
         }
 
         None
-
     }
 
     fn find_variant_discriminant(&mut self, enum_name: &str, variant_name: &str) -> i64 {
-
         if let Some(d) = Self::builtin_variant_discriminant(enum_name, variant_name) {
-
             return d;
-
         }
 
         if let Some(type_id) = self.semantic().lookup_type_id_by_name(enum_name) {
-
             if let Some(ShahinType::Enum(_, variants)) = self.shahin_type_of(type_id) {
-
                 let wanted = Self::normalize_builtin_variant(variant_name);
 
                 for v in variants.iter() {
-
-                    if v.name == variant_name
-                        || Self::normalize_builtin_variant(&v.name) == wanted
+                    if v.name == variant_name || Self::normalize_builtin_variant(&v.name) == wanted
                     {
-
                         return v.discriminant;
-
                     }
-
                 }
-
             }
-
         }
 
         0
-
     }
-
 }
-
-
 
 // ── I9.2 Phase A: Specialization candidate pipeline ──────────────────
 
@@ -7284,8 +7603,6 @@ impl ArenaToMir {
 
 // Audit: docs/compiler/i9-2-impl-selection-audit.md
 
-
-
 /// Priority of a candidate impl when specializing a trait-bound call.
 
 /// Lower discriminant = higher priority (selected first).
@@ -7293,75 +7610,54 @@ impl ArenaToMir {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 
 pub enum CandidateRank {
-
     /// Rank 1 — concrete impl with an exact type match.
-
     ExactConcrete,
 
     /// Rank 2 — concrete impl whose bounds are all satisfied (I9.3+).
-
     ConcreteWithSatisfiedBounds,
 
     /// Rank 3 — generic impl covering a subset of the concrete case (I9.3+).
-
     MoreSpecializedGeneric,
 
     /// Rank 4 — more general generic impl (I9.3+).
-
     LessSpecializedGeneric,
 
     /// Rank 5 — the trait's default method.
-
     DefaultMethod,
-
 }
-
-
 
 /// Where a candidate came from — drives later materialization.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 
 pub enum CandidateSource {
-
     ConcreteImpl,
 
     GenericImpl,
 
     DefaultMethod,
-
 }
-
-
 
 /// A single candidate for a trait-bound method call.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 
 pub struct Candidate {
-
     pub rank: CandidateRank,
 
     /// Sanitized MIR fn name (`Struct#method` → `w_…`).
-
     pub mir_name: String,
 
     pub source: CandidateSource,
 
     /// Deterministic tie-break: declaration order in source (0 when unknown).
-
     pub declared_at: usize,
-
 }
-
-
 
 /// Collects candidate impls for a (trait, concrete type, method) triple.
 
 pub trait CandidateProvider {
-
     fn collect_candidates(
-
         &self,
 
         trait_name: &str,
@@ -7369,41 +7665,25 @@ pub trait CandidateProvider {
         concrete_type_name: &str,
 
         method_name: &str,
-
     ) -> Vec<Candidate>;
-
 }
-
-
 
 /// Provider over the concrete `TraitImplRegistry` — exact-match lookup.
 
 /// Mirrors the former `resolve_trait_bound_call`, but returns a Candidate.
 
 pub struct ConcreteCandidateProvider<'a> {
-
     registry: &'a crate::trait_checker::TraitImplRegistry,
-
 }
-
-
 
 impl<'a> ConcreteCandidateProvider<'a> {
-
     pub fn new(registry: &'a crate::trait_checker::TraitImplRegistry) -> Self {
-
         ConcreteCandidateProvider { registry }
-
     }
-
 }
 
-
-
 impl<'a> CandidateProvider for ConcreteCandidateProvider<'a> {
-
     fn collect_candidates(
-
         &self,
 
         trait_name: &str,
@@ -7411,9 +7691,7 @@ impl<'a> CandidateProvider for ConcreteCandidateProvider<'a> {
         concrete_type_name: &str,
 
         method_name: &str,
-
     ) -> Vec<Candidate> {
-
         use crate::trait_checker::normalize_arabic_name as norm;
 
         let norm_trait = norm(trait_name);
@@ -7422,109 +7700,74 @@ impl<'a> CandidateProvider for ConcreteCandidateProvider<'a> {
 
         let norm_method = norm(method_name);
 
-
-
         // Try normalized keys first
 
         if let Some(impls_for_trait) = self.registry.get(&norm_trait) {
-
             if let Some((_origin, methods)) = impls_for_trait.get(&norm_struct) {
-
                 if methods.contains_key(method_name) || methods.contains_key(&norm_method) {
-
                     return vec![Candidate {
-
                         rank: CandidateRank::ExactConcrete,
 
-                        mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
-
-                            &format!("{}#{}", norm_struct, method_name),
-
-                        ),
+                        mir_name: crate::name_sanitizer::NameSanitizer::sanitize(&format!(
+                            "{}#{}",
+                            norm_struct, method_name
+                        )),
 
                         source: CandidateSource::ConcreteImpl,
 
                         declared_at: 0,
-
                     }];
-
                 }
-
             }
 
             // Fallback: un-normalized struct name
 
             if norm_struct != concrete_type_name {
-
                 if let Some((_origin, methods)) = impls_for_trait.get(concrete_type_name) {
-
                     if methods.contains_key(method_name) || methods.contains_key(&norm_method) {
-
                         return vec![Candidate {
-
                             rank: CandidateRank::ExactConcrete,
 
-                            mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
-
-                                &format!("{}#{}", concrete_type_name, method_name),
-
-                            ),
+                            mir_name: crate::name_sanitizer::NameSanitizer::sanitize(&format!(
+                                "{}#{}",
+                                concrete_type_name, method_name
+                            )),
 
                             source: CandidateSource::ConcreteImpl,
 
                             declared_at: 0,
-
                         }];
-
                     }
-
                 }
-
             }
-
         }
 
         // Fallback: un-normalized trait name
 
         if norm_trait != trait_name {
-
             if let Some(impls_for_trait) = self.registry.get(trait_name) {
-
                 if let Some((_origin, methods)) = impls_for_trait.get(concrete_type_name) {
-
                     if methods.contains_key(method_name) {
-
                         return vec![Candidate {
-
                             rank: CandidateRank::ExactConcrete,
 
-                            mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
-
-                                &format!("{}#{}", concrete_type_name, method_name),
-
-                            ),
+                            mir_name: crate::name_sanitizer::NameSanitizer::sanitize(&format!(
+                                "{}#{}",
+                                concrete_type_name, method_name
+                            )),
 
                             source: CandidateSource::ConcreteImpl,
 
                             declared_at: 0,
-
                         }];
-
                     }
-
                 }
-
             }
-
         }
 
         Vec::new()
-
     }
-
 }
-
-
 
 /// I9.3 (F9): Does `type_name` implement `trait_name` in this program?
 
@@ -7541,7 +7784,6 @@ impl<'a> CandidateProvider for ConcreteCandidateProvider<'a> {
 /// provider and `verify_trait_bounds_for_instantiation`).
 
 fn type_implements_trait(
-
     semantic: &crate::semantic_arena::SemanticArena,
 
     generic_impls: &[crate::semantic_arena::GenericImplCandidate],
@@ -7549,50 +7791,32 @@ fn type_implements_trait(
     type_name: &str,
 
     trait_name: &str,
-
 ) -> bool {
-
     use crate::generic_matching::{parse_type_string, unify};
 
     use crate::trait_checker::normalize_arabic_name as norm;
 
-
-
     if crate::trait_checker::check_standard_trait(type_name, trait_name) {
-
         return true;
-
     }
 
     let norm_trait = norm(trait_name);
 
     if semantic.has_trait_impl_legacy(&norm_trait, type_name) {
-
         return true;
-
     }
 
     let Ok(concrete) = parse_type_string(type_name) else {
-
         return false;
-
     };
 
     generic_impls.iter().any(|gi| {
-
         norm(&gi.trait_name) == norm_trait
-
             && parse_type_string(&gi.target_pattern)
-
                 .map(|p| unify(&p, &concrete).is_ok())
-
                 .unwrap_or(false)
-
     })
-
 }
-
-
 
 /// I9.3: Provider for generic impl candidates from GenericImplRegistry (Vec storage-only).
 
@@ -7603,65 +7827,43 @@ fn type_implements_trait(
 /// surviving candidates into Rank 3/4 using the D6 partial order.
 
 pub struct GenericCandidateProvider<'a> {
-
     generic_impls: &'a [crate::semantic_arena::GenericImplCandidate],
 
     /// (type_name, trait_name) -> implements? — real trait facts from the program.
-
     has_impl: Box<dyn Fn(&str, &str) -> bool + 'a>,
-
 }
-
-
 
 /// A generic candidate that passed unification and bound checking, retained with
 
 /// the structure needed for the D6 partial-order comparison.
 
 struct MatchingGenericCandidate {
-
     declared_at: usize,
 
     pattern: crate::generic_matching::PatternType,
 
     bounds: Vec<crate::generic_matching::TraitBound>,
-
 }
 
-
-
 impl<'a> GenericCandidateProvider<'a> {
-
     pub fn new<F>(
-
         generic_impls: &'a [crate::semantic_arena::GenericImplCandidate],
 
         has_impl: F,
-
     ) -> Self
-
     where
-
         F: Fn(&str, &str) -> bool + 'a,
-
     {
-
         GenericCandidateProvider {
-
             generic_impls,
 
             has_impl: Box::new(has_impl),
-
         }
-
     }
-
-
 
     /// Collect the generic impls that actually match, then classify Ranks 3/4.
 
     fn collect_and_classify(
-
         &self,
 
         norm_trait: &str,
@@ -7669,82 +7871,55 @@ impl<'a> GenericCandidateProvider<'a> {
         norm_method: &str,
 
         concrete_pattern: &crate::generic_matching::PatternType,
-
     ) -> Vec<Candidate> {
-
         use crate::generic_matching::{
-
-            parse_type_string, unify, check_bounds, BoundCheckResult,
-
-            parse_impl_bounds, match_set_strict_subset,
-
+            check_bounds, match_set_strict_subset, parse_impl_bounds, parse_type_string, unify,
+            BoundCheckResult,
         };
 
         use crate::trait_checker::normalize_arabic_name as norm;
 
-
-
         let mut matching: Vec<MatchingGenericCandidate> = Vec::new();
 
         for (idx, impl_candidate) in self.generic_impls.iter().enumerate() {
-
             if norm(&impl_candidate.trait_name) != norm_trait {
-
                 continue;
-
             }
 
             if !impl_candidate.methods.contains_key(norm_method) {
-
                 continue;
-
             }
 
             let target_pattern = match parse_type_string(&impl_candidate.target_pattern) {
-
                 Ok(p) => p,
 
                 Err(_) => continue,
-
             };
 
             let Ok(substitution) = unify(&target_pattern, concrete_pattern) else {
-
                 continue;
-
             };
 
             let bounds = parse_impl_bounds(&impl_candidate.bounds);
 
             if check_bounds(&substitution, &bounds, &self.has_impl) != BoundCheckResult::Satisfied {
-
                 continue;
-
             }
 
             matching.push(MatchingGenericCandidate {
-
                 declared_at: idx,
 
                 pattern: target_pattern,
 
                 bounds,
-
             });
-
         }
-
-
 
         let n = matching.len();
 
         if n == 0 {
-
             return Vec::new();
-
         }
-
-
 
         // D6: pairwise partial order — `match_set(j) ⊂ match_set(i)` means j is
 
@@ -7753,37 +7928,22 @@ impl<'a> GenericCandidateProvider<'a> {
         // the narrowest: one that no other candidate strictly contains.
 
         let maximal: Vec<bool> = (0..n)
-
             .map(|i| {
-
                 !(0..n).any(|j| {
-
                     j != i
-
                         && match_set_strict_subset(
-
                             &matching[j].pattern,
-
                             &matching[j].bounds,
-
                             &matching[i].pattern,
-
                             &matching[i].bounds,
-
                         )
-
                 })
-
             })
-
             .collect();
-
-
 
         let mut candidates = Vec::with_capacity(n);
 
         for (i, m) in matching.iter().enumerate() {
-
             // The unique narrowest candidate is Rank 3; every broader peer is
 
             // Rank 4. Multiple maximal (incomparable) candidates all tie at
@@ -7793,17 +7953,12 @@ impl<'a> GenericCandidateProvider<'a> {
             // candidate has no peer to be narrower than — Rank 4.
 
             let rank = if n > 1 && maximal[i] {
-
                 CandidateRank::MoreSpecializedGeneric
-
             } else {
-
                 CandidateRank::LessSpecializedGeneric
-
             };
 
             candidates.push(Candidate {
-
                 rank,
 
                 mir_name: String::new(), // Re-keyed by the outer collect_candidates.
@@ -7811,23 +7966,15 @@ impl<'a> GenericCandidateProvider<'a> {
                 source: CandidateSource::GenericImpl,
 
                 declared_at: m.declared_at, // Determinism only (D7) — never a tie-breaker.
-
             });
-
         }
 
         candidates
-
     }
-
 }
 
-
-
 impl<'a> CandidateProvider for GenericCandidateProvider<'a> {
-
     fn collect_candidates(
-
         &self,
 
         trait_name: &str,
@@ -7835,28 +7982,21 @@ impl<'a> CandidateProvider for GenericCandidateProvider<'a> {
         concrete_type_name: &str,
 
         method_name: &str,
-
     ) -> Vec<Candidate> {
-
         use crate::generic_matching::parse_type_string;
 
         use crate::trait_checker::normalize_arabic_name as norm;
-
-
 
         let norm_trait = norm(trait_name);
 
         let norm_method = norm(method_name);
 
         let Ok(concrete_pattern) = parse_type_string(concrete_type_name) else {
-
             return Vec::new();
-
         };
 
-        let mut candidates = self.collect_and_classify(&norm_trait, &norm_method, &concrete_pattern);
-
-
+        let mut candidates =
+            self.collect_and_classify(&norm_trait, &norm_method, &concrete_pattern);
 
         // Re-key the MIR name from the concrete type + method, exactly like the
 
@@ -7865,49 +8005,30 @@ impl<'a> CandidateProvider for GenericCandidateProvider<'a> {
         // same materialized slot once specialization runs.
 
         for c in candidates.iter_mut() {
-
-            c.mir_name = crate::name_sanitizer::NameSanitizer::sanitize(
-
-                &format!("{}#{}", concrete_type_name, method_name),
-
-            );
-
+            c.mir_name = crate::name_sanitizer::NameSanitizer::sanitize(&format!(
+                "{}#{}",
+                concrete_type_name, method_name
+            ));
         }
 
         candidates
-
     }
-
 }
-
-
 
 /// Provider for the trait's default method MIR (keyed `Trait@method`).
 
 pub struct DefaultMethodProvider<'a> {
-
     default_mirs: &'a HashMap<String, MirFunction>,
-
 }
-
-
 
 impl<'a> DefaultMethodProvider<'a> {
-
     pub fn new(default_mirs: &'a HashMap<String, MirFunction>) -> Self {
-
         DefaultMethodProvider { default_mirs }
-
     }
-
 }
 
-
-
 impl<'a> CandidateProvider for DefaultMethodProvider<'a> {
-
     fn collect_candidates(
-
         &self,
 
         trait_name: &str,
@@ -7915,9 +8036,7 @@ impl<'a> CandidateProvider for DefaultMethodProvider<'a> {
         concrete_type_name: &str,
 
         method_name: &str,
-
     ) -> Vec<Candidate> {
-
         use crate::trait_checker::normalize_arabic_name as norm;
 
         let key = format!("{}@{}", norm(trait_name), norm(method_name));
@@ -7925,32 +8044,23 @@ impl<'a> CandidateProvider for DefaultMethodProvider<'a> {
         let raw_key = format!("{}@{}", trait_name, method_name);
 
         if self.default_mirs.contains_key(&key) || self.default_mirs.contains_key(&raw_key) {
-
             return vec![Candidate {
-
                 rank: CandidateRank::DefaultMethod,
 
-                mir_name: crate::name_sanitizer::NameSanitizer::sanitize(
-
-                    &format!("{}#{}", concrete_type_name, method_name),
-
-                ),
+                mir_name: crate::name_sanitizer::NameSanitizer::sanitize(&format!(
+                    "{}#{}",
+                    concrete_type_name, method_name
+                )),
 
                 source: CandidateSource::DefaultMethod,
 
                 declared_at: 0,
-
             }];
-
         }
 
         Vec::new()
-
     }
-
 }
-
-
 
 /// I9.4.2 — Composite Candidate Provider
 
@@ -7971,29 +8081,17 @@ impl<'a> CandidateProvider for DefaultMethodProvider<'a> {
 /// - Ranking decides the winner, not the provider order
 
 pub struct CompositeCandidateProvider<'a> {
-
     providers: Vec<&'a dyn CandidateProvider>,
-
 }
-
-
 
 impl<'a> CompositeCandidateProvider<'a> {
-
     pub fn new(providers: Vec<&'a dyn CandidateProvider>) -> Self {
-
         CompositeCandidateProvider { providers }
-
     }
-
 }
 
-
-
 impl<'a> CandidateProvider for CompositeCandidateProvider<'a> {
-
     fn collect_candidates(
-
         &self,
 
         trait_name: &str,
@@ -8001,106 +8099,70 @@ impl<'a> CandidateProvider for CompositeCandidateProvider<'a> {
         concrete_type_name: &str,
 
         method_name: &str,
-
     ) -> Vec<Candidate> {
-
         let mut out = Vec::new();
 
         for p in &self.providers {
-
             out.extend(p.collect_candidates(trait_name, concrete_type_name, method_name));
-
         }
 
         out
-
     }
-
 }
-
-
 
 /// Sort candidates: best rank first, then deterministic `declared_at` order.
 
 pub fn rank_candidates(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
-
     candidates.sort_by(|a, b| {
-
         a.rank
-
             .cmp(&b.rank)
-
             .then(a.declared_at.cmp(&b.declared_at))
-
             .then(a.mir_name.cmp(&b.mir_name))
-
     });
 
     candidates
-
 }
-
-
 
 /// Failure modes when selecting among ranked candidates.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 
 pub enum SelectionError {
-
     NoCandidates,
 
     /// Two or more candidates tied at the best rank — coherence violation.
-
     Ambiguous {
-
         best_rank: CandidateRank,
 
         count: usize,
 
         names: Vec<String>,
-
     },
-
 }
-
-
 
 /// Select the single winner from ranked (best-first) candidates.
 
 /// A tie at the best rank is Ambiguous — never "first one wins".
 
 pub fn select_winner(ranked: Vec<Candidate>) -> Result<Candidate, SelectionError> {
-
     let Some(best) = ranked.first() else {
-
         return Err(SelectionError::NoCandidates);
-
     };
 
     let ties: Vec<&Candidate> = ranked.iter().filter(|c| c.rank == best.rank).collect();
 
     if ties.len() == 1 {
-
         Ok(ties[0].clone())
-
     } else {
-
         Err(SelectionError::Ambiguous {
-
             best_rank: best.rank,
 
             count: ties.len(),
 
             names: ties.iter().map(|c| c.mir_name.clone()).collect(),
-
         })
-
     }
-
 }
-
-
 
 /// I9.4 (D4): render a trait diagnostic with its stable error-code prefix
 
@@ -8109,19 +8171,13 @@ pub fn select_winner(ranked: Vec<Candidate>) -> Result<Candidate, SelectionError
 /// the CLI.
 
 pub fn coded_trait_message(td: &crate::trait_diagnostics::TraitDiagnostic) -> String {
-
     format!("[{}] {}", td.code(), td.message())
-
 }
-
-
 
 /// I9.4 (D6): human rank number for a `CandidateRank` (1 = most specific).
 
 pub fn rank_number(rank: CandidateRank) -> u8 {
-
     match rank {
-
         CandidateRank::ExactConcrete => 1,
 
         CandidateRank::ConcreteWithSatisfiedBounds => 2,
@@ -8131,12 +8187,8 @@ pub fn rank_number(rank: CandidateRank) -> u8 {
         CandidateRank::LessSpecializedGeneric => 4,
 
         CandidateRank::DefaultMethod => 5,
-
     }
-
 }
-
-
 
 /// I9.4 (D1/D2/D6): build the AmbiguousMethodCall diagnostic from a real
 
@@ -8145,7 +8197,6 @@ pub fn rank_number(rank: CandidateRank) -> u8 {
 /// `names` arrives deterministically ordered by `rank_candidates` (D3).
 
 pub fn ambiguous_call_diagnostic(
-
     trait_name: &str,
 
     method_name: &str,
@@ -8153,36 +8204,78 @@ pub fn ambiguous_call_diagnostic(
     concrete_name: &str,
 
     err: SelectionError,
-
 ) -> Option<crate::trait_diagnostics::TraitDiagnostic> {
-
     match err {
-
-        SelectionError::Ambiguous { best_rank, count: _, names } => {
-
-            Some(crate::trait_diagnostics::TraitDiagnostic::ambiguous_method_call(
-
+        SelectionError::Ambiguous {
+            best_rank,
+            count: _,
+            names,
+        } => Some(
+            crate::trait_diagnostics::TraitDiagnostic::ambiguous_method_call(
                 trait_name.to_string(),
-
                 concrete_name.to_string(),
-
                 method_name.to_string(),
-
                 rank_number(best_rank),
-
                 names,
-
-            ))
-
-        }
+            ),
+        ),
 
         _ => None,
-
     }
-
 }
 
+/// Materialise `MirFunction::struct_layouts` for Arena MIR from the semantic
+/// type registry — the arena counterpart of `AstToMir::attach_struct_layouts`
+/// (`ast_to_mir.rs:343`).
+///
+/// AO-DROP-ELAB-ARENA-01: the arena path runs the shared drop-elaboration pass
+/// and commits its destruction schedule at `S*`, and both need field identity.
+/// `commit_drop_schedule` resolves a projected drop's recorded type by walking
+/// `struct_layouts` (`mir.rs:1057-1073`), so without layouts a `Drop(س.العمر)`
+/// would be recorded with the ROOT's class — the misclassification the legacy
+/// path documents at `ast_to_mir.rs:351-363`, where an aggregate reached through
+/// a reference base was reported as `NoDrop` while the emitter freed the pointee
+/// field. Field identity is also what the projection-aware E30003 channel reads.
+///
+/// Reachable types are seeded from the function's own locals plus its return
+/// type, and every struct field is queued so nested layouts materialise too.
+/// A type below `RegistrationState::Frozen` is skipped: reading a layout that is
+/// still being registered would fabricate field indices.
+pub fn attach_struct_layouts_from_arena(
+    func: &mut MirFunction,
+    semantic: &crate::semantic_arena::SemanticArena,
+) {
+    use crate::semantic_arena::ArenaTypeKind;
+    use crate::semantic_arena::RegistrationState;
+    use std::collections::HashSet;
 
+    let mut work: Vec<TypeId> = func.locals.iter().map(|l| l.ty).collect();
+    if let Some(ret) = func.return_type {
+        work.push(ret);
+    }
+    let mut seen: HashSet<usize> = HashSet::new();
+    while let Some(tid) = work.pop() {
+        if !seen.insert(tid.0) {
+            continue;
+        }
+        if semantic.registration_state(tid) < RegistrationState::Frozen {
+            continue;
+        }
+        let fields = match semantic.lookup_type_by_id(tid) {
+            Some(ArenaTypeKind::Struct(_, fields)) => fields.clone(),
+            _ => continue,
+        };
+        if fields.is_empty() {
+            continue;
+        }
+        let mut layout = Vec::with_capacity(fields.len());
+        for (field_sym, field_tid) in &fields {
+            layout.push((semantic.pool().get(*field_sym).to_string(), field_tid.0));
+            work.push(*field_tid);
+        }
+        func.struct_layouts.entry(tid.0).or_insert(layout);
+    }
+}
 
 #[cfg(test)]
 
@@ -8190,9 +8283,46 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn unsafe_function_calling_safety_survives_arena_to_mir_mapping() {
+        let mut semantic = crate::semantic_arena::SemanticArena::new();
+        let expected =
+            ShahinType::UnsafeFunction(vec![ShahinType::Number], Box::new(ShahinType::Void));
+        let type_id = semantic.intern_shahin_type(&expected);
+        let mut lowering = ArenaToMir::new(&semantic);
+
+        assert_eq!(lowering.map_semantic_type(&semantic, type_id), expected);
+    }
+
+    #[test]
+    fn unsafe_integer_pointer_cast_survives_arena_mir_and_llvm_lowering() {
+        // `مؤشر_غير_آمن` is the unsafe marker suffix on the pointer keyword
+        // `مؤشر`; the analyzer treats `_غير_آمن` as the unsafe cast marker, so
+        // the target is the pointer type `مؤشر` = an opaque `i8*`.
+        let source = "دالة allowed() { 1 كـ_غير_آمن مؤشر }";
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        assert!(semantic.valid, "{:?}", semantic.diagnostics);
+
+        let mut lowering = ArenaToMir::new(&semantic);
+        let (functions, errors) = lowering.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(functions
+            .iter()
+            .flat_map(|f| &f.blocks)
+            .flat_map(|b| &b.instructions)
+            .any(|instruction| matches!(instruction, Instruction::Assign(_, Rvalue::Cast(..)))));
+
+        let ir = crate::mir_to_ir::MirToIr::new("cast", &semantic)
+            .generate_ir(&functions)
+            .expect("cast MIR should lower to LLVM IR");
+        // The cast must survive as a real conversion, not as a silent `i64`
+        // value: the literal 1 is materialised as a pointer.
+        assert!(ir.contains("inttoptr i64 1 to i8*"), "{ir}");
+    }
+
     use crate::compiler_session::CompilerSession;
 
-use crate::source_manager::FileId;
+    use crate::source_manager::FileId;
 
     use crate::intern::SpanTable;
 
@@ -8202,10 +8332,7 @@ use crate::source_manager::FileId;
 
     use crate::normalizer;
 
-
-
     fn convert_source(source: &str) -> (Arena<Node>, NodeId, InternPool) {
-
         let lexer = Lexer::new(source);
 
         let mut _session = CompilerSession::default();
@@ -8223,13 +8350,11 @@ use crate::source_manager::FileId;
         let (arena, root) = crate::convert::convert_program(&normalized, &mut pool, &mut spans);
 
         (arena, root, pool)
-
     }
 
-
-
-    fn convert_source_and_analyze(source: &str) -> (Arena<Node>, NodeId, crate::semantic_arena::SemanticArena) {
-
+    fn convert_source_and_analyze(
+        source: &str,
+    ) -> (Arena<Node>, NodeId, crate::semantic_arena::SemanticArena) {
         let (arena, root, pool) = convert_source(source);
 
         let mut semantic = crate::semantic_arena::SemanticArena::new();
@@ -8239,27 +8364,19 @@ use crate::source_manager::FileId;
         semantic.analyze(&arena, root);
 
         (arena, root, semantic)
-
     }
-
-
 
     /// I9.1: Sanitize a raw `Struct#method` mangled name to the MIR fn name
 
     /// produced by `NameSanitizer::sanitize` (matching `lower_method`).
 
     fn sani(raw: &str) -> String {
-
         crate::name_sanitizer::NameSanitizer::sanitize(raw)
-
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_empty_function() {
-
         let source = "دالة foo() { }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8277,15 +8394,11 @@ use crate::source_manager::FileId;
         assert_eq!(fns.len(), 1);
 
         assert_eq!(fns[0].name.as_deref(), Some("foo"));
-
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_let_number() {
-
         let source = "دالة foo() { متغير س = 42; }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8303,15 +8416,11 @@ use crate::source_manager::FileId;
         assert_eq!(fns.len(), 1);
 
         assert_eq!(fns[0].locals.len(), 1);
-
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_binary_op() {
-
         let source = "دالة foo() { متغير س = 1 + 2; }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8327,15 +8436,11 @@ use crate::source_manager::FileId;
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
         assert_eq!(fns.len(), 1);
-
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_main_function() {
-
         let source = "دالة الرئيسية() { }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8353,15 +8458,11 @@ use crate::source_manager::FileId;
         assert_eq!(fns.len(), 1);
 
         assert!(fns[0].is_entry);
-
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_while_loop() {
-
         let source = "دالة foo() { بينما (1) { } }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8380,16 +8481,16 @@ use crate::source_manager::FileId;
 
         // While loop should generate cond + body + exit blocks
 
-        assert!(fns[0].blocks.len() >= 3, "while needs at least 3 blocks, got {}", fns[0].blocks.len());
-
+        assert!(
+            fns[0].blocks.len() >= 3,
+            "while needs at least 3 blocks, got {}",
+            fns[0].blocks.len()
+        );
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_if_expression() {
-
         let source = "دالة foo() { متغير س = إذا (1) { 10; } { 20; }; }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8405,15 +8506,15 @@ use crate::source_manager::FileId;
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
         assert_eq!(fns.len(), 1);
-
     }
-
-
 
     #[test]
 
-    fn test_arena_to_mir_array_literal() {
-
+    fn test_arena_to_mir_array_literal_fails_closed() {
+        // U-2(a): the Arena frontend is experimental. It has no array
+        // representation, so an array literal must be rejected with a
+        // diagnostic instead of lowering to a NUMBER slot that the runtime
+        // then reads as `i8*` (heap corruption).
         let source = "دالة foo() { متغير س = [1, 2, 3]; }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8424,20 +8525,44 @@ use crate::source_manager::FileId;
 
         let mut a2m = ArenaToMir::new(&semantic);
 
-        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
-        assert!(errors.is_empty(), "Errors: {:?}", errors);
+        assert_eq!(errors.len(), 1, "Errors: {:?}", errors);
 
-        assert_eq!(fns.len(), 1);
-
+        assert!(
+            errors[0].contains("AO-ARENA-ARRAY-LITERAL"),
+            "expected a fail-closed array-literal diagnostic, got {:?}",
+            errors
+        );
     }
 
+    #[test]
 
+    fn test_arena_to_mir_index_expression_fails_closed() {
+        // The experimental carrier has no array/index model. It used to lower
+        // `س[0]` as `س + 0` typed as `number`; it must reject instead.
+        let source = "دالة foo() { متغير س = 1; متغير ص = س[0]; }";
+
+        let (arena, root, pool) = convert_source(source);
+
+        let mut semantic = crate::semantic_arena::SemanticArena::new();
+
+        semantic.set_pool(pool);
+
+        let mut a2m = ArenaToMir::new(&semantic);
+
+        let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+
+        assert!(
+            errors.iter().any(|e| e.contains("AO-ARENA-INDEX")),
+            "expected a fail-closed index diagnostic, got {:?}",
+            errors
+        );
+    }
 
     #[test]
 
     fn test_arena_to_mir_call_no_args() {
-
         let source = "دالة foo() { } دالة bar() { foo(); }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8453,15 +8578,11 @@ use crate::source_manager::FileId;
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
         assert_eq!(fns.len(), 2);
-
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_nested_block() {
-
         let source = "دالة foo() { { متغير س = 1; } }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8477,15 +8598,11 @@ use crate::source_manager::FileId;
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
         assert_eq!(fns.len(), 1);
-
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_const() {
-
         let source = "دالة foo() { ثابت س = 42; }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8501,15 +8618,11 @@ use crate::source_manager::FileId;
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
         assert_eq!(fns.len(), 1);
-
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_prefix_neg() {
-
         let source = "دالة foo() { متغير س = -5; }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8525,15 +8638,11 @@ use crate::source_manager::FileId;
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
         assert_eq!(fns.len(), 1);
-
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_reference() {
-
         let source = "دالة foo() { متغير س = 1; متغير ص = &س; }";
 
         let (arena, root, pool) = convert_source(source);
@@ -8549,15 +8658,11 @@ use crate::source_manager::FileId;
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
         assert_eq!(fns.len(), 1);
-
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_method_call() {
-
         // Method calls on a variable should produce a Call terminator
 
         // with the receiver as the first argument
@@ -8582,34 +8687,99 @@ use crate::source_manager::FileId;
 
         let func = &fns[0];
 
-        let has_call = func.blocks.iter().any(|b| {
-
-            matches!(&b.terminator, Terminator::Call { .. })
-
-        });
+        let has_call = func
+            .blocks
+            .iter()
+            .any(|b| matches!(&b.terminator, Terminator::Call { .. }));
 
         assert!(has_call, "expected a terminator for method ");
 
         // Verify the call has receiver as first argument (at least 1 arg)
 
         for b in &func.blocks {
-
             if let Terminator::Call { args, .. } = &b.terminator {
-
-                assert!(!args.is_empty(), "Method call should have receiver as first arg ");
-
+                assert!(
+                    !args.is_empty(),
+                    "Method call should have receiver as first arg "
+                );
             }
-
         }
-
     }
 
+    /// A `متغير` bound to a direct call must hand the binding's own slot to the
+    /// call. Without the destination hint the call materialised a temporary
+    /// owner, the binding copied it, and the scope sweep dropped both — two
+    /// owners of one buffer (measured as heap corruption at runtime:
+    /// `0xc0000374` after the program printed its result).
+    #[test]
+    fn let_bound_call_result_is_the_calls_destination_not_a_temporary_owner() {
+        let source = "دالة انتاج() -> نص {\n    ارجع \"xyz\"\n}\n\nدالة الرئيسيه() {\n    متغير س = انتاج()\n    اطبع_نص(س)\n}\n";
 
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        assert!(semantic.valid, "{:?}", semantic.diagnostics);
+
+        let mut lowering = ArenaToMir::new(&semantic);
+        let (functions, errors) = lowering.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let producer_name = "w_x627x646x62ax627x62c";
+        let caller = functions
+            .iter()
+            .find(|f| {
+                f.blocks.iter().any(|b| {
+                    matches!(
+                        &b.terminator,
+                        Terminator::Call {
+                            func: Operand::Constant(_, Constant::String(name)),
+                            ..
+                        } if name == producer_name
+                    )
+                })
+            })
+            .expect("caller function with the انتاج call");
+
+        let dest_local = caller
+            .blocks
+            .iter()
+            .find_map(|b| match &b.terminator {
+                Terminator::Call {
+                    func: Operand::Constant(_, Constant::String(name)),
+                    destination: Some((place, _)),
+                    ..
+                } if name == producer_name => Some(place.local()),
+                _ => None,
+            })
+            .expect("the binding must be the call destination");
+
+        let drops: Vec<LocalId> = caller
+            .blocks
+            .iter()
+            .flat_map(|b| &b.instructions)
+            .filter_map(|ins| match ins {
+                Instruction::Drop(place, _) => Some(place.local()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            drops,
+            vec![dest_local],
+            "exactly one owner (the binding) may be destroyed"
+        );
+
+        let str_locals = caller
+            .locals
+            .iter()
+            .filter(|decl| matches!(lowering.shahin_type_of(decl.ty), Some(ShahinType::Str)))
+            .count();
+        assert_eq!(
+            str_locals, 1,
+            "a call-result temporary would be a second Str local aliasing the binding"
+        );
+    }
 
     #[test]
 
     fn test_arena_to_mir_struct_literal_type_registration() {
-
         // A2.3.6: Struct types are now looked up from SemanticArena, not TypeContext.named_types.
 
         let source = "
@@ -8638,16 +8808,15 @@ use crate::source_manager::FileId;
 
         let struct_tid = semantic.lookup_type_id_by_name("نقطه");
 
-        assert!(struct_tid.is_some(), "Struct type should exist in SemanticArena");
-
+        assert!(
+            struct_tid.is_some(),
+            "Struct type should exist in SemanticArena"
+        );
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_struct_literal_assignment_type() {
-
         // A2.3.6: Variable types come from SemanticArena, not TypeContext.named_types.
 
         let source = "
@@ -8674,7 +8843,10 @@ use crate::source_manager::FileId;
 
         let struct_tid = semantic.lookup_type_id_by_name("نقطه");
 
-        assert!(struct_tid.is_some(), "Struct type should exist in SemanticArena");
+        assert!(
+            struct_tid.is_some(),
+            "Struct type should exist in SemanticArena"
+        );
 
         let struct_tid = struct_tid.unwrap();
 
@@ -8682,16 +8854,15 @@ use crate::source_manager::FileId;
 
         let has_struct_typed_local = fns[0].locals.iter().any(|l| l.ty == struct_tid);
 
-        assert!(has_struct_typed_local, "Expected at least one local with struct type");
-
+        assert!(
+            has_struct_typed_local,
+            "Expected at least one local with struct type"
+        );
     }
-
-
 
     #[test]
 
     fn test_arena_to_mir_method_call_struct_receiver() {
-
         // Method call on a struct variable should resolve the struct name
 
         let source = " a b c ";
@@ -8707,45 +8878,34 @@ use crate::source_manager::FileId;
         let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
         assert!(errors.is_empty());
-
     }
-
-
 
     #[test]
 
     fn test_c1_metrics_baseline() {
-
         // This test provides a measurable baseline for C1 migration.
 
         // It runs several programs and reports typed local counts.
 
         let programs = vec![
-
             ("empty_fn", "دالة أ() { }"),
-
             ("let_number", "دالة أ() { متغير x = 42; }"),
-
             ("let_string", "دالة أ() { متغير x = \"مرحبا\"; }"),
-
             ("binary_add", "دالة أ() { متغير x = 1 + 2; }"),
-
-            ("if_else", "دالة أ() { إذا 1 { متغير x = 1; } وإلا { متغير y = 2; } }"),
-
+            (
+                "if_else",
+                "دالة أ() { إذا 1 { متغير x = 1; } وإلا { متغير y = 2; } }",
+            ),
             ("for_loop", "دالة أ() { لكل ي في 0..10 { متغير x = ي; } }"),
-
-            ("struct_literal", "هيكل نقطة { س: عدد, ص: عدد }\nدالة أ() { متغير ن = نقطة { س: 1, ص: 2 }; }"),
-
+            (
+                "struct_literal",
+                "هيكل نقطة { س: عدد, ص: عدد }\nدالة أ() { متغير ن = نقطة { س: 1, ص: 2 }; }",
+            ),
         ];
-
-
 
         let mut total_typed = 0usize;
 
-
-
         for (label, source) in &programs {
-
             let (arena, root, pool) = convert_source(source);
 
             let mut semantic = crate::semantic_arena::SemanticArena::new();
@@ -8761,15 +8921,11 @@ use crate::source_manager::FileId;
             let fn_typed: usize = fns.iter().map(|f| f.typed_locals_count).sum();
 
             println!(
-
                 "  {:<20} typed: {:>3}  total_locals: {:>3}",
-
                 label, fn_typed, fn_typed
-
             );
 
             total_typed += fn_typed;
-
         }
 
         println!("--- C1 Baseline ---");
@@ -8779,15 +8935,11 @@ use crate::source_manager::FileId;
         println!("  Total locals:   {}", total_typed);
 
         println!("-------------------");
-
     }
-
-
 
     #[test]
 
     fn test_trait_bound_method_origin() {
-
         // I4.4.2: Verify that a TypeVar method call through trait bounds
 
         // produces MethodOrigin::TraitBound in the MIR.
@@ -8818,19 +8970,16 @@ use crate::source_manager::FileId;
 
         let (arena, root, semantic) = convert_source_and_analyze(source);
 
-
-
         // Verify semantic phase resolved the method
 
         let has_resolution = semantic.node_method_resolutions.values().any(|r| {
-
-            matches!(r, crate::semantic_arena::MethodResolution::TraitBoundMethod { .. })
-
+            matches!(
+                r,
+                crate::semantic_arena::MethodResolution::TraitBoundMethod { .. }
+            )
         });
 
         assert!(has_resolution, "Semantic should resolve trait-bound method");
-
-
 
         // Lower to MIR — expect errors because عدد doesn't implement قابل_للطباعة
 
@@ -8839,27 +8988,29 @@ use crate::source_manager::FileId;
         let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
         if !errors.is_empty() {
-
-            assert!(errors.iter().any(|e| e.contains("غير") || e.contains("تعذر")),
-
-                "Expected trait resolution error, got: {:?}", errors);
-
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.contains("غير") || e.contains("تعذر")),
+                "Expected trait resolution error, got: {:?}",
+                errors
+            );
         }
-
-
 
         // At least one MIR function should exist (bar or the instantiated foo)
 
-        assert!(!fns.is_empty(), "Should produce at least 1 function, got: {}", fns.len());
-
-
+        assert!(
+            !fns.is_empty(),
+            "Should produce at least 1 function, got: {}",
+            fns.len()
+        );
 
         // Check if any function has a TraitBound method origin
 
         let has_trait_origin = fns.iter().any(|f| {
-
-            f.method_origins.values().any(|o| matches!(o, MethodOrigin::TraitBound { .. }))
-
+            f.method_origins
+                .values()
+                .any(|o| matches!(o, MethodOrigin::TraitBound { .. }))
         });
 
         // If the generic wasn't instantiated (no instantiation_requests), that's also valid —
@@ -8867,21 +9018,15 @@ use crate::source_manager::FileId;
         // the semantic resolution is the key achievement.
 
         if !has_trait_origin {
-
             // Check that at least the function was generated
 
             assert!(!fns.is_empty(), "At least bar() should produce MIR");
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_trait_bound_method_no_origin_without_resolution() {
-
         // When there's no trait bound, no MethodOrigin should be stored.
 
         let source = "دالة foo() { متغير س = 42; }";
@@ -8893,55 +9038,38 @@ use crate::source_manager::FileId;
         let (fns, _errors) = a2m.generate_mir(&arena, &semantic, root);
 
         for f in &fns {
-
-            assert!(f.method_origins.is_empty(),
-
-                "No method_origins expected for non-generic code");
-
+            assert!(
+                f.method_origins.is_empty(),
+                "No method_origins expected for non-generic code"
+            );
         }
-
     }
-
-
 
     // ── I4.4.3a → I9.2 Phase A: ConcreteCandidateProvider unit tests ──
 
-
-
     fn make_trait_impls(
-
         entries: Vec<(&str, &str, Vec<(&str, Vec<ShahinType>, ShahinType)>)>,
-
     ) -> crate::trait_checker::TraitImplRegistry {
-
         let mut map = crate::trait_checker::TraitImplRegistry::new();
 
         for (trait_name, struct_name, methods) in entries {
-
             let methods_map: HashMap<String, (Vec<ShahinType>, ShahinType)> = methods
-
                 .into_iter()
-
                 .map(|(name, params, ret)| (name.to_string(), (params, ret)))
-
                 .collect();
 
             map.entry(trait_name.to_string())
-
                 .or_insert_with(HashMap::new)
-
-                .insert(struct_name.to_string(), (crate::trait_checker::ImplOrigin::Local, methods_map));
-
+                .insert(
+                    struct_name.to_string(),
+                    (crate::trait_checker::ImplOrigin::Local, methods_map),
+                );
         }
 
         map
-
     }
 
-
-
     fn collect_registry(
-
         trait_impls: &crate::trait_checker::TraitImplRegistry,
 
         trait_name: &str,
@@ -8949,31 +9077,25 @@ use crate::source_manager::FileId;
         concrete_type_name: &str,
 
         method_name: &str,
-
     ) -> Vec<Candidate> {
-
         let provider = ConcreteCandidateProvider::new(trait_impls);
 
         provider.collect_candidates(trait_name, concrete_type_name, method_name)
-
     }
 
-
-
-    fn make_generic_impl(trait_name: &str, pattern: &str, bounds: Vec<&str>) -> crate::semantic_arena::GenericImplCandidate {
-
+    fn make_generic_impl(
+        trait_name: &str,
+        pattern: &str,
+        bounds: Vec<&str>,
+    ) -> crate::semantic_arena::GenericImplCandidate {
         let mut methods = std::collections::HashMap::new();
 
         methods.insert(
-
             "وصف".to_string(),
-
             (vec![], crate::semantic::ShahinType::Void),
-
         );
 
         crate::semantic_arena::GenericImplCandidate {
-
             trait_name: trait_name.to_string(),
 
             trait_id: None,
@@ -8987,26 +9109,21 @@ use crate::source_manager::FileId;
             methods,
 
             node_id: crate::intern::NodeId(0),
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_registry_provider_exact_match() {
-
-        let trait_impls = make_trait_impls(vec![
-
-            ("قابل_للطباعة", "نقطة", vec![
-
-                ("اطبع", vec![ShahinType::Struct("نقطة".into(), vec![])], ShahinType::Void),
-
-            ]),
-
-        ]);
+        let trait_impls = make_trait_impls(vec![(
+            "قابل_للطباعة",
+            "نقطة",
+            vec![(
+                "اطبع",
+                vec![ShahinType::Struct("نقطة".into(), vec![])],
+                ShahinType::Void,
+            )],
+        )]);
 
         let cands = collect_registry(&trait_impls, "قابل_للطباعة", "نقطة", "اطبع");
 
@@ -9015,119 +9132,95 @@ use crate::source_manager::FileId;
         assert_eq!(cands[0].rank, CandidateRank::ExactConcrete);
 
         assert_eq!(cands[0].mir_name, sani("نقطة#اطبع"));
-
     }
-
-
 
     #[test]
 
     fn test_registry_provider_normalization() {
-
         // Register with ه (ta marbuta), lookup with ة (ta marbuta)
 
-        let trait_impls = make_trait_impls(vec![
-
-            ("قابل_للطباعة", "نقطة", vec![
-
-                ("اطبع", vec![], ShahinType::Void),
-
-            ]),
-
-        ]);
+        let trait_impls = make_trait_impls(vec![(
+            "قابل_للطباعة",
+            "نقطة",
+            vec![("اطبع", vec![], ShahinType::Void)],
+        )]);
 
         // Lookup with normalized names (both ه and ة normalized to same form)
 
         let cands = collect_registry(&trait_impls, "قابل_للطباعه", "نقطه", "اطبع");
 
-        assert_eq!(cands.len(), 1,
-
-            "Normalization should find the impl regardless of ه/ة variant");
+        assert_eq!(
+            cands.len(),
+            1,
+            "Normalization should find the impl regardless of ه/ة variant"
+        );
 
         assert_eq!(cands[0].mir_name, sani("نقطة#اطبع"));
-
     }
-
-
 
     #[test]
 
     fn test_registry_provider_no_impl() {
-
-        let trait_impls = make_trait_impls(vec![
-
-            ("قابل_للطباعة", "نقطة", vec![
-
-                ("اطبع", vec![], ShahinType::Void),
-
-            ]),
-
-        ]);
+        let trait_impls = make_trait_impls(vec![(
+            "قابل_للطباعة",
+            "نقطة",
+            vec![("اطبع", vec![], ShahinType::Void)],
+        )]);
 
         let cands = collect_registry(&trait_impls, "قابل_للطباعة", "مربع", "اطبع");
 
-        assert!(cands.is_empty(), "Should return no candidates when struct doesn't implement the trait");
-
+        assert!(
+            cands.is_empty(),
+            "Should return no candidates when struct doesn't implement the trait"
+        );
     }
-
-
 
     #[test]
 
     fn test_registry_provider_no_method() {
-
-        let trait_impls = make_trait_impls(vec![
-
-            ("قابل_للطباعة", "نقطة", vec![
-
-                ("اطبع", vec![], ShahinType::Void),
-
-            ]),
-
-        ]);
+        let trait_impls = make_trait_impls(vec![(
+            "قابل_للطباعة",
+            "نقطة",
+            vec![("اطبع", vec![], ShahinType::Void)],
+        )]);
 
         let cands = collect_registry(&trait_impls, "قابل_للطباعة", "نقطة", "محو");
 
-        assert!(cands.is_empty(), "Should return no candidates when method doesn't exist in impl");
-
+        assert!(
+            cands.is_empty(),
+            "Should return no candidates when method doesn't exist in impl"
+        );
     }
-
-
 
     #[test]
 
     fn test_registry_provider_empty_registry() {
-
         let trait_impls = HashMap::new();
 
         let cands = collect_registry(&trait_impls, "قابل_للطباعة", "نقطة", "اطبع");
 
-        assert!(cands.is_empty(), "Should return no candidates for empty registry");
-
+        assert!(
+            cands.is_empty(),
+            "Should return no candidates for empty registry"
+        );
     }
-
-
 
     #[test]
 
     fn test_registry_provider_multiple_structs() {
-
         // Multiple structs implement the same trait
 
         let trait_impls = make_trait_impls(vec![
-
-            ("قابل_للطباعة", "نقطة", vec![
-
-                ("اطبع", vec![], ShahinType::Void),
-
-            ]),
-
-            ("قابل_للطباعة", "مربع", vec![
-
-                ("اطبع", vec![], ShahinType::Void),
-
-            ]),
-
+            (
+                "قابل_للطباعة",
+                "نقطة",
+                vec![("اطبع", vec![], ShahinType::Void)],
+            ),
+            (
+                "قابل_للطباعة",
+                "مربع",
+                vec![("اطبع", vec![], ShahinType::Void)],
+            ),
         ]);
 
         let c1 = collect_registry(&trait_impls, "قابل_للطباعة", "نقطة", "اطبع");
@@ -9141,15 +9234,11 @@ use crate::source_manager::FileId;
         assert_eq!(c2.len(), 1);
 
         assert_eq!(c2[0].mir_name, sani("مربع#اطبع"));
-
     }
-
-
 
     #[test]
 
     fn test_resolve_trait_bound_call_with_typevar_id_in_origin() {
-
         // Integration test: verify typevar_id is stored in MethodOrigin::TraitBound
 
         let source = "
@@ -9180,42 +9269,42 @@ use crate::source_manager::FileId;
 
         let (fns, _errors) = a2m.generate_mir(&arena, &semantic, root);
 
-
-
         // Find the monomorphized function (should have MethodOrigin::TraitBound)
 
         let mut found = false;
 
         for f in &fns {
-
             for (_block_id, origin) in &f.method_origins {
-
-                if let MethodOrigin::TraitBound { typevar_id, trait_name, method_name } = origin {
-
+                if let MethodOrigin::TraitBound {
+                    typevar_id,
+                    trait_name,
+                    method_name,
+                } = origin
+                {
                     found = true;
 
-                    assert_eq!(*typevar_id, 0, "typevar_id should be 0 for first generic param, got {}", typevar_id);
+                    assert_eq!(
+                        *typevar_id, 0,
+                        "typevar_id should be 0 for first generic param, got {}",
+                        typevar_id
+                    );
 
                     assert_eq!(trait_name, "قابل_للطباعة");
 
                     assert_eq!(method_name, "اسم");
-
                 }
-
             }
-
         }
 
-        assert!(found, "Expected at least one MethodOrigin::TraitBound entry");
-
+        assert!(
+            found,
+            "Expected at least one MethodOrigin::TraitBound entry"
+        );
     }
-
-
 
     #[test]
 
     fn test_trait_bound_monomorphization_concrete_dispatch() {
-
         // I4.4.3: Integration test for trait-bound concrete dispatch.
 
         // Verifies that:
@@ -9238,7 +9327,7 @@ use crate::source_manager::FileId;
 
             }
 
-            بناء نقطة {
+            هيكل نقطة {
 
                 متغير عدد: عددي
 
@@ -9264,72 +9353,67 @@ use crate::source_manager::FileId;
 
         let (arena, _root, semantic) = convert_source_and_analyze(source);
 
-
-
         // 1. Parser fix: ImplDeclaration should exist in arena
 
         let has_impl = arena.iter().any(|(_, node)| {
-
-            matches!(node, crate::ast_arena::Node::ImplDeclaration { trait_name: Some(_), .. })
-
+            matches!(
+                node,
+                crate::ast_arena::Node::ImplDeclaration {
+                    trait_name: Some(_),
+                    ..
+                }
+            )
         });
 
-        assert!(has_impl, "Parser should produce ImplDeclaration for `تطبيق` keyword");
-
-
+        assert!(
+            has_impl,
+            "Parser should produce ImplDeclaration for `تطبيق` keyword"
+        );
 
         // 2. visit_impl_declaration registers trait_impls
 
         assert!(
-
             semantic.get_trait_impls().contains_key("قابل_للطباعة"),
-
             "trait_impls should contain the trait. Keys: {:?}",
-
             semantic.get_trait_impls().keys().collect::<Vec<_>>()
-
         );
-
-
 
         // 3. Semantic resolves the trait-bound method in x.اسم()
 
         let has_resolution = semantic.node_method_resolutions.values().any(|r| {
-
-            matches!(r, crate::semantic_arena::MethodResolution::TraitBoundMethod { .. })
-
+            matches!(
+                r,
+                crate::semantic_arena::MethodResolution::TraitBoundMethod { .. }
+            )
         });
 
-        assert!(has_resolution, "Semantic should resolve trait-bound method x.اسم()");
-
-
+        assert!(
+            has_resolution,
+            "Semantic should resolve trait-bound method x.اسم()"
+        );
 
         // 4. ConcreteCandidateProvider returns the concrete name (sanitized)
 
-        let provider = crate::arena_to_mir::ConcreteCandidateProvider::new(&semantic.get_trait_impls());
+        let provider =
+            crate::arena_to_mir::ConcreteCandidateProvider::new(&semantic.get_trait_impls());
 
         let cands = provider.collect_candidates("قابل_للطباعة", "نقطه", "اسم");
 
-        assert!(!cands.is_empty(), "ConcreteCandidateProvider should find a candidate");
-
-        assert_eq!(
-
-            cands[0].mir_name,
-
-            sani("نقطه#اسم"),
-
-            "Should reference concrete struct and method (sanitized)"
-
+        assert!(
+            !cands.is_empty(),
+            "ConcreteCandidateProvider should find a candidate"
         );
 
+        assert_eq!(
+            cands[0].mir_name,
+            sani("نقطه#اسم"),
+            "Should reference concrete struct and method (sanitized)"
+        );
     }
-
-
 
     #[test]
 
     fn test_default_trait_method_mir_generated_once() {
-
         let source = "صفة قابل_للطباعة {
 
             دالة اسم() كـ نص { ارجع \"افتراضي\" }
@@ -9338,36 +9422,34 @@ use crate::source_manager::FileId;
 
         let (arena, root, semantic) = convert_source_and_analyze(source);
 
-
-
         let mut a2m = ArenaToMir::new(&semantic);
 
         let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
-
-
-        assert_eq!(a2m.default_trait_mirs.len(), 1, "Exactly one default MIR should exist");
-
-
+        assert_eq!(
+            a2m.default_trait_mirs.len(),
+            1,
+            "Exactly one default MIR should exist"
+        );
 
         // Verify the default MIR has blocks and name
 
         let mir = a2m.default_trait_mirs.values().next().unwrap();
 
-        assert!(mir.blocks.len() >= 1, "Should have at least entry block, got {}", mir.blocks.len());
+        assert!(
+            mir.blocks.len() >= 1,
+            "Should have at least entry block, got {}",
+            mir.blocks.len()
+        );
 
         assert!(mir.name.is_some(), "MIR should have a name");
-
     }
-
-
 
     #[test]
 
     fn test_default_method_monomorphization_concrete_dispatch() {
-
         // I6.2.4: End-to-end test for default trait method monomorphization.
 
         // Verifies that:
@@ -9414,76 +9496,60 @@ use crate::source_manager::FileId;
 
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
-
-
         // 1. Default MIR was generated for the trait method
 
-        assert!(a2m.default_trait_mirs.len() >= 1, "Default MIR should exist");
-
-
+        assert!(
+            a2m.default_trait_mirs.len() >= 1,
+            "Default MIR should exist"
+        );
 
         // 2. The concrete method dispatch should resolve to عدد#اسم (the impl override)
 
         let override_name = sani("عدد#اسم");
 
-        let concrete_fn = fns.iter().find(|f| {
+        let concrete_fn = fns
+            .iter()
+            .find(|f| f.name.as_deref() == Some(override_name.as_str()));
 
-            f.name.as_deref() == Some(override_name.as_str())
-
-        });
-
-        assert!(concrete_fn.is_some(), "Concrete function '{}' should exist. Names: {:?}",
-
+        assert!(
+            concrete_fn.is_some(),
+            "Concrete function '{}' should exist. Names: {:?}",
             override_name,
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
 
         // 3. The concrete function was created only ONCE
 
-        let concrete_count = fns.iter().filter(|f| {
+        let concrete_count = fns
+            .iter()
+            .filter(|f| f.name.as_deref() == Some(override_name.as_str()))
+            .count();
 
-            f.name.as_deref() == Some(override_name.as_str())
-
-        }).count();
-
-        assert_eq!(concrete_count, 1, "Exactly one concrete function should exist");
-
-
+        assert_eq!(
+            concrete_count, 1,
+            "Exactly one concrete function should exist"
+        );
 
         // 4. All Call terminators use concrete names (no Trait@method placeholders)
 
         for mir_fn in &fns {
-
             for block in &mir_fn.blocks {
-
                 if let Terminator::Call { ref func, .. } = block.terminator {
-
                     if let Operand::Constant(_, Constant::String(ref name)) = func {
-
                         assert!(!name.contains('@'),
 
                             "Call should not contain '@' (unpatched Trait@method): {} in function {:?}",
 
                             name, mir_fn.name);
-
                     }
-
                 }
-
             }
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_i6_2_5_default_method_no_override_e2e() {
-
         // I6.2.5 Case 1: Trait with default method, Impl block exists but does NOT override.
 
         // Verifies that the default MIR is cloned and renamed when the impl omits the method.
@@ -9520,64 +9586,49 @@ use crate::source_manager::FileId;
 
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
-
-
         // 1. Default MIR exists
 
-        assert!(a2m.default_trait_mirs.len() >= 1, "Default MIR should exist");
-
-
+        assert!(
+            a2m.default_trait_mirs.len() >= 1,
+            "Default MIR should exist"
+        );
 
         // 2. Concrete function عدد#اسم exists (cloned from default MIR, not from override)
 
         let clone_name = sani("عدد#اسم");
 
-        let concrete_fn = fns.iter().find(|f| {
+        let concrete_fn = fns
+            .iter()
+            .find(|f| f.name.as_deref() == Some(clone_name.as_str()));
 
-            f.name.as_deref() == Some(clone_name.as_str())
-
-        });
-
-        assert!(concrete_fn.is_some(),
-
+        assert!(
+            concrete_fn.is_some(),
             "Concrete function '{}' (from default MIR) should exist. Names: {:?}",
-
             clone_name,
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
 
         // 3. No '@' placeholders remain
 
         for mir_fn in &fns {
-
             for block in &mir_fn.blocks {
-
                 if let Terminator::Call { ref func, .. } = block.terminator {
-
                     if let Operand::Constant(_, Constant::String(ref name)) = func {
-
-                        assert!(!name.contains('@'),
-
-                            "Call should not contain '@': {} in function {:?}", name, mir_fn.name);
-
+                        assert!(
+                            !name.contains('@'),
+                            "Call should not contain '@': {} in function {:?}",
+                            name,
+                            mir_fn.name
+                        );
                     }
-
                 }
-
             }
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_i6_2_5_default_method_with_override_e2e() {
-
         // I6.2.5 Case 2: Trait with default method, Impl block OVERRIDES the method.
 
         // Verifies that the override takes priority and the default MIR is NOT used.
@@ -9618,76 +9669,61 @@ use crate::source_manager::FileId;
 
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
-
-
         // 1. Default MIR exists (we always generate it)
 
-        assert!(a2m.default_trait_mirs.len() >= 1, "Default MIR should exist");
-
-
+        assert!(
+            a2m.default_trait_mirs.len() >= 1,
+            "Default MIR should exist"
+        );
 
         // 2. Concrete function عدد#اسم exists (resolved from override, not cloned from default)
 
         let override_name = sani("عدد#اسم");
 
-        let concrete_fn = fns.iter().find(|f| {
+        let concrete_fn = fns
+            .iter()
+            .find(|f| f.name.as_deref() == Some(override_name.as_str()));
 
-            f.name.as_deref() == Some(override_name.as_str())
-
-        });
-
-        assert!(concrete_fn.is_some(),
-
+        assert!(
+            concrete_fn.is_some(),
             "Concrete function '{}' should exist. Names: {:?}",
-
             override_name,
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
 
         // 3. Exactly one #اسم function (the override, NOT the default clone)
 
-        let count = fns.iter().filter(|f| {
+        let count = fns
+            .iter()
+            .filter(|f| f.name.as_deref() == Some(override_name.as_str()))
+            .count();
 
-            f.name.as_deref() == Some(override_name.as_str())
-
-        }).count();
-
-        assert_eq!(count, 1, "Exactly one concrete function with #اسم should exist");
-
-
+        assert_eq!(
+            count, 1,
+            "Exactly one concrete function with #اسم should exist"
+        );
 
         // 4. No '@' placeholders remain
 
         for mir_fn in &fns {
-
             for block in &mir_fn.blocks {
-
                 if let Terminator::Call { ref func, .. } = block.terminator {
-
                     if let Operand::Constant(_, Constant::String(ref name)) = func {
-
-                        assert!(!name.contains('@'),
-
-                            "Call should not contain '@': {} in function {:?}", name, mir_fn.name);
-
+                        assert!(
+                            !name.contains('@'),
+                            "Call should not contain '@': {} in function {:?}",
+                            name,
+                            mir_fn.name
+                        );
                     }
-
                 }
-
             }
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_i6_2_5_default_method_generic_trait_bound_e2e() {
-
         // I6.2.5 Case 3: Generic<T: Trait> with default method.
 
         // Verifies the full chain: TypeVar → TraitBound → MethodOrigin → Concrete Dispatch → Default MIR.
@@ -9724,86 +9760,69 @@ use crate::source_manager::FileId;
 
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
-
-
         // 1. Verify monomorphization happened — process__ad exists
 
-        let mono_fn = fns.iter().find(|f| {
+        let mono_fn = fns
+            .iter()
+            .find(|f| f.name.as_deref().map_or(false, |n| n.contains("process__")));
 
-            f.name.as_deref().map_or(false, |n| n.contains("process__"))
-
-        });
-
-        assert!(mono_fn.is_some(),
-
+        assert!(
+            mono_fn.is_some(),
             "Monomorphized process__ad should exist. Names: {:?}",
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
 
         // 2. The monomorphized function has method_origins recorded
 
         let mono = mono_fn.unwrap();
 
-        assert!(!mono.method_origins.is_empty(),
-
-            "Monomorphized function should have method_origins entries");
-
-
+        assert!(
+            !mono.method_origins.is_empty(),
+            "Monomorphized function should have method_origins entries"
+        );
 
         // 3. Verify MethodOrigin contains TraitBound with the correct typevar_id
 
-        let has_trait_bound_origin = mono.method_origins.values().any(|origin| {
+        let has_trait_bound_origin = mono
+            .method_origins
+            .values()
+            .any(|origin| matches!(origin, MethodOrigin::TraitBound { typevar_id: 0, .. }));
 
-            matches!(origin, MethodOrigin::TraitBound { typevar_id: 0, .. })
-
-        });
-
-        assert!(has_trait_bound_origin,
-
-            "Should have MethodOrigin::TraitBound with typevar_id=0");
-
-
+        assert!(
+            has_trait_bound_origin,
+            "Should have MethodOrigin::TraitBound with typevar_id=0"
+        );
 
         // 4. Concrete function عدد#اسم exists (from default MIR since no override)
 
         let clone_name = sani("عدد#اسم");
 
-        let concrete_fn = fns.iter().find(|f| {
+        let concrete_fn = fns
+            .iter()
+            .find(|f| f.name.as_deref() == Some(clone_name.as_str()));
 
-            f.name.as_deref() == Some(clone_name.as_str())
-
-        });
-
-        assert!(concrete_fn.is_some(),
-
+        assert!(
+            concrete_fn.is_some(),
             "Concrete function '{}' should exist. Names: {:?}",
-
             clone_name,
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
 
         // 5. Concrete function has blocks (it's a cloned default MIR, not empty)
 
         let concrete = concrete_fn.unwrap();
 
-        assert!(concrete.blocks.len() >= 1, "Concrete function should have at least 1 block");
-
-
+        assert!(
+            concrete.blocks.len() >= 1,
+            "Concrete function should have at least 1 block"
+        );
 
         // 6. No '@' placeholders remain in ANY function
-
     }
-
-
 
     #[test]
 
     fn test_i9_3_r7_comma_in_bounds_error() {
-
         // R7: تطبيق<ت: قائمة، نسخ> … — comma inside bounds should be parse ERROR
 
         // Note: This test verifies the parser rejects comma as bounds separator (D3/F5 fix)
@@ -9842,23 +9861,17 @@ use crate::source_manager::FileId;
 
             semantic.valid, semantic.diagnostics.len());
 
-        
-
         // Check if there's a specific error about comma in bounds
 
         let has_comma_error = semantic.diagnostics.iter().any(|d| {
-
             d.message.contains("فاصل") || d.message.contains("comma") || d.message.contains("قيود")
-
         });
 
-        assert!(has_comma_error || !semantic.valid,
-
-            "R7: should have error about bounds separator or be invalid");
-
+        assert!(
+            has_comma_error || !semantic.valid,
+            "R7: should have error about bounds separator or be invalid"
+        );
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -9866,12 +9879,9 @@ use crate::source_manager::FileId;
 
     // ═══════════════════════════════════════════════════════════════
 
-
-
     #[test]
 
     fn test_i9_3_2_3_ast_stabilization() {
-
         // Verify data flow: AST → Arena → Normalizer → Semantic
 
         // Generic impl information (type_params, bounds, target_pattern) must be preserved
@@ -9898,31 +9908,27 @@ use crate::source_manager::FileId;
 
         "#;
 
-        
-
         let (_arena, _root, semantic) = convert_source_and_analyze(source);
-
-        
 
         // For now, just verify the source parses without ICE
 
         // The full generic impl registration verification requires arena path integration
 
-        assert!(semantic.valid || !semantic.diagnostics.is_empty(),
-
-            "Generic impl with bounds should parse successfully");
-
-        
+        assert!(
+            semantic.valid || !semantic.diagnostics.is_empty(),
+            "Generic impl with bounds should parse successfully"
+        );
 
         // Check that semantic analysis completed
 
-        assert!(!semantic.diagnostics.iter().any(|d| d.message.contains("ICE")),
-
-            "Should not have internal compiler errors");
-
+        assert!(
+            !semantic
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("ICE")),
+            "Should not have internal compiler errors"
+        );
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -9930,22 +9936,16 @@ use crate::source_manager::FileId;
 
     // ═══════════════════════════════════════════════════════════════
 
-
-
     #[test]
 
     fn test_i9_3_d8_permutation_invariance() {
-
         // D8: Selection must be independent of Vec insertion order.
 
         // Same candidates in different order → same result (winner or Ambiguous).
 
         use super::*;
 
-
-
         let candidate1 = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "impl_a".to_string(),
@@ -9953,13 +9953,9 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 0,
-
         };
 
-
-
         let candidate2 = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "impl_b".to_string(),
@@ -9967,10 +9963,7 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 1,
-
         };
-
-
 
         // Order 1: [candidate1, candidate2]
 
@@ -9978,15 +9971,11 @@ use crate::source_manager::FileId;
 
         let result1 = select_winner(ranked1);
 
-
-
         // Order 2: [candidate2, candidate1]
 
         let ranked2 = rank_candidates(vec![candidate2.clone(), candidate1.clone()]);
 
         let result2 = select_winner(ranked2);
-
-
 
         // Both should be Ambiguous (same rank, no partial order yet)
 
@@ -9994,59 +9983,39 @@ use crate::source_manager::FileId;
 
         assert!(matches!(result2, Err(SelectionError::Ambiguous { .. })));
 
-
-
         // If one were to win due to Vec index, this test would fail
-
     }
-
-
 
     #[test]
 
     fn test_i9_3_d8_provider_purity() {
-
         // D8: collect_candidates must be pure — no mutation of registries.
 
         // This test verifies GenericCandidateProvider doesn't modify its input.
 
         use super::*;
 
+        let generic_impls = vec![crate::semantic_arena::GenericImplCandidate {
+            trait_name: "قابل_للعرض".to_string(),
 
+            trait_id: None,
 
-        let generic_impls = vec![
+            target_pattern: "مصفوفة<ت>".to_string(),
 
-            crate::semantic_arena::GenericImplCandidate {
+            bounds: vec![],
 
-                trait_name: "قابل_للعرض".to_string(),
+            canonical_bounds: vec![],
 
-                trait_id: None,
+            methods: std::collections::HashMap::new(),
 
-                target_pattern: "مصفوفة<ت>".to_string(),
-
-                bounds: vec![],
-
-                canonical_bounds: vec![],
-
-                methods: std::collections::HashMap::new(),
-
-                node_id: crate::intern::NodeId(0),
-
-            },
-
-        ];
-
-
+            node_id: crate::intern::NodeId(0),
+        }];
 
         let impls_clone = generic_impls.clone();
-
-
 
         let provider = GenericCandidateProvider::new(&generic_impls, |_, _| true);
 
         let _candidates = provider.collect_candidates("قابل_للعرض", "مصفوفة<عدد>", "اعرض");
-
-
 
         // Verify the registry wasn't modified
 
@@ -10054,11 +10023,11 @@ use crate::source_manager::FileId;
 
         assert_eq!(generic_impls[0].trait_name, impls_clone[0].trait_name);
 
-        assert_eq!(generic_impls[0].target_pattern, impls_clone[0].target_pattern);
-
+        assert_eq!(
+            generic_impls[0].target_pattern,
+            impls_clone[0].target_pattern
+        );
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -10066,15 +10035,12 @@ use crate::source_manager::FileId;
 
     // ═══════════════════════════════════════════════════════════════
 
-
-
     #[test]
 
     fn test_i9_4_2_concrete_beats_generic() {
-
         // Concrete impl should beat generic impl for concrete types
 
-        // 
+        //
 
         // impl Describable for Number (concrete)
 
@@ -10088,47 +10054,29 @@ use crate::source_manager::FileId;
 
         use super::*;
 
+        let trait_impls = make_trait_impls(vec![(
+            "قابل_للوصف",
+            "عدد",
+            vec![("وصف", vec![], ShahinType::Void)],
+        )]);
 
+        let generic_impls = vec![crate::semantic_arena::GenericImplCandidate {
+            trait_name: "قابل_للوصف".to_string(),
 
-        let trait_impls = make_trait_impls(vec![
+            trait_id: None,
 
-            ("قابل_للوصف", "عدد", vec![
+            target_pattern: "قائمة<ت>".to_string(),
 
-                ("وصف", vec![], ShahinType::Void),
+            bounds: vec![],
 
-            ]),
+            canonical_bounds: vec![],
 
-        ]);
+            methods: std::collections::HashMap::new(),
 
-
-
-        let generic_impls = vec![
-
-            crate::semantic_arena::GenericImplCandidate {
-
-                trait_name: "قابل_للوصف".to_string(),
-
-                trait_id: None,
-
-                target_pattern: "قائمة<ت>".to_string(),
-
-                bounds: vec![],
-
-                canonical_bounds: vec![],
-
-                methods: std::collections::HashMap::new(),
-
-                node_id: crate::intern::NodeId(0),
-
-            },
-
-        ];
-
-
+            node_id: crate::intern::NodeId(0),
+        }];
 
         let default_mirs = std::collections::HashMap::new();
-
-
 
         // Test concrete type: Number
 
@@ -10138,25 +10086,15 @@ use crate::source_manager::FileId;
 
         let default_provider = DefaultMethodProvider::new(&default_mirs);
 
-
-
         let composite = CompositeCandidateProvider::new(vec![
-
             &concrete_provider,
-
             &generic_provider,
-
             &default_provider,
-
         ]);
-
-
 
         let candidates = composite.collect_candidates("قابل_للوصف", "عدد", "وصف");
 
         assert!(!candidates.is_empty(), "Should have candidates for Number");
-
-        
 
         let ranked = rank_candidates(candidates);
 
@@ -10164,24 +10102,16 @@ use crate::source_manager::FileId;
 
         assert!(winner.is_ok(), "Should have a single winner for Number");
 
-        
-
         // Concrete should win (ExactConcrete > LessSpecializedGeneric)
 
         if let Ok(w) = winner {
-
             assert_eq!(w.rank, CandidateRank::ExactConcrete);
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_i9_4_2_generic_beats_default() {
-
         // Generic impl should beat default method in ranking
 
         //
@@ -10190,12 +10120,9 @@ use crate::source_manager::FileId;
 
         use super::*;
 
-
-
         // Create a generic candidate manually (without parsing)
 
         let generic_candidate = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "generic#method".to_string(),
@@ -10203,13 +10130,9 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 0,
-
         };
 
-
-
         let default_candidate = Candidate {
-
             rank: CandidateRank::DefaultMethod,
 
             mir_name: "default#method".to_string(),
@@ -10217,10 +10140,7 @@ use crate::source_manager::FileId;
             source: CandidateSource::DefaultMethod,
 
             declared_at: 0,
-
         };
-
-
 
         // Test ranking: generic should beat default
 
@@ -10230,24 +10150,16 @@ use crate::source_manager::FileId;
 
         assert!(winner.is_ok(), "Should have a single winner");
 
-        
-
         // Generic should win (LessSpecializedGeneric > DefaultMethod)
 
         if let Ok(w) = winner {
-
             assert_eq!(w.rank, CandidateRank::LessSpecializedGeneric);
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_i9_4_2_bound_rejection() {
-
         // I9.3 (F9): Candidate with unsatisfied bounds must NOT enter ranking.
 
         //
@@ -10262,33 +10174,20 @@ use crate::source_manager::FileId;
 
         use super::*;
 
-
-
         let trait_impls = std::collections::HashMap::new();
 
-
-
-        let generic_impls = vec![
-
-            make_generic_impl("قابل_للوصف", "ت", vec!["ت: قابل_للطباعة"]),
-
-        ];
-
-
+        let generic_impls = vec![make_generic_impl(
+            "قابل_للوصف",
+            "ت",
+            vec!["ت: قابل_للطباعة"],
+        )];
 
         let default_mirs = std::collections::HashMap::new();
 
-
-
         // "سر" (Secret) does not implement "قابل_للطباعة" (Printable).
 
-        let has_impl = |type_name: &str, trait_name: &str| {
-
-            type_name == "عدد" && trait_name == "قابل_للطباعة"
-
-        };
-
-
+        let has_impl =
+            |type_name: &str, trait_name: &str| type_name == "عدد" && trait_name == "قابل_للطباعة";
 
         let concrete_provider = ConcreteCandidateProvider::new(&trait_impls);
 
@@ -10296,37 +10195,31 @@ use crate::source_manager::FileId;
 
         let default_provider = DefaultMethodProvider::new(&default_mirs);
 
-
-
         let composite = CompositeCandidateProvider::new(vec![
-
             &concrete_provider,
-
             &generic_provider,
-
             &default_provider,
-
         ]);
-
-
 
         // Bound unsatisfied → the generic impl is filtered out entirely.
 
         let candidates = composite.collect_candidates("قابل_للوصف", "سر", "وصف");
 
-        assert!(candidates.is_empty(), "Unsatisfied bound must not yield a candidate");
-
-
+        assert!(
+            candidates.is_empty(),
+            "Unsatisfied bound must not yield a candidate"
+        );
 
         // Sanity: the same impl DOES match when the bound is satisfied.
 
         let candidates_ok = composite.collect_candidates("قابل_للوصف", "عدد", "وصف");
 
-        assert_eq!(candidates_ok.len(), 1, "Satisfied bound should yield one candidate");
-
+        assert_eq!(
+            candidates_ok.len(),
+            1,
+            "Satisfied bound should yield one candidate"
+        );
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -10334,27 +10227,19 @@ use crate::source_manager::FileId;
 
     // ═══════════════════════════════════════════════════════════════
 
-
-
     #[test]
 
     fn test_i9_3_structured_generic_beats_blanket() {
-
         // مصفوفة<ت> ⊂ ت — the structured impl is the unique narrowest (Rank 3).
 
         let generic_impls = vec![
-
             make_generic_impl("قابل_للوصف", "مصفوفة<ت>", vec![]),
-
             make_generic_impl("قابل_للوصف", "ت", vec![]),
-
         ];
 
         let provider = GenericCandidateProvider::new(&generic_impls, |_, _| true);
 
         let cands = provider.collect_candidates("قابل_للوصف", "مصفوفة<عدد>", "وصف");
-
-
 
         assert_eq!(cands.len(), 2);
 
@@ -10366,43 +10251,29 @@ use crate::source_manager::FileId;
 
         assert_eq!(blanket.rank, CandidateRank::LessSpecializedGeneric);
 
-
-
         let winner = select_winner(rank_candidates(cands)).expect("unique winner");
 
         assert_eq!(winner.rank, CandidateRank::MoreSpecializedGeneric);
 
         assert_eq!(winner.declared_at, 0);
-
     }
-
-
 
     #[test]
 
     fn test_i9_3_bounded_generic_beats_unbounded() {
-
         // ت: قابل_للطباعة ⊂ ت — the bounded impl is the unique narrowest.
 
         let generic_impls = vec![
-
             make_generic_impl("قابل_للوصف", "ت", vec!["ت: قابل_للطباعة"]),
-
             make_generic_impl("قابل_للوصف", "ت", vec![]),
-
         ];
 
-        let has_impl = |type_name: &str, trait_name: &str| {
-
-            type_name == "عدد" && trait_name == "قابل_للطباعة"
-
-        };
+        let has_impl =
+            |type_name: &str, trait_name: &str| type_name == "عدد" && trait_name == "قابل_للطباعة";
 
         let provider = GenericCandidateProvider::new(&generic_impls, has_impl);
 
         let cands = provider.collect_candidates("قابل_للوصف", "عدد", "وصف");
-
-
 
         assert_eq!(cands.len(), 2);
 
@@ -10410,37 +10281,26 @@ use crate::source_manager::FileId;
 
         assert_eq!(bounded.rank, CandidateRank::MoreSpecializedGeneric);
 
-
-
         let winner = select_winner(rank_candidates(cands)).expect("unique winner");
 
         assert_eq!(winner.declared_at, 0);
-
     }
-
-
 
     #[test]
 
     fn test_i9_3_incomparable_generics_ambiguous() {
-
         // مصفوفة[ت] vs ت: قائمة — on an array implementing قائمة, neither
 
         // match set strictly contains the other (D6) ⇒ Ambiguous.
 
         let generic_impls = vec![
-
             make_generic_impl("قابل_للوصف", "مصفوفة<ت>", vec![]),
-
             make_generic_impl("قابل_للوصف", "ت", vec!["ت: قائمة"]),
-
         ];
 
         let provider = GenericCandidateProvider::new(&generic_impls, |_, _| true);
 
         let cands = provider.collect_candidates("قابل_للوصف", "مصفوفة<عدد>", "وصف");
-
-
 
         assert_eq!(cands.len(), 2);
 
@@ -10449,32 +10309,22 @@ use crate::source_manager::FileId;
         let result = select_winner(rank_candidates(cands));
 
         assert!(matches!(result, Err(SelectionError::Ambiguous { .. })));
-
     }
-
-
 
     #[test]
 
     fn test_i9_3_chain_narrowest_wins() {
-
         // مصفوفة[ت: قائمة] ⊂ مصفوفة[ت] ⊂ ت — the narrowest wins.
 
         let generic_impls = vec![
-
-            make_generic_impl("قابل_للوصف", "ت", vec![]),                      // broadest
-
-            make_generic_impl("قابل_للوصف", "مصفوفة<ت>", vec![]),              // middle
-
-            make_generic_impl("قابل_للوصف", "مصفوفة<ت>", vec!["ت: قائمة"]),    // narrowest
-
+            make_generic_impl("قابل_للوصف", "ت", vec![]), // broadest
+            make_generic_impl("قابل_للوصف", "مصفوفة<ت>", vec![]), // middle
+            make_generic_impl("قابل_للوصف", "مصفوفة<ت>", vec!["ت: قائمة"]), // narrowest
         ];
 
         let provider = GenericCandidateProvider::new(&generic_impls, |_, _| true);
 
         let cands = provider.collect_candidates("قابل_للوصف", "مصفوفة<عدد>", "وصف");
-
-
 
         assert_eq!(cands.len(), 3);
 
@@ -10483,10 +10333,7 @@ use crate::source_manager::FileId;
         assert_eq!(winner.declared_at, 2, "Narrowest generic impl must win");
 
         assert_eq!(winner.rank, CandidateRank::MoreSpecializedGeneric);
-
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -10495,8 +10342,6 @@ use crate::source_manager::FileId;
     // Negative tests written BEFORE the implementation (TDD — red now).
 
     // ═══════════════════════════════════════════════════════════════
-
-
 
     /// T3 (RFC §6): an ambiguous generic dispatch (D6-incomparable patterns
 
@@ -10527,13 +10372,9 @@ use crate::source_manager::FileId;
     #[test]
 
     fn test_i9_4_ambiguous_call_is_coded() {
-
         let generic_impls = vec![
-
             make_generic_impl("قابل_للوصف", "مصفوفة<ت>", vec!["ت: قابل_للعرض"]),
-
             make_generic_impl("قابل_للوصف", "ت", vec!["ت: قائمة"]),
-
         ];
 
         let provider = GenericCandidateProvider::new(&generic_impls, |_, _| true);
@@ -10542,39 +10383,34 @@ use crate::source_manager::FileId;
 
         assert_eq!(cands.len(), 2, "both D6-incomparable patterns must match");
 
-
-
         let err = select_winner(rank_candidates(cands))
-
             .expect_err("a tie at the best rank must be Ambiguous, not first-wins");
 
         let td = ambiguous_call_diagnostic("قابل_للوصف", "وصف", "مصفوفة<عدد>", err)
-
             .expect("Ambiguous SelectionError maps to a diagnostic");
-
-
 
         let msg = coded_trait_message(&td);
 
-        assert!(msg.contains("[E20012]"), "coded message must carry the code: {msg}");
+        assert!(
+            msg.contains("[E20012]"),
+            "coded message must carry the code: {msg}"
+        );
 
         assert!(msg.contains("غامض"), "Arabic D6 wording: {msg}");
 
         assert!(
-
             msg.contains("وصف") && msg.contains("قابل_للوصف"),
-
             "message names the method and trait: {msg}"
-
         );
 
         assert_eq!(td.candidates.len(), 2, "both tie candidates are listed");
 
-        assert_eq!(td.best_rank, Some(3), "the tie is at Rank 3 (MoreSpecializedGeneric)");
-
+        assert_eq!(
+            td.best_rank,
+            Some(3),
+            "the tie is at Rank 3 (MoreSpecializedGeneric)"
+        );
     }
-
-
 
     /// T4 (RFC §6): a second, structurally distinct ambiguity — two generic
 
@@ -10585,13 +10421,9 @@ use crate::source_manager::FileId;
     #[test]
 
     fn test_i9_4_ambiguous_two_param_struct_is_coded() {
-
         let generic_impls = vec![
-
             make_generic_impl("قابل_للوصف", "زوج<ت, ص>", vec!["ص: قائمة"]),
-
             make_generic_impl("قابل_للوصف", "ت", vec!["ت: قائمة"]),
-
         ];
 
         let provider = GenericCandidateProvider::new(&generic_impls, |_, _| true);
@@ -10600,14 +10432,10 @@ use crate::source_manager::FileId;
 
         assert_eq!(cands.len(), 2, "both two-param patterns must match");
 
-
-
-        let err = select_winner(rank_candidates(cands))
-
-            .expect_err("two-param tie must be Ambiguous");
+        let err =
+            select_winner(rank_candidates(cands)).expect_err("two-param tie must be Ambiguous");
 
         let td = ambiguous_call_diagnostic("قابل_للوصف", "وصف", "زوج<عدد, عدد>", err)
-
             .expect("Ambiguous SelectionError maps to a diagnostic");
 
         let msg = coded_trait_message(&td);
@@ -10615,10 +10443,7 @@ use crate::source_manager::FileId;
         assert!(msg.contains("[E20012]"), "coded message: {msg}");
 
         assert_eq!(td.candidates.len(), 2, "both tie candidates are listed");
-
     }
-
-
 
     /// T7 (RFC §6, B4): determinism — the SAME ambiguous dispatch computed
 
@@ -10629,106 +10454,68 @@ use crate::source_manager::FileId;
     #[test]
 
     fn test_i9_4_ambiguous_error_is_deterministic() {
-
         let generic_impls = vec![
-
             make_generic_impl("قابل_للوصف", "مصفوفة<ت>", vec!["ت: قابل_للعرض"]),
-
             make_generic_impl("قابل_للوصف", "ت", vec!["ت: قائمة"]),
-
         ];
 
         let build = || {
-
             let provider = GenericCandidateProvider::new(&generic_impls, |_, _| true);
 
             let cands = provider.collect_candidates("قابل_للوصف", "مصفوفة<عدد>", "وصف");
 
-            let err = select_winner(rank_candidates(cands))
-
-                .expect_err("tie must be Ambiguous");
+            let err = select_winner(rank_candidates(cands)).expect_err("tie must be Ambiguous");
 
             coded_trait_message(
-
                 &ambiguous_call_diagnostic("قابل_للوصف", "وصف", "مصفوفة<عدد>", err)
-
                     .expect("Ambiguous maps to a diagnostic"),
-
             )
-
         };
-
-
 
         let run1 = build();
 
         let run2 = build();
 
         assert_eq!(
-
             run1, run2,
-
             "two computations of the same ambiguity must be identical"
-
         );
 
         assert!(run1.contains("[E20012]"), "coded message: {run1}");
-
     }
-
-
 
     #[test]
 
     fn test_i9_4_2_determinism() {
-
         // D8: Selection must be independent of provider order
 
         // Same providers in different order → same result
 
         use super::*;
 
+        let trait_impls = make_trait_impls(vec![(
+            "قابل_للوصف",
+            "عدد",
+            vec![("وصف", vec![], ShahinType::Void)],
+        )]);
 
+        let generic_impls = vec![crate::semantic_arena::GenericImplCandidate {
+            trait_name: "قابل_للوصف".to_string(),
 
-        let trait_impls = make_trait_impls(vec![
+            trait_id: None,
 
-            ("قابل_للوصف", "عدد", vec![
+            target_pattern: "قائمة<ت>".to_string(),
 
-                ("وصف", vec![], ShahinType::Void),
+            bounds: vec![],
 
-            ]),
+            canonical_bounds: vec![],
 
-        ]);
+            methods: std::collections::HashMap::new(),
 
-
-
-        let generic_impls = vec![
-
-            crate::semantic_arena::GenericImplCandidate {
-
-                trait_name: "قابل_للوصف".to_string(),
-
-                trait_id: None,
-
-                target_pattern: "قائمة<ت>".to_string(),
-
-                bounds: vec![],
-
-                canonical_bounds: vec![],
-
-                methods: std::collections::HashMap::new(),
-
-                node_id: crate::intern::NodeId(0),
-
-            },
-
-        ];
-
-
+            node_id: crate::intern::NodeId(0),
+        }];
 
         let default_mirs = std::collections::HashMap::new();
-
-
 
         let concrete_provider = ConcreteCandidateProvider::new(&trait_impls);
 
@@ -10736,21 +10523,13 @@ use crate::source_manager::FileId;
 
         let default_provider = DefaultMethodProvider::new(&default_mirs);
 
-
-
         // Order 1: Generic, Concrete, Default
 
         let composite1 = CompositeCandidateProvider::new(vec![
-
             &generic_provider,
-
             &concrete_provider,
-
             &default_provider,
-
         ]);
-
-
 
         let candidates1 = composite1.collect_candidates("قابل_للوصف", "عدد", "وصف");
 
@@ -10758,21 +10537,13 @@ use crate::source_manager::FileId;
 
         let result1 = select_winner(ranked1);
 
-
-
         // Order 2: Default, Generic, Concrete
 
         let composite2 = CompositeCandidateProvider::new(vec![
-
             &default_provider,
-
             &generic_provider,
-
             &concrete_provider,
-
         ]);
-
-
 
         let candidates2 = composite2.collect_candidates("قابل_للوصف", "عدد", "وصف");
 
@@ -10780,23 +10551,22 @@ use crate::source_manager::FileId;
 
         let result2 = select_winner(ranked2);
 
-
-
         // Both should produce the same winner (concrete impl)
 
-        assert!(result1.is_ok() && result2.is_ok(), "Both should have a winner");
+        assert!(
+            result1.is_ok() && result2.is_ok(),
+            "Both should have a winner"
+        );
 
         if let (Ok(w1), Ok(w2)) = (result1, result2) {
-
-            assert_eq!(w1.mir_name, w2.mir_name, "Same winner regardless of provider order");
+            assert_eq!(
+                w1.mir_name, w2.mir_name,
+                "Same winner regardless of provider order"
+            );
 
             assert_eq!(w1.rank, w2.rank, "Same rank regardless of provider order");
-
         }
-
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -10804,12 +10574,9 @@ use crate::source_manager::FileId;
 
     // ═══════════════════════════════════════════════════════════════
 
-
-
     #[test]
 
     fn test_i9_4_4_winner_reaches_mir() {
-
         // I9.4.4: Winner reaches MIR
 
         // impl<T> Trait for List<T>
@@ -10818,10 +10585,7 @@ use crate::source_manager::FileId;
 
         // Verify MIR contains List_Number_method, not default_method
 
-
-
         let resolution = crate::semantic_arena::MethodResolution::TraitImplSpecialization {
-
             trait_name: "قابل_للعرض".to_string(),
 
             concrete_type: "قائمة<عدد>".to_string(),
@@ -10833,37 +10597,27 @@ use crate::source_manager::FileId;
             param_types: vec![],
 
             return_type: crate::semantic_arena::ArenaTypeKind::Void,
-
         };
-
-
 
         // Verify the resolution contains the correct concrete type
 
         if let crate::semantic_arena::MethodResolution::TraitImplSpecialization {
-
-            ref concrete_type, ref method_name, ..
-
-        } = resolution {
-
+            ref concrete_type,
+            ref method_name,
+            ..
+        } = resolution
+        {
             assert_eq!(concrete_type, "قائمة<عدد>");
 
             assert_eq!(method_name, "اعرض");
-
         } else {
-
             panic!("Expected TraitImplSpecialization");
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_i9_4_4_substitution_preservation() {
-
         // I9.4.4: Substitution preservation
 
         // impl<T> Trait for Pair<T, Number>
@@ -10872,16 +10626,11 @@ use crate::source_manager::FileId;
 
         // Verify T = Text is preserved
 
-
-
         let mut substitution = std::collections::HashMap::new();
 
         substitution.insert("ت".to_string(), "نص".to_string());
 
-
-
         let resolution = crate::semantic_arena::MethodResolution::TraitImplSpecialization {
-
             trait_name: "قابل_للعرض".to_string(),
 
             concrete_type: "زوج<نص، عدد>".to_string(),
@@ -10893,35 +10642,24 @@ use crate::source_manager::FileId;
             param_types: vec![],
 
             return_type: crate::semantic_arena::ArenaTypeKind::Void,
-
         };
-
-
 
         // Verify substitution is preserved
 
         if let crate::semantic_arena::MethodResolution::TraitImplSpecialization {
-
-            ref substitution, ..
-
-        } = resolution {
-
+            ref substitution,
+            ..
+        } = resolution
+        {
             assert_eq!(substitution.get("ت"), Some(&"نص".to_string()));
-
         } else {
-
             panic!("Expected TraitImplSpecialization");
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_i9_4_4_const_generic_preservation() {
-
         // I9.4.4: Const generic preservation
 
         // impl<T, ثابت N> Trait for Array<T,N>
@@ -10930,18 +10668,13 @@ use crate::source_manager::FileId;
 
         // Verify N = 8 reaches MIR/mangling
 
-
-
         let mut substitution = std::collections::HashMap::new();
 
         substitution.insert("ت".to_string(), "عدد".to_string());
 
         substitution.insert("ن".to_string(), "8".to_string());
 
-
-
         let resolution = crate::semantic_arena::MethodResolution::TraitImplSpecialization {
-
             trait_name: "قابل_للعرض".to_string(),
 
             concrete_type: "مصفوفة<عدد، 8>".to_string(),
@@ -10953,35 +10686,24 @@ use crate::source_manager::FileId;
             param_types: vec![],
 
             return_type: crate::semantic_arena::ArenaTypeKind::Void,
-
         };
-
-
 
         // Verify const generic is preserved in substitution
 
         if let crate::semantic_arena::MethodResolution::TraitImplSpecialization {
-
-            ref substitution, ..
-
-        } = resolution {
-
+            ref substitution,
+            ..
+        } = resolution
+        {
             assert_eq!(substitution.get("ن"), Some(&"8".to_string()));
-
         } else {
-
             panic!("Expected TraitImplSpecialization");
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_i9_4_4_default_types() {
-
         // I9.4.4: Default types
 
         // If Concrete ❌, Generic ❌, Default ✅
@@ -10990,29 +10712,20 @@ use crate::source_manager::FileId;
 
         // This test verifies the existing default method behavior
 
-
-
         let mut default_mirs = std::collections::HashMap::new();
 
         default_mirs.insert("قابل_للوصف@اسم".to_string(), MirFunction::default());
 
-
-
         let provider = DefaultMethodProvider::new(&default_mirs);
 
         let cands = provider.collect_candidates("قابل_للوصف", "عدد", "اسم");
-
-        
 
         assert_eq!(cands.len(), 1);
 
         assert_eq!(cands[0].rank, CandidateRank::DefaultMethod);
 
         assert_eq!(cands[0].source, CandidateSource::DefaultMethod);
-
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -11020,12 +10733,9 @@ use crate::source_manager::FileId;
 
     // ═══════════════════════════════════════════════════════════════
 
-
-
     #[test]
 
     fn test_i9_5_1_concrete_vs_generic() {
-
         // I9.5.1: Concrete vs Generic
 
         // impl Describable for Number (concrete)
@@ -11034,44 +10744,40 @@ use crate::source_manager::FileId;
 
         // Expected: Concrete wins
 
-
-
         let mut trait_impls = std::collections::HashMap::new();
 
-        let mut methods: std::collections::HashMap<String, (Vec<crate::semantic::ShahinType>, crate::semantic::ShahinType)> = std::collections::HashMap::new();
+        let mut methods: std::collections::HashMap<
+            String,
+            (
+                Vec<crate::semantic::ShahinType>,
+                crate::semantic::ShahinType,
+            ),
+        > = std::collections::HashMap::new();
 
-        methods.insert("وصف".to_string(), (vec![], crate::semantic::ShahinType::Void));
+        methods.insert(
+            "وصف".to_string(),
+            (vec![], crate::semantic::ShahinType::Void),
+        );
 
         trait_impls.insert("قابل_للوصف".to_string(), std::collections::HashMap::new());
 
         trait_impls.get_mut("قابل_للوصف").unwrap().insert(
-
             "عدد".to_string(),
-
             (crate::trait_checker::ImplOrigin::Local, methods.clone()),
-
         );
-
-
 
         let concrete_provider = ConcreteCandidateProvider::new(&trait_impls);
 
         let cands = concrete_provider.collect_candidates("قابل_للوصف", "عدد", "وصف");
 
-        
-
         assert_eq!(cands.len(), 1);
 
         assert_eq!(cands[0].rank, CandidateRank::ExactConcrete);
-
     }
-
-
 
     #[test]
 
     fn test_i9_5_1_generic_vs_more_generic() {
-
         // I9.5.1: Generic vs More Generic
 
         // impl<T: Printable> Trait for T (bounded)
@@ -11082,10 +10788,7 @@ use crate::source_manager::FileId;
 
         // Note: Simplified to test ranking only
 
-
-
         let unbounded = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "unbounded".to_string(),
@@ -11093,13 +10796,9 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 0,
-
         };
 
-
-
         let bounded = Candidate {
-
             rank: CandidateRank::MoreSpecializedGeneric,
 
             mir_name: "bounded".to_string(),
@@ -11107,10 +10806,7 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 1,
-
         };
-
-
 
         // Bounded should win in ranking
 
@@ -11121,15 +10817,11 @@ use crate::source_manager::FileId;
         assert!(winner.is_ok());
 
         assert_eq!(winner.unwrap().rank, CandidateRank::MoreSpecializedGeneric);
-
     }
-
-
 
     #[test]
 
     fn test_i9_5_1_generic_vs_default() {
-
         // I9.5.1: Generic vs Default
 
         // Generic impl
@@ -11140,10 +10832,7 @@ use crate::source_manager::FileId;
 
         // Note: Simplified to test ranking only, not unification
 
-
-
         let generic_candidate = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "generic".to_string(),
@@ -11151,13 +10840,9 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 0,
-
         };
 
-
-
         let default_candidate = Candidate {
-
             rank: CandidateRank::DefaultMethod,
 
             mir_name: "default".to_string(),
@@ -11165,10 +10850,7 @@ use crate::source_manager::FileId;
             source: CandidateSource::DefaultMethod,
 
             declared_at: 0,
-
         };
-
-
 
         // Generic should win in ranking
 
@@ -11179,15 +10861,11 @@ use crate::source_manager::FileId;
         assert!(winner.is_ok());
 
         assert_eq!(winner.unwrap().rank, CandidateRank::LessSpecializedGeneric);
-
     }
-
-
 
     #[test]
 
     fn test_i9_5_1_ambiguous() {
-
         // I9.5.1: Ambiguous
 
         // impl<T: Display> Trait for T
@@ -11198,10 +10876,7 @@ use crate::source_manager::FileId;
 
         use crate::candidate_ranking::compare_candidates;
 
-
-
         let candidate1 = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "display_impl".to_string(),
@@ -11209,13 +10884,9 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 0,
-
         };
 
-
-
         let candidate2 = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "printable_impl".to_string(),
@@ -11223,18 +10894,16 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 1,
-
         };
-
-
 
         // Same rank = Equivalent relation
 
         let relation = compare_candidates(&candidate1, &candidate2);
 
-        assert_eq!(relation, crate::candidate_ranking::CandidateRelation::Equivalent);
-
-
+        assert_eq!(
+            relation,
+            crate::candidate_ranking::CandidateRelation::Equivalent
+        );
 
         // Should result in Ambiguous
 
@@ -11243,10 +10912,7 @@ use crate::source_manager::FileId;
         let result = select_winner(ranked);
 
         assert!(matches!(result, Err(SelectionError::Ambiguous { .. })));
-
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -11254,12 +10920,9 @@ use crate::source_manager::FileId;
 
     // ═══════════════════════════════════════════════════════════════
 
-
-
     #[test]
 
     fn test_i9_5_2_duplicate_concrete_impl() {
-
         // I9.5.2: Duplicate concrete impl should be rejected
 
         // impl Describable for Number
@@ -11268,27 +10931,27 @@ use crate::source_manager::FileId;
 
         // Expected: Coherence violation
 
-
-
         let mut trait_impls = std::collections::HashMap::new();
 
-        let mut methods: std::collections::HashMap<String, (Vec<crate::semantic::ShahinType>, crate::semantic::ShahinType)> = std::collections::HashMap::new();
+        let mut methods: std::collections::HashMap<
+            String,
+            (
+                Vec<crate::semantic::ShahinType>,
+                crate::semantic::ShahinType,
+            ),
+        > = std::collections::HashMap::new();
 
-        methods.insert("وصف".to_string(), (vec![], crate::semantic::ShahinType::Void));
-
-        
+        methods.insert(
+            "وصف".to_string(),
+            (vec![], crate::semantic::ShahinType::Void),
+        );
 
         trait_impls.insert("قابل_للوصف".to_string(), std::collections::HashMap::new());
 
         trait_impls.get_mut("قابل_للوصف").unwrap().insert(
-
             "عدد".to_string(),
-
             (crate::trait_checker::ImplOrigin::Local, methods.clone()),
-
         );
-
-
 
         // This is a structural test - the actual coherence check happens in trait_checker
 
@@ -11297,15 +10960,11 @@ use crate::source_manager::FileId;
         let impls_for_trait = trait_impls.get("قابل_للوصف").unwrap();
 
         assert!(impls_for_trait.contains_key("عدد"));
-
     }
-
-
 
     #[test]
 
     fn test_i9_5_2_overlapping_blanket_impls() {
-
         // I9.5.2: Overlapping blanket impls
 
         // impl<T> Trait for T
@@ -11316,10 +10975,7 @@ use crate::source_manager::FileId;
 
         // Note: Simplified to test ranking with same-rank candidates
 
-
-
         let candidate1 = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "unbounded".to_string(),
@@ -11327,13 +10983,9 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 0,
-
         };
 
-
-
         let candidate2 = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "bounded".to_string(),
@@ -11341,10 +10993,7 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 1,
-
         };
-
-
 
         // Both should be collected
 
@@ -11354,13 +11003,11 @@ use crate::source_manager::FileId;
 
         // Should be ambiguous since both have same rank
 
-        assert!(matches!(result, Err(SelectionError::Ambiguous { .. })),
-
-            "Overlapping same-rank impls should result in ambiguity");
-
+        assert!(
+            matches!(result, Err(SelectionError::Ambiguous { .. })),
+            "Overlapping same-rank impls should result in ambiguity"
+        );
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -11368,12 +11015,9 @@ use crate::source_manager::FileId;
 
     // ═══════════════════════════════════════════════════════════════
 
-
-
     #[test]
 
     fn test_i9_5_3_determinism_stress() {
-
         // I9.5.3: Determinism Stress
 
         // Shuffle providers 100 times, verify same winner/ambiguity
@@ -11382,10 +11026,7 @@ use crate::source_manager::FileId;
 
         // Using manual permutation instead
 
-
-
         let concrete_candidate = Candidate {
-
             rank: CandidateRank::ExactConcrete,
 
             mir_name: "concrete".to_string(),
@@ -11393,13 +11034,9 @@ use crate::source_manager::FileId;
             source: CandidateSource::ConcreteImpl,
 
             declared_at: 0,
-
         };
 
-
-
         let generic_candidate = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "generic".to_string(),
@@ -11407,13 +11044,9 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 1,
-
         };
 
-
-
         let default_candidate = Candidate {
-
             rank: CandidateRank::DefaultMethod,
 
             mir_name: "default".to_string(),
@@ -11421,70 +11054,72 @@ use crate::source_manager::FileId;
             source: CandidateSource::DefaultMethod,
 
             declared_at: 2,
-
         };
-
-
 
         // Test multiple permutations manually
 
         let permutations = vec![
-
-            vec![concrete_candidate.clone(), generic_candidate.clone(), default_candidate.clone()],
-
-            vec![generic_candidate.clone(), concrete_candidate.clone(), default_candidate.clone()],
-
-            vec![default_candidate.clone(), concrete_candidate.clone(), generic_candidate.clone()],
-
-            vec![concrete_candidate.clone(), default_candidate.clone(), generic_candidate.clone()],
-
-            vec![generic_candidate.clone(), default_candidate.clone(), concrete_candidate.clone()],
-
-            vec![default_candidate.clone(), generic_candidate.clone(), concrete_candidate.clone()],
-
+            vec![
+                concrete_candidate.clone(),
+                generic_candidate.clone(),
+                default_candidate.clone(),
+            ],
+            vec![
+                generic_candidate.clone(),
+                concrete_candidate.clone(),
+                default_candidate.clone(),
+            ],
+            vec![
+                default_candidate.clone(),
+                concrete_candidate.clone(),
+                generic_candidate.clone(),
+            ],
+            vec![
+                concrete_candidate.clone(),
+                default_candidate.clone(),
+                generic_candidate.clone(),
+            ],
+            vec![
+                generic_candidate.clone(),
+                default_candidate.clone(),
+                concrete_candidate.clone(),
+            ],
+            vec![
+                default_candidate.clone(),
+                generic_candidate.clone(),
+                concrete_candidate.clone(),
+            ],
         ];
-
-
 
         let mut first_result = None;
 
-
-
         for candidates in permutations {
-
             let ranked = rank_candidates(candidates);
 
             let result = select_winner(ranked);
 
-
-
             if first_result.is_none() {
-
                 first_result = Some(result.clone());
-
             } else {
-
                 // All results should be identical
 
-                assert_eq!(result, first_result.as_ref().unwrap().clone(), 
-
-                    "Result should be deterministic regardless of order");
-
+                assert_eq!(
+                    result,
+                    first_result.as_ref().unwrap().clone(),
+                    "Result should be deterministic regardless of order"
+                );
             }
-
         }
-
-
 
         // Verify concrete always wins
 
         assert!(first_result.as_ref().unwrap().is_ok());
 
-        assert_eq!(first_result.as_ref().unwrap().as_ref().unwrap().mir_name, "concrete");
-
+        assert_eq!(
+            first_result.as_ref().unwrap().as_ref().unwrap().mir_name,
+            "concrete"
+        );
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -11492,22 +11127,15 @@ use crate::source_manager::FileId;
 
     // ═══════════════════════════════════════════════════════════════
 
-
-
     #[test]
 
     fn test_i9_5_4_matrix_generic() {
-
         // I9.5.4: Large Generic Stress - simplified to test ranking with all ranks
 
         // Note: Testing all ranking levels to stress the system
 
-
-
         let candidates = vec![
-
             Candidate {
-
                 rank: CandidateRank::DefaultMethod,
 
                 mir_name: "default".to_string(),
@@ -11515,11 +11143,8 @@ use crate::source_manager::FileId;
                 source: CandidateSource::DefaultMethod,
 
                 declared_at: 0,
-
             },
-
             Candidate {
-
                 rank: CandidateRank::LessSpecializedGeneric,
 
                 mir_name: "less_generic".to_string(),
@@ -11527,11 +11152,8 @@ use crate::source_manager::FileId;
                 source: CandidateSource::GenericImpl,
 
                 declared_at: 1,
-
             },
-
             Candidate {
-
                 rank: CandidateRank::MoreSpecializedGeneric,
 
                 mir_name: "more_generic".to_string(),
@@ -11539,11 +11161,8 @@ use crate::source_manager::FileId;
                 source: CandidateSource::GenericImpl,
 
                 declared_at: 2,
-
             },
-
             Candidate {
-
                 rank: CandidateRank::ExactConcrete,
 
                 mir_name: "concrete".to_string(),
@@ -11551,12 +11170,8 @@ use crate::source_manager::FileId;
                 source: CandidateSource::ConcreteImpl,
 
                 declared_at: 3,
-
             },
-
         ];
-
-
 
         let ranked = rank_candidates(candidates);
 
@@ -11565,23 +11180,16 @@ use crate::source_manager::FileId;
         assert!(winner.is_ok());
 
         assert_eq!(winner.unwrap().rank, CandidateRank::ExactConcrete);
-
     }
-
-
 
     #[test]
 
     fn test_i9_5_4_tensor_generic() {
-
         // I9.5.4: Large Generic Stress - simplified to test ranking stress
 
         // Note: Testing with multiple candidates to stress the ranking system
 
-
-
         let candidate1 = Candidate {
-
             rank: CandidateRank::LessSpecializedGeneric,
 
             mir_name: "tensor_impl".to_string(),
@@ -11589,13 +11197,9 @@ use crate::source_manager::FileId;
             source: CandidateSource::GenericImpl,
 
             declared_at: 0,
-
         };
 
-
-
         let candidate2 = Candidate {
-
             rank: CandidateRank::DefaultMethod,
 
             mir_name: "default_impl".to_string(),
@@ -11603,10 +11207,7 @@ use crate::source_manager::FileId;
             source: CandidateSource::DefaultMethod,
 
             declared_at: 1,
-
         };
-
-
 
         let ranked = rank_candidates(vec![candidate1, candidate2]);
 
@@ -11615,27 +11216,19 @@ use crate::source_manager::FileId;
         assert!(winner.is_ok());
 
         assert_eq!(winner.unwrap().rank, CandidateRank::LessSpecializedGeneric);
-
     }
-
-
 
     #[test]
 
     fn test_i9_5_4_nested_generic() {
-
         // I9.5.4: Large Generic Stress - simplified to test candidate count stress
 
         // Note: Testing with many candidates to stress the system
 
-
-
         let mut candidates = vec![];
 
         for i in 0..10 {
-
             candidates.push(Candidate {
-
                 rank: CandidateRank::LessSpecializedGeneric,
 
                 mir_name: format!("generic_impl_{}", i),
@@ -11643,17 +11236,12 @@ use crate::source_manager::FileId;
                 source: CandidateSource::GenericImpl,
 
                 declared_at: i,
-
             });
-
         }
-
-
 
         // Add a concrete candidate that should win
 
         candidates.push(Candidate {
-
             rank: CandidateRank::ExactConcrete,
 
             mir_name: "concrete".to_string(),
@@ -11661,10 +11249,7 @@ use crate::source_manager::FileId;
             source: CandidateSource::ConcreteImpl,
 
             declared_at: 100,
-
         });
-
-
 
         let ranked = rank_candidates(candidates);
 
@@ -11673,27 +11258,19 @@ use crate::source_manager::FileId;
         assert!(winner.is_ok());
 
         assert_eq!(winner.unwrap().rank, CandidateRank::ExactConcrete);
-
     }
-
-
 
     #[test]
 
     fn test_i9_5_4_array_of_array() {
-
         // I9.5.4: Large Generic Stress - simplified to test ambiguity detection
 
         // Note: Testing with multiple same-rank candidates to stress ambiguity detection
 
-
-
         let mut candidates = vec![];
 
         for i in 0..5 {
-
             candidates.push(Candidate {
-
                 rank: CandidateRank::LessSpecializedGeneric,
 
                 mir_name: format!("generic_impl_{}", i),
@@ -11701,12 +11278,8 @@ use crate::source_manager::FileId;
                 source: CandidateSource::GenericImpl,
 
                 declared_at: i,
-
             });
-
         }
-
-
 
         let ranked = rank_candidates(candidates);
 
@@ -11714,13 +11287,11 @@ use crate::source_manager::FileId;
 
         // Should be ambiguous since all have same rank
 
-        assert!(matches!(result, Err(SelectionError::Ambiguous { .. })),
-
-            "Multiple same-rank candidates should result in ambiguity");
-
+        assert!(
+            matches!(result, Err(SelectionError::Ambiguous { .. })),
+            "Multiple same-rank candidates should result in ambiguity"
+        );
     }
-
-
 
     // ═══════════════════════════════════════════════════════════════
 
@@ -11728,12 +11299,9 @@ use crate::source_manager::FileId;
 
     // ═══════════════════════════════════════════════════════════════
 
-
-
     #[test]
 
     fn test_i9_3_e2e_generic_impl_with_bounds() {
-
         // End-to-end test for generic impl with bounds
 
         // Covers: Parser → AST → Semantic → MIR
@@ -11798,27 +11366,24 @@ use crate::source_manager::FileId;
 
         "#;
 
-        
-
         let (arena, root, semantic) = convert_source_and_analyze(source);
-
-        
 
         // Verify the source parses without ICE
 
-        assert!(semantic.valid || !semantic.diagnostics.is_empty(),
-
-            "Generic impl with bounds should parse successfully");
-
-        
+        assert!(
+            semantic.valid || !semantic.diagnostics.is_empty(),
+            "Generic impl with bounds should parse successfully"
+        );
 
         // Check that semantic analysis completed
 
-        assert!(!semantic.diagnostics.iter().any(|d| d.message.contains("ICE")),
-
-            "Should not have internal compiler errors");
-
-        
+        assert!(
+            !semantic
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("ICE")),
+            "Should not have internal compiler errors"
+        );
 
         // Generate MIR
 
@@ -11826,30 +11391,26 @@ use crate::source_manager::FileId;
 
         let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
-        
-
         // Should produce MIR without errors
 
-        assert!(errors.is_empty(), "MIR generation should succeed: {:?}", errors);
+        assert!(
+            errors.is_empty(),
+            "MIR generation should succeed: {:?}",
+            errors
+        );
 
         assert!(!fns.is_empty(), "Should produce MIR functions");
-
-        
 
         // Note: Full generic impl registration and candidate selection
 
         // will be completed in I9.4.1 (Bound Checker integration)
 
         // This test verifies the pipeline infrastructure is in place
-
     }
-
-
 
     #[test]
 
     fn test_i9_3_e2e_generic_impl_reaches_pipeline() {
-
         // I9.3: Proves that a generic impl actually reaches patch_trait_bound_calls
 
         // during monomorphization — the trait-bound call terminator must be patched
@@ -11920,11 +11481,7 @@ use crate::source_manager::FileId;
 
         "#;
 
-
-
         let (arena, root, semantic) = convert_source_and_analyze(source);
-
-
 
         // The generic impl must be registered in the GenericImplRegistry.
 
@@ -11933,38 +11490,33 @@ use crate::source_manager::FileId;
         let generic_impls = semantic.iter_generic_impls_legacy();
 
         assert!(
-
-            generic_impls.iter().any(|c| c.trait_name == "قابل_للوصف"
-
-                && norm(&c.target_pattern) == norm("قائمة")),
-
+            generic_impls
+                .iter()
+                .any(|c| c.trait_name == "قابل_للوصف" && norm(&c.target_pattern) == norm("قائمة")),
             "Generic impl should be registered. Got: {:?}",
-
-            generic_impls.iter().map(|c| (&c.trait_name, &c.target_pattern)).collect::<Vec<_>>()
-
+            generic_impls
+                .iter()
+                .map(|c| (&c.trait_name, &c.target_pattern))
+                .collect::<Vec<_>>()
         );
-
-
 
         let mut a2m = ArenaToMir::new(&semantic);
 
         let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
-
-
         // Monomorphization must NOT be blocked at the trait-bound gate.
 
         assert!(
-
             !errors.iter().any(|e| e.contains("I8.3")),
-
-            "Instantiation should not be blocked by bound check: {:?}", errors
-
+            "Instantiation should not be blocked by bound check: {:?}",
+            errors
         );
 
-        assert!(errors.is_empty(), "MIR generation should succeed: {:?}", errors);
-
-
+        assert!(
+            errors.is_empty(),
+            "MIR generation should succeed: {:?}",
+            errors
+        );
 
         // The trait-bound call inside the monomorphized process must be patched
 
@@ -11973,39 +11525,28 @@ use crate::source_manager::FileId;
         let patched = sani("قائمه#وصف");
 
         let found = fns.iter().any(|f| {
-
             f.blocks.iter().any(|b| {
-
                 if let Terminator::Call { func, .. } = &b.terminator {
-
                     if let Operand::Constant(_, Constant::String(name)) = func {
-
                         return name == &patched;
-
                     }
-
                 }
 
                 false
-
             })
-
         });
 
-        assert!(found, "Call should be patched to '{}'. Functions: {:?}",
-
+        assert!(
+            found,
+            "Call should be patched to '{}'. Functions: {:?}",
             patched,
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
     }
-
-
 
     #[test]
 
     fn test_i9_3_e2e_generic_wins_over_default() {
-
         // I9.3: Distinguishes generic-win from default-win in the pipeline.
 
         // When the DefaultMethod candidate wins, patch_trait_bound_calls clones
@@ -12060,17 +11601,17 @@ use crate::source_manager::FileId;
 
         "#;
 
-
-
         let (arena, root, semantic) = convert_source_and_analyze(source);
 
         let mut a2m = ArenaToMir::new(&semantic);
 
         let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
-        assert!(errors.is_empty(), "MIR generation should succeed: {:?}", errors);
-
-
+        assert!(
+            errors.is_empty(),
+            "MIR generation should succeed: {:?}",
+            errors
+        );
 
         // Exactly ONE {concrete}#{method} fn may exist: the impl method body
 
@@ -12082,54 +11623,45 @@ use crate::source_manager::FileId;
 
         let fn_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
 
-        let concrete_fn_count = fn_names.iter().filter(|n| {
+        let concrete_fn_count = fn_names
+            .iter()
+            .filter(|n| {
+                *n == &sani("قائمه#وصف")
+                    || *n == &sani("قائمة#وصف")
+                    || norm(n) == norm(&sani("قائمه#وصف"))
+            })
+            .count();
 
-            *n == &sani("قائمه#وصف") || *n == &sani("قائمة#وصف")
-
-                || norm(n) == norm(&sani("قائمه#وصف"))
-
-        }).count();
-
-        assert_eq!(concrete_fn_count, 1,
-
+        assert_eq!(
+            concrete_fn_count, 1,
             "Generic impl should win over DefaultMethod (no default MIR clone). Functions: {:?}",
-
-            fn_names);
-
-
+            fn_names
+        );
 
         // The call must still be patched (dispatch resolved via the generic impl).
 
         let patched = fns.iter().any(|f| {
-
             f.blocks.iter().any(|b| {
-
                 if let Terminator::Call { func, .. } = &b.terminator {
-
                     if let Operand::Constant(_, Constant::String(name)) = func {
-
                         return name == &sani("قائمه#وصف");
-
                     }
-
                 }
 
                 false
-
             })
-
         });
 
-        assert!(patched, "Trait-bound call should be patched to '{}'", sani("قائمه#وصف"));
-
+        assert!(
+            patched,
+            "Trait-bound call should be patched to '{}'",
+            sani("قائمه#وصف")
+        );
     }
-
-
 
     #[test]
 
     fn test_i9_3_e2e_concrete_precedence_unaffected() {
-
         // I9.3: With both a generic impl AND a concrete impl for the same trait,
 
         // the concrete impl must still win cleanly — no ambiguity error and the
@@ -12184,29 +11716,26 @@ use crate::source_manager::FileId;
 
         "#;
 
-
-
         let (arena, root, semantic) = convert_source_and_analyze(source);
-
-
 
         // Both registries must be populated.
 
-        assert!(semantic.get_trait_impls().contains_key("قابل_للوصف"),
+        assert!(
+            semantic.get_trait_impls().contains_key("قابل_للوصف"),
+            "Concrete impl should be registered"
+        );
 
-            "Concrete impl should be registered");
-
-        assert!(semantic.iter_generic_impls_legacy().iter().any(|c| c.trait_name == "قابل_للوصف"),
-
-            "Generic impl should be registered");
-
-
+        assert!(
+            semantic
+                .iter_generic_impls_legacy()
+                .iter()
+                .any(|c| c.trait_name == "قابل_للوصف"),
+            "Generic impl should be registered"
+        );
 
         let mut a2m = ArenaToMir::new(&semantic);
 
         let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
-
-
 
         // No overlapping-impl ambiguity error: ExactConcrete (rank 1) must
 
@@ -12214,70 +11743,48 @@ use crate::source_manager::FileId;
 
         assert!(errors.is_empty(), "No errors expected: {:?}", errors);
 
-
-
         // No Trait@method placeholder may remain in any call.
 
         for mir_fn in &fns {
-
             for block in &mir_fn.blocks {
-
                 if let Terminator::Call { func, .. } = &block.terminator {
-
                     if let Operand::Constant(_, Constant::String(name)) = func {
-
-                        assert!(!name.contains('@'),
-
+                        assert!(
+                            !name.contains('@'),
                             "Call should not contain '@' (unpatched Trait@method): {} in {:?}",
-
-                            name, mir_fn.name);
-
+                            name,
+                            mir_fn.name
+                        );
                     }
-
                 }
-
             }
-
         }
-
-
 
         // The trait-bound call must be patched to the concrete name.
 
         let patched = fns.iter().any(|f| {
-
             f.blocks.iter().any(|b| {
-
                 if let Terminator::Call { func, .. } = &b.terminator {
-
                     if let Operand::Constant(_, Constant::String(name)) = func {
-
                         return name == &sani("قائمه#وصف");
-
                     }
-
                 }
 
                 false
-
             })
-
         });
 
-        assert!(patched, "Trait-bound call should be patched to '{}'. Functions: {:?}",
-
+        assert!(
+            patched,
+            "Trait-bound call should be patched to '{}'. Functions: {:?}",
             sani("قائمه#وصف"),
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_1_turbofish_syntax_parse() {
-
         // I8.1: Verify the parser accepts foo::<type>(args) syntax.
 
         let source = "
@@ -12298,22 +11805,22 @@ use crate::source_manager::FileId;
 
         let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
+        let parse_crashed = errors
+            .iter()
+            .any(|e| e.contains("parse") || e.contains("تحليل"));
 
-
-        let parse_crashed = errors.iter().any(|e| e.contains("parse") || e.contains("تحليل"));
-
-        assert!(!parse_crashed, "Turbofish syntax should not cause parse errors: {:?}", errors);
+        assert!(
+            !parse_crashed,
+            "Turbofish syntax should not cause parse errors: {:?}",
+            errors
+        );
 
         assert!(fns.len() >= 1, "Should produce at least 1 function");
-
     }
-
-
 
     #[test]
 
     fn test_i8_1_generic_fn_call_with_explicit_args() {
-
         // I8.1: Verify generic function instantiation via explicit type args.
 
         // Turbofish foo::<عدد>(42) — semantic analysis may not yet map
@@ -12344,26 +11851,26 @@ use crate::source_manager::FileId;
 
         let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
-
-
         // Turbofish syntax should never cause parse errors
 
-        let parse_crashed = errors.iter().any(|e| e.contains("تحليل") || e.contains("parse"));
+        let parse_crashed = errors
+            .iter()
+            .any(|e| e.contains("تحليل") || e.contains("parse"));
 
-        assert!(!parse_crashed, "Turbofish must not cause parse errors: {:?}", errors);
+        assert!(
+            !parse_crashed,
+            "Turbofish must not cause parse errors: {:?}",
+            errors
+        );
 
         // At minimum, main() should produce a MIR function
 
         assert!(!fns.is_empty(), "Should produce at least one MIR function");
-
     }
-
-
 
     #[test]
 
     fn test_i8_1_generic_fn_call_implicit_args() {
-
         // I8.1: Verify generic function call with implicit type inference.
 
         let source = "
@@ -12376,32 +11883,29 @@ use crate::source_manager::FileId;
 
         let (arena, root, semantic) = convert_source_and_analyze(source);
 
-        assert!(!semantic.instantiation_requests.is_empty(),
-
-            "Semantic analysis should register instantiation request for foo(42)");
+        assert!(
+            !semantic.instantiation_requests.is_empty(),
+            "Semantic analysis should register instantiation request for foo(42)"
+        );
 
         let mut a2m = ArenaToMir::new(&semantic);
 
         let (fns, _errors) = a2m.generate_mir(&arena, &semantic, root);
 
-        let foo_mono = fns.iter().find(|f| {
+        let foo_mono = fns
+            .iter()
+            .find(|f| f.name.as_deref().map_or(false, |n| n.contains("foo__")));
 
-            f.name.as_deref().map_or(false, |n| n.contains("foo__"))
-
-        });
-
-        assert!(foo_mono.is_some(), "Monomorphized 'foo' should exist. Functions: {:?}",
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
+        assert!(
+            foo_mono.is_some(),
+            "Monomorphized 'foo' should exist. Functions: {:?}",
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_2_type_substitution_nested() {
-
         // I8.2: Verify substitute_type_vars_in_type handles all ShahinType variants.
 
         let source = "
@@ -12422,25 +11926,23 @@ use crate::source_manager::FileId;
 
         let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
-        assert!(errors.is_empty() || errors.iter().any(|e| e.contains("غير")),
-
-            "Unexpected errors: {:?}", errors);
-
+        assert!(
+            errors.is_empty() || errors.iter().any(|e| e.contains("غير")),
+            "Unexpected errors: {:?}",
+            errors
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_3_trait_bound_accepts_valid_impl() {
-
         // I8.3: Verify trait bounds check passes when concrete type satisfies bounds.
 
         let source = "
 
             صفة قابل_للطباعة { دالة اطبع() }
 
-            بناء نقطة { }
+            هيكل نقطة { }
 
             تطبيق قابل_للطباعة لـ نقطة { دالة اطبع() { } }
 
@@ -12454,28 +11956,30 @@ use crate::source_manager::FileId;
 
         // Verify the semantic analysis recognized the generic call
 
-        assert!(!semantic.instantiation_requests.is_empty(),
-
-            "Semantic should register instantiation for foo(نقطة)");
+        assert!(
+            !semantic.instantiation_requests.is_empty(),
+            "Semantic should register instantiation for foo(نقطة)"
+        );
 
         let mut a2m = ArenaToMir::new(&semantic);
 
         let (_fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
-        let bound_errors = errors.iter().filter(|e| e.contains("القيود") || e.contains("لا يحقق")).count();
+        let bound_errors = errors
+            .iter()
+            .filter(|e| e.contains("القيود") || e.contains("لا يحقق"))
+            .count();
 
-        assert!(bound_errors == 0,
-
-            "No bound errors expected since نقطة implements قابل_للطباعة: {:?}", errors);
-
+        assert!(
+            bound_errors == 0,
+            "No bound errors expected since نقطة implements قابل_للطباعة: {:?}",
+            errors
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_3_trait_bound_verification_works() {
-
         // I8.3: Verify trait bound verification in arena_to_mir.
 
         // Uses a simple generic function that gets instantiated.
@@ -12484,7 +11988,7 @@ use crate::source_manager::FileId;
 
             صفة قابل_للطباعة { دالة اطبع() }
 
-            بناء نقطة { }
+            هيكل نقطة { }
 
             تطبيق قابل_للطباعة لـ نقطة { دالة اطبع() { } }
 
@@ -12505,17 +12009,13 @@ use crate::source_manager::FileId;
         let (_fns, _errors) = a2m.generate_mir(&arena, &semantic, root);
 
         // Test passes if no panic occurs during bound verification
-
     }
-
-
 
     /// Direct unit test for verify_trait_bounds_for_instantiation
 
     #[test]
 
     fn test_i8_3_trait_bound_verify_function() {
-
         // Test that verify_trait_bounds_for_instantiation logic works
 
         // by examining the existing working test infrastructure
@@ -12524,7 +12024,7 @@ use crate::source_manager::FileId;
 
             صفة قابل_للطباعة { دالة اطبع() }
 
-            بناء نقطة { }
+            هيكل نقطة { }
 
             تطبيق قابل_للطباعة لـ نقطة { دالة اطبع() { } }
 
@@ -12538,18 +12038,15 @@ use crate::source_manager::FileId;
 
         let (_arena, _root, semantic) = convert_source_and_analyze(source);
 
-        assert!(semantic.lookup_generic_function_legacy("foo").is_some(),
-
-            "foo should be registered as a generic function");
-
+        assert!(
+            semantic.lookup_generic_function_legacy("foo").is_some(),
+            "foo should be registered as a generic function"
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_4_instance_cache_dedup_identical_calls() {
-
         // I8.4: Verify instance cache prevents duplicate monomorphization.
 
         let source = "
@@ -12570,26 +12067,22 @@ use crate::source_manager::FileId;
 
         a2m.generate_mir(&arena, &semantic, root);
 
-
-
-        let foo_entries = a2m.instantiation_cache.keys()
-
+        let foo_entries = a2m
+            .instantiation_cache
+            .keys()
             .filter(|k| k.starts_with("foo"))
-
             .count();
 
-        assert!(foo_entries <= 1, "Instance cache should dedup foo<عدد> (called twice). Foo entries: {}",
-
-            foo_entries);
-
+        assert!(
+            foo_entries <= 1,
+            "Instance cache should dedup foo<عدد> (called twice). Foo entries: {}",
+            foo_entries
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_5_queue_produces_monomorphized_functions() {
-
         // I8.5: Verify the work queue produces monomorphized functions.
 
         let source = "
@@ -12606,30 +12099,27 @@ use crate::source_manager::FileId;
 
         let (fns, _errors) = a2m.generate_mir(&arena, &semantic, root);
 
+        let foo_fn = fns
+            .iter()
+            .find(|f| f.name.as_deref().map_or(false, |n| n.contains("foo__")));
 
-
-        let foo_fn = fns.iter().find(|f| {
-
-            f.name.as_deref().map_or(false, |n| n.contains("foo__"))
-
-        });
-
-        assert!(foo_fn.is_some(), "Monomorphized foo should exist: {:?}",
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
+        assert!(
+            foo_fn.is_some(),
+            "Monomorphized foo should exist: {:?}",
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
 
         let foo = foo_fn.unwrap();
 
-        assert!(foo.blocks.len() >= 1, "Monomorphized foo should have blocks");
-
+        assert!(
+            foo.blocks.len() >= 1,
+            "Monomorphized foo should have blocks"
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_5_queue_multiple_instantiations() {
-
         // I8.5: Verify queue handles multiple type instantiations of same fn.
 
         let source = "
@@ -12646,24 +12136,21 @@ use crate::source_manager::FileId;
 
         let (fns, _errors) = a2m.generate_mir(&arena, &semantic, root);
 
-        let foo_fns: Vec<_> = fns.iter().filter(|f| {
+        let foo_fns: Vec<_> = fns
+            .iter()
+            .filter(|f| f.name.as_deref().map_or(false, |n| n.contains("foo__")))
+            .collect();
 
-            f.name.as_deref().map_or(false, |n| n.contains("foo__"))
-
-        }).collect();
-
-        assert!(!foo_fns.is_empty(), "Should have foo instantiations: {:?}",
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
+        assert!(
+            !foo_fns.is_empty(),
+            "Should have foo instantiations: {:?}",
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_6_graph_tracks_dependency_edges() {
-
         // I8.6: Verify the dependency graph records edges.
 
         let source = "
@@ -12682,20 +12169,16 @@ use crate::source_manager::FileId;
 
         a2m.generate_mir(&arena, &semantic, root);
 
-
-
-        assert!(a2m.instance_graph.edges.len() >= 1,
-
-            "Graph should have nodes. Keys: {:?}", a2m.instance_graph.edges.keys().collect::<Vec<_>>());
-
+        assert!(
+            a2m.instance_graph.edges.len() >= 1,
+            "Graph should have nodes. Keys: {:?}",
+            a2m.instance_graph.edges.keys().collect::<Vec<_>>()
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_6_topological_sort_no_cycle() {
-
         // I8.6: Verify topological sort succeeds for acyclic graph.
 
         let mut graph = GenericInstanceGraph::new();
@@ -12712,18 +12195,16 @@ use crate::source_manager::FileId;
 
         let sorted = sorted.unwrap();
 
-        assert!(sorted.iter().position(|n| n == "a") < sorted.iter().position(|n| n == "c"),
-
-            "'a' should come before 'c' in topological order: {:?}", sorted);
-
+        assert!(
+            sorted.iter().position(|n| n == "a") < sorted.iter().position(|n| n == "c"),
+            "'a' should come before 'c' in topological order: {:?}",
+            sorted
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_6_cycle_detection_rejects_cycles() {
-
         // I8.6: Verify cycle detection works.
 
         let mut graph = GenericInstanceGraph::new();
@@ -12735,15 +12216,11 @@ use crate::source_manager::FileId;
         graph.add_dependency("b", "a");
 
         assert!(graph.has_cycle(&nodes), "Graph with a→b→a should be cyclic");
-
     }
-
-
 
     #[test]
 
     fn test_i8_e2e_identity_fn_round_trip() {
-
         // I8 E2E: Full round-trip of generic identity function.
 
         let source = "
@@ -12760,28 +12237,20 @@ use crate::source_manager::FileId;
 
         let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
+        let id_fn = fns
+            .iter()
+            .find(|f| f.name.as_deref().map_or(false, |n| n.contains("identity")));
 
-
-        let id_fn = fns.iter().find(|f| {
-
-            f.name.as_deref().map_or(false, |n| n.contains("identity"))
-
-        });
-
-        assert!(id_fn.is_some() || errors.iter().any(|e| e.contains("غير")),
-
+        assert!(
+            id_fn.is_some() || errors.iter().any(|e| e.contains("غير")),
             "identity should be instantiated or expected error. Functions: {:?}",
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
     }
-
-
 
     #[test]
 
     fn test_i8_e2e_multi_param_generic_fn() {
-
         // I8 E2E: Generic function with two type parameters.
 
         let source = "
@@ -12798,23 +12267,16 @@ use crate::source_manager::FileId;
 
         let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
 
+        let pair_fn = fns
+            .iter()
+            .find(|f| f.name.as_deref().map_or(false, |n| n.contains("pair__")));
 
-
-        let pair_fn = fns.iter().find(|f| {
-
-            f.name.as_deref().map_or(false, |n| n.contains("pair__"))
-
-        });
-
-        assert!(pair_fn.is_some() || errors.iter().any(|e| e.contains("عام")),
-
+        assert!(
+            pair_fn.is_some() || errors.iter().any(|e| e.contains("عام")),
             "pair should be instantiated or expected error. Names: {:?}",
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
     }
-
-
 
     // ══════════════════════════════════════════════════════════════════
 
@@ -12822,14 +12284,10 @@ use crate::source_manager::FileId;
 
     // ══════════════════════════════════════════════════════════════════
 
-
-
     #[test]
-
     #[cfg(debug_assertions)]
 
     fn test_i8_7_stats_counters_increment() {
-
         // Verify compiler instrumentation counters work for a generic fn call.
 
         let source = "
@@ -12848,38 +12306,39 @@ use crate::source_manager::FileId;
 
         let stats = a2m.finalize_stats();
 
-
-
         // At least one generic instance should have been created
 
-        assert!(stats.instances_created >= 1,
+        assert!(
+            stats.instances_created >= 1,
+            "Should have created at least 1 generic instance, got {}",
+            stats.instances_created
+        );
 
-            "Should have created at least 1 generic instance, got {}", stats.instances_created);
+        assert!(
+            stats.queue_pushes >= 1,
+            "Should have at least 1 queue push, got {}",
+            stats.queue_pushes
+        );
 
-        assert!(stats.queue_pushes >= 1,
-
-            "Should have at least 1 queue push, got {}", stats.queue_pushes);
-
-        assert!(stats.queue_pops >= 1,
-
-            "Should have at least 1 queue pop, got {}", stats.queue_pops);
+        assert!(
+            stats.queue_pops >= 1,
+            "Should have at least 1 queue pop, got {}",
+            stats.queue_pops
+        );
 
         // Cache: first call = miss, no repeated call = no hit in this case
 
-        assert!(stats.cache_misses >= 1,
-
-            "Should have at least 1 cache miss, got {}", stats.cache_misses);
-
+        assert!(
+            stats.cache_misses >= 1,
+            "Should have at least 1 cache miss, got {}",
+            stats.cache_misses
+        );
     }
 
-
-
     #[test]
-
     #[cfg(debug_assertions)]
 
     fn test_i8_7_stats_cache_hit_detected() {
-
         // Verify cache hit counter increments when same generic is called twice.
 
         let source = "
@@ -12898,38 +12357,35 @@ use crate::source_manager::FileId;
 
         let stats = a2m.finalize_stats();
 
-
-
         // First foo(1) = miss, second foo(2) = hit (both are foo<عدد>)
 
-        assert!(stats.cache_hits >= 1,
+        assert!(
+            stats.cache_hits >= 1,
+            "Should have at least 1 cache hit for repeated foo<عدد>, got {}",
+            stats.cache_hits
+        );
 
-            "Should have at least 1 cache hit for repeated foo<عدد>, got {}", stats.cache_hits);
-
-        assert!(stats.cache_misses >= 1,
-
-            "Should have at least 1 cache miss for first call, got {}", stats.cache_misses);
+        assert!(
+            stats.cache_misses >= 1,
+            "Should have at least 1 cache miss for first call, got {}",
+            stats.cache_misses
+        );
 
         // Only one instance created for foo<عدد>
 
-        let foo_count = a2m.instantiation_cache.keys()
-
+        let foo_count = a2m
+            .instantiation_cache
+            .keys()
             .filter(|k| k.starts_with("foo"))
-
             .count();
 
         assert_eq!(foo_count, 1, "Only one foo<عدد> entry expected");
-
     }
 
-
-
     #[test]
-
     #[cfg(debug_assertions)]
 
     fn test_i8_7_stats_dep_graph_counts() {
-
         // Verify dependency graph node/edge counts.
 
         let source = "
@@ -12950,24 +12406,24 @@ use crate::source_manager::FileId;
 
         let stats = a2m.finalize_stats();
 
-
-
-        assert!(stats.dep_graph_nodes >= 1, "Should have dep graph nodes, got {}", stats.dep_graph_nodes);
+        assert!(
+            stats.dep_graph_nodes >= 1,
+            "Should have dep graph nodes, got {}",
+            stats.dep_graph_nodes
+        );
 
         // If foo calls bar and both are instantiated, there may be an edge
 
-        assert!(stats.dep_graph_nodes <= stats.dep_graph_nodes + 1, "Edge count sanity check");
-
+        assert!(
+            stats.dep_graph_nodes <= stats.dep_graph_nodes + 1,
+            "Edge count sanity check"
+        );
     }
 
-
-
     #[test]
-
     #[cfg(debug_assertions)]
 
     fn test_i8_7_stats_max_queue_depth() {
-
         // Verify max queue depth is tracked.
 
         let source = "
@@ -12986,21 +12442,16 @@ use crate::source_manager::FileId;
 
         let stats = a2m.finalize_stats();
 
-
-
         // Multiple calls to foo with same type — queue depth should be at least 1
 
-        assert!(stats.max_queue_depth >= 1,
-
-            "Max queue depth should be >= 1, got {}", stats.max_queue_depth);
-
+        assert!(
+            stats.max_queue_depth >= 1,
+            "Max queue depth should be >= 1, got {}",
+            stats.max_queue_depth
+        );
     }
 
-
-
     // ── I9 — Specialization: Default Impl Override Dispatch ──────────────
-
-
 
     /// I9.1: Partial impl — struct overrides one method, falls back to the
 
@@ -13011,7 +12462,6 @@ use crate::source_manager::FileId;
     #[test]
 
     fn test_i9_1_specialization_partial_impl_per_method() {
-
         let source = "
 
             صفة قابل_للوصف {
@@ -13058,73 +12508,53 @@ use crate::source_manager::FileId;
 
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
-
-
         // The overridden method resolves to the explicit impl (عدد#اسم).
 
         let override_name = sani("عدد#اسم");
 
-        let concrete_override = fns.iter().any(|f| {
+        let concrete_override = fns
+            .iter()
+            .any(|f| f.name.as_deref() == Some(override_name.as_str()));
 
-            f.name.as_deref() == Some(override_name.as_str())
-
-        });
-
-        assert!(concrete_override,
-
+        assert!(
+            concrete_override,
             "{} (explicit override) must exist. Names: {:?}",
-
             override_name,
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
 
         // The non-overridden method falls back to the default MIR (عدد#وصف).
 
         let default_name = sani("عدد#وصف");
 
-        let default_clone = fns.iter().any(|f| {
+        let default_clone = fns
+            .iter()
+            .any(|f| f.name.as_deref() == Some(default_name.as_str()));
 
-            f.name.as_deref() == Some(default_name.as_str())
-
-        });
-
-        assert!(default_clone,
-
+        assert!(
+            default_clone,
             "{} (default MIR clone) must exist. Names: {:?}",
-
             default_name,
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
 
         // No '@' placeholders remain in any call.
 
         for mir_fn in &fns {
-
             for block in &mir_fn.blocks {
-
                 if let Terminator::Call { ref func, .. } = block.terminator {
-
                     if let Operand::Constant(_, Constant::String(ref name)) = func {
-
-                        assert!(!name.contains('@'),
-
-                            "Call should not contain '@': {} in function {:?}", name, mir_fn.name);
-
+                        assert!(
+                            !name.contains('@'),
+                            "Call should not contain '@': {} in function {:?}",
+                            name,
+                            mir_fn.name
+                        );
                     }
-
                 }
-
             }
-
         }
-
     }
-
-
 
     /// I9.1: Concrete impl must always win over the default method, regardless
 
@@ -13133,7 +12563,6 @@ use crate::source_manager::FileId;
     #[test]
 
     fn test_i9_1_specialization_concrete_wins_over_default() {
-
         let source = "
 
             صفة قابل_للوصف {
@@ -13164,37 +12593,28 @@ use crate::source_manager::FileId;
 
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
-
-
         // The explicit impl method exists (عدد#وصف from override).
 
         let override_name = sani("عدد#وصف");
 
-        let override_fn = fns.iter().find(|f| {
+        let override_fn = fns
+            .iter()
+            .find(|f| f.name.as_deref() == Some(override_name.as_str()));
 
-            f.name.as_deref() == Some(override_name.as_str())
-
-        });
-
-        assert!(override_fn.is_some(),
-
+        assert!(
+            override_fn.is_some(),
             "Explicit override {} should exist. Names: {:?}",
-
             override_name,
-
-            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
-
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
 
         // The default MIR must be preserved (still in default_trait_mirs).
 
-        assert!(a2m.default_trait_mirs.contains_key("قابل_للوصف@وصف"),
-
-            "Default MIR should be preserved for default use");
-
+        assert!(
+            a2m.default_trait_mirs.contains_key("قابل_للوصف@وصف"),
+            "Default MIR should be preserved for default use"
+        );
     }
-
-
 
     /// I9.1: Three-method trait with mixed dispatch — 2 overridden + 1 default,
 
@@ -13203,7 +12623,6 @@ use crate::source_manager::FileId;
     #[test]
 
     fn test_i9_1_specialization_multi_method_mixed_dispatch() {
-
         let source = "
 
             صفة قابل_للوصف {
@@ -13252,57 +12671,47 @@ use crate::source_manager::FileId;
 
         assert!(errors.is_empty(), "Errors: {:?}", errors);
 
-
-
         // Overridden: عدد#اسم and عدد#تصنيف
 
         for expected in [sani("عدد#اسم"), sani("عدد#تصنيف")] {
-
-            assert!(fns.iter().any(|f| f.name.as_deref() == Some(expected.as_str())),
-
+            assert!(
+                fns.iter()
+                    .any(|f| f.name.as_deref() == Some(expected.as_str())),
                 "{} should exist as explicit override. Names: {:?}",
-
-                expected, fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
+                expected,
+                fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+            );
         }
 
         // Default: عدد#وصف
 
         let default_name = sani("عدد#وصف");
 
-        assert!(fns.iter().any(|f| f.name.as_deref() == Some(default_name.as_str())),
-
+        assert!(
+            fns.iter()
+                .any(|f| f.name.as_deref() == Some(default_name.as_str())),
             "{} should exist as default MIR clone. Names: {:?}",
-
-            default_name, fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
-
-
+            default_name,
+            fns.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+        );
 
         // No '@' placeholders remain in any call.
 
         for mir_fn in &fns {
-
             for block in &mir_fn.blocks {
-
                 if let Terminator::Call { ref func, .. } = block.terminator {
-
                     if let Operand::Constant(_, Constant::String(ref name)) = func {
-
-                        assert!(!name.contains('@'),
-
-                            "Call should not contain '@': {} in function {:?}", name, mir_fn.name);
-
+                        assert!(
+                            !name.contains('@'),
+                            "Call should not contain '@': {} in function {:?}",
+                            name,
+                            mir_fn.name
+                        );
                     }
-
                 }
-
             }
-
         }
-
     }
-
-
 
     /// I9.1: Dispatch determinism — two independent compiles of the same program
 
@@ -13313,7 +12722,6 @@ use crate::source_manager::FileId;
     #[test]
 
     fn test_i9_1_specialization_dispatch_deterministic() {
-
         let source = "
 
             صفة قابل_للوصف {
@@ -13341,7 +12749,6 @@ use crate::source_manager::FileId;
         ";
 
         let resolve_calls = |source: &str| -> Vec<String> {
-
             let (arena, root, semantic) = convert_source_and_analyze(source);
 
             let mut a2m = ArenaToMir::new(&semantic);
@@ -13353,36 +12760,28 @@ use crate::source_manager::FileId;
             let mut calls: Vec<String> = Vec::new();
 
             for mir_fn in &fns {
-
                 for block in &mir_fn.blocks {
-
                     if let Terminator::Call { ref func, .. } = block.terminator {
-
                         if let Operand::Constant(_, Constant::String(ref name)) = func {
-
                             calls.push(name.clone());
-
                         }
-
                     }
-
                 }
-
             }
 
             calls.sort();
 
             calls
-
         };
-
-
 
         let first = resolve_calls(source);
 
         let second = resolve_calls(source);
 
-        assert_eq!(first, second, "Specialization dispatch must be deterministic");
+        assert_eq!(
+            first, second,
+            "Specialization dispatch must be deterministic"
+        );
 
         // Both concrete impls must be used: عدد#اسم and نص#اسم (sanitized call targets).
 
@@ -13390,22 +12789,25 @@ use crate::source_manager::FileId;
 
         let call_نص = sani("نص#اسم");
 
-        assert!(first.iter().any(|c| c == &call_عدد), "{} missing: {:?}", call_عدد, first);
+        assert!(
+            first.iter().any(|c| c == &call_عدد),
+            "{} missing: {:?}",
+            call_عدد,
+            first
+        );
 
-        assert!(first.iter().any(|c| c == &call_نص), "{} missing: {:?}", call_نص, first);
-
+        assert!(
+            first.iter().any(|c| c == &call_نص),
+            "{} missing: {:?}",
+            call_نص,
+            first
+        );
     }
-
-
 
     // ── I9.2 Phase A: candidate pipeline tests ──────────────────────
 
-
-
     fn candidate(rank: CandidateRank, mir_name: &str) -> Candidate {
-
         Candidate {
-
             rank,
 
             mir_name: mir_name.to_string(),
@@ -13413,53 +12815,34 @@ use crate::source_manager::FileId;
             source: CandidateSource::ConcreteImpl,
 
             declared_at: 0,
-
         }
-
     }
-
-
 
     #[test]
 
     fn test_i9_2_rank_order_prioritizes_exact_concrete() {
-
         let ranked = rank_candidates(vec![
-
             candidate(CandidateRank::DefaultMethod, &sani("عدد#اسم")),
-
             candidate(CandidateRank::ExactConcrete, &sani("عدد#اسم")),
-
         ]);
 
         assert_eq!(ranked[0].rank, CandidateRank::ExactConcrete);
 
         assert_eq!(ranked[1].rank, CandidateRank::DefaultMethod);
-
     }
-
-
 
     #[test]
 
     fn test_i9_2_rank_order_full_chain() {
-
         let desired = [
-
             CandidateRank::ExactConcrete,
-
             CandidateRank::ConcreteWithSatisfiedBounds,
-
             CandidateRank::MoreSpecializedGeneric,
-
             CandidateRank::LessSpecializedGeneric,
-
             CandidateRank::DefaultMethod,
-
         ];
 
         let mut candidates: Vec<Candidate> =
-
             desired.iter().map(|r| candidate(*r, "عدد#اسم")).collect();
 
         candidates.reverse();
@@ -13469,23 +12852,16 @@ use crate::source_manager::FileId;
         let got: Vec<CandidateRank> = ranked.iter().map(|c| c.rank).collect();
 
         assert_eq!(got, desired.to_vec());
-
     }
-
-
 
     #[test]
 
     fn test_i9_2_rank_order_is_deterministic() {
-
         // Same ranks → sorted by declared_at, then mir_name (never HashMap order).
 
         let candidates = vec![
-
             candidate(CandidateRank::DefaultMethod, "b"),
-
             candidate(CandidateRank::DefaultMethod, "a"),
-
         ];
 
         let first = rank_candidates(candidates.clone());
@@ -13497,87 +12873,56 @@ use crate::source_manager::FileId;
         assert_eq!(first[0].mir_name, "a");
 
         assert_eq!(first[1].mir_name, "b");
-
     }
-
-
 
     #[test]
 
     fn test_i9_2_select_winner_unique() {
-
         let winner = select_winner(vec![candidate(CandidateRank::ExactConcrete, "a")]);
 
         assert!(matches!(winner, Ok(c) if c.mir_name == "a"));
-
     }
-
-
 
     #[test]
 
     fn test_i9_2_select_winner_ambiguous_tie() {
-
         let err = select_winner(vec![
-
             candidate(CandidateRank::ExactConcrete, "a"),
-
             candidate(CandidateRank::ExactConcrete, "b"),
-
         ]);
 
         assert!(
-
             matches!(err, Err(SelectionError::Ambiguous { count: 2, ref names, .. }) if names.len() == 2),
-
             "Expected Ambiguous, got {:?}",
-
             err
-
         );
-
     }
-
-
 
     #[test]
 
     fn test_i9_2_select_winner_lower_rank_loses_tie_ignored() {
-
         // Two DefaultMethod candidates but one ExactConcrete → concrete wins, no ambiguity.
 
         let ranked = rank_candidates(vec![
-
             candidate(CandidateRank::DefaultMethod, "a"),
-
             candidate(CandidateRank::DefaultMethod, "b"),
-
             candidate(CandidateRank::ExactConcrete, "c"),
-
         ]);
 
         let winner = select_winner(ranked);
 
         assert!(matches!(winner, Ok(c) if c.mir_name == "c"));
-
     }
-
-
 
     #[test]
 
     fn test_i9_2_select_winner_no_candidates() {
-
         assert_eq!(select_winner(vec![]), Err(SelectionError::NoCandidates));
-
     }
-
-
 
     #[test]
 
     fn test_i9_2_default_provider_finds_default() {
-
         let mut default_mirs = HashMap::new();
 
         default_mirs.insert("قابل_للوصف@اسم".to_string(), MirFunction::default());
@@ -13593,42 +12938,37 @@ use crate::source_manager::FileId;
         assert_eq!(cands[0].source, CandidateSource::DefaultMethod);
 
         assert_eq!(cands[0].mir_name, sani("عدد#اسم"));
-
     }
-
-
 
     #[test]
 
     fn test_i9_2_composite_provider_concrete_beats_default() {
-
         use crate::trait_checker::ImplOrigin;
 
         let mut registry: crate::trait_checker::TraitImplRegistry = HashMap::new();
 
         let mut methods = HashMap::new();
 
-        methods.insert("اسم".to_string(), (Vec::<ShahinType>::new(), ShahinType::Str));
+        methods.insert(
+            "اسم".to_string(),
+            (Vec::<ShahinType>::new(), ShahinType::Str),
+        );
 
         registry
-
             .entry("قابل_للوصف".to_string())
-
             .or_default()
-
             .insert("عدد".to_string(), (ImplOrigin::Local, methods));
 
         let mut default_mirs = HashMap::new();
 
         default_mirs.insert("قابل_للوصف@اسم".to_string(), MirFunction::default());
 
-
-
         let registry_provider = ConcreteCandidateProvider::new(&registry);
 
         let default_provider = DefaultMethodProvider::new(&default_mirs);
 
-        let composite = CompositeCandidateProvider::new(vec![&registry_provider, &default_provider]);
+        let composite =
+            CompositeCandidateProvider::new(vec![&registry_provider, &default_provider]);
 
         let ranked = rank_candidates(composite.collect_candidates("قابل_للوصف", "عدد", "اسم"));
 
@@ -13639,8 +12979,129 @@ use crate::source_manager::FileId;
         assert_eq!(winner.rank, CandidateRank::ExactConcrete);
 
         assert_eq!(winner.mir_name, sani("عدد#اسم"));
-
     }
 
+    // ── B3/B5: arena split-borrow dereference + storage-marker balance ──
+
+    /// B3: a source-level `*p` arrives as `Node::PrefixExpression` with the
+    /// `*` operator. It must lower to a real `Rvalue::Dereference`; returning
+    /// the pointer operand unchanged made the split-borrow probe print the raw
+    /// address twice instead of `1, 2`.
+    #[test]
+    fn split_borrow_deref_lowers_to_a_real_dereference() {
+        let source = r#"
+هيكل زوج {
+    أ: عدد
+    ب: عدد
 }
 
+دالة اختبار_الاقتراض_المقسم() {
+    متغير ز = زوج { أ: 1، ب: 2 }
+    متغير م1 = &ز.أ
+    متغير م2 = &ز.ب
+    اطبع_عدد(*م1)
+    اطبع_عدد(*م2)
+}
+"#;
+
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        assert!(semantic.valid, "{:?}", semantic.diagnostics);
+
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        let func = fns
+            .iter()
+            .find(|f| f.name.as_deref() == Some("اختبار_الاقتراض_المقسم"))
+            .expect("split-borrow function must be lowered");
+
+        // Every `deref` destination local.
+        let deref_dests: std::collections::HashSet<LocalId> = func
+            .blocks
+            .iter()
+            .flat_map(|b| &b.instructions)
+            .filter_map(|i| match i {
+                Instruction::Assign(place, Rvalue::Dereference(..)) => Some(place.local()),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(
+            deref_dests.len(),
+            2,
+            "both `*م1` and `*م2` must lower to a real dereference"
+        );
+
+        // Each `print_i64` call must consume a deref result, never the raw
+        // reference local.
+        let print_args: Vec<LocalId> = func
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.terminator {
+                Terminator::Call { args, .. } => args.first().map(|op| match op {
+                    Operand::Copy(_, p) | Operand::Move(_, p) => Some(p.local()),
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+
+        assert_eq!(print_args.len(), 2, "two print calls expected");
+        for arg in print_args {
+            assert!(
+                deref_dests.contains(&arg),
+                "print argument local {arg} must be the result of a dereference"
+            );
+        }
+    }
+
+    /// B5: every emitted `StorageDead` must be paired with a `StorageLive`.
+    /// Expression temporaries are assigned without a `StorageLive`; the LIFO
+    /// sweep must not close a local that was never opened.
+    #[test]
+    fn temporary_locals_keep_storage_markers_balanced() {
+        let source = r#"
+هيكل زوج {
+    أ: عدد
+    ب: عدد
+}
+
+دالة اختبار_الاقتراض_المقسم() {
+    متغير ز = زوج { أ: 1، ب: 2 }
+    متغير م1 = &ز.أ
+    متغير م2 = &ز.ب
+    اطبع_عدد(*م1)
+    اطبع_عدد(*م2)
+}
+"#;
+
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        assert!(semantic.valid, "{:?}", semantic.diagnostics);
+
+        let mut a2m = ArenaToMir::new(&semantic);
+        let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "{errors:?}");
+
+        for func in &fns {
+            let live = func
+                .blocks
+                .iter()
+                .flat_map(|b| &b.instructions)
+                .filter(|i| matches!(i, Instruction::StorageLive(_)))
+                .count();
+            let dead = func
+                .blocks
+                .iter()
+                .flat_map(|b| &b.instructions)
+                .filter(|i| matches!(i, Instruction::StorageDead(_)))
+                .count();
+            assert_eq!(
+                live, dead,
+                "function {:?} has unbalanced storage markers: live={live} dead={dead}",
+                func.name
+            );
+        }
+    }
+}

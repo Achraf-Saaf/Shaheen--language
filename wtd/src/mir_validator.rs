@@ -26,7 +26,7 @@
 //! - الملكية محفوظة
 
 use crate::mir::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// نتيجة التحقق من صحة MIR
 #[derive(Debug, Clone)]
@@ -128,7 +128,12 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
             for &l in &all_locals {
                 if l >= mir.locals.len() {
                     errors.push(MirValidationError {
-                        message: format!("Block {} references local {} but only {} locals declared", i, l, mir.locals.len()),
+                        message: format!(
+                            "Block {} references local {} but only {} locals declared",
+                            i,
+                            l,
+                            mir.locals.len()
+                        ),
                         block: Some(i),
                         instruction: Some(j),
                     });
@@ -139,7 +144,12 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
         for &l in &op_locals {
             if l >= mir.locals.len() {
                 errors.push(MirValidationError {
-                    message: format!("Block {} terminator references local {} but only {} locals declared", i, l, mir.locals.len()),
+                    message: format!(
+                        "Block {} terminator references local {} but only {} locals declared",
+                        i,
+                        l,
+                        mir.locals.len()
+                    ),
                     block: Some(i),
                     instruction: None,
                 });
@@ -155,7 +165,10 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
     for (i, _) in mir.blocks.iter().enumerate() {
         if !reachable.contains(&i) {
             if i != mir.entry {
-                warnings.push(format!("Block {} is dead (unreachable from entry {})", i, mir.entry));
+                warnings.push(format!(
+                    "Block {} is dead (unreachable from entry {})",
+                    i, mir.entry
+                ));
             }
         }
     }
@@ -163,7 +176,11 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
     // 6. كتلة الدخول يجب أن تكون موجودة
     if mir.entry >= mir.blocks.len() {
         errors.push(MirValidationError {
-            message: format!("Entry block {} out of range (only {} blocks)", mir.entry, mir.blocks.len()),
+            message: format!(
+                "Entry block {} out of range (only {} blocks)",
+                mir.entry,
+                mir.blocks.len()
+            ),
             block: None,
             instruction: None,
         });
@@ -173,15 +190,18 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
     if summary.storage_live_count != summary.storage_dead_count {
         warnings.push(format!(
             "StorageLive count ({}) differs from StorageDead count ({})",
-            summary.storage_live_count,
-            summary.storage_dead_count,
+            summary.storage_live_count, summary.storage_dead_count,
         ));
     }
 
     // 8. فحص الـ param_count
     if mir.param_count > mir.locals.len() {
         errors.push(MirValidationError {
-            message: format!("param_count {} exceeds locals count {}", mir.param_count, mir.locals.len()),
+            message: format!(
+                "param_count {} exceeds locals count {}",
+                mir.param_count,
+                mir.locals.len()
+            ),
             block: None,
             instruction: None,
         });
@@ -240,14 +260,21 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
     // 16. Call signature consistency — destination place must reference a valid local
     //     and return_type must be present when destination is present
     for (block_idx, block) in mir.blocks.iter().enumerate() {
-        if let Terminator::Call { destination, return_type, args, .. } = &block.terminator {
+        if let Terminator::Call {
+            destination,
+            return_type,
+            args,
+            ..
+        } = &block.terminator
+        {
             if let Some((place, dest_block)) = destination {
                 // destination block must be valid
                 if *dest_block >= mir.blocks.len() {
                     errors.push(MirValidationError {
                         message: format!(
                             "Call destination block {} is out of range ({} blocks)",
-                            dest_block, mir.blocks.len()
+                            dest_block,
+                            mir.blocks.len()
                         ),
                         block: Some(block_idx),
                         instruction: None,
@@ -259,7 +286,8 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
                         errors.push(MirValidationError {
                             message: format!(
                                 "Call destination local {} is out of range ({} locals)",
-                                local, mir.locals.len()
+                                local,
+                                mir.locals.len()
                             ),
                             block: Some(block_idx),
                             instruction: None,
@@ -297,12 +325,14 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
             }
             // Return value local must exist
             if let Operand::Copy(_, Place::Local { local, .. })
-            | Operand::Move(_, Place::Local { local, .. }) = op {
+            | Operand::Move(_, Place::Local { local, .. }) = op
+            {
                 if *local >= mir.locals.len() {
                     errors.push(MirValidationError {
                         message: format!(
                             "Return value local {} is out of range ({} locals)",
-                            local, mir.locals.len()
+                            local,
+                            mir.locals.len()
                         ),
                         block: Some(block_idx),
                         instruction: None,
@@ -324,24 +354,34 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
 
 /// فحص كل دوال MIR وإرجاع تقرير
 pub fn validate_all_mir(functions: &[MirFunction]) -> Vec<(Option<String>, MirValidationResult)> {
-    functions.iter().map(|f| {
-        let name = f.name.clone();
-        let result = validate_mir_function(f);
-        (name, result)
-    }).collect()
+    functions
+        .iter()
+        .map(|f| {
+            let name = f.name.clone();
+            let result = validate_mir_function(f);
+            (name, result)
+        })
+        .collect()
 }
 
 // ── دوال مساعدة ──────────────────────────────────────────────
 
-fn terminator_targets(term: &Terminator) -> Vec<BlockId> {
+pub(crate) fn terminator_targets(term: &Terminator) -> Vec<BlockId> {
     match term {
         Terminator::Goto(t) => vec![*t],
-        Terminator::SwitchInt { targets, otherwise, .. } => {
+        Terminator::SwitchInt {
+            targets, otherwise, ..
+        } => {
             let mut v: Vec<_> = targets.iter().map(|(_, t)| *t).collect();
             v.push(*otherwise);
             v
         }
-        Terminator::Call { target, unwind, destination, .. } => {
+        Terminator::Call {
+            target,
+            unwind,
+            destination,
+            ..
+        } => {
             let mut v = vec![*target, *unwind];
             if let Some((_, dest)) = destination {
                 v.push(*dest);
@@ -351,21 +391,34 @@ fn terminator_targets(term: &Terminator) -> Vec<BlockId> {
         Terminator::Return { .. } => vec![],
         Terminator::Unreachable => vec![],
         Terminator::DropAndContinue(_, t) => vec![*t],
-        Terminator::Throw { catch_block, cleanup_block, .. } => vec![*catch_block, *cleanup_block],
+        Terminator::Throw {
+            catch_block,
+            cleanup_block,
+            ..
+        } => vec![*catch_block, *cleanup_block],
         Terminator::TailCall { .. } => vec![],
         Terminator::Yield { resume, drop, .. } => {
             let mut v = vec![*resume];
-            if let Some(d) = drop { v.push(*d); }
+            if let Some(d) = drop {
+                v.push(*d);
+            }
             v
         }
         Terminator::InlineAsm { target, unwind, .. } => {
             let mut v = vec![*target];
-            if let Some(u) = unwind { v.push(*u); }
+            if let Some(u) = unwind {
+                v.push(*u);
+            }
             v
         }
-        Terminator::CoroutineDrop { continue_target, unwind_target } => {
+        Terminator::CoroutineDrop {
+            continue_target,
+            unwind_target,
+        } => {
             let mut v = vec![*continue_target];
-            if let Some(u) = unwind_target { v.push(*u); }
+            if let Some(u) = unwind_target {
+                v.push(*u);
+            }
             v
         }
         Terminator::Break { target } => vec![*target],
@@ -402,10 +455,9 @@ fn instruction_uses(instr: &Instruction) -> Vec<LocalId> {
         Instruction::StorageLive(_) | Instruction::StorageDead(_) => vec![],
         // RHS uses only; destination write is handled separately
         Instruction::Assign(_, rvalue) => rvalue_locals(rvalue),
-        Instruction::Drop(place) => place_locals(place),
+        Instruction::Drop(place, _) => place_locals(place),
     }
 }
-
 
 /// Returns locals whose storage state changes with this instruction
 fn instruction_storage_effects(instr: &Instruction) -> Vec<(LocalId, bool)> {
@@ -413,7 +465,7 @@ fn instruction_storage_effects(instr: &Instruction) -> Vec<(LocalId, bool)> {
     match instr {
         Instruction::StorageLive(l) => vec![(*l, true)],
         Instruction::StorageDead(l) => vec![(*l, false)],
-        Instruction::Assign(_, _) | Instruction::Drop(_) => vec![],
+        Instruction::Assign(_, _) | Instruction::Drop(_, _) => vec![],
     }
 }
 
@@ -421,7 +473,12 @@ fn terminator_locals(term: &Terminator) -> Vec<LocalId> {
     match term {
         Terminator::Goto(_) => vec![],
         Terminator::SwitchInt { discr, .. } => operand_locals(discr),
-        Terminator::Call { func, args, destination, .. } => {
+        Terminator::Call {
+            func,
+            args,
+            destination,
+            ..
+        } => {
             let mut v = operand_locals(func);
             for a in args {
                 v.extend(operand_locals(a));
@@ -431,9 +488,7 @@ fn terminator_locals(term: &Terminator) -> Vec<LocalId> {
             }
             v
         }
-        Terminator::Return { value } => {
-            value.as_ref().map(operand_locals).unwrap_or_default()
-        }
+        Terminator::Return { value } => value.as_ref().map(operand_locals).unwrap_or_default(),
         Terminator::Unreachable => vec![],
         Terminator::DropAndContinue(place, _) => place_locals(place),
         Terminator::Throw { value, .. } => operand_locals(value),
@@ -447,19 +502,19 @@ fn terminator_locals(term: &Terminator) -> Vec<LocalId> {
         Terminator::Yield { value, .. } => operand_locals(value),
         Terminator::InlineAsm { operands, .. } => {
             let mut v = Vec::new();
-                for op in operands {
-                    match op {
-                        crate::mir::InlineAsmOperand::In { value, .. } => {
-                            v.extend(operand_locals(value));
-                        }
-                        crate::mir::InlineAsmOperand::Out { place, .. } => {
-                            if let Some(p) = place {
-                                v.extend(place_locals(p));
-                            }
-                        }
-                        _ => {}
+            for op in operands {
+                match op {
+                    crate::mir::InlineAsmOperand::In { value, .. } => {
+                        v.extend(operand_locals(value));
                     }
+                    crate::mir::InlineAsmOperand::Out { place, .. } => {
+                        if let Some(p) = place {
+                            v.extend(place_locals(p));
+                        }
+                    }
+                    _ => {}
                 }
+            }
             v
         }
         Terminator::CoroutineDrop { .. } => vec![],
@@ -491,15 +546,28 @@ fn rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
         }
         Rvalue::UnaryOp(_, _, op) => operand_locals(op),
         Rvalue::Cast(_, op, _) => operand_locals(op),
-        Rvalue::FieldAccess { result_ty: _, object, .. } => operand_locals(object),
-        Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+        Rvalue::FieldAccess {
+            result_ty: _,
+            object,
+            ..
+        } => operand_locals(object),
+        Rvalue::StructConstruct {
+            result_ty: _,
+            fields,
+            ..
+        } => {
             let mut v = Vec::new();
             for (_, op) in fields {
                 v.extend(operand_locals(op));
             }
             v
         }
-        Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+        Rvalue::VirtualCall {
+            receiver,
+            vtable,
+            args,
+            ..
+        } => {
             let mut v = place_locals(receiver);
             v.extend(place_locals(vtable));
             for arg in args {
@@ -508,6 +576,160 @@ fn rvalue_locals(rvalue: &Rvalue) -> Vec<LocalId> {
             v
         }
     }
+}
+
+/// Place-level twins of the `*_locals` collectors below. The ownership check
+/// needs the projection path, not just the root local: AO-PROJECTION-MOVE-CARRIER-01
+/// makes `س.الاسم` a legal move while `س.العمر` stays readable, so a use of
+/// `س.العمر` after that move must not be reported, while a use of `س.الاسم` or of
+/// the whole root `س` must be.
+fn operand_places(op: &Operand) -> Vec<Place> {
+    match op {
+        Operand::Copy(_, place) | Operand::Move(_, place) => vec![place.clone()],
+        Operand::Constant(_, _) => vec![],
+    }
+}
+
+/// Uses of an rvalue as `(place, is_index_base)`.
+///
+/// `is_index_base` marks the object of a `FieldAccess`: the MIR does not fold the
+/// selected field into the place path (the field is carried as a name, while a
+/// recorded move carries a `Projection::Field(index)`), so reading `س.العمر`
+/// appears as a use of the root `س` with an empty path. That is a projection of
+/// the root, not a consumption of it: `AO-PROJECTION-MOVE-CARRIER-01` must not
+/// read it as "the partially moved value was used". A whole-root move still
+/// blocks it, because an empty recorded path is a prefix of every use.
+fn rvalue_places(rvalue: &Rvalue) -> Vec<(Place, bool)> {
+    match rvalue {
+        Rvalue::Use(_, op) => operand_places(op).into_iter().map(|p| (p, false)).collect(),
+        Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => {
+            vec![(place.clone(), false)]
+        }
+        Rvalue::BinaryOp(_, _, lhs, rhs) => {
+            let mut v = operand_places(lhs)
+                .into_iter()
+                .map(|p| (p, false))
+                .collect::<Vec<_>>();
+            v.extend(operand_places(rhs).into_iter().map(|p| (p, false)));
+            v
+        }
+        Rvalue::UnaryOp(_, _, op) => operand_places(op).into_iter().map(|p| (p, false)).collect(),
+        Rvalue::Cast(_, op, _) => operand_places(op).into_iter().map(|p| (p, false)).collect(),
+        Rvalue::FieldAccess { object, .. } => {
+            operand_places(object).into_iter().map(|p| (p, true)).collect()
+        }
+        Rvalue::StructConstruct { fields, .. } => {
+            let mut v = Vec::new();
+            for (_, op) in fields {
+                v.extend(operand_places(op).into_iter().map(|p| (p, false)));
+            }
+            v
+        }
+        Rvalue::VirtualCall {
+            receiver,
+            vtable,
+            args,
+            ..
+        } => {
+            let mut v = vec![(receiver.clone(), false), (vtable.clone(), false)];
+            for arg in args {
+                v.extend(operand_places(arg).into_iter().map(|p| (p, false)));
+            }
+            v
+        }
+    }
+}
+
+fn instruction_use_places(instr: &Instruction) -> Vec<(Place, bool)> {
+    match instr {
+        Instruction::StorageLive(_) | Instruction::StorageDead(_) => vec![],
+        Instruction::Assign(_, rvalue) => rvalue_places(rvalue),
+        Instruction::Drop(place, _) => vec![(place.clone(), false)],
+    }
+}
+
+fn terminator_read_places(term: &Terminator) -> Vec<Place> {
+    match term {
+        Terminator::Goto(_) | Terminator::Unreachable => vec![],
+        Terminator::SwitchInt { discr, .. } => operand_places(discr),
+        Terminator::Call { func, args, .. } => {
+            let mut v = operand_places(func);
+            for a in args {
+                v.extend(operand_places(a));
+            }
+            v
+        }
+        Terminator::Return { value } => value.as_ref().map(operand_places).unwrap_or_default(),
+        Terminator::DropAndContinue(place, _) => vec![place.clone()],
+        Terminator::Throw { value, .. } => operand_places(value),
+        Terminator::TailCall { func, args } => {
+            let mut v = operand_places(func);
+            for a in args {
+                v.extend(operand_places(a));
+            }
+            v
+        }
+        Terminator::Yield { value, .. } => operand_places(value),
+        Terminator::InlineAsm { operands, .. } => {
+            let mut v = Vec::new();
+            for op in operands {
+                match op {
+                    crate::mir::InlineAsmOperand::In { value, .. } => {
+                        v.extend(operand_places(value));
+                    }
+                    crate::mir::InlineAsmOperand::Out { place, .. } => {
+                        if let Some(p) = place {
+                            v.push(p.clone());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            v
+        }
+        Terminator::CoroutineDrop { .. } => vec![],
+        Terminator::Break { .. } | Terminator::Continue { .. } => vec![],
+    }
+}
+
+/// True when a recorded move of path `moved` makes a use of path `used` a
+/// use-after-move.
+///
+/// * `moved` is a prefix of `used` — the use reads the moved-out cell itself or
+///   something inside it (`س` moved whole, or `س.الاسم` moved and `س.الاسم`/
+///   `س.الاسم.حقل` read). The empty `moved` path is the whole-local move and
+///   covers every use, which is the pre-existing behaviour.
+/// * `used` is empty while a projected move is recorded — reading the root as
+///   a whole after one of its cells was moved out is the partially-moved value
+///   case, kept rejected. `is_field_select` exempts it: the MIR represents
+///   `س.العمر` as `FieldAccess { object: Copy(س, []), field: "العمر" }`, so a
+///   field read of a *sibling* reaches the validator as an empty-path use of a
+///   partially-moved root. It is a projection of the root, not a consumption of
+///   it, and blocking it would reject `e2_c8_move_field_a_read_field_b` — the
+///   program this rule exists to accept. A whole-root move still blocks the
+///   read, because an empty recorded path is a prefix of every use (clause 1).
+/// * otherwise the paths are disjoint (a sibling field) or the use is inside a
+///   sibling — legal, and what AO-PROJECTION-MOVE-CARRIER-01 exists to allow.
+///
+/// Known, deliberate imprecision: the field-select exemption cannot tell
+/// whether the selected field *is* the moved-out one, because the MIR carries
+/// the read as a field *name* while a recorded move carries `Projection::Field`
+/// by index, and the validator has no type layout to resolve one to the other.
+/// The residual risk is a re-read of a moved field, not a double free: the
+/// lowering zeroes the moved cell at transfer (`mir_to_ir.rs::null_moved_place`
+/// walks all-`Field` projection paths), so such a read observes a null value and
+/// the root's drop frees that null rather than a live buffer. Fail-closed on the
+/// side that matters (the transfer itself, the root read, the root drop) while
+/// keeping the sibling read sound.
+fn move_path_blocks_use(
+    moved: &[Projection],
+    used: &[Projection],
+    is_field_select: bool,
+) -> bool {
+    if used.len() >= moved.len() && used[..moved.len()] == moved[..] {
+        return true;
+    }
+    used.is_empty() && !moved.is_empty() && !is_field_select
 }
 
 /// Like `terminator_locals` but only returns locals that are *read*, not written
@@ -522,9 +744,7 @@ pub(crate) fn terminator_reads(term: &Terminator) -> Vec<LocalId> {
             }
             v
         }
-        Terminator::Return { value } => {
-            value.as_ref().map(operand_locals).unwrap_or_default()
-        }
+        Terminator::Return { value } => value.as_ref().map(operand_locals).unwrap_or_default(),
         Terminator::Unreachable => vec![],
         Terminator::DropAndContinue(place, _) => place_locals(place),
         Terminator::Throw { value, .. } => operand_locals(value),
@@ -560,42 +780,93 @@ pub(crate) fn terminator_reads(term: &Terminator) -> Vec<LocalId> {
 
 /// فحص أن كل قيمة تُستخدم بعد تعريفها (Assign)
 /// تحليل أمامي على CFG: نتابع التعريفات لكل مسار
-fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockId>) -> Vec<MirValidationError> {
+///
+/// Definedness is a monotone "may be defined" fact, so it is carried as a
+/// bitset per block: the join of the predecessors is a word-wise OR and the
+/// change test is a slice compare. Blocks are visited in reverse post-order,
+/// so a forward fact converges in one sweep and the worklist only repeats when
+/// a back edge says otherwise.
+fn check_values_defined_before_use(
+    mir: &MirFunction,
+    reachable: &HashSet<BlockId>,
+) -> Vec<MirValidationError> {
     let mut errors = Vec::new();
 
     let n = mir.blocks.len();
+    let locals = mir.locals.len();
+    let words = (locals + 63) / 64;
+    let words = words.max(1);
 
-    // لكل كتلة: مجموعة المتغيرات المعرفة عند الدخول
-    let mut def_in: Vec<HashSet<LocalId>> = vec![HashSet::new(); n];
-    let mut def_out: Vec<HashSet<LocalId>> = vec![HashSet::new(); n];
-
-    // Parameters are defined at entry
-    if mir.entry < n {
-        for p in 0..mir.param_count {
-            def_in[mir.entry].insert(p);
+    // Predecessor edges are built ONCE. The fixpoint used to recompute every
+    // block's successors from scratch inside the loop — O(passes × blocks²)
+    // with an allocation per pair — which is what made the wired arena
+    // pipeline spend 42 s on the deep-nesting stress project (budget: 20 s).
+    let mut predecessors: Vec<Vec<BlockId>> = vec![Vec::new(); n];
+    for (p, blk) in mir.blocks.iter().enumerate() {
+        if !reachable.contains(&p) {
+            continue;
+        }
+        for t in terminator_targets(&blk.terminator) {
+            if t < n && reachable.contains(&t) {
+                predecessors[t].push(p);
+            }
         }
     }
+
+    // Entry seed: parameters are caller memory and always defined, and
+    // continuation 32 zero-initialises every NAMED source local in the IR
+    // prologue before its first read. Unnamed compiler temporaries keep the
+    // strict definite-assignment rule.
+    let mut entry_seed = vec![0u64; words];
+    for p in 0..mir.param_count.min(locals) {
+        entry_seed[p / 64] |= 1u64 << (p % 64);
+    }
+    for (id, decl) in mir.locals.iter().enumerate() {
+        if id >= mir.param_count && decl.name.is_some() && id < locals {
+            entry_seed[id / 64] |= 1u64 << (id % 64);
+        }
+    }
+
+    // Reverse post-order over the reachable CFG.
+    let mut rpo: Vec<BlockId> = Vec::new();
+    {
+        let mut seen = vec![false; n];
+        let mut stack: Vec<(BlockId, bool)> = Vec::new();
+        if mir.entry < n && reachable.contains(&mir.entry) {
+            seen[mir.entry] = true;
+            stack.push((mir.entry, false));
+        }
+        while let Some((b, expanded)) = stack.pop() {
+            if expanded {
+                rpo.push(b);
+                continue;
+            }
+            stack.push((b, true));
+            for t in terminator_targets(&mir.blocks[b].terminator) {
+                if t < n && reachable.contains(&t) && !seen[t] {
+                    seen[t] = true;
+                    stack.push((t, false));
+                }
+            }
+        }
+        rpo.reverse();
+    }
+
+    let mut def_in: Vec<Vec<u64>> = vec![vec![0u64; words]; n];
+    let mut def_out: Vec<Vec<u64>> = vec![vec![0u64; words]; n];
 
     // Converge the dataflow fixpoint BEFORE checking reads, so loop-back edges
     // and later-ordered predecessors have propagated their definitions.
     let mut changed = true;
     while changed {
         changed = false;
-        for (block_id, block) in mir.blocks.iter().enumerate() {
-            if !reachable.contains(&block_id) { continue; }
-
-            // Union of predecessors' def_out
-            let mut new_def_in = HashSet::new();
-            for p in 0..n {
-                let targets = terminator_targets(&mir.blocks[p].terminator);
-                if targets.contains(&block_id) && reachable.contains(&p) {
-                    new_def_in.extend(&def_out[p]);
-                }
+        for &block_id in &rpo {
+            let mut new_def_in = vec![0u64; words];
+            for &p in &predecessors[block_id] {
+                bits_union(&mut new_def_in, &def_out[p]);
             }
             if block_id == mir.entry {
-                for p in 0..mir.param_count {
-                    new_def_in.insert(p);
-                }
+                bits_union(&mut new_def_in, &entry_seed);
             }
 
             if new_def_in != def_in[block_id] {
@@ -605,19 +876,22 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
 
             // Compute def_out by processing instructions
             let mut state = def_in[block_id].clone();
-            for instr in &block.instructions {
+            for instr in &mir.blocks[block_id].instructions {
                 // Definitions
-                match instr {
-                    Instruction::Assign(Place::Local { local, .. }, _) => { state.insert(*local); }
-                    _ => {}
+                if let Instruction::Assign(Place::Local { local, .. }, _) = instr {
+                    if *local < locals {
+                        bits_set(&mut state, *local);
+                    }
                 }
             }
 
             // Call destination is a definition
-            if let Terminator::Call { destination, .. } = &block.terminator {
+            if let Terminator::Call { destination, .. } = &mir.blocks[block_id].terminator {
                 if let Some((place, _)) = destination {
                     let Place::Local { local, .. } = place;
-                    state.insert(*local);
+                    if *local < locals {
+                        bits_set(&mut state, *local);
+                    }
                 }
             }
 
@@ -630,16 +904,23 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
 
     // Now that the fixpoint has converged, verify every read is defined.
     for (block_id, block) in mir.blocks.iter().enumerate() {
-        if !reachable.contains(&block_id) { continue; }
+        if !reachable.contains(&block_id) {
+            continue;
+        }
 
         let mut state = def_in[block_id].clone();
         for (j, instr) in block.instructions.iter().enumerate() {
             // Check reads — each read local must be defined
             for &l in &instruction_uses(instr) {
-                if l >= mir.locals.len() { continue; }
-                if !state.contains(&l) && l >= mir.param_count {
+                if l >= mir.locals.len() {
+                    continue;
+                }
+                if !bits_get(&state, l) && l >= mir.param_count {
                     errors.push(MirValidationError {
-                        message: format!("Local {} read before being assigned at b{}:{}", l, block_id, j),
+                        message: format!(
+                            "Local {} read before being assigned at b{}:{}",
+                            l, block_id, j
+                        ),
                         block: Some(block_id),
                         instruction: Some(j),
                     });
@@ -648,18 +929,27 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
 
             // Definitions
             match instr {
-                Instruction::Assign(Place::Local { local, .. }, _) => { state.insert(*local); }
+                Instruction::Assign(Place::Local { local, .. }, _) => {
+                    if *local < locals {
+                        bits_set(&mut state, *local);
+                    }
+                }
                 _ => {}
             }
         }
 
         // Check terminator reads
         for &l in &terminator_reads(&block.terminator) {
-            if l >= mir.locals.len() { continue; }
-            if !state.contains(&l) && l >= mir.param_count {
+            if l >= mir.locals.len() {
+                continue;
+            }
+            if !bits_get(&state, l) && l >= mir.param_count {
                 let err_idx = block.instructions.len();
                 errors.push(MirValidationError {
-                    message: format!("Local {} read before being assigned in b{} terminator", l, block_id),
+                    message: format!(
+                        "Local {} read before being assigned in b{} terminator",
+                        l, block_id
+                    ),
                     block: Some(block_id),
                     instruction: Some(err_idx),
                 });
@@ -668,6 +958,27 @@ fn check_values_defined_before_use(mir: &MirFunction, reachable: &HashSet<BlockI
     }
 
     errors
+}
+
+/// Word-wise union of two definedness bitsets; returns whether `dst` grew.
+fn bits_union(dst: &mut [u64], src: &[u64]) -> bool {
+    let mut grew = false;
+    for (d, s) in dst.iter_mut().zip(src.iter()) {
+        let merged = *d | *s;
+        if merged != *d {
+            *d = merged;
+            grew = true;
+        }
+    }
+    grew
+}
+
+fn bits_get(bits: &[u64], idx: usize) -> bool {
+    (bits[idx / 64] >> (idx % 64)) & 1 == 1
+}
+
+fn bits_set(bits: &mut [u64], idx: usize) {
+    bits[idx / 64] |= 1u64 << (idx % 64);
 }
 
 /// فحص الحواف الحرجة (No Critical Edges)
@@ -683,7 +994,7 @@ fn check_critical_edges(mir: &MirFunction, warnings: &mut Vec<String>) {
             }
         }
     }
-    
+
     // حساب عدد الأسلاف لكل كتلة
     let mut predecessor_count: Vec<usize> = vec![0; mir.blocks.len()];
     for (_block_id, block) in mir.blocks.iter().enumerate() {
@@ -694,7 +1005,7 @@ fn check_critical_edges(mir: &MirFunction, warnings: &mut Vec<String>) {
             }
         }
     }
-    
+
     // فحص الحواف الحرجة — تحذير فقط (ليست خطأ بنائياً)
     for (block_id, block) in mir.blocks.iter().enumerate() {
         if successor_count[block_id] > 1 {
@@ -713,12 +1024,23 @@ fn check_critical_edges(mir: &MirFunction, warnings: &mut Vec<String>) {
 }
 
 /// فحص ثوابت الملكية (Ownership Invariants)
-fn check_ownership_invariants(mir: &MirFunction, reachable: &HashSet<BlockId>) -> Vec<MirValidationError> {
+fn check_ownership_invariants(
+    mir: &MirFunction,
+    reachable: &HashSet<BlockId>,
+) -> Vec<MirValidationError> {
     let mut errors = Vec::new();
-    
+
     // تتبع حالة النقل لكل متغير محلي
-    let mut moved_locals: HashSet<LocalId> = HashSet::new();
-    
+    //
+    // AO-PROJECTION-MOVE-CARRIER-01: the state is the set of *paths* moved out of
+    // each local, not a per-local flag. An empty path is a whole-local move and
+    // behaves exactly as before; `س.الاسم` is recorded as `[Field(i)]`, which
+    // blocks reads of that cell and of the root as a whole but leaves the
+    // sibling `س.العمر` readable. Before this, the first projected move poisoned
+    // the whole local and the validator reported `Local 0 used after move` on a
+    // program the ownership engine legitimately accepts.
+    let mut moved_paths: HashMap<LocalId, Vec<Vec<Projection>>> = HashMap::new();
+
     for (block_id, block) in mir.blocks.iter().enumerate() {
         if !reachable.contains(&block_id) {
             continue;
@@ -728,19 +1050,26 @@ fn check_ownership_invariants(mir: &MirFunction, reachable: &HashSet<BlockId>) -
         // enumeration order. Carrying moved state across blocks in enum order
         // produces false positives for branch-exclusive moves (e.g. `اسم`
         // moved in an `if` arm that always returns, then read in the merge).
-        moved_locals.clear();
+        moved_paths.clear();
 
         for (instr_id, instr) in block.instructions.iter().enumerate() {
             match instr {
                 Instruction::Assign(place, rvalue) => {
                     // 1) افحص first قبل أي تغيير: هل هناك use لمتغير تم نقله من قبل؟
-                    let used_locals = instruction_uses(instr);
-                    for &local in &used_locals {
-                        if moved_locals.contains(&local) {
+                    for (used, is_field_select) in instruction_use_places(instr) {
+                        let Place::Local {
+                            local: used_local,
+                            projection: used_path,
+                        } = used;
+                        let blocked = moved_paths.get(&used_local).is_some_and(|paths| {
+                            paths
+                                .iter()
+                                .any(|m| move_path_blocks_use(m, &used_path, is_field_select))
+                        });
+                        if blocked {
                             errors.push(MirValidationError {
                                 message: format!(
-                                    "Local {} used after move at b{}:{}",
-                                    local, block_id, instr_id
+                                    "Local {used_local} used after move at b{block_id}:{instr_id}"
                                 ),
                                 block: Some(block_id),
                                 instruction: Some(instr_id),
@@ -750,26 +1079,53 @@ fn check_ownership_invariants(mir: &MirFunction, reachable: &HashSet<BlockId>) -
 
                     // 2) سجّل النقل الجديد (Operand::Move)
                     if let Rvalue::Use(_, Operand::Move(_, moved_place)) = rvalue {
-                        let moved_local = moved_place.local();
-                        moved_locals.insert(moved_local);
+                        moved_paths
+                            .entry(moved_place.local())
+                            .or_default()
+                            .push(moved_place.projection().to_vec());
                     }
 
                     // 3) إذا كانت هذه التعليمة تكتب إلى local => إعادة تعيين، أزله من set المنقول
-                    let Place::Local { local, .. } = place;
-                    moved_locals.remove(local);
+                    // A write to the whole local clears every recorded path; a
+                    // write to one cell clears that cell and anything under it,
+                    // in either direction, because the value at the written path
+                    // is live again.
+                    let Place::Local {
+                        local,
+                        projection,
+                    } = place;
+                    if projection.is_empty() {
+                        moved_paths.remove(local);
+                    } else if let Some(paths) = moved_paths.get_mut(local) {
+                        paths.retain(|m| {
+                            let written_prefix_of_moved =
+                                m.len() >= projection.len()
+                                    && m[..projection.len()] == projection[..];
+                            let moved_prefix_of_written =
+                                projection.len() >= m.len() && projection[..m.len()] == m[..];
+                            !(written_prefix_of_moved || moved_prefix_of_written)
+                        });
+                    }
                 }
-                Instruction::Drop(place) => {
-                    moved_locals.remove(&place.local());
+                Instruction::Drop(place, _) => {
+                    moved_paths.remove(&place.local());
                 }
                 _ => {}
             }
         }
 
-        
         // فحص المنهي
-        let terminator_reads = terminator_reads(&block.terminator);
-        for &local in &terminator_reads {
-            if moved_locals.contains(&local) {
+        for used in terminator_read_places(&block.terminator) {
+            let Place::Local {
+                local,
+                projection,
+            } = used;
+            let blocked = moved_paths.get(&local).is_some_and(|paths| {
+                paths
+                    .iter()
+                    .any(|m| move_path_blocks_use(m, &projection, false))
+            });
+            if blocked {
                 errors.push(MirValidationError {
                     message: format!(
                         "Local {} used after move in b{} terminator",
@@ -781,7 +1137,7 @@ fn check_ownership_invariants(mir: &MirFunction, reachable: &HashSet<BlockId>) -
             }
         }
     }
-    
+
     errors
 }
 
@@ -791,7 +1147,8 @@ impl MirValidationResult {
     pub fn print_report(&self, name: Option<&str>) {
         let func_label = name.unwrap_or("<unnamed>");
         if self.valid {
-            println!("✅ {}: MIR valid ({} blocks, {} instrs, {} reachable, {} dead)",
+            println!(
+                "✅ {}: MIR valid ({} blocks, {} instrs, {} reachable, {} dead)",
                 func_label,
                 self.summary.total_blocks,
                 self.summary.total_instructions,
@@ -799,7 +1156,11 @@ impl MirValidationResult {
                 self.summary.dead_blocks,
             );
         } else {
-            println!("❌ {}: MIR INVALID ({} errors)", func_label, self.errors.len());
+            println!(
+                "❌ {}: MIR INVALID ({} errors)",
+                func_label,
+                self.errors.len()
+            );
             for e in &self.errors {
                 let loc = match (e.block, e.instruction) {
                     (Some(b), Some(i)) => format!("b{}:{}", b, i),
@@ -831,19 +1192,19 @@ fn check_type_consistency(mir: &MirFunction) -> Vec<MirValidationError> {
                 // INV-TM2a: Rvalue TypeId should match the assigned local's type
                 let Place::Local { local, projection } = place;
                 if projection.is_empty() && *local < mir.locals.len() {
-                        let local_ty = mir.locals[*local].ty;
-                        let rv_tid = rvalue_type_id(rvalue);
-                        if rv_tid.0 != 0 && local_ty.0 != 0 && rv_tid != local_ty {
-                            errors.push(MirValidationError {
-                                message: format!(
-                                    "INV-TM2a: Rvalue TypeId({}) does not match local {} TypeId({})",
-                                    rv_tid.0, local, local_ty.0
-                                ),
-                                block: Some(block_idx),
-                                instruction: Some(instr_idx),
-                            });
-                        }
+                    let local_ty = mir.locals[*local].ty;
+                    let rv_tid = rvalue_type_id(rvalue);
+                    if rv_tid.0 != 0 && local_ty.0 != 0 && rv_tid != local_ty {
+                        errors.push(MirValidationError {
+                            message: format!(
+                                "INV-TM2a: Rvalue TypeId({}) does not match local {} TypeId({})",
+                                rv_tid.0, local, local_ty.0
+                            ),
+                            block: Some(block_idx),
+                            instruction: Some(instr_idx),
+                        });
                     }
+                }
 
                 // INV-TM2b: Operand TypeId should match the local it reads from
                 let operands: Vec<&Operand> = match rvalue {
@@ -930,7 +1291,11 @@ mod tests {
     fn test_valid_function() {
         let mir = make_valid_function();
         let result = validate_mir_function(&mir);
-        assert!(result.valid, "Valid function should pass: {:?}", result.errors);
+        assert!(
+            result.valid,
+            "Valid function should pass: {:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -983,14 +1348,19 @@ mod tests {
             b.terminator = Terminator::Return { value: None };
         }
         let _dead = mir.add_block(); // dead block - no reference from entry
-        // Add an unreachable terminator to the dead block
+                                     // Add an unreachable terminator to the dead block
         if let Some(b) = mir.blocks.get_mut(_dead) {
             b.terminator = Terminator::Unreachable;
         }
         let result = validate_mir_function(&mir);
         assert!(result.valid, "Dead block is a warning, not an error");
-        assert!(result.warnings.iter().any(|w| w.contains("dead") || w.contains("unreachable")),
-            "Should warn about dead block");
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.contains("dead") || w.contains("unreachable")),
+            "Should warn about dead block"
+        );
     }
 
     #[test]
@@ -1003,8 +1373,10 @@ mod tests {
         }
         let result = validate_mir_function(&mir);
         assert!(result.valid, "Storage imbalance is a warning");
-        assert!(result.warnings.iter().any(|w| w.contains("StorageLive")),
-            "Should warn about storage imbalance");
+        assert!(
+            result.warnings.iter().any(|w| w.contains("StorageLive")),
+            "Should warn about storage imbalance"
+        );
     }
 
     #[test]
@@ -1024,7 +1396,7 @@ mod tests {
         mir.add_local(TypeId(1), Mutability::Immutable, None);
         mir.add_local(TypeId(1), Mutability::Immutable, None);
         mir.add_local(TypeId(1), Mutability::Immutable, None);
-        
+
         // Build: entry -> b1 -> b2,b3 -> b4 -> return
         // b1 dominates b2,b3; b2,b3 dominate b4
         let entry = mir.add_block();
@@ -1033,7 +1405,7 @@ mod tests {
         let b2 = mir.add_block();
         let b3 = mir.add_block();
         let b4 = mir.add_block();
-        
+
         if let Some(b) = mir.blocks.get_mut(entry) {
             b.terminator = Terminator::Goto(b1);
         }
@@ -1053,7 +1425,7 @@ mod tests {
         if let Some(b) = mir.blocks.get_mut(b4) {
             b.terminator = Terminator::Return { value: None };
         }
-        
+
         let result = validate_mir_function(&mir);
         assert!(result.valid, "DAG structure should be valid");
     }
@@ -1064,18 +1436,20 @@ mod tests {
         let mut mir = MirFunction::new();
         mir.name = Some("early_return_test".to_string());
         mir.add_local(TypeId(1), Mutability::Immutable, None);
-        
+
         let entry = mir.add_block();
         mir.entry = entry;
-        
+
         if let Some(b) = mir.blocks.get_mut(entry) {
             b.instructions.push(Instruction::Assign(
                 Place::local_only(0),
                 Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(1))),
             ));
-            b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
+            b.terminator = Terminator::Return {
+                value: Some(Operand::Copy(TypeId(0), Place::local_only(0))),
+            };
         }
-        
+
         let result = validate_mir_function(&mir);
         assert!(result.valid, "Early return should be valid");
     }
@@ -1086,16 +1460,16 @@ mod tests {
         let mut mir = MirFunction::new();
         mir.name = Some("storage_test".to_string());
         mir.add_local(TypeId(1), Mutability::Immutable, None);
-        
+
         let entry = mir.add_block();
         mir.entry = entry;
-        
+
         if let Some(b) = mir.blocks.get_mut(entry) {
             b.instructions.push(Instruction::StorageLive(0));
             b.instructions.push(Instruction::StorageDead(0));
             b.terminator = Terminator::Return { value: None };
         }
-        
+
         let result = validate_mir_function(&mir);
         assert!(result.valid);
         assert!(!result.warnings.iter().any(|w| w.contains("StorageLive")));
@@ -1109,11 +1483,11 @@ mod tests {
         for _ in 0..8 {
             mir.add_local(TypeId(1), Mutability::Immutable, None);
         }
-        
+
         // Complex pattern with nested control flow
         let blocks: Vec<usize> = (0..8).map(|_| mir.add_block()).collect();
         mir.entry = blocks[0];
-        
+
         // Entry -> loop_header
         if let Some(b) = mir.blocks.get_mut(blocks[0]) {
             b.instructions.push(Instruction::StorageLive(0));
@@ -1123,7 +1497,7 @@ mod tests {
             ));
             b.terminator = Terminator::Goto(blocks[1]);
         }
-        
+
         // Loop header with switch
         if let Some(b) = mir.blocks.get_mut(blocks[1]) {
             b.terminator = Terminator::SwitchInt {
@@ -1132,31 +1506,31 @@ mod tests {
                 otherwise: blocks[7],
             };
         }
-        
+
         // Loop body block 2
         if let Some(b) = mir.blocks.get_mut(blocks[2]) {
             b.instructions.push(Instruction::StorageLive(1));
             b.terminator = Terminator::Goto(blocks[1]);
         }
-        
+
         // Loop body block 3
         if let Some(b) = mir.blocks.get_mut(blocks[3]) {
             b.instructions.push(Instruction::StorageLive(2));
             b.instructions.push(Instruction::StorageDead(2));
             b.terminator = Terminator::Goto(blocks[7]);
         }
-        
+
         // Other blocks leading to return
         for i in 4..=6 {
             if let Some(b) = mir.blocks.get_mut(blocks[i]) {
                 b.terminator = Terminator::Goto(blocks[7]);
             }
         }
-        
+
         if let Some(b) = mir.blocks.get_mut(blocks[7]) {
             b.terminator = Terminator::Return { value: None };
         }
-        
+
         let result = validate_mir_function(&mir);
         assert!(result.valid, "Complex valid CFG should pass");
     }
@@ -1173,7 +1547,9 @@ mod tests {
         mir.entry = entry;
         if let Some(b) = mir.blocks.get_mut(entry) {
             // Return local 0 without ever assigning to it
-            b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
+            b.terminator = Terminator::Return {
+                value: Some(Operand::Copy(TypeId(0), Place::local_only(0))),
+            };
         }
         let result = validate_mir_function(&mir);
         assert!(!result.valid, "Should detect use before assign");
@@ -1192,7 +1568,9 @@ mod tests {
                 Place::local_only(0),
                 Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
             ));
-            b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
+            b.terminator = Terminator::Return {
+                value: Some(Operand::Copy(TypeId(0), Place::local_only(0))),
+            };
         }
         let result = validate_mir_function(&mir);
         assert!(result.valid, "Assign followed by read should be valid");
@@ -1223,13 +1601,13 @@ mod tests {
         let mut mir = MirFunction::new();
         mir.name = Some("critical_edge".to_string());
         mir.add_local(TypeId(1), Mutability::Immutable, None);
-        
+
         let entry = mir.add_block();
         mir.entry = entry;
         let b1 = mir.add_block();
         let b2 = mir.add_block();
         let b3 = mir.add_block();
-        
+
         // entry -> b1 (switch to b2 or b3)
         // b2 -> b3 (b3 has 2 predecessors: entry via b1, and b2)
         if let Some(b) = mir.blocks.get_mut(entry) {
@@ -1248,13 +1626,15 @@ mod tests {
         if let Some(b) = mir.blocks.get_mut(b3) {
             b.terminator = Terminator::Return { value: None };
         }
-        
+
         let result = validate_mir_function(&mir);
         // b1 has 2 successors (b2, b3), b3 has 2 predecessors (b1, b2)
         // So edge b1 -> b3 is critical (تحذير فقط، ليس خطأ)
         assert!(result.valid, "Critical edge is a warning, not an error");
-        assert!(result.warnings.iter().any(|w| w.contains("Critical edge")),
-            "Should warn about critical edge");
+        assert!(
+            result.warnings.iter().any(|w| w.contains("Critical edge")),
+            "Should warn about critical edge"
+        );
     }
 
     // Verification: Use after move detection
@@ -1264,10 +1644,10 @@ mod tests {
         mir.name = Some("use_after_move".to_string());
         mir.add_local(TypeId(1), Mutability::Immutable, None);
         mir.add_local(TypeId(1), Mutability::Immutable, None);
-        
+
         let entry = mir.add_block();
         mir.entry = entry;
-        
+
         if let Some(b) = mir.blocks.get_mut(entry) {
             // Assign to local 0
             b.instructions.push(Instruction::Assign(
@@ -1286,10 +1666,13 @@ mod tests {
             ));
             b.terminator = Terminator::Return { value: None };
         }
-        
+
         let result = validate_mir_function(&mir);
         assert!(!result.valid, "Should detect use after move");
-        assert!(result.errors.iter().any(|e| e.message.contains("used after move")));
+        assert!(result
+            .errors
+            .iter()
+            .any(|e| e.message.contains("used after move")));
     }
 
     // Verification: Valid move semantics
@@ -1299,10 +1682,10 @@ mod tests {
         mir.name = Some("valid_move".to_string());
         mir.add_local(TypeId(1), Mutability::Immutable, None);
         mir.add_local(TypeId(1), Mutability::Immutable, None);
-        
+
         let entry = mir.add_block();
         mir.entry = entry;
-        
+
         if let Some(b) = mir.blocks.get_mut(entry) {
             // Assign to local 0
             b.instructions.push(Instruction::Assign(
@@ -1321,7 +1704,7 @@ mod tests {
             ));
             b.terminator = Terminator::Return { value: None };
         }
-        
+
         let result = validate_mir_function(&mir);
         assert!(result.valid, "Reassignment after move should be valid");
     }
@@ -1350,15 +1733,15 @@ mod tests {
             };
         }
         if let Some(b) = mir.blocks.get_mut(b1) {
-            b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(1))) };
+            b.terminator = Terminator::Return {
+                value: Some(Operand::Copy(TypeId(0), Place::local_only(1))),
+            };
         }
         let result = validate_mir_function(&mir);
         if !result.valid {
             eprintln!("FAIL call_valid result.errors={:?}", result.errors);
         }
         assert!(result.valid, "Call with valid targets should pass");
-
-
     }
 
     // Verification: Call with invalid destination target
@@ -1482,7 +1865,9 @@ mod tests {
                 Place::local_only(0),
                 Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(1))),
             ));
-            b.terminator = Terminator::Return { value: Some(Operand::Copy(TypeId(0), Place::local_only(0))) };
+            b.terminator = Terminator::Return {
+                value: Some(Operand::Copy(TypeId(0), Place::local_only(0))),
+            };
         }
         let result = validate_mir_function(&mir);
         assert!(result.valid, "Multi-block def-use should pass");
@@ -1541,8 +1926,11 @@ mod tests {
         let result = validate_mir_function(&mir);
         assert!(!result.valid, "Must reject SwitchInt with invalid targets");
         let msgs: Vec<_> = result.errors.iter().map(|e| &e.message).collect();
-        assert!(msgs.iter().any(|m| m.contains("50") || m.contains("60")),
-            "Should mention invalid block IDs: {:?}", msgs);
+        assert!(
+            msgs.iter().any(|m| m.contains("50") || m.contains("60")),
+            "Should mention invalid block IDs: {:?}",
+            msgs
+        );
     }
 
     #[test]
@@ -1598,12 +1986,23 @@ mod tests {
         let mut mir = MirFunction::new();
         mir.name = Some("e033_dup_block".to_string());
         mir.add_local(TypeId(1), Mutability::Immutable, None);
-        mir.blocks.push(BasicBlock { id: 0, instructions: vec![], terminator: Terminator::Unreachable });
-        mir.blocks.push(BasicBlock { id: 0, instructions: vec![], terminator: Terminator::Return { value: None } });
+        mir.blocks.push(BasicBlock {
+            id: 0,
+            instructions: vec![],
+            terminator: Terminator::Unreachable,
+        });
+        mir.blocks.push(BasicBlock {
+            id: 0,
+            instructions: vec![],
+            terminator: Terminator::Return { value: None },
+        });
         mir.entry = 0;
         let result = validate_mir_function(&mir);
         assert!(!result.valid, "Must reject duplicate block IDs");
-        assert!(result.errors.iter().any(|e| e.message.contains("Duplicate")));
+        assert!(result
+            .errors
+            .iter()
+            .any(|e| e.message.contains("Duplicate")));
     }
 
     #[test]
@@ -1639,8 +2038,14 @@ mod tests {
             };
         }
         let result = validate_mir_function(&mir);
-        assert!(!result.valid, "Must reject Call with destination local out of range");
-        assert!(result.errors.iter().any(|e| e.message.contains("destination local")));
+        assert!(
+            !result.valid,
+            "Must reject Call with destination local out of range"
+        );
+        assert!(result
+            .errors
+            .iter()
+            .any(|e| e.message.contains("destination local")));
     }
 
     #[test]
@@ -1661,7 +2066,10 @@ mod tests {
             };
         }
         let result = validate_mir_function(&mir);
-        assert!(!result.valid, "Must reject Call with destination but no return_type");
+        assert!(
+            !result.valid,
+            "Must reject Call with destination but no return_type"
+        );
     }
 
     #[test]
@@ -1678,14 +2086,21 @@ mod tests {
         }
         let result = validate_mir_function(&mir);
         assert!(!result.valid, "Must reject Return with invalid local");
-        assert!(result.errors.iter().any(|e| e.message.contains("Return value local")));
+        assert!(result
+            .errors
+            .iter()
+            .any(|e| e.message.contains("Return value local")));
     }
 
     #[test]
     fn e033_valid_minimal_function_passes() {
         let mir = make_valid_function();
         let result = validate_mir_function(&mir);
-        assert!(result.valid, "Minimal valid function must pass: {:?}", result.errors);
+        assert!(
+            result.valid,
+            "Minimal valid function must pass: {:?}",
+            result.errors
+        );
     }
 
     #[test]
@@ -1704,6 +2119,10 @@ mod tests {
             b.terminator = Terminator::Return { value: None };
         }
         let result = validate_mir_function(&mir);
-        assert!(result.valid, "Valid multi-block must pass: {:?}", result.errors);
+        assert!(
+            result.valid,
+            "Valid multi-block must pass: {:?}",
+            result.errors
+        );
     }
 }

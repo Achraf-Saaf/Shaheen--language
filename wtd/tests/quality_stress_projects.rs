@@ -11,50 +11,54 @@ use std::time::Instant;
 fn compile_pipeline(source: &str, skip_llvm: bool) -> Result<(), Vec<String>> {
     let source = source.to_owned();
     shahin::with_compiler_stack(move || {
-    let lexer = Lexer::new(&source);
-    let mut session = shahin::compiler_session::CompilerSession::default();
-    let mut parser = Parser::new(lexer, &mut session, FileId::new());
-    let program = parser.parse_program();
-    if !parser.errors().is_empty() {
-        return Err(parser.errors().to_vec());
-    }
+        let lexer = Lexer::new(&source);
+        let mut session = shahin::compiler_session::CompilerSession::default();
+        let mut parser = Parser::new(lexer, &mut session, FileId::new());
+        let program = parser.parse_program();
+        if !parser.errors().is_empty() {
+            return Err(parser.errors().to_vec());
+        }
 
-    let normalized = normalize_program(&program);
+        let normalized = normalize_program(&program);
 
-    let mut pool = InternPool::new();
-    let mut spans = SpanTable::new();
-    let (arena, root) = convert_program(&normalized, &mut pool, &mut spans);
+        let mut pool = InternPool::new();
+        let mut spans = SpanTable::new();
+        let (arena, root) = convert_program(&normalized, &mut pool, &mut spans);
 
-    let mut sema = SemanticArena::new();
-    sema.set_pool(pool);
-    sema.analyze(&arena, root);
-    if !sema.valid {
-        let errors: Vec<String> = sema.diagnostics.iter().map(|d| d.message.clone()).collect();
-        return Err(errors);
-    }
+        let mut sema = SemanticArena::new();
+        sema.set_pool(pool);
+        sema.analyze(&arena, root);
+        if !sema.valid {
+            let errors: Vec<String> = sema.diagnostics.iter().map(|d| d.message.clone()).collect();
+            return Err(errors);
+        }
 
-    let mut a2m = ArenaToMir::new(&sema);
-    let (mir_functions, mir_errors) = a2m.generate_mir(&arena, &sema, root);
-    if !mir_errors.is_empty() {
-        return Err(mir_errors);
-    }
+        let mut a2m = ArenaToMir::new(&sema);
+        let (mir_functions, mir_errors) = a2m.generate_mir(&arena, &sema, root);
+        if !mir_errors.is_empty() {
+            return Err(mir_errors);
+        }
 
-    if skip_llvm {
-        assert!(!mir_functions.is_empty(), "MIR should produce at least one function");
-        return Ok(());
-    }
+        if skip_llvm {
+            assert!(
+                !mir_functions.is_empty(),
+                "MIR should produce at least one function"
+            );
+            return Ok(());
+        }
 
-    use shahin::mir_to_ir::generate_ir_from_mir;
-    use std::collections::HashMap;
-    let ir = generate_ir_from_mir(
-        &mir_functions,
-        "stress_module",
-        &mut sema,
-        &HashMap::new(),
-        &HashMap::new(),
-    );
-    assert!(ir.len() > 0, "LLVM IR should be non-empty");
-    Ok(())
+        use shahin::mir_to_ir::generate_ir_from_mir;
+        use std::collections::HashMap;
+        let ir = generate_ir_from_mir(
+            &mir_functions,
+            "stress_module",
+            &mut sema,
+            &HashMap::new(),
+            &HashMap::new(),
+        )
+        .map_err(|error| vec![format!("LLVM generation failed: {error}")])?;
+        assert!(!ir.is_empty(), "LLVM IR should be non-empty");
+        Ok(())
     })
 }
 
@@ -68,7 +72,13 @@ struct StressResult {
 
 impl StressResult {
     fn new(name: &'static str) -> Self {
-        Self { name, size_bytes: 0, functions: 0, duration_ms: 0, passed: false }
+        Self {
+            name,
+            size_bytes: 0,
+            functions: 0,
+            duration_ms: 0,
+            passed: false,
+        }
     }
 }
 
@@ -81,24 +91,35 @@ fn run_stress(mut r: StressResult, source: String, functions: usize) -> StressRe
     match res {
         Ok(Ok(())) => {
             r.passed = true;
-            println!("  ✓ Stress [{}]: {} bytes, {} funcs, {}ms | CLEAN COMPILE (no errors)",
-                r.name, r.size_bytes, r.functions, r.duration_ms);
-        },
+            println!(
+                "  ✓ Stress [{}]: {} bytes, {} funcs, {}ms | CLEAN COMPILE (no errors)",
+                r.name, r.size_bytes, r.functions, r.duration_ms
+            );
+        }
         Ok(Err(e)) => {
             r.passed = true;
-            println!("  ✓ Stress [{}]: {} bytes, {} funcs, {}ms | COMPILED with {} diagnostics (OK)",
-                r.name, r.size_bytes, r.functions, r.duration_ms, e.len());
-        },
+            println!(
+                "  ✓ Stress [{}]: {} bytes, {} funcs, {}ms | COMPILED with {} diagnostics (OK)",
+                r.name,
+                r.size_bytes,
+                r.functions,
+                r.duration_ms,
+                e.len()
+            );
+        }
         Err(panic_payload) => {
-            let msg = panic_payload.downcast_ref::<String>()
+            let msg = panic_payload
+                .downcast_ref::<String>()
                 .map(|s| s.as_str())
                 .or_else(|| panic_payload.downcast_ref::<&str>().map(|s| *s))
                 .unwrap_or("<non-string panic>");
             eprintln!("  ⛔ [{}] CRASH/ICE: {}", r.name, msg);
             r.passed = false;
-            println!("  ⛔ Stress [{}]: {} bytes, {} funcs, {}ms | FAILED (ICE)",
-                r.name, r.size_bytes, r.functions, r.duration_ms);
-        },
+            println!(
+                "  ⛔ Stress [{}]: {} bytes, {} funcs, {}ms | FAILED (ICE)",
+                r.name, r.size_bytes, r.functions, r.duration_ms
+            );
+        }
     }
     r
 }
@@ -119,7 +140,10 @@ fn stress_project_01_massive_function_graph() {
     }
     let r = run_stress(StressResult::new("P1-FnGraph"), src, 500);
     assert!(r.passed, "Project 01 (Massive Function Graph) must not ICE");
-    assert!(r.duration_ms < 30_000, "Project 01 should complete within 30s");
+    assert!(
+        r.duration_ms < 30_000,
+        "Project 01 should complete within 30s"
+    );
 }
 
 #[test]
@@ -130,7 +154,10 @@ fn stress_project_02_deep_nested_control_flow() {
     src.push_str("دالة deep_flow() كـ عدد {\n");
     src.push_str("    متغير قيمة = 0;\n");
     for depth in 0..200 {
-        src.push_str(&format!("    إذا ({} > 0) {{\n        قيمة = قيمة + 1;\n", depth));
+        src.push_str(&format!(
+            "    إذا ({} > 0) {{\n        قيمة = قيمة + 1;\n",
+            depth
+        ));
     }
     src.push_str("        قيمة = قيمة + 999;\n");
     for _ in 0..200 {
@@ -146,12 +173,18 @@ fn stress_project_02_deep_nested_control_flow() {
     src.push_str("دالة for_stress() كـ عدد {\n");
     src.push_str("    متغير م = 0;\n");
     for k in 0..30 {
-        src.push_str(&format!("    لكل س{} من 0 إلى 10 {{ م = م + س{}; }}\n", k, k));
+        src.push_str(&format!(
+            "    لكل س{} من 0 إلى 10 {{ م = م + س{}; }}\n",
+            k, k
+        ));
     }
     src.push_str("    أعد م;\n}\n");
     let r = run_stress(StressResult::new("P2-DeepFlow"), src, 3);
     assert!(r.passed, "Project 02 (Deep Control Flow) must not ICE");
-    assert!(r.duration_ms < 20_000, "Project 02 should complete within 20s");
+    assert!(
+        r.duration_ms < 20_000,
+        "Project 02 should complete within 20s"
+    );
 }
 
 #[test]
@@ -168,18 +201,34 @@ fn stress_project_03_struct_array_matrix() {
     }
     src.push_str("دالة بناء_الهياكل() كـ عدد {\n");
     for i in 0..80usize {
-        src.push_str(&format!("    متغير ب{} = بنية{} {{ حقل0: {}, حقل1: {}, حقل2: {}, حقل3: {}, حقل4: {} }};\n",
-            i, i, i, i+1, i+2, i+3, i+4));
+        src.push_str(&format!(
+            "    متغير ب{} = بنية{} {{ حقل0: {}, حقل1: {}, حقل2: {}, حقل3: {}, حقل4: {} }};\n",
+            i,
+            i,
+            i,
+            i + 1,
+            i + 2,
+            i + 3,
+            i + 4
+        ));
         src.push_str(&format!("    متغير س{} = ب{}.حقل0 + ب{}.حقل2;\n", i, i, i));
     }
     src.push_str("    متغير ص = مصفوفة [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];\n");
     for i in 0..50 {
-        src.push_str(&format!("    متقر ص[{}] = ص[{}] + {};\n", i % 10, (i+3) % 10, i));
+        src.push_str(&format!(
+            "    متقر ص[{}] = ص[{}] + {};\n",
+            i % 10,
+            (i + 3) % 10,
+            i
+        ));
     }
     src.push_str("    أعد 42;\n}\n");
     let r = run_stress(StressResult::new("P3-StructArray"), src, 1);
     assert!(r.passed, "Project 03 (Struct Array) must not ICE");
-    assert!(r.duration_ms < 20_000, "Project 03 should complete within 20s");
+    assert!(
+        r.duration_ms < 20_000,
+        "Project 03 should complete within 20s"
+    );
 }
 
 #[test]
@@ -221,7 +270,10 @@ fn stress_project_04_large_arithmetic_exprs() {
     src.push_str("    أعد نتيجة;\n}\n");
     let r = run_stress(StressResult::new("P4-BigMath"), src, 1);
     assert!(r.passed, "Project 04 (Large Arithmetic) must not ICE");
-    assert!(r.duration_ms < 20_000, "Project 04 should complete within 20s");
+    assert!(
+        r.duration_ms < 20_000,
+        "Project 04 should complete within 20s"
+    );
 }
 
 #[test]
@@ -242,7 +294,10 @@ fn stress_project_05_multifeature_simulation() {
         src.push_str("        وإلا { مجموع = مجموع - 1; }\n");
         src.push_str("    }\n");
         src.push_str(&format!("    متغير ن = جديدة({}, {});\n", i, i + 10));
-        src.push_str(&format!("    متغير م = دائرة {{ مركز: ن, نصف_قطر: {} }};\n", i + 2));
+        src.push_str(&format!(
+            "    متغير م = دائرة {{ مركز: ن, نصف_قطر: {} }};\n",
+            i + 2
+        ));
         src.push_str("    مجموع = مجموع + مساحة(م) + ن.س + ن.ص;\n");
         src.push_str("    أعد مجموع;\n}\n");
     }
@@ -254,5 +309,8 @@ fn stress_project_05_multifeature_simulation() {
     src.push_str("    أعد النتيجة;\n}\n");
     let r = run_stress(StressResult::new("P5-MultiFeature"), src, 153);
     assert!(r.passed, "Project 05 (MultiFeature) must not ICE");
-    assert!(r.duration_ms < 45_000, "Project 05 should complete within 45s");
+    assert!(
+        r.duration_ms < 45_000,
+        "Project 05 should complete within 45s"
+    );
 }

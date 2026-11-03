@@ -87,7 +87,7 @@ impl MirTypeChecker {
                 }
             }
             Instruction::StorageLive(_) | Instruction::StorageDead(_) => {}
-            Instruction::Drop(place) => {
+            Instruction::Drop(place, _) => {
                 self.check_place(place, mir);
             }
         }
@@ -124,10 +124,18 @@ impl MirTypeChecker {
             Rvalue::Cast(_, operand, _) => {
                 self.check_operand(operand, mir);
             }
-            Rvalue::FieldAccess { result_ty: _, object, .. } => {
+            Rvalue::FieldAccess {
+                result_ty: _,
+                object,
+                ..
+            } => {
                 self.check_operand(object, mir);
             }
-            Rvalue::StructConstruct { result_ty: _, fields, .. } => {
+            Rvalue::StructConstruct {
+                result_ty: _,
+                fields,
+                ..
+            } => {
                 for (_, op) in fields {
                     self.check_operand(op, mir);
                 }
@@ -135,7 +143,12 @@ impl MirTypeChecker {
             Rvalue::Dereference(_, place) => {
                 self.check_place(place, mir);
             }
-            Rvalue::VirtualCall { receiver, vtable, args, .. } => {
+            Rvalue::VirtualCall {
+                receiver,
+                vtable,
+                args,
+                ..
+            } => {
                 self.check_place(receiver, mir);
                 self.check_place(vtable, mir);
                 for arg in args {

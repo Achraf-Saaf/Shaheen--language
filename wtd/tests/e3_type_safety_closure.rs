@@ -17,8 +17,13 @@ fn must_fail_with(src: &str, label: &str, needle: &str) {
     assert!(e.is_err(), "{}: expected error but got OK: {}", label, src);
     let msgs = e.unwrap_err();
     let joined = msgs.join("; ");
-    assert!(joined.contains(needle),
-        "{}: expected '{}' in error but got: {}", label, needle, joined);
+    assert!(
+        joined.contains(needle),
+        "{}: expected '{}' in error but got: {}",
+        label,
+        needle,
+        joined
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════
@@ -71,42 +76,27 @@ fn p0a_return_str_in_num_fn() {
 
 #[test]
 fn p0a_return_num_in_str_fn() {
-    must_fail(
-        "دالة foo() -> نص { ارجع 42 }",
-        "return num in str fn",
-    );
+    must_fail("دالة foo() -> نص { ارجع 42 }", "return num in str fn");
 }
 
 #[test]
 fn p0a_return_bool_in_num_fn() {
-    must_fail(
-        "دالة foo() -> عدد { ارجع صحيح }",
-        "return bool in num fn",
-    );
+    must_fail("دالة foo() -> عدد { ارجع صحيح }", "return bool in num fn");
 }
 
 #[test]
 fn p0a_return_num_in_bool_fn() {
-    must_fail(
-        "دالة foo() -> منطق { ارجع 42 }",
-        "return num in bool fn",
-    );
+    must_fail("دالة foo() -> منطق { ارجع 42 }", "return num in bool fn");
 }
 
 #[test]
 fn p0a_return_str_in_bool_fn() {
-    must_fail(
-        "دالة foo() -> منطق { ارجع \"أ\" }",
-        "return str in bool fn",
-    );
+    must_fail("دالة foo() -> منطق { ارجع \"أ\" }", "return str in bool fn");
 }
 
 #[test]
 fn p0a_bare_return_in_num_fn() {
-    must_fail(
-        "دالة foo() -> عدد { ارجع }",
-        "bare return in num fn",
-    );
+    must_fail("دالة foo() -> عدد { ارجع }", "bare return in num fn");
 }
 
 // ── Return in control flow ──────────────────────────────────────────
@@ -182,34 +172,22 @@ fn p0b_num_annotated_expr() {
 
 #[test]
 fn p0b_num_annotated_str() {
-    must_fail(
-        "متغير س: عدد = \"مرحبا\"",
-        "num annotation with str value",
-    );
+    must_fail("متغير س: عدد = \"مرحبا\"", "num annotation with str value");
 }
 
 #[test]
 fn p0b_str_annotated_num() {
-    must_fail(
-        "متغير س: نص = 42",
-        "str annotation with num value",
-    );
+    must_fail("متغير س: نص = 42", "str annotation with num value");
 }
 
 #[test]
 fn p0b_bool_annotated_num() {
-    must_fail(
-        "متغير س: منطق = 42",
-        "bool annotation with num value",
-    );
+    must_fail("متغير س: منطق = 42", "bool annotation with num value");
 }
 
 #[test]
 fn p0b_num_annotated_bool() {
-    must_fail(
-        "متغير س: عدد = صحيح",
-        "num annotation with bool value",
-    );
+    must_fail("متغير س: عدد = صحيح", "num annotation with bool value");
 }
 
 #[test]
@@ -222,10 +200,7 @@ fn p0b_bool_annotated_str() {
 
 #[test]
 fn p0b_str_annotated_bool() {
-    must_fail(
-        "متغير س: نص = صحيح",
-        "str annotation with bool value",
-    );
+    must_fail("متغير س: نص = صحيح", "str annotation with bool value");
 }
 
 // ── Numeric coercion (should be OK) ────────────────────────────────
@@ -320,7 +295,8 @@ fn debug_p0c_v3() {
     let result = shahin::check(src);
     eprintln!("RESULT: {:?}", result);
     if let Err(msgs) = &result {
-        for m in msgs { eprintln!("  ERR: {}", m); }
+        for m in msgs {
+            eprintln!("  ERR: {}", m);
+        }
     }
 }
-

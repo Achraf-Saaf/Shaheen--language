@@ -13,7 +13,14 @@ pub const RUNTIME_ABI_VERSION: &str = "v1";
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum LlvmType {
-    Void, I1, I32, I64, F32, F64, Ptr, Double,
+    Void,
+    I1,
+    I32,
+    I64,
+    F32,
+    F64,
+    Ptr,
+    Double,
 }
 
 impl LlvmType {
@@ -29,11 +36,59 @@ impl LlvmType {
             LlvmType::Double => "double",
         }
     }
+
+    /// The calling-convention class a declaration has to agree with.
+    ///
+    /// Integer widths share one class: the runtime's boolean-ish entry points
+    /// (`shahin_string_empty`, `shahin_str_compare`) are C `int64_t` functions
+    /// while the language spells their result `منطقي` (i1), and both spellings
+    /// must stay declarable. `float` stays apart from `double` because they use
+    /// different registers; `f64` and `double` are the same type here.
+    pub fn abi_class(&self) -> AbiTypeClass {
+        match self {
+            LlvmType::Void => AbiTypeClass::Void,
+            LlvmType::I1 | LlvmType::I32 | LlvmType::I64 => AbiTypeClass::Integer,
+            LlvmType::F32 | LlvmType::F64 | LlvmType::Double => AbiTypeClass::Float,
+            LlvmType::Ptr => AbiTypeClass::Pointer,
+        }
+    }
+
+    /// Whether `declared` can stand in for the runtime's `expected` type.
+    pub fn abi_compatible(declared: &LlvmType, expected: &LlvmType) -> bool {
+        if declared.abi_class() != expected.abi_class() {
+            return false;
+        }
+        if declared.abi_class() == AbiTypeClass::Float {
+            return declared.as_str() == expected.as_str();
+        }
+        true
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbiTypeClass {
+    Void,
+    Integer,
+    Float,
+    Pointer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeAbiSection {
-    Print, Read, Memory, Array, Array2d, String, Dict, File, Time, Math, Random, Char, Bounds, Other,
+    Print,
+    Read,
+    Memory,
+    Array,
+    Array2d,
+    String,
+    Dict,
+    File,
+    Time,
+    Math,
+    Random,
+    Char,
+    Bounds,
+    Other,
 }
 
 #[derive(Debug, Clone)]
@@ -139,11 +194,15 @@ impl RuntimeAbiRegistry {
     }
 
     pub fn get_by_arabic(&self, arabic: &str) -> Option<&RuntimeAbiFunction> {
-        self.by_arabic.get(arabic).and_then(|c| self.functions.get(c))
+        self.by_arabic
+            .get(arabic)
+            .and_then(|c| self.functions.get(c))
     }
 
     pub fn get_by_prefix(&self, prefix: &str) -> Option<&RuntimeAbiFunction> {
-        self.by_prefix.get(prefix).and_then(|c| self.functions.get(c))
+        self.by_prefix
+            .get(prefix)
+            .and_then(|c| self.functions.get(c))
     }
 
     pub fn all_functions(&self) -> impl Iterator<Item = &RuntimeAbiFunction> {
@@ -159,7 +218,10 @@ impl RuntimeAbiRegistry {
     }
 
     pub fn by_section(&self, section: RuntimeAbiSection) -> Vec<&RuntimeAbiFunction> {
-        self.functions.values().filter(|f| f.section == section).collect()
+        self.functions
+            .values()
+            .filter(|f| f.section == section)
+            .collect()
     }
 
     pub fn verify_all(&self) -> Vec<String> {
@@ -222,6 +284,53 @@ impl Default for RuntimeAbiRegistry {
     }
 }
 
+/// A declared extern signature that disagrees with the runtime ABI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AbiSignatureMismatch {
+    ParamCount {
+        declared: usize,
+        expected: usize,
+    },
+    ParamType {
+        index: usize,
+        declared: LlvmType,
+        expected: LlvmType,
+    },
+    ReturnType {
+        declared: LlvmType,
+        expected: LlvmType,
+    },
+}
+
+impl std::fmt::Display for AbiSignatureMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AbiSignatureMismatch::ParamCount { declared, expected } => write!(
+                f,
+                "INV-RT-08 VIOLATION: extern declares {} params but runtime expects {}",
+                declared, expected
+            ),
+            AbiSignatureMismatch::ParamType {
+                index,
+                declared,
+                expected,
+            } => write!(
+                f,
+                "INV-RT-08 VIOLATION: extern param {} is '{}' but runtime expects '{}'",
+                index,
+                declared.as_str(),
+                expected.as_str()
+            ),
+            AbiSignatureMismatch::ReturnType { declared, expected } => write!(
+                f,
+                "INV-RT-08 VIOLATION: extern returns '{}' but runtime returns '{}'",
+                declared.as_str(),
+                expected.as_str()
+            ),
+        }
+    }
+}
+
 pub struct RuntimeAbiVerifier<'a> {
     registry: &'a RuntimeAbiRegistry,
 }
@@ -263,6 +372,56 @@ impl<'a> RuntimeAbiVerifier<'a> {
         }
 
         errors
+    }
+
+    /// Compare a declared extern signature with the canonical runtime ABI.
+    ///
+    /// `declared_params` is position-aligned with the declaration; `None`
+    /// marks a spelling that carries no ABI commitment (unresolved or
+    /// aggregate types), so that position is skipped. An empty result also
+    /// means the name is not a registered runtime symbol.
+    pub fn verify_extern_signature(
+        &self,
+        c_name: &str,
+        declared_params: &[Option<LlvmType>],
+        declared_return: Option<&LlvmType>,
+    ) -> Vec<AbiSignatureMismatch> {
+        let Some(func) = self.registry.get(c_name) else {
+            return Vec::new();
+        };
+
+        let mut mismatches = Vec::new();
+        if declared_params.len() != func.param_count() {
+            mismatches.push(AbiSignatureMismatch::ParamCount {
+                declared: declared_params.len(),
+                expected: func.param_count(),
+            });
+            // Positional comparison is meaningless once the arity differs.
+            return mismatches;
+        }
+
+        for (index, declared) in declared_params.iter().enumerate() {
+            let Some(declared) = declared else { continue };
+            let expected = &func.param_types[index];
+            if !LlvmType::abi_compatible(declared, expected) {
+                mismatches.push(AbiSignatureMismatch::ParamType {
+                    index,
+                    declared: declared.clone(),
+                    expected: expected.clone(),
+                });
+            }
+        }
+
+        if let Some(declared) = declared_return {
+            if !LlvmType::abi_compatible(declared, &func.return_type) {
+                mismatches.push(AbiSignatureMismatch::ReturnType {
+                    declared: declared.clone(),
+                    expected: func.return_type.clone(),
+                });
+            }
+        }
+
+        mismatches
     }
 
     pub fn verify_extern_declarations(
@@ -345,7 +504,10 @@ impl<'a> RuntimeAbiVerifier<'a> {
             }
         }
 
-        report.push_str(&format!("Total registered runtime functions: {}\n", self.registry.len()));
+        report.push_str(&format!(
+            "Total registered runtime functions: {}\n",
+            self.registry.len()
+        ));
         report
     }
 }
@@ -420,10 +582,62 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             .with_section(RuntimeAbiSection::Memory),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_copy_memory", "declare void @shahin_copy_memory(i8*, i8*, i64)")
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr, LlvmType::I64])
-            .with_return_type(LlvmType::Void)
-            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy, ParamOwnership::Copy])
+        RuntimeAbiFunction::new(
+            "shahin_copy_memory",
+            "declare void @shahin_copy_memory(i8*, i8*, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_section(RuntimeAbiSection::Memory),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_memory_copy",
+            "declare void @shahin_memory_copy(i8*, i8*, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_section(RuntimeAbiSection::Memory),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_zero_memory",
+            "declare void @shahin_zero_memory(i8*, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Memory),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_memory_equal",
+            "declare i1 @shahin_memory_equal(i8*, i8*, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::I1)
+        .with_ownership(vec![
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_section(RuntimeAbiSection::Memory),
+    );
+    registry.register(
+        RuntimeAbiFunction::new("shahin_realloc", "declare i8* @shahin_realloc(i8*, i64)")
+            .with_param_types(vec![LlvmType::Ptr, LlvmType::I64])
+            .with_return_type(LlvmType::Ptr)
+            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
             .with_section(RuntimeAbiSection::Memory),
     );
     registry.register(
@@ -449,6 +663,13 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
     // directly (`shahin_array_new_typed` at runtime.c, `shahin_array_new`
     // remains as a thin compatibility wrapper delegating to the typed form).
     registry.register(
+        RuntimeAbiFunction::new("shahin_array_free", "declare void @shahin_array_free(i8*)")
+            .with_param_types(vec![LlvmType::Ptr])
+            .with_return_type(LlvmType::Void)
+            .with_ownership(vec![ParamOwnership::Move])
+            .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
         RuntimeAbiFunction::new(
             "shahin_array_new_typed",
             "declare i8* @shahin_array_new_typed(i64, i64)",
@@ -463,7 +684,12 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             "shahin_array_copy_out",
             "declare void @shahin_array_copy_out(i8*, i64, i8*, i64)",
         )
-        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::Ptr, LlvmType::I64])
+        .with_param_types(vec![
+            LlvmType::Ptr,
+            LlvmType::I64,
+            LlvmType::Ptr,
+            LlvmType::I64,
+        ])
         .with_return_type(LlvmType::Void)
         .with_ownership(vec![
             ParamOwnership::Borrow,
@@ -478,7 +704,12 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             "shahin_array_copy_in",
             "declare void @shahin_array_copy_in(i8*, i64, i8*, i64)",
         )
-        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::Ptr, LlvmType::I64])
+        .with_param_types(vec![
+            LlvmType::Ptr,
+            LlvmType::I64,
+            LlvmType::Ptr,
+            LlvmType::I64,
+        ])
         .with_return_type(LlvmType::Void)
         .with_ownership(vec![
             ParamOwnership::Borrow,
@@ -504,6 +735,96 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
     );
     registry.register(
         RuntimeAbiFunction::new(
+            "shahin_array_push_move",
+            "declare i64 @shahin_array_push_move(i8*, i8*, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![
+            ParamOwnership::MutBorrow,
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Copy,
+        ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_free_with_drop",
+            "declare void @shahin_array_free_with_drop(i8*, i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![ParamOwnership::Move, ParamOwnership::Borrow])
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_replace_move",
+            "declare i64 @shahin_array_replace_move(i8*, i64, i8*, i64, i8*)",
+        )
+        .with_param_types(vec![
+            LlvmType::Ptr,
+            LlvmType::I64,
+            LlvmType::Ptr,
+            LlvmType::I64,
+            LlvmType::Ptr,
+        ])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Copy,
+            ParamOwnership::Move,
+            ParamOwnership::Copy,
+            ParamOwnership::Borrow,
+        ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_take",
+            "declare i64 @shahin_array_take(i8*, i64, i8*, i64)",
+        )
+        .with_param_types(vec![
+            LlvmType::Ptr,
+            LlvmType::I64,
+            LlvmType::Ptr,
+            LlvmType::I64,
+        ])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Copy,
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Copy,
+        ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_remove_drop",
+            "declare i64 @shahin_array_remove_drop(i8*, i64, i64, i8*)",
+        )
+        .with_param_types(vec![
+            LlvmType::Ptr,
+            LlvmType::I64,
+            LlvmType::I64,
+            LlvmType::Ptr,
+        ])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+            ParamOwnership::Borrow,
+        ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
             "shahin_array_element_ptr",
             "declare i8* @shahin_array_element_ptr(i8*, i64)",
         )
@@ -513,86 +834,161 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
         .with_section(RuntimeAbiSection::Array),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_array_get", "declare i8* @shahin_array_get(i8*, i64)")
-            .with_arabic_names(vec!["مصفوفه_احصل", "مصفوفة_احصل"])
-            .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x627x636x641"])
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::I64])
-            .with_return_type(LlvmType::Ptr)
-            .with_ownership(vec![ParamOwnership::Borrow, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Array),
+        RuntimeAbiFunction::new(
+            "shahin_array_get",
+            "declare i8* @shahin_array_get(i8*, i64)",
+        )
+        .with_arabic_names(vec!["مصفوفه_احصل", "مصفوفة_احصل"])
+        .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x627x636x641"])
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![ParamOwnership::Borrow, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Array),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_array_set", "declare void @shahin_array_set(i8*, i64, i8*)")
-            .with_arabic_names(vec!["مصفوفه_عين", "مصفوفة_عين"])
-            .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x639x649x646"])
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::Ptr])
-            .with_return_type(LlvmType::Void)
-            .with_ownership(vec![ParamOwnership::MutBorrow, ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_state_mutation(true)
-            .with_section(RuntimeAbiSection::Array),
+        RuntimeAbiFunction::new(
+            "shahin_array_set",
+            "declare void @shahin_array_set(i8*, i64, i8*)",
+        )
+        .with_arabic_names(vec!["مصفوفه_عين", "مصفوفة_عين"])
+        .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x639x649x646"])
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::Ptr])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_array_length", "declare i64 @shahin_array_length(i8*)")
-            .with_arabic_names(vec!["مصفوفه_طول", "مصفوفة_طول"])
-            .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x637x648x644"])
-            .with_param_types(vec![LlvmType::Ptr])
-            .with_return_type(LlvmType::I64)
-            .with_ownership(vec![ParamOwnership::Borrow])
-            .with_section(RuntimeAbiSection::Array),
+        RuntimeAbiFunction::new(
+            "shahin_array_set_owned",
+            "declare void @shahin_array_set_owned(i8*, i64, i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::Ptr])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_array_push", "declare i8* @shahin_array_push(i8*, i8*)")
-            .with_arabic_names(vec!["مصفوفه_اضف", "مصفوفة_اضف"])
-            .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x62bx646x634x635x62fx62ax633x62fx647"])
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
-            .with_return_type(LlvmType::Ptr)
-            .with_ownership(vec![ParamOwnership::MutBorrow, ParamOwnership::Copy])
-            .with_state_mutation(true)
-            .with_section(RuntimeAbiSection::Array),
+        RuntimeAbiFunction::new(
+            "shahin_array_length",
+            "declare i64 @shahin_array_length(i8*)",
+        )
+        .with_arabic_names(vec!["مصفوفه_طول", "مصفوفة_طول"])
+        .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x637x648x644"])
+        .with_param_types(vec![LlvmType::Ptr])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![ParamOwnership::Borrow])
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_element_size",
+            "declare i64 @shahin_array_element_size(i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![ParamOwnership::Borrow])
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_push",
+            "declare i8* @shahin_array_push(i8*, i8*)",
+        )
+        .with_arabic_names(vec!["مصفوفه_اضف", "مصفوفة_اضف"])
+        .with_sanitized_prefixes(vec![
+            "w_x645x635x641x648x641x647_x62bx646x634x635x62fx62ax633x62fx647",
+        ])
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![ParamOwnership::MutBorrow, ParamOwnership::Copy])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array),
     );
 
     registry.register(
-        RuntimeAbiFunction::new("shahin_array2d_new", "declare i8* @shahin_array2d_new(i64, i64)")
-            .with_param_types(vec![LlvmType::I64, LlvmType::I64])
-            .with_return_type(LlvmType::Ptr)
-            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Array2d),
+        RuntimeAbiFunction::new(
+            "shahin_array2d_new",
+            "declare i8* @shahin_array2d_new(i64, i64)",
+        )
+        .with_param_types(vec![LlvmType::I64, LlvmType::I64])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Array2d),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_array2d_get", "declare i64 @shahin_array2d_get(i8*, i64, i64)")
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::I64])
-            .with_return_type(LlvmType::I64)
-            .with_ownership(vec![ParamOwnership::Borrow, ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Array2d),
+        RuntimeAbiFunction::new(
+            "shahin_array2d_get",
+            "declare i64 @shahin_array2d_get(i8*, i64, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::I64])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![
+            ParamOwnership::Borrow,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_section(RuntimeAbiSection::Array2d),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_array2d_set", "declare i64 @shahin_array2d_set(i8*, i64, i64, i64)")
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::I64, LlvmType::I64])
-            .with_return_type(LlvmType::I64)
-            .with_ownership(vec![ParamOwnership::MutBorrow, ParamOwnership::Copy, ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_state_mutation(true)
-            .with_section(RuntimeAbiSection::Array2d),
+        RuntimeAbiFunction::new(
+            "shahin_array2d_set",
+            "declare i64 @shahin_array2d_set(i8*, i64, i64, i64)",
+        )
+        .with_param_types(vec![
+            LlvmType::Ptr,
+            LlvmType::I64,
+            LlvmType::I64,
+            LlvmType::I64,
+        ])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array2d),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_array2d_rows", "declare i64 @shahin_array2d_rows(i8*)")
-            .with_param_types(vec![LlvmType::Ptr])
-            .with_return_type(LlvmType::I64)
-            .with_ownership(vec![ParamOwnership::Borrow])
-            .with_section(RuntimeAbiSection::Array2d),
+        RuntimeAbiFunction::new(
+            "shahin_array2d_rows",
+            "declare i64 @shahin_array2d_rows(i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![ParamOwnership::Borrow])
+        .with_section(RuntimeAbiSection::Array2d),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_array2d_cols", "declare i64 @shahin_array2d_cols(i8*)")
-            .with_param_types(vec![LlvmType::Ptr])
-            .with_return_type(LlvmType::I64)
-            .with_ownership(vec![ParamOwnership::Borrow])
-            .with_section(RuntimeAbiSection::Array2d),
+        RuntimeAbiFunction::new(
+            "shahin_array2d_cols",
+            "declare i64 @shahin_array2d_cols(i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![ParamOwnership::Borrow])
+        .with_section(RuntimeAbiSection::Array2d),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_array2d_free", "declare void @shahin_array2d_free(i8*)")
-            .with_param_types(vec![LlvmType::Ptr])
-            .with_return_type(LlvmType::Void)
-            .with_ownership(vec![ParamOwnership::Move])
-            .with_section(RuntimeAbiSection::Array2d),
+        RuntimeAbiFunction::new(
+            "shahin_array2d_free",
+            "declare void @shahin_array2d_free(i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![ParamOwnership::Move])
+        .with_section(RuntimeAbiSection::Array2d),
     );
 
     registry.register(
@@ -603,53 +999,82 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             .with_section(RuntimeAbiSection::String),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_string_substring", "declare i8* @shahin_string_substring(i8*, i64, i64)")
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::I64])
-            .with_return_type(LlvmType::Ptr)
-            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::String),
+        RuntimeAbiFunction::new(
+            "shahin_string_substring",
+            "declare i8* @shahin_string_substring(i8*, i64, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::I64])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_section(RuntimeAbiSection::String),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_string_concat", "declare i8* @shahin_string_concat(i8*, i8*)")
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
-            .with_return_type(LlvmType::Ptr)
-            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::String),
+        RuntimeAbiFunction::new(
+            "shahin_string_concat",
+            "declare i8* @shahin_string_concat(i8*, i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::String),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_string_empty", "declare i64 @shahin_string_empty(i8*)")
-            .with_param_types(vec![LlvmType::Ptr])
-            .with_return_type(LlvmType::I64)
-            .with_ownership(vec![ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::String),
+        RuntimeAbiFunction::new(
+            "shahin_string_empty",
+            "declare i64 @shahin_string_empty(i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::String),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_string_find", "declare i64 @shahin_string_find(i8*, i8*)")
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
-            .with_return_type(LlvmType::I64)
-            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::String),
+        RuntimeAbiFunction::new(
+            "shahin_string_find",
+            "declare i64 @shahin_string_find(i8*, i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::String),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_string_replace", "declare i8* @shahin_string_replace(i8*, i8*, i8*)")
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr, LlvmType::Ptr])
-            .with_return_type(LlvmType::Ptr)
-            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::String),
+        RuntimeAbiFunction::new(
+            "shahin_string_replace",
+            "declare i8* @shahin_string_replace(i8*, i8*, i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr, LlvmType::Ptr])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_section(RuntimeAbiSection::String),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_string_to_number", "declare i64 @shahin_string_to_number(i8*)")
-            .with_param_types(vec![LlvmType::Ptr])
-            .with_return_type(LlvmType::I64)
-            .with_ownership(vec![ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::String),
+        RuntimeAbiFunction::new(
+            "shahin_string_to_number",
+            "declare i64 @shahin_string_to_number(i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::String),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_number_to_string", "declare i8* @shahin_number_to_string(i64)")
-            .with_param_types(vec![LlvmType::I64])
-            .with_return_type(LlvmType::Ptr)
-            .with_ownership(vec![ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::String),
+        RuntimeAbiFunction::new(
+            "shahin_number_to_string",
+            "declare i8* @shahin_number_to_string(i64)",
+        )
+        .with_param_types(vec![LlvmType::I64])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::String),
     );
 
     registry.register(
@@ -662,13 +1087,51 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             .with_section(RuntimeAbiSection::Dict),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_dict_add", "declare void @shahin_dict_add(i8*, i8*, i8*)")
-            .with_arabic_names(vec!["قاموس_اضف"])
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr, LlvmType::Ptr])
-            .with_return_type(LlvmType::Void)
-            .with_ownership(vec![ParamOwnership::MutBorrow, ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_state_mutation(true)
-            .with_section(RuntimeAbiSection::Dict),
+        RuntimeAbiFunction::new(
+            "shahin_dict_new_owned",
+            "declare i8* @shahin_dict_new_owned(i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![ParamOwnership::Borrow])
+        .with_section(RuntimeAbiSection::Dict),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_dict_add",
+            "declare void @shahin_dict_add(i8*, i8*, i8*)",
+        )
+        .with_arabic_names(vec!["قاموس_اضف"])
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr, LlvmType::Ptr])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Dict),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_dict_add_owned",
+            "declare i64 @shahin_dict_add_owned(i8*, i8*, i8*, i8*)",
+        )
+        .with_param_types(vec![
+            LlvmType::Ptr,
+            LlvmType::Ptr,
+            LlvmType::Ptr,
+            LlvmType::Ptr,
+        ])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Borrow,
+            ParamOwnership::Move,
+            ParamOwnership::Borrow,
+        ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Dict),
     );
     registry.register(
         RuntimeAbiFunction::new("shahin_dict_get", "declare i8* @shahin_dict_get(i8*, i8*)")
@@ -679,21 +1142,27 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             .with_section(RuntimeAbiSection::Dict),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_dict_contains", "declare i1 @shahin_dict_contains(i8*, i8*)")
-            .with_arabic_names(vec!["قاموس_يحتوي"])
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
-            .with_return_type(LlvmType::I1)
-            .with_ownership(vec![ParamOwnership::Borrow, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Dict),
+        RuntimeAbiFunction::new(
+            "shahin_dict_contains",
+            "declare i1 @shahin_dict_contains(i8*, i8*)",
+        )
+        .with_arabic_names(vec!["قاموس_يحتوي"])
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
+        .with_return_type(LlvmType::I1)
+        .with_ownership(vec![ParamOwnership::Borrow, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Dict),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_dict_delete", "declare void @shahin_dict_delete(i8*, i8*)")
-            .with_arabic_names(vec!["قاموس_احذف"])
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
-            .with_return_type(LlvmType::Void)
-            .with_ownership(vec![ParamOwnership::MutBorrow, ParamOwnership::Copy])
-            .with_state_mutation(true)
-            .with_section(RuntimeAbiSection::Dict),
+        RuntimeAbiFunction::new(
+            "shahin_dict_delete",
+            "declare void @shahin_dict_delete(i8*, i8*)",
+        )
+        .with_arabic_names(vec!["قاموس_احذف"])
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![ParamOwnership::MutBorrow, ParamOwnership::Copy])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Dict),
     );
     registry.register(
         RuntimeAbiFunction::new("shahin_dict_count", "declare i64 @shahin_dict_count(i8*)")
@@ -703,14 +1172,24 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             .with_ownership(vec![ParamOwnership::Borrow])
             .with_section(RuntimeAbiSection::Dict),
     );
+    registry.register(
+        RuntimeAbiFunction::new("shahin_dict_free", "declare void @shahin_dict_free(i8*)")
+            .with_param_types(vec![LlvmType::Ptr])
+            .with_return_type(LlvmType::Void)
+            .with_ownership(vec![ParamOwnership::Move])
+            .with_section(RuntimeAbiSection::Dict),
+    );
 
     registry.register(
-        RuntimeAbiFunction::new("shahin_file_write", "declare i64 @shahin_file_write(i8*, i8*)")
-            .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
-            .with_return_type(LlvmType::I64)
-            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_state_mutation(true)
-            .with_section(RuntimeAbiSection::File),
+        RuntimeAbiFunction::new(
+            "shahin_file_write",
+            "declare i64 @shahin_file_write(i8*, i8*)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::Ptr])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::File),
     );
     registry.register(
         RuntimeAbiFunction::new("shahin_file_read", "declare i8* @shahin_file_read(i8*)")
@@ -771,11 +1250,14 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             .with_section(RuntimeAbiSection::Math),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_math_sqrt", "declare double @shahin_math_sqrt(double)")
-            .with_param_types(vec![LlvmType::F64])
-            .with_return_type(LlvmType::Double)
-            .with_ownership(vec![ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Math),
+        RuntimeAbiFunction::new(
+            "shahin_math_sqrt",
+            "declare double @shahin_math_sqrt(double)",
+        )
+        .with_param_types(vec![LlvmType::F64])
+        .with_return_type(LlvmType::Double)
+        .with_ownership(vec![ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Math),
     );
     registry.register(
         RuntimeAbiFunction::new("shahin_math_abs", "declare double @shahin_math_abs(double)")
@@ -785,54 +1267,75 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             .with_section(RuntimeAbiSection::Math),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_math_pow", "declare double @shahin_math_pow(double, double)")
-            .with_param_types(vec![LlvmType::F64, LlvmType::F64])
-            .with_return_type(LlvmType::Double)
-            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Math),
+        RuntimeAbiFunction::new(
+            "shahin_math_pow",
+            "declare double @shahin_math_pow(double, double)",
+        )
+        .with_param_types(vec![LlvmType::F64, LlvmType::F64])
+        .with_return_type(LlvmType::Double)
+        .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Math),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_math_round", "declare double @shahin_math_round(double)")
-            .with_param_types(vec![LlvmType::F64])
-            .with_return_type(LlvmType::Double)
-            .with_ownership(vec![ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Math),
+        RuntimeAbiFunction::new(
+            "shahin_math_round",
+            "declare double @shahin_math_round(double)",
+        )
+        .with_param_types(vec![LlvmType::F64])
+        .with_return_type(LlvmType::Double)
+        .with_ownership(vec![ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Math),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_math_floor", "declare double @shahin_math_floor(double)")
-            .with_param_types(vec![LlvmType::F64])
-            .with_return_type(LlvmType::Double)
-            .with_ownership(vec![ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Math),
+        RuntimeAbiFunction::new(
+            "shahin_math_floor",
+            "declare double @shahin_math_floor(double)",
+        )
+        .with_param_types(vec![LlvmType::F64])
+        .with_return_type(LlvmType::Double)
+        .with_ownership(vec![ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Math),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_math_ceil", "declare double @shahin_math_ceil(double)")
-            .with_param_types(vec![LlvmType::F64])
-            .with_return_type(LlvmType::Double)
-            .with_ownership(vec![ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Math),
+        RuntimeAbiFunction::new(
+            "shahin_math_ceil",
+            "declare double @shahin_math_ceil(double)",
+        )
+        .with_param_types(vec![LlvmType::F64])
+        .with_return_type(LlvmType::Double)
+        .with_ownership(vec![ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Math),
     );
 
     registry.register(
-        RuntimeAbiFunction::new("shahin_random_seed", "declare void @shahin_random_seed(i64)")
-            .with_param_types(vec![LlvmType::I64])
-            .with_return_type(LlvmType::Void)
-            .with_ownership(vec![ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Random),
+        RuntimeAbiFunction::new(
+            "shahin_random_seed",
+            "declare void @shahin_random_seed(i64)",
+        )
+        .with_param_types(vec![LlvmType::I64])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Random),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_random_float", "declare double @shahin_random_float()")
-            .with_param_types(vec![])
-            .with_return_type(LlvmType::Double)
-            .with_ownership(vec![])
-            .with_section(RuntimeAbiSection::Random),
+        RuntimeAbiFunction::new(
+            "shahin_random_float",
+            "declare double @shahin_random_float()",
+        )
+        .with_param_types(vec![])
+        .with_return_type(LlvmType::Double)
+        .with_ownership(vec![])
+        .with_section(RuntimeAbiSection::Random),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_random_int", "declare i64 @shahin_random_int(i64, i64)")
-            .with_param_types(vec![LlvmType::I64, LlvmType::I64])
-            .with_return_type(LlvmType::I64)
-            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Random),
+        RuntimeAbiFunction::new(
+            "shahin_random_int",
+            "declare i64 @shahin_random_int(i64, i64)",
+        )
+        .with_param_types(vec![LlvmType::I64, LlvmType::I64])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Random),
     );
 
     registry.register(
@@ -843,19 +1346,29 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             .with_section(RuntimeAbiSection::Char),
     );
     registry.register(
-        RuntimeAbiFunction::new("shahin_char_to_string", "declare i8* @shahin_char_to_string(i64)")
-            .with_param_types(vec![LlvmType::I64])
-            .with_return_type(LlvmType::Ptr)
-            .with_ownership(vec![ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Char),
+        RuntimeAbiFunction::new(
+            "shahin_char_to_string",
+            "declare i8* @shahin_char_to_string(i64)",
+        )
+        .with_param_types(vec![LlvmType::I64])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Char),
     );
 
     registry.register(
-        RuntimeAbiFunction::new("shahin_bounds_check", "declare void @shahin_bounds_check(i64, i64, i8*)")
-            .with_param_types(vec![LlvmType::I64, LlvmType::I64, LlvmType::Ptr])
-            .with_return_type(LlvmType::Void)
-            .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy, ParamOwnership::Copy])
-            .with_section(RuntimeAbiSection::Bounds),
+        RuntimeAbiFunction::new(
+            "shahin_bounds_check",
+            "declare void @shahin_bounds_check(i64, i64, i8*)",
+        )
+        .with_param_types(vec![LlvmType::I64, LlvmType::I64, LlvmType::Ptr])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_section(RuntimeAbiSection::Bounds),
     );
 
     registry.register(
@@ -892,7 +1405,11 @@ mod tests {
     fn test_registry_verify() {
         let registry = create_default_registry();
         let errors = registry.verify_all();
-        assert!(errors.is_empty(), "Registry verification failed: {:?}", errors);
+        assert!(
+            errors.is_empty(),
+            "Registry verification failed: {:?}",
+            errors
+        );
     }
 
     #[test]
@@ -902,14 +1419,22 @@ mod tests {
         let ir_lines = vec![
             "declare void @print_i64(i64)".to_string(),
             "declare void @shahin_array_set(i8*, i64, i8*)".to_string(),
+            "declare void @shahin_array_set_owned(i8*, i64, i8*)".to_string(),
             "declare i8* @shahin_array_new(i64)".to_string(),
             "declare i8* @shahin_array_new_typed(i64, i64)".to_string(),
+            "declare void @shahin_array_free(i8*)".to_string(),
+            "declare void @shahin_array_free_with_drop(i8*, i8*)".to_string(),
+            "declare i8* @shahin_array_element_ptr(i8*, i64)".to_string(),
             "declare void @shahin_array_copy_out(i8*, i64, i8*, i64)".to_string(),
             "declare void @shahin_array_copy_in(i8*, i64, i8*, i64)".to_string(),
             "declare i8* @shahin_array_push_copy(i8*, i8*, i64)".to_string(),
-            "declare i8* @shahin_array_element_ptr(i8*, i64)".to_string(),
+            "declare i64 @shahin_array_push_move(i8*, i8*, i64)".to_string(),
+            "declare i64 @shahin_array_replace_move(i8*, i64, i8*, i64, i8*)".to_string(),
+            "declare i64 @shahin_array_take(i8*, i64, i8*, i64)".to_string(),
+            "declare i64 @shahin_array_remove_drop(i8*, i64, i64, i8*)".to_string(),
             "declare i8* @shahin_array_get(i8*, i64)".to_string(),
             "declare i64 @shahin_array_length(i8*)".to_string(),
+            "declare i64 @shahin_array_element_size(i8*)".to_string(),
             "declare i8* @shahin_array_push(i8*, i8*)".to_string(),
             "declare i8* @shahin_array2d_new(i64, i64)".to_string(),
             "declare i64 @shahin_array2d_get(i8*, i64, i64)".to_string(),
@@ -926,11 +1451,14 @@ mod tests {
             "declare i64 @shahin_string_to_number(i8*)".to_string(),
             "declare i8* @shahin_number_to_string(i64)".to_string(),
             "declare i8* @shahin_dict_new()".to_string(),
+            "declare i8* @shahin_dict_new_owned(i8*)".to_string(),
             "declare void @shahin_dict_add(i8*, i8*, i8*)".to_string(),
+            "declare i64 @shahin_dict_add_owned(i8*, i8*, i8*, i8*)".to_string(),
             "declare i8* @shahin_dict_get(i8*, i8*)".to_string(),
             "declare i1 @shahin_dict_contains(i8*, i8*)".to_string(),
             "declare void @shahin_dict_delete(i8*, i8*)".to_string(),
             "declare i64 @shahin_dict_count(i8*)".to_string(),
+            "declare void @shahin_dict_free(i8*)".to_string(),
             "declare i64 @shahin_file_write(i8*, i8*)".to_string(),
             "declare i8* @shahin_file_read(i8*)".to_string(),
             "declare i64 @shahin_file_exists(i8*)".to_string(),
@@ -962,6 +1490,10 @@ mod tests {
             "declare i8* @shahin_malloc(i64)".to_string(),
             "declare void @shahin_free(i8*)".to_string(),
             "declare void @shahin_copy_memory(i8*, i8*, i64)".to_string(),
+            "declare i8* @shahin_realloc(i8*, i64)".to_string(),
+            "declare void @shahin_memory_copy(i8*, i8*, i64)".to_string(),
+            "declare void @shahin_zero_memory(i8*, i64)".to_string(),
+            "declare i1 @shahin_memory_equal(i8*, i8*, i64)".to_string(),
             "declare i8* @shahin_strdup(i8*)".to_string(),
         ];
         let errors = verifier.verify_ir_declarations(&ir_lines);
@@ -972,11 +1504,17 @@ mod tests {
     fn test_verifier_extern_declarations() {
         let registry = create_default_registry();
         let verifier = RuntimeAbiVerifier::new(&registry);
-        let extern_decls = vec![
-            ("مصفوفة_عين".to_string(), vec!["&مصفوفة".to_string(), "عدد".to_string(), "عدد".to_string()], "فارغ".to_string()),
-        ];
+        let extern_decls = vec![(
+            "مصفوفة_عين".to_string(),
+            vec!["&مصفوفة".to_string(), "عدد".to_string(), "عدد".to_string()],
+            "فارغ".to_string(),
+        )];
         let errors = verifier.verify_extern_declarations(&extern_decls);
-        assert!(errors.is_empty(), "Extern verification failed: {:?}", errors);
+        assert!(
+            errors.is_empty(),
+            "Extern verification failed: {:?}",
+            errors
+        );
     }
 
     #[test]
@@ -987,5 +1525,70 @@ mod tests {
         assert!(func.is_void());
         assert!(func.mutates_state);
         assert_eq!(func.param_ownership[0], ParamOwnership::MutBorrow);
+    }
+
+    #[test]
+    fn verify_extern_signature_detects_return_retyping() {
+        let registry = create_default_registry();
+        let verifier = RuntimeAbiVerifier::new(&registry);
+
+        // `ذاكرة_احصل` is `i8* @shahin_malloc(i64)`; declaring it as an
+        // integer must never be accepted.
+        let mismatches = verifier.verify_extern_signature(
+            "shahin_malloc",
+            &[Some(LlvmType::I64)],
+            Some(&LlvmType::I64),
+        );
+        assert_eq!(
+            mismatches,
+            vec![AbiSignatureMismatch::ReturnType {
+                declared: LlvmType::I64,
+                expected: LlvmType::Ptr,
+            }]
+        );
+    }
+
+    #[test]
+    fn verify_extern_signature_detects_arity_and_param_class() {
+        let registry = create_default_registry();
+        let verifier = RuntimeAbiVerifier::new(&registry);
+
+        assert_eq!(
+            verifier.verify_extern_signature("shahin_free", &[], None),
+            vec![AbiSignatureMismatch::ParamCount {
+                declared: 0,
+                expected: 1,
+            }]
+        );
+        assert_eq!(
+            verifier.verify_extern_signature("shahin_free", &[Some(LlvmType::I64)], None),
+            vec![AbiSignatureMismatch::ParamType {
+                index: 0,
+                declared: LlvmType::I64,
+                expected: LlvmType::Ptr,
+            }]
+        );
+    }
+
+    #[test]
+    fn verify_extern_signature_ignores_unregistered_names() {
+        let registry = create_default_registry();
+        let verifier = RuntimeAbiVerifier::new(&registry);
+        assert!(verifier
+            .verify_extern_signature("not_a_runtime_symbol", &[Some(LlvmType::I64)], None)
+            .is_empty());
+    }
+
+    /// The runtime's boolean-ish entry points are C `int64_t` functions while
+    /// the language spells their result `منطقي` (i1). Both spellings are
+    /// legitimate declarations, so integer widths share one ABI class.
+    #[test]
+    fn abi_integer_widths_are_compatible_but_pointer_is_not() {
+        assert!(LlvmType::abi_compatible(&LlvmType::I1, &LlvmType::I64));
+        assert!(LlvmType::abi_compatible(&LlvmType::I64, &LlvmType::I1));
+        assert!(!LlvmType::abi_compatible(&LlvmType::Ptr, &LlvmType::I64));
+        assert!(!LlvmType::abi_compatible(&LlvmType::I64, &LlvmType::Ptr));
+        assert!(!LlvmType::abi_compatible(&LlvmType::F32, &LlvmType::Double));
+        assert!(LlvmType::abi_compatible(&LlvmType::F64, &LlvmType::Double));
     }
 }

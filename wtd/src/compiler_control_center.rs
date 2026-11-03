@@ -8,22 +8,22 @@ use std::collections::HashMap;
 pub struct CompilerControlCenter {
     /// Overall compiler health score
     pub health: HealthMetrics,
-    
+
     /// Reliability metrics
     pub reliability: ReliabilityMetrics,
-    
+
     /// Certification metrics
     pub certification: CertificationMetrics,
-    
+
     /// Determinism metrics
     pub determinism: DeterminismMetrics,
-    
+
     /// Invariant health metrics
     pub invariant_health: InvariantHealthMetrics,
-    
+
     /// Debt metrics
     pub debt: DebtMetrics,
-    
+
     /// ICE metrics
     pub ice: ICEMetrics,
 }
@@ -43,11 +43,11 @@ pub struct HealthMetrics {
 #[derive(Debug, Clone)]
 pub struct ReliabilityMetrics {
     pub overall_score: f64,
-    pub compiler_crashes: usize,  // Budget: 0
-    pub wrong_llvm: usize,        // Budget: 0
-    pub wrong_mir: usize,         // Budget: 0
-    pub wrong_ast: usize,         // Budget: 0
-    pub wrong_diagnostics: usize, // Budget: 0
+    pub compiler_crashes: usize,       // Budget: 0
+    pub wrong_llvm: usize,             // Budget: 0
+    pub wrong_mir: usize,              // Budget: 0
+    pub wrong_ast: usize,              // Budget: 0
+    pub wrong_diagnostics: usize,      // Budget: 0
     pub performance_regression: usize, // Budget: 0
 }
 
@@ -79,8 +79,8 @@ pub struct InvariantHealthMetrics {
 /// Status of a specific invariant
 #[derive(Debug, Clone)]
 pub struct InvariantStatus {
-    pub code: String,           // e.g., "INV-S1"
-    pub name: String,           // e.g., "Type Resolution"
+    pub code: String, // e.g., "INV-S1"
+    pub name: String, // e.g., "Type Resolution"
     pub status: InvariantStatusLevel,
     pub violations: usize,
     pub related_ice: Vec<String>,
@@ -169,17 +169,17 @@ impl CompilerControlCenter {
             },
         }
     }
-    
+
     /// Add or update an invariant status
     pub fn update_invariant(&mut self, code: String, status: InvariantStatus) {
         self.invariant_health.invariants.insert(code, status);
     }
-    
+
     /// Get detailed view of a specific invariant
     pub fn get_invariant_detail(&self, code: &str) -> Option<&InvariantStatus> {
         self.invariant_health.invariants.get(code)
     }
-    
+
     /// Generate HTML report for the control center
     pub fn generate_html_report(&self) -> String {
         format!(
@@ -391,7 +391,7 @@ mod tests {
             last_failure: None,
             affected_features: vec![],
         };
-        
+
         ccc.update_invariant("INV-S1".to_string(), status);
         assert!(ccc.get_invariant_detail("INV-S1").is_some());
     }

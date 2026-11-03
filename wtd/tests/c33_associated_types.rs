@@ -13,10 +13,8 @@
 //   G8: NamedStruct/Enum + associated types
 // ═══════════════════════════════════════════════════════════════════════
 
-use shahin::type_inference::error::{TypeTerm, PrimitiveType, CompoundType};
-use shahin::type_inference::trait_registry::{
-    TraitRegistry, TraitDefinition, AssociatedTypeEntry,
-};
+use shahin::type_inference::error::{CompoundType, PrimitiveType, TypeTerm};
+use shahin::type_inference::trait_registry::{AssociatedTypeEntry, TraitDefinition, TraitRegistry};
 
 // ─── G0: Associated type declaration in trait ──────────────────────
 
@@ -28,13 +26,11 @@ fn g33_g0_assoc_decl_in_trait() {
         methods: vec![],
         has_default_impl: false,
         super_traits: vec![],
-        associated_types: vec![
-            AssociatedTypeEntry {
-                name: "العنصر".to_string(),
-                bounds: vec![],
-                default_type: None,
-            },
-        ],
+        associated_types: vec![AssociatedTypeEntry {
+            name: "العنصر".to_string(),
+            bounds: vec![],
+            default_type: None,
+        }],
     });
 
     let decls = r.get_assoc_decls("قابل_للتكرار");
@@ -66,13 +62,17 @@ fn g33_g1_assoc_impl_registration() {
         methods: vec![],
         has_default_impl: false,
         super_traits: vec![],
-        associated_types: vec![
-            AssociatedTypeEntry { name: "العنصر".to_string(), bounds: vec![], default_type: None },
-        ],
+        associated_types: vec![AssociatedTypeEntry {
+            name: "العنصر".to_string(),
+            bounds: vec![],
+            default_type: None,
+        }],
     });
 
     r.register_assoc_impl(
-        "قابل_للتكرار", "مصفوفة", "العنصر",
+        "قابل_للتكرار",
+        "مصفوفة",
+        "العنصر",
         TypeTerm::Primitive(PrimitiveType::Number),
     );
 
@@ -89,12 +89,16 @@ fn g33_g2_resolve_via_impl() {
         methods: vec![],
         has_default_impl: false,
         super_traits: vec![],
-        associated_types: vec![
-            AssociatedTypeEntry { name: "العنصر".to_string(), bounds: vec![], default_type: None },
-        ],
+        associated_types: vec![AssociatedTypeEntry {
+            name: "العنصر".to_string(),
+            bounds: vec![],
+            default_type: None,
+        }],
     });
     r.register_assoc_impl(
-        "قابل_للتكرار", "مصفوفة", "العنصر",
+        "قابل_للتكرار",
+        "مصفوفة",
+        "العنصر",
         TypeTerm::Primitive(PrimitiveType::Number),
     );
 
@@ -112,13 +116,11 @@ fn g33_g3_resolve_via_default() {
         methods: vec![],
         has_default_impl: false,
         super_traits: vec![],
-        associated_types: vec![
-            AssociatedTypeEntry {
-                name: "المخرج".to_string(),
-                bounds: vec![],
-                default_type: Some(TypeTerm::Primitive(PrimitiveType::Number)),
-            },
-        ],
+        associated_types: vec![AssociatedTypeEntry {
+            name: "المخرج".to_string(),
+            bounds: vec![],
+            default_type: Some(TypeTerm::Primitive(PrimitiveType::Number)),
+        }],
     });
 
     // No explicit impl registered — should fall back to default.
@@ -134,16 +136,16 @@ fn g33_g3_impl_overrides_default() {
         methods: vec![],
         has_default_impl: false,
         super_traits: vec![],
-        associated_types: vec![
-            AssociatedTypeEntry {
-                name: "المخرج".to_string(),
-                bounds: vec![],
-                default_type: Some(TypeTerm::Primitive(PrimitiveType::Number)),
-            },
-        ],
+        associated_types: vec![AssociatedTypeEntry {
+            name: "المخرج".to_string(),
+            bounds: vec![],
+            default_type: Some(TypeTerm::Primitive(PrimitiveType::Number)),
+        }],
     });
     r.register_assoc_impl(
-        "مُعامل", " مضخمة", "المخرج",
+        "مُعامل",
+        " مضخمة",
+        "المخرج",
         TypeTerm::Primitive(PrimitiveType::Float),
     );
 
@@ -187,8 +189,16 @@ fn g33_g5_multiple_assoc_types() {
         has_default_impl: false,
         super_traits: vec![],
         associated_types: vec![
-            AssociatedTypeEntry { name: "الأول".to_string(), bounds: vec![], default_type: None },
-            AssociatedTypeEntry { name: "الثاني".to_string(), bounds: vec![], default_type: None },
+            AssociatedTypeEntry {
+                name: "الأول".to_string(),
+                bounds: vec![],
+                default_type: None,
+            },
+            AssociatedTypeEntry {
+                name: "الثاني".to_string(),
+                bounds: vec![],
+                default_type: None,
+            },
             AssociatedTypeEntry {
                 name: "الناتج".to_string(),
                 bounds: vec![],
@@ -197,8 +207,18 @@ fn g33_g5_multiple_assoc_types() {
         ],
     });
 
-    r.register_assoc_impl("زوج", "نقطة", "الأول", TypeTerm::Primitive(PrimitiveType::Number));
-    r.register_assoc_impl("زوج", "نقطة", "الثاني", TypeTerm::Primitive(PrimitiveType::Str));
+    r.register_assoc_impl(
+        "زوج",
+        "نقطة",
+        "الأول",
+        TypeTerm::Primitive(PrimitiveType::Number),
+    );
+    r.register_assoc_impl(
+        "زوج",
+        "نقطة",
+        "الثاني",
+        TypeTerm::Primitive(PrimitiveType::Str),
+    );
 
     assert_eq!(
         r.resolve_associated_type("زوج", "نقطة", "الأول"),
@@ -227,17 +247,18 @@ fn g33_g6_assoc_type_with_bounds() {
         methods: vec![],
         has_default_impl: false,
         super_traits: vec![],
-        associated_types: vec![
-            AssociatedTypeEntry {
-                name: "العنصر".to_string(),
-                bounds: vec!["قابل_للطباعة".to_string(), "قابل_لlnsخ".to_string()],
-                default_type: None,
-            },
-        ],
+        associated_types: vec![AssociatedTypeEntry {
+            name: "العنصر".to_string(),
+            bounds: vec!["قابل_للطباعة".to_string(), "قابل_لlnsخ".to_string()],
+            default_type: None,
+        }],
     });
 
     let decls = r.get_assoc_decls("قابل_للتكرار");
-    assert_eq!(decls[0].bounds, vec!["قابل_للطباعة".to_string(), "قابل_لlnsخ".to_string()]);
+    assert_eq!(
+        decls[0].bounds,
+        vec!["قابل_للطباعة".to_string(), "قابل_لlnsخ".to_string()]
+    );
 }
 
 // ─── G7: assoc_impl_count ─────────────────────────────────────────
@@ -252,9 +273,11 @@ fn g33_g7_assoc_impl_count() {
         methods: vec![],
         has_default_impl: false,
         super_traits: vec![],
-        associated_types: vec![
-            AssociatedTypeEntry { name: "A".to_string(), bounds: vec![], default_type: None },
-        ],
+        associated_types: vec![AssociatedTypeEntry {
+            name: "A".to_string(),
+            bounds: vec![],
+            default_type: None,
+        }],
     });
     r.register_assoc_impl("T", "X", "A", TypeTerm::Primitive(PrimitiveType::Number));
     r.register_assoc_impl("T", "Y", "A", TypeTerm::Primitive(PrimitiveType::Str));
@@ -276,8 +299,16 @@ fn g33_g8_named_struct_assoc() {
         has_default_impl: false,
         super_traits: vec![],
         associated_types: vec![
-            AssociatedTypeEntry { name: "المدخل".to_string(), bounds: vec![], default_type: None },
-            AssociatedTypeEntry { name: "المخرج".to_string(), bounds: vec![], default_type: None },
+            AssociatedTypeEntry {
+                name: "المدخل".to_string(),
+                bounds: vec![],
+                default_type: None,
+            },
+            AssociatedTypeEntry {
+                name: "المخرج".to_string(),
+                bounds: vec![],
+                default_type: None,
+            },
         ],
     });
 
@@ -287,11 +318,15 @@ fn g33_g8_named_struct_assoc() {
     });
 
     r.register_assoc_impl(
-        "محول", "محول_نص", "المدخل",
+        "محول",
+        "محول_نص",
+        "المدخل",
         TypeTerm::Primitive(PrimitiveType::Str),
     );
     r.register_assoc_impl(
-        "محول", "محول_نص", "المخرج",
+        "محول",
+        "محول_نص",
+        "المخرج",
         TypeTerm::Primitive(PrimitiveType::Number),
     );
 

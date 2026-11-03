@@ -63,7 +63,15 @@ fn rename_arabic_variable_all_occurrences_replaced() {
     let edits = rename(source, "file:///r1.sha", (1, 7), "سرعة_جديده", &[]).unwrap();
     let tuples: Vec<(u32, u32, u32, u32, String)> = edits
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         tuples,
@@ -85,7 +93,15 @@ fn rename_arabic_function_all_occurrences_replaced() {
     let edits = rename(source, "file:///r2.sha", (1, 7), "جمع", &[]).unwrap();
     let tuples: Vec<(u32, u32, u32, u32, String)> = edits
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         tuples,
@@ -108,14 +124,19 @@ fn rename_parameter_decl_and_body_usages() {
     let edits = rename(source, "file:///r3.sha", (0, 33), "ع", &[]).unwrap();
     let tuples: Vec<(u32, u32, u32, u32, String)> = edits
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         tuples,
-        e7(&[
-            (0, 11, 0, 12, "ع"),
-            (0, 33, 0, 34, "ع"),
-        ]),
+        e7(&[(0, 11, 0, 12, "ع"), (0, 33, 0, 34, "ع"),]),
         "param decl + body usage replaced"
     );
 }
@@ -124,12 +145,21 @@ fn rename_parameter_decl_and_body_usages() {
 
 #[test]
 fn rename_struct_field_decl_key_and_member_access() {
-    let source = "هيكل شخص { الاسم: نص, العمر: عدد }\nمتغير ضيف = شخص { الاسم: \"م\" }\nاطبع(ضيف.الاسم)\n";
+    let source =
+        "هيكل شخص { الاسم: نص, العمر: عدد }\nمتغير ضيف = شخص { الاسم: \"م\" }\nاطبع(ضيف.الاسم)\n";
     // Cursor on the member access (line 2): `اطبع(ضيف.` = 9 units → الاسم [9,14).
     let edits = rename(source, "file:///r4.sha", (2, 12), "اللقب", &[]).unwrap();
     let tuples: Vec<(u32, u32, u32, u32, String)> = edits
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         tuples,
@@ -146,12 +176,21 @@ fn rename_struct_field_decl_key_and_member_access() {
 
 #[test]
 fn rename_struct_type_decl_and_usages() {
-    let source = "هيكل شخص { الاسم: نص }\nمتغير ضيف = شخص { الاسم: \"م\" }\nمتغير اخر = شخص { الاسم: \"ب\" }\n";
+    let source =
+        "هيكل شخص { الاسم: نص }\nمتغير ضيف = شخص { الاسم: \"م\" }\nمتغير اخر = شخص { الاسم: \"ب\" }\n";
     // Cursor on the type usage (line 1): `متغير ضيف = ` = 12 units → شخص [12,15).
     let edits = rename(source, "file:///r5.sha", (1, 13), "مخلوق", &[]).unwrap();
     let tuples: Vec<(u32, u32, u32, u32, String)> = edits
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         tuples,
@@ -173,14 +212,19 @@ fn rename_shadowed_inner_only_rewrites_inner_binding() {
     let edits = rename(source, "file:///r6.sha", (4, 8), "ص", &[]).unwrap();
     let tuples: Vec<(u32, u32, u32, u32, String)> = edits
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         tuples,
-        e7(&[
-            (3, 8, 3, 9, "ص"),
-            (4, 7, 4, 8, "ص"),
-        ]),
+        e7(&[(3, 8, 3, 9, "ص"), (4, 7, 4, 8, "ص"),]),
         "inner binding only: inner decl + inner usage"
     );
     // The outer declaration and outer usage must NOT appear.
@@ -195,14 +239,19 @@ fn rename_shadowed_outer_only_rewrites_outer_binding() {
     let edits = rename(source, "file:///r6b.sha", (6, 6), "ص", &[]).unwrap();
     let tuples: Vec<(u32, u32, u32, u32, String)> = edits
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         tuples,
-        e7(&[
-            (0, 6, 0, 7, "ص"),
-            (6, 5, 6, 6, "ص"),
-        ]),
+        e7(&[(0, 6, 0, 7, "ص"), (6, 5, 6, 6, "ص"),]),
         "outer binding only: outer decl + outer usage"
     );
     assert!(!tuples.iter().any(|t| t.0 == 3), "inner binding untouched");
@@ -214,7 +263,10 @@ fn rename_shadowed_outer_only_rewrites_outer_binding() {
 #[test]
 fn rename_cross_file_replaces_in_both_documents() {
     let source = "استورد \"utils\"\nاطبع(العمر)\nاطبع(العمر + 1)\n";
-    let others = vec![("file:///utils.sha".to_string(), "متغير العمر = 30\n".to_string())];
+    let others = vec![(
+        "file:///utils.sha".to_string(),
+        "متغير العمر = 30\n".to_string(),
+    )];
     // Cursor on the first usage in main (line 1): `اطبع(` = 5 → العمر [5,10).
     let edits = rename(source, "file:///main.sha", (1, 7), "العمر_الحقيقي", &others).unwrap();
     let tuples = edits_to_tuple(&edits);
@@ -239,7 +291,15 @@ fn rename_emoji_before_target_keeps_exact_utf16_columns() {
     let edits = rename(source, "file:///r8.sha", (0, 13), "تحية", &[]).unwrap();
     let tuples: Vec<(u32, u32, u32, u32, String)> = edits
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         tuples,
@@ -261,14 +321,19 @@ fn rename_broken_mid_typing_file_still_renames() {
     let edits = rename(source, "file:///r9.sha", (1, 6), "السن", &[]).unwrap();
     let tuples: Vec<(u32, u32, u32, u32, String)> = edits
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         tuples,
-        e7(&[
-            (0, 6, 0, 11, "السن"),
-            (1, 4, 1, 9, "السن"),
-        ]),
+        e7(&[(0, 6, 0, 11, "السن"), (1, 4, 1, 9, "السن"),]),
         "broken file still produces correct rename edits"
     );
 }
@@ -286,17 +351,34 @@ fn rename_from_declaration_same_set_as_from_usage() {
     // references — both include decl + usages).
     let decl_keys: Vec<(u32, u32, u32, u32)> = from_decl
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+            )
+        })
         .collect();
     let usage_keys: Vec<(u32, u32, u32, u32)> = from_usage
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+            )
+        })
         .collect();
     let mut sorted_decl = decl_keys.clone();
     sorted_decl.sort();
     let mut sorted_usage = usage_keys.clone();
     sorted_usage.sort();
-    assert_eq!(sorted_decl, sorted_usage, "same rename set from decl or usage");
+    assert_eq!(
+        sorted_decl, sorted_usage,
+        "same rename set from decl or usage"
+    );
 }
 
 // ── 11: undefined symbol → None ───────────────────────────────────────
@@ -342,11 +424,25 @@ fn rename_sets_of_shadowed_bindings_are_disjoint() {
     let outer = rename(source, "file:///r14.sha", (6, 6), "ص", &[]).unwrap();
     let inner_keys: Vec<(u32, u32, u32, u32)> = inner
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+            )
+        })
         .collect();
     let outer_keys: Vec<(u32, u32, u32, u32)> = outer
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+            )
+        })
         .collect();
     for key in &inner_keys {
         assert!(
@@ -371,14 +467,19 @@ fn rename_latin_and_arabic_bindings_are_isolated() {
     let latin = rename(source, "file:///r15.sha", (3, 7), "nom", &[]).unwrap();
     let latin_tuples: Vec<(u32, u32, u32, u32, String)> = latin
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         latin_tuples,
-        e7(&[
-            (1, 6, 1, 10, "nom"),
-            (3, 5, 3, 9, "nom"),
-        ]),
+        e7(&[(1, 6, 1, 10, "nom"), (3, 5, 3, 9, "nom"),]),
         "only the latin binding renamed"
     );
 
@@ -386,14 +487,19 @@ fn rename_latin_and_arabic_bindings_are_isolated() {
     let arabic = rename(source, "file:///r15.sha", (2, 7), "كنية", &[]).unwrap();
     let arabic_tuples: Vec<(u32, u32, u32, u32, String)> = arabic
         .iter()
-        .map(|e| (e.range.start_line, e.range.start_character, e.range.end_line, e.range.end_character, e.new_text.clone()))
+        .map(|e| {
+            (
+                e.range.start_line,
+                e.range.start_character,
+                e.range.end_line,
+                e.range.end_character,
+                e.new_text.clone(),
+            )
+        })
         .collect();
     assert_eq!(
         arabic_tuples,
-        e7(&[
-            (0, 6, 0, 9, "كنية"),
-            (2, 5, 2, 8, "كنية"),
-        ]),
+        e7(&[(0, 6, 0, 9, "كنية"), (2, 5, 2, 8, "كنية"),]),
         "only the arabic binding renamed"
     );
 }

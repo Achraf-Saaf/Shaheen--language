@@ -86,12 +86,16 @@ pub struct ParityReport {
 
 /// Is this symbol part of the legacy compiler-internal builtin registry?
 fn is_legacy_builtin(name: &str) -> bool {
-    builtin_ownership_signatures().iter().any(|(n, _)| *n == name)
+    builtin_ownership_signatures()
+        .iter()
+        .any(|(n, _)| *n == name)
         || builtin_return_type_name(name) != "unknown"
 }
 
 /// Bucket a set of arena diagnostics by root-cause pattern.
-fn bucket_errors(errors: &[String]) -> (
+fn bucket_errors(
+    errors: &[String],
+) -> (
     Vec<ParityBucket>,
     BTreeMap<String, usize>,
     BTreeMap<String, usize>,
@@ -113,8 +117,10 @@ fn bucket_errors(errors: &[String]) -> (
             } else {
                 *undefined_unknown.entry(name).or_insert(0) += 1;
             }
-        } else if e.starts_with("العملية '+'") || e.starts_with("العملية '-'")
-            || e.starts_with("العملية '*'") || e.starts_with("العملية '/'")
+        } else if e.starts_with("العملية '+'")
+            || e.starts_with("العملية '-'")
+            || e.starts_with("العملية '*'")
+            || e.starts_with("العملية '/'")
         {
             arith_on_str += 1;
         } else if e.starts_with("عدم تطابق النوع") {
@@ -235,11 +241,26 @@ fn print_progress(report: &ParityReport) {
     println!("  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~");
     println!("  Root cause                   Baseline  Current");
     println!("  ----------------------------  --------  -------");
-    println!("  RC1 builtin registry              {:>5}  {:>7}", b.rc1, rc1);
-    println!("  RC2 '+' on Str                    {:>5}  {:>7}", b.rc2, rc2);
-    println!("  RC3 forward references            {:>5}  {:>7}", b.rc3, rc3);
-    println!("  RC4 type mismatch                 {:>5}  {:>7}", b.rc4, rc4);
-    println!("  OVERALL (arena errors)            {:>5}  {:>7}", b.overall, overall);
+    println!(
+        "  RC1 builtin registry              {:>5}  {:>7}",
+        b.rc1, rc1
+    );
+    println!(
+        "  RC2 '+' on Str                    {:>5}  {:>7}",
+        b.rc2, rc2
+    );
+    println!(
+        "  RC3 forward references            {:>5}  {:>7}",
+        b.rc3, rc3
+    );
+    println!(
+        "  RC4 type mismatch                 {:>5}  {:>7}",
+        b.rc4, rc4
+    );
+    println!(
+        "  OVERALL (arena errors)            {:>5}  {:>7}",
+        b.overall, overall
+    );
     println!();
 }
 
@@ -327,8 +348,14 @@ mod tests {
         for e in &arena.semantic_errors {
             eprintln!("  ARENA: {}", e);
         }
-        assert!(legacy.semantic_errors.len() >= 1, "legacy must flag the mismatch");
-        assert!(arena.semantic_errors.len() >= 1, "arena must flag the mismatch");
+        assert!(
+            legacy.semantic_errors.len() >= 1,
+            "legacy must flag the mismatch"
+        );
+        assert!(
+            arena.semantic_errors.len() >= 1,
+            "arena must flag the mismatch"
+        );
     }
 
     /// RC4 scenario probe: try progressively-faithful call shapes to find what
@@ -336,21 +363,35 @@ mod tests {
     #[test]
     fn rc4_scenarios() {
         let scenarios: &[(&str, &str)] = &[
-            ("simple", "دالة أضف_خطأ(رمز: نص) { }\n\
-                        دالة م() { أضف_خطأ(901) }\n"),
-            ("struct_param", "هيكل مجمع_تشخيصات { العدد: عدد }\n\
+            (
+                "simple",
+                "دالة أضف_خطأ(رمز: نص) { }\n\
+                        دالة م() { أضف_خطأ(901) }\n",
+            ),
+            (
+                "struct_param",
+                "هيكل مجمع_تشخيصات { العدد: عدد }\n\
                         دالة أضف_خطأ(م: &مجمع_تشخيصات, رمز: نص) { }\n\
-                        دالة م() { متغير ج = مجمع_تشخيصات { العدد: 0 }\n أضف_خطأ(&ج, 901) }\n"),
-            ("four_params", "هيكل نطاق { البداية: عدد }\n\
+                        دالة م() { متغير ج = مجمع_تشخيصات { العدد: 0 }\n أضف_خطأ(&ج, 901) }\n",
+            ),
+            (
+                "four_params",
+                "هيكل نطاق { البداية: عدد }\n\
                         دالة أضف_خطأ(م: &مجمع_تشخيصات, رمز: نص, رسالة: نص, نط: نطاق) { }\n\
-                        دالة م() { أضف_خطأ(&ج, 901, \"x\", نطاق) }\n"),
-            ("field_ref", "هيكل مجمع_تشخيصات { العدد: عدد }\n\
+                        دالة م() { أضف_خطأ(&ج, 901, \"x\", نطاق) }\n",
+            ),
+            (
+                "field_ref",
+                "هيكل مجمع_تشخيصات { العدد: عدد }\n\
                         هيكل محلل { المشخصات: مجمع_تشخيصات }\n\
                         دالة أضف_خطأ(م: &مجمع_تشخيصات, رمز: نص, رسالة: نص) { }\n\
                         دالة دقق_تعبير(م: &محلل) {\n\
                             أضف_خطأ(&م.المشخصات, 901, \"المعامل الثنائي مفقود\")\n\
-                        }\n"),
-            ("if_block", "هيكل مجمع_تشخيصات { العدد: عدد }\n\
+                        }\n",
+            ),
+            (
+                "if_block",
+                "هيكل مجمع_تشخيصات { العدد: عدد }\n\
                         هيكل محلل { المشخصات: مجمع_تشخيصات }\n\
                         هيكل عقدة { النوع: عدد, النص: نص }\n\
                         دالة أضف_خطأ(م: &مجمع_تشخيصات, رمز: نص, رسالة: نص) { }\n\
@@ -358,18 +399,27 @@ mod tests {
                             إذا ع.النوع == 6 {\n\
                                 أضف_خطأ(&م.المشخصات, 901, \"المعامل الثنائي مفقود\")\n\
                             }\n\
-                        }\n"),
-            ("if_else_block", "هيكل مجمع_تشخيصات { العدد: عدد }\n\
+                        }\n",
+            ),
+            (
+                "if_else_block",
+                "هيكل مجمع_تشخيصات { العدد: عدد }\n\
                         هيكل محلل { المشخصات: مجمع_تشخيصات }\n\
                         دالة خطأ_توقع_مفردة(م: &مجمع_تشخيصات, توقع: نص, وجدت: عدد) { }\n\
                         دالة سبق_تجميع(م: &محلل) {\n\
                             إذا 1 == 1 { } غير { خطأ_توقع_مفردة(&م.المشخصات, 5, 6) }\n\
-                        }\n"),
+                        }\n",
+            ),
         ];
         for (name, src) in scenarios {
             let legacy = run_old_pipeline(src);
             let arena = run_arena_pipeline(src);
-            eprintln!("SCN {} legacy={} arena={}", name, legacy.semantic_errors.len(), arena.semantic_errors.len());
+            eprintln!(
+                "SCN {} legacy={} arena={}",
+                name,
+                legacy.semantic_errors.len(),
+                arena.semantic_errors.len()
+            );
             for e in legacy.semantic_errors.iter().take(2) {
                 eprintln!("  LEGACY: {}", e);
             }
@@ -385,14 +435,23 @@ mod tests {
     fn rc4_bisect() {
         let raw = std::fs::read_to_string("compiler/combined_self_host.sha").unwrap();
         let lines: Vec<&str> = raw.lines().collect();
-        let start: usize = std::env::var("RC4_START").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
-        let end: usize = std::env::var("RC4_END").ok().and_then(|v| v.parse().ok()).unwrap_or(lines.len());
+        let start: usize = std::env::var("RC4_START")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        let end: usize = std::env::var("RC4_END")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(lines.len());
         let slice = lines[(start - 1)..end].join("\n");
         let legacy = run_old_pipeline(&slice);
         let arena = run_arena_pipeline(&slice);
         let legacy_errs = legacy.semantic_errors.len();
         let arena_errs = arena.semantic_errors.len();
-        eprintln!("RC4_BISECT range={}..{} legacy={} arena={}", start, end, legacy_errs, arena_errs);
+        eprintln!(
+            "RC4_BISECT range={}..{} legacy={} arena={}",
+            start, end, legacy_errs, arena_errs
+        );
         for e in legacy.semantic_errors.iter().take(25) {
             eprintln!("  LEGACY: {}", e);
         }

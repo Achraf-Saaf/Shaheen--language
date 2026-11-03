@@ -1,7 +1,7 @@
-use std::collections::HashMap;
 use shahin::intern::{InternPool, SymbolId};
 use shahin::ownership_pass::OwnershipPass;
 use shahin::source_manager::FileId;
+use std::collections::HashMap;
 
 fn run_ownership_pass(source: &str) -> (usize, OwnershipPass) {
     let lexer = shahin::lexer::Lexer::new(source);
@@ -21,7 +21,9 @@ fn run_ownership_pass(source: &str) -> (usize, OwnershipPass) {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> = sema.node_type_ids.iter()
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
         .map(|(&n, &tid)| (n, tid.0))
         .collect();
     pass.set_node_type_ids(node_type_ids);
@@ -40,7 +42,9 @@ fn run_ownership_pass(source: &str) -> (usize, OwnershipPass) {
 #[test]
 fn dump_r4_match_variants() {
     let variants: [(&str, &str); 4] = [
-        ("orig_=>", r#"
+        (
+            "orig_=>",
+            r#"
         تعداد نتيجة<ت, خ> { نجح(ت) فشل(خ) }
 
         دالة foo() {
@@ -50,8 +54,11 @@ fn dump_r4_match_variants() {
                 نتيجة.فشل(_) => { }
             }
         }
-        "#),
-        ("arrow_->", r#"
+        "#,
+        ),
+        (
+            "arrow_->",
+            r#"
         تعداد نتيجة<ت, خ> { نجح(ت) فشل(خ) }
 
         دالة foo() {
@@ -61,8 +68,11 @@ fn dump_r4_match_variants() {
                 نتيجة.فشل(_) -> { }
             }
         }
-        "#),
-        ("simple_pat", r#"
+        "#,
+        ),
+        (
+            "simple_pat",
+            r#"
         دالة foo() {
             متغير نتيجة = 5;
             طابق نتيجة {
@@ -70,8 +80,11 @@ fn dump_r4_match_variants() {
                 _ -> { }
             }
         }
-        "#),
-        ("simple_pat_fat", r#"
+        "#,
+        ),
+        (
+            "simple_pat_fat",
+            r#"
         دالة foo() {
             متغير نتيجة = 5;
             طابق نتيجة {
@@ -79,7 +92,8 @@ fn dump_r4_match_variants() {
                 _ => { }
             }
         }
-        "#),
+        "#,
+        ),
     ];
     for (label, src) in variants {
         let (errs, pass) = run_ownership_pass(src);

@@ -29,7 +29,10 @@ pub struct RecursionGuard {
 
 impl RecursionGuard {
     pub fn new(max_depth: usize) -> Self {
-        Self { depth: Rc::new(Cell::new(0)), max_depth }
+        Self {
+            depth: Rc::new(Cell::new(0)),
+            max_depth,
+        }
     }
 
     /// Enter a recursive call. Returns a scope guard on success.
@@ -42,7 +45,9 @@ impl RecursionGuard {
             });
         }
         self.depth.set(next);
-        Ok(DepthScope { depth: Rc::clone(&self.depth) })
+        Ok(DepthScope {
+            depth: Rc::clone(&self.depth),
+        })
     }
 
     pub fn depth(&self) -> usize {

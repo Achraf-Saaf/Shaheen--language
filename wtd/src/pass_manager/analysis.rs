@@ -91,7 +91,11 @@ impl AnalysisManager {
         }
     }
 
-    pub fn is_valid_kind(&self, kind: crate::pass_manager::pass::AnalysisKind, func_idx: usize) -> bool {
+    pub fn is_valid_kind(
+        &self,
+        kind: crate::pass_manager::pass::AnalysisKind,
+        func_idx: usize,
+    ) -> bool {
         let tid = kind.type_id();
         if let Some(slot) = self.function_caches.get(func_idx).and_then(|c| c.get(&tid)) {
             slot.state == AnalysisState::Valid
@@ -111,7 +115,8 @@ impl AnalysisManager {
 
     pub fn get<T: Any>(&self, func_idx: usize) -> Option<&T> {
         let tid = TypeId::of::<T>();
-        self.function_caches.get(func_idx)
+        self.function_caches
+            .get(func_idx)
             .and_then(|c| c.get(&tid))
             .and_then(|slot| slot.value.downcast_ref::<T>())
     }
@@ -119,29 +124,36 @@ impl AnalysisManager {
     pub fn set<T: Any>(&mut self, func_idx: usize, value: T, deps: Vec<TypeId>) {
         let tid = TypeId::of::<T>();
         if let Some(func_cache) = self.function_caches.get_mut(func_idx) {
-            func_cache.insert(tid, AnalysisSlot {
-                generation: self.global_generation,
-                value: Box::new(value),
-                dependencies: deps,
-                state: AnalysisState::Valid,
-            });
+            func_cache.insert(
+                tid,
+                AnalysisSlot {
+                    generation: self.global_generation,
+                    value: Box::new(value),
+                    dependencies: deps,
+                    state: AnalysisState::Valid,
+                },
+            );
         }
     }
 
     pub fn get_global<T: Any>(&self) -> Option<&T> {
         let tid = TypeId::of::<T>();
-        self.global_cache.get(&tid)
+        self.global_cache
+            .get(&tid)
             .and_then(|slot| slot.value.downcast_ref::<T>())
     }
 
     pub fn set_global<T: Any>(&mut self, value: T, deps: Vec<TypeId>) {
         let tid = TypeId::of::<T>();
-        self.global_cache.insert(tid, AnalysisSlot {
-            generation: self.global_generation,
-            value: Box::new(value),
-            dependencies: deps,
-            state: AnalysisState::Valid,
-        });
+        self.global_cache.insert(
+            tid,
+            AnalysisSlot {
+                generation: self.global_generation,
+                value: Box::new(value),
+                dependencies: deps,
+                state: AnalysisState::Valid,
+            },
+        );
     }
 
     // Convenience methods for specific analyses

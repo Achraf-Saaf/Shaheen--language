@@ -1,19 +1,30 @@
-use shahin::lexer::Lexer;
-use shahin::parser::Parser;
-use shahin::normalizer::normalize_program;
-use shahin::convert::convert_program;
-use shahin::semantic_arena::SemanticArena;
 use shahin::arena_to_mir::ArenaToMir;
 use shahin::compiler_session::CompilerSession;
-use shahin::source_manager::FileId;
+use shahin::convert::convert_program;
 use shahin::intern::{InternPool, SpanTable};
+use shahin::lexer::Lexer;
+use shahin::normalizer::normalize_program;
+use shahin::parser::Parser;
+use shahin::semantic_arena::SemanticArena;
+use shahin::source_manager::FileId;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const ARABIC_VARS: &[&str] = &["س", "ص", "ع", "م", "ن", "ف", "ك", "ل", "د", "ق", "و", "ب", "ح", "خ", "ج"];
-const ARABIC_FUNCS: &[&str] = &["حساب", "جمع", "مجموع", "عد", "طول", "الناتج", "مضاعف", "اقسم"];
+const ARABIC_VARS: &[&str] = &[
+    "س", "ص", "ع", "م", "ن", "ف", "ك", "ل", "د", "ق", "و", "ب", "ح", "خ", "ج",
+];
+const ARABIC_FUNCS: &[&str] = &[
+    "حساب",
+    "جمع",
+    "مجموع",
+    "عد",
+    "طول",
+    "الناتج",
+    "مضاعف",
+    "اقسم",
+];
 
 fn generate_stress_program(id: usize) -> String {
     let mut s = String::new();
@@ -86,10 +97,12 @@ fn stress_worker(
         counters.iterations.fetch_add(1, Ordering::SeqCst);
 
         if iter % 1000 == 0 && thread_id == 0 {
-            println!("  [t{}] Progress: {} iters (crashes={})",
+            println!(
+                "  [t{}] Progress: {} iters (crashes={})",
                 thread_id,
                 counters.iterations.load(Ordering::Relaxed),
-                counters.crashes.load(Ordering::Relaxed));
+                counters.crashes.load(Ordering::Relaxed)
+            );
         }
     }
 }
@@ -97,7 +110,9 @@ fn stress_worker(
 #[test]
 fn long_running_stress_60s() {
     let duration = Duration::from_secs(60);
-    let n_threads = thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+    let n_threads = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
 
     let counters = Arc::new(StressCounters {
         iterations: AtomicUsize::new(0),
@@ -114,7 +129,9 @@ fn long_running_stress_60s() {
         handles.push(thread::spawn(move || stress_worker(t, duration, c, fc)));
     }
 
-    for h in handles { h.join().unwrap(); }
+    for h in handles {
+        h.join().unwrap();
+    }
 
     let elapsed = start.elapsed();
     let total_iters = counters.iterations.load(Ordering::SeqCst);
@@ -126,10 +143,17 @@ fn long_running_stress_60s() {
     println!("  Duration        : {:.1}s", elapsed.as_secs_f64());
     println!("  Threads         : {}", n_threads);
     println!("  Total iterations: {}", total_iters);
-    println!("  Throughput      : {:.1} iter/s", total_iters as f64 / elapsed.as_secs_f64());
+    println!(
+        "  Throughput      : {:.1} iter/s",
+        total_iters as f64 / elapsed.as_secs_f64()
+    );
     println!("  ⛔ CRASHES       : {}", total_crashes);
 
-    assert_eq!(total_crashes, 0, "Stress test caused {} crashes", total_crashes);
+    assert_eq!(
+        total_crashes, 0,
+        "Stress test caused {} crashes",
+        total_crashes
+    );
     assert!(total_iters > 0, "No iterations completed");
 }
 
@@ -168,5 +192,9 @@ fn memory_stability_under_repeated_compilation() {
         mem_samples.push(i);
     }
 
-    assert_eq!(mem_samples.len(), samples, "Memory stability test did not complete all samples");
+    assert_eq!(
+        mem_samples.len(),
+        samples,
+        "Memory stability test did not complete all samples"
+    );
 }

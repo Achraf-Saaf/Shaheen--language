@@ -94,7 +94,10 @@ impl<'a> TraitAwareSolver<'a> {
                     // Deferred — don't fail, don't succeed.
                     continue;
                 }
-                TraitResolution::Unsatisfied { type_name, trait_name } => {
+                TraitResolution::Unsatisfied {
+                    type_name,
+                    trait_name,
+                } => {
                     return Err(TypeError::TraitNotImplemented {
                         type_name,
                         trait_name,
@@ -132,7 +135,9 @@ impl<'a> TraitAwareSolver<'a> {
 mod tests {
     use super::*;
     use crate::type_inference::error::{ConstraintOrigin, PrimitiveType, TypeConstraint};
-    use crate::type_inference::trait_registry::{TraitDefinition, TraitRegistry, build_std_trait_registry};
+    use crate::type_inference::trait_registry::{
+        build_std_trait_registry, TraitDefinition, TraitRegistry,
+    };
 
     fn num() -> TypeTerm {
         TypeTerm::Primitive(PrimitiveType::Number)
@@ -204,7 +209,10 @@ mod tests {
         let result = solver.solve();
         assert!(result.is_err());
         match result.unwrap_err() {
-            TypeError::TraitNotImplemented { type_name, trait_name } => {
+            TypeError::TraitNotImplemented {
+                type_name,
+                trait_name,
+            } => {
                 assert_eq!(type_name, "نص");
                 assert_eq!(trait_name, "قابل_للجمع");
             }
@@ -381,7 +389,10 @@ mod tests {
         let result = solver.solve();
         assert!(result.is_err(), "نص should NOT satisfy قابل_للجـمع");
         match result.unwrap_err() {
-            TypeError::TraitNotImplemented { type_name, trait_name } => {
+            TypeError::TraitNotImplemented {
+                type_name,
+                trait_name,
+            } => {
                 assert_eq!(type_name, "نص");
                 assert_eq!(trait_name, "قابل_للجمع");
             }
@@ -460,7 +471,10 @@ mod tests {
         assert!(result.is_err(), "Unknown trait should produce error");
         match result.unwrap_err() {
             TypeError::TraitNotImplemented { .. } => {}
-            other => panic!("Expected TraitNotImplemented for unknown trait, got: {:?}", other),
+            other => panic!(
+                "Expected TraitNotImplemented for unknown trait, got: {:?}",
+                other
+            ),
         }
     }
 
@@ -487,7 +501,10 @@ mod tests {
 
         // Should either succeed (cycle resolved to var) or fail cleanly — never hang.
         let result = solver.solve();
-        assert!(result.is_ok() || result.is_err(), "Must not hang on cyclic vars");
+        assert!(
+            result.is_ok() || result.is_err(),
+            "Must not hang on cyclic vars"
+        );
     }
 
     /// Gate T9: No inference pollution between independent functions.
@@ -541,7 +558,11 @@ mod tests {
         solver2.add_trait_constraint(TypeVarKind::InferenceVar(0), "قابل_للجمع");
         let r2 = solver2.solve();
 
-        assert_eq!(r1.is_ok(), r2.is_ok(), "Same input must produce same result");
+        assert_eq!(
+            r1.is_ok(),
+            r2.is_ok(),
+            "Same input must produce same result"
+        );
         if let (Ok(s1), Ok(s2)) = (r1, r2) {
             assert_eq!(s1.substitutions.len(), s2.substitutions.len());
             for (k, v) in &s1.substitutions {

@@ -28,7 +28,7 @@ OwnershipForward is the sole authority. Tri-state: Accept/Reject/Unavailable. Re
 **Finding:** Current wiring evaluates gate **before** canonicalization/optimization passes. The invariant requires gate evaluates the **final MIR buffer** that enters backend. Canonicalize/optimize may rewrite MIR; if any of these mutate MIR, gate-evaluated buffer != backend buffer. The identity “same Vec variable” is insufficient if contents change. This is **UNRESOLVED** without confirming whether canonicalize/opt/dce/copy-prop etc mutate the MIR functions buffer in the PM execution path used.
 
 **D. Fail-closed & enforcement (Blocker D)**
-- Driver consumes ownership_gate_report.verdict (Accept → continue; Reject → exit 1 unless --force with original verdict preserved per wiring; Unavailable/missing → exit 2 unless --force). Both paths have gate wiring. Enforcement is at driver boundary before backend entry.
+- Driver consumes ownership_gate_report.verdict (Accept → continue; Reject → exit 1; Unavailable/missing → exit 2). `--force` never overrides the gate (owner ruling D-1). Both paths have gate wiring. Enforcement is at driver boundary before backend entry.
 
 ## 3. Revised Proposals (Evidence-backed)
 
@@ -44,13 +44,13 @@ OwnershipForward is the sole authority. Tri-state: Accept/Reject/Unavailable. Re
 - **Minimum evidence required (read-only):** inspect end of nalyze_with_arena and nalyze_inner to see if rena.materialize_move_facts is called; inspect how Path B constructs OwnershipInput (does it rely on arena after analyze_with_arena?). If missing, specify contract requirement: either analyzer must ensure move-fact materialization completes on arena before gate, or caller must call rena.materialize_move_facts after analysis. Do not fabricate fallback.
 
 **P4 — Fail-closed & --force**
-- Missing report → Unavailable → exit 2 (no accept). Reject → exit 1 unless --force preserves original verdict per contract. --force must never convert Reject/Unavailable to Accept; it may only allow continuation in a way that preserves the original verdict semantics as specified (contract states CONTINUE-BY-FORCE preserves original). This is independent of other validations.
+- Missing report → Unavailable → exit 2 (no accept). Reject → exit 1. **`--force` never overrides the ownership gate**: the driver halts on any non-`Accept` verdict (`Reject` → exit 1, `Unavailable` → exit 2) irrespective of `--force`. `--force` never bypasses, skips, or short-circuits gate evaluation and never converts `Reject`/`Unavailable` into `Accept`. See the owner ruling D-1 in `AO-OWNERSHIP-PROGRAM-01-OWNER-RULINGS-D-01.md` (which supersedes the earlier "unless --force" phrasing). This is independent of other validations.
 
 ## 4. Concrete Acceptance Evidence (updated)
 AC-1 Accept (real binary): fixture reaches backend; evidence includes backend-entry marker and exit behavior.  
 AC-2 Reject: real production-path rejection exits nonzero before backend; expected diagnostics present; backend marker absent.  
 AC-3 Unavailable: genuine production-path case yields Unavailable with nonzero exit before backend (unit-only insufficient).  
-AC-4 --force resistance: rejecting/unavailable fixtures with --force must not become Accept; behavior must preserve original verdict semantics per contract.  
+AC-4 --force resistance: rejecting/unavailable fixtures with --force must not become Accept; with `--force` the driver still halts (`Reject` → exit 1, `Unavailable` → exit 2) - `--force` never overrides the gate (owner ruling D-1).  
 AC-5 Both paths: demonstrate enforcement on Path A and Path B with real inputs; if one unreachable, document evidence.  
 AC-6 One-MIR Identity: prove evaluated buffer == backend buffer (identity marker/hash + trace showing no mutation between).  
 AC-7 Missing report: absent report cannot permit backend entry (exit 2).  

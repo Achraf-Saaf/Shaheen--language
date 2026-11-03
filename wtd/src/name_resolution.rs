@@ -118,7 +118,9 @@ mod tests {
         let mut resolver = NameResolver::new(symbols);
 
         // Register a type
-        let type_id = resolver.symbols_mut().register("قائمة".to_string(), SymbolKind::Type, None);
+        let type_id = resolver
+            .symbols_mut()
+            .register("قائمة".to_string(), SymbolKind::Type, None);
 
         // Resolve should find it
         let resolved = resolver.resolve_type("قائمة");
@@ -135,7 +137,9 @@ mod tests {
         let mut resolver = NameResolver::new(symbols);
 
         // Register a trait
-        let trait_id = resolver.symbols_mut().register_trait("قابل_للطباعة".to_string());
+        let trait_id = resolver
+            .symbols_mut()
+            .register_trait("قابل_للطباعة".to_string());
 
         // Resolve should find it
         let resolved = resolver.resolve_trait("قابل_للطباعة");
@@ -152,7 +156,10 @@ mod tests {
         let mut resolver = NameResolver::new(symbols);
 
         // Register a function
-        let func_id = resolver.symbols_mut().register("طباعة".to_string(), SymbolKind::Function, None);
+        let func_id =
+            resolver
+                .symbols_mut()
+                .register("طباعة".to_string(), SymbolKind::Function, None);
 
         // Resolve should find it
         let resolved = resolver.resolve_function("طباعة");
@@ -169,10 +176,16 @@ mod tests {
         let mut resolver = NameResolver::new(symbols);
 
         // Register a package
-        let pkg = resolver.symbols_mut().register("std".to_string(), SymbolKind::Package, None);
+        let pkg = resolver
+            .symbols_mut()
+            .register("std".to_string(), SymbolKind::Package, None);
 
         // Register a module
-        let module_id = resolver.symbols_mut().register("collections".to_string(), SymbolKind::Module, Some(pkg));
+        let module_id = resolver.symbols_mut().register(
+            "collections".to_string(),
+            SymbolKind::Module,
+            Some(pkg),
+        );
 
         // Resolve should find it
         let resolved = resolver.resolve_module("collections", Some(pkg));
@@ -191,9 +204,14 @@ mod tests {
         let mut resolver = NameResolver::new(symbols);
 
         // All resolution goes through NameResolver
-        let type_id = resolver.symbols_mut().register("نوع".to_string(), SymbolKind::Type, None);
+        let type_id = resolver
+            .symbols_mut()
+            .register("نوع".to_string(), SymbolKind::Type, None);
         let trait_id = resolver.symbols_mut().register_trait("trait".to_string());
-        let func_id = resolver.symbols_mut().register("دالة".to_string(), SymbolKind::Function, None);
+        let func_id =
+            resolver
+                .symbols_mut()
+                .register("دالة".to_string(), SymbolKind::Function, None);
 
         // All resolve through the same interface
         assert_eq!(resolver.resolve_type("نوع"), Some(type_id));
