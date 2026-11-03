@@ -173,12 +173,12 @@ fn body_local_use_after_move_remains_rejected() {
 }
 
 #[test]
-fn projected_owner_return_remains_fail_closed() {
+fn projected_owner_return_is_gate_clean() {
     let dir = tempfile::tempdir().expect("create isolated Arena workspace");
     let source_path = dir.path().join("projected_return.sha");
     fs::write(
         &source_path,
-        "هيكل نقطة { س: نص, ص: عدد }\nدالة رئيسي() -> عدد {\n    متغير ن = اصنع()\n    اطبع_نص(ن)\n    ارجع 0\n}\nدالة اصنع() -> نص {\n    متغير ج = 0\n    بينما ج < 1 {\n        متغير ه = نقطة { س: \"حقل\", ص: 1 }\n        ارجع ه.س\n    }\n    ارجع \"fallback\"\n}\n",
+        "هيكل نقطة { س: نص, ص: نص }\nدالة رئيسي() -> عدد {\n    متغير ن = اصنع()\n    متغير ج = 0\n    بينما ج < 4000 {\n        متغير ضائع = اصنع()\n        ج = ج + 1\n    }\n    اطبع_نص(ن)\n    ارجع 0\n}\nدالة اصنع() -> نص {\n    متغير ج = 0\n    بينما ج < 1 {\n        متغير ه = نقطة { س: \"escape\", ص: \"sibling\" }\n        ارجع ه.س\n    }\n    ارجع \"fallback\"\n}\n",
     )
     .expect("write projected-return source");
 
@@ -198,11 +198,42 @@ fn projected_owner_return_remains_fail_closed() {
         String::from_utf8_lossy(&compile.stderr)
     );
     assert!(
-        !compile.status.success(),
-        "projected owner return must remain rejected until partial-projection safety is proven: {diagnostics}"
+        diagnostics.contains("[GATE-REPORT] verdict=Accept"),
+        "projected field return must pass the Arena gate when its sibling is scheduled for drop: {diagnostics}"
     );
     assert!(
-        diagnostics.contains("DBLFREE-RELEASE-U1"),
-        "the fail-closed rejection must retain its release-safety witness: {diagnostics}"
+        diagnostics.contains("drop_violation=0") && diagnostics.contains("dblfree_violation=0"),
+        "projected return must have no missing-drop or double-free violation: {diagnostics}"
     );
+    let drop_sites = diagnostics
+        .split("drop_sites_checked=")
+        .nth(1)
+        .and_then(|tail| tail.split_whitespace().next())
+        .and_then(|value| value.parse::<usize>().ok())
+        .expect("gate report must expose the checked drop-site count");
+    assert!(
+        drop_sites >= 5,
+        "the two-field escape case must retain the sibling field's drop site: {diagnostics}"
+    );
+
+    // When the external linker is available, exercise the escaped value after
+    // 4,000 allocator-churn calls. Gate evidence remains mandatory in CI even
+    // on hosts that cannot link target executables.
+    if compile.status.success() {
+        let executable = dir.path().join("output.exe");
+        assert!(
+            executable.exists(),
+            "successful compile must produce output.exe"
+        );
+        let run = Command::new(&executable)
+            .current_dir(dir.path())
+            .output()
+            .expect("run projected-return program");
+        assert!(
+            run.status.success(),
+            "runtime failed: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "escape");
+    }
 }

@@ -7577,3 +7577,28 @@ defect: assert that both paths agree, and let it go red until `AO-ARENA-LOOP-PRO
 (task #57) moves the projected escape out of the arena's body sweep at sub-place granularity.
 Until then the honest label for the arena behaviour is *strictly less available than legacy on a
 source the gate itself certifies on legacy*, not *fail-closed by design*.
+
+
+## Continuation 65 — 2026-11-03 — projected owner return through loop scope
+
+**Supersedes the stale conclusion in Continuation 64.** The current compiler's projected-escape planner was already present in the baseline source. Direct execution on the current binary showed that both Legacy and Arena accept the projected field return with zero drop and double-free violations. The old test `projected_owner_return_remains_fail_closed` was therefore an obsolete false-reject expectation.
+
+The test was restated as `projected_owner_return_is_gate_clean`:
+- The aggregate owns two `نص` fields.
+- Field `س` is returned from a loop-body local; sibling field `ص` must be destroyed.
+- The caller makes 4,000 additional allocator-using calls before printing the first returned value.
+- The test requires Arena gate Accept, `drop_violation=0`, `dblfree_violation=0`, and at least five checked drop sites.
+- When the external linker is available, the test executes the output and requires exactly `escape`.
+
+Manual CLI probes on the same 4,000-call source:
+- Legacy: Accept; `drop_sites_checked=2`; `dblfree_sites_checked=4`; zero violations; runtime output `escape`; exit 0.
+- Arena: Accept; `drop_sites_checked=5`; `dblfree_sites_checked=7`; zero violations; runtime output `escape`; exit 0.
+- Arena LLVM IR inspection confirmed the sibling field release is present while the escaping field is returned and remains live until caller use.
+
+Automated target result: `cargo test --test arena_loop_scope_drop --target x86_64-pc-windows-gnu` — **11 passed / 0 failed / 0 ignored**.
+
+This closes the tested single-struct-field projection through a loop-body return. It does **not** prove nested projections, dynamic indexes/slices, enum downcasts, dereference projections, panic/unwind cleanup, or every early-exit combination. The planner must continue to fail closed when it cannot derive a safe sibling plan.
+
+Separate tooling observation: `--stop-after mir` was not honored by the Arena CLI probe and continued into LLVM generation. Track this independently from the projected-drop result.
+
+Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**.
