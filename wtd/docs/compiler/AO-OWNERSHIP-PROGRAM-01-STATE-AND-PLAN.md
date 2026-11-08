@@ -7834,3 +7834,32 @@ slice is committed.
 - It does not certify generic aggregate Drop, every nested control-flow return shape, unwind cleanup, all-target/release behavior, or full ownership/security.
 - Overall status remains CAUTION - OWNERSHIP/SECURITY NOT PRODUCTION-READY.
 - No stage, commit, push, reset, clean, stash, or branch switch was performed. The shared worktree and other teams' uncommitted files remain untouched; the combined tree still requires a changed-file ownership review before any commit.
+## Continuation 72 - 2026-11-08 - D-8 element inventory, and the element-borrow silence is closed
+
+### 72.1 Measured inventory
+
+- Extended the 11-witness D-8 memo to 22 element/array shapes on both routes (Windows, HEAD `79f275bf`). Raw: `.temp/verify_d8/RESULTS_elements.tsv` and `RESULTS_elements2.tsv`.
+- Confirmed `n_Index_proj = 0` in every served legacy MIR and the arena's lowering refusals (`AO-ARENA-ARRAY-LITERAL`, `AO-ARENA-INDEX`, `AO-ARENA-UNSUPPORTED-ASSIGN`): no element place exists on either route, so no element ownership verdict is possible yet.
+- Element reads are value reads with deep duplication (safe); element stores duplicate then `shahin_array_set_owned` releases the old slot (safe, one avoidable copy); whole-array moves are tracked on both routes (E30003 vs walk reject). Bounded by fixtures e1-e18 in `.temp/verify_d8/`.
+- Inventory and boundaries: docs/compiler/AO-ELEMENT-PLACE-01-INVENTORY.md.
+
+### 72.2 Defect found and closed fail-closed
+
+- `&م[i]` (string, numeric, struct-field-of-element, parenthesised mutable, and argument position) compiled on the legacy route and either segfaulted (rc=139 / 0xc0000005) or silently became the integer 0.
+- Root cause was two lowering silences in src/ast_to_mir.rs: `lower_variable` handled only `&identifier` and `&obj.field` and otherwise left the binding unassigned (MIR `StorageLive` with no `Assign`, then a load through null); `lower_expression` returned `Constant::Int(0)` for every other borrow target with no diagnostic.
+- Fix: new `MIR_UNSUPPORTED_BORROW_PLACE` (E40009) emitted as a FATAL `AO-LEGACY-BORROW-PLACE-UNSUPPORTED-01` from both sites. `--force` cannot bypass it. The arena already failed closed with `AO-ARENA-BORROW-PLACE-UNNAMEABLE-01`; both supported forms (`&var`, `&obj.field`) are untouched.
+- Re-measured in `.temp/verify_d8/RESULTS_borrow.tsv`: all five element-borrow shapes now rc=1 with no artifact on both routes; controls `&ج` and `&ج.قيمة` still produce artifacts and return 7 / 9 with `borrows_checked=2`.
+
+### 72.3 Verification
+
+- `cargo test --lib`: 2034 passed / 0 failed / 7 ignored.
+- New `tests/legacy_borrow_place_unsupported.rs`: 4 passed / 0 failed.
+- Neighbouring targets (`arena_borrow_place_unnameable`, `ao_arena_autoref_arg_borrow`, `ao_arena_ref_annotation`, `ao_projected_copy_field`, `tail_expression_return`): 36 passed / 0 failed (2 ignored).
+- Default D-8 matrix re-run matches the documented baseline (no regressions).
+- Record: docs/compiler/AO-LEGACY-BORROW-PLACE-UNSUPPORTED-01.md.
+
+### 72.4 Boundary
+
+- This closes a memory-safety silence; it does not implement element borrows, an element place, or an element ownership verdict. D-8's element-place contract (Projection::Index in served MIR + element move/borrow facts + one gate verdict) remains open.
+- Out-of-scope gaps recorded in the inventory: `مصفوفة<خيار<نص>>` vs `اختياري[نص]` type-name identity (E20003), and `&متحرك م[0]` parse error E10005 unless parenthesised.
+- Overall status remains CAUTION - OWNERSHIP/SECURITY NOT PRODUCTION-READY. No push was performed.

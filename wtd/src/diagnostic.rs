@@ -540,6 +540,15 @@ pub mod error_codes {
     /// tail is not taken and the program is rejected instead of silently
     /// mis-compiled.
     pub const MIR_TAIL_RETURN_NOT_TRANSFERRED: ErrorCode = ErrorCode::mir(8);
+    /// `AO-LEGACY-BORROW-PLACE-UNSUPPORTED-01` (D-8): an explicit `&place`
+    /// whose target is neither a whole local nor a struct field on a local.
+    /// Served legacy MIR has no index projection, so no place can be named for
+    /// `&م[i]`. Before this code, a binding initialised from such a borrow was
+    /// left uninitialised (the variable's slot was read through a null pointer
+    /// at run time) and a borrow in expression position silently became the
+    /// integer 0 -- both compiled without a diagnostic. This barrier is fatal:
+    /// `--force` must not turn a missing place into an artifact.
+    pub const MIR_UNSUPPORTED_BORROW_PLACE: ErrorCode = ErrorCode::mir(9);
 
     // Backend errors (E5000-E5999)
     pub const BACKEND_LLVM_ERROR: ErrorCode = ErrorCode::backend(1);

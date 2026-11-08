@@ -614,6 +614,40 @@ impl<'a> AstToMir<'a> {
         self.diagnostics.emit_fatal(diagnostic);
     }
 
+    /// Fail closed on an explicit borrow whose place the legacy MIR cannot
+    /// name (`&م[i]`, `&*مؤشر`, a nested field path). Emitting nothing left a
+    /// binding initialised from the borrow unassigned -- the slot was read
+    /// through a null pointer at run time -- and returning the integer 0 in
+    /// expression position silently changed the program. Both are capability
+    /// gaps, not ownership verdicts, so no artifact is produced.
+    fn emit_unsupported_borrow_place(&mut self, target: &dyn Expression, mutable: bool) {
+        use crate::diagnostic::{error_codes, DiagnosticBuilder};
+
+        let any = target.as_any();
+        let shape = if any.downcast_ref::<IndexExpression>().is_some() {
+            "عنصر مصفوفة (م[i])"
+        } else if any.downcast_ref::<FieldAccess>().is_some() {
+            "مسار حقول متداخل"
+        } else if any.downcast_ref::<DereferenceExpression>().is_some() {
+            "إشارة غير مباشرة (*مؤشر)"
+        } else {
+            "تعبير لا يسمّي موضعاً"
+        };
+        let marker = if mutable { "&متحرك" } else { "&" };
+
+        let diagnostic = DiagnosticBuilder::new(
+            error_codes::MIR_UNSUPPORTED_BORROW_PLACE,
+            format!(
+                "AO-LEGACY-BORROW-PLACE-UNSUPPORTED-01: استعارة {} من {} لا يمكن تسمية موضعها في MIR؛ الإنزال مُغلق ولم يُولَّد أي أثر",
+                marker, shape
+            ),
+        )
+        .with_note("الصيغ المدعومة اليوم هي &متغير و &هيكل.حقل؛ استعارة عنصر مصفوفة تحتاج إسقاط Index في MIR المخدوم (D-8).")
+        .build();
+
+        self.diagnostics.emit_fatal(diagnostic);
+    }
+
     /// Report a use-after-move detected during lowering (before the MIR move
     /// fixpoint runs). Same condition, same code and wording family as the MIR
     /// detectors; the AST node's byte span cannot be rendered without a source
@@ -3642,6 +3676,12 @@ impl<'a> AstToMir<'a> {
                         }
                     }
                 }
+
+                // D-8: every other borrow target (`&م[i]`, `&*مؤشر`, a nested
+                // field path) has no place this carrier can name. The variable
+                // was previously left uninitialised here, which compiled and
+                // then read the slot through a null pointer.
+                self.emit_unsupported_borrow_place(inner_expr.as_ref(), ref_expr.is_mutable);
             } else {
                 // D3-A (`AO-OWNERSHIP-DROP-SCHEDULE-D1` section 4): a DIRECT call's
                 // return value is a fresh compiler temporary whose only consumer is
@@ -4553,6 +4593,10 @@ impl<'a> AstToMir<'a> {
                 }
             }
 
+            // D-8: no place this carrier can name. Returning the integer 0 here
+            // used to compile `&م[i]` in expression position as a silent zero;
+            // refuse the artifact instead.
+            self.emit_unsupported_borrow_place(inner_expr.as_ref(), ref_expr.is_mutable);
             return (
                 Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
                 block,
