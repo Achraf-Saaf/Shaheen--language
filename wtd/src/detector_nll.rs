@@ -5,7 +5,7 @@
 //! # Authority model (contract §2)
 //! A NEW [`DataflowAnalysis`] type defined HERE (a separate module, never an
 //! edit to the frozen `dataflow.rs` engine). It consumes the shipping MIR:
-//!   ```
+//!   ```text
 //!   Shipping MIR
 //!       │
 //!       ▼
@@ -27,6 +27,10 @@
 //! lifetime evidence, NOT region inference (I3): `BorrowData.region` (stub `0`)
 //! is OUT of R1 and never read here.
 //!
+//! AO-NLL-PARAM-STORAGE-01 narrows the E5 gap to what the MIR actually declares:
+//! a target's storage lifetime may come from marker instructions OR from the
+//! function signature (locals `0..param_count` are parameters, live for the whole
+//! body). Only a target with NEITHER is an evidence gap.//!
 //! # Soundness (contract §5 / E-series)
 //! `live` is a may-set under a union (join) lattice: `L ∈ live` means "storage
 //! may be live on some path", so `L ∉ live` at a program point means storage is
@@ -62,11 +66,13 @@ pub struct NllAnalysisResult {
     /// Distinct (var → target-root) borrow variables seen as emitted
     /// `Assign(dest, Rvalue::Borrow(.., target))` in reachable blocks.
     pub borrow_variables_seen: usize,
-    /// Borrow variables whose target root carries at least one
-    /// `StorageLive`/`StorageDead` marker (checkable).
+    /// Borrow variables whose target root has a declared storage lifetime —
+    /// a `StorageLive`/`StorageDead` end-point, or the function signature for a
+    /// parameter local (AO-NLL-PARAM-STORAGE-01) — and are therefore checkable.
     pub covered_borrow_variables: usize,
-    /// Borrow variables whose target root has NO storage marker (evidence
-    /// gap — the gate must report Unavailable, never a fabricated verdict).
+    /// Borrow variables whose target root has NO declared storage lifetime
+    /// (evidence gap — the gate must report Unavailable, never a fabricated
+    /// verdict). Parameters are not in this set: their storage is declared.
     pub uncovered_borrow_variables: usize,
     /// `true` when the function has `BorrowData` records with no matching
     /// emitted borrow assignment (records cannot be bound to a reference
@@ -444,6 +450,26 @@ pub fn analyze_nll(func: &MirFunction) -> NllAnalysisResult {
     }
 
     // 4. Coverage: pair universe from reachable emitted borrow assigns.
+    //
+    // AO-NLL-PARAM-STORAGE-01: a target's storage lifetime is DECLARED by two
+    // sources in the shipping MIR, not only by a marker instruction:
+    //   (a) `StorageLive`/`StorageDead` end-points — the ordinary case;
+    //   (b) the function signature — locals `0..param_count` are parameters, and
+    //       parameter storage is live for the whole body (there is no end-point
+    //       inside the body that could precede the call).
+    // The fixpoint already seeds (b) (`NllAnalysis::parameter_locals` /
+    // `init_for_block`), so treating a parameter target as an evidence gap made
+    // the detector contradict its own model of the same MIR. The practical
+    // effect was a blanket `Unavailable` for the single most common borrow shape
+    // in real code — borrowing a parameter inside its own function
+    // (`هل_انتهت_الحالة(&س)` in `compiler/lexer_state.sha`), which is exactly
+    // what kept that program undecidable after its false missing-drops were
+    // repaired.
+    //
+    // This is coverage, not a verdict: a crossing is still only reported when a
+    // real `StorageDead` end-point exists (`check_read` requires `is_marked`),
+    // and a parameter that is explicitly killed is in `marked` by that very
+    // instruction. No storage claim is invented from absence of evidence.
     let mut universe: Vec<(LocalId, LocalId)> = Vec::new();
     for block_id in 0..func.blocks.len() {
         if !reachable[block_id] {
@@ -455,8 +481,12 @@ pub fn analyze_nll(func: &MirFunction) -> NllAnalysisResult {
             }
         }
     }
+    let params: Vec<LocalId> = (0..func.param_count.min(func.locals.len())).collect();
+    let declared = |target: LocalId| {
+        is_marked(&marked, target) || params.binary_search(&target).is_ok()
+    };
     for (_, target) in universe {
-        if is_marked(&marked, target) {
+        if declared(target) {
             result.covered_borrow_variables += 1;
         } else {
             result.uncovered_borrow_variables += 1;
@@ -708,8 +738,7 @@ mod tests {
     }
 
     #[test]
-    fn e5_unmarked_target_is_evidence_gap_not_verdict() {
-        // E5: a borrow target with NO storage markers anywhere = evidence gap.
+    fn e5_unmarked_target_is_evidence_gap_not_verdict() {        // E5: a borrow target with NO storage markers anywhere = evidence gap.
         // No storage claim is possible: `violations` stays empty, and the
         // coverage counters surface `uncovered=1` so the gate reports the
         // gap (Unavailable) — never a fabrication.
@@ -724,6 +753,67 @@ mod tests {
         assert!(
             res.violations.is_empty(),
             "no violation may be claimed against an uncovered target"
+        );
+    }
+
+    /// AO-NLL-PARAM-STORAGE-01: the borrowed local is a PARAMETER with no
+    /// marker instruction. Its storage lifetime is declared by the function
+    /// signature, so it is covered evidence — not an E5 gap. This is the shape
+    /// that made every `ف(س: &هيكل …)` function `Unavailable`
+    /// (`compiler/lexer_state.sha`).
+    #[test]
+    fn a_parameter_target_has_declared_storage_without_markers() {
+        let mut mir = one_block(vec![borrow_assign(1, 0), use_borrow(1)]);
+        mir.add_local(
+            ty0(),
+            crate::mir::Mutability::Immutable,
+            Some("parameter".into()),
+        );
+        mir.add_local(
+            ty0(),
+            crate::mir::Mutability::Immutable,
+            Some("borrow".into()),
+        );
+        mir.param_count = 1;
+
+        let res = analyze_nll(&mir);
+        assert_eq!(res.marked_locals, 0, "no marker instruction exists");
+        assert_eq!(
+            res.covered_borrow_variables, 1,
+            "the parameter's storage is declared by the signature"
+        );
+        assert_eq!(res.uncovered_borrow_variables, 0);
+        assert!(
+            res.violations.is_empty(),
+            "a parameter cannot be read-dead: no end-point exists inside the body"
+        );
+    }
+
+    /// …and the same parameter with an explicit `StorageDead` is still checked
+    /// by the marker rule: coverage never silences a provable crossing.
+    #[test]
+    fn a_killed_parameter_target_still_reports_the_crossing() {
+        let mut mir = one_block(vec![]);
+        mir.add_local(
+            ty0(),
+            crate::mir::Mutability::Immutable,
+            Some("parameter".into()),
+        );
+        mir.add_local(
+            ty0(),
+            crate::mir::Mutability::Immutable,
+            Some("borrow".into()),
+        );
+        mir.param_count = 1;
+        mir.blocks[0].instructions =
+            vec![borrow_assign(1, 0), Instruction::StorageDead(0), use_borrow(1)];
+
+        let res = analyze_nll(&mir);
+        assert_eq!(res.covered_borrow_variables, 1);
+        assert_eq!(
+            res.violations.len(),
+            1,
+            "the read crosses the parameter's own StorageDead"
         );
     }
 

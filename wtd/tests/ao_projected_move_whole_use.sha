@@ -1,0 +1,18 @@
+// AO-ARENA-PROJECTED-COPY-FIELD-01 negative control (must stay REFUSED).
+//
+// After a real (non-Copy) field move the struct as a whole is no longer
+// available; passing it by value must be refused. Without this cell the repair
+// could be widened to "never record a partial move" without any test noticing.
+هيكل صندوق {
+    محتوى: نص
+}
+
+دالة استلم(ص: صندوق) -> عدد {
+    أرجع طول_نص(ص.محتوى)
+}
+
+دالة رئيسية() {
+    متغير ص = صندوق { محتوى: "أ" }
+    متغير م = ص.محتوى
+    أطبع_نص(عدد_إلى_نص(استلم(ص)))
+}

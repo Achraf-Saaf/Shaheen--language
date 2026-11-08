@@ -931,7 +931,10 @@ fn real_main() {
 
         report.print_report();
 
-        if !report.overall_match {
+        // Only a genuine verdict-and-evidence match is success. An equal
+        // failure on both pipelines is parity, not a match (M7/#86), and a
+        // verdict split is a failure by definition.
+        if !report.outcome.is_success() {
             std::process::exit(1);
         }
 
@@ -1000,6 +1003,17 @@ fn real_main() {
     println!("ðŸ“š Ø¬Ø§Ø±ÙŠ ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…ÙƒØªØ¨Ø© Ø§Ù„Ù‚ÙŠØ§Ø³ÙŠØ©...");
 
     let source_file_arg = args.get(1).cloned();
+
+    // D-5 / #85: the importing file's directory is the explicit import root, so
+    // the verdict cannot change with the process working directory. `None` (no
+    // positional file, or a bare filename with no directory component) keeps the
+    // legacy rules byte-for-byte.
+    let import_base = source_file_arg
+        .as_deref()
+        .map(std::path::Path::new)
+        .and_then(|p| p.parent())
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_path_buf());
 
     let stdlib_result = load_stdlib(&input, source_file_arg.as_deref());
 
@@ -1107,6 +1121,25 @@ fn real_main() {
     // syntactically valid. Keep the complete parser diagnostics, release the parser's
     // borrow, then fail closed before semantic analysis, MIR, or code generation.
     let parse_errors: Vec<String> = p.errors().clone();
+    let parse_diagnostics: Vec<(String, String, usize, usize, u32, u32)> = p
+        .diagnostics()
+        .iter()
+        .zip(p.error_locations().iter())
+        .map(|(d, loc)| {
+            (
+                d.code.to_string(),
+                d.message.clone(),
+                loc.1,
+                loc.2,
+                d.span.start.0,
+                d.span.end.0,
+            )
+        })
+        .collect();
+    let parse_path = args
+        .get(1)
+        .cloned()
+        .unwrap_or_else(|| "[stdin]".to_string());
 
     drop(p); // release borrow on session
 
@@ -1115,8 +1148,15 @@ fn real_main() {
             "[PARSE] {} syntax error(s); refusing to compile a recovered AST:",
             parse_errors.len()
         );
-        for error in parse_errors.iter().take(20) {
-            eprintln!("  - {}", error);
+        // M1: every syntax error carries a stable E1xxx code and the position
+        // of its first character (1-based line/column) instead of the old
+        // post-token lexer cursor.
+        for (code, message, line, col, byte_start, byte_end) in parse_diagnostics.iter().take(20) {
+            eprintln!("  - [{}] {}", code, message);
+            eprintln!(
+                "    --> {}:{}:{} (bytes {}..{})",
+                parse_path, line, col, byte_start, byte_end
+            );
         }
         if parse_errors.len() > 20 {
             eprintln!("  ... and {} more", parse_errors.len() - 20);
@@ -1240,8 +1280,59 @@ fn real_main() {
 
         let mut spans = crate::intern::SpanTable::new();
 
-        let (arena, root) =
-            crate::convert::convert_program(&normalized_program, &mut session.interner, &mut spans);
+        // AO-SPAN-SINGLE-SOURCE-01 (SH-UNIFICATION-01 stage 2, task #84):
+        // the arena route converted through `convert_program`, i.e. `NullResolver`
+        // (`src/convert.rs:27-32`), so *every* arena node span became
+        // `SpanTable::alloc(Span::dummy())` (`src/convert.rs:86,95`). The LSP
+        // (`src/lsp/lint.rs:112`) and the certified `ownership_guard` harness both
+        // convert with a resolver backed by a real `SourceManager`, so the same
+        // engine sees real line/column on those surfaces and dummy positions here.
+        // That is the actual second decision source: the NLL last-use ordering is a
+        // position ordering, and an all-dummy table cannot express that a borrow is
+        // still live. Measured on `compiler/lexer_state.sha`: dummy positions -> the
+        // walk accepts, real positions -> it refuses with 2 diagnostics, matching the
+        // IDE and the ownership gate (`sd2_07`/`sd2_09` of
+        // `tests/sh_uni02_decision_source.rs`). It is also the reason rule 8 (exact
+        // spans) was unmet on the shipping path even when a diagnostic fired.
+        // One program, one conversion, one set of positions, everywhere.
+        let mut span_source_manager = shahin::source_manager::SourceManager::new();
+
+        span_source_manager.add_file_with_id(
+            FileId::from_u32(file_id as u32),
+            std::path::PathBuf::from(
+                args.get(1)
+                    .cloned()
+                    .unwrap_or_else(|| "[stdin]".to_string()),
+            ),
+            input.clone(),
+        );
+
+        struct CliSpanResolver<'a>(&'a shahin::source_manager::SourceManager);
+
+        impl<'a> crate::convert::SourceSpanResolver for CliSpanResolver<'a> {
+            fn resolve(
+                &self,
+                span: shahin::source_manager::SourceSpan,
+            ) -> Option<(usize, usize, usize, usize)> {
+                let file = self.0.get(span.file)?;
+                let start = file.line_col(span.start)?;
+                let end = file.line_col(span.end).unwrap_or(start);
+
+                Some((
+                    start.line as usize,
+                    start.column as usize,
+                    end.line as usize,
+                    end.column as usize,
+                ))
+            }
+        }
+
+        let (arena, root) = crate::convert::convert_program_with_resolver(
+            &normalized_program,
+            &mut session.interner,
+            &mut spans,
+            &CliSpanResolver(&span_source_manager),
+        );
 
         // C2.5-B: Shadow mode â€” run new Type Engine BEFORE pool moves to SemanticArena
 
@@ -1269,6 +1360,8 @@ fn real_main() {
         // legacy analyzer, so the shadow/arena engine reports unsupported
         // prelude operations rather than undefined variables.
         sema.set_stdlib_prelude(&stdlib_header);
+        // D-5 / #85: file-relative import root on the arena route.
+        sema.set_import_base(import_base.clone());
 
         sema.analyze(&arena, root);
 
@@ -1296,6 +1389,11 @@ fn real_main() {
 
                     None => println!("  - {}", d.message),
                 }
+            }
+
+            if sema.has_generic_soundness_errors() {
+                eprintln!("❌ رفض التوليد: استدعاء عام غير سليم النوع أو عدد معاملات الأنواع.");
+                std::process::exit(1);
             }
 
             if !use_force {
@@ -1337,6 +1435,14 @@ fn real_main() {
         // shared registry, user functions/externs from their annotations).
         ownership.set_ownership_signatures(sema.ownership_signatures.clone());
 
+        // Deep-duplicated array-field reads are value reads, not partial
+        // moves: the canonical carrier records no move fact for them and
+        // `MirToIr` clones the array. The walk must apply the same predicate,
+        // or it refuses a later read of a field that still owns its array.
+        ownership.set_deep_duplicated_field_reads(
+            sema.deep_duplicated_field_read_nodes(&arena),
+        );
+
         // Build symbolâ†’string mapping for debug messages
 
         let mut symbol_strings: std::collections::HashMap<SymbolId, String> =
@@ -1350,7 +1456,28 @@ fn real_main() {
             symbol_strings.insert(sym, s);
         }
 
-        ownership.run(&arena, root, symbol_strings);
+        // AO-OWNERSHIP-SINGLE-CONFIG-01 (SH-UNIFICATION-01 stage 2, task #84):
+        // the span table is not decoration for this engine -- it is the ordering the
+        // NLL last-use analysis reads, so a walk that never receives it cannot see
+        // that a borrow is still live. The LSP (`src/lsp/lint.rs:188`) and the
+        // certified `ownership_guard` suite (`src/ownership_guard.rs:82`) both hand it
+        // over; this path never did. Together with `AO-SPAN-SINGLE-SOURCE-01` above --
+        // which is what makes the handed-over table carry *real* positions rather than
+        // dummies -- the ownership walk on the shipping path now runs in exactly the
+        // configuration the other surfaces run it in. One engine, one configuration.
+        ownership.set_spans(spans.clone());
+
+        ownership.run(&arena, root, symbol_strings.clone());
+
+        // SH-UNI-02 machine-readable oracle: the ownership walk's own verdict, on
+        // stderr, so a cross-surface test can compare what the shipping path
+        // decides with what the in-process harness and the editor decide on the
+        // same program. Observability only; it decides nothing and gates nothing.
+        eprintln!(
+            "[SH-UNI-WALK] verdict={} diags={}",
+            if ownership.valid() { "accept" } else { "reject" },
+            ownership.diagnostics().len()
+        );
 
         if ownership.valid() {
             println!("âœ… ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ© Ù†Ø§Ø¬Ø­!");
@@ -1358,7 +1485,29 @@ fn real_main() {
             println!("âš ï¸  Ù†ØªØ§Ø¦Ø¬ ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ù…Ù„ÙƒÙŠØ©:");
 
             for d in ownership.diagnostics() {
-                println!("  - {}", d.message);
+                // SH-UNIFICATION-01 phase 4 / #117: render the ownership
+                // engine's diagnostic model (stable code + the same text the
+                // editor shows), never its raw `Debug` repr. The position is
+                // the node's real source span when the walk has one.
+                let message = d.display_message(&symbol_strings);
+                let pos = d.node.and_then(|n| {
+                    let sp = spans.get(crate::ast_arena::get_node_span(arena.get(n)));
+                    if sp.start_line == 0 && sp.start_column == 0 {
+                        None
+                    } else {
+                        Some((sp.start_line, sp.start_column))
+                    }
+                });
+                match pos {
+                    Some((line, col)) => println!(
+                        "  - [{}] {} (السطر {}، العمود {})",
+                        d.code(),
+                        message,
+                        line,
+                        col
+                    ),
+                    None => println!("  - [{}] {}", d.code(), message),
+                }
             }
         }
 
@@ -1383,7 +1532,11 @@ fn real_main() {
 
         let arena_to_mir_sw = Stopwatch::start();
 
-        let mut arena_to_mir = crate::arena_to_mir::ArenaToMir::new(&sema);
+        let mut arena_to_mir = crate::arena_to_mir::ArenaToMir::new(&sema)
+            // CONTRACT-133 (decisions D-6/D-8): the gate is the terminal
+            // ownership authority on this route, so lowering records the
+            // deref-store facts and leaves the verdict to `OwnershipForward`.
+            .with_gate_ownership_authority(true);
 
         let (arena_mir_functions, arena_mir_errors) =
             arena_to_mir.generate_mir(&arena, &sema, root);
@@ -1441,26 +1594,48 @@ fn real_main() {
 
         println!("âœ… ØªÙ… ØªÙˆÙ„ÙŠØ¯ {} Ø¯Ø§Ù„Ø© MIR", mir_functions.len());
 
-        // SH-OWNSEC-NLL-ARENA-03: isolated NLL validation for Arena MIR.
+        // AO-ARENA-DUMP-AFTER-NOOP-01 (follow-up): `--dump-before` is the MIR as
+        // lowering handed it to the pipeline, so it has to be written HERE —
+        // before the destruction scheduler and before elaboration. It sat below
+        // both, which made the "before" artifact of this route a post-elaboration
+        // body and left a schedule defect like AO-ARENA-SWEEP-MUST-INIT-01
+        // unreadable at exactly the point where it is introduced.
+        if let Some(path) = debug_flags.dump_before.as_deref() {
+            match write_mir_dump(path, &mir_functions, "lowered MIR, before the pass pipeline (Arena route)") {
+                Ok(n) => eprintln!("[DUMP-BEFORE] wrote {} MIR function(s) to {}", n, path),
+                Err(e) => eprintln!("WARN --dump-before: could not write {}: {}", path, e),
+            }
+        }
+
+        // AO-ARENA-SWEEP-MUST-INIT-01 (SH-UNIFICATION-01 stage 3): schedule the
+        // destruction of every owning local the lexical sweep could not place.
+        //
+        // The Arena lowerer materializes destruction in two ways: at a lexical
+        // scope exit (`drop_scope_locals`) and at a function/loop `Return`
+        // (`drop_all_active_locals`). The second is a LIFO sweep over the slots
+        // any reaching block wrote, and "any reaching path" is a MAY analysis —
+        // a temporary written in a sibling arm, or in an earlier loop iteration
+        // this exit skips, is not a value here. Those sites were reported by the
+        // gate as 144 `DBLFREE-R3` findings on `compiler/combined.sha`; refusing
+        // to sweep them (the must-init filter in `arena_to_mir.rs`) converts the
+        // same defect into its mirror image — `OGA-DROP-MISSING-DROP`, measured:
+        // 17 leaked locals. Both refusals are correct: the schedule, not the
+        // checker, is what is wrong.
+        //
+        // The path-correct site for a local the scope sweep cannot place is its
+        // last use, and that is exactly what the shared NLL scheduler computes
+        // from liveness. Legacy has always gotten its schedule from it
+        // (`ast_to_mir.rs:1033`, before `elaborate_drops` at `:1041`). Running
+        // the SAME pass here — on the MIR that ships, not on a probe's clone —
+        // means one destruction scheduler for both routes instead of an Arena
+        // one that approximates it. Where the sweep already placed a site, the
+        // last-use drop runs first and the sweep site is consumed state
+        // (`InitState::Uninit`), which elaboration prunes; the sweep still
+        // contributes its `StorageDead` pairing.
         {
             use crate::nll;
-            let mut nll_errors: Vec<String> = Vec::new();
-            for func in &mir_functions {
-                let mut adapted = func.clone();
-                nll::insert_automatic_drops(&mut adapted, &sema);
-                let errs = nll::validate_nll(&adapted, &sema);
-                nll_errors.extend(errs);
-                // `validate_nll` no longer carries use-after-move (it has its own
-                // typed detector for the E30003 channel); the arena probe prints
-                // strings, so take the message adapter here.
-                nll_errors.extend(nll::validate_moves(&adapted));
-            }
-            if !nll_errors.is_empty() {
-                eprintln!("NLL validation failed on Arena MIR:");
-                for e in &nll_errors {
-                    eprintln!("  - {}", e);
-                }
-                std::process::exit(1);
+            for func in &mut mir_functions {
+                nll::insert_automatic_drops(func, &sema);
             }
         }
 
@@ -1499,6 +1674,49 @@ fn real_main() {
             if !elaboration_errors.is_empty() {
                 eprintln!("Drop elaboration failed on Arena MIR:");
                 for e in &elaboration_errors {
+                    eprintln!("  - {}", e);
+                }
+                std::process::exit(1);
+            }
+        }
+
+        // SH-OWNSEC-NLL-ARENA-03: NLL validation for Arena MIR.
+        //
+        // AO-ARENA-NLL-PROBE-PRE-ELAB-01: this check used to run on the MIR
+        // exactly as lowering produced it, on a CLONE whose destruction
+        // schedule was rebuilt by the legacy last-use inserter
+        // (`nll::insert_automatic_drops`). Both halves of that placement were
+        // wrong, and together they refused accepted programs
+        // (`compiler/combined.sha`: "استخدام بعد حذف" on the loop-carried
+        // string local of `اقرأ_نص`, in the very block that moves that local
+        // into the returned aggregate):
+        //
+        //  * The arena lowerer ALREADY schedules destruction at scope exit
+        //    (`drop_scope_locals` / `drop_all_active_locals`), so the extra
+        //    last-use schedule was a second schedule over the same locals —
+        //    a `Drop(س)` after `move(س)`.
+        //  * Un-elaborated MIR is definitionally un-pruned: `elaborate_drops`
+        //    is the pass that removes a covering or duplicate destroy on paths
+        //    where the cell is not initialized. Validating before it rejected
+        //    exactly the drops elaboration exists to retire.
+        //
+        // The legacy route validates at the same authoritative point — after
+        // `elaborate_drops` and layout attachment, before the pass pipeline
+        // (`ast_to_mir.rs:1041` then `:1070`). This probe now validates the
+        // schedule that actually ships, with no second scheduler in between.
+        {
+            use crate::nll;
+            let mut nll_errors: Vec<String> = Vec::new();
+            for func in &mir_functions {
+                nll_errors.extend(nll::validate_nll(func, &sema));
+                // `validate_nll` no longer carries use-after-move (it has its own
+                // typed detector for the E30003 channel); the arena probe prints
+                // strings, so take the message adapter here.
+                nll_errors.extend(nll::validate_moves(func));
+            }
+            if !nll_errors.is_empty() {
+                eprintln!("NLL validation failed on Arena MIR:");
+                for e in &nll_errors {
                     eprintln!("  - {}", e);
                 }
                 std::process::exit(1);
@@ -1838,7 +2056,13 @@ fn real_main() {
                 root: None,
                 symbol_strings: Some(symbol_strings),
                 node_type_ids: Some(node_type_ids),
-                spans: None,
+                // AO-GATE-NO-POSITIONS-01: the arena route's facts were
+                // recorded with `get_node_span(...)` ids ALLOCATED IN THIS
+                // TABLE, whose entries came from `CliSpanResolver` (real
+                // 1-based line/column). Handing it to the terminal authority
+                // is what lets its diagnostics name a source position; the
+                // verdict is computed from the canonical facts, not from here.
+                spans: Some(spans.clone()),
                 canonical: Some(CanonicalBorrowTable {
                     borrow_facts: sema.borrow_facts.clone(),
                     borrow_fact_ids: sema.borrow_fact_ids.clone(),
@@ -1874,7 +2098,7 @@ fn real_main() {
                     eprintln!("{} {}", tag, d.render());
                 }
                 eprintln!(
-                    "[GATE-STATS] borrows_checked={} uam_checked={} uam_unresolved={} false_move={} false_copy={} oga07={} moves_classified={} move_unresolved={} move_false_move={} move_false_copy={} borrows_classified={} borrow_unresolved={} borrow_false_record={} borrow_false_promise={} borrow_false_identity={} nll_checked={} nll_uncovered={} nll_violation={} drop_sites_checked={} drop_gap={} drop_violation={} dblfree_sites_checked={} dblfree_gap={} dblfree_violation={} dblfree_unanchored={} dblfree_unanchored_reasons={}",
+                    "[GATE-STATS] borrows_checked={} uam_checked={} uam_unresolved={} false_move={} false_copy={} oga07={} moves_classified={} move_unresolved={} move_false_move={} move_false_copy={} borrows_classified={} borrow_unresolved={} borrow_false_record={} borrow_false_promise={} borrow_false_identity={} nll_checked={} nll_uncovered={} nll_violation={} drop_sites_checked={} drop_gap={} drop_violation={} dblfree_sites_checked={} dblfree_gap={} dblfree_violation={} dblfree_unanchored={} dblfree_unanchored_reasons={} deref_store_checked={} deref_store_violations={}",
                     report.borrows_checked, report.uam_checked, report.uam_unresolved_count, report.false_move_count, report.false_copy_count, report.oga_07_count,
                     report.moves_classified, report.move_unresolved_count, report.move_false_move_count, report.move_false_copy_count,
                     report.borrows_classified, report.borrow_unresolved_count, report.borrow_false_record_count, report.borrow_false_promise_count, report.borrow_false_identity_count,
@@ -1883,6 +2107,7 @@ fn real_main() {
                     report.dblfree_sites_checked, report.dblfree_gap_count, report.dblfree_violation_count,
                     report.dblfree_unanchored_count,
                     report.dblfree_unanchored_reasons.iter().map(|(reason, count)| format!("{}:{}", reason, count)).collect::<Vec<_>>().join(","),
+                    report.deref_store_checked, report.deref_store_violations,
                 );
             }
             if dump_gate_records {
@@ -1913,6 +2138,25 @@ fn real_main() {
                     }
                 }
             }
+            // AO-ARENA-DUMP-AFTER-NOOP-01 (SH-UNIFICATION-01 stage 3, task #93): the
+            // dump hook is hoisted ABOVE the verdict match, so every exit path of the
+            // Arena route honours `--dump-after <path>` — accept, `Reject` (exit 1),
+            // `Unavailable` (exit 2) and the `--force` diagnostic-only exit below.
+            // An instrument that accepts a path, writes nothing, and prints nothing is
+            // how a wrong conclusion is drawn about MIR nobody can read — and a
+            // refused program is exactly the program a reader needs to inspect. The
+            // gate is read-only analysis, so the dumped MIR is the same shipping MIR
+            // that the old, later hook wrote on the accepted route.
+            if let Some(path) = debug_flags.dump_after.as_deref() {
+                match write_mir_dump(
+                    path,
+                    &mir_functions,
+                    "shipping MIR, after the pass pipeline (Arena route)",
+                ) {
+                    Ok(n) => eprintln!("[DUMP-AFTER] wrote {} MIR function(s) to {}", n, path),
+                    Err(e) => eprintln!("WARN --dump-after: could not write {}: {}", path, e),
+                }
+            }
             match report.verdict {
                 GateVerdict::Accept => {}
                 GateVerdict::Reject => {
@@ -1923,7 +2167,19 @@ fn real_main() {
                     std::process::exit(1);
                 }
                 GateVerdict::Unavailable => {
+                    // AO-GATE-UNAVAILABLE-SILENT-01: `Unavailable` is the honest
+                    // fail-closed answer — the gate could not decide — but a
+                    // verdict with no reason is not a diagnostic, and the reason
+                    // was in hand: `ObligationVerdict.reason` is REQUIRED whenever
+                    // the status is not `Satisfied` (contract §1.5). Printing only
+                    // the word left the reader with exit 2 and no lead to follow;
+                    // this is what made `compiler/lexer_state.sha` un-debuggable
+                    // after its false missing-drops were repaired. The verdict is
+                    // unchanged — only its explanation is added.
                     eprintln!("[OWNERSHIP GATE] UNAVAILABLE");
+                    for line in gate_unavailable_lines(&report.obligations) {
+                        eprintln!("  - {}", line);
+                    }
                     std::process::exit(2);
                 }
             }
@@ -1937,6 +2193,21 @@ fn real_main() {
                 "[FORCE-DIAGNOSTIC-ONLY] ownership gate evaluated; backend generation is disabled."
             );
             std::process::exit(1);
+        }
+
+        // AO-ARENA-CLI-STOP-AFTER-01: the Arena pipeline must honour
+        // `--stop-after` exactly like the shipping pipeline. Before this the
+        // flag was parsed, advertised and ignored on this path, so
+        // `--arena --stop-after mir` still generated IR, linked and RAN the
+        // program — a gate-evidence cell could not be run without executing
+        // unverified machine code.
+        //
+        // AO-ARENA-DUMP-AFTER-NOOP-01: `--dump-after <path>` is already written
+        // above the ownership gate, so the `Reject`, `Unavailable` and `--force`
+        // exits above all honour it as well as this accepted route.
+        if requested_stop_stage(&debug_flags) == Some(StopStage::Mir) {
+            println!("[STOP-AFTER mir] stopping before LLVM IR generation");
+            return;
         }
 
         println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
@@ -1990,6 +2261,11 @@ fn real_main() {
         println!("6ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªØ¬Ù…ÙŠØ¹ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬...");
 
         let exe_path = "output.exe";
+
+        if requested_stop_stage(&debug_flags) == Some(StopStage::Ir) {
+            println!("[STOP-AFTER ir] stopping before the link step");
+            return;
+        }
 
         let compile_sw = Stopwatch::start();
 
@@ -2060,7 +2336,25 @@ fn real_main() {
 
     let sema_sw = Stopwatch::start();
 
-    let mut analyzer = SemanticAnalyzer::with_stdlib(stdlib_header.clone());
+    // AO-SEMANTIC-FABRICATED-SPAN-01 (D-3 step 1): the legacy analyzer now
+    // receives the same source text the parser was created with, under the
+    // same FileId — the `CliSpanResolver` pattern of the arena route above
+    // (main.rs:1298). Node spans resolve to real (line, column); the old
+    // display root fabricated `(current_line, 1)`, which contract D-3 §4
+    // forbids. Library callers that never inject stay honestly position-less.
+    let mut semantic_span_source_manager = shahin::source_manager::SourceManager::new();
+    semantic_span_source_manager.add_file_with_id(
+        FileId::from_u32(file_id as u32),
+        std::path::PathBuf::from(
+            args.get(1)
+                .cloned()
+                .unwrap_or_else(|| "[stdin]".to_string()),
+        ),
+        input.clone(),
+    );
+
+    let mut analyzer = SemanticAnalyzer::with_stdlib(stdlib_header.clone())
+        .with_span_source(std::rc::Rc::new(semantic_span_source_manager));
 
     let mut sema_arena = crate::semantic_arena::SemanticArena::new();
 
@@ -2070,6 +2364,11 @@ fn real_main() {
     // "declared but not implemented by this build" instead of two different wrong
     // things (`E30010` = compiler registration gap, `متغير غير معرّف` = bad spelling).
     sema_arena.set_stdlib_prelude(&stdlib_header);
+
+    // D-5 / #85: both engines on the default route receive the same file-relative
+    // import root, so neither can resolve an import by the process CWD alone.
+    analyzer.set_import_base(import_base.clone());
+    sema_arena.set_import_base(import_base.clone());
 
     sema_arena.set_pool(std::mem::replace(
         &mut session.interner,
@@ -2086,6 +2385,17 @@ fn real_main() {
 
     for diag in session.diagnostics.diagnostics_mut() {
         diag.file_id = Some(file_id);
+    }
+
+    // Generic call soundness is a compiler invariant, not a diagnostic
+    // continuation preference. --force must never let an explicit generic
+    // type/arity mismatch reach MIR or LLVM generation.
+    if analyzer.has_generic_soundness_errors() {
+        println!();
+        println!("❌ رفض التوليد: استدعاء عام غير سليم النوع أو عدد معاملات الأنواع.");
+        let renderer = DiagnosticRenderer::new(session.diagnostics.clone());
+        renderer.render().unwrap();
+        std::process::exit(1);
     }
 
     if session.diagnostics.has_errors() {
@@ -2424,6 +2734,23 @@ fn real_main() {
             .iter_node_type_ids()
             .map(|(n, tid)| (n, tid.0))
             .collect();
+        // AO-GATE-NO-POSITIONS-01: the AST materializers record each fact's
+        // canonical BYTE span in `borrow_fact_source_spans` /
+        // `move_fact_source_spans` (their `source_spans` line cells hold byte
+        // offsets for provenance lookup, not lines). Re-anchor a COPY of that
+        // table through a `SourceManager` built from the same text the parser
+        // consumed, so every fact's SpanId carries a real 1-based position.
+        let mut gate_source_manager = shahin::source_manager::SourceManager::new();
+        gate_source_manager.add_file_with_id(
+            FileId::from_u32(file_id as u32),
+            std::path::PathBuf::from(
+                args.get(1)
+                    .cloned()
+                    .unwrap_or_else(|| "[stdin]".to_string()),
+            ),
+            input.clone(),
+        );
+        let gate_spans = sema_arena.gate_span_table(&gate_source_manager);
         let input = OwnershipInput {
             type_props: sema_arena.type_prop_map.clone(),
             receiver_kinds: HashMap::new(),
@@ -2431,7 +2758,7 @@ fn real_main() {
             root: None,
             symbol_strings: Some(symbol_strings),
             node_type_ids: Some(node_type_ids),
-            spans: None,
+            spans: Some(gate_spans),
             canonical: Some(CanonicalBorrowTable {
                 borrow_facts: sema_arena.borrow_facts.clone(),
                 borrow_fact_ids: sema_arena.borrow_fact_ids.clone(),
@@ -2467,7 +2794,7 @@ fn real_main() {
                 eprintln!("{} {}", tag, d.render());
             }
             eprintln!(
-                "[GATE-STATS] borrows_checked={} uam_checked={} uam_unresolved={} false_move={} false_copy={} oga07={} moves_classified={} move_unresolved={} move_false_move={} move_false_copy={} borrows_classified={} borrow_unresolved={} borrow_false_record={} borrow_false_promise={} borrow_false_identity={} nll_checked={} nll_uncovered={} nll_violation={} drop_sites_checked={} drop_gap={} drop_violation={} dblfree_sites_checked={} dblfree_gap={} dblfree_violation={} dblfree_unanchored={} dblfree_unanchored_reasons={}",
+                "[GATE-STATS] borrows_checked={} uam_checked={} uam_unresolved={} false_move={} false_copy={} oga07={} moves_classified={} move_unresolved={} move_false_move={} move_false_copy={} borrows_classified={} borrow_unresolved={} borrow_false_record={} borrow_false_promise={} borrow_false_identity={} nll_checked={} nll_uncovered={} nll_violation={} drop_sites_checked={} drop_gap={} drop_violation={} dblfree_sites_checked={} dblfree_gap={} dblfree_violation={} dblfree_unanchored={} dblfree_unanchored_reasons={} deref_store_checked={} deref_store_violations={}",
                 report.borrows_checked, report.uam_checked, report.uam_unresolved_count, report.false_move_count, report.false_copy_count, report.oga_07_count,
                 report.moves_classified, report.move_unresolved_count, report.move_false_move_count, report.move_false_copy_count,
                 report.borrows_classified, report.borrow_unresolved_count, report.borrow_false_record_count, report.borrow_false_promise_count, report.borrow_false_identity_count,
@@ -2476,6 +2803,7 @@ fn real_main() {
                 report.dblfree_sites_checked, report.dblfree_gap_count, report.dblfree_violation_count,
                 report.dblfree_unanchored_count,
                 report.dblfree_unanchored_reasons.iter().map(|(reason, count)| format!("{}:{}", reason, count)).collect::<Vec<_>>().join(","),
+                report.deref_store_checked, report.deref_store_violations,
             );
         }
         if dump_gate_records {
@@ -2520,6 +2848,16 @@ fn real_main() {
                 }
             }
         }
+        // AO-ARENA-DUMP-AFTER-NOOP-01 (same class, default route): the dump is
+        // written above the verdict match so `Reject`, `Unavailable` and the
+        // `--force` diagnostic-only exit all honour `--dump-after <path>`; the
+        // accepted route simply gets it earlier than before.
+        if let Some(path) = debug_flags.dump_after.as_deref() {
+            match write_mir_dump(path, &mir_functions, "shipping MIR, after the pass pipeline") {
+                Ok(n) => eprintln!("[DUMP-AFTER] wrote {} MIR function(s) to {}", n, path),
+                Err(e) => eprintln!("WARN --dump-after: could not write {}: {}", path, e),
+            }
+        }
         match report.verdict {
             GateVerdict::Accept => {}
             GateVerdict::Reject => {
@@ -2527,22 +2865,15 @@ fn real_main() {
                 for d in &report.diagnostics {
                     eprintln!("  - {}", d.render());
                 }
-                // A rejected program still has a shipping MIR worth inspecting.
-                // Honor the explicit dump request before the gate's early exit.
-                if let Some(path) = debug_flags.dump_after.as_deref() {
-                    match write_mir_dump(
-                        path,
-                        &mir_functions,
-                        "shipping MIR, after the pass pipeline (ownership rejected)",
-                    ) {
-                        Ok(n) => eprintln!("[DUMP-AFTER] wrote {} MIR function(s) to {}", n, path),
-                        Err(e) => eprintln!("WARN --dump-after: could not write {}: {}", path, e),
-                    }
-                }
                 std::process::exit(1);
             }
             GateVerdict::Unavailable => {
+                // AO-GATE-UNAVAILABLE-SILENT-01: same renderer as the Arena route
+                // — one diagnostic model, no per-route drift in what a refusal says.
                 eprintln!("[OWNERSHIP GATE] UNAVAILABLE");
+                for line in gate_unavailable_lines(&report.obligations) {
+                    eprintln!("  - {}", line);
+                }
                 std::process::exit(2);
             }
         }
@@ -2557,17 +2888,9 @@ fn real_main() {
         std::process::exit(1);
     }
 
-    // --dump-after: the SHIPPING MIR (after the pass pipeline and the gate).
-    if let Some(path) = debug_flags.dump_after.as_deref() {
-        match write_mir_dump(
-            path,
-            &mir_functions,
-            "shipping MIR, after the pass pipeline",
-        ) {
-            Ok(n) => eprintln!("[DUMP-AFTER] wrote {} MIR function(s) to {}", n, path),
-            Err(e) => eprintln!("WARN --dump-after: could not write {}: {}", path, e),
-        }
-    }
+    // --dump-after: the SHIPPING MIR was already written above the ownership
+    // gate (AO-ARENA-DUMP-AFTER-NOOP-01), which is the point that every exit
+    // path — accept, Reject, Unavailable and --force — shares.
     if requested_stop_stage(&debug_flags) == Some(StopStage::Mir) {
         println!("[STOP-AFTER mir] stopping before LLVM IR generation");
         return;
@@ -2875,6 +3198,132 @@ fn write_mir_dump(
     }
     std::fs::write(path, out)?;
     Ok(funcs.len())
+}
+
+/// AO-GATE-UNAVAILABLE-SILENT-01 — one explanation renderer for both routes.
+///
+/// `GateVerdict::Unavailable` is the honest fail-closed answer: an authority
+/// input was missing, so the gate could not decide. But a verdict with no
+/// reason is not a diagnostic — the contract (§1.5) makes
+/// `ObligationVerdict.reason` REQUIRED precisely so that the reader can act on
+/// the refusal. Before this helper the CLI printed the single word
+/// `UNAVAILABLE` and exited 2, which turned `compiler/lexer_state.sha` into an
+/// un-debuggable program once its false missing-drops were repaired.
+///
+/// Both the Arena route and the default route call this, so neither can drift
+/// into a different diagnostic model (SH-UNI-01 rule: one diagnostic model).
+/// Satisfied obligations are not failures and stay silent; a verdict with no
+/// unsatisfied obligation says so instead of printing nothing.
+///
+/// Takes the obligation list, not the whole report, so the renderer is testable
+/// without building a `GateReport`.
+fn gate_unavailable_lines(
+    obligations: &[crate::ownership_gate::ObligationVerdict],
+) -> Vec<String> {
+    use crate::ownership_gate::ObligationStatus;
+    let mut lines: Vec<String> = obligations
+        .iter()
+        .filter(|o| !matches!(o.status, ObligationStatus::Satisfied))
+        .map(|o| {
+            let kind = match o.status {
+                ObligationStatus::Failed => "refused: concrete counter-evidence",
+                ObligationStatus::Unavailable => "undecidable: no authority-grade evidence source",
+                ObligationStatus::Satisfied => "satisfied",
+            };
+            format!("[{}] {} — {} ({})", o.code, o.name, o.reason, kind)
+        })
+        .collect();
+    if lines.is_empty() {
+        lines.push(
+            "the gate returned Unavailable without naming an unsatisfied obligation: \
+             an authority input was missing before evaluation"
+                .to_string(),
+        );
+    }
+    lines
+}
+
+#[cfg(test)]
+mod gate_unavailable_report_tests {
+    //! AO-GATE-UNAVAILABLE-SILENT-01: `Unavailable` must name the obligation,
+    //! the reason, and the evidence kind — a bare "UNAVAILABLE" word is not a
+    //! diagnostic and made `compiler/lexer_state.sha` un-debuggable.
+    use super::gate_unavailable_lines;
+    use crate::ownership_gate::{ObligationStatus, ObligationVerdict};
+
+    fn obligation(
+        code: &'static str,
+        name: &str,
+        status: ObligationStatus,
+        reason: &str,
+    ) -> ObligationVerdict {
+        ObligationVerdict {
+            code,
+            name: name.to_string(),
+            status,
+            reason: reason.to_string(),
+        }
+    }
+
+    #[test]
+    fn an_unsatisfied_obligation_is_named_with_code_and_reason() {
+        let lines = gate_unavailable_lines(&[
+            obligation(
+                "OGA-NLL",
+                "non-lexical borrow liveness",
+                ObligationStatus::Unavailable,
+                "2 emitted borrow target(s) have NO StorageLive/StorageDead end-points",
+            ),
+            obligation(
+                "OGA-PROV",
+                "provenance",
+                ObligationStatus::Satisfied,
+                "unused",
+            ),
+        ]);
+        assert_eq!(lines.len(), 1, "a satisfied obligation is not a failure");
+        assert!(
+            lines[0].starts_with("[OGA-NLL]"),
+            "the OGA code must lead the line: {}",
+            lines[0]
+        );
+        assert!(lines[0].contains("StorageLive"), "the reason must survive: {}", lines[0]);
+        assert!(
+            lines[0].contains("undecidable: no authority-grade evidence source"),
+            "the evidence kind distinguishes Unavailable from Failed: {}",
+            lines[0]
+        );
+    }
+
+    #[test]
+    fn a_failed_obligation_is_labelled_as_counter_evidence_not_a_gap() {
+        let lines = gate_unavailable_lines(&[obligation(
+            "OGA-UAM",
+            "use after move",
+            ObligationStatus::Failed,
+            "local 3 used after its move at block 1 statement 2",
+        )]);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("[OGA-UAM]"), "{}", lines[0]);
+        assert!(
+            lines[0].contains("refused: concrete counter-evidence"),
+            "Failed and Unavailable must not read the same: {}",
+            lines[0]
+        );
+    }
+
+    #[test]
+    fn an_unavailable_verdict_with_no_named_obligation_still_says_something() {
+        // The empty fallback is the difference between an exit-2 the reader can
+        // act on and the silent death this repair removed.
+        let lines = gate_unavailable_lines(&[]);
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].contains("without naming an unsatisfied obligation"),
+            "{}",
+            lines[0]
+        );
+    }
 }
 
 #[cfg(test)]

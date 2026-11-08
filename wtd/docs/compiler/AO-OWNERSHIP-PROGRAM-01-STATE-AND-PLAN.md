@@ -7623,3 +7623,214 @@ Decision: do not force nested projections through the current lowering. They rem
 Next safety slice: inspect dynamic-index and dereference projections for the same explicit fail-closed behavior, then design nested-projection support separately. The Arena `--stop-after mir` discrepancy remains a separate CLI contract task.
 
 Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**.
+
+
+## Continuation 67 — 2026-11-04 00:15–00:35 — independent monitoring of the team's overnight slice
+
+Nothing in this continuation relies on the team's own counters. Every number below was produced on
+the current working tree by me, from a binary I built myself (`cargo build --bin shahin
+--target x86_64-pc-windows-gnu`, exit 0, 12.3s) and snapshotted to
+`.temp/monitor67/shahin_snapshot.exe`, so no later rebuild could mix versions into the evidence.
+Harnesses: `.temp/monitor67/suites.sh` → `suites.tsv`, `.temp/monitor67/probes.sh` →
+`measurements.tsv` (both pipelines, one scratch dir per probe, gate counters + run exit + stdout +
+`shahin_free` call-site counts).
+
+### 67.1 What the tree contains
+
+Committed after Continuation 64: `1ed3e1bb` HFL-01B compare/IDE gates, `9f904cee` async fail-closed,
+`0cb8ee9a` + `215ba00a` + `d53a3a39` + `03d7ce2a` (projected-return evidence and tests). Still
+uncommitted: `src/arena_to_mir.rs` (mtime 00:06, +93/−24 across the whole worktree, 14 hunks) and the
+new `tests/arena_deref_pointee_codegen.rs`.
+
+### 67.2 Solid, measured
+
+| Cell | Result measured here |
+| --- | --- |
+| `arena_loop_scope_drop` | 12 passed / 0 failed |
+| `arena_deref_pointee_codegen` | 1 passed / 0 failed |
+| `sh_ownsec_01_adversarial` | 36 / 0 |
+| `arena_projection_move` | 10 / 0 |
+| `arena_nll_partial_drop_coverage` | 3 / 0 |
+| `ownership_loop_move` | 6 / 0 |
+| `e2e_execution_sweep` | 6 / 0 (2 ignored) |
+| `codegen_field_string_owner` | 4 / 0 |
+| `ownership_r3b` / `ownership_r4_gates` / `ownership_edge_cases` | 18 / 0, 15 / 0, 32 / 0 |
+| `arena_standard_trait_bound_cells`, `e033_mir_validator_pipeline`, `differential_tests`, `ao_post_audit_07_r1_d2` | 3 / 0, 9 / 0, 5 / 0, 10 / 0 |
+| `cargo test --lib` | 1990 passed / 0 failed / 7 ignored |
+| Async fail-closed (my own CLI probe `.temp/monitor67/src_async_await.sha`) | arena exit 1, legacy exit 1, no `output.exe` on either path, `E20025` emitted on both — independent of their in-crate tests |
+
+The projected-return family is now genuinely gate-clean on the arena path, which was the point of
+`AO-ARENA-LOOP-PROJ-RETURN-01`: `p6`/`p9` (return from a loop body) and `p7`/`p16` (same return
+outside a loop) all report `verdict=Accept`, `drop_violation=0`, `dblfree_violation=0`, correct
+stdout, and the arena now emits **more** release sites than legacy (`p6` 3 vs 1, `p7` 3 vs 1, `p9` 4
+vs 2, `p16` 5 vs 1) because the non-escaping sibling owner is destroyed instead of leaked. Depth-2
+nested projection stays refused on both paths with no executable emitted (`iso_n1_nested_depth2`:
+arena exit 1, legacy exit 1 `verdict=Reject`), matching Continuation 66. Enforcement still bites:
+`p5`/`p14b`/`p15`/`s2` reject on both paths.
+
+### 67.3 Red — the uncommitted half of the slice broke the arena e2e family
+
+`test_arena_e2e` measured **40 passed / 5 failed** here, against 45/0 at Continuation 64. The five
+(`test_syntax_trait_default_impl_basic`, `test_syntax_trait_override_default`,
+`test_stress_default_method_with_override`, `test_stress_generic_trait_bound_with_default`,
+`test_stress_combined_super_trait_default`) all panic with the same new diagnostic
+`AO-ARENA-BORROW: cannot resolve canonical self-reference type for parameter 'ذات'`.
+
+Mechanism, read from the tree: the uncommitted edit made `ref_type_of` lookup-only
+(`semantic.find_type_id_by_kind(&kind)` returning `Option`, arena_to_mir.rs:482-495) and made the
+implicit-receiver site hard-error on `None` (arena_to_mir.rs:3719-3731). A trait default method
+never writes `&ذات` in source, so the semantic registry never interns `Ref<Struct>` for it — the
+canonical type genuinely does not exist, and the new gate rejects a program the arena used to lower.
+The direction is charter-correct (the old behaviour silently used `TypeId(0)` / a number type for a
+reference local, which is exactly the "silent fallback" the charter forbids); the missing piece is
+supplying the type, not relaxing the check. Tracked as **#58
+`AO-ARENA-SELF-REF-INTERN-01`**. Do not soften the error to close it.
+
+Two smaller defects in the same slice: `tests/arena_deref_pointee_codegen.rs` asserts absence of
+`"cannot resolve pointee type for dereference"`, but the compiler emits `"cannot resolve semantic
+pointee type for dereference node"` — the substring can never match, so that assertion is dead
+(**#60**); and the legacy path leaks the sibling owner that the arena now destroys (**#59
+`AO-LEGACY-PROJ-SIBLING-LEAK-01`**), which no current cell pins because the loop cells compare
+stdout, not release counts.
+
+### 67.4 Attribution, stated plainly
+
+`git show --stat` for `0cb8ee9a`, `215ba00a`, `d53a3a39`, `03d7ce2a`: those four commits touch only
+`docs/compiler/*` and `tests/arena_loop_scope_drop.rs` — no `src/` file. The planner that makes the
+positive cells pass (`ArenaToMir::siblings_around_escape`, registry-based sub-place escape planning
+in `drop_scope_locals` and `drop_all_active_locals`) entered the repository inside `c0860b2d`
+"baseline snapshot" (22:58), which also swept other work in. Continuation 65's sentence "the
+projected-escape planner was already present in the baseline source" is literally true but reads as
+independent prior art; it is the fix written during this session under #57 and verified here. Record
+kept so that later audits do not credit the closure to the wrong slice.
+
+Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**, with one red family
+(arena e2e traits, 5 cells) that the tree has right now and that must go green before the borrow/deref
+slice is committed.
+
+
+## Continuation 68 — 2026-11-04 — guarded mutable-reference field stores and optimizer alias invalidation
+
+### 68.1 Implemented in the current working tree
+
+- `ArenaToMir::lower_field_assignment` now lowers a direct field store through a canonical safe `&mut T` as a typed place `[Deref, Field(index)]`, using the field's canonical `TypeId` and the normal consuming-transfer path. Both implicit `m.field = value` and explicit `(*m).field = value` are covered.
+- Shared-reference writes and raw-pointer writes remain rejected. Nested/indirect reference-rooted stores remain fail-closed in both implicit and explicit-dereference syntax. Unresolved field layouts also fail closed.
+- The first runtime probe exposed a separate optimizer defect: after `owner = copy(construction_temp)`, a write through a reference to `owner` did not invalidate the optimizer's `owner -> construction_temp` copy fact. A later `owner.field` read was retargeted to stale construction storage. `copy_propagation` now clears block-local copy facts on a dereference-projected write because this pass has no borrow-origin map to invalidate aliases selectively.
+- Added a focused optimizer unit regression and `tests/arena_ref_field_store.rs` with five integration tests: direct/explicit mutable numeric writes, moved `نص` field replacement, shared-reference rejection, overlapping mutable-reference rejection, and nested reference-rooted rejection in both syntax forms.
+- Execution report: `docs/compiler/AO-REF-FIELD-READ-EXECUTION-01.md`.
+
+### 68.2 Measured evidence (current tree)
+
+- `cargo test --lib --bin shahin --test arena_loop_scope_drop --test arena_projection_move --test arena_deref_pointee_codegen --test arena_ref_field_store --target x86_64-pc-windows-gnu`: library **1991 passed / 0 failed / 7 ignored**; CLI binary **27/0**; loop/drop **12/0**; projection move **10/0**; reference-field read **1/0**; reference-field store **5/0**.
+- Direct runtime: mutable numeric field writes through both forms return **42**; moved string-field replacement prints **after**. The tested accepted cases report `drop_violation=0` and `dblfree_violation=0`.
+- Negative controls: shared writes, overlapping mutable references, and nested reference-rooted writes do not pass the gate and do not produce `output.exe`.
+- `rustfmt --check` on the four touched Rust files and `git diff --check` both pass.
+
+### 68.3 Separate red blocker, independently reproduced
+
+- `cargo test --test test_arena_e2e --target x86_64-pc-windows-gnu`: **40 passed / 5 failed**. The five failures are the trait-default-method cells (`test_syntax_trait_default_impl_basic`, `test_syntax_trait_override_default`, `test_stress_default_method_with_override`, `test_stress_generic_trait_bound_with_default`, `test_stress_combined_super_trait_default`), all reporting `AO-ARENA-BORROW: cannot resolve canonical self-reference type for parameter 'ذات'`.
+- Reproduced independently with `test_syntax_trait_default_impl_basic`. The current default-trait MIR is lowered once from the trait declaration, without a concrete implementor `Self`; the current receiver lowering tries the first registered struct and performs lookup-only `Ref<Struct>`. A missing canonical reference type is therefore a real unresolved type, not permission to fabricate `TypeId(0)` or choose an arbitrary struct.
+- Correct closure requires an explicit abstract `Self`/type-variable contract and specialization of the default MIR at the concrete implementor boundary (or an equally explicit design). Do **not** weaken the fail-closed diagnostic, silently invent `Ref<Self>`, or select an arbitrary first struct to make these tests green.
+
+### 68.4 Repository and safety boundary
+
+- No commit and no push were made in this continuation. The worktree contains concurrent uncommitted changes in the Arena reference/dereference and semantic paths, plus unrelated HFL/KPI edits; none were staged or discarded. The new execution report and field-store integration test remain untracked until the combined slice is reviewed and the five trait-default failures are resolved.
+- Overall status remains **CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY**. The evidence above is bounded to the listed fixtures and does not certify general reference projections, all aliasing patterns, or runtime memory safety.
+
+## Continuation 69 — 2026-11-04 — abstract trait Self and default-method MIR specialization
+
+### 69.1 Implemented in the current working tree
+
+- SemanticArena now records a canonical abstract Self TypeId for each trait with default methods. These synthetic TypeVars are allocated only after source-level analysis has assigned user TypeVar IDs; trait names are sorted and allocation is idempotent. This prevents the trait feature from renumbering user generic variables or making TypeVar identity depend on HashMap iteration order.
+- Trait default MIR lowering now adds the implicit receiver parameter when the source method omits an explicit ذات/هذا parameter. The MIR parameter count and local list therefore agree with the receiver argument supplied by trait-bound dispatch.
+- When a default method is selected for a concrete implementor, the abstract receiver TypeVar is specialized to the implementor canonical TypeId. Primitive types use canonical primitive TypeIds; named structs use semantic name lookup; other types require an exact existing semantic type match.
+- Specialization updates matching local types, the return type, and move/drop record types. The resulting MIR is checked with typevar_audit::scan_mir_typevars_detailed; unresolved TypeVars cause a fail-closed diagnostic and the clone is not emitted.
+- The earlier arbitrary-first-struct receiver inference is removed. No TypeId(0) fallback, fabricated Ref<Self>, or weakening of the missing-type gate is used.
+- The focused regression in test_i6_2_5_default_method_no_override_e2e now asserts that the concrete default clone has exactly one implicit receiver, that its receiver local uses the canonical Number TypeId, and that the clone contains no unresolved MIR TypeVars.
+
+### 69.2 Measured evidence (current tree)
+
+- Focused default-method filter: 6 passed / 0 failed.
+- Combined validation command:
+  cargo test --lib --bin shahin --test arena_loop_scope_drop --test arena_projection_move --test arena_deref_pointee_codegen --test arena_ref_field_store --test test_arena_e2e --target x86_64-pc-windows-gnu
+  - library: 1991 passed / 0 failed / 7 ignored
+  - CLI binary: 27 passed / 0 failed
+  - loop/drop: 12 passed / 0 failed
+  - projection move: 10 passed / 0 failed
+  - reference-field read/deref codegen: 1 passed / 0 failed
+  - mutable-reference field store: 5 passed / 0 failed
+  - Arena end-to-end: 45 passed / 0 failed
+- rustfmt --edition 2021 --check src/arena_to_mir.rs src/semantic_arena.rs, git diff --check, and the temporary-debug-marker scan passed.
+
+### 69.3 Closure boundary and repository state
+
+- Continuation 68.3's five-test trait-default red family is superseded by this continuation: the current combined run has all 45 test_arena_e2e tests green, and the library suite has all 1991 active tests green.
+- This closes the observed trait-default receiver-lowering and concrete-MIR-specialization failures. It does not certify general runtime memory safety, all trait dispatch forms, every possible Self-dependent default body, or all generic implementor layouts. The ownership/security program remains CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY.
+- HEAD remains 03d7ce2a on milestone/i9.3. No commit, stage, reset, or push was performed. The working tree still contains concurrent edits in the Arena/semantic/MIR paths and unrelated HFL/KPI changes; those changes remain untouched and must be reviewed as one combined slice before any commit.
+## Continuation 70 - 2026-11-04 - empty default-trait impl registration and struct Self specialization
+
+### 70.1 Newly discovered defect and correction
+
+- Extending the abstract-Self regression from a primitive implementor to a user-defined struct exposed an earlier semantic registration defect. An empty concrete تطبيق Trait لـ Struct { } was not inserted into the concrete trait implementation registry unless it had explicit methods or was the Copy marker. That is incorrect for a trait with default methods: the empty impl is the explicit opt-in and the default body is the implementation.
+- The concrete impl registration condition now also accepts an empty impl when the normalized trait is registered with has_default_impl. This preserves the explicit opt-in boundary; it does not infer or invent a trait implementation for a type that has no impl block.
+- The new regression test_i6_2_5_default_method_specializes_struct_self uses a user-defined نقطة struct, an empty impl of a trait with a default method, and a generic bounded call. It checks that the bound is satisfied, the concrete default clone is emitted, its implicit receiver is exactly the canonical نقطة TypeId, and no unresolved MIR TypeVars remain.
+- The regression first exposed the missing impl registration (bound false); after the narrow registration fix, the bound became true and the concrete clone was emitted. The test also accounts for canonical Arabic-name normalization (نقطة -> نقطه) when checking the emitted symbol.
+
+### 70.2 Combined measured evidence (current tree)
+
+- cargo test --lib --bin shahin --test arena_loop_scope_drop --test arena_projection_move --test arena_deref_pointee_codegen --test arena_ref_field_store --test test_arena_e2e --target x86_64-pc-windows-gnu
+  - library: 1992 passed / 0 failed / 7 ignored
+  - CLI: 27 passed / 0 failed
+  - Arena loop/drop: 12 passed / 0 failed
+  - projection move: 10 passed / 0 failed
+  - dereference/reference field-read: 1 passed / 0 failed
+  - mutable-reference field-store: 5 passed / 0 failed
+  - Arena E2E: 45 passed / 0 failed
+- Focused struct-Self regression: 1 passed / 0 failed.
+- The reference field-read and field-store integration tests were also run independently with --nocapture; 1 + 5 passed, including their runtime branches where the compiler produced executables.
+- Prior formatting/diff checks remain required after this continuation; no commit or push is authorized by this record.
+
+### 70.3 Safety and repository boundary
+
+- The newly closed defect was an explicit empty-impl registration gap for default-method traits. It does not certify all generic trait dispatch, all Self-dependent default bodies, or runtime memory safety.
+- Overall status remains CAUTION - OWNERSHIP/SECURITY NOT PRODUCTION-READY.
+- HEAD remains 03d7ce2a on milestone/i9.3 unless a concurrent actor has advanced it. No stage, commit, reset, or push was performed. Concurrent HFL/KPI and Arena/MIR worktree changes remain uncommitted and must be reviewed together before any commit.
+
+## Continuation 71 - 2026-11-04 - generic call return contract and concrete Drop evidence
+
+### 71.1 Defect isolated
+
+- A new Arena probe used a generic function with an omitted return annotation, a non-Copy نص parameter, and a local Move of that parameter. The specialized callee MIR was already correct: it moved the parameter into a concrete local and emitted one Drop for that local.
+- The caller MIR nevertheless contained an unused owning Str local while the generic call had no result destination. The ownership gate rejected this as OGA-DROP-MISSING-DROP on shahin_main.
+- An otherwise identical -> فارغ control passed. This isolated the defect to resolving the result type of an explicitly generic call whose declaration omits a return annotation; it was not evidence that the specialized callee's local Drop was missing.
+
+### 71.2 Correction and regression pins
+
+- The explicit generic-call semantic path now resolves an annotated return TypeVar through the call's explicit substitution. When the return annotation is omitted, it derives the result from the already-visited body: a concrete body result is retained, a returned TypeVar is substituted, and a body with no value result is Void.
+- If the generic body has not been visited or a returned TypeVar cannot be concretized, the call is rejected through the generic soundness barrier rather than receiving a guessed result type.
+- Added tests/gen_drop_01.rs:
+  - void generic consumer: the caller no longer receives a phantom owning result; the specialized نص local has one concrete Drop record; the ownership gate Accepts.
+  - unannotated generic identity: the returned TypeVar specializes to نص, the callee moves the parameter out, and the caller drops the returned owner exactly once.
+  - Optional<Number> control: the recognized خيار<عدد> alias passes with zero Drop sites.
+  - Optional<Str> control: خيار<نص> passes with exactly one caller-side Drop record.
+- The inferred-generic single-parameter compatibility fallback was restored after an experimental removal caused two existing library tests to fail. It is retained unchanged in the final patch; this continuation does not redesign inferred-generic return inference.
+- Full library execution initially reported two Qamar toolchain-discovery failures because TEMP was nested under the checkout and the ancestor search found the repository's own LLVM/w64devkit. Running the same test executable with TEMP/TMP outside the checkout removed that environment contamination.
+
+### 71.3 Final measured evidence
+
+- Full library test executable, with isolated TEMP/TMP outside the checkout and toolchain-discovery variables cleared: 1996 passed / 0 failed / 7 ignored.
+- cargo test --target x86_64-pc-windows-gnu --test gen_drop_01 -- --nocapture: 4 passed / 0 failed.
+- cargo test --target x86_64-pc-windows-gnu --test e15_generic_function_semantics -- --nocapture: 17 passed / 0 failed.
+- cargo test --target x86_64-pc-windows-gnu --test gen_sound_legacy -- --nocapture: 5 passed / 0 failed.
+- rustfmt --check tests/gen_drop_01.rs: PASS.
+- git diff --check: PASS.
+- Detailed contract and evidence: docs/compiler/GEN-DROP-01-GENERIC-RETURN-DROP-CONTRACT.md.
+
+### 71.4 Closure boundary
+
+- This closes the reproduced phantom-result defect for explicit generic calls with omitted return annotations, and pins both the void-consumer and value-returning identity cases.
+- The old optional probe test_optional_angular_v2.wtd uses اختر<عدد>, which is not a registered Optional type base; it also returns a bare عدد from an Optional-returning function. The valid Arena controls خيار<عدد> (zero Drop) and خيار<نص> (one caller Drop) both pass. Do not apply blanket Candidate B1c drops or weaken the gate based on that stale fixture; re-sweep the RC-1 corpus with valid aliases first.
+- The legacy analyzer separately rejects خيار<T> against canonical اختياري[T] with E20003. This is an Optional alias/parity defect, not a missing-Drop defect; track it separately rather than changing the ownership gate.
+- It does not certify generic aggregate Drop, every nested control-flow return shape, unwind cleanup, all-target/release behavior, or full ownership/security.
+- Overall status remains CAUTION - OWNERSHIP/SECURITY NOT PRODUCTION-READY.
+- No stage, commit, push, reset, clean, stash, or branch switch was performed. The shared worktree and other teams' uncommitted files remain untouched; the combined tree still requires a changed-file ownership review before any commit.

@@ -22,6 +22,11 @@
 //! surfaces as a non-zero exit with `0xc0000374` -- the only instrument that sees this class.
 //! It FAILS on the parent binary and passes after the fix.
 //!
+//! The S1 program was restated under `AO-MAIN-WRAPPER-ARITY-01` (see `S1_FIELD_LITERAL`
+//! below): it used to be executed only because the backend called a parameterful entry
+//! with no arguments. The store-under-test is unchanged; the entry is now a real
+//! parameterless `دالة الرئيسية`, and the cell additionally proves the branch ran.
+//!
 //! Arabic Script is embedded as `\u{...}` escapes so this file stays ASCII-only.
 
 use std::path::Path;
@@ -32,9 +37,33 @@ use std::sync::Mutex;
 // workspace paths, so these runtime cells must not compile concurrently.
 static CODEGEN_RUN_LOCK: Mutex<()> = Mutex::new(());
 
-/// Struct with an owning `text` field; a branch reassigns that field from a literal.
-/// Calls `Main` with `true` so the reassigning branch is the one taken at runtime.
-const S1_FIELD_LITERAL: &str = "\u{647}\u{64a}\u{643}\u{644} \u{635}\u{646}\u{62f}\u{648}\u{642} { \u{645}\u{62d}\u{62a}\u{648}\u{649}: \u{646}\u{635} }\n\u{62f}\u{627}\u{644}\u{629} \u{627}\u{644}\u{631}\u{626}\u{64a}\u{633}\u{64a}\u{629}(\u{634}\u{631}\u{637}: \u{635}\u{62d}\u{64a}\u{62d}) -> \u{639}\u{62f}\u{62f} {\n    \u{645}\u{62a}\u{63a}\u{64a}\u{631} \u{635} = \u{635}\u{646}\u{62f}\u{648}\u{642} { \u{645}\u{62d}\u{62a}\u{648}\u{649}: \"\u{623}\" }\n    \u{625}\u{630}\u{627} (\u{634}\u{631}\u{637}) {\n        \u{635}.\u{645}\u{62d}\u{62a}\u{648}\u{649} = \"\u{628}\"\n    }\n    \u{631}\u{62c}\u{639} 0\n}\n";
+/// Struct with an owning `text` field; a branch reassigns that field from a
+/// literal, and the taken branch prints a sentinel so "the cell ran the store"
+/// is measured rather than assumed.
+///
+/// RESTATEMENT (`AO-MAIN-WRAPPER-ARITY-01`, 2026-11-05): the original cell put
+/// the store inside `دالة الرئيسية(شرط: صحيح)` -- an entry function *with a
+/// parameter*. That shape only "ran" because the synthesized `main` called it
+/// with zero arguments, i.e. through undefined behaviour, and the branch taken
+/// at runtime was whatever garbage the argument register held. The repaired
+/// backend refuses such a call, so the old literal would have turned this cell
+/// into a silent pass with nothing executed. The program now declares a real,
+/// parameterless entry that calls the helper with `1`, so the store branch is
+/// taken deterministically, and the assertion checks the sentinel print.
+const S1_FIELD_LITERAL: &str = concat!(
+    "\u{647}\u{64a}\u{643}\u{644} \u{635}\u{646}\u{62f}\u{648}\u{642} { \u{645}\u{62d}\u{62a}\u{648}\u{649}: \u{646}\u{635} }\n",
+    "\u{62f}\u{627}\u{644}\u{629} \u{641}\u{62d}\u{635}(\u{634}\u{631}\u{637}: \u{639}\u{62f}\u{62f}) -> \u{639}\u{62f}\u{62f} {\n",
+    "    \u{645}\u{62a}\u{63a}\u{64a}\u{631} \u{635} = \u{635}\u{646}\u{62f}\u{648}\u{642} { \u{645}\u{62d}\u{62a}\u{648}\u{649}: \"\u{623}\" }\n",
+    "    \u{625}\u{630}\u{627} (\u{634}\u{631}\u{637} == 1) {\n",
+    "        \u{635}.\u{645}\u{62d}\u{62a}\u{648}\u{649} = \"\u{628}\"\n",
+    "        \u{627}\u{637}\u{628}\u{639}_\u{639}\u{62f}\u{62f}(7)\n",
+    "    }\n",
+    "    \u{631}\u{62c}\u{639} 0\n",
+    "}\n",
+    "\u{62f}\u{627}\u{644}\u{629} \u{627}\u{644}\u{631}\u{626}\u{64a}\u{633}\u{64a}\u{629}() -> \u{639}\u{62f}\u{62f} {\n",
+    "    \u{631}\u{62c}\u{639} \u{641}\u{62d}\u{635}(1)\n",
+    "}\n",
+);
 
 /// Move one owning field from a multi-field aggregate, then let both the moved
 /// value and the aggregate's residual fields reach their real runtime drops.
@@ -127,6 +156,21 @@ fn s1_string_literal_into_an_owning_field_is_duplicated_not_aliased() {
     assert!(
         !out.contains("0xc0000374"),
         "the destructor must not free a pointer into read-only data:\n{out}"
+    );
+    assert!(
+        !out.contains("[ENTRY-SYNTH]"),
+        "the cell must really run the store: a skipped synthesized entry means the \
+         program never executed:\n{out}"
+    );
+    let printed: Vec<&str> = out
+        .lines()
+        .map(str::trim)
+        .filter(|line| *line == "7")
+        .collect();
+    assert_eq!(
+        printed,
+        vec!["7"],
+        "the taken branch must print its sentinel, proving the field store ran:\n{out}"
     );
     assert_eq!(
         code,

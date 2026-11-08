@@ -1,0 +1,18 @@
+// AO-MIR-BORROW-REGION-01 adjudication C (must stay ACCEPTED): a shared
+// reference taken straight as a call argument, then the borrowed place is READ
+// (not moved). The borrow ends at the call, so the read is legal.
+// Measured 2026-11-05: both routes exit 0 and print 4 then 4.
+هيكل سجل {
+    قيمة: عدد,
+    اسم: نص
+}
+
+دالة خذ(س: &سجل) -> عدد {
+    أرجع س.قيمة
+}
+
+دالة رئيسية() {
+    متغير ج = سجل { قيمة: 4, اسم: "اسم_طويل_لكي_يُخصَّص" }
+    أطبع_نص(عدد_إلى_نص(خذ(&ج)))
+    أطبع_نص(عدد_إلى_نص(ج.قيمة))
+}

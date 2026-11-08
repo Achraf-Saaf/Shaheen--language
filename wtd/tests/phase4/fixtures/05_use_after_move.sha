@@ -1,0 +1,10 @@
+// P4-05: ownership error — the record is moved into ب, then read through أ.
+هيكل سجل {
+    قيمة: نص
+}
+
+دالة رئيسية() {
+    متغير أ = سجل { قيمة: "نص" }
+    متغير ب = أ
+    أطبع_نص(أ.قيمة)
+}

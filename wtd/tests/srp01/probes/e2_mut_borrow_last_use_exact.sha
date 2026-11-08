@@ -1,0 +1,9 @@
+// Exact E2 C2 pattern: mutable borrow is used, then original is accessed.
+دالة main() -> عدد {
+    هيكل شخص { الاسم: نص }
+    متغير س = شخص { الاسم: "أحمد" }
+    متغير ر = &متحرك س
+    اطبع(ر.الاسم)
+    اطبع(س.الاسم)
+    ارجع 0
+}

@@ -873,8 +873,22 @@ pub fn copy_propagation(blocks: &mut Vec<BasicBlock>) -> usize {
                     // established here and existing aliases of the written root
                     // are invalidated — they no longer denote the same value.
                     if !place.is_simple() {
-                        copy_map.remove(&dest_local);
-                        copy_map.retain(|_, v| *v != dest_local);
+                        if place
+                            .projection()
+                            .iter()
+                            .any(|projection| matches!(projection, crate::mir::Projection::Deref))
+                        {
+                            // A write through a reference may mutate the referent
+                            // of any local previously copied into an alias. This
+                            // pass has no borrow-origin map, so it cannot selectively
+                            // invalidate owner-to-temporary aliases. Keeping one
+                            // would retarget a later field read to stale data.
+                            // Conservatively discard all copy facts in this block.
+                            copy_map.clear();
+                        } else {
+                            copy_map.remove(&dest_local);
+                            copy_map.retain(|_, v| *v != dest_local);
+                        }
                         for m in moved_from {
                             copy_map.remove(&m);
                             copy_map.retain(|_, v| *v != m);
@@ -6854,5 +6868,55 @@ mod wppmf_optimizer_property_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod deref_write_copy_invalidation_tests {
+    use super::*;
+    use crate::mir::Projection;
+
+    #[test]
+    fn dereference_projected_write_invalidates_owner_copy_aliases() {
+        let mut block = BasicBlock::new(0);
+        block.instructions.push(Instruction::Assign(
+            Place::local_only(0),
+            Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(1))),
+        ));
+        block.instructions.push(Instruction::Assign(
+            Place::Local {
+                local: 2,
+                projection: vec![Projection::Deref, Projection::Field(0)],
+            },
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(42))),
+        ));
+        block.instructions.push(Instruction::Assign(
+            Place::local_only(3),
+            Rvalue::FieldAccess {
+                result_ty: TypeId(0),
+                object: Operand::Copy(TypeId(0), Place::local_only(0)),
+                field: "name".to_string(),
+                struct_type: "Person".to_string(),
+            },
+        ));
+
+        let mut blocks = vec![block];
+        copy_propagation(&mut blocks);
+
+        let Instruction::Assign(
+            _,
+            Rvalue::FieldAccess {
+                object: Operand::Copy(_, place),
+                ..
+            },
+        ) = &blocks[0].instructions[2]
+        else {
+            panic!("field read must remain a FieldAccess on its original owner");
+        };
+        assert_eq!(
+            place.local(),
+            0,
+            "a write through a reference must not retarget the owner's later read to its stale construction temporary"
+        );
     }
 }

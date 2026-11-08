@@ -1,0 +1,7 @@
+// SRP-01 syntax probe: explicit unsafe block around a harmless output call.
+دالة main() -> عدد {
+    غير_آمن {
+        اطبع_عدد(5)
+    }
+    ارجع 0
+}

@@ -58,7 +58,7 @@ pub fn check_match(
         .iter()
         .map(|&arm_id| {
             if let Node::MatchArm { pattern, .. } = arena.get(arm_id) {
-                extract_pattern_info(*pattern, arena, pool)
+                extract_pattern_info(*pattern, arena, pool, scrutinee_type)
             } else {
                 PatternInfo {
                     kind: PatternKind::Other,
@@ -88,7 +88,7 @@ pub fn check_match_conditional(
         .iter()
         .filter_map(|b| {
             if let ConditionalBranchKind::Pattern(p) = b.kind {
-                Some(extract_pattern_info(p, arena, pool))
+                Some(extract_pattern_info(p, arena, pool, scrutinee_type))
             } else {
                 None
             }
@@ -464,14 +464,43 @@ fn collect_binding_names(arena: &Arena<Node>, args: &[NodeId], out: &mut Vec<Sym
     }
 }
 
-fn extract_pattern_info(node: NodeId, arena: &Arena<Node>, pool: &InternPool) -> PatternInfo {
+/// Returns `(enum, variant)` when `name` is a variant of the scrutinee's enum type.
+/// Used to classify a bare identifier arm as a variant test instead of a binding.
+fn enum_variant_named(
+    scrutinee_type: &ArenaTypeKind,
+    name: SymbolId,
+) -> Option<(SymbolId, SymbolId)> {
+    if let ArenaTypeKind::Enum(enum_sym, variants) = scrutinee_type {
+        if variants.iter().any(|v| v.name == name) {
+            return Some((*enum_sym, name));
+        }
+    }
+    None
+}
+
+fn extract_pattern_info(
+    node: NodeId,
+    arena: &Arena<Node>,
+    pool: &InternPool,
+    scrutinee_type: &ArenaTypeKind,
+) -> PatternInfo {
     match arena.get(node) {
         Node::PatternWildcard { .. } => PatternInfo {
             kind: PatternKind::Wildcard,
             node,
         },
         Node::PatternIdentifier { name, .. } => PatternInfo {
-            kind: PatternKind::Binding(*name),
+            // AO-ARENA-MATCH-VARIANT-PATTERN-01: a bare identifier arm over an enum
+            // scrutinee is a unit-variant test, not a catch-all binding — the same
+            // resolution the shipping front-end applies
+            // (AO-LEGACY-MATCH-VARIANT-PATTERN-01). Read as a binding, the first
+            // such arm marked every later arm "redundant" (a false reject on a
+            // program that runs correctly) and silenced exhaustiveness entirely,
+            // because a catch-all was assumed to cover the remaining variants.
+            kind: match enum_variant_named(scrutinee_type, *name) {
+                Some((enum_sym, variant_sym)) => PatternKind::EnumVariant(enum_sym, variant_sym),
+                None => PatternKind::Binding(*name),
+            },
             node,
         },
         Node::PatternEnum { name, variant, .. } => {
@@ -516,7 +545,7 @@ mod tests {
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
         let node = arena.alloc(Node::PatternWildcard { span: sp() });
-        let info = extract_pattern_info(node, &arena, &pool);
+        let info = extract_pattern_info(node, &arena, &pool, &ArenaTypeKind::Unknown);
         assert_eq!(info.kind, PatternKind::Wildcard);
     }
 
@@ -532,8 +561,98 @@ mod tests {
             value: lit,
             span: sp(),
         });
-        let info = extract_pattern_info(pat, &arena, &pool);
+        let info = extract_pattern_info(pat, &arena, &pool, &ArenaTypeKind::Unknown);
         assert_eq!(info.kind, PatternKind::BoolLiteral(true));
+    }
+
+    /// AO-ARENA-MATCH-VARIANT-PATTERN-01: a bare identifier naming a variant of the
+    /// scrutinee's enum is a unit-variant test. The same identifier over a
+    /// non-variant (any other scrutinee, or a name the enum does not declare) stays
+    /// a catch-all binding.
+    #[test]
+    fn pattern_info_bare_identifier_resolves_to_enum_variant() {
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        let sym_enum = pool.intern("دور");
+        let sym_admin = pool.intern("مدير");
+        let sym_unknown = pool.intern("س");
+        let enum_ty = ArenaTypeKind::Enum(
+            sym_enum,
+            vec![crate::semantic_arena::ArenaEnumVariantInfo {
+                name: sym_admin,
+                fields: vec![],
+                discriminant: 0,
+            }],
+        );
+        let pat = arena.alloc(Node::PatternIdentifier {
+            name: sym_admin,
+            span: sp(),
+        });
+        assert_eq!(
+            extract_pattern_info(pat, &arena, &pool, &enum_ty).kind,
+            PatternKind::EnumVariant(sym_enum, sym_admin)
+        );
+        assert_eq!(
+            extract_pattern_info(pat, &arena, &pool, &ArenaTypeKind::Number).kind,
+            PatternKind::Binding(sym_admin)
+        );
+        let other = arena.alloc(Node::PatternIdentifier {
+            name: sym_unknown,
+            span: sp(),
+        });
+        assert_eq!(
+            extract_pattern_info(other, &arena, &pool, &enum_ty).kind,
+            PatternKind::Binding(sym_unknown)
+        );
+    }
+
+    /// Before the resolution, the first bare arm became a catch-all binding and every
+    /// later arm was reported unreachable — a false reject on a program the shipping
+    /// path compiles and runs correctly.
+    #[test]
+    fn bare_variant_arms_are_not_redundant_and_are_covered() {
+        let mut arena = Arena::new();
+        let mut pool = InternPool::new();
+        let sym_enum = pool.intern("دور");
+        let sym_admin = pool.intern("مدير");
+        let sym_reader = pool.intern("قارئ");
+        let enum_ty = ArenaTypeKind::Enum(
+            sym_enum,
+            vec![
+                crate::semantic_arena::ArenaEnumVariantInfo {
+                    name: sym_admin,
+                    fields: vec![],
+                    discriminant: 0,
+                },
+                crate::semantic_arena::ArenaEnumVariantInfo {
+                    name: sym_reader,
+                    fields: vec![],
+                    discriminant: 1,
+                },
+            ],
+        );
+        let body = arena.alloc(Node::NumberLiteral {
+            value: 1,
+            span: sp(),
+        });
+        let mut arms = Vec::new();
+        for name in [sym_admin, sym_reader] {
+            let pat = arena.alloc(Node::PatternIdentifier { name, span: sp() });
+            arms.push(arena.alloc(Node::MatchArm {
+                pattern: pat,
+                guard: None,
+                body,
+                span: sp(),
+            }));
+        }
+        assert_eq!(check_match(&enum_ty, &arms, &arena, &pool).len(), 0);
+
+        // Dropping one arm now surfaces the real gap instead of a catch-all hiding it.
+        assert_eq!(
+            check_match(&enum_ty, &arms[0..1], &arena, &pool).len(),
+            1,
+            "an uncovered variant behind a bare-name arm must be reported"
+        );
     }
 
     #[test]
@@ -708,7 +827,7 @@ mod tests {
             value: lit,
             span: sp(),
         });
-        let info = extract_pattern_info(pat, &arena, &pool);
+        let info = extract_pattern_info(pat, &arena, &pool, &ArenaTypeKind::Unknown);
         assert_eq!(info.kind, PatternKind::NumberLiteral(42));
     }
 
@@ -725,7 +844,7 @@ mod tests {
             value: lit,
             span: sp(),
         });
-        let info = extract_pattern_info(pat, &arena, &pool);
+        let info = extract_pattern_info(pat, &arena, &pool, &ArenaTypeKind::Unknown);
         assert_eq!(info.kind, PatternKind::StringLiteral(sym));
     }
 

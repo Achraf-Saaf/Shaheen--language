@@ -38,7 +38,8 @@ use shahin::stdlib_loader;
 fn moved_value_diags(source: &str) -> Vec<Diagnostic> {
     let lexer = Lexer::new(source);
     let mut session = CompilerSession::default();
-    let mut parser = Parser::new(lexer, &mut session, FileId::new());
+    let file_id = FileId::new();
+    let mut parser = Parser::new(lexer, &mut session, file_id);
     let program = parser.parse_program();
     assert!(
         parser.errors().is_empty(),
@@ -46,7 +47,14 @@ fn moved_value_diags(source: &str) -> Vec<Diagnostic> {
         parser.errors()
     );
 
-    let mut analyzer = SemanticAnalyzer::with_stdlib(stdlib_loader::get_stdlib_header(None));
+    // AO-SEMANTIC-FABRICATED-SPAN-01 (§3.5): inject the SourceManager over the
+    // SAME source + FileId the parser was built with (CliSpanResolver pattern),
+    // so reported positions are real node spans — never the removed fabricated
+    // `(current_line, 1)` root.
+    let mut sm = shahin::source_manager::SourceManager::new();
+    sm.add_file_with_id(file_id, std::path::PathBuf::from("ownsec.sha"), source.to_string());
+    let mut analyzer = SemanticAnalyzer::with_stdlib(stdlib_loader::get_stdlib_header(None))
+        .with_span_source(std::rc::Rc::new(sm));
     analyzer.analyze(&program);
 
     let mut flushed = CompilerSession::default();
@@ -174,16 +182,15 @@ fn drop_site_count(f: &MirFunction) -> usize {
 
 #[test]
 fn string_assignment_is_a_move_and_is_reported_at_a_real_span() {
-    let diags = moved_value_diags(
-        r#"
+    let src = r#"
             دالة الرئيسية() -> عدد {
                 متغير أ = "س"
                 متغير ب = أ
                 اطبع_نص(أ)
                 رجع 0
             }
-        "#,
-    );
+        "#;
+    let diags = moved_value_diags(src);
     assert_eq!(
         diags.len(),
         1,
@@ -200,10 +207,21 @@ fn string_assignment_is_a_move_and_is_reported_at_a_real_span() {
         .primary_span
         .as_ref()
         .unwrap_or_else(|| panic!("use-after-move must carry a source span, got: {:?}", d));
-    assert!(
-        span.start.line > 0,
-        "the span must be a real source location, got line {}",
-        span.start.line
+    // AO-SEMANTIC-FABRICATED-SPAN-01 §3.5 restatement: the cell previously
+    // accepted ANY line>0 — which the fabricated `(current_line, 1)` root
+    // satisfied by construction. It now pins the REAL node position of the
+    // `أ` inside `اطبع_نص(أ)` on its own line, derived from the source text
+    // (byte-based column, the SourceManager convention).
+    let needle = "اطبع_نص(أ";
+    let byte = src.find(needle).expect("re-use site present") + needle.len() - "أ".len();
+    let line = src[..byte].matches('\n').count() + 1;
+    let line_start = src[..byte].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let column = byte - line_start + 1;
+    assert_eq!(
+        (span.start.line, span.start.column),
+        (line, column),
+        "the span must be the moved identifier's real position (line {line}, byte column {column}), \
+         not the removed fabricated column-1 root"
     );
 }
 

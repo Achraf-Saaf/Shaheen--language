@@ -481,3 +481,57 @@ fn e15_generic_template_not_lowered_when_uncalled() {
         p.mir_names
     );
 }
+
+// GEN-SOUND-01: a rejected explicit substitution must never be monomorphized.
+// The pipeline intentionally still captures the MIR/IR products here: the
+// assertion proves the semantic rejection is a pre-codegen barrier, not merely
+// a diagnostic printed alongside an emitted specialization.
+#[test]
+fn gen_sound_01_explicit_mismatch_emits_no_specialization() {
+    let p = run_pipeline(
+        r#"
+        دالة الهوية<ت>(س: ت) -> ت { ارجع س }
+        دالة main() {
+            متغير ن = الهوية::<نص>(42)
+        }
+    "#,
+    )
+    .expect("a generic type mismatch must be diagnosed, not ICE");
+
+    assert!(
+        !p.diags.is_empty(),
+        "explicit نص with عدد argument must be rejected: {:?}",
+        p.diags
+    );
+    assert_eq!(
+        count_specializations(&p.mir_names, "الهوية"),
+        0,
+        "invalid explicit substitution must not emit a specialized MIR function: {:?}",
+        p.mir_names
+    );
+}
+
+#[test]
+fn gen_sound_01_explicit_arity_mismatch_emits_no_specialization() {
+    let p = run_pipeline(
+        r#"
+        دالة الهوية<ت>(س: ت) -> ت { ارجع س }
+        دالة main() {
+            متغير ن = الهوية::<عدد, نص>(42)
+        }
+    "#,
+    )
+    .expect("a generic arity mismatch must be diagnosed, not ICE");
+
+    assert!(
+        !p.diags.is_empty(),
+        "wrong explicit generic arity must be rejected: {:?}",
+        p.diags
+    );
+    assert_eq!(
+        count_specializations(&p.mir_names, "الهوية"),
+        0,
+        "invalid explicit generic arity must not emit MIR: {:?}",
+        p.mir_names
+    );
+}

@@ -290,6 +290,12 @@ pub struct Lexer<'a> {
     // Token span (byte offsets) of the most recently produced token
     token_start: usize,
     token_end: usize,
+    // 1-based line / 1-based char column of the *start* of the most recently
+    // produced token. Captured before `tokenize()` consumes the token, so a
+    // diagnostic can anchor at the token's first character instead of at the
+    // lexer's current (post-token) cursor.
+    token_start_line: usize,
+    token_start_column: usize,
     // Cache for keyword lookup (O(1) performance)
     keywords: std::collections::HashMap<&'static str, Token>,
     // Tracks whether a newline was crossed during whitespace skipping
@@ -429,6 +435,8 @@ impl<'a> Lexer<'a> {
             column: 1,
             token_start: 0,
             token_end: 0,
+            token_start_line: 1,
+            token_start_column: 1,
             keywords,
             newline_between: false,
         }
@@ -443,10 +451,14 @@ impl<'a> Lexer<'a> {
         // shifting every token span by its byte length.)
         self.position += consumed.map_or(0, |c| c.len_utf8());
         // أولاً تحقق من سطر جديد، ثم زد العمود
-        if self.current_char == Some('\n') {
+        // M1: key off the character just consumed, not the next one. The old
+        // `current_char == '\n'` check bumped the line while still on the last
+        // character of the previous line and left every first character of a
+        // line at column 2, so token-start positions were one column too far.
+        if consumed == Some('\n') {
             self.line += 1;
             self.column = 1;
-        } else if self.current_char.is_some() {
+        } else if consumed.is_some() {
             self.column += 1;
         }
     }
@@ -468,6 +480,16 @@ impl<'a> Lexer<'a> {
     /// Byte offset just past the end of the most recently produced token.
     pub fn token_end(&self) -> usize {
         self.token_end
+    }
+
+    /// 1-based line of the first character of the most recently produced token.
+    pub fn token_start_line(&self) -> usize {
+        self.token_start_line
+    }
+
+    /// 1-based char column of the first character of the most recently produced token.
+    pub fn token_start_column(&self) -> usize {
+        self.token_start_column
     }
 
     fn skip_whitespace(&mut self) {
@@ -743,6 +765,8 @@ impl<'a> Lexer<'a> {
         self.newline_between = false;
         self.skip_whitespace();
         self.token_start = self.position;
+        self.token_start_line = self.line;
+        self.token_start_column = self.column;
         let token = self.tokenize();
         self.token_end = self.position;
         token

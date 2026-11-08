@@ -1,0 +1,9 @@
+// SRP-01 negative generic specialization probe: explicit T disagrees with argument.
+دالة الهوية<ت>(قيمة: ت) -> ت {
+    ارجع قيمة
+}
+
+دالة main() -> عدد {
+    متغير الناتج = الهوية::<نص>(42)
+    ارجع 0
+}

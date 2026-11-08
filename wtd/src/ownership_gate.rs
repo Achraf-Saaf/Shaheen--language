@@ -131,6 +131,13 @@ pub const OGA_MOVE: &str = "OGA-MOVE";
 pub const OGA_NLL: &str = "OGA-NLL";
 pub const OGA_DROP: &str = "OGA-DROP";
 pub const OGA_DBLFREE: &str = "OGA-DBLFREE";
+/// CONTRACT-133 (#133, decisions D-6/D-8): a store through a reference whose
+/// referent is not mutably borrowed (`&عدد`) or that goes through a raw
+/// pointer (`*عدد`). Lowering records the fact (`MirDerefStoreFact`); this
+/// obligation is the sole place the verdict is issued.
+pub const OGA_DEREF_STORE: &str = "OGA-DEREF-STORE";
+/// The diagnostic code of `OGA_DEREF_STORE` when the store is refused.
+pub const OGA_DEREF_STORE_SHARED_REF: &str = "OGA-DEREF-STORE-SHARED-REF";
 
 /// OGA-MOVE (Amendment B): an executed `Operand::Move` with NO class-legal
 /// semantic `MoveFact` — no event, invalid/un-anchored FactId, an event served
@@ -437,7 +444,9 @@ pub struct OwnershipInput {
     /// NodeId → type_id. Context hint only — never a verdict gate.
     pub node_type_ids: Option<HashMap<NodeId, usize>>,
     /// Real source spans (context hint — resolves diagnostic source locations
-    /// when present; its absence never vets the verdict).
+    /// when present; its absence never vets the verdict). AO-GATE-NO-POSITIONS-01:
+    /// every shipping route now passes a table whose `fact.span` entries resolve
+    /// to real 1-based (line, column).
     pub spans: Option<SpanTable>,
     /// M5 canonical facts — the ONLY optional authority input. Missing ⇒
     /// `Unavailable`. No second provenance source may be admitted as verdict
@@ -557,6 +566,11 @@ pub struct GateReport {
     pub uam_unresolved_count: usize,
     /// UAM: MIR code locations of every OGA-UAM resolution.
     pub uam_locations: Vec<(usize, usize)>,
+    /// OGA-DEREF-STORE (CONTRACT-133): stores through a reference that lowering
+    /// recorded as facts and the gate then judged.
+    pub deref_store_checked: usize,
+    /// OGA-DEREF-STORE: stores refused because the reference was shared or raw.
+    pub deref_store_violations: usize,
     /// OGA-MOVE: executed whole-place moves whose semantic event is present and
     /// classified `Move` by the tri-state authority (true Move).
     pub moves_classified: usize,
@@ -682,6 +696,16 @@ struct UamOutcome {
     /// absence or ≥2 candidates) — evidence gap, Unavailable.
     pub unresolved_count: usize,
     pub locations: Vec<(usize, usize)>,
+    pub diagnostics: Vec<GateDiagnostic>,
+}
+
+/// Outcome of one OGA-DEREF-STORE evaluation (CONTRACT-133).
+struct DerefStoreOutcome {
+    pub verdict: ObligationStatus,
+    /// Stores through a reference that lowering recorded as facts.
+    pub checked: usize,
+    /// Facts whose reference was not mutable, or was a raw pointer.
+    pub violations: usize,
     pub diagnostics: Vec<GateDiagnostic>,
 }
 
@@ -1334,11 +1358,11 @@ fn scan_use_after_move_p(
     None
 }
 
-/// The full owned-obligation surface: provenance (live) + the six detectable
-/// obligations. OGA-UAM, OGA-MOVE, OGA-BORROW, OGA-NLL, OGA-DROP and
-/// OGA-DBLFREE all resolve from their authority-grade evidence; Unavailable is
-/// archived to the honest report only where a detector genuinely cannot
-/// establish the verdict (e.g. evidence gaps).
+/// The full owned-obligation surface: provenance (live) + the seven detectable
+/// obligations. OGA-UAM, OGA-MOVE, OGA-BORROW, OGA-NLL, OGA-DROP,
+/// OGA-DBLFREE and OGA-DEREF-STORE (CONTRACT-133) all resolve from their
+/// authority-grade evidence; Unavailable is archived to the honest report only
+/// where a detector genuinely cannot establish the verdict (e.g. evidence gaps).
 fn owned_obligations(
     prov: ObligationVerdict,
     uam: ObligationVerdict,
@@ -1347,14 +1371,37 @@ fn owned_obligations(
     nll: ObligationVerdict,
     dro: ObligationVerdict,
     dbl: ObligationVerdict,
+    deref_store: ObligationVerdict,
 ) -> Vec<ObligationVerdict> {
-    vec![prov, uam, mov, bor, nll, dro, dbl]
+    vec![prov, uam, mov, bor, nll, dro, dbl, deref_store]
 }
 
 /// Overall verdict precedence (R0 §4.8): a Failed obligation is concrete
 /// counter-evidence and always halts; otherwise any Unavailable obligation
 /// caps the overall verdict at Unavailable; only when every obligation is
 /// Satisfied does the Gate Accept.
+/// #119 (AO-GATE-NO-CARRIER-BODY-01): does the shipping MIR contain at least
+/// one REAL function body?
+///
+/// A canonical `MoveFact` / `BorrowFact` is a promise about source code that
+/// was compiled. When the program lowers no function body at all — every
+/// shipped function is the empty `shahin_main` wrapper (library files whose
+/// functions are all generic and therefore never instantiated) — no MIR row
+/// can carry that promise. Grading it `false Copy` / `false promise` would
+/// convert *absence of evidence* into a concrete violation claim, which the
+/// gate's own doctrine forbids (`Unavailable`, never a fabricated verdict).
+///
+/// The predicate is deliberately structural and conservative: an empty stub
+/// (no instruction in any block) is not a carrier. A body that exists is a
+/// carrier even if this particular fact's function was not lowered — that
+/// narrower case needs function identity the fact table does not carry yet
+/// (documented residual), so it keeps the pre-existing grading.
+fn mir_has_carrier_bodies(mir_functions: &[MirFunction]) -> bool {
+    mir_functions
+        .iter()
+        .any(|f| f.blocks.iter().any(|b| !b.instructions.is_empty()))
+}
+
 fn overall_verdict(obligations: &[ObligationVerdict]) -> GateVerdict {
     if obligations
         .iter()
@@ -2274,6 +2321,12 @@ pub const DBLFREE_STRING_READER_SYMBOLS: &[(&str, &[usize])] = &[
     ("shahin_file_exists", &[0]),
     ("shahin_file_size", &[0]),
     ("shahin_show_error", &[0]),
+    // `اطبع_نص` lowers to `@print_str(i8*)`: the backend reads the handle's
+    // bytes and frees nothing, retains nothing. Without this entry every string
+    // print is reported as an `unknown-callee` unanchored site, so a program
+    // that prints text can never reach `dblfree_unanchored=0` — printing a
+    // released handle stayed unjudged too.
+    ("print_str", &[0]),
 ];
 
 fn string_reader_args(sym: &str) -> Option<&'static [usize]> {
@@ -4464,6 +4517,7 @@ fn analyze_release_linearity(
                 // its string overload reaches the handle's bytes through
                 // `@print_str`. Printing a released allocation is
                 // use-after-release even though there is no symbol to summarise.
+                let mut print_handle_argument_judged = false;
                 if let Terminator::Call {
                     func: callee, args, ..
                 } = term
@@ -4477,6 +4531,11 @@ fn analyze_release_linearity(
                                 .is_some_and(|ty| ctx.string_types.contains(&ty));
                             if prints_handle {
                                 judge_released_access(&merged, place, b, idx, &mut ctx);
+                                // The callee's effect on this handle is known:
+                                // `print_str` reads the bytes, frees nothing and
+                                // retains nothing. The site is judged evidence,
+                                // not an unanchored one.
+                                print_handle_argument_judged = true;
                             }
                         }
                     }
@@ -4484,7 +4543,10 @@ fn analyze_release_linearity(
                 // An indirect call: no callee identity, so no summary and no
                 // judgement. Pointer arguments are reported as coverage.
                 if let Terminator::Call { args, .. } = term {
-                    for arg in args {
+                    for (argument_index, arg) in args.iter().enumerate() {
+                        if argument_index == 0 && print_handle_argument_judged {
+                            continue;
+                        }
                         let Some(place) = operand_tracked_place(func, arg) else {
                             continue;
                         };
@@ -4734,6 +4796,68 @@ impl OwnershipForward {
         Self { input }
     }
 
+    /// AO-GATE-NO-POSITIONS-01: resolve a fact's `SpanId` to a real 1-based
+    /// (line, column). Pure diagnostic context: a missing table, an
+    /// out-of-range id, or the dummy 0/0 cell all yield `None` and never
+    /// influence a verdict.
+    fn span_location(&self, span: crate::intern::SpanId) -> Option<(usize, usize)> {
+        let sp = self.input.spans.as_ref()?.get(span);
+        if sp.start_line == 0 && sp.start_column == 0 {
+            None
+        } else {
+            Some((sp.start_line, sp.start_column))
+        }
+    }
+
+    /// OGA-DEREF-STORE (CONTRACT-133, decisions D-6/D-8): the terminal verdict
+    /// on every store through a reference.
+    ///
+    /// Lowering records the fact (`MirDerefStoreFact`); the decision belongs
+    /// here and nowhere else. Before this obligation existed the only refusal
+    /// lived in `arena_to_mir::lower_deref_store`, so the arena route rejected
+    /// `دالة عدّل(س: &عدد) { *س = 9 }` while the legacy route compiled and ran
+    /// it — two authorities, two answers for one program.
+    fn evaluate_deref_store(&self, mir_functions: &[MirFunction]) -> DerefStoreOutcome {
+        let mut checked = 0usize;
+        let mut violations = 0usize;
+        let mut diagnostics: Vec<GateDiagnostic> = Vec::new();
+
+        for func in mir_functions {
+            for fact in &func.deref_store_facts {
+                checked += 1;
+                if fact.is_mut && !fact.is_raw_pointer {
+                    continue;
+                }
+                violations += 1;
+                let what = if fact.is_raw_pointer {
+                    "مؤشر خام"
+                } else {
+                    "مرجع مشترك"
+                };
+                diagnostics.push(GateDiagnostic {
+                    code: OGA_DEREF_STORE_SHARED_REF.to_string(),
+                    message: format!(
+                        "الكتابة عبر {} تتطلب مرجعاً متحركاً (`&متحرك`)؛ الكتابة مرفوضة",
+                        what
+                    ),
+                    location: None,
+                    provenance: None,
+                });
+            }
+        }
+
+        DerefStoreOutcome {
+            verdict: if violations > 0 {
+                ObligationStatus::Failed
+            } else {
+                ObligationStatus::Satisfied
+            },
+            checked,
+            violations,
+            diagnostics,
+        }
+    }
+
     /// OGA-UAM (AC-UAM-1..7 / AC-PROD-4/5): evaluate the authority-grade
     /// use-after-move evidence over the shipping MIR.
     fn evaluate_uam(
@@ -4929,6 +5053,13 @@ impl OwnershipForward {
                         .fact
                         .map(|f| format!("{:?}", f))
                         .unwrap_or_else(|| "<none>".to_string());
+                    // AO-GATE-NO-POSITIONS-01: anchor the finding on the
+                    // canonical move fact's source position (read-only; the
+                    // use side has no source anchor yet).
+                    let move_span = rec
+                        .fact
+                        .and_then(|f| canonical_move.move_facts.get(f.0))
+                        .map(|fact| fact.span);
                     diagnostics.push(GateDiagnostic {
                         code: OGA_UAM_USE.to_string(),
                         message: format!(
@@ -4940,7 +5071,7 @@ impl OwnershipForward {
                             vloc.block,
                             vloc.statement
                         ),
-                        location: None,
+                        location: move_span.and_then(|s| self.span_location(s)),
                         provenance: None,
                     });
                 }
@@ -4951,18 +5082,38 @@ impl OwnershipForward {
         // by at least one carrier record carrying its FactId. Derived-MIR
         // resolutions (BATCH-2/3) fold into the served set — the MIR executed
         // that event, only the FactId transfer was silent.
+        //
+        // #119 (AO-GATE-NO-CARRIER-BODY-01): when the shipping MIR contains no
+        // real body at all (library program: every function generic and never
+        // instantiated, so only the empty `shahin_main` stub ships), no row can
+        // carry the promise. Absence of a carrier is then an EVIDENCE GAP, not
+        // a fabricated false Copy.
+        let no_carrier_body = !mir_has_carrier_bodies(mir_functions);
         for (node, fact) in &canonical_move.move_fact_ids {
             let served = mir_functions
                 .iter()
                 .any(|f| f.move_records.iter().any(|r| r.fact == Some(*fact)))
                 || derived_facts.contains(fact);
             if !served {
-                false_copy_count += 1;
                 let class = canonical_move
                     .move_facts
                     .get(fact.0)
                     .map(|m| m.kind.to_string())
                     .unwrap_or_default();
+                if no_carrier_body {
+                    unresolved_count += 1;
+                    diagnostics.push(GateDiagnostic {
+                        code: OGA_UAM_UNRESOLVED.to_string(),
+                        message: format!(
+                            "canonical move fact #{:?} (node {:?}, class {}) has NO shipping MIR body that could carry it — the program lowered no function body (only empty stubs). Evidence gap: the transfer promise cannot be cross-checked and is never graded false Copy",
+                            fact, node, class
+                        ),
+                        location: None,
+                        provenance: None,
+                    });
+                    continue;
+                }
+                false_copy_count += 1;
                 diagnostics.push(GateDiagnostic {
                     code: OGA_UAM_FALSE_COPY.to_string(),
                     message: format!(
@@ -5334,9 +5485,24 @@ impl OwnershipForward {
         // Derived-MIR resolutions (BATCH-2/3) fold into the served set — the
         // MIR executed that event, only the FactId transfer was silent.
         let mut false_copy_count = 0usize;
+        // #119 (AO-GATE-NO-CARRIER-BODY-01): same evidence-gap rule as OGA-UAM.
+        let no_carrier_body = !mir_has_carrier_bodies(mir_functions);
         for (node, fact) in &canonical_move.move_fact_ids {
             if served_counts.get(fact).copied().unwrap_or(0) > 0 || derived_facts.contains(fact) {
                 continue; // served by at least one carrier record, or Derived-MIR
+            }
+            if no_carrier_body {
+                unresolved_count += 1;
+                diagnostics.push(GateDiagnostic {
+                    code: OGA_MOVE_UNRESOLVED.to_string(),
+                    message: format!(
+                        "golden MoveFact #{:?} (node {:?}) has NO shipping MIR body that could execute it — the program lowered no function body (only empty stubs). Evidence gap: the transfer promise cannot be cross-checked and is never graded false Copy",
+                        fact, node
+                    ),
+                    location: None,
+                    provenance: None,
+                });
+                continue;
             }
             let class = canonical_move
                 .move_facts
@@ -5760,6 +5926,9 @@ impl OwnershipForward {
         // promise; an un-resolvable index entry is an evidence gap; one fact
         // served by several rows breaks event ↔ promise 1:1).
         let mut false_promise_count = 0usize;
+        // #119 (AO-GATE-NO-CARRIER-BODY-01): no shipped body ⇒ no row can serve
+        // the promise; that is an evidence gap, never a fabricated false promise.
+        let no_carrier_body = !mir_has_carrier_bodies(mir_functions);
         for (node, fid) in &canonical.borrow_fact_ids {
             let served = served_counts.get(fid).copied().unwrap_or(0);
             match canonical.borrow_facts.get(fid.0) {
@@ -5769,6 +5938,18 @@ impl OwnershipForward {
                         code: OGA_BORROW_UNRESOLVED.to_string(),
                         message: format!(
                             "borrow_fact_ids indexes FactId #{:?} (node {:?}) that does NOT resolve in the canonical table — evidence gap (mirror of C1)",
+                            fid, node
+                        ),
+                        location: None,
+                        provenance: None,
+                    });
+                }
+                Some(_) if served == 0 && no_carrier_body => {
+                    unresolved_count += 1;
+                    diagnostics.push(GateDiagnostic {
+                        code: OGA_BORROW_UNRESOLVED.to_string(),
+                        message: format!(
+                            "golden BorrowFact #{:?} (node {:?}) has NO shipping MIR body that could materialize it — the program lowered no function body (only empty stubs). Evidence gap: the borrow promise cannot be cross-checked and is never graded false",
                             fid, node
                         ),
                         location: None,
@@ -6649,6 +6830,11 @@ impl OwnershipForward {
             unavailable_obligation(OGA_NLL, "NLL/liveness", NLL_UNAVAILABLE_REASON),
             unavailable_obligation(OGA_DROP, "drop correctness", DROP_UNAVAILABLE_REASON),
             unavailable_obligation(OGA_DBLFREE, "double-free", DOUBLE_FREE_UNAVAILABLE_REASON),
+            unavailable_obligation(
+                OGA_DEREF_STORE,
+                "store through a reference",
+                "the ownership gate did not run; no store verdict is fabricated",
+            ),
         ];
         GateReport {
             verdict: GateVerdict::Unavailable,
@@ -6671,6 +6857,8 @@ impl OwnershipForward {
             uam_derived_count: 0,
             uam_unresolved_count: 0,
             uam_locations: Vec::new(),
+            deref_store_checked: 0,
+            deref_store_violations: 0,
             moves_classified: 0,
             move_false_move_count: 0,
             move_false_copy_count: 0,
@@ -6823,12 +7011,9 @@ impl OwnershipForward {
                 if !canonical_ok {
                     // Source location is resolved only when the span table is
                     // available; its absence NEVER changes the verdict.
-                    let source_loc = chain.as_ref().and_then(|c| {
-                        self.input.spans.as_ref().map(|spans| {
-                            let sp = spans.get(c.fact.span);
-                            (sp.start_line, sp.start_column)
-                        })
-                    });
+                    let source_loc = chain
+                        .as_ref()
+                        .and_then(|c| self.span_location(c.fact.span));
                     let m_loc = (bd.location.block, bd.location.statement);
                     oga_locations.push(m_loc);
                     let kind_desc = match bd.fact {
@@ -6959,6 +7144,11 @@ impl OwnershipForward {
         // obligations couple only through `overall_verdict` precedence.
         let dbl = self.evaluate_dblfree(mir_functions);
 
+        // CONTRACT-133 (#133, decisions D-6/D-8): the terminal verdict on every
+        // store through a reference. Lowering recorded the facts; nothing else
+        // decides.
+        let deref_store = self.evaluate_deref_store(mir_functions);
+
         // ── 3. Owned-obligation surface (contract §1.5 / §1.12) ──
         let oga_07_count = violations.len();
         let implicit_note = format!(
@@ -6995,6 +7185,22 @@ impl OwnershipForward {
             nll.verdict,
             drop_ev.verdict,
             dbl.verdict,
+            ObligationVerdict {
+                code: OGA_DEREF_STORE,
+                name: "store through a reference".to_string(),
+                status: deref_store.verdict,
+                reason: if deref_store.violations == 0 {
+                    format!(
+                        "every store through a reference uses a mutable safe reference ({} checked)",
+                        deref_store.checked
+                    )
+                } else {
+                    format!(
+                        "{} store(s) through a shared reference or raw pointer",
+                        deref_store.violations
+                    )
+                },
+            },
         );
 
         // ── 4. Verdict ── a PURE function of the authority inputs.
@@ -7007,6 +7213,7 @@ impl OwnershipForward {
         all_diagnostics.extend(nll.diagnostics);
         all_diagnostics.extend(drop_ev.diagnostics);
         all_diagnostics.extend(dbl.diagnostics);
+        all_diagnostics.extend(deref_store.diagnostics);
         let uam_locations = uam.locations;
         let move_locations = mov.locations;
         let borrow_locations = bor.locations;
@@ -7053,6 +7260,8 @@ impl OwnershipForward {
             uam_derived_count: uam.derived_count,
             uam_unresolved_count: uam.unresolved_count,
             uam_locations,
+            deref_store_checked: deref_store.checked,
+            deref_store_violations: deref_store.violations,
             moves_classified: mov.moves_classified,
             move_false_move_count: mov.false_move_count,
             move_false_copy_count: mov.false_copy_count,
@@ -7342,9 +7551,10 @@ mod tests {
                 OGA_BORROW,
                 OGA_NLL,
                 OGA_DROP,
-                OGA_DBLFREE
+                OGA_DBLFREE,
+                OGA_DEREF_STORE
             ],
-            "exactly the seven contract obligations must be surfaced"
+            "exactly the eight surface obligations must be surfaced: the seven originals plus OGA-DEREF-STORE (CONTRACT-133)"
         );
 
         let prov = report
@@ -7527,7 +7737,7 @@ mod tests {
         // pristine fixture is detector-verified clean, never guessed.
         assert!(
             report.obligations.iter().all(|o| o.status == ObligationStatus::Satisfied),
-            "ALL seven obligations are Satisfied after OGA-DBLFREE closure — none may be named-only placeholders"
+            "ALL eight obligations are Satisfied after OGA-DBLFREE closure and the CONTRACT-133 deref-store slot — none may be named-only placeholders"
         );
         assert_eq!(
             report
@@ -7645,7 +7855,8 @@ mod tests {
                 .all(|d| !d.code.starts_with("DBLFREE")),
             "a clean fixture emits no DBLFREE diagnostic"
         );
-        // With the deepest obligation closed, ALL seven obligations are
+        // With the deepest obligation closed, ALL eight obligations (seven
+        // originals + OGA-DEREF-STORE, CONTRACT-133) are
         // Satisfied and the overall verdict is a genuine Accept.
         assert_eq!(report.verdict, GateVerdict::Accept);
     }
@@ -7821,7 +8032,7 @@ mod tests {
         // Closure (IMPLEMENTATION AUTHORIZATION — OGA-DBLFREE): with the
         // deepest obligation closed and the pristine fixture fully Satisfied,
         // the genuine Accept maps to PassResult.success=true — success now
-        // means "every one of the seven obligations detector-verified", never
+        // means "every one of the eight obligations detector-verified", never
         // a fabricated green light.
         let (input, mut mir) = golden_drive(BORROW_FIXTURE);
         let (report, result) = run_gate_pass(input, &mut mir);
@@ -10836,16 +11047,17 @@ mod tests {
     #[test]
     fn ac_drop_i_9_10_single_obligation_slot_single_gate() {
         // AC-DROP-I-9 / AC-DROP-I-10: OGA-DROP is exactly ONE numeric slot in
-        // the SEVEN-obligation surface, resolved inside the EXISTING single
-        // OwnershipForward::evaluate pass — there is no second gate and no
-        // second authority (after OGA-DBLFREE closure the deep slot resolves
+        // the eight-obligation surface (the seven contract §1.11 slots plus
+        // OGA-DEREF-STORE, added by CONTRACT-133), resolved inside the EXISTING
+        // single OwnershipForward::evaluate pass — there is no second gate and
+        // no second authority (after OGA-DBLFREE closure the deep slot resolves
         // inside the very same evaluate; see the `dblfree_` battery).
         let (input, mir) = golden_drive(DROP_SIMPLE);
         let report = OwnershipForward::new(input).evaluate(&mir);
         assert_eq!(
             report.obligations.len(),
-            7,
-            "the surface stays exactly 7 slots (contract §1.11)"
+            8,
+            "the surface stays exactly 8 slots (contract §1.11 + CONTRACT-133)"
         );
         assert_eq!(
             report
@@ -10862,7 +11074,11 @@ mod tests {
         );
         assert_eq!(
             report.obligations[6].code, OGA_DBLFREE,
-            "the deepest slot is the DBLFREE surface slot (now resolved by the closed detector)"
+            "the deepest pre-133 slot is the DBLFREE surface slot (now resolved by the closed detector)"
+        );
+        assert_eq!(
+            report.obligations[7].code, OGA_DEREF_STORE,
+            "the eighth slot is OGA-DEREF-STORE (CONTRACT-133 coverage obligation)"
         );
     }
 
@@ -11458,8 +11674,23 @@ mod tests {
         );
     }
 
+    /// AO-DBLFREE-AMBIG-REINIT-01 (restated 2026-11-05; was
+    /// `dblfree_ambiguous_reinit_is_evidence_not_guessed`) — the doctrine is a
+    /// rule about a destruction SITE: given one, an ambiguous reinit must be an
+    /// evidence gap, never an R-rule and never a claimed-legal destruction.
+    ///
+    /// The cell used to assert that on the MIR as the producer emits it. Measured
+    /// (probe source kept at `.temp/probe121/dblfree_ambig_probe.rs`; copy it
+    /// back under `tests/` to re-run it): after the whole move that
+    /// nulls its source, the moved root `ن` carries **no `Instruction::Drop` and
+    /// no `MirDropRecord` at all**, so `judge_drop` is never reached for it and
+    /// the axis answers `Satisfied` about the two sites that do exist. The rule
+    /// was never dead — the schedule the cell assumed is gone. This cell drives
+    /// the rule with the root's sweep Drop grafted back, which is the shape the
+    /// doctrine speaks about; the producer's actual schedule is pinned by
+    /// [`dblfree_ambiguous_reinit_leaves_the_moved_root_undestroyed`].
     #[test]
-    fn dblfree_ambiguous_reinit_is_evidence_not_guessed() {
+    fn dblfree_ambiguous_reinit_with_a_root_site_is_evidence_not_guessed() {
         // Lead doctrine ("ambiguous reinit ⇒ DBLFREE-EVIDENCE"): the whole
         // move `ب = ن` consumes the struct root; the later field-write
         // `ن.حقل = "ن2"` cannot revive the moved-away whole representation, so
@@ -11467,7 +11698,8 @@ mod tests {
         // an R2, never a silent legal.
         const AMBIG: &str =
             "هيكل م { حقل: نص } دالة foo() { متغير ن = م { حقل: \"ق\" }; متغير ب = ن; ن.حقل = \"ن2\"; }";
-        let (input, mir) = golden_drive(AMBIG);
+        let (input, mut mir) = golden_drive(AMBIG);
+        let root = graft_root_sweep_drop(&mut mir);
         let report = OwnershipForward::new(input).evaluate(&mir);
         let df = report
             .obligations
@@ -11477,28 +11709,138 @@ mod tests {
         assert_eq!(
             df.status,
             ObligationStatus::Unavailable,
-            "ambiguous reinit ⇒ evidence gap, never a guessed verdict"
+            "ambiguous reinit at a real destruction site ⇒ evidence gap, never a guessed verdict ({root:?})"
         );
         assert_eq!(
             report.dblfree_violation_count, 0,
-            "no concrete R-rule can fire on an ambiguous root"
+            "no R-rule may fire on an ambiguous root"
         );
         assert!(
             report.dblfree_gap_count >= 1,
             "the ambiguous root's drop becomes an evidence gap"
         );
-        // NOTE: the overall verdict is Reject — the arena's UAM authority
-        // independently rejects the use of the moved-away root; that is the
-        // gate's OTHER counter-evidence, NOT a DBLFREE guess. DBLFREE itself
-        // must stay at honest Unavailable (evidence gap), never self-invent an
-        // R-rule for the ambiguous root.
+        // The gap must be named by the EVIDENCE code and say WHY (ambiguity),
+        // and no R-rule code may appear. The previous cell filtered on
+        // `starts_with("OGA_DB_FREE")`, which no diagnostic code ever matched —
+        // a vacuous guard, replaced by the real constants.
         assert!(
             report
                 .diagnostics
                 .iter()
-                .all(|d| !d.code.starts_with("OGA_DB_FREE")),
-            "no R-rule may self-invent on ambiguity"
+                .any(|d| d.code == OGA_DB_FREE_EVIDENCE
+                    && d.message.contains("ambiguous reinitialization")),
+            "the gap is DBLFREE-EVIDENCE/ambiguous reinitialization, got {:?}",
+            report
+                .diagnostics
+                .iter()
+                .map(|d| d.code.clone())
+                .collect::<Vec<_>>()
         );
+        for r_rule in [
+            OGA_DB_FREE_R1,
+            OGA_DB_FREE_R2,
+            OGA_DB_FREE_R3,
+            OGA_DB_FREE_RELEASE_R1,
+            OGA_DB_FREE_RELEASE_U1,
+        ] {
+            assert!(
+                report.diagnostics.iter().all(|d| d.code != r_rule),
+                "an ambiguous root must not self-invent {r_rule}"
+            );
+        }
+        assert_eq!(
+            report.verdict,
+            GateVerdict::Unavailable,
+            "an evidence gap caps the overall at Unavailable"
+        );
+    }
+
+    /// The producer-side half of the same doctrine, measured 2026-11-05: under
+    /// the nulling whole-move schedule the moved-from root is never destroyed —
+    /// neither an emitted `Instruction::Drop` nor a `MirDropRecord` names it — so
+    /// DBLFREE has no site to judge and answers `Satisfied` about the sites that
+    /// DO exist (the move destination and the struct-literal temp). This is not
+    /// the axis claiming the program is safe: the rejection of `ن.حقل = …` after
+    /// `ب = ن` comes from the use-after-move authority in `OwnershipPass`, and
+    /// the witness is the CLI (`--arena` on this exact source exits 1 with
+    /// «فشل تحليل الملكية»). Pinning the absence is what turns the cell above
+    /// from an assumption into a choice: if a future scheduler ever re-arms a
+    /// sweep Drop for a moved-from local, this cell fires and says so.
+    #[test]
+    fn dblfree_ambiguous_reinit_leaves_the_moved_root_undestroyed() {
+        const AMBIG: &str =
+            "هيكل م { حقل: نص } دالة foo() { متغير ن = م { حقل: \"ق\" }; متغير ب = ن; ن.حقل = \"ن2\"; }";
+        let (input, mir) = golden_drive(AMBIG);
+        let f = mir
+            .iter()
+            .find(|f| !f.move_records.is_empty())
+            .expect("the fixture moves a whole local");
+        let root = f.move_records[0].place.clone();
+        assert!(
+            root.is_simple(),
+            "the measured move is a whole-local transfer, got {root:?}"
+        );
+        assert!(
+            f.drop_records.iter().all(|r| r.place != root),
+            "no schedule record may name the moved-from root, got {:?}",
+            f.drop_records.iter().map(|r| r.place.clone()).collect::<Vec<_>>()
+        );
+        assert!(
+            f.blocks
+                .iter()
+                .flat_map(|b| b.instructions.iter())
+                .all(|i| match i {
+                    Instruction::Drop(p, _) => *p != root,
+                    _ => true,
+                }),
+            "no emitted Drop may name the moved-from root"
+        );
+        let report = OwnershipForward::new(input).evaluate(&mir);
+        let df = report
+            .obligations
+            .iter()
+            .find(|o| o.code == OGA_DBLFREE)
+            .unwrap();
+        assert_eq!(
+            df.status,
+            ObligationStatus::Satisfied,
+            "nothing is destroyed twice among the sites that exist"
+        );
+        assert_eq!(report.dblfree_violation_count, 0);
+        assert_eq!(
+            report.dblfree_gap_count, 0,
+            "a site that does not exist cannot also be an evidence gap"
+        );
+    }
+
+    /// Graft a scope-exit destruction of the moved root onto the first function
+    /// that carries a whole-local move, with the matching schedule record so the
+    /// site is judged (a `Drop` without a record is a COVERAGE gap and never
+    /// reaches the DBLFREE classifier). Returns the grafted place.
+    fn graft_root_sweep_drop(mir: &mut [MirFunction]) -> Place {
+        let f = mir
+            .iter_mut()
+            .find(|f| !f.move_records.is_empty())
+            .expect("fixture must move a whole local");
+        let root = f.move_records[0].place.clone();
+        let ty = f.move_records[0].ty;
+        let id = f.blocks[0].instructions.len();
+        f.blocks[0]
+            .instructions
+            .push(Instruction::Drop(root.clone(), id));
+        f.drop_records.push(MirDropRecord {
+            id,
+            place: root.clone(),
+            ty,
+            location: Location {
+                block: 0,
+                statement: id,
+            },
+            terminal: false,
+            fact: None,
+            retired: None,
+        });
+        root
     }
 
     /// Reshape a golden single-sweep function into a 4-block CFG whose two
@@ -14670,6 +15012,7 @@ mod tests {
             borrows,
             move_records: moves,
             drop_records: Vec::new(),
+            deref_store_facts: Vec::new(),
             returns_struct: false,
             return_type: None,
             is_entry: false,
@@ -17800,7 +18143,7 @@ mod tests {
     }
 
     /// Fuzz F1 - the Gate is TOTAL (never panics, always publishes a well-formed
-    /// seven-obligation report) and PURE (identical verdict for identical input)
+    /// eight-obligation report) and PURE (identical verdict for identical input)
     /// over 400 deterministic mutants, each mutated 1..=3 ways.
     #[test]
     fn wppmf_f1_gate_is_total_and_deterministic_under_mutation() {
@@ -17831,8 +18174,8 @@ mod tests {
             );
             assert_eq!(
                 r1.obligations.len(),
-                7,
-                "mutant #{i}: exactly the seven contract obligations must be surfaced"
+                8,
+                "mutant #{i}: exactly the eight contract obligations (seven originals + OGA-DEREF-STORE, CONTRACT-133) must be surfaced"
             );
             for o in &r1.obligations {
                 if o.status != ObligationStatus::Satisfied {

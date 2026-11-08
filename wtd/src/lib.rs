@@ -34,6 +34,7 @@ pub mod module_identity; // I11.0.3 Phase 1 — Module Identity System
 
 pub mod module_graph; // I11.0.3 Phase 2 — Module Graph with Cycle Detection
 
+pub mod import_paths; // SH-UNIFICATION-01 — one canonical import-path resolver (legacy + Arena)
 pub mod import_resolver; // I11.0.4 — Import Resolver with ModuleId/SymbolId resolution
 
 pub mod name_resolver; // I11.0.5 Phase 1 — Complete Name Resolution with ResolvedIdentifier

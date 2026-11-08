@@ -1,0 +1,19 @@
+// AO-MIR-BORROW-REGION-01 adjudication D (must stay REFUSED): the unique borrow
+// is bound to a holder that stays live across a READ of the borrowed place. The
+// read conflicts with the live unique borrow, so it is not the temporary-argument
+// case and the region repair may not erase it.
+// Measured 2026-11-05: arena refuses (1 ownership diagnostic); the default route
+// still accepts and prints 4 then 9 — that divergence is
+// AO-LEGACY-MUT-BORROW-LIVENESS-01, filed, not pinned as correct.
+هيكل سجل {
+    قيمة: عدد,
+    اسم: نص
+}
+
+دالة رئيسية() {
+    متغير ج = سجل { قيمة: 4, اسم: "اسم_طويل_لكي_يُخصَّص" }
+    متغير ر = &متحرك ج
+    أطبع_نص(عدد_إلى_نص(ج.قيمة))
+    ر.قيمة = 9
+    أطبع_نص(عدد_إلى_نص(ر.قيمة))
+}

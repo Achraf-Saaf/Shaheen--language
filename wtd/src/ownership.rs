@@ -2532,6 +2532,18 @@ impl OwnershipSystem {
         }
     }
 
+    /// AO-TEMPORARY-BORROW-REGION-01: is this borrow still active and without a
+    /// reference-variable holder? Such a borrow is a *temporary* — the `&x` /
+    /// `&متحرك x` that was handed straight to a call — and its region must end
+    /// with the expression that created it. `nll_end_for` cannot know that (it
+    /// falls back to the borrowed variable's own last use, which is the very
+    /// access being validated), so the pass ends temporaries explicitly.
+    pub fn borrow_is_unholdered(&self, borrow_id: usize) -> bool {
+        self.active_borrows
+            .iter()
+            .any(|b| b.borrow_id == borrow_id && b.holder.is_none())
+    }
+
     /// R3-B.4: the computed end location of a borrow (for unit-test assertions).
     pub fn get_borrow_end_location(&self, borrow_id: usize) -> Option<Location> {
         self.active_borrows

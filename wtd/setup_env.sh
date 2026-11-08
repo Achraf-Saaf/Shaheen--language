@@ -37,19 +37,111 @@ done
 [ -n "$_w64_unix" ] && export SHAHIN_W64DEVKIT="$(_win "$_w64_unix")"
 
 export PATH="$_llvm_unix/bin${_w64_unix:+:$_w64_unix/bin}:$_ws_unix:$PATH"
-export LIB="$(_win "$_ws_unix")/dummy_libs;$SHAHIN_LLVM_PREFIX/lib"
 
 _tmp_unix="$(_win "$_ws_unix/..")/.shahin_tmp"
 mkdir -p "$_tmp_unix"
 export TEMP="$_tmp_unix" TMP="$_tmp_unix" TMPDIR="$_tmp_unix"
 
+# --- Native MSVC/UCRT runtime libraries (mirror of setup_env.ps1 sections
+# 2b/4/6). setup_env.sh used to hand the linker only dummy_libs + the LLVM
+# import libs, which is enough for Shahin's own binaries but NOT for Rust
+# dependency build scripts (they link before build.rs ever runs and need the
+# real CRT: memcpy/strlen/exit/__CxxFrameHandler3). On a warm target/ that gap
+# was invisible; after target/ was cleared every `cargo build` died with
+# "lld-link: error: undefined symbol: exit". Order matters: the real runtime
+# libraries come first, Shahin's minimal Win32 stubs after them.
+_unixp() {
+    if command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf '/c%s' "${1#C:}"; fi
+}
+# 8.3 form of a Windows directory, so "Program Files (x86)" cannot split a
+# whitespace-separated -C link-arg=/LIBPATH:... value.
+_shortp() {
+    local s
+    s=$(powershell -NoProfile -Command "\$f=New-Object -ComObject Scripting.FileSystemObject; \$f.GetFolder('$1').ShortPath" 2>/dev/null | tr -d '\r\n')
+    case "$s" in
+        *' '*|'') printf '%s' "$1" ;;
+        *)        printf '%s' "$s" ;;
+    esac
+}
+
+_pf86="${PROGRAMFILES_X86:-}"
+[ -n "$_pf86" ] && _pf86="$(_unixp "$_pf86")"
+[ -n "$_pf86" ] && [ -d "$_pf86" ] || _pf86="/c/Program Files (x86)"
+
+_msvc_lib_unix=""
+_msvc_bin_unix=""
+_sdk_ucrt_unix=""
+_sdk_um_unix=""
+_vswhere="$_pf86/Microsoft Visual Studio/Installer/vswhere.exe"
+if [ -x "$_vswhere" ]; then
+    _vs_win=$("$_vswhere" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>/dev/null | tr -d '\r' | tail -1)
+    if [ -n "$_vs_win" ]; then
+        _vs_unix="$(_unixp "$_vs_win")"
+        _msvc_root=$(ls -d "$_vs_unix"/VC/Tools/MSVC/*/ 2>/dev/null | sort -V | tail -1)
+        if [ -n "$_msvc_root" ] && [ -d "${_msvc_root}lib/x64" ]; then
+            _msvc_lib_unix="${_msvc_root%/}/lib/x64"
+            _msvc_bin_unix="${_msvc_root%/}/bin/Hostx64/x64"
+        fi
+    fi
+fi
+_sdk_ver=$(ls -d "$_pf86"/Windows\ Kits/10/Lib/*/ 2>/dev/null | sort -V | tail -1)
+if [ -n "$_sdk_ver" ] && [ -d "${_sdk_ver}ucrt/x64" ] && [ -d "${_sdk_ver}um/x64" ]; then
+    _sdk_ucrt_unix="${_sdk_ver%/}/ucrt/x64"
+    _sdk_um_unix="${_sdk_ver%/}/um/x64"
+fi
+[ -d "$_msvc_bin_unix" ] && export PATH="$_msvc_bin_unix:$_ws_unix:$PATH"
+
+_dummy_unix="$_ws_unix/dummy_libs"
+_lib_entries=""
+for _lib in "$_msvc_lib_unix" "$_sdk_ucrt_unix" "$_sdk_um_unix" "$_dummy_unix" "$(_unixp "$SHAHIN_LLVM_PREFIX")/lib"; do
+    [ -d "$_lib" ] || continue
+    _lib_entries="${_lib_entries:+$_lib_entries;}$(_win "$_lib")"
+done
+if [ -n "$_lib_entries" ]; then export LIB="$_lib_entries"; fi
+
 _crt="$(_win "$_ws_unix")/crt_stub"
 _link_args="-C link-arg=/INCLUDE:_tls_used -C link-arg=$_crt/tls_stub.obj -C link-arg=$_crt/round_stub.obj -C link-arg=$_crt/crt_stub_stripped.obj"
+
+# Cargo links dependency build scripts before this project's build.rs runs, so
+# the stub artifacts have to exist on disk already; build.rs regenerates them,
+# but too late for the first build of a cleared target/.
+if [ ! -f "$_crt/tls_stub.obj" ] || [ ! -f "$_crt/round_stub.obj" ] || [ ! -f "$_crt/crt_stub_stripped.obj" ]; then
+    _mc="$(_unixp "$SHAHIN_LLVM_PREFIX")/bin/llvm-mc.exe"
+    if [ -x "$_mc" ]; then
+        for _pair in "tls_stub.s:tls_stub.obj" "round_stub.s:round_stub.obj" "crt_stub.s:crt_stub_stripped.obj"; do
+            _src="$_crt/${_pair%%:*}" _out="$_crt/${_pair##*:}"
+            [ -f "$_src" ] && [ ! -f "$_out" ] && "$_mc" -triple=x86_64-pc-windows-msvc -filetype=obj "$_src" -o "$_out"
+        done
+    fi
+fi
+if [ -d "$_dummy_unix" ] && ! ls "$_dummy_unix"/*.lib >/dev/null 2>&1; then
+    _llvm_lib="$(_unixp "$SHAHIN_LLVM_PREFIX")/bin/llvm-lib.exe"
+    if [ -x "$_llvm_lib" ]; then
+        for _def in "$_dummy_unix"/*.def; do
+            [ -f "$_def" ] || continue
+            "$_llvm_lib" "/def:$_def" /machine:x64 "/out:${_def%.def}.lib"
+        done
+    fi
+fi
+
+if [ -n "$_msvc_lib_unix" ] && [ -n "$_sdk_ucrt_unix" ] && [ -n "$_sdk_um_unix" ]; then
+    _runtime_args="-C link-arg=/LIBPATH:$(_shortp "$(_win "$_msvc_lib_unix")")"
+    _runtime_args="$_runtime_args -C link-arg=/LIBPATH:$(_shortp "$(_win "$_sdk_ucrt_unix")")"
+    _runtime_args="$_runtime_args -C link-arg=/LIBPATH:$(_shortp "$(_win "$_sdk_um_unix")")"
+    _runtime_args="$_runtime_args -C link-arg=vcruntime.lib -C link-arg=ucrt.lib -C link-arg=msvcrt.lib"
+    _link_args="$_link_args $_runtime_args"
+else
+    echo "setup_env: WARNING: no Visual Studio C++ runtime / Windows SDK libraries found; MSVC-target links may fail on CRT symbols." >&2
+fi
+
 export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="$_link_args"
 export RUSTDOCFLAGS="$_link_args"
 
 echo "SHAHIN_LLVM_PREFIX = $SHAHIN_LLVM_PREFIX"
 echo "SHAHIN_W64DEVKIT   = ${SHAHIN_W64DEVKIT:-<none>}"
+echo "MSVC runtime lib   = ${_msvc_lib_unix:-<none>}"
+echo "Windows SDK UCRT   = ${_sdk_ucrt_unix:-<none>}"
+echo "Windows SDK UM     = ${_sdk_um_unix:-<none>}"
 echo "LIB                = $LIB"
 echo "TEMP/TMP           = $TEMP"
 echo "Ready: cargo build"

@@ -1,0 +1,13 @@
+// SRP-01 phase B: array literal, dynamic index, inclusive for loop, accumulator.
+// The upper bound is 2 because the loop range is inclusive and the array has 3 elements.
+دالة main() -> عدد {
+    متغير كميات = [10, 20, 30]
+    متغير مجموع = 0
+
+    لكل i من 0 الي 2 {
+        مجموع = مجموع + كميات[i]
+    }
+
+    اطبع_عدد(مجموع)
+    ارجع 0
+}

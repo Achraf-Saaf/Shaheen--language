@@ -80,12 +80,29 @@ const SMOKE_CELLS: &[(&str, &str)] = &[
     // type. This cell is the guard: text, a decimal, an integer and a boolean
     // through the generic name plus the explicit typed forms, and the two paths
     // must print the same characters.
-    ("tests/e2e/fixtures/print_generic_display.sha", "print_generic_display"),
+    (
+        "tests/e2e/fixtures/print_generic_display.sha",
+        "print_generic_display",
+    ),
     // AO-ARENA-TRAIT-PRINT-01 (regression): free-form `اطبع(value)` must resolve
     // the concrete `قابل_للطباعة` implementation for each argument type. Two
     // implementations in one program pin per-type dispatch and prevent the
     // trait method name from collapsing into one global generic function.
-    ("tests/e2e/fixtures/trait_print_multi.sha", "trait_print_multi"),
+    (
+        "tests/e2e/fixtures/trait_print_multi.sha",
+        "trait_print_multi",
+    ),
+    // AO-OWNERSHIP-IF-RETURN-JOIN-01 / AO-BRANCH-JOIN-02 (fixed): `اذا (شرط) { رجع س }`
+    // moved `س` on one path only, and the Arena branch join folded that path's end
+    // state into the fallthrough state, so the `رجع س` behind the branch was a false
+    // use-after-move rejection. The join now knows a region that leaves does not fall
+    // through; the fixture runs on both paths and prints the same text.
+    // (was `e2e_arena_if_return_join_false_rejection_is_pinned`, which told this cell
+    // to be promoted here once the rejection was gone.)
+    (
+        "tests/e2e/fixtures/ownership_if_return_join.sha",
+        "ownership_if_return_join",
+    ),
 ];
 
 /// Wall-clock bound for one compiler invocation. The compiler runs `gcc` and `llc`
@@ -115,6 +132,7 @@ enum Class {
     AccessViolation,
     CodegenRuntime,
     CodegenLlc,
+    CodegenIr,
     CodegenLink,
     /// Ran but exited non-zero for a reason other than heap corruption.
     ExitNonzero,
@@ -136,6 +154,7 @@ impl Class {
             Class::AccessViolation => "ACCESS-VIOLATION",
             Class::CodegenRuntime => "CODEGEN-RUNTIME",
             Class::CodegenLlc => "CODEGEN-LLC",
+            Class::CodegenIr => "CODEGEN-IR",
             Class::CodegenLink => "CODEGEN-LINK",
             Class::ExitNonzero => "EXIT-NONZERO",
             Class::MissingExe => "MISSING-EXE",
@@ -191,7 +210,13 @@ fn work_root(root: &Path) -> PathBuf {
 }
 
 /// Spawn the compiler in `cell_dir` and collect its merged output.
-fn spawn_compiler(exe: &Path, cell_dir: &Path, src_abs: &Path, arena: bool, tmp: &Path) -> RunResult {
+fn spawn_compiler(
+    exe: &Path,
+    cell_dir: &Path,
+    src_abs: &Path,
+    arena: bool,
+    tmp: &Path,
+) -> RunResult {
     let log_path = cell_dir.join("log.txt");
     let log = fs::File::create(&log_path).expect("create cell log.txt");
     let log_err = log.try_clone().expect("clone log handle");
@@ -243,9 +268,10 @@ fn spawn_compiler(exe: &Path, cell_dir: &Path, src_abs: &Path, arena: bool, tmp:
     drop(child);
 
     let text = fs::read_to_string(&log_path).unwrap_or_default();
-    let code = exit.code().map(|c| c.to_string()).unwrap_or_else(|| {
-        exit.to_string()
-    });
+    let code = exit
+        .code()
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| exit.to_string());
 
     classify(&text, &code, cell_dir)
 }
@@ -286,6 +312,8 @@ fn classify(text: &str, code: &str, cell_dir: &Path) -> RunResult {
         class = Class::CodegenRuntime;
     } else if text.contains("LL IR compilation failed") {
         class = Class::CodegenLlc;
+    } else if text.contains("[SH-IR-LAYOUT]") {
+        class = Class::CodegenIr;
     } else if text.contains("GCC linking failed") {
         class = Class::CodegenLink;
     } else if code != "0" {
@@ -334,7 +362,13 @@ fn run_produced(exe_path: &Path, cell_dir: &Path) -> (Vec<u8>, String) {
 
     let out = child.stdout.take().expect("stdout piped");
     let bytes = read_all(out);
-    (bytes, status.code().map(|c| c.to_string()).unwrap_or_else(|| status.to_string()))
+    (
+        bytes,
+        status
+            .code()
+            .map(|c| c.to_string())
+            .unwrap_or_else(|| status.to_string()),
+    )
 }
 
 fn read_all(mut r: impl std::io::Read) -> Vec<u8> {
@@ -347,6 +381,7 @@ fn first_anchor(text: &str) -> String {
     for needle in [
         "0xc0",
         "LL IR compilation failed",
+        "[SH-IR-LAYOUT]",
         "GCC linking failed",
         "Runtime compilation failed",
         "error:",
@@ -360,7 +395,11 @@ fn first_anchor(text: &str) -> String {
                 .filter(|c| c.is_ascii_graphic() || *c == ' ')
                 .collect();
             let ascii = ascii.trim().replace('|', "/");
-            let cut = ascii.char_indices().nth(180).map(|(i, _)| i).unwrap_or(ascii.len());
+            let cut = ascii
+                .char_indices()
+                .nth(180)
+                .map(|(i, _)| i)
+                .unwrap_or(ascii.len());
             return ascii[..cut].to_string();
         }
     }
@@ -377,7 +416,13 @@ fn run_cell(root: &Path, exe: &Path, tmp: &Path, rel: &str, idx: usize, arena: b
         .unwrap_or_else(|| "cell".to_string());
     let sanitized: String = stem
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let cell = tmp.parent().unwrap().join("cells").join(format!(
         "{}_{}_{}",
@@ -441,9 +486,12 @@ fn e2e_smoke_programs_run_on_both_paths() {
     let tmp = work_root(&root);
 
     let mut failures: Vec<String> = Vec::new();
+    let mut paired_results: Vec<(&str, bool, Class, String, Option<Vec<u8>>)> = Vec::new();
 
     for (rel, golden_stem) in SMOKE_CELLS {
-        let golden_path = root.join("tests/e2e/golden").join(format!("{}.txt", golden_stem));
+        let golden_path = root
+            .join("tests/e2e/golden")
+            .join(format!("{}.txt", golden_stem));
         let expected = normalise(
             &fs::read(&golden_path)
                 .unwrap_or_else(|e| panic!("golden {} is required: {}", golden_path.display(), e)),
@@ -451,6 +499,13 @@ fn e2e_smoke_programs_run_on_both_paths() {
 
         for arena in [false, true] {
             let res = run_cell(&root, &exe, &tmp, rel, 9_000, arena);
+            paired_results.push((
+                *rel,
+                arena,
+                res.class,
+                res.exit.clone(),
+                res.program_stdout.clone(),
+            ));
             let path_label = if arena { "arena" } else { "legacy" };
 
             if res.class != Class::CleanRun {
@@ -476,6 +531,41 @@ fn e2e_smoke_programs_run_on_both_paths() {
                 ));
             }
         }
+    }
+
+    for pair in paired_results.chunks_exact(2) {
+        let (rel, legacy_arena, legacy_class, legacy_exit, legacy_stdout) = &pair[0];
+        let (_, arena_arena, arena_class, arena_exit, arena_stdout) = &pair[1];
+        if *legacy_arena || !*arena_arena {
+            failures.push(format!(
+                "{rel}: internal harness order is not [legacy, arena]"
+            ));
+            continue;
+        }
+        if legacy_class != arena_class {
+            failures.push(format!(
+                "{rel}: direct verdict mismatch legacy={} arena={}",
+                legacy_class.label(),
+                arena_class.label()
+            ));
+        }
+        if legacy_exit != arena_exit {
+            failures.push(format!(
+                "{rel}: direct process-exit mismatch legacy={legacy_exit} arena={arena_exit}"
+            ));
+        }
+        let legacy_bytes = legacy_stdout.as_deref().map(normalise);
+        let arena_bytes = arena_stdout.as_deref().map(normalise);
+        if legacy_bytes != arena_bytes {
+            failures.push(format!(
+                "{rel}: direct executable stdout mismatch legacy={:?} arena={:?}",
+                legacy_bytes.as_deref().map(String::from_utf8_lossy),
+                arena_bytes.as_deref().map(String::from_utf8_lossy)
+            ));
+        }
+    }
+    if paired_results.len() % 2 != 0 {
+        failures.push("internal harness produced an incomplete legacy/arena pair".to_string());
     }
 
     assert!(
@@ -508,10 +598,13 @@ fn e2e_option_result_capstones_run_on_arena_match_legacy_captures() {
     for (idx, (stem, golden)) in cases.iter().enumerate() {
         let source = format!("tests/m1_capstones/{}.sha", stem);
         let expected_path = root.join("tests/m1_capstones").join(golden);
-        let expected = normalise(
-            &fs::read(&expected_path)
-                .unwrap_or_else(|e| panic!("capstone golden {} is required: {}", expected_path.display(), e)),
-        );
+        let expected = normalise(&fs::read(&expected_path).unwrap_or_else(|e| {
+            panic!(
+                "capstone golden {} is required: {}",
+                expected_path.display(),
+                e
+            )
+        }));
         let result = run_cell(&root, &exe, &tmp, &source, 9_500 + idx, true);
         let actual = normalise(result.program_stdout.as_deref().unwrap_or_default());
 
@@ -596,17 +689,14 @@ fn e2e_instrument_sees_its_own_failure_modes() {
             false,
             Class::PreGate,
         ),
-        (
-            "tests/e2e/fixtures/parse_error.sha",
-            true,
-            Class::PreGate,
-        ),
+        ("tests/e2e/fixtures/parse_error.sha", true, Class::PreGate),
     ];
 
     for (idx, (rel, arena, want)) in cases.into_iter().enumerate() {
         let res = run_cell(&root, &exe, &tmp, rel, 8_000 + idx, arena);
         assert_eq!(
-            res.class, want,
+            res.class,
+            want,
             "instrument mis-classified {} on the {} path: wanted {}, got {} (exit {}) {}",
             rel,
             if arena { "arena" } else { "legacy" },
@@ -674,11 +764,22 @@ fn e2e_pinned_defects_still_reproduce() {
         // which checks their actual stdout against the E19 executable captures.
         // The legacy CLI path still stops before the gate (PRE-GATE), so those two
         // rows remain pinned separately as a frontend/pipeline integration gap.
-        ("tests/m1_capstones/capstone1_opt_some_30.sha", false, "DEBT-E2E-02-LEGACY", Class::PreGate, None),
-        ("tests/m1_capstones/capstone_e19_06_full.sha", false, "DEBT-E2E-02-LEGACY", Class::PreGate, None),
+        (
+            "tests/m1_capstones/capstone1_opt_some_30.sha",
+            false,
+            "DEBT-E2E-02-LEGACY",
+            Class::PreGate,
+            None,
+        ),
+        (
+            "tests/m1_capstones/capstone_e19_06_full.sha",
+            false,
+            "DEBT-E2E-02-LEGACY",
+            Class::PreGate,
+            None,
+        ),
         // DEBT-E2E-03 is fixed: parse-error sources must stop before the gate.
         // The permanent regression is e2e_parse_errors_are_rejected_before_gate.
-
     ];
 
     let mut mismatched: Vec<String> = Vec::new();
@@ -746,9 +847,7 @@ fn e2e_defect_promotion_check() {
     {
         let rel = format!("tests/m1_capstones/{}.sha", stem);
         let expected_path = root.join("tests/m1_capstones").join(golden);
-        let expected = normalise(
-            &fs::read(&expected_path).expect("E19 executable capture"),
-        );
+        let expected = normalise(&fs::read(&expected_path).expect("E19 executable capture"));
         let res = run_cell(&root, &exe, &tmp, &rel, 6_000 + idx, true);
         let got = normalise(res.program_stdout.as_deref().unwrap_or_default());
         if res.class != Class::CleanRun || got != expected {
@@ -785,7 +884,14 @@ fn e2e_defect_promotion_check() {
 
     // A source that does not parse must not reach an executable at all.
     for (idx, arena) in [true, false].into_iter().enumerate() {
-        let res = run_cell(&root, &exe, &tmp, "tests/e2e/fixtures/parse_error.sha", 6_500 + idx, arena);
+        let res = run_cell(
+            &root,
+            &exe,
+            &tmp,
+            "tests/e2e/fixtures/parse_error.sha",
+            6_500 + idx,
+            arena,
+        );
         if res.class == Class::CleanRun || res.program_stdout.is_some() {
             still_broken.push(format!(
                 "parse_error.sha [{}]: must not produce a runnable program, got {}",
@@ -829,7 +935,10 @@ fn e2e_full_sweep_record() {
 
     for arena in [true, false] {
         let label = if arena { "arena" } else { "legacy" };
-        let out_path = root.join("target").join("e2e-sweep").join(format!("record_{}.txt", label));
+        let out_path = root
+            .join("target")
+            .join("e2e-sweep")
+            .join(format!("record_{}.txt", label));
         if out_path.exists() {
             fs::remove_file(&out_path).expect("clear previous record");
         }
@@ -841,8 +950,15 @@ fn e2e_full_sweep_record() {
         let mut hist: Vec<(Class, usize)> = Vec::new();
         for (idx, rel) in files.iter().enumerate() {
             let res = run_cell(&root, &exe, &tmp, rel, idx, arena);
-            writeln!(out, "{}|{}|{}|{}", rel, res.class.label(), res.exit, res.detail)
-                .expect("append record line");
+            writeln!(
+                out,
+                "{}|{}|{}|{}",
+                rel,
+                res.class.label(),
+                res.exit,
+                res.detail
+            )
+            .expect("append record line");
             // Flush per line: a kill must leave usable data.
             out.flush().expect("flush record line");
             match hist.iter_mut().find(|(c, _)| *c == res.class) {
@@ -867,4 +983,173 @@ fn e2e_full_sweep_record() {
                 .join(" ")
         );
     }
+}
+
+/// Build the exact 146-file SH-UNI01 runtime corpus deterministically.
+fn sh_uni01_runtime_corpus(root: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    for directory in ["compiler", "src/stdlib", "tests/ast_100"] {
+        let base = root.join(directory);
+        for entry in fs::read_dir(&base)
+            .unwrap_or_else(|e| panic!("cannot read corpus directory {}: {e}", base.display()))
+        {
+            let path = entry.expect("read corpus directory entry").path();
+            if path.is_file() && path.extension().is_some_and(|ext| ext == "sha") {
+                let relative = path
+                    .strip_prefix(root)
+                    .expect("corpus path under repository");
+                files.push(relative.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    files.sort();
+    assert_eq!(
+        files.len(),
+        146,
+        "SH-UNI01 corpus membership changed; re-ratify the measured corpus before comparing"
+    );
+    files
+}
+
+fn hex_bytes(bytes: Option<&[u8]>) -> String {
+    match bytes {
+        Some(bytes) => bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+        None => "<none>".to_string(),
+    }
+}
+
+/// G3 paired runtime sweep for the same 146-file decision corpus measured by SH-UNI01.
+/// Run with SHAHIN_UNI01_N=12 for a bounded first tranche, or 0 for all 146.
+/// Writes one durable row per source after both routes have completed.
+#[test]
+#[ignore]
+fn e2e_sh_uni01_runtime_parity_146() {
+    let root = repo_root();
+    let exe = shahin_exe();
+    let tmp = work_root(&root);
+    let files = sh_uni01_runtime_corpus(&root);
+    let limit = std::env::var("SHAHIN_UNI01_N")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(12);
+    let start = std::env::var("SHAHIN_UNI01_START")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(files.len());
+    let end = if limit == 0 {
+        files.len()
+    } else {
+        start.saturating_add(limit).min(files.len())
+    };
+    let selected: Vec<_> = files[start..end].iter().collect();
+
+    let out_path = root.join(format!(
+        "target/e2e-sweep/sh_uni01_runtime_parity_146_{start:03}_{end:03}.txt"
+    ));
+    let mut out = BufWriter::new(
+        fs::File::create(&out_path)
+            .unwrap_or_else(|e| panic!("create {}: {e}", out_path.display())),
+    );
+    let mut mismatches = Vec::new();
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+
+    for (index, relative) in selected.iter().enumerate() {
+        let cell_index = 20_000 + start + index;
+        let legacy = run_cell(&root, &exe, &tmp, relative, cell_index, false);
+        let arena = run_cell(&root, &exe, &tmp, relative, cell_index, true);
+        let legacy_stdout = legacy.program_stdout.as_deref().map(normalise);
+        let arena_stdout = arena.program_stdout.as_deref().map(normalise);
+        let verdict_equal = legacy.class == arena.class;
+        let exit_equal = legacy.exit == arena.exit;
+        let output_equal = legacy_stdout == arena_stdout;
+        let parity = verdict_equal && exit_equal && output_equal;
+        let category = format!(
+            "legacy-{}__arena-{}__{}",
+            legacy.class.label(),
+            arena.class.label(),
+            if parity { "MATCH" } else { "MISMATCH" }
+        );
+        *counts.entry(category.clone()).or_default() += 1;
+
+        writeln!(
+            out,
+            "{}|{}|{}|{}|{}|{}|{}|{}",
+            relative,
+            legacy.class.label(),
+            legacy.exit,
+            arena.class.label(),
+            arena.exit,
+            hex_bytes(legacy_stdout.as_deref()),
+            hex_bytes(arena_stdout.as_deref()),
+            if parity { "MATCH" } else { "MISMATCH" }
+        )
+        .expect("write paired runtime record");
+        out.flush().expect("flush paired runtime record");
+
+        if !parity {
+            mismatches.push(format!(
+                "{}: verdict {} vs {}, exit {} vs {}, stdout_equal={}",
+                relative,
+                legacy.class.label(),
+                arena.class.label(),
+                legacy.exit,
+                arena.exit,
+                output_equal
+            ));
+        }
+    }
+
+    eprintln!(
+        "SH-UNI01 G3 paired sweep: selected={} corpus={} mismatches={} histogram={:?} record={}",
+        selected.len(),
+        files.len(),
+        mismatches.len(),
+        counts,
+        out_path.display()
+    );
+    assert!(
+        mismatches.is_empty(),
+        "SH-UNI01 G3 runtime parity mismatches ({}):\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+}
+
+/// AO-OWNERSHIP-IF-RETURN-JOIN-01 / AO-BRANCH-JOIN-02 — the branch join must not
+/// lose a state that is reachable, and must not add one that is not.
+/// The return in the then-branch consumes the parameter only on that path; the
+/// fallthrough path still owns it and returns it. This cell used to pin the Arena
+/// false rejection (`Class::PreGate`) and said to promote the fixture to
+/// `SMOKE_CELLS` when the rejection was fixed — that happened with the region-flow
+/// model in `src/ownership_pass.rs`, so the fixture is now a smoke cell and this
+/// guard states the contract positively instead of pinning the absence.
+#[test]
+fn e2e_arena_if_return_join_parity_is_guarded() {
+    let root = repo_root();
+    let exe = shahin_exe();
+    let tmp = work_root(&root);
+    let source = "tests/e2e/fixtures/ownership_if_return_join.sha";
+
+    let legacy = run_cell(&root, &exe, &tmp, source, 21_100, false);
+    let legacy_stdout = normalise(legacy.program_stdout.as_deref().unwrap_or_default());
+    assert_eq!(
+        legacy.class,
+        Class::CleanRun,
+        "the reference Legacy path must keep accepting the valid branch-local move"
+    );
+    assert_eq!(legacy_stdout, "مرحبا\n".as_bytes().to_vec());
+
+    let arena = run_cell(&root, &exe, &tmp, source, 21_101, true);
+    let arena_stdout = normalise(arena.program_stdout.as_deref().unwrap_or_default());
+    assert_eq!(
+        arena.class,
+        Class::CleanRun,
+        "AO-BRANCH-JOIN-02: a move that only happens on the path that left must not reach the fallthrough state — {:?}",
+        arena.detail
+    );
+    assert_eq!(
+        arena_stdout, legacy_stdout,
+        "both routes must print the same characters"
+    );
 }

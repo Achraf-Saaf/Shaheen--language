@@ -1921,8 +1921,17 @@ fn a_string_field_read_into_a_named_local_is_a_move_and_is_accepted() {
 
     assert_eq!(report.dblfree_violation_count, 0);
     assert_eq!(report.dblfree_gap_count, 0);
-    // `اطبع(ل)` is an indirect call: the passing handle is coverage only.
-    assert_eq!(report.dblfree_unanchored_count, 1);
+    // `اطبع(ل)` reaches `print_str`, which only reads the handle's bytes
+    // (`printf` + null guard in `src/qamar/runtime.c`), frees nothing and
+    // retains nothing. The site is judged evidence, not coverage-only.
+    assert_eq!(
+        report.dblfree_unanchored_count, 0,
+        "a read-only print handle is no longer an unanchored site"
+    );
+    assert_eq!(
+        report.dblfree_sites_checked, 3,
+        "the print access stays among the examined sites"
+    );
 }
 
 /// A string ELEMENT read hands the binding a fresh duplicate (the array keeps

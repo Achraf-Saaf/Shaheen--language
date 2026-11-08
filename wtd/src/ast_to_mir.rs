@@ -93,6 +93,12 @@ pub struct AstToMir<'a> {
     definitely_moved_locals: HashSet<LocalId>,
     /// Move data for field-level partial move tracking
     move_data: MoveData,
+    /// CONTRACT-133 (#133, decisions D-6/D-8): stores through a reference,
+    /// recorded as FACTS while lowering. This route used to emit no ownership
+    /// verdict at all for `*س = 9` through a `&عدد` parameter, so the same
+    /// program the arena route refused was compiled and run here. Lowering now
+    /// records the fact on both routes and `OwnershipForward` decides.
+    deref_store_facts: Vec<crate::mir::MirDerefStoreFact>,
     /// Required instantiations for monomorphization: اسم الدالة -> قائمة الأنواع
     pub required_instantiations: HashMap<String, HashSet<Vec<ShahinType>>>,
     /// Generic function statements: اسم الدالة -> AST
@@ -248,6 +254,7 @@ impl<'a> AstToMir<'a> {
             moved_locals: HashSet::new(),
             definitely_moved_locals: HashSet::new(),
             move_data: MoveData::new(),
+            deref_store_facts: Vec::new(),
             required_instantiations: HashMap::new(),
             generic_functions: HashMap::new(),
             generic_methods: HashMap::new(),
@@ -2128,15 +2135,20 @@ impl<'a> AstToMir<'a> {
         // free). `Pointer` is the raw `مؤشر` address value (spec 04_ownership.md
         // §3.6): Copy, aliases freely, and is never destroyed by the scope sweep;
         // owned storage is released explicitly through the allocator API.
-        if type_str.starts_with("&????? ")
-            || type_str.starts_with("&? ")
+        // AO-REF-MUT-PREFIX-SLICE-01 (see semantic/mod.rs string_to_type):
+        // `&متحرك ` is 12 BYTES (`&`=1 + م=2 + ت=2 + ح=2 + ر=2 + ك=2 + space=1).
+        // The old literals `"&????? "` (7 bytes) and `"&? "` (3 bytes) were
+        // corruption artifacts — question marks standing in for lost Arabic
+        // text — and slicing by them left a residue (`تحرك عدد`/`متحرك عدد`),
+        // so the inner type failed to resolve and a MUTABLE borrow was
+        // misclassified as shared, refusing every legal write through it.
+        let mut_ref_prefix = format!("&{} ", "متحرك");
+        if type_str.starts_with(&mut_ref_prefix)
             || type_str.starts_with("&mut ")
         {
-            let is_mut = type_str.starts_with("&mut ");
-            let inner_str = if type_str.starts_with("&????? ") {
-                &type_str["&????? ".len()..]
-            } else if type_str.starts_with("&? ") {
-                &type_str["&? ".len()..]
+            let is_mut = true;
+            let inner_str = if type_str.starts_with(&mut_ref_prefix) {
+                &type_str[mut_ref_prefix.len()..]
             } else {
                 &type_str["&mut ".len()..]
             };
@@ -2728,6 +2740,10 @@ impl<'a> AstToMir<'a> {
                 b.terminator = Terminator::Return { value: None };
             }
         }
+
+        // CONTRACT-133 (#133): hand the collected deref-store facts to the gate.
+        // Lowering produced them; it does not rule on them.
+        mir.deref_store_facts = std::mem::take(&mut self.deref_store_facts);
 
         mir
     }
@@ -6052,6 +6068,42 @@ impl<'a> AstToMir<'a> {
         ShahinType::Number
     }
 
+    /// CONTRACT-133 (#133, decisions D-6/D-8): record — as a FACT — that a
+    /// store through a reference is about to be lowered. The verdict belongs to
+    /// `OwnershipForward`; lowering must not issue one (this route used to issue
+    /// none at all, and the arena route issued one of its own, so the same
+    /// program had two different answers).
+    fn record_deref_store_fact(
+        &mut self,
+        ptr_expr: &dyn Expression,
+        mir: &MirFunction,
+        block: BlockId,
+    ) {
+        let Some((ptr_place, ptr_ty)) = self.resolve_lvalue_place(ptr_expr, mir) else {
+            return;
+        };
+        let Some(kind) = self.semantic.types.get(ptr_ty.0) else {
+            return;
+        };
+        let (referent_ty, is_mut, is_raw_pointer) = match kind {
+            crate::semantic_arena::ArenaTypeKind::Ref(inner, mutable) => (*inner, *mutable, false),
+            crate::semantic_arena::ArenaTypeKind::Pointer(inner) => (*inner, false, true),
+            _ => return,
+        };
+        let statement = mir
+            .blocks
+            .get(block)
+            .map(|b| b.instructions.len())
+            .unwrap_or(0);
+        self.deref_store_facts.push(crate::mir::MirDerefStoreFact {
+            ptr_place,
+            referent_ty,
+            is_mut,
+            is_raw_pointer,
+            location: Location { block, statement },
+        });
+    }
+
     /// Resolve a pure lvalue expression (`ident` or a `a.b.c` field chain) to
     /// the MIR place it names, WITHOUT emitting any read. Used by the
     /// assignment lowering, which must store into the named place rather than
@@ -6765,11 +6817,46 @@ impl<'a> AstToMir<'a> {
         mir.add_local(var_type, Mutability::Mutable, None);
         let result_place = Place::local_only(result_local_id);
 
+        // AO-LEGACY-MATCH-VARIANT-PATTERN-01: a bare identifier arm is a
+        // binding pattern, which in this lowering is an unconditional match.
+        // When the scrutinee is a by-name enum and the identifier is one of
+        // its variants, the programmer means the variant, not a catch-all.
+        // Resolving it here keeps `طابق الدور { مدير => … موظف => … }` from
+        // silently turning the first arm into a wildcard and every later arm
+        // into dead code.
+        let scrutinee_enum: Option<(String, Vec<String>)> = match &val_op {
+            Operand::Copy(ty, _) | Operand::Move(ty, _) | Operand::Constant(ty, _) => {
+                self.type_of(*ty).and_then(|ty| match ty {
+                    ShahinType::Enum(name, variants) => {
+                        Some((name.clone(), variants.iter().map(|v| v.name.clone()).collect()))
+                    }
+                    _ => None,
+                })
+            }
+        };
+
         for arm in &match_expr.arms {
+            let resolved_pattern: std::borrow::Cow<'_, Pattern> = match &arm.pattern {
+                Pattern::Binding(name)
+                    if scrutinee_enum
+                        .as_ref()
+                        .is_some_and(|(_, variants)| variants.iter().any(|v| v == name)) =>
+                {
+                    let enum_name = scrutinee_enum
+                        .as_ref()
+                        .map(|(name, _)| name.clone())
+                        .unwrap_or_default();
+                    std::borrow::Cow::Owned(Pattern::EnumUnit {
+                        enum_name,
+                        variant: name.clone(),
+                    })
+                }
+                other => std::borrow::Cow::Borrowed(other),
+            };
             let arm_body_block = mir.add_block();
             let next_eval_block = mir.add_block();
 
-            match &arm.pattern {
+            match resolved_pattern.as_ref() {
                 Pattern::Wildcard => {
                     if let Some(b) = mir.blocks.get_mut(current_eval_block) {
                         b.terminator = Terminator::Goto(arm_body_block);
@@ -7797,6 +7884,7 @@ impl<'a> AstToMir<'a> {
                 if let Some((dest_place, _)) =
                     self.resolve_lvalue_place(deref_expr.expression.as_ref(), mir)
                 {
+                    self.record_deref_store_fact(deref_expr.expression.as_ref(), mir, block);
                     let (right_op, b2) = self.lower_expression(infix.right.as_ref(), mir, block);
                     let mut dest_place = dest_place;
                     if let Place::Local { projection, .. } = &mut dest_place {
@@ -7818,6 +7906,7 @@ impl<'a> AstToMir<'a> {
                     if let Some((dest_place, _)) =
                         self.resolve_lvalue_place(prefix.right.as_ref(), mir)
                     {
+                        self.record_deref_store_fact(prefix.right.as_ref(), mir, block);
                         let (right_op, b2) =
                             self.lower_expression(infix.right.as_ref(), mir, block);
                         let mut dest_place = dest_place;
@@ -9804,6 +9893,61 @@ impl<'a> AstToMir<'a> {
         }
     }
 
+    /// Sibling owners a projected escape leaves behind (AO-LEGACY-PROJ-SIBLING-LEAK-01).
+    ///
+    /// The scope/return sweep used to exclude the *whole* root local whenever the
+    /// escaping operand was a projected place (`ارجع ه.س`), so every other owned
+    /// field of that aggregate left the frame without being destroyed — a silent
+    /// destruction loss. Measured on the same source: the arena path emitted 3–5
+    /// `shahin_free` sites (sibling destroyed) while this path emitted 1 (the
+    /// caller's release of the returned field only), and the sibling leaked on
+    /// every call.
+    ///
+    /// The escape transfers exactly the field on the path. The off-path owners
+    /// still belong to this frame and must be destroyed. Walking the path also
+    /// covers nested fields: at each level, the off-path owned fields are
+    /// collected. A field that was already moved out is null at that field after
+    /// the move, and field drops are null-guarded, so destroying it again is a
+    /// no-op rather than a double free.
+    ///
+    /// Returns `None` (the caller then keeps today's whole-root exclusion) when a
+    /// step is not a field projection or a layout is not registered, so an
+    /// unanalysable shape is never mis-destroyed.
+    fn projected_escape_siblings(
+        &self,
+        root: &ShahinType,
+        local_id: LocalId,
+        projection: &[Projection],
+    ) -> Option<Vec<Place>> {
+        let mut out: Vec<Place> = Vec::new();
+        let mut prefix: Vec<Projection> = Vec::new();
+        let mut ty = root.clone();
+        for step in projection {
+            let Projection::Field(index) = step else {
+                return None;
+            };
+            let ShahinType::Struct(_, fields) = &ty else {
+                return None;
+            };
+            let escaped = *index as usize;
+            let (_, escaped_ty) = fields.get(escaped)?;
+            for (ordinal, (_, field_ty)) in fields.iter().enumerate() {
+                if ordinal == escaped || !self.type_needs_drop(field_ty) {
+                    continue;
+                }
+                let mut path = prefix.clone();
+                path.push(Projection::Field(ordinal as FieldId));
+                out.push(Place::Local {
+                    local: local_id,
+                    projection: path,
+                });
+            }
+            prefix.push(Projection::Field(escaped as FieldId));
+            ty = escaped_ty.clone();
+        }
+        Some(out)
+    }
+
     /// Helper to drop all active locals in a function, usually called before Return.
     fn drop_all_active_locals(
         &self,
@@ -9817,6 +9961,32 @@ impl<'a> AstToMir<'a> {
         // here. Maybe-initialized cases remain visible to drop elaboration rather
         // than being guessed initialized.
         let initialized = definitely_initialized_locals_at_block_end(mir, block);
+
+        // A projected escape (`ارجع ه.س`) excludes its root from the whole-local
+        // sweep below — the escaped field is the caller's now — but the root's
+        // other owned fields still die in this frame. Plan those destructions
+        // before `mir.blocks` is borrowed mutably.
+        let escape_siblings: Option<Vec<Place>> = match exclude {
+            Some(Operand::Copy(_, place) | Operand::Move(_, place))
+                if !place.projection().is_empty() =>
+            {
+                let local = place.local();
+                // Parameters are caller memory: this frame owns none of their
+                // fields, exactly like the `local_id >= mir.param_count` rule for
+                // whole locals below.
+                if local >= mir.param_count && initialized.contains(&local) {
+                    mir.locals
+                        .get(local)
+                        .and_then(|decl| self.type_of(decl.ty))
+                        .and_then(|ty| {
+                            self.projected_escape_siblings(&ty, local, place.projection())
+                        })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
         let locals_to_drop: HashSet<usize> = (0..self.next_local_id)
             .rev()
             .filter(|&local_id| {
@@ -9858,6 +10028,21 @@ impl<'a> AstToMir<'a> {
                         Place::local_only(local_id),
                         crate::mir::DROP_ID_UNASSIGNED,
                     ));
+                }
+                // AO-LEGACY-PROJ-SIBLING-LEAK-01: the excluded root keeps its
+                // non-escaping owned fields alive only until this exit, so
+                // destroy them here — after the whole-local drops above and
+                // before the root's storage dies, in reverse field order (LIFO,
+                // the same rule the whole-local sweep follows).
+                if let Some(places) = &escape_siblings {
+                    if places.first().map_or(false, |place| place.local() == local_id) {
+                        for place in places.iter().rev() {
+                            b.push_instruction(Instruction::Drop(
+                                place.clone(),
+                                crate::mir::DROP_ID_UNASSIGNED,
+                            ));
+                        }
+                    }
                 }
                 b.push_instruction(Instruction::StorageDead(local_id));
             }

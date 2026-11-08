@@ -142,6 +142,70 @@ pub enum ShahinType {
     Unknown,             // غير معروف
 }
 
+/// AO-LEGACY-PATTERN-BINDING-LOST-01 — one source of truth for the builtin
+/// option/result name families used while binding pattern arms.
+///
+/// The parser spells `بعض(ص)`/`لا_شئ` with `enum_name:"خيار"` and `نجاح(ق)`/`فشل(خ)`
+/// with `نتيجه` (`parser.rs`), while this layer can carry the same value as
+/// `Optional(inner)`, as `Generic("خيار", [T])`, or as an instantiated
+/// `Enum("نتيجة<عدد, نص>", ..)` — including the hamza spelling the type table
+/// uses. Comparing only the raw strings rejected 6 valid arms as
+/// "نمط التعداد 'نتيجه' لا يتطابق مع النوع المطبوق 'نتيجة'". The accepted
+/// spellings are the same sets `arena_to_mir.rs` (`builtin_variant_discriminant`)
+/// and `match_checker.rs` apply on the arena path.
+fn type_base_name(name: &str) -> &str {
+    name.split('<').next().unwrap_or(name).trim()
+}
+
+fn is_builtin_option_name(name: &str) -> bool {
+    matches!(
+        type_base_name(name),
+        "خيار" | "اختياري" | "option" | "Option"
+    )
+}
+
+fn is_builtin_result_name(name: &str) -> bool {
+    matches!(
+        type_base_name(name),
+        "نتيجه" | "نتيجة" | "result" | "Result"
+    )
+}
+
+/// The type an `اذا دع` (if-let) binding sees, under the rule the arena path
+/// already documents (IFLET-01): `خيار<T>` narrows to `T`, `نتيجه<T, _>` narrows
+/// to `T`, an unresolved type stays unresolved, and anything else is not a
+/// bindable option/result shape. `Err(())` is the caller's signal to reject
+/// rather than to bind the whole value — binding a non-option would silently
+/// accept `اذا دع س = 5`.
+fn narrowed_iflet_type(t: &ShahinType) -> Result<Option<ShahinType>, ()> {
+    match t {
+        ShahinType::Optional(inner) => Ok(Some((**inner).clone())),
+        ShahinType::Unknown | ShahinType::TypeVar(_) => Ok(None),
+        ShahinType::Generic(base, params) if is_builtin_result_name(base) => {
+            Ok(params.first().cloned())
+        }
+        ShahinType::Generic(base, params) if is_builtin_option_name(base) => {
+            Ok(params.first().cloned())
+        }
+        ShahinType::Enum(name, variants) if is_builtin_result_name(name) => variants
+            .iter()
+            .find(|v| matches!(v.name.as_str(), "نجاح" | "نجحت" | "ok" | "Ok" | "success"))
+            .and_then(|v| v.fields.first())
+            .map(|(_, ty)| Ok(Some(ty.clone())))
+            .unwrap_or(Ok(None)),
+        // A user enum is not an option/result; a registered builtin enum without
+        // a recognizable success payload still narrows to "unknown" rather than
+        // inventing a type.
+        ShahinType::Enum(name, variants) if is_builtin_option_name(name) => variants
+            .iter()
+            .find(|v| matches!(v.name.as_str(), "بعض" | "some" | "Some"))
+            .and_then(|v| v.fields.first())
+            .map(|(_, ty)| Ok(Some(ty.clone())))
+            .unwrap_or(Ok(None)),
+        _ => Err(()),
+    }
+}
+
 /// RC2 (spec/03_operators.md §3.1): الفئة العددية المسموحة لمشغّل `+`.
 /// مطابقة تماماً لتعريف `ArenaTypeKind::is_numeric` في المسار الثاني.
 fn is_numeric_for_add(ty: &ShahinType) -> bool {
@@ -1030,6 +1094,17 @@ pub struct SemanticAnalyzer {
     stdlib_unsupported: Option<HashSet<String>>,
     /// تتبع الاستيرادات للدوائر
     import_stack: Vec<String>,
+    /// D-5 / #85: the explicit import root — the directory of the file being
+    /// compiled. `None` keeps the legacy CWD-first rules (library callers that
+    /// never set it behave exactly as before).
+    import_base: Option<std::path::PathBuf>,
+    /// AO-SEMANTIC-FABRICATED-SPAN-01 (D-3): the injected source text registry.
+    /// When present, AST `SourceSpan`s (byte offsets) resolve to real
+    /// (line, column) for diagnostics. When absent — every library caller that
+    /// never supplies text — diagnostics carry NO position, which is honest;
+    /// fabricating `(current_line, 1)` at the display root was the defect
+    /// (contract D-3 §4 forbids a invented location).
+    span_source: Option<std::rc::Rc<crate::source_manager::SourceManager>>,
     /// تخزين برامج الملفات المستوردة لتوليد الكود
     pub imported_programs: Vec<crate::ast::Program>,
     /// تتبع الرموز العامة (العامة) للتحكم في الرؤية عند الاستيراد
@@ -1041,6 +1116,8 @@ pub struct SemanticAnalyzer {
     // I11.0.5 Phase 4.4B.2.3: Removed custom_destructors - now stored in SemanticArena only
     /// اسم الدالة -> مجموعة قائمة الأنواع الملموسة (Concrete Types) المطلوبة للمونومورفيزم
     required_instantiations: HashMap<String, HashSet<Vec<ShahinType>>>,
+    /// Hard, non-bypassable generic call soundness failures (including under --force).
+    generic_soundness_failed: bool,
 
     // ==================== نظام الملكية والمراجع (Ownership) ====================
     ownership: OwnershipSystem,
@@ -1290,6 +1367,7 @@ impl SemanticAnalyzer {
             pending_generic_enums: Vec::new(),
             pre_registered_functions: std::collections::HashSet::new(),
             required_instantiations: HashMap::new(),
+            generic_soundness_failed: false,
             type_bounds: HashMap::new(),
             canonical_type_bounds: HashMap::new(),
             // Store instantiated generic struct types for MIR generation (legacy String-based)
@@ -1328,6 +1406,8 @@ impl SemanticAnalyzer {
             stdlib_header: String::new(),
             stdlib_unsupported: None,
             import_stack: Vec::new(),
+            import_base: None,
+            span_source: None,
             imported_programs: Vec::new(),
             public_symbols: HashSet::new(),
             discovered_functions: Vec::new(),
@@ -1473,6 +1553,51 @@ impl SemanticAnalyzer {
         let mut analyzer = Self::new();
         analyzer.stdlib_header = stdlib_header;
         analyzer
+    }
+
+    /// AO-SEMANTIC-FABRICATED-SPAN-01 (D-3) step 1: attach the source text
+    /// registry so node spans can be resolved to real (line, column). Callers
+    /// that own the exact text the parser was created with (the CLI legacy
+    /// route, mirroring `CliSpanResolver` at `main.rs:1310`) supply it;
+    /// everyone else keeps the honest no-position behaviour.
+    pub fn with_span_source(
+        mut self,
+        span_source: std::rc::Rc<crate::source_manager::SourceManager>,
+    ) -> Self {
+        self.span_source = Some(span_source);
+        self
+    }
+
+    /// Resolve an AST node's byte span to a real diagnostic `Span` (1-based
+    /// line/column via `SourceManager` — the single byte→position authority).
+    /// Returns `None` when no manager is injected or the span does not belong
+    /// to a registered file; an absent position is honest, an invented one is
+    /// the defect this closes.
+    pub fn span_of(&self, ss: &crate::source_manager::SourceSpan) -> Option<Span> {
+        let sm = self.span_source.as_ref()?;
+        if *ss == crate::source_manager::SourceSpan::UNKNOWN {
+            // The sentinel must never reach display (source_manager.rs:88-94).
+            return None;
+        }
+        let file = sm.get(ss.file)?;
+        let start = file.line_col(ss.start)?;
+        let end = file.line_col(ss.end).unwrap_or(start);
+        Some(Span {
+            start: Position {
+                line: start.line as usize,
+                column: start.column as usize,
+            },
+            end: Position {
+                line: end.line as usize,
+                column: end.column as usize,
+            },
+        })
+    }
+
+    /// Whether a generic call violated an explicit type/arity contract.
+    /// The CLI treats this as a hard code-generation barrier even with --force.
+    pub fn has_generic_soundness_errors(&self) -> bool {
+        self.generic_soundness_failed
     }
 
     // إضافة السمات القياسية (Debug, Clone, Copy)
@@ -2213,7 +2338,16 @@ impl SemanticAnalyzer {
             let (inner_name, is_mutable) = if rest.starts_with("mut ") {
                 (rest[4..].trim(), true)
             } else if rest.starts_with("متحرك ") {
-                (rest[10..].trim(), true) // "متحرك " is 12 bytes in UTF-8 (6 chars), but let's be careful
+                // AO-REF-MUT-PREFIX-SLICE-01: `"متحرك ".len()` is 11 BYTES
+                // (م=2، ت=2، ح=2، ر=2، ك=2، مسافة=1)، وليس 10. قصّ 10 بايتات
+                // كان يفصل بين الـ"م" والـ"ك" ويترك مسافة زائدة، فكان
+                // `string_to_type(" عدد")` يعيد Unknown، و`&متحرك عدد` كان
+                // يُصنّف مرجعاً مشتركاً (is_mutable=false) — وكل كتابة عبره
+                // تُرفض خطأً. (مقيس 2026-11-06 على
+                // `.temp/dbg_mut.sha` بالمسار القديم.)
+                (rest["متحرك ".len()..].trim(), true)
+            } else if rest.starts_with("متحرك") {
+                (rest["متحرك".len()..].trim(), true)
             } else {
                 (rest, false)
             };
@@ -2482,8 +2616,13 @@ impl SemanticAnalyzer {
     fn add_error(&mut self, message: String, span: Option<Span>, error_type: SemanticErrorType) {
         use crate::diagnostic::DiagnosticBuilder;
 
-        let span = span.unwrap_or_else(|| Span::new(self.current_line, 1));
-
+        // AO-SEMANTIC-FABRICATED-SPAN-01 (D-3 steps 2-3): the old root turned an
+        // absent position into `Span::new(self.current_line, 1)` — the exact
+        // invented location contract D-3 §4 forbids, and doubly false because
+        // `current_line` only advances in the top-level declaration loops.
+        // An absent position now stays absent (the renderer handles
+        // `primary_span: None`, `diagnostic_renderer.rs:137`); real positions
+        // arrive via `span_of(&node.span)` from callers that hold the node.
         let error_code = match error_type {
             SemanticErrorType::UndefinedVariable => error_codes::SEM_UNDEFINED_VARIABLE,
             SemanticErrorType::AlreadyDefined => error_codes::SEM_ALREADY_DEFINED,
@@ -2511,20 +2650,22 @@ impl SemanticAnalyzer {
             SemanticErrorType::Other(_) => error_codes::SEM_INVALID_OPERATION,
         };
 
-        let diagnostic = DiagnosticBuilder::new(error_code, message)
-            .primary_span(span)
-            .build();
-
-        self.diagnostics.emit(diagnostic);
+        let mut builder = DiagnosticBuilder::new(error_code, message);
+        if let Some(span) = span {
+            builder = builder.primary_span(span);
+        }
+        self.diagnostics.emit(builder.build());
     }
 
     fn add_ownership_error(&mut self, message: String, code: ErrorCode, span: Option<Span>) {
         use crate::diagnostic::DiagnosticBuilder;
-        let span = span.unwrap_or_else(|| Span::new(self.current_line, 1));
-        let diagnostic = DiagnosticBuilder::new(code, message)
-            .primary_span(span)
-            .build();
-        self.diagnostics.emit(diagnostic);
+        // AO-SEMANTIC-FABRICATED-SPAN-01: no invented `(current_line, 1)`;
+        // absent stays absent.
+        let mut builder = DiagnosticBuilder::new(code, message);
+        if let Some(span) = span {
+            builder = builder.primary_span(span);
+        }
+        self.diagnostics.emit(builder.build());
     }
 
     fn current_scope(&mut self) -> &mut Scope {
@@ -2563,15 +2704,15 @@ impl SemanticAnalyzer {
         _borrower_name: String,
         borrow_kind: BorrowKind,
     ) -> Result<(), String> {
-        // استخدام نظام الملكية الرسمي
-        let span = Span::new(self.current_line, 1);
-
+        // استخدام نظام الملكية الرسمي — ميت: لا مستدعٍ في src/ أو tests/ (grep شامل)
+        let _dead_span = Span::new(0, 0); // ← sentinel صادق: كتابات دفاتر لا عرض
+        
         // Get or create LocalId for the owner
         let local_id = self.local_id_for(owner_name).unwrap_or(self.next_local_id);
 
         match self
             .ownership
-            .borrow(local_id, owner_name, borrow_kind, span)
+            .borrow(local_id, owner_name, borrow_kind, _dead_span)
         {
             Ok(_) => Ok(()),
             Err(e) => Err(format!("{}: {:?}", e, owner_name)),
@@ -2721,7 +2862,9 @@ impl SemanticAnalyzer {
 
     /// نقل المتغير - نستخدم OwnershipSystem الرسمي
     pub fn move_variable(&mut self, name: &str) {
-        let span = Span::new(self.current_line, 1);
+        // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): dead method — no callers anywhere.
+        let _dead_span = Span::new(0, 0); // ← sentinel صادق: كتابات دفاتر لا عرض
+        
         let local_id = self.get_or_create_local_id(name);
 
         // Mark as moved directly — the destination tracking is handled by
@@ -2733,7 +2876,7 @@ impl SemanticAnalyzer {
         let _ = self.ownership.move_variable(
             local_id,
             local_id,
-            crate::ownership::Location::from_span(&span),
+            crate::ownership::Location::from_span(&_dead_span),
         );
     }
 
@@ -3603,7 +3746,10 @@ impl SemanticAnalyzer {
         }
 
         // 3. Validate the entire program ownership state
-        let final_span = crate::ast::Span::new(self.current_line, 0);
+        // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): عقدة البرنامج نفسها هي مصدر
+        // الموضع؛ الغياب الصادق = حارس (0,0) الموثّق (Location::dummy).
+        let node_span = self.span_of(&program.span);
+        let final_span = node_span.unwrap_or_else(|| crate::ast::Span::new(0, 0));
         let program_errors = self.ownership.validate_program(final_span);
         for err in program_errors {
             self.add_ownership_error(format!("{}", err), error_codes::OWN_USE_AFTER_MOVE, None);
@@ -4094,6 +4240,13 @@ impl SemanticAnalyzer {
                 // Create a new analyzer for the imported file (with stdlib header)
                 let mut import_analyzer = SemanticAnalyzer::with_stdlib(self.stdlib_header.clone());
                 import_analyzer.import_stack = self.import_stack.clone();
+                // D-5 / #85: an import inside the imported file resolves relative
+                // to THAT file, not to the process working directory.
+                import_analyzer.set_import_base(
+                    std::path::Path::new(&full_path)
+                        .parent()
+                        .map(|p| p.to_path_buf()),
+                );
                 import_analyzer.analyze(&imported_program);
 
                 // Store imported program for code generation (after analysis)
@@ -4331,74 +4484,18 @@ impl SemanticAnalyzer {
 
     /// Resolve import path to actual file path
     fn resolve_import_path(&self, path: &str) -> Option<String> {
-        // Remove quotes if present
-        let clean_path = path.trim_matches('"').trim_matches('\'');
-
-        // 1. Direct path
-        let dir_path = std::path::Path::new(clean_path);
-        if dir_path.exists() {
-            return dir_path.to_str().map(|s| s.to_string());
-        }
-
-        // 2. With .sha extension
-        let with_ext = format!("{}.sha", clean_path);
-        let ext_path = std::path::Path::new(&with_ext);
-        if ext_path.exists() {
-            return ext_path.to_str().map(|s| s.to_string());
-        }
-
-        // 3. Try resolving relative to a source file (use CWD as fallback)
-        // First try CWD + clean_path
-        let cwd_path = std::env::current_dir().ok().map(|cwd| cwd.join(clean_path));
-        if let Some(cwd_path) = cwd_path {
-            if cwd_path.exists() {
-                return cwd_path.to_str().map(|s| s.to_string());
-            }
-        }
-
-        // CWD + .sha
-        if let Some(cwd_path) = std::env::current_dir().ok().map(|cwd| cwd.join(&with_ext)) {
-            if cwd_path.exists() {
-                return cwd_path.to_str().map(|s| s.to_string());
-            }
-        }
-
-        // 4. In stdlib directory (multiple fallback locations)
-        self.resolve_stdlib_import(clean_path, ".sha")
-            .or_else(|| self.resolve_stdlib_import(clean_path, ""))
+        // SH-UNIFICATION-01: the rules live in one shared routine so the Arena
+        // core cannot fork a second path authority. D-5 / #85: when the CLI has
+        // supplied the importing file's directory, it is the explicit root and
+        // the answer no longer depends on the process working directory.
+        crate::import_paths::resolve_import_path_from(path, self.import_base.as_deref())
     }
 
-    /// Search for a file in stdlib directories
-    fn resolve_stdlib_import(&self, clean_path: &str, extension: &str) -> Option<String> {
-        let target = if extension.is_empty() {
-            clean_path.to_string()
-        } else {
-            format!("{}{}", clean_path, extension)
-        };
-
-        // Candidate directories to search
-        let candidates = [
-            // Relative to CWD
-            std::env::current_dir()
-                .ok()
-                .map(|cwd| cwd.join("src/stdlib")),
-            // Relative to exe
-            std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
-                .map(|exe_dir| exe_dir.join("src/stdlib")),
-            // Direct src/stdlib from project root
-            Some(std::path::PathBuf::from("src/stdlib")),
-        ];
-
-        for base in candidates.iter().flatten() {
-            let candidate = base.join(&target);
-            if candidate.exists() {
-                return candidate.to_str().map(|s| s.to_string());
-            }
-        }
-
-        None
+    /// D-5 / #85: set the explicit import root. The embedded arena receives the
+    /// same root so the two engines cannot disagree about where an import lives.
+    pub fn set_import_base(&mut self, base: Option<std::path::PathBuf>) {
+        self.import_base = base.clone();
+        self.arena.set_import_base(base);
     }
 
     fn analyze_cast_expression(&mut self, expr: &CastExpression) -> ShahinType {
@@ -4632,7 +4729,9 @@ impl SemanticAnalyzer {
                 .define(var_name.clone(), p_type.clone());
             let local_id = self.bind_local_id(&var_name);
             self.byval_param_local_ids.insert(local_id);
-            let span = Span::new(self.current_line, 1);
+            // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): declare parameters (impl method) — عرض فقط (declare_variable_with_type يتجاهل _span). التحويل بربط مباشر من param.name.span
+            let node_span = self.span_of(&param.name.span);
+            let span = node_span.unwrap_or_else(|| Span::new(0, 0));
             let type_name = if is_receiver {
                 struct_name.to_string()
             } else {
@@ -4965,7 +5064,9 @@ impl SemanticAnalyzer {
                         if let Some(scope) = self.var_local_id_scopes.last_mut() {
                             scope.insert("هذا".to_string(), receiver_local);
                         }
-                        let receiver_span = Span::new(self.current_line, 1);
+                        // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): declare receiver — عرض فقط (declare_variable_with_type يتجاهل _span). التحويل بربط مباشر من stmt.span
+                        let node_span = self.span_of(&stmt.span);
+                        let receiver_span = node_span.unwrap_or_else(|| Span::new(0, 0));
                         self.ownership.declare_variable_with_type(
                             receiver_local,
                             &receiver_var_name,
@@ -5008,7 +5109,9 @@ impl SemanticAnalyzer {
                         // (ADR-OWNERSHIP-ARGUMENT-TRANSFER-01).
                         let local_id = self.bind_local_id(&param.name.value);
                         self.byval_param_local_ids.insert(local_id);
-                        let span = Span::new(self.current_line, 1);
+                        // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): declare parameters (struct method) — عرض فقط (declare_variable_with_type يتجاهل _span). التحويل بربط مباشر من param.name.span
+                        let node_span = self.span_of(&param.name.span);
+                        let span = node_span.unwrap_or_else(|| Span::new(0, 0));
                         let param_type_name = match &param_type {
                             ShahinType::Struct(name, _) => name.clone(),
                             ShahinType::Enum(name, _) => name.clone(),
@@ -5111,12 +5214,17 @@ impl SemanticAnalyzer {
                     0
                 };
                 if used_discriminants.contains(&explicit) {
+                    // D-3 / M3 (#153): the variant identifier is a real source
+                    // node; resolve its position instead of the old fabricated
+                    // `Some(Span::new(0, 0))` placeholder (present in HEAD). With
+                    // no span source the position stays honestly absent.
+                    let variant_span = self.span_of(&variant.name.span);
                     self.add_error(
                         format!(
                             "قيمة مكررة '{}' لمتغير التعداد '{}' في تعداد '{}'",
                             explicit, variant_name, enum_name
                         ),
-                        Some(Span::new(0, 0)),
+                        variant_span,
                         SemanticErrorType::Other("Duplicate discriminant".to_string()),
                     );
                 }
@@ -5126,9 +5234,12 @@ impl SemanticAnalyzer {
             } else {
                 let implicit = next_discriminant;
                 if used_discriminants.contains(&implicit) {
+                    // D-3 / M3 (#153): real variant-identifier position, not the
+                    // old fabricated `Some(Span::new(0, 0))`; absent stays absent.
+                    let variant_span = self.span_of(&variant.name.span);
                     self.add_error(
                         format!("تضارب في القيمة المميزة '{}' لمتغير التعداد '{}' في تعداد '{}' - القيمة محجوزة بواسطة متغير آخر بقيمة صريحة", implicit, variant_name, enum_name),
-                        Some(Span::new(0, 0)),
+                        variant_span,
                         SemanticErrorType::Other("Conflicting discriminant".to_string()),
                     );
                 }
@@ -5196,7 +5307,9 @@ impl SemanticAnalyzer {
                     && !self.is_copy_for_move(&resolved)
                     && !self.is_byval_param(ident_name)
                 {
-                    let span = Span::new(self.current_line, 1);
+                    // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): نقل تصريح — حكم (Err⟷يوسم moved؛ MWB مكتوم). التحويل بربط مباشر من stmt.span
+                    let node_span = self.span_of(&stmt.span);
+                    let span = node_span.unwrap_or_else(|| Span::new(0, 0)); // ← sentinel صادق إذا غاب المدير
                     let local_id = self.get_or_create_local_id(ident_name);
                     let moved_id = self.get_or_create_local_id("__assigned__");
                     // A declaration is the same transfer host as `=`, so it runs
@@ -5281,7 +5394,9 @@ impl SemanticAnalyzer {
 
         // Call ownership system - declare variable with type info
         // All متغير declarations are mutable by default in Shahin
-        let span = Span::new(self.current_line, 1);
+        // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): موضع عقدة التصريح الحقيقية.
+        let node_span = self.span_of(&stmt.span);
+        let span = node_span.unwrap_or_else(|| Span::new(0, 0));
         let local_id = self.bind_local_id(&var_name);
         // Extract simple type name for ownership system (e.g., "نوع_توقيع" instead of "هيكل نوع_توقيع { ... }")
         let type_name = match &var_type {
@@ -5322,7 +5437,9 @@ impl SemanticAnalyzer {
 
             // Check if returning a reference to a local variable
             // Only check if the return value is actually a reference type
-            let return_span = Span::new(self.current_line, 1);
+            // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): موضع عقدة الإرجاع الحقيقية.
+            let node_span = self.span_of(&stmt.span);
+            let return_span = node_span.unwrap_or_else(|| Span::new(0, 0));
             if let Some(expected) = &self.current_function_return {
                 let resolved_expected = self.resolve_type((*expected).clone());
                 if matches!(resolved_expected, ShahinType::Ref(_, _)) {
@@ -5757,7 +5874,9 @@ impl SemanticAnalyzer {
             let local_id = self.bind_local_id(&param.name.value);
             // ADR-OWNERSHIP-ARGUMENT-TRANSFER-01: this binding is caller memory.
             self.byval_param_local_ids.insert(local_id);
-            let span = Span::new(self.current_line, 1);
+            // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): declare parameters — عرض فقط (declare_variable_with_type يتجاهل _span). التحويل بربط مباشر من param.name.span
+            let node_span = self.span_of(&param.name.span);
+            let span = node_span.unwrap_or_else(|| Span::new(0, 0));
             let is_mutable = false; // function parameters are immutable by default
                                     // Extract simple type name for ownership system
             let param_type_name = match &p_type {
@@ -6114,19 +6233,23 @@ impl SemanticAnalyzer {
                 }
 
                 // NLL: Update last use location for this variable
-                let use_span = Span::new(self.current_line, 1);
+                let node_span = self.span_of(&ident.span);
+                let use_span = node_span.unwrap_or_else(|| Span::new(0, 0)); // ← موقع #152-11: update_last_use — حكم (ذيل nll_end_for). التحويل بربط مباشر من ident.span
                 self.ownership
                     .update_last_use(local_id, crate::ownership::Location::from_span(&use_span));
 
                 if is_moved {
                     let _local_type = format!("{:?}", var_type);
+                    // AO-SEMANTIC-FABRICATED-SPAN-01 §3.5: العارض يمرّر موضع العقدة
+                    // الحقيقي إن وُجد مصدر إزاحة، ويظل غائباً بصدق بخلاف ذلك.
+                    let node_span = self.span_of(&ident.span);
                     self.add_ownership_error(
                         format!(
                             "خطأ ملكية: استخدام متغير منقول (Moved Value) '{}'",
                             var_name
                         ),
                         error_codes::OWN_USE_AFTER_MOVE,
-                        None,
+                        node_span,
                     );
                 }
 
@@ -6354,9 +6477,19 @@ impl SemanticAnalyzer {
         };
 
         let mut seen_values: Vec<i64> = Vec::new();
+        // AO-LEGACY-PATTERN-BINDING-LOST-01: pattern bindings are typed from the
+        // resolved discriminant, the same value `analyze_match_expression` feeds
+        // to `analyze_pattern` (a `طابق` on a type variable must bind the variable's
+        // solution, not the variable).
+        let resolved_disc = self.resolve_type(disc_type.clone());
 
         // Process each branch
         for branch in &expr.branches {
+            // AO-LEGACY-PATTERN-BINDING-LOST-01: the `اذا دع` pattern and its
+            // initialiser type are carried here (the initialiser is evaluated in
+            // the enclosing scope, where its operands live) and the binding is
+            // declared in the arm scope below.
+            let mut iflet_binding: Option<(Pattern, ShahinType)> = None;
             match &branch.kind {
                 crate::ast::ConditionalBranchKind::Condition(c) => {
                     let c_type = self.analyze_expression(c.as_ref());
@@ -6368,9 +6501,19 @@ impl SemanticAnalyzer {
                         );
                     }
                 }
-                crate::ast::ConditionalBranchKind::IfLet(_, init) => {
-                    let _ = self.analyze_expression(init.as_ref());
+                crate::ast::ConditionalBranchKind::IfLet(pat, init) => {
+                    // AO-LEGACY-PATTERN-BINDING-LOST-01: evaluate the initialiser
+                    // in the enclosing scope (its operands live there) and carry
+                    // the pattern + narrowed type into the arm scope below, where
+                    // the binding is declared. `IfLetExpression` already does
+                    // exactly this (`analyze_if_let_expression`); the normalized
+                    // arm did not, so `اذا دع س = خ { ص: عدد = س }` failed E20001.
+                    let init_type = self.analyze_expression(init.as_ref());
+                    iflet_binding = Some((pat.clone(), init_type));
                 }
+                // AO-LEGACY-PATTERN-BINDING-LOST-01: the arm's bindings are
+                // declared in the per-branch scope below, not here, because a
+                // binding must not outlive the arm it belongs to.
                 crate::ast::ConditionalBranchKind::Pattern(_) => {}
                 crate::ast::ConditionalBranchKind::SwitchValue(v) => {
                     let arm_type = self.analyze_expression(v.as_ref());
@@ -6401,6 +6544,58 @@ impl SemanticAnalyzer {
             // Now analyze the consequence
             let branch_snap = self.ownership.take_snapshot();
             self.push_scope();
+            // AO-LEGACY-PATTERN-BINDING-LOST-01 — declare the arm's pattern
+            // bindings INSIDE this arm's scope, then analyse the body.
+            //
+            // `normalize_program` rewrites every `طابق` into this node
+            // (normalizer.rs `match_to_conditional`), and the semantic walk
+            // receives the NORMALIZED program while MIR lowering receives the
+            // ORIGINAL one (`main.rs`: `analyze_with_arena(&normalized_program)`).
+            // `analyze_match_expression` — the only visitor that called
+            // `analyze_pattern` — therefore never ran on the default CLI, and
+            // this arm was a silent no-op. Measured: `طابق ش { شكل::دائره(ن) => ن }`,
+            // `بعض(ص) => ص` and `نجاح(ق) => ق` all failed `[errorE20001]` on
+            // the payload name, which is why SRP-01 kept Option/Result payloads
+            // in separate probes. The pattern was never a constraint here, so
+            // an unknown-variable use inside an arm was accepted only because
+            // nothing declared the binding — never because it was checked.
+            if let crate::ast::ConditionalBranchKind::Pattern(pattern) = &branch.kind {
+                self.analyze_pattern(pattern, &resolved_disc);
+            }
+            // AO-LEGACY-PATTERN-BINDING-LOST-01: `اذا دع س = خ` binds `س` to the
+            // narrowed payload of `خ`, in this arm's scope only — the same rule
+            // `analyze_if_let_expression` applies to the unnormalized node and the
+            // arena applies under IFLET-01. A non-option/result initialiser is
+            // rejected rather than bound to the whole value, so `اذا دع س = 5`
+            // cannot become a silent accept.
+            if let Some((pat, init_type)) = &iflet_binding {
+                let resolved_init = self.resolve_type(init_type.clone());
+                match narrowed_iflet_type(&resolved_init) {
+                    Ok(inner) => {
+                        let bind_type = inner.unwrap_or(ShahinType::Unknown);
+                        match pat {
+                            Pattern::Binding(name) => {
+                                let _ = self.current_scope().define(name.clone(), bind_type);
+                            }
+                            other => {
+                                // `اذا دع بعض(ص) = خ` and friends: the payload names
+                                // come from the pattern, typed by the narrowed value.
+                                self.analyze_pattern(other, &ShahinType::Optional(Box::new(bind_type)));
+                            }
+                        }
+                    }
+                    Err(()) => {
+                        self.add_error(
+                            format!(
+                                "تعبير 'اذا دع' يتطلب نوع خيار (Optional) أو نتيجه (Result) وليس '{}'",
+                                resolved_init
+                            ),
+                            None,
+                            SemanticErrorType::TypeMismatch,
+                        );
+                    }
+                }
+            }
             self.analyze_expression(branch.consequence.as_ref());
             let dangling = self.ownership.check_dangling_on_scope_exit();
             for (var_name, borrow_location) in dangling {
@@ -6470,7 +6665,9 @@ impl SemanticAnalyzer {
         }
 
         // Same entry check `analyze_while_expression` runs on the parser AST.
-        let loop_span = Span::new(self.current_line, 1);
+        // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): موضع عقدة الحلقة الحقيقية.
+        let node_span = self.span_of(&expr.span);
+        let loop_span = node_span.unwrap_or_else(|| Span::new(0, 0));
         let loop_errors = self
             .ownership
             .validate_loop_borrow(&crate::ownership::Location::from_span(&loop_span));
@@ -6768,9 +6965,12 @@ impl SemanticAnalyzer {
 
             // A void call produces no value; binding it would silently yield 0.
             if matches!(resolved_right, ShahinType::Void) {
+                // D-3 / #147 step 3: the assignment node carries a real byte
+                // span; resolve it instead of relying on the old fabricated root.
+                let node_span = self.span_of(&expr.span);
                 self.add_error(
                     "لا يمكن إسناد نتيجة تعبير لا يُرجع قيمة (فارغ)".to_string(),
-                    None,
+                    node_span,
                     SemanticErrorType::TypeMismatch,
                 );
             }
@@ -6783,10 +6983,14 @@ impl SemanticAnalyzer {
             // read, so the real reason is reported (not a misleading moved-
             // value error) and nothing reaches lowering.
             if let Some(reason) = self.unsupported_assignment_target(expr.left.as_ref()) {
+                // D-3 / #147 step 3: E30012 and friends now report at the
+                // assignment node's real (line, column) when the source text
+                // was injected — the contract's regression criterion.
+                let node_span = self.span_of(&expr.span);
                 self.add_ownership_error(
                     reason,
                     error_codes::OWN_UNSUPPORTED_ASSIGNMENT_TARGET,
-                    None,
+                    node_span,
                 );
                 return ShahinType::Unknown;
             }
@@ -6805,7 +7009,9 @@ impl SemanticAnalyzer {
                 let var_name = &left_ident.value;
                 let local_id = self.get_or_create_local_id(var_name);
                 if self.ownership.is_borrowed(local_id) {
-                    let span = Span::new(self.current_line, 1);
+                    // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): استعارة نشطة — عرض فقط (رقم سطر الرسالة من سجل الاستعارة). التحويل بربط مباشر من left_ident.span
+                    let node_span = self.span_of(&left_ident.span);
+                    let span = node_span.unwrap_or_else(|| Span::new(0, 0));
                     let borrow_loc = self
                         .ownership
                         .get_borrow_location(local_id)
@@ -6925,8 +7131,9 @@ impl SemanticAnalyzer {
                         && !source_is_value_read
                         && !self.is_byval_param(&right_ident.value)
                     {
-                        let current_line = self.current_line;
-                        let span = Span::new(current_line, 1);
+                        // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): نقل إسناد — حكم (Err⟷يوسم moved؛ MWB مكتوم). التحويل بربط مباشر من right_ident.span
+                        let node_span = self.span_of(&right_ident.span);
+                        let span = node_span.unwrap_or_else(|| Span::new(0, 0));
                         let local_id = self.get_or_create_local_id(&right_ident.value);
 
                         // Move the variable. Move-while-borrowed is left to the
@@ -6957,7 +7164,9 @@ impl SemanticAnalyzer {
                 // (Shared borrow allows reading, but mutable borrow does not)
                 if let Some(right_ident) = expr.right.as_any().downcast_ref::<Identifier>() {
                     let local_id = self.get_or_create_local_id(&right_ident.value);
-                    let span = Span::new(self.current_line, 1);
+                    // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): Copy read check — عرض فقط. التحويل بربط مباشر من right_ident.span
+                    let node_span = self.span_of(&right_ident.span);
+                    let span = node_span.unwrap_or_else(|| Span::new(0, 0));
                     if let Err(e) = self.ownership.can_use_variable(local_id, span) {
                         self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_MOVE, None);
                     }
@@ -7483,8 +7692,9 @@ impl SemanticAnalyzer {
                                 "    📎 أخذ إشارة (borrow {:?}) من المتغير '{}' للدالة '{}'",
                                 borrow_kind, ident.value, func_name
                             );
-                            let current_line = self.current_line;
-                            let span = Span::new(current_line, 1);
+                            // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): استعارة وسيط — حكم (بداية سجل borrow). التحويل بربط مباشر من ident.span
+                            let node_span = self.span_of(&ident.span);
+                            let span = node_span.unwrap_or_else(|| Span::new(0, 0));
                             let local_id = self.get_or_create_local_id(&ident.value);
                             let _ =
                                 self.ownership
@@ -7553,24 +7763,99 @@ impl SemanticAnalyzer {
             if let ShahinType::Function(params, ret) | ShahinType::UnsafeFunction(params, ret) =
                 fresh_func_type
             {
-                for (i, arg_type) in arg_types.iter().enumerate() {
-                    if i >= params.len() {
+                let is_generic_call = !param_mapping.is_empty();
+                let mut generic_call_valid = true;
+
+                // Explicit turbofish arguments are authoritative. Bind them to
+                // the fresh variables before checking value arguments, so a
+                // mismatch cannot be inferred away from the actual value.
+                if !expr.generic_args.is_empty() {
+                    if !is_generic_call || expr.generic_args.len() != param_mapping.len() {
+                        generic_call_valid = false;
+                        self.generic_soundness_failed = true;
                         self.add_error(
                             format!(
-                                "الدالة '{}' تتوقع {} معاملات، لكن تم تمرير {}",
+                                "الدالة '{}' لا يطابق عدد المعاملات النوعية الصريحة: تتطلب {} لكن تم تقديم {}",
                                 func_name,
-                                params.len(),
-                                arg_types.len()
+                                param_mapping.len(),
+                                expr.generic_args.len()
                             ),
                             None,
                             SemanticErrorType::InvalidArgument,
                         );
+                    } else {
+                        for ((fresh_var, _), type_name) in
+                            param_mapping.iter().zip(expr.generic_args.iter())
+                        {
+                            let explicit_type = self.string_to_type(type_name);
+                            if matches!(explicit_type, ShahinType::Unknown | ShahinType::Void)
+                                || !self.unify(fresh_var.clone(), explicit_type, None)
+                            {
+                                generic_call_valid = false;
+                                self.generic_soundness_failed = true;
+                                self.add_error(
+                                    format!(
+                                        "استدعاء الدالة '{}' لا يطابق النوع الصريح المعلن للمعامل '{}'",
+                                        func_name, type_name
+                                    ),
+                                    None,
+                                    SemanticErrorType::TypeMismatch,
+                                );
+                            }
+                        }
+                    }
+                }
+
+                if arg_types.len() != params.len() {
+                    if is_generic_call {
+                        generic_call_valid = false;
+                        self.generic_soundness_failed = true;
+                    }
+                    self.add_error(
+                        format!(
+                            "الدالة '{}' تتوقع {} معاملات، لكن تم تمرير {}",
+                            func_name,
+                            params.len(),
+                            arg_types.len()
+                        ),
+                        None,
+                        SemanticErrorType::InvalidArgument,
+                    );
+                }
+
+                for (i, arg_type) in arg_types.iter().enumerate() {
+                    if is_generic_call && !expr.generic_args.is_empty() && !generic_call_valid {
+                        break;
+                    }
+                    if i >= params.len() {
                         break;
                     }
                     let param_type = params[i].clone();
 
-                    if !self.unify(param_type.clone(), arg_type.clone(), None) {
-                        let resolved_param = self.resolve_type(param_type);
+                    let is_explicit_generic = is_generic_call && !expr.generic_args.is_empty();
+                    let resolved_param = self.resolve_type(param_type.clone());
+                    let resolved_arg = self.resolve_type(arg_type.clone());
+                    let explicit_mismatch = is_explicit_generic && resolved_param != resolved_arg;
+
+                    if explicit_mismatch {
+                        // Do not call unify on a known contradiction: unify's
+                        // general diagnostic would duplicate the more precise
+                        // explicit-generic error below.
+                        generic_call_valid = false;
+                        self.generic_soundness_failed = true;
+                        self.add_error(
+                            format!(
+                                "المعامل {} للدالة '{}' لا يطابق النوع الصريح المعلن: المتوقع '{}' والممرر '{}'",
+                                i + 1,
+                                func_name,
+                                resolved_param,
+                                resolved_arg
+                            ),
+                            None,
+                            SemanticErrorType::TypeMismatch,
+                        );
+                    } else if !self.unify(param_type, arg_type.clone(), None) {
+                        let resolved_param = self.resolve_type(params[i].clone());
                         let resolved_arg = self.resolve_type(arg_type.clone());
                         self.add_error(
                             format!(
@@ -7586,22 +7871,27 @@ impl SemanticAnalyzer {
                     }
                 }
 
-                // After unification, check trait bounds for generic parameters
+                // After unification, check trait bounds for generic parameters.
                 let mut concrete_types = Vec::new();
                 for (fresh_v, bounds) in param_mapping {
                     let resolved_v = self.resolve_type(fresh_v);
-                    // استخرج innermost type من generics
-                    // مثال: حاوية<عدد> -> عدد
                     let innermost = resolved_v.extract_innermost().clone();
-                    self.check_trait_bounds(&innermost, &bounds, None);
+                    if !self.check_trait_bounds(&innermost, &bounds, None) {
+                        generic_call_valid = false;
+                        self.generic_soundness_failed = true;
+                    }
+                    if matches!(innermost, ShahinType::Unknown) {
+                        generic_call_valid = false;
+                        self.generic_soundness_failed = true;
+                    }
                     concrete_types.push(innermost);
                 }
 
-                // Record required instantiation for monomorphization
-                if !concrete_types.is_empty() {
+                // Never publish an invalid explicit/inferred generic request.
+                if generic_call_valid && !concrete_types.is_empty() {
                     self.required_instantiations
                         .entry(func_name.clone())
-                        .or_insert_with(|| HashSet::new())
+                        .or_insert_with(HashSet::new)
                         .insert(concrete_types);
                 }
 
@@ -7757,7 +8047,9 @@ impl SemanticAnalyzer {
         self.push_scope();
 
         // Validate loop borrows before entering the loop body
-        let loop_span = Span::new(self.current_line, 1);
+        // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): موضع عقدة حلقة طالما الحقيقية.
+        let node_span = self.span_of(&expr.span);
+        let loop_span = node_span.unwrap_or_else(|| Span::new(0, 0));
         let loop_errors = self
             .ownership
             .validate_loop_borrow(&crate::ownership::Location::from_span(&loop_span));
@@ -8237,7 +8529,8 @@ impl SemanticAnalyzer {
             };
 
             // إضافة الاستعارة مع التحقق من القواعد عبر OwnershipSystem
-            let span = Span::new(self.current_line, 1);
+            let node_span = self.span_of(&expr.span);
+            let span = node_span.unwrap_or_else(|| Span::new(0, 0)); // ← موقع #152-18: استعارة صريحة — حكم (بداية سجل + تعارض حي). التحويل بربط مباشر من expr.span
             let local_id = self.get_or_create_local_id(var_name);
             if let Err(e) = self.ownership.borrow(local_id, var_name, borrow_kind, span) {
                 self.add_ownership_error(
@@ -8366,7 +8659,9 @@ impl SemanticAnalyzer {
             // The closure's argument is caller memory, exactly as for a
             // free-function parameter (ADR-OWNERSHIP-ARGUMENT-TRANSFER-01).
             self.byval_param_local_ids.insert(local_id);
-            let span = Span::new(self.current_line, 1);
+            // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): declare parameters — عرض فقط. التحويل بربط مباشر من param.span
+            let node_span = self.span_of(&param.span);
+            let span = node_span.unwrap_or_else(|| Span::new(0, 0));
             self.ownership.declare_variable_with_type(
                 local_id,
                 &param.value,
@@ -8425,7 +8720,7 @@ impl SemanticAnalyzer {
                         .copied()
                         .unwrap_or(CaptureMode::Borrow);
                     // التحقق من صحة الالتقاط عبر نظام الملكية
-                    let span = Span::new(self.current_line, 1);
+                    let span = Span::new(0, 0); // ← موقع #152-20: التقاط closures — عرض فقط. لا عقدة موحَّدة للأسماء هنا، لذا sentinel صادق (0,0) بلا اختلاق
                     if let Err(e) = self.ownership.can_capture_in_closure(local_id, mode, span) {
                         self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_MOVE, None);
                     }
@@ -8618,6 +8913,94 @@ impl SemanticAnalyzer {
     }
 
     fn analyze_pattern(&mut self, pattern: &Pattern, matched_type: &ShahinType) {
+        // AO-LEGACY-PATTERN-BINDING-LOST-01 — the builtins `خيار`/`نتيجه` are
+        // spelled as enum patterns by the parser (`parser.rs`: `بعض(ص)` and
+        // `لا_شئ` carry `enum_name:"خيار"`, `نجاح(ق)`/`فشل(خ)` carry `نتيجه`),
+        // but this layer models those values as `Optional(inner)`, their
+        // annotations as `Generic(base, params)`, and a registered generic enum
+        // as `Enum("خيار<عدد>", ..)`. `analyze_pattern` only understood
+        // `ShahinType::Enum`, so an Option/Result arm's payload name was never
+        // declared and a `لا_شئ` arm hit the "requires an enum" reject. Reading
+        // the payload from whichever shape the scrutinee actually has keeps the
+        // shipping rule set that `match_checker` already applies to the arena
+        // path (`Optional` ⇒ بعض/لا_شئ only, `Result` ⇒ نجاح/فشل only, one
+        // payload each). `None` means "not a builtin option shape" and the
+        // caller keeps the plain-enum behaviour unchanged.
+        fn base_of(name: &str) -> &str {
+            type_base_name(name)
+        }
+        fn is_option_name(name: &str) -> bool {
+            is_builtin_option_name(name)
+        }
+        fn is_result_name(name: &str) -> bool {
+            is_builtin_result_name(name)
+        }
+        fn is_some_variant(name: &str) -> bool {
+            matches!(name, "بعض" | "some" | "Some")
+        }
+        fn is_none_variant(name: &str) -> bool {
+            matches!(name, "لا_شئ" | "لا" | "none" | "None")
+        }
+        fn is_ok_variant(name: &str) -> bool {
+            matches!(name, "نجاح" | "نجحت" | "ok" | "Ok" | "success")
+        }
+        fn is_err_variant(name: &str) -> bool {
+            matches!(name, "فشل" | "err" | "error" | "Error" | "failure")
+        }
+        // AO-LEGACY-PATTERN-BINDING-LOST-01: does this pattern name the type the
+        // scrutinee actually has? The builtins have more than one accepted
+        // spelling — the parser writes the pattern side as `نتيجه` (`parser.rs`:
+        // `نجاح`/`فشل` ⇒ `enum_name:"نتيجه"`) while the type side resolves to the
+        // hamza form `نتيجة`, and a generic instantiation carries its arguments in
+        // the name (`خيار<عدد>`). Measured before this rule existed: 6 otherwise
+        // valid arms were rejected as
+        // "نمط التعداد 'نتيجه' لا يتطابق مع النوع المطبوق 'نتيجة'". A user enum
+        // keeps the exact-name rule; only the documented builtin families fold.
+        fn pattern_names_type(enum_name: &str, type_name: &str) -> bool {
+            let a = base_of(enum_name);
+            let b = base_of(type_name);
+            a == b
+                || a == type_name
+                || b == enum_name
+                || (is_option_name(a) && is_option_name(b))
+                || (is_result_name(a) && is_result_name(b))
+        }
+        fn builtin_variant_payloads(
+            matched_type: &ShahinType,
+            enum_name: &str,
+            variant: &str,
+        ) -> Option<Vec<ShahinType>> {
+            match matched_type {
+                ShahinType::Optional(inner) if is_option_name(enum_name) => {
+                    if is_some_variant(variant) {
+                        Some(vec![(**inner).clone()])
+                    } else if is_none_variant(variant) {
+                        Some(vec![])
+                    } else {
+                        None
+                    }
+                }
+                ShahinType::Generic(base, params) if is_option_name(base) => {
+                    if is_some_variant(variant) {
+                        params.first().cloned().map(|p| vec![p])
+                    } else if is_none_variant(variant) {
+                        Some(vec![])
+                    } else {
+                        None
+                    }
+                }
+                ShahinType::Generic(base, params) if is_result_name(base) => {
+                    if is_ok_variant(variant) {
+                        params.first().cloned().map(|p| vec![p])
+                    } else if is_err_variant(variant) {
+                        params.get(1).cloned().map(|p| vec![p])
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
+        }
         match pattern {
             Pattern::Wildcard => {}
             Pattern::Binding(name) => {
@@ -8646,10 +9029,16 @@ impl SemanticAnalyzer {
             }
             Pattern::EnumUnit {
                 enum_name,
-                variant: _,
+                variant,
             } => {
-                if let ShahinType::Enum(e_name, _) = matched_type {
-                    if e_name != enum_name {
+                // AO-LEGACY-PATTERN-BINDING-LOST-01: a builtin none-arm on an
+                // `Optional`/`Generic` scrutinee is valid source that lowers and
+                // runs; it must not fall into the "requires an enum" reject, which
+                // was written when `Enum` was the only shape this function knew.
+                if builtin_variant_payloads(matched_type, enum_name, variant).is_some() {
+                    // Unit builtins carry no payload — nothing to declare.
+                } else if let ShahinType::Enum(e_name, _) = matched_type {
+                    if !pattern_names_type(enum_name, e_name) {
                         self.add_error(
                             format!(
                                 "نمط التعداد '{}' لا يتطابق مع النوع المطبوق '{}'",
@@ -8672,8 +9061,29 @@ impl SemanticAnalyzer {
                 variant,
                 bindings,
             } => {
-                if let ShahinType::Enum(e_name, variants) = matched_type {
-                    if e_name != enum_name {
+                if let Some(payloads) =
+                    builtin_variant_payloads(matched_type, enum_name, variant)
+                {
+                    if payloads.len() != bindings.len() {
+                        self.add_error(
+                            format!(
+                                "نمط '{}' يمرِّر {} حمولة/حمولات بالضبط، وجد {}",
+                                variant,
+                                payloads.len(),
+                                bindings.len()
+                            ),
+                            None,
+                            SemanticErrorType::InvalidArgument,
+                        );
+                    } else {
+                        for (i, b_name) in bindings.iter().enumerate() {
+                            let _ = self
+                                .current_scope()
+                                .define(b_name.clone(), payloads[i].clone());
+                        }
+                    }
+                } else if let ShahinType::Enum(e_name, variants) = matched_type {
+                    if !pattern_names_type(enum_name, e_name) {
                         self.add_error(
                             format!(
                                 "نمط التعداد '{}' لا يتطابق مع النوع المطبوق '{}'",
@@ -9454,6 +9864,341 @@ mod tests {
         let mut analyzer = SemanticAnalyzer::new();
         analyzer.analyze(&program);
         analyzer
+    }
+
+    /// AO-SEMANTIC-FABRICATED-SPAN-01 (#147): same drive as
+    /// `analyze_source_for_async_gate`, but with the exact source text
+    /// registered as the span authority — the CLI legacy route contract
+    /// (`main.rs`, `with_span_source`).
+    fn analyze_source_with_span_source(source: &str) -> SemanticAnalyzer {
+        let file_id = FileId::new();
+        let mut sm = crate::source_manager::SourceManager::new();
+        sm.add_file_with_id(file_id, std::path::PathBuf::from("probe.sha"), source.to_string());
+        let mut session = CompilerSession::default();
+        let mut parser = Parser::new(Lexer::new(source), &mut session, file_id);
+        let program = parser.parse_program();
+        let mut analyzer = SemanticAnalyzer::new().with_span_source(std::rc::Rc::new(sm));
+        analyzer.analyze(&program);
+        analyzer
+    }
+
+    fn e30012_diagnostics(analyzer: &SemanticAnalyzer) -> Vec<crate::diagnostic::Diagnostic> {
+        analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .filter(|d| d.code == error_codes::OWN_UNSUPPORTED_ASSIGNMENT_TARGET)
+            .cloned()
+            .collect()
+    }
+
+    /// #147 criterion 1: with the source text injected, the unsupported
+    /// indexed-field store (E30012) reports at the assignment node's REAL
+    /// (line, column) — line 3, column 5 — not the old fabricated
+    /// `(current_line, 1)` root.
+    #[test]
+    fn d3_e30012_reports_at_real_node_position_with_injected_source() {
+        let source = "دالة ف() {\n    متغير ج = [1, 2, 3]\n    ج[0].ح = 5\n}\nف()\n";
+        let analyzer = analyze_source_with_span_source(source);
+        let diags = e30012_diagnostics(&analyzer);
+        assert!(
+            !diags.is_empty(),
+            "E30012 must fire for a field store through a non-struct array element"
+        );
+        for d in &diags {
+            let span = d
+                .primary_span
+                .as_ref()
+                .expect("injected source must yield a real primary_span, never a fabricated one");
+            assert_eq!(
+                (span.start.line, span.start.column),
+                (3, 5),
+                "the position is the assignment node's own (line 3, column 5), \
+                 measured witness `.temp/slice147/e30012_infn.out`"
+            );
+        }
+    }
+
+    /// #147 criterion 1 (honest-absence half): without an injected source
+    /// there is NO text to resolve against, so the diagnostic carries no
+    /// position at all. The old root invented `(current_line, 1)` here —
+    /// the pattern contract D-3 §4 forbids.
+    #[test]
+    fn d3_e30012_has_no_position_without_span_source() {
+        let source = "دالة ف() {\n    متغير ج = [1, 2, 3]\n    ج[0].ح = 5\n}\nف()\n";
+        let analyzer = analyze_source_for_async_gate(source);
+        let diags = e30012_diagnostics(&analyzer);
+        assert!(
+            !diags.is_empty(),
+            "the verdict is position-independent: E30012 still fires without a resolver"
+        );
+        for d in &diags {
+            assert!(
+                d.primary_span.is_none(),
+                "no injected source must mean NO position (honest absence), \
+                 not an invented (current_line, 1); got {:?}",
+                d.primary_span
+            );
+        }
+    }
+
+    // ── AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): internal ledger positions ──
+    //
+    // The ledger writes (borrow starts, last-use tails, declaration records)
+    // used to receive `(current_line, 1)` — inside a function body
+    // `current_line` is frozen at the top-level statement count, so every
+    // record landed on the same invented line. They now receive the node's
+    // real span via `span_of`, with the ownership system's documented
+    // honest-absence sentinel (0,0) (`Location::dummy`) when no source text
+    // was injected. The mutation-while-borrowed message embeds the ledger's
+    // borrow line (`get_borrow_location`), which makes the recorded position
+    // observable without exposing internals.
+
+    fn mutation_while_borrowed_diags(
+        analyzer: &SemanticAnalyzer,
+    ) -> Vec<crate::diagnostic::Diagnostic> {
+        analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .filter(|d| d.message.contains("بينما توجد استعارة نشطة"))
+            .cloned()
+            .collect()
+    }
+
+    fn embedded_borrow_line(d: &crate::diagnostic::Diagnostic) -> usize {
+        let marker = "استعارة في السطر ";
+        let tail = d
+            .message
+            .split(marker)
+            .nth(1)
+            .expect("the message embeds the ledger borrow line");
+        tail.split(')')
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .expect("the embedded line is a number")
+    }
+
+    /// #152 criterion: with the source injected, the explicit-borrow ledger
+    /// record (`analyze_reference_expression` → `ownership.borrow`) carries
+    /// the REAL line of the `&س` expression — not the frozen
+    /// `(current_line, 1)` root, which said line 1 for this program.
+    /// Witness: `.temp/slice152/probe_min.out` on binary `dc22cc96…`.
+    #[test]
+    fn bookkeeping_borrow_ledger_line_is_the_real_reference_expression_line() {
+        let source = "دالة الرئيسية() -> عدد {\n    متغير س = 5\n    متغير ع = &س\n    س = 7\n    رجع 0\n}\n";
+        let analyzer = analyze_source_with_span_source(source);
+        let diags = mutation_while_borrowed_diags(&analyzer);
+        assert_eq!(
+            diags.len(),
+            1,
+            "the mutation-while-borrowed verdict must fire exactly once, got {:?}",
+            diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+        let byte = source.find("&س").expect("the borrow expression is present");
+        let real_line = source[..byte].matches('\n').count() + 1;
+        assert_eq!(real_line, 3, "fixture witness: the borrow sits on line 3");
+        assert_eq!(
+            embedded_borrow_line(&diags[0]),
+            real_line,
+            "the ledger must record the borrow node's real line, not the removed \
+             fabricated (current_line, 1) root"
+        );
+    }
+
+    /// #152 honest-absence + verdict-stability half: without an injected
+    /// source the ledger records the documented (0,0) sentinel — never the
+    /// fabricated `current_line` (which was 1 here) — and the accept/reject
+    /// verdict is identical with and without positions.
+    #[test]
+    fn bookkeeping_borrow_ledger_without_span_source_is_honest_zero_and_verdict_unchanged() {
+        let source = "دالة الرئيسية() -> عدد {\n    متغير س = 5\n    متغير ع = &س\n    س = 7\n    رجع 0\n}\n";
+        let with = analyze_source_with_span_source(source);
+        let without = analyze_source_for_async_gate(source);
+        let diags_with = mutation_while_borrowed_diags(&with);
+        let diags_without = mutation_while_borrowed_diags(&without);
+        assert_eq!(diags_with.len(), 1);
+        assert_eq!(
+            diags_without.len(),
+            1,
+            "the verdict is position-independent: the same rejection without a resolver"
+        );
+        assert_eq!(diags_with[0].code, diags_without[0].code);
+        assert_eq!(
+            embedded_borrow_line(&diags_without[0]),
+            0,
+            "no injected source must mean the documented (0,0) absence sentinel \
+             (Location::dummy), not an invented current_line position"
+        );
+    }
+
+    /// #152: the call-argument borrow door (`analyze_call_expression` →
+    /// `ownership.borrow` on an `&ident` argument) records the argument
+    /// node's real line. Witness: `.temp/slice152/probe_call_borrow.out`.
+    #[test]
+    fn bookkeeping_call_argument_borrow_ledger_line_is_real() {
+        let source = "دالة اقرأ(ع: &عدد) -> عدد { رجع *ع }\nدالة الرئيسية() -> عدد {\n    متغير س = 5\n    اقرأ(&س)\n    س = 7\n    رجع 0\n}\n";
+        let analyzer = analyze_source_with_span_source(source);
+        let diags = mutation_while_borrowed_diags(&analyzer);
+        assert_eq!(
+            diags.len(),
+            1,
+            "the mutation-while-borrowed verdict must fire exactly once, got {:?}",
+            diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+        let byte = source.find("&س").expect("the borrowed argument is present");
+        let real_line = source[..byte].matches('\n').count() + 1;
+        assert_eq!(real_line, 4, "fixture witness: the argument sits on line 4");
+        assert_eq!(
+            embedded_borrow_line(&diags[0]),
+            real_line,
+            "the call-argument borrow ledger must carry the argument's real line"
+        );
+    }
+
+    /// #152 owner condition 4 (unit level): converting ledger positions must
+    /// not change accept/reject. The full error-code multiset of each program
+    /// is identical with and without the injected span source; only the
+    /// embedded position text differs. The corpus-level arbiter is the G2
+    /// verdict comparison (136/10/0 against `verdict3_post147.tsv`).
+    #[test]
+    fn bookkeeping_position_conversion_does_not_change_the_verdict_set() {
+        let sources = [
+            "دالة الرئيسية() -> عدد {\n    متغير س = 5\n    متغير ع = &س\n    س = 7\n    رجع 0\n}\n",
+            "دالة اقرأ(ع: &عدد) -> عدد { رجع *ع }\nدالة الرئيسية() -> عدد {\n    متغير س = 5\n    اقرأ(&س)\n    س = 7\n    رجع 0\n}\n",
+        ];
+        let error_codes_of = |a: &SemanticAnalyzer| -> Vec<String> {
+            let mut v: Vec<String> = a
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .filter(|d| d.severity == crate::diagnostic::Severity::Error)
+                .map(|d| format!("{:?}", d.code))
+                .collect();
+            v.sort();
+            v
+        };
+        for source in sources {
+            let with = analyze_source_with_span_source(source);
+            let without = analyze_source_for_async_gate(source);
+            assert_eq!(
+                error_codes_of(&with),
+                error_codes_of(&without),
+                "ledger positions must not change the verdict set for:\n{source}"
+            );
+        }
+    }
+
+    // ── #153 (M3): enum discriminant diagnostics carry real positions ──
+    //
+    // The parser used to build the enum name, each variant name and each
+    // variant node with `SourceSpan::default()`, so the discriminant
+    // diagnostics' `span_of(&variant.name.span)` always returned `None` and
+    // the "real position" half of the fix was inert. The parser now records
+    // those spans; the position is real when a source is injected and
+    // honestly absent when it is not.
+
+    fn enum_discriminant_diags(
+        analyzer: &SemanticAnalyzer,
+    ) -> Vec<crate::diagnostic::Diagnostic> {
+        analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .filter(|d| d.message.contains("لمتغير التعداد"))
+            .cloned()
+            .collect()
+    }
+
+    const ENUM_DUPLICATE_DISCRIMINANT: &str =
+        "نوع لون {\n    أحمر = 1,\n    أخضر = 1,\n}\nدالة ف() {}\n";
+
+    #[test]
+    fn enum_duplicate_discriminant_reports_the_real_variant_position() {
+        let analyzer = analyze_source_with_span_source(ENUM_DUPLICATE_DISCRIMINANT);
+        let diags = enum_discriminant_diags(&analyzer);
+        assert_eq!(
+            diags.len(),
+            1,
+            "one duplicate discriminant must yield exactly one diagnostic, got {:?}",
+            diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+        let span = diags[0]
+            .primary_span
+            .as_ref()
+            .expect("injected source must resolve the variant name to a real position");
+        assert_eq!(
+            (span.start.line, span.start.column),
+            (3, 5),
+            "the position must be the second variant's own name (line 3, column 5), \
+             not a fabricated root"
+        );
+    }
+
+    #[test]
+    fn enum_duplicate_discriminant_without_source_has_no_position() {
+        let analyzer = analyze_source_for_async_gate(ENUM_DUPLICATE_DISCRIMINANT);
+        let diags = enum_discriminant_diags(&analyzer);
+        assert_eq!(
+            diags.len(),
+            1,
+            "the verdict is position-independent: the duplicate is still rejected"
+        );
+        assert!(
+            diags[0].primary_span.is_none(),
+            "no injected source must mean NO position (honest absence), got {:?}",
+            diags[0].primary_span
+        );
+    }
+
+    const ENUM_IMPLICIT_CONFLICT: &str =
+        "نوع درجة {\n    منخفض = 1,\n    صفر = 0,\n    أول,\n}\nدالة ف() {}\n";
+
+    #[test]
+    fn enum_implicit_discriminant_conflict_reports_the_real_variant_position() {
+        let analyzer = analyze_source_with_span_source(ENUM_IMPLICIT_CONFLICT);
+        let diags = enum_discriminant_diags(&analyzer);
+        assert_eq!(
+            diags.len(),
+            1,
+            "the implicit variant that reuses 1 must be rejected exactly once, got {:?}",
+            diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+        let span = diags[0]
+            .primary_span
+            .as_ref()
+            .expect("injected source must resolve the conflicting variant's real position");
+        assert_eq!(
+            (span.start.line, span.start.column),
+            (4, 5),
+            "the position must be the implicit variant's own name (line 4, column 5)"
+        );
+    }
+
+    #[test]
+    fn enum_discriminant_positions_do_not_change_the_verdict_set() {
+        let codes = |a: &SemanticAnalyzer| -> Vec<String> {
+            let mut v: Vec<String> = a
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .filter(|d| d.severity == crate::diagnostic::Severity::Error)
+                .map(|d| format!("{:?}", d.code))
+                .collect();
+            v.sort();
+            v
+        };
+        for source in [ENUM_DUPLICATE_DISCRIMINANT, ENUM_IMPLICIT_CONFLICT] {
+            let with = analyze_source_with_span_source(source);
+            let without = analyze_source_for_async_gate(source);
+            assert_eq!(
+                codes(&with),
+                codes(&without),
+                "span resolution must not change the verdict set for:\n{source}"
+            );
+        }
     }
 
     fn raw_pointer_deref_statement() -> Box<dyn Statement> {

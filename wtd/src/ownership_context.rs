@@ -19,11 +19,165 @@ fn dummy_span() -> Span {
     Span::new(0, 0)
 }
 
+/// Stable identity of an ownership finding.
+///
+/// SH-UNIFICATION-01 phase 4 / #117: identity is assigned by the engine that
+/// *produces* the finding. Consumers (CLI, LSP, library) render `code()` and
+/// `display_message()` verbatim and must never re-derive either by parsing
+/// text — that is what made the editor a second authority with its own wording.
+///
+/// `classify` reads the ownership engine's own bounded message set (the
+/// `Debug` reprs of `OwnershipError` plus a few fixed Arabic phrases this
+/// crate emits); it never reads user source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OwnershipDiagKind {
+    UseAfterMove,
+    UseAfterPartialMove,
+    BorrowConflict,
+    DanglingReference,
+    UnknownName,
+    Other,
+}
+
+impl OwnershipDiagKind {
+    /// Surface-independent code: CLI, LSP and the library all print this.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::UseAfterMove => "E-USE-AFTER-MOVE",
+            Self::UseAfterPartialMove => "E-USE-AFTER-PARTIAL-MOVE",
+            Self::BorrowConflict => "E-BORROW-CONFLICT",
+            Self::DanglingReference => "E-DANGLING-REFERENCE",
+            Self::UnknownName => "E-UNKNOWN-NAME",
+            Self::Other => "E-OWNERSHIP",
+        }
+    }
+
+    /// Classify this engine's own message. Order matters: partial moves are
+    /// checked before plain moves, and the borrow family before the rest.
+    pub fn classify(message: &str) -> Self {
+        const BORROW_CONFLICTS: &[&str] = &[
+            "BorrowConflict",
+            "MutBorrowWhileSharedBorrow",
+            "SharedBorrowWhileMutBorrow",
+            "MutateWhileBorrowed",
+            "UseWhileBorrowed",
+            "MoveWhileBorrowed",
+            "DropWhileBorrowed",
+            "CannotMutateWhileBorrowed",
+            "UseOfMovedValue",
+        ];
+        if message.contains("UseAfterPartialMove") || message.contains("بعد نقل جزء منه") {
+            Self::UseAfterPartialMove
+        } else if message.contains("UseAfterMove")
+            || message.contains("استخدام متغير منقول")
+            || message.contains("بعد نقله")
+        {
+            Self::UseAfterMove
+        } else if BORROW_CONFLICTS.iter().any(|v| message.contains(v))
+            || message.contains("اقتراض")
+        {
+            Self::BorrowConflict
+        } else if message.contains("DanglingReference")
+            || message.contains("ReturnReferenceToLocal")
+            || message.contains("UseOfDanglingReference")
+            || message.contains("مرجع متدلي")
+            || message.contains("مرجع معلّق")
+        {
+            Self::DanglingReference
+        } else if message.contains("UseOfUndeclaredVariable")
+            || message.contains("غير معرّف في هذا النطاق")
+        {
+            Self::UnknownName
+        } else {
+            Self::Other
+        }
+    }
+}
+
 /// Errors produced by the ownership analysis.
 #[derive(Debug, Clone)]
 pub struct OwnershipDiagnostic {
+    /// The producer's raw text. Kept for harnesses that pin engine internals;
+    /// user-facing surfaces render `display_message()` instead.
     pub message: String,
     pub node: Option<NodeId>,
+    /// Stable identity, assigned once at construction.
+    pub kind: OwnershipDiagKind,
+}
+
+impl OwnershipDiagnostic {
+    /// Stable, surface-independent code (see [`OwnershipDiagKind::code`]).
+    pub fn code(&self) -> &'static str {
+        self.kind.code()
+    }
+
+    /// The single user-facing text for this finding, identical on every
+    /// surface. A recognised kind is re-worded without leaking the engine's
+    /// `Debug` repr; anything unrecognised is already user-facing Arabic and
+    /// is passed through unchanged (never replaced by a generic guess).
+    pub fn display_message(&self, sym_strs: &std::collections::HashMap<SymbolId, String>) -> String {
+        if self.kind == OwnershipDiagKind::Other {
+            return self.message.clone();
+        }
+        let Some(var) = extract_ownership_variable(&self.message, sym_strs) else {
+            // Keep the engine's own wording rather than inventing a name.
+            return self.message.clone();
+        };
+        match self.kind {
+            OwnershipDiagKind::UseAfterMove => {
+                format!("لا يمكن استخدام المتغير «{var}» بعد نقله (استخدام بعد النقل).")
+            }
+            OwnershipDiagKind::UseAfterPartialMove => {
+                format!("استخدام المتغير «{var}» بعد نقل جزء منه (نقل جزئي).")
+            }
+            OwnershipDiagKind::BorrowConflict => format!(
+                "تعارض في الاقتراض على المتغير «{var}»: لا يمكن اقتراضه أو تعديله في نفس الوقت."
+            ),
+            OwnershipDiagKind::DanglingReference => format!(
+                "مرجع معلّق يتعلق بالمتغير «{var}»: يشير إلى قيمة لم تعد موجودة."
+            ),
+            OwnershipDiagKind::UnknownName => {
+                format!("المتغير «{var}» غير معرّف في هذا النطاق.")
+            }
+            OwnershipDiagKind::Other => self.message.clone(),
+        }
+    }
+}
+
+/// Pull the variable name out of an engine message: either a raw name
+/// (`variable: "س"`) or a pool id (`variable: SymbolId(3)` / `SymbolId(3)`)
+/// resolved through `sym_strs`.
+fn extract_ownership_variable(
+    message: &str,
+    sym_strs: &std::collections::HashMap<SymbolId, String>,
+) -> Option<String> {
+    let marker = "variable: ";
+    if let Some(rel) = message.find(marker) {
+        let rest = &message[rel + marker.len()..];
+        if let Some(inner) = rest.strip_prefix('"') {
+            if let Some(end) = inner.find('"') {
+                return Some(inner[..end].to_string());
+            }
+        }
+    }
+    extract_symbol_name(message).and_then(|n| sym_strs.get(&SymbolId(n)).cloned())
+}
+
+/// Pull a symbol id out of an engine `Debug` repr like
+/// `UseAfterMove { variable: SymbolId(3), ... }`.
+fn extract_symbol_name(message: &str) -> Option<usize> {
+    let marker = "SymbolId(";
+    let mut start = 0;
+    while let Some(rel) = message[start..].find(marker) {
+        let idx = start + rel;
+        let rest = &message[idx + marker.len()..];
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            return digits.parse::<usize>().ok();
+        }
+        start = idx + marker.len();
+    }
+    None
 }
 
 /// Adapter wrapping `OwnershipSystem` with arena-aware identifier mapping.
@@ -46,6 +200,12 @@ pub struct OwnershipContext {
     /// through the context so that `nll_end_for` can distinguish operations
     /// even when source spans are all `(0, 0)` (NullResolver).
     visit_seq: usize,
+    /// AO-TEMPORARY-BORROW-REGION-01: every borrow id this context created, in
+    /// creation order. A caller takes a mark (`borrow_mark`) before visiting an
+    /// expression and asks for the ids created since it, so a temporary borrow
+    /// handed straight to a call can be ended exactly there — the same way the
+    /// ownership-signature axis already ends a bare-place argument borrow.
+    borrow_log: Vec<usize>,
 }
 
 impl OwnershipContext {
@@ -59,6 +219,7 @@ impl OwnershipContext {
             valid: true,
             last_borrow: None,
             visit_seq: 1,
+            borrow_log: Vec::new(),
         }
     }
 
@@ -185,7 +346,7 @@ impl OwnershipContext {
             location.to_span(),
         ) {
             Ok(id) => {
-                self.last_borrow = Some(id);
+                self.note_borrow(id);
                 true
             }
             Err(e) => {
@@ -208,7 +369,7 @@ impl OwnershipContext {
             location.to_span(),
         ) {
             Ok(id) => {
-                self.last_borrow = Some(id);
+                self.note_borrow(id);
                 true
             }
             Err(e) => {
@@ -232,9 +393,15 @@ impl OwnershipContext {
     }
 
     /// R3-B.4: whether the reference variable `var_id` still holds at least one
-    /// LIVE borrow at `location`. Used by the deref check to report
-    /// "استخدام مرجع بعد انتهاء استعارته" (using a reference after its borrow
-    /// ended).
+    /// LIVE borrow at `location`.
+    ///
+    /// AO-ARENA-FIELD-STORE-REF-01 (#124): the deref use-site check no longer
+    /// consults this. At a use of the holder the end is by definition at least
+    /// this location, so the only answer a FORWARD walk can produce here is an
+    /// artifact of "last use so far" (`استخدام مرجع 'م' بعد انتهاء استعارته` on a
+    /// legal second `(*م)` use). The predicate stays for the region questions
+    /// that are asked from a completed view — the gate axes and the MIR NLL
+    /// analyzer, which see the whole function before fixing an end.
     pub fn holder_borrows_live(&self, var_id: VariableId, location: Location) -> bool {
         match self.variables.get(var_id).map(|i| i.local_id) {
             Some(local) => self.system.holder_borrows_live(local, location),
@@ -298,6 +465,34 @@ impl OwnershipContext {
         self.last_borrow
     }
 
+    /// AO-TEMPORARY-BORROW-REGION-01: record a created borrow for holder binding
+    /// and for the creation-order log.
+    fn note_borrow(&mut self, id: usize) {
+        self.last_borrow = Some(id);
+        self.borrow_log.push(id);
+    }
+
+    /// AO-TEMPORARY-BORROW-REGION-01: a mark to take before visiting an
+    /// expression, so the borrows that expression created can be asked for
+    /// afterwards.
+    pub fn borrow_mark(&self) -> usize {
+        self.borrow_log.len()
+    }
+
+    /// AO-TEMPORARY-BORROW-REGION-01: ids of the borrows created since `mark`.
+    pub fn borrows_since(&self, mark: usize) -> Vec<usize> {
+        self.borrow_log
+            .get(mark..)
+            .map(|s| s.to_vec())
+            .unwrap_or_default()
+    }
+
+    /// AO-TEMPORARY-BORROW-REGION-01: whether `borrow_id` is still live and has
+    /// no reference-variable holder, i.e. it is a temporary.
+    pub fn borrow_is_unholdered(&self, borrow_id: usize) -> bool {
+        self.system.borrow_is_unholdered(borrow_id)
+    }
+
     // ── Place-based borrowing (R3-B.2) ─────────────────────────────
 
     /// Register a borrow on a real `Place` (variable, field, index, deref).
@@ -321,7 +516,7 @@ impl OwnershipContext {
         };
         match result {
             Ok(id) => {
-                self.last_borrow = Some(id);
+                self.note_borrow(id);
                 true
             }
             Err(e) => {
@@ -394,8 +589,12 @@ impl OwnershipContext {
 
     pub fn error(&mut self, msg: String, node: Option<NodeId>) {
         self.valid = false;
-        self.diagnostics
-            .push(OwnershipDiagnostic { message: msg, node });
+        let kind = OwnershipDiagKind::classify(&msg);
+        self.diagnostics.push(OwnershipDiagnostic {
+            message: msg,
+            node,
+            kind,
+        });
     }
 
     pub fn diagnostics(&self) -> &[OwnershipDiagnostic] {

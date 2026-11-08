@@ -6,6 +6,30 @@
 //! Usage:
 //!   shahin build file.sha --compare
 //!   or programmatically via `compare_pipelines(source)`
+//!
+//! # Truthfulness contract (SH-UNIFICATION-01 M7 / #86 / T10)
+//!
+//! Two measured defects are closed here:
+//!
+//! 1. **A failing program used to print `✅ ALL SECTIONS MATCH`.** Both
+//!    pipelines stopped at the same parser error, every section compared equal
+//!    zeroes, and the harness called that success (measured on
+//!    `.temp/phase4/fixtures/03_illegal_token.sha`, exit 0). Equal failures are
+//!    parity, not a match, and the report now says so and exits non-zero.
+//! 2. **A fully accepted program used to print `❌ DIFFERENCES FOUND`.** The
+//!    legacy AST and the arena AST are different representations by
+//!    construction (`FunctionStatement` vs `FunctionDeclaration`, different
+//!    node counts, different MIR block scheduling), so every accepted program
+//!    was permanently "different". The report now separates the **verdict
+//!    axis** (parser / semantic / terminal stage — the thing that must agree)
+//!    from the **evidence axis** (AST / declarations / MIR / LLVM IR — printed
+//!    for diagnosis, but never the verdict).
+//!
+//! The ownership chain is *not* executed by this harness and every report says
+//! `ownership: NOT RUN`. It never did: `SemanticAnalyzer` folds a move check
+//! into its error list while the arena defers ownership to `OwnershipPass`,
+//! which is why the semantic axis can differ on an ownership program with no
+//! ownership verdict on either side. That attribution is printed explicitly.
 
 use crate::convert::convert_program;
 use crate::intern::{InternPool, SpanTable};
@@ -38,6 +62,23 @@ pub struct PipelineSnapshot {
     pub llvm_ir_error: Option<String>,
 }
 
+impl PipelineSnapshot {
+    /// The furthest stage this pipeline reached before stopping.
+    pub fn terminal_stage(&self) -> TerminalStage {
+        if !self.parser_errors.is_empty() {
+            TerminalStage::Parser
+        } else if !self.semantic_valid {
+            TerminalStage::Semantic
+        } else if !self.mir_errors.is_empty() {
+            TerminalStage::Mir
+        } else if self.llvm_ir_error.is_some() {
+            TerminalStage::Backend
+        } else {
+            TerminalStage::Ok
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct MirFunctionSummary {
     pub name: String,
@@ -47,19 +88,112 @@ pub struct MirFunctionSummary {
     pub has_return: bool,
 }
 
+/// Which axis a comparison section belongs to.
+///
+/// `Verdict`: the pipelines must agree. A mismatch here is a real reportable
+/// difference. `Evidence`: the two representations differ by design during the
+/// migration (a legacy AST node kind has no arena twin, MIR scheduling is
+/// different); a mismatch is printed but is not a verdict difference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionAxis {
+    Verdict,
+    Evidence,
+}
+
+impl SectionAxis {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SectionAxis::Verdict => "verdict",
+            SectionAxis::Evidence => "evidence",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ComparisonSection {
     pub label: String,
+    pub axis: SectionAxis,
     pub matched: bool,
     pub old_value: String,
     pub new_value: String,
     pub details: Vec<String>,
 }
 
+/// Where a pipeline stopped. `Ok` means it produced an artifact without an
+/// error; anything else is a failure and is *never* graded as a match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalStage {
+    Ok,
+    Parser,
+    Semantic,
+    Mir,
+    Backend,
+}
+
+impl TerminalStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TerminalStage::Ok => "ok",
+            TerminalStage::Parser => "parser",
+            TerminalStage::Semantic => "semantic",
+            TerminalStage::Mir => "mir",
+            TerminalStage::Backend => "backend",
+        }
+    }
+
+    pub fn is_failure(self) -> bool {
+        self != TerminalStage::Ok
+    }
+}
+
+/// The one-word result of a comparison, used for the printed headline and the
+/// process exit code. Only `Match` is a successful comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComparisonOutcome {
+    /// Verdict axis agrees and both pipelines reached the backend cleanly.
+    Match,
+    /// Verdict axis agrees; one or more evidence sections differ (node kinds,
+    /// MIR scheduling, IR text). Reported, never hidden, not a verdict split.
+    EvidenceDrift,
+    /// The verdict axis disagrees (or only one pipeline failed).
+    VerdictDifference,
+    /// Both pipelines stopped at the same stage. Parity on a broken program;
+    /// this is explicitly *not* a successful comparison.
+    BothFailedIdentically,
+}
+
+impl ComparisonOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ComparisonOutcome::Match => "MATCH",
+            ComparisonOutcome::EvidenceDrift => "EVIDENCE-DRIFT",
+            ComparisonOutcome::VerdictDifference => "VERDICT-DIFF",
+            ComparisonOutcome::BothFailedIdentically => "BOTH-FAILED",
+        }
+    }
+
+    /// A successful comparison. Equal failures and verdict splits are not.
+    pub fn is_success(self) -> bool {
+        matches!(self, ComparisonOutcome::Match)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ComparisonReport {
     pub source: String,
+    /// Kept for callers that predate `outcome`: every section (verdict and
+    /// evidence) matched.
     pub overall_match: bool,
+    pub outcome: ComparisonOutcome,
+    pub old_terminal: TerminalStage,
+    pub new_terminal: TerminalStage,
+    pub old_semantic: (bool, usize),
+    pub new_semantic: (bool, usize),
+    /// Evidence sections that drifted while the verdict axis agreed.
+    pub evidence_drift: Vec<String>,
+    /// Set when the semantic split is an ownership error on the legacy side
+    /// that the arena cannot answer because its ownership chain is NOT RUN.
+    pub ownership_attribution: Option<String>,
     pub sections: Vec<ComparisonSection>,
     pub diffs: Vec<String>,
 }
@@ -611,9 +745,32 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     }
     sections.push(ComparisonSection {
         label: "Parser".to_string(),
+        axis: SectionAxis::Verdict,
         matched: parser_match,
         old_value: format!("{:?}", old.parser_errors),
         new_value: format!("{:?}", new.parser_errors),
+        details: vec![],
+    });
+
+    // 1b. Terminal stage — the second half of the verdict axis. A pipeline
+    // that stopped early has no codegen evidence; two equal stops are parity
+    // on a failing program, not a match (see `ComparisonOutcome`).
+    let old_terminal = old.terminal_stage();
+    let new_terminal = new.terminal_stage();
+    let stage_match = old_terminal == new_terminal;
+    if !stage_match {
+        diffs.push(format!(
+            "Terminal stage: old={} new={}",
+            old_terminal.as_str(),
+            new_terminal.as_str()
+        ));
+    }
+    sections.push(ComparisonSection {
+        label: "Terminal stage".to_string(),
+        axis: SectionAxis::Verdict,
+        matched: stage_match,
+        old_value: old_terminal.as_str().to_string(),
+        new_value: new_terminal.as_str().to_string(),
         details: vec![],
     });
 
@@ -642,6 +799,7 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     }
     sections.push(ComparisonSection {
         label: "AST".to_string(),
+        axis: SectionAxis::Evidence,
         matched: ast_total_match,
         old_value: format!("{} nodes", old.ast_node_count),
         new_value: format!("{} nodes", new.ast_node_count),
@@ -665,6 +823,7 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     }
     sections.push(ComparisonSection {
         label: "Declarations".to_string(),
+        axis: SectionAxis::Evidence,
         matched: dec_match,
         old_value: format!(
             "fns={}, structs={}, enums={}",
@@ -711,6 +870,7 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     }
     sections.push(ComparisonSection {
         label: "Semantic".to_string(),
+        axis: SectionAxis::Verdict,
         matched: sem_match,
         old_value: format!(
             "valid={}, errors={}",
@@ -767,6 +927,7 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     }
     sections.push(ComparisonSection {
         label: "MIR".to_string(),
+        axis: SectionAxis::Evidence,
         matched: mir_match,
         old_value: format!(
             "{} functions, {} errors",
@@ -796,6 +957,7 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     }
     sections.push(ComparisonSection {
         label: "LLVM IR".to_string(),
+        axis: SectionAxis::Evidence,
         matched: ir_match,
         old_value: if old.llvm_ir.is_some() {
             format!("{} chars", old.llvm_ir.as_ref().unwrap().len())
@@ -815,9 +977,41 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
     // sections.
     let overall_match = all_sections_match(&sections);
 
+    // Verdict axis: what the two pipelines must agree on. Evidence drift is
+    // real but is not a verdict split (see the module contract).
+    let (outcome, evidence_drift) = classify_outcome(&sections, old_terminal, new_terminal);
+
+    // An ownership-program split has a specific cause: the legacy semantic
+    // analyzer folds a move check into `errors()`, while the arena defers
+    // ownership to `OwnershipPass`, which this harness does not run. State it
+    // instead of reporting a bare semantic difference.
+    let ownership_attribution = if outcome == ComparisonOutcome::VerdictDifference
+        && !sem_match
+        && (old
+            .semantic_errors
+            .iter()
+            .chain(new.semantic_errors.iter())
+            .any(|e| e.contains("ملكية")))
+    {
+        Some(
+            "OWNERSHIP-NOT-RUN: legacy folds an ownership error into the semantic verdict; \
+             the arena defers it to OwnershipPass, which this harness does not execute"
+                .to_string(),
+        )
+    } else {
+        None
+    };
+
     ComparisonReport {
         source: source.to_string(),
         overall_match,
+        outcome,
+        old_terminal,
+        new_terminal,
+        old_semantic: (old.semantic_valid, old.semantic_errors.len()),
+        new_semantic: (new.semantic_valid, new.semantic_errors.len()),
+        evidence_drift,
+        ownership_attribution,
         sections,
         diffs,
     }
@@ -825,6 +1019,46 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
 
 fn all_sections_match(sections: &[ComparisonSection]) -> bool {
     !sections.is_empty() && sections.iter().all(|section| section.matched)
+}
+
+/// Split the printed sections into the verdict axis and the evidence axis, and
+/// derive the report outcome.
+///
+/// Rules, in order:
+/// 1. a verdict section that differs, or one pipeline failing where the other
+///    does not, is a `VerdictDifference`;
+/// 2. both pipelines stopped at the same stage is `BothFailedIdentically` —
+///    parity on a broken program, never success;
+/// 3. both reached the backend and every section agrees is `Match`;
+/// 4. otherwise `EvidenceDrift`: the verdict axis is clean and only the
+///    representation sections differ.
+fn classify_outcome(
+    sections: &[ComparisonSection],
+    old_terminal: TerminalStage,
+    new_terminal: TerminalStage,
+) -> (ComparisonOutcome, Vec<String>) {
+    let verdict_axis_match = sections
+        .iter()
+        .filter(|section| section.axis == SectionAxis::Verdict)
+        .all(|section| section.matched);
+    let evidence_drift: Vec<String> = sections
+        .iter()
+        .filter(|section| section.axis == SectionAxis::Evidence && !section.matched)
+        .map(|section| section.label.clone())
+        .collect();
+
+    let outcome = if !verdict_axis_match || old_terminal.is_failure() != new_terminal.is_failure()
+    {
+        ComparisonOutcome::VerdictDifference
+    } else if old_terminal.is_failure() {
+        ComparisonOutcome::BothFailedIdentically
+    } else if evidence_drift.is_empty() {
+        ComparisonOutcome::Match
+    } else {
+        ComparisonOutcome::EvidenceDrift
+    };
+
+    (outcome, evidence_drift)
 }
 
 fn mir_functions_match(old: &[MirFunctionSummary], new: &[MirFunctionSummary]) -> bool {
@@ -859,6 +1093,40 @@ fn normalize_ir(ir: &str) -> String {
 // ── Display ───────────────────────────────────────────────────
 
 impl ComparisonReport {
+    /// The machine-readable part of the report. `print_report` prints these
+    /// verbatim, and tests read them from the same source, so what a human sees
+    /// and what a script parses can never diverge.
+    pub fn machine_lines(&self) -> Vec<String> {
+        let mut lines = vec![
+            "ownership: NOT RUN — this harness compares the front end, MIR and IR only; \
+             OwnershipPass and the terminal gate are not executed (M7/#86)."
+                .to_string(),
+            format!(
+                "[COMPARE] semantic old={} errors={} new={} errors={} same={}",
+                semantic_word(self.old_semantic),
+                self.old_semantic.1,
+                semantic_word(self.new_semantic),
+                self.new_semantic.1,
+                self.old_semantic == self.new_semantic
+            ),
+            format!(
+                "[COMPARE] outcome={} stage={}/{} ownership=NOT_RUN evidence-drift={}",
+                self.outcome.as_str(),
+                self.old_terminal.as_str(),
+                self.new_terminal.as_str(),
+                if self.evidence_drift.is_empty() {
+                    "-".to_string()
+                } else {
+                    self.evidence_drift.join(",")
+                }
+            ),
+        ];
+        if let Some(note) = &self.ownership_attribution {
+            lines.push(format!("[COMPARE] attribution={}", note));
+        }
+        lines
+    }
+
     pub fn print_report(&self) {
         println!();
         println!("╔══════════════════════════════════════════╗");
@@ -873,10 +1141,18 @@ impl ComparisonReport {
             println!("  │ ... ({} more lines)", self.source.lines().count() - 10);
         }
         println!();
+        println!("Axes: verdict = the pipelines must agree; evidence = printed for");
+        println!("diagnosis, never the verdict (the two representations differ by design).");
+        println!();
 
         for section in &self.sections {
             let status = if section.matched { "✅" } else { "❌" };
-            println!("{} {}:", status, section.label);
+            println!(
+                "{} {} [{}]:",
+                status,
+                section.label,
+                section.axis.as_str()
+            );
             println!("   Old: {}", section.old_value);
             println!("   New: {}", section.new_value);
             for detail in &section.details {
@@ -885,15 +1161,50 @@ impl ComparisonReport {
             println!();
         }
 
-        if self.overall_match {
-            println!("✅ ALL SECTIONS MATCH");
-        } else {
-            println!("❌ DIFFERENCES FOUND:");
-            for d in &self.diffs {
-                println!("   • {}", d);
+        // Always explicit: this harness never executes the ownership chain.
+        for line in self.machine_lines() {
+            println!("{}", line);
+        }
+        println!();
+
+        match self.outcome {
+            ComparisonOutcome::Match => {
+                println!("✅ VERDICT AND EVIDENCE AGREE");
+            }
+            ComparisonOutcome::EvidenceDrift => {
+                // Never a green headline while a printed section is ❌.
+                println!(
+                    "⚠ VERDICT AXIS AGREES — EVIDENCE DRIFT IN {} SECTION(S): {}",
+                    self.evidence_drift.len(),
+                    self.evidence_drift.join(", ")
+                );
+                println!("   The verdict axis (parser/semantic/terminal) agreed; the AST/MIR/IR");
+                println!("   representations differ by design during the migration. Runtime parity");
+                println!("   is the G3 sweep's job, not this harness's claim.");
+            }
+            ComparisonOutcome::BothFailedIdentically => {
+                println!(
+                    "⚠ BOTH PIPELINES FAILED IDENTICALLY AT THE {} — NO SUCCESSFUL COMPARISON",
+                    self.old_terminal.as_str().to_uppercase()
+                );
+                println!("   Equal failures are parity on a broken program, not success.");
+            }
+            ComparisonOutcome::VerdictDifference => {
+                println!("❌ VERDICT DIFFERENCES FOUND:");
+                for d in &self.diffs {
+                    println!("   • {}", d);
+                }
             }
         }
         println!();
+    }
+}
+
+fn semantic_word(semantic: (bool, usize)) -> &'static str {
+    if semantic.0 {
+        "valid"
+    } else {
+        "invalid"
     }
 }
 
@@ -908,6 +1219,7 @@ mod tests {
         let sections = vec![
             ComparisonSection {
                 label: "Parser".to_string(),
+                axis: SectionAxis::Verdict,
                 matched: true,
                 old_value: "same".to_string(),
                 new_value: "same".to_string(),
@@ -915,6 +1227,7 @@ mod tests {
             },
             ComparisonSection {
                 label: "Declarations".to_string(),
+                axis: SectionAxis::Evidence,
                 matched: true,
                 old_value: "same".to_string(),
                 new_value: "same".to_string(),
@@ -922,6 +1235,7 @@ mod tests {
             },
             ComparisonSection {
                 label: "Semantic".to_string(),
+                axis: SectionAxis::Verdict,
                 matched: true,
                 old_value: "same".to_string(),
                 new_value: "same".to_string(),
@@ -929,6 +1243,7 @@ mod tests {
             },
             ComparisonSection {
                 label: "MIR".to_string(),
+                axis: SectionAxis::Evidence,
                 matched: false,
                 old_value: "3 blocks".to_string(),
                 new_value: "2 blocks".to_string(),
@@ -936,6 +1251,7 @@ mod tests {
             },
             ComparisonSection {
                 label: "LLVM IR".to_string(),
+                axis: SectionAxis::Evidence,
                 matched: false,
                 old_value: "old".to_string(),
                 new_value: "new".to_string(),
@@ -945,6 +1261,137 @@ mod tests {
 
         assert!(!all_sections_match(&sections));
         assert!(!all_sections_match(&[]));
+    }
+
+    fn section(label: &str, axis: SectionAxis, matched: bool) -> ComparisonSection {
+        ComparisonSection {
+            label: label.to_string(),
+            axis,
+            matched,
+            old_value: "x".to_string(),
+            new_value: "y".to_string(),
+            details: vec![],
+        }
+    }
+
+    fn clean_verdict_axis() -> Vec<ComparisonSection> {
+        vec![
+            section("Parser", SectionAxis::Verdict, true),
+            section("Terminal stage", SectionAxis::Verdict, true),
+            section("Semantic", SectionAxis::Verdict, true),
+            section("AST", SectionAxis::Evidence, true),
+            section("MIR", SectionAxis::Evidence, true),
+            section("LLVM IR", SectionAxis::Evidence, true),
+        ]
+    }
+
+    /// Negative control (HFL-01 / SH-026): an injected MIR drift must show up in
+    /// the report, and must not be graded as a verdict split.
+    #[test]
+    fn injected_evidence_drift_is_drift_not_a_verdict_split() {
+        let mut sections = clean_verdict_axis();
+        sections
+            .iter_mut()
+            .find(|s| s.label == "MIR")
+            .unwrap()
+            .matched = false;
+        let (outcome, drift) = classify_outcome(&sections, TerminalStage::Ok, TerminalStage::Ok);
+        assert_eq!(outcome, ComparisonOutcome::EvidenceDrift);
+        assert_eq!(drift, vec!["MIR".to_string()]);
+        assert!(
+            !outcome.is_success(),
+            "a printed ❌ can never accompany a successful exit"
+        );
+    }
+
+    #[test]
+    fn a_verdict_section_mismatch_is_a_verdict_difference() {
+        let mut sections = clean_verdict_axis();
+        sections
+            .iter_mut()
+            .find(|s| s.label == "Semantic")
+            .unwrap()
+            .matched = false;
+        let (outcome, _drift) = classify_outcome(&sections, TerminalStage::Ok, TerminalStage::Ok);
+        assert_eq!(outcome, ComparisonOutcome::VerdictDifference);
+    }
+
+    #[test]
+    fn two_identical_failures_are_never_a_successful_comparison() {
+        let sections = clean_verdict_axis();
+        let (outcome, _drift) =
+            classify_outcome(&sections, TerminalStage::Parser, TerminalStage::Parser);
+        assert_eq!(outcome, ComparisonOutcome::BothFailedIdentically);
+        assert!(
+            !outcome.is_success(),
+            "equal failures are parity on a broken program, not success"
+        );
+    }
+
+    #[test]
+    fn one_pipeline_failing_alone_is_a_verdict_difference() {
+        // The section list can still be all-green when a stage record is the
+        // only evidence; the terminal guard must catch it.
+        let sections = clean_verdict_axis();
+        let (outcome, _drift) =
+            classify_outcome(&sections, TerminalStage::Parser, TerminalStage::Ok);
+        assert_eq!(outcome, ComparisonOutcome::VerdictDifference);
+    }
+
+    #[test]
+    fn a_clean_backend_reaching_program_is_a_match() {
+        let (outcome, drift) = classify_outcome(
+            &clean_verdict_axis(),
+            TerminalStage::Ok,
+            TerminalStage::Ok,
+        );
+        assert_eq!(outcome, ComparisonOutcome::Match);
+        assert!(drift.is_empty());
+        assert!(outcome.is_success());
+    }
+
+    #[test]
+    fn the_illegal_token_program_reports_both_failed_not_a_match() {
+        // Measured: this source used to print `✅ ALL SECTIONS MATCH`.
+        let report = compare_pipelines("دالة رئيسية() {\n    متغير س = 5 @ 3\n}\n");
+        assert_eq!(report.outcome, ComparisonOutcome::BothFailedIdentically);
+        assert_eq!(report.old_terminal, TerminalStage::Parser);
+        assert_eq!(report.new_terminal, TerminalStage::Parser);
+        let text = report.machine_lines().join("\n");
+        assert!(text.contains("ownership: NOT RUN"), "got {text}");
+        assert!(text.contains("outcome=BOTH-FAILED"), "got {text}");
+    }
+
+    #[test]
+    fn every_report_declares_that_ownership_was_not_run() {
+        for source in [
+            "دالة رئيسية() { متغير س = 5 }\n",
+            "دالة رئيسية() {\n    متغير س = 5 @ 3\n}\n",
+            "",
+        ] {
+            let lines = compare_pipelines(source).machine_lines();
+            assert!(
+                lines.iter().any(|l| l.starts_with("ownership: NOT RUN")),
+                "report must declare the unrun axis, got {lines:?}"
+            );
+            assert!(
+                lines.iter().any(|l| l.contains("ownership=NOT_RUN")),
+                "machine outcome must carry the axis, got {lines:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_stage_tracks_the_furthest_stage_reached() {
+        let report = compare_pipelines("دالة رئيسية() { متغير س = 5 }\n");
+        assert_eq!(
+            (report.old_terminal, report.new_terminal),
+            (TerminalStage::Ok, TerminalStage::Ok),
+            "an accepted program must be graded on the backend axis"
+        );
+        let failing = compare_pipelines("دالة رئيسية() {\n    متغير س = 5 @ 3\n}\n");
+        assert_eq!(failing.old_terminal, TerminalStage::Parser);
+        assert!(failing.old_terminal.is_failure());
     }
 
     /// Run comparison and print report even on success for visibility

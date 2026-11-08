@@ -1017,6 +1017,10 @@ impl<'a> MirToIr<'a> {
 
             let mut func_returns_struct = false;
 
+            let mut target_param_count = 0usize;
+
+            let mut target_display_name = target_raw_name.clone();
+
             for func in functions {
                 if let Some(ref name) = func.name {
                     // Compare using sanitized names on both sides for consistency
@@ -1026,9 +1030,46 @@ impl<'a> MirToIr<'a> {
 
                         func_returns_struct = func.returns_struct;
 
+                        target_param_count = func.param_count;
+
+                        // The ladder records the raw MIR name in six of its eight
+                        // paths and the sanitized name in two (AO-E2E-ENTRY-01), so
+                        // the resolved name is not a stable thing to print. The
+                        // function's own name is.
+                        target_display_name = name.clone();
+
                         break;
                     }
                 }
+            }
+
+            // AO-MAIN-WRAPPER-ARITY-01: the wrapper
+            // emitted `call @target()` — zero arguments — for EVERY resolution the
+            // ladder produced. Stages 1–4 are safe (the declared entry is
+            // parameterless, or stage 4 selects a `param_count == 0` function by
+            // construction), but stages 5–7 pick "any non-internal function",
+            // including one with parameters. The result was invalid IR:
+            // `call i64 @w_بداية()` against `define i64 @w_بداية(i8* %param_0)`.
+            // `llc` does not verify input modules, so the pipeline reported a
+            // successful build, linked, and RAN the program with an argument
+            // register holding whatever the ABI left there — undefined behaviour
+            // sold as a clean compile (`compiler/lexer_state.sha`, `a1.sha`;
+            // measured 2026-11-05).
+            //
+            // A program with no parameterless entry has no argument source: there
+            // is nothing honest to pass. So the wrapper says so and does not call.
+            // The file still compiles (these are library-shaped programs the corpus
+            // and the self-host track must keep building), the exit code is
+            // unchanged, and nothing arbitrary runs. The warning is on stderr with
+            // a stable marker so a test can pin both the refusal and the reason.
+            if target_param_count > 0 {
+                eprintln!(
+                    "[ENTRY-SYNTH] the resolved entry '{}' has {} parameter(s) and the program declares no parameterless entry function; the synthesized main does NOT call it — there is no argument source, and a zero-argument call would be invalid IR the backend silently accepts. Give the program a parameterless entry (دالة رئيسية) if it is meant to run.",
+                    target_display_name, target_param_count
+                );
+                self.ir_lines.push("  ret i32 0".to_string());
+                self.ir_lines.push("}".to_string());
+                return;
             }
 
             // Call the target function and return its result
@@ -1376,7 +1417,8 @@ impl<'a> MirToIr<'a> {
         if ta == tb {
             return true;
         }
-        crate::trait_checker::normalize_arabic_name(a) == crate::trait_checker::normalize_arabic_name(b)
+        crate::trait_checker::normalize_arabic_name(a)
+            == crate::trait_checker::normalize_arabic_name(b)
     }
 
     /// The one place this backend decides a user struct's field layout.
@@ -1445,6 +1487,10 @@ impl<'a> MirToIr<'a> {
         };
         match self.local_shahin_types.get(&local) {
             Some(ShahinType::Struct(_, fields)) if !fields.is_empty() => Some(fields.clone()),
+            Some(ShahinType::Ref(inner, _) | ShahinType::Pointer(inner)) => match inner.as_ref() {
+                ShahinType::Struct(_, fields) if !fields.is_empty() => Some(fields.clone()),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -1572,9 +1618,7 @@ impl<'a> MirToIr<'a> {
         }
 
         // 2. User struct: slot and type come from one resolved layout.
-        if let Some(fields) =
-            self.user_struct_layout(struct_type, value_type_id, declared_fields)
-        {
+        if let Some(fields) = self.user_struct_layout(struct_type, value_type_id, declared_fields) {
             if let Some(pos) = fields
                 .iter()
                 .position(|(name, _)| Self::arabic_name_eq(name, field))
@@ -4154,11 +4198,19 @@ impl<'a> MirToIr<'a> {
             return None;
         }
 
-        // This helper handles field-only places. A Deref place denotes a
-        // separate pointer operation and must not be treated as a field path.
-        if projection
-            .iter()
-            .any(|p| !matches!(p, Projection::Field(_)))
+        // A leading Deref explicitly selects the pointee of a reference local;
+        // the remaining path must be fields. For compatibility, a field-only
+        // path rooted at Ref<T> continues to mean an implicit pointee access.
+        let (explicit_deref, field_projection) =
+            if matches!(projection.first(), Some(Projection::Deref)) {
+                (true, &projection[1..])
+            } else {
+                (false, projection.as_slice())
+            };
+        if field_projection.is_empty()
+            || field_projection
+                .iter()
+                .any(|p| !matches!(p, Projection::Field(_)))
         {
             return None;
         }
@@ -4187,6 +4239,9 @@ impl<'a> MirToIr<'a> {
             shahin_ty,
             Some(ShahinType::Ref(_, _)) | Some(ShahinType::Pointer(_))
         );
+        if explicit_deref && !pointer_backed_borrow {
+            return None;
+        }
         let mut pending_pointer_pointee = None;
         if let Some(ShahinType::Pointer(inner)) = shahin_ty.as_ref() {
             pending_pointer_pointee = Some((**inner).clone());
@@ -4243,7 +4298,7 @@ impl<'a> MirToIr<'a> {
             // first field made a nested store (`&x` base, `ر.د.اسم = …`) name
             // the intermediate struct address, so the value was written into
             // the wrong slot.
-            for projection in projection {
+            for projection in field_projection {
                 let Projection::Field(index) = projection else {
                     return None;
                 };
@@ -4268,8 +4323,8 @@ impl<'a> MirToIr<'a> {
             return Some((pointer_value, ir_ty));
         }
 
-        let projection_depth = projection.len();
-        for (position, projection) in projection.iter().enumerate() {
+        let projection_depth = field_projection.len();
+        for (position, projection) in field_projection.iter().enumerate() {
             let Projection::Field(index) = projection else {
                 return None;
             };
@@ -4498,14 +4553,17 @@ impl<'a> MirToIr<'a> {
 
         // and would emit an invalid `%N.[Field(K)]` operand for field places.
 
-        if !place.projection().is_empty()
-            && place
-                .projection()
+        let field_projection = if matches!(place.projection().first(), Some(Projection::Deref)) {
+            &place.projection()[1..]
+        } else {
+            place.projection()
+        };
+        if !field_projection.is_empty()
+            && field_projection
                 .iter()
                 .all(|p| matches!(p, Projection::Field(_)))
         {
             self.generate_field_store_ir(place, rvalue);
-
             return;
         }
 
@@ -5630,7 +5688,6 @@ impl<'a> MirToIr<'a> {
                 // Generate field access: getelementptr then load then store
 
                 let obj_str = self.operand_to_ptr_string(object);
-
                 if obj_str == "null" || obj_str == "0" {
                     eprintln!(
                         "[SH-DBG3] FieldAccess NULL-OBJ field='{}' struct_type='{}' obj_str='{}'",
@@ -5682,55 +5739,61 @@ impl<'a> MirToIr<'a> {
                     }
                 };
 
-                let field_ir_type = resolved.ir_type.clone();
-                let gep_index_tokens: Vec<String> = resolved
-                    .gep_indices
-                    .iter()
-                    .map(|idx| format!("i32 {}", idx))
-                    .collect();
-
-                // For field access, we need to get the address of the field.
-
-                // If the object is a parameter (local that hasn't been allocated yet),
-
-                // we need to load it first.
-
-                //
-
-                // Check if this is a parameter by seeing if the object string looks like a param
-
-                // If obj_str starts with "param_" or is just a number, it's a parameter
-
-                let base_ptr = if obj_str.starts_with("%") {
-                    obj_str.clone()
-                } else {
-                    // It's a local variable - use it directly
-
-                    obj_str.clone()
+                // A field read through a reference must address the pointee, not
+                // the stack slot that stores the pointer. Reuse the backend's typed
+                // field-address routine without materializing a copy of the aggregate.
+                let reference_local = match object {
+                    Operand::Copy(_, place) | Operand::Move(_, place)
+                        if place.projection().is_empty() =>
+                    {
+                        self.local_shahin_types.get(&place.local()).and_then(|ty| {
+                            matches!(ty, ShahinType::Ref(_, _) | ShahinType::Pointer(_))
+                                .then_some(place.local())
+                        })
+                    }
+                    _ => None,
                 };
 
-                // Generate getelementptr into a new register (using next_reg)
+                let (field_ptr, field_ir_type) = if let Some(local) = reference_local {
+                    let field_place = Place::local_only(local).field(resolved.slot as u32);
+                    let Some((address, address_ty)) = self.emit_field_address(&field_place) else {
+                        self.backend_error = Some(format!(
+                            "[SH-IR-REF-FIELD] cannot address field {:?} through reference local {}",
+                            field, local
+                        ));
+                        return;
+                    };
+                    if address_ty != resolved.ir_type {
+                        self.backend_error = Some(format!(
+                            "[SH-IR-REF-FIELD] field type disagreement for {:?}: layout={}, reference projection={}",
+                            field, resolved.ir_type, address_ty
+                        ));
+                        return;
+                    }
+                    (address, address_ty)
+                } else {
+                    let gep_index_tokens: Vec<String> = resolved
+                        .gep_indices
+                        .iter()
+                        .map(|idx| format!("i32 {}", idx))
+                        .collect();
+                    let base_ptr = obj_str.clone();
+                    let ptr_reg = self.next_reg;
+                    self.next_reg += 1;
+                    let gep_suffix = gep_index_tokens.join(", ");
+                    self.ir_lines.push(format!(
+                        "  %{} = getelementptr {}, {}* {}, i32 0, {}",
+                        ptr_reg, struct_ir_type, struct_ir_type, base_ptr, gep_suffix
+                    ));
+                    (format!("%{}", ptr_reg), resolved.ir_type.clone())
+                };
 
-                let ptr_reg = self.next_reg;
-
-                self.next_reg += 1;
-
-                let gep_suffix = gep_index_tokens.join(", ");
-
-                self.ir_lines.push(format!(
-                    "  %{} = getelementptr {}, {}* {}, i32 0, {}",
-                    ptr_reg, struct_ir_type, struct_ir_type, base_ptr, gep_suffix
-                ));
-
-                // Load from the pointer into another new register
-
+                // Load the field from the exact address resolved above.
                 let load_reg = self.next_reg;
-
                 self.next_reg += 1;
-
                 self.ir_lines.push(format!(
-                    "  %{} = load {}, {}* %{}",
-                    load_reg, field_ir_type, field_ir_type, ptr_reg
+                    "  %{} = load {}, {}* {}",
+                    load_reg, field_ir_type, field_ir_type, field_ptr
                 ));
 
                 // AO-FIELDTY-WIDTH (e19): honour the MIR-declared `result_ty`.
@@ -6132,9 +6195,12 @@ impl<'a> MirToIr<'a> {
                     // canonical GEP chain all come from the one authority that
                     // produced `struct_ir_type` above, so the aggregate view and
                     // the index into it are the same resolution.
-                    let resolved = match self
-                        .resolve_field_shape(struct_type, field_name, Some(*result_ty), None)
-                    {
+                    let resolved = match self.resolve_field_shape(
+                        struct_type,
+                        field_name,
+                        Some(*result_ty),
+                        None,
+                    ) {
                         Ok(shape) => shape,
                         Err(diagnostic) => {
                             self.backend_error = Some(diagnostic);
@@ -7679,6 +7745,25 @@ impl<'a> MirToIr<'a> {
                                                     "  %{} = zext i32 {} to i64",
                                                     cast_reg, val_str
                                                 ));
+                                            } else if let (Some(from), Some(to)) = (
+                                                integer_ir_width(&ret_type),
+                                                integer_ir_width(&func_return_type),
+                                            ) {
+                                                // AO-RET-CAST-INT-01: an integer
+                                                // returned at a narrower/wider
+                                                // integer type is a truncation or
+                                                // an extension, never a bitcast —
+                                                // `bitcast i64 1 to i1` is rejected
+                                                // by `llc` ("invalid cast opcode for
+                                                // cast from 'i64' to 'i1'"), which
+                                                // is how a `-> منطقي` function whose
+                                                // `رجع 1` is a literal failed to
+                                                // build on the arena route.
+                                                let op = if to < from { "trunc" } else { "zext" };
+                                                self.ir_lines.push(format!(
+                                                    "  %{} = {} {} {} to {}",
+                                                    cast_reg, op, ret_type, val_str, func_return_type
+                                                ));
                                             } else {
                                                 self.ir_lines.push(format!(
                                                     "  %{} = bitcast {} {} to {}",
@@ -7724,6 +7809,19 @@ impl<'a> MirToIr<'a> {
                                             self.ir_lines.push(format!(
                                                 "  %{} = zext i32 {} to i64",
                                                 cast_reg, val_str
+                                            ));
+                                        } else if let (Some(from), Some(to)) = (
+                                            integer_ir_width(&ret_type),
+                                            integer_ir_width(&func_return_type),
+                                        ) {
+                                            // AO-RET-CAST-INT-01: integer
+                                            // narrowing/widening is `trunc`/`zext`;
+                                            // `bitcast` between two integer widths
+                                            // is not a legal LLVM cast.
+                                            let op = if to < from { "trunc" } else { "zext" };
+                                            self.ir_lines.push(format!(
+                                                "  %{} = {} {} {} to {}",
+                                                cast_reg, op, ret_type, val_str, func_return_type
                                             ));
                                         } else {
                                             self.ir_lines.push(format!(
@@ -8037,10 +8135,16 @@ impl<'a> MirToIr<'a> {
                 // Materialize a supported projected field place (e.g. `s.field`)
                 // as a real LLVM value instead of stringifying the projection.
                 if !place.projection().is_empty() {
-                    if place
-                        .projection()
-                        .iter()
-                        .all(|p| matches!(p, Projection::Field(_)))
+                    let field_projection =
+                        if matches!(place.projection().first(), Some(Projection::Deref)) {
+                            &place.projection()[1..]
+                        } else {
+                            place.projection()
+                        };
+                    if !field_projection.is_empty()
+                        && field_projection
+                            .iter()
+                            .all(|p| matches!(p, Projection::Field(_)))
                     {
                         if let Some((field_ptr, field_ty)) = self.emit_field_address(place) {
                             let load_reg = self.next_reg;
@@ -8090,19 +8194,19 @@ impl<'a> MirToIr<'a> {
     fn operand_to_type(&self, operand: &Operand) -> String {
         match operand {
             Operand::Copy(_, place) | Operand::Move(_, place) => {
-                if !place.projection().is_empty()
-                    && place
-                        .projection()
+                let field_projection =
+                    if matches!(place.projection().first(), Some(Projection::Deref)) {
+                        &place.projection()[1..]
+                    } else {
+                        place.projection()
+                    };
+                if !field_projection.is_empty()
+                    && field_projection
                         .iter()
                         .all(|p| matches!(p, Projection::Field(_)))
                 {
                     if let Some(ty) = self.resolve_projected_field_ir_type(place) {
                         return ty;
-                    }
-                }
-                if matches!(place.projection().first(), Some(Projection::Deref)) {
-                    if let Some(ty) = self.resolve_projected_field_shahin_type(place) {
-                        return self.shahin_type_to_ir(&ty);
                     }
                 }
                 let local_id = place.local();

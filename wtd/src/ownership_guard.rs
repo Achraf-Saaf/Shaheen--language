@@ -80,6 +80,8 @@ mod tests {
         // R3-B.4: real source spans let the NLL last-use liveness ordering
         // (INV-NLL-01) be expressed in the engine (dummy (0,0) locations cannot).
         pass.set_spans(spans);
+        // The same deep-duplicated array-field read predicate the CLI uses.
+        pass.set_deep_duplicated_field_reads(sema.deep_duplicated_field_read_nodes(&arena));
 
         let mut sym_strs: HashMap<SymbolId, String> = HashMap::new();
         for i in 0..pool.len() {
@@ -380,6 +382,37 @@ mod tests {
         assert_valid("هيكل شخص { اسم: نص } هيكل شركة { مدير: شخص } دالة foo() { متغير ش = شركة { مدير: شخص { اسم: \"أ\" } }; }");
         // Arrays of structs — no errors
         assert_valid("هيكل شخص { اسم: نص } دالة foo() { متغير مصفوفة = [شخص { اسم: \"أ\" }, شخص { اسم: \"ب\" }]; }");
+    }
+
+    // ============================================================================
+    // Deep-duplicated array-field reads are value reads, not partial moves
+    // ============================================================================
+
+    #[test]
+    fn deep_duplicated_array_field_read_does_not_move_the_field() {
+        // `م` receives an independent clone of the array (`MirToIr` emits
+        // `array_clone` + `shahin_strdup` per element), so the original field
+        // is still owned by `س` and may be read again.
+        assert_valid(
+            "هيكل حاويه { عناصر: مصفوفة<نص> } دالة ف() { متغير س = حاويه { عناصر: [\"أ\", \"ب\"] }; متغير م = س.عناصر; اطبع_نص(س.عناصر[0]); }",
+        );
+    }
+
+    #[test]
+    fn deep_duplicated_array_field_read_can_repeat() {
+        assert_valid(
+            "هيكل حاويه { عناصر: مصفوفة<نص> } دالة ف() { متغير س = حاويه { عناصر: [\"أ\"] }; متغير م = س.عناصر; متغير ن = س.عناصر; اطبع_نص(ن[0]); }",
+        );
+    }
+
+    #[test]
+    fn non_duplicated_array_field_read_is_still_a_partial_move() {
+        // Control: an array whose elements are not deep-duplicable
+        // (`Optional<Str>` owns heap) is not a value read, so the move stands
+        // and the later read is refused.
+        assert_invalid(
+            "هيكل حاويه { عناصر: مصفوفة<خيار<نص>> } دالة ف(س: حاويه) { متغير م = س.عناصر; متغير ن = س.عناصر; }",
+        );
     }
 
     // ============================================================================

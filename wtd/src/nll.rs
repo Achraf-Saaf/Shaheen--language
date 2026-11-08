@@ -91,7 +91,18 @@ impl NllAnalyzer {
                 match instr {
                     Instruction::Assign(place, rvalue) => {
                         let def = place.local();
-                        kill[i].insert(def);
+                        // (F-PROJ-DEF1) A projected store — `س.حقل = قيمة` —
+                        // overwrites ONE field. Only a whole-place write kills
+                        // the local: treating a field write as a definition of
+                        // the whole local ended its live range early, so every
+                        // later read of the surviving fields was invisible and
+                        // the last-use scheduler placed a whole-local drop in
+                        // front of them (measured on `compiler/combined.sha`:
+                        // `تقدم` drops the analyser state record between the
+                        // field read and the field store that follow it).
+                        if place.is_simple() {
+                            kill[i].insert(def);
+                        }
                         // Uses in rvalue
                         self.collect_rvalue_uses(rvalue, &mut gen[i], &kill[i]);
                     }
@@ -383,8 +394,15 @@ impl NllAnalyzer {
                         self.update_last_use(*used_id, loc);
                     }
                 }
-                // Kill the def (going backwards)
-                live.remove(&def);
+                // (F-PROJ-DEF1) Kill the def (going backwards) only for a
+                // whole-place write. A projected store re-initialises one
+                // field and leaves the rest of the local live before it, so
+                // removing the root here hid those reads from the backward
+                // scan and produced a last use at the field read that precedes
+                // the store (see `compute_liveness`).
+                if place.is_simple() {
+                    live.remove(&def);
+                }
                 // Add uses to live set
                 live.extend(used_locals);
             }
@@ -2022,10 +2040,29 @@ pub fn insert_automatic_drops(
                     if already_dropped {
                         continue;
                     }
+                    // (F-WRITE1) The destruction site must precede the first
+                    // instruction that WRITES the local in the target block.
+                    // The call only borrowed the value (a `Copy` argument), so
+                    // the old representation is still in the slot when the
+                    // callee returns — but the target block may reinitialize
+                    // the slot immediately, which is exactly what a
+                    // loop-carried accumulator does (`x = Copy(مؤقت)` on the
+                    // normal-return edge). Anchoring on `StorageDead` alone
+                    // put the drop AFTER that store, so it destroyed the new
+                    // value: measured on `compiler/combined.sha` as
+                    // `استخدام بعد حذف` for `المحتوى` at the block that moves
+                    // the accumulator into the returned aggregate
+                    // (`اقرا_نص` b47, insert index 1 with the store at 0).
                     let insert_idx = mir.blocks[target_id]
                         .instructions
                         .iter()
-                        .position(|instruction| matches!(instruction, Instruction::StorageDead(local) if *local == local_id))
+                        .position(|instruction| match instruction {
+                            Instruction::Assign(place, _) => {
+                                place.is_simple() && place.local() == local_id
+                            }
+                            Instruction::StorageDead(local) => *local == local_id,
+                            _ => false,
+                        })
                         .unwrap_or(mir.blocks[target_id].instructions.len());
                     // Keep the candidate drop even when the normal target is
                     // shared with other predecessors. Drop elaboration has the

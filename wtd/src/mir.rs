@@ -377,9 +377,35 @@ pub struct MirMoveRecord {
     pub fact: Option<crate::semantic_arena::FactId>,
 }
 
+/// A store through a reference (`*س = قيمة`), recorded as a FACT by lowering.
+///
+/// SH-UNIFICATION-01 CONTRACT-133 (#133, #88) under decisions D-6/D-8:
+/// lowering COLLECTS the fact (is the reference mutable? is it a raw pointer?
+/// where is the store?), while the verdict "a write through a shared reference
+/// is illegal" belongs to the ownership gate. Before this record existed the
+/// only place that knew a shared-reference store had happened was
+/// `arena_to_mir::lower_deref_store`, which pushed a lowering error
+/// (`AO-ARENA-REF-STORE-NEEDS-MUTABLE-01`) — a verdict issued at the lowering
+/// stage on one route only, while the legacy route accepted the same program.
+///
+/// Like `MirMoveRecord`, this is an execution record (INV-OWN-A5), never an
+/// authority: the verdict is the gate's.
+#[derive(Debug, Clone)]
+pub struct MirDerefStoreFact {
+    /// The place of the reference local being written through (`س` in `*س = ..`).
+    pub ptr_place: Place,
+    /// The declared referent type (`عدد` in `&عدد`).
+    pub referent_ty: TypeId,
+    /// Whether the reference was declared mutable (`&متحرك`).
+    pub is_mut: bool,
+    /// True for a raw pointer (`*T`), which is refused on the same obligation.
+    pub is_raw_pointer: bool,
+    /// The MIR location of the store.
+    pub location: Location,
+}
+
 /// Information about a scheduled scope-exit drop event (OGA-DROP-I, E-2 /
 /// OAD-D-2, INV-D-I-1).
-///
 /// Recorded by the Arena-to-MIR carrier (`drop_all_active_locals`) at the
 /// exact point it pushes an `Instruction::Drop` at a drop-issuance site — a
 /// carrier-only append: the LIFO sweep, its order and every emitted `Drop`
@@ -824,6 +850,9 @@ pub struct MirFunction {
     /// UAM: all guaranteed ownership moves in this function (execution record,
     /// never an authority — provenance facts are owned by SemanticArena)
     pub move_records: Vec<MirMoveRecord>,
+    /// CONTRACT-133 (#133): every store through a reference, as a FACT.
+    /// Lowering collects; the ownership gate (`OwnershipForward`) decides.
+    pub deref_store_facts: Vec<MirDerefStoreFact>,
     /// OGA-DROP-I: all scheduled scope-exit drop events, carried 1:1 with the
     /// emitted `Instruction::Drop`s (MIR scheduling evidence for OGA-DROP only;
     /// never DBLFREE evidence — guardrail G2).
@@ -950,6 +979,7 @@ impl MirFunction {
             borrows: Vec::new(),
             move_records: Vec::new(),
             drop_records: Vec::new(),
+            deref_store_facts: Vec::new(),
             escape_drop_sites: std::collections::HashMap::new(),
             returns_struct: false,
             return_type: None,

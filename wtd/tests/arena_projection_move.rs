@@ -70,6 +70,9 @@ struct Pipeline {
     analysis_errors: Vec<String>,
     /// Lowering diagnostics — fatal in production (`main.rs` exits before codegen).
     lower_errors: Vec<String>,
+    /// AO-CAPABILITY-AT-LOWERING-01 (#88): the typed capability ledger behind the
+    /// `AO-ARENA-*-GAP` entries of `lower_errors`. Read this, not the Arabic text.
+    lower_gaps: Vec<shahin::arena_to_mir::LoweringGap>,
     /// Elaboration diagnostics — fatal in production since AO-DROP-ELAB-ARENA-01.
     elaboration_errors: Vec<String>,
     fns: Vec<MirFunction>,
@@ -123,6 +126,7 @@ fn run(source: &str) -> Pipeline {
     let mut a2m = ArenaToMir::new(&sema);
     a2m.set_authoritative_registry(&build_std_trait_registry());
     let (mut fns, lower_errors) = a2m.generate_mir(&arena, &sema, root);
+    let lower_gaps = a2m.lowering_gaps().to_vec();
 
     // main.rs:1291-1330 — layouts, elaboration, then the authoritative
     // schedule-commit point `S*`.
@@ -156,6 +160,7 @@ fn run(source: &str) -> Pipeline {
     Pipeline {
         analysis_errors,
         lower_errors,
+        lower_gaps,
         elaboration_errors,
         fns,
         report,
@@ -547,5 +552,150 @@ fn storing_a_sibling_field_does_not_revive_the_moved_one() {
         !moved_field_diagnostics(&p).is_empty(),
         "a store to العمر must not clear the moved fact for الاسم, got {:?}",
         p.analysis_errors
+    );
+}
+
+// ── AO-CAPABILITY-AT-LOWERING-01 (#88) ─────────────────────────────────
+//
+// The refusal a MIR producer makes is *about the producer*. Until #88 the three
+// projected-move sites said `غير مدعوم في نموذج الملكية الحالي` — an
+// ownership-model claim emitted by lowering, keyed on a node id, with no stable
+// code and no position. The user therefore read a limitation of one component as
+// a safety ruling by another component that had not been asked. The cells below
+// pin the reclassification: a gap is tagged, says "فجوة قدرة", and never claims
+// the ownership model; the safety ruling for the supported shape still comes
+// from the model (a real `MirMoveRecord`, graded by the gate).
+
+/// The depth limit is the case lowering refuses on its own (the schedule cannot
+/// model a covering destroy of the moved cell), so it must say so as a producer
+/// gap with a tag — not as a ruling about ownership.
+#[test]
+fn a_nested_projection_stops_as_a_tagged_capability_gap() {
+    use shahin::arena_to_mir::LoweringGap;
+    let p = run(NESTED_PROJECTION_MOVE);
+    assert!(
+        p.lower_gaps.contains(&LoweringGap::NestedProjectionDepth),
+        "the depth limit must record a typed gap in the ledger, got {:?}",
+        p.lower_gaps
+    );
+    let text = p.lower_errors.join("\n");
+    assert!(
+        text.contains(LoweringGap::NestedProjectionDepth.tag()),
+        "the gap must carry its stable tag, got {:?}",
+        p.lower_errors
+    );
+    assert!(
+        text.contains("فجوة قدرة"),
+        "the gap must name itself a capability gap, got {:?}",
+        p.lower_errors
+    );
+    assert!(
+        !text.contains("نموذج الملكية"),
+        "lowering must not claim an ownership-model verdict, got {:?}",
+        p.lower_errors
+    );
+    assert!(
+        p.abort_before_codegen(),
+        "a nested projection must still stop the build"
+    );
+}
+
+/// Guard over every shape this file drives: no lowering diagnostic may be worded
+/// as an ownership ruling, and every recorded gap must be findable by its own
+/// ASCII tag (so no surface has to match Arabic to classify it).
+#[test]
+fn lowering_never_words_a_refusal_as_an_ownership_verdict() {
+    use shahin::arena_to_mir::LoweringGap;
+    for src in [
+        SIBLING_COPY,
+        PARTIAL_MOVE_THEN_SIBLING_READ,
+        NESTED_PROJECTION_MOVE,
+        ELEMENT_PROJECTION_MOVE,
+    ] {
+        let p = run(src);
+        for e in &p.lower_errors {
+            assert!(
+                !e.contains("نموذج الملكية"),
+                "lowering emitted an ownership-model claim for {:?}: {}",
+                src,
+                e
+            );
+        }
+        for g in &p.lower_gaps {
+            assert!(
+                p.lower_errors.iter().any(|e| e.contains(g.tag())),
+                "gap {:?} was recorded without its tag in the diagnostics, got {:?}",
+                g,
+                p.lower_errors
+            );
+        }
+    }
+}
+
+/// The shape the model DOES support must be free of gaps, and its transfer must
+/// reach MIR as a move record — the evidence the terminal authority grades. That
+/// is the division of labour #88 protects: lowering emits, ownership rules.
+#[test]
+fn the_supported_partial_move_is_gap_free_and_still_mints_evidence() {
+    let p = run(PARTIAL_MOVE_THEN_SIBLING_READ);
+    assert!(
+        p.lower_gaps.is_empty(),
+        "a depth-1 projected move is supported; it must not record a gap, got {:?}",
+        p.lower_gaps
+    );
+    assert!(
+        p.lower_errors.is_empty(),
+        "supported shape produced lowering diagnostics: {:?}",
+        p.lower_errors
+    );
+    let minted: usize = p.fns.iter().map(|f| f.move_records.len()).sum();
+    assert!(
+        minted > 0,
+        "the transfer must exist as MIR evidence for the ownership authority"
+    );
+    let projected = moved_places(&p.fns)
+        .iter()
+        .any(|place| !place.projection().is_empty());
+    assert!(
+        projected,
+        "the move record must keep the projected place, got {:?}",
+        moved_places(&p.fns)
+    );
+}
+
+/// Which component refuses the element shape, measured rather than assumed.
+/// `ع[0]` is stopped by the index channel (`AO-ARENA-INDEX`) before any
+/// consuming transfer is built, so the projected-move gap ledger must stay
+/// empty for it: the carrier never sees an element source on this route. (On the
+/// CLI the same program stops even earlier — `مصفوفة[..]` is not SHAHIN syntax,
+/// and the parser gate refuses the recovered AST with `E10001`.)
+#[test]
+fn the_element_shape_is_refused_upstream_not_by_the_move_carrier() {
+    use shahin::arena_to_mir::LoweringGap;
+    let p = run(ELEMENT_PROJECTION_MOVE);
+    assert!(
+        p.abort_before_codegen(),
+        "the element shape must still stop the build, got lowers={:?}",
+        p.lower_errors
+    );
+    assert!(
+        p.lower_errors
+            .iter()
+            .any(|e| e.contains("AO-ARENA-INDEX") || e.contains("AO-ARENA-ARRAY-LITERAL")),
+        "expected the upstream index/array channel to refuse it, got {:?}",
+        p.lower_errors
+    );
+    assert!(
+        !p.lower_gaps
+            .iter()
+            .any(|g| matches!(g, LoweringGap::ProjectedMoveShape)
+                || matches!(g, LoweringGap::NestedProjectionDepth)),
+        "the move carrier must not be the one refusing the element shape, got {:?}",
+        p.lower_gaps
+    );
+    let minted: usize = p.fns.iter().map(|f| f.move_records.len()).sum();
+    assert_eq!(
+        minted, 0,
+        "a refused element move must not mint a move record"
     );
 }

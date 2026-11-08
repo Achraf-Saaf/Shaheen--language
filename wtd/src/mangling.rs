@@ -9,6 +9,15 @@ use std::collections::HashMap;
 /// Short encoding of a ShahinType for mangling.
 /// Used to create deterministic, compact type suffixes in mangled names.
 pub fn shahin_type_encoding(t: &ShahinType) -> String {
+    fn encode_name(value: &str) -> String {
+        let bytes = value
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{:02x}", byte))
+            .collect::<String>();
+        format!("n{}x{}", value.len(), bytes)
+    }
+
     match t {
         ShahinType::Number => "ad".to_string(),
         ShahinType::Float => "am".to_string(),
@@ -21,14 +30,113 @@ pub fn shahin_type_encoding(t: &ShahinType) -> String {
         ShahinType::Byte => "byt".to_string(),
         ShahinType::Str => "ns".to_string(),
         ShahinType::Void => "kha".to_string(),
+        ShahinType::Send => "send".to_string(),
+        ShahinType::Sync => "sync".to_string(),
+        ShahinType::Unknown => "unk".to_string(),
+        ShahinType::TypeVar(id) => format!("tv{}", id),
         ShahinType::Array(inner, size) => {
             let inner_enc = shahin_type_encoding(inner);
             match size {
                 Some(expr) => format!("arr_{}_{}", inner_enc, mangle_const_expr(expr)),
-                None => format!("arr_{}_d", inner_enc), // 'd' for dynamic-sized
+                None => format!("arr_{}_d", inner_enc),
             }
         }
-        _ => "unk".to_string(),
+        ShahinType::Pointer(inner) => format!("ptr_{}", shahin_type_encoding(inner)),
+        ShahinType::Ref(inner, mutable) => format!(
+            "ref_{}_{}",
+            if *mutable { "mut" } else { "shr" },
+            shahin_type_encoding(inner)
+        ),
+        ShahinType::Optional(inner) => format!("opt_{}", shahin_type_encoding(inner)),
+        ShahinType::Future(inner) => format!("future_{}", shahin_type_encoding(inner)),
+        ShahinType::Region(inner) => format!("region_{}", shahin_type_encoding(inner)),
+        ShahinType::Function(params, ret) | ShahinType::UnsafeFunction(params, ret) => {
+            let prefix = if matches!(t, ShahinType::UnsafeFunction(_, _)) {
+                "ufn"
+            } else {
+                "fn"
+            };
+            let params_enc = params
+                .iter()
+                .map(shahin_type_encoding)
+                .collect::<Vec<_>>()
+                .join("_");
+            format!(
+                "{}_p{}_{}_ret_{}",
+                prefix,
+                params.len(),
+                params_enc,
+                shahin_type_encoding(ret)
+            )
+        }
+        ShahinType::Struct(name, fields) => {
+            let fields_enc = fields
+                .iter()
+                .map(|(field_name, field_type)| {
+                    format!(
+                        "f{}_{}",
+                        encode_name(field_name),
+                        shahin_type_encoding(field_type)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("_");
+            format!(
+                "struct_{}_f{}_{}",
+                encode_name(name),
+                fields.len(),
+                fields_enc
+            )
+        }
+        ShahinType::Enum(name, variants) => {
+            let variants_enc = variants
+                .iter()
+                .map(|variant| {
+                    let fields_enc = variant
+                        .fields
+                        .iter()
+                        .map(|(field_name, field_type)| {
+                            let name_enc = field_name
+                                .as_deref()
+                                .map(encode_name)
+                                .unwrap_or_else(|| "anon".to_string());
+                            format!("f{}_{}", name_enc, shahin_type_encoding(field_type))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("_");
+                    format!(
+                        "v{}_d{}_f{}_{}",
+                        encode_name(&variant.name),
+                        variant.discriminant,
+                        variant.fields.len(),
+                        fields_enc
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("_");
+            format!(
+                "enum_{}_v{}_{}",
+                encode_name(name),
+                variants.len(),
+                variants_enc
+            )
+        }
+        ShahinType::EnumVariant(enum_name, variant_name) => {
+            format!(
+                "ev_{}_{}",
+                encode_name(enum_name),
+                encode_name(variant_name)
+            )
+        }
+        ShahinType::Generic(name, args) => {
+            let args_enc = args
+                .iter()
+                .map(shahin_type_encoding)
+                .collect::<Vec<_>>()
+                .join("_");
+            format!("generic_{}_a{}_{}", encode_name(name), args.len(), args_enc)
+        }
+        ShahinType::TraitObject(name) => format!("dyn_{}", encode_name(name)),
     }
 }
 
@@ -125,8 +233,8 @@ mod tests {
     }
 
     #[test]
-    fn test_shahin_type_encoding_unknown_fallback() {
-        assert_eq!(shahin_type_encoding(&ShahinType::TypeVar(0)), "unk");
+    fn test_shahin_type_encoding_typevar_and_unknown() {
+        assert_eq!(shahin_type_encoding(&ShahinType::TypeVar(0)), "tv0");
         assert_eq!(shahin_type_encoding(&ShahinType::Unknown), "unk");
     }
 
@@ -371,5 +479,41 @@ mod tests {
             Some(ConstExpr::Literal(ConstValue::Int(8))),
         );
         assert_ne!(shahin_type_encoding(&dynamic), shahin_type_encoding(&fixed));
+    }
+
+    #[test]
+    fn test_composite_type_mangling_is_injective_for_distinct_structs() {
+        let left = ShahinType::Struct(
+            "حاوية".to_string(),
+            vec![("قيمة".to_string(), ShahinType::Number)],
+        );
+        let right = ShahinType::Struct(
+            "حاوية".to_string(),
+            vec![("قيمة".to_string(), ShahinType::Str)],
+        );
+        assert_ne!(shahin_type_encoding(&left), shahin_type_encoding(&right));
+        assert_ne!(
+            mangle_name("wrap", &[left.clone()]),
+            mangle_name("wrap", &[right.clone()])
+        );
+
+        let left_generic = ShahinType::Generic("صندوق".to_string(), vec![left]);
+        let right_generic = ShahinType::Generic("صندوق".to_string(), vec![right]);
+        assert_ne!(
+            shahin_type_encoding(&left_generic),
+            shahin_type_encoding(&right_generic)
+        );
+    }
+
+    #[test]
+    fn test_distinct_integer_widths_have_distinct_mangling() {
+        assert_eq!(
+            shahin_type_encoding(&ShahinType::Number),
+            shahin_type_encoding(&ShahinType::Int64)
+        );
+        assert_ne!(
+            shahin_type_encoding(&ShahinType::Int32),
+            shahin_type_encoding(&ShahinType::Int64)
+        );
     }
 }

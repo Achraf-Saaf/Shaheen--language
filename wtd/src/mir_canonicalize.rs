@@ -793,6 +793,7 @@ mod tests {
             borrows: vec![],
             move_records: vec![],
             drop_records: vec![],
+            deref_store_facts: vec![],
             returns_struct: false,
             return_type: None,
             is_entry: false,

@@ -1,0 +1,29 @@
+// SH-UNI-01 stage 3 witness: a `&struct` parameter forwarded to another
+// `&struct` parameter. Measured 2026-11-05: BOTH routes accept and print 8
+// (7 + 1), so forwarding is not a legacy capability gap.
+//
+// The file used to name the struct `محلل`, and the legacy route then refused it
+// with E20001 ("field 'موضع' not found in struct 'محلل'"). That refusal was not
+// about forwarding: the legacy front end carries a hard-coded table of
+// self-host struct names (`src/semantic/mod.rs:1408-1510`, `src/ownership.rs:990`),
+// and `محلل` is one of them, so the user's declaration was shadowed by the
+// built-in shape. Renaming the struct to any other name makes both routes agree.
+// Filed as AO-LEGACY-SELFHOST-STRUCT-SHADOW-01 — a user program may not be
+// silently redefined by the compiler's own vocabulary.
+هيكل مسجل {
+    موضع: عدد,
+    طول: عدد
+}
+
+دالة قراءة_الموضع(م: &مسجل) -> عدد {
+    أرجع م.موضع
+}
+
+دالة تحليل_الموضع(م: &مسجل) -> عدد {
+    أرجع قراءة_الموضع(م) + 1
+}
+
+دالة رئيسية() {
+    متغير م = مسجل { موضع: 7, طول: 4 }
+    أطبع_نص(عدد_إلى_نص(تحليل_الموضع(&م)))
+}

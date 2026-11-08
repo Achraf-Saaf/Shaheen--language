@@ -234,6 +234,17 @@ impl SpanTable {
             .unwrap_or_else(|| DUMMY_SPAN.get_or_init(Span::dummy))
     }
 
+    /// Replace an already-allocated span (AO-GATE-NO-POSITIONS-01).
+    ///
+    /// Used only to re-anchor a table entry whose owner recorded a different
+    /// coordinate encoding — never to fabricate an index. An out-of-range id
+    /// is ignored, so a caller can only refine an existing entry.
+    pub fn set(&mut self, id: SpanId, span: Span) {
+        if let Some(slot) = self.spans.get_mut(id.0) {
+            *slot = span;
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.spans.len()
     }

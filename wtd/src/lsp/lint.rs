@@ -87,10 +87,18 @@ fn analyze_inner(source: &str, uri: &str) -> Vec<ToolingDiagnostic> {
                 .unwrap_or((0, 1, 1));
             let (line0, col0) = converter.byte_offset_to_utf16_pos(loc.0);
             let range = ToolingRange::new(line0, col0, line0, col0 + 1);
+            // M1: the parser now carries a stable E1xxx code per syntax error
+            // (E10002 illegal token, E10003 unclosed block). Fall back to the
+            // historical label only if the parallel vectors ever desync.
+            let code = parser
+                .diagnostics()
+                .get(i)
+                .map(|d| d.code)
+                .unwrap_or("E-SYNTAX");
             diags.push(
                 ToolingDiagnostic::error(msg.clone())
                     .with_range(range)
-                    .with_code("E-SYNTAX")
+                    .with_code(code)
                     .with_source(uri.to_string()),
             );
         }
@@ -186,6 +194,8 @@ fn analyze_inner(source: &str, uri: &str) -> Vec<ToolingDiagnostic> {
     // AO-OWNERSHIP-SIGNATURE-AXIS-01: the same call axis the CLI uses.
     pass.set_ownership_signatures(sema.ownership_signatures.clone());
     pass.set_spans(spans.clone());
+    // The same deep-duplicated array-field read predicate the CLI uses.
+    pass.set_deep_duplicated_field_reads(sema.deep_duplicated_field_read_nodes(&arena));
 
     let mut sym_strs: HashMap<SymbolId, String> = HashMap::new();
     for i in 0..pool.len() {
@@ -335,7 +345,10 @@ fn ownership_diag_to_tooling(
     uri: &str,
     conv: &Utf16Converter,
 ) -> Option<ToolingDiagnostic> {
-    let (code, message) = classify_ownership(&od.message, sym_strs);
+    // SH-UNIFICATION-01 phase 4 / #117: identity and wording come from the
+    // engine that produced the finding. The editor renders them verbatim.
+    let code = od.code().to_string();
+    let message = od.display_message(sym_strs);
     let range = match od.node {
         Some(node) => byte_span_to_range(spans.get(get_node_span(arena.get(node))), conv),
         None => ToolingRange::new(0, 0, 0, 1),
@@ -346,102 +359,6 @@ fn ownership_diag_to_tooling(
             .with_code(code)
             .with_source(uri.to_string()),
     )
-}
-
-fn classify_ownership(message: &str, sym_strs: &HashMap<SymbolId, String>) -> (String, String) {
-    let code = ownership_code(message);
-    let var = extract_ownership_variable(message, sym_strs);
-    let clean = match code {
-        "E-USE-AFTER-MOVE" => {
-            format!(
-                "لا يمكن استخدام المتغير «{v}» بعد نقله (استخدام بعد النقل).",
-                v = var
-            )
-        }
-        "E-USE-AFTER-PARTIAL-MOVE" => {
-            format!("استخدام المتغير «{v}» بعد نقل جزء منه (نقل جزئي).", v = var)
-        }
-        "E-BORROW-CONFLICT" => format!(
-            "تعارض في الاقتراض على المتغير «{v}»: لا يمكن اقتراضه أو تعديله في نفس الوقت.",
-            v = var
-        ),
-        "E-DANGLING-REFERENCE" => format!(
-            "مرجع معلّق يتعلق بالمتغير «{v}»: يشير إلى قيمة لم تعد موجودة.",
-            v = var
-        ),
-        "E-UNKNOWN-NAME" => format!("المتغير «{v}» غير معرّف في هذا النطاق.", v = var),
-        _ => format!("خطأ ملكية يتعلق بالمتغير «{v}».", v = var),
-    };
-    (code.to_string(), clean)
-}
-
-/// Classify an ownership diagnostic from its message. The message is produced
-/// by `ownership_context` as `<Arabic prefix>: <VariantName> { ... }`, so we
-/// match the variant name embedded anywhere in the message.
-fn ownership_code(message: &str) -> &'static str {
-    const BORROW_CONFLICTS: &[&str] = &[
-        "BorrowConflict",
-        "MutBorrowWhileSharedBorrow",
-        "SharedBorrowWhileMutBorrow",
-        "MutateWhileBorrowed",
-        "UseWhileBorrowed",
-        "MoveWhileBorrowed",
-        "DropWhileBorrowed",
-        "CannotMutateWhileBorrowed",
-        "UseOfMovedValue",
-    ];
-    if message.contains("UseAfterMove") {
-        "E-USE-AFTER-MOVE"
-    } else if message.contains("UseAfterPartialMove") {
-        "E-USE-AFTER-PARTIAL-MOVE"
-    } else if BORROW_CONFLICTS.iter().any(|v| message.contains(v)) {
-        "E-BORROW-CONFLICT"
-    } else if message.contains("DanglingReference")
-        || message.contains("ReturnReferenceToLocal")
-        || message.contains("UseOfDanglingReference")
-    {
-        "E-DANGLING-REFERENCE"
-    } else if message.contains("UseOfUndeclaredVariable") {
-        "E-UNKNOWN-NAME"
-    } else {
-        "E-OWNERSHIP"
-    }
-}
-
-/// Pull the variable name out of a Debug repr like
-/// `MutateWhileBorrowed { variable: "س", ... }` (raw name) or
-/// `UseAfterMove { variable: SymbolId(3), ... }` (id into `sym_strs`).
-fn extract_ownership_variable(message: &str, sym_strs: &HashMap<SymbolId, String>) -> String {
-    let marker = "variable: ";
-    if let Some(rel) = message.find(marker) {
-        let rest = &message[rel + marker.len()..];
-        if rest.starts_with('"') {
-            let close = rest[1..].find('"');
-            if let Some(end) = close {
-                return rest[1..1 + end].to_string();
-            }
-        }
-    }
-    extract_symbol_name(message)
-        .and_then(|n| sym_strs.get(&SymbolId(n)).cloned())
-        .unwrap_or_else(|| "غير محدد".to_string())
-}
-
-/// Pull a symbol id out of a Debug repr like
-/// `UseAfterMove { variable: SymbolId(3), ... }`.
-fn extract_symbol_name(message: &str) -> Option<usize> {
-    let marker = "SymbolId(";
-    let mut start = 0;
-    while let Some(rel) = message[start..].find(marker) {
-        let idx = start + rel;
-        let rest = &message[idx + marker.len()..];
-        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !digits.is_empty() {
-            return digits.parse::<usize>().ok();
-        }
-        start = idx + marker.len();
-    }
-    None
 }
 
 #[cfg(test)]

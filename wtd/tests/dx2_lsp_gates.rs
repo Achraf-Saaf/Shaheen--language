@@ -62,7 +62,14 @@ fn syntax_error_has_position() {
         "malformed statement must be a syntax error"
     );
     let d = &diags[0];
-    assert_eq!(d.code.as_deref(), Some("E-SYNTAX"));
+    // M1 (SH-UNIFICATION-01 phase 4): the parser emits stable `E1xxx` codes
+    // (`E10001` generic, `E10002` illegal token, `E10003` unclosed block).
+    // The contract is the stable family, not the historical `E-SYNTAX` label.
+    let code = d.code.as_deref().unwrap_or("");
+    assert!(
+        code.starts_with("E1"),
+        "syntax error must carry a stable E1xxx code, got {code:?}"
+    );
     assert_eq!(d.range.start_line, 0);
     // The caret must land somewhere on the line (not at a bogus huge column).
     assert!(d.range.start_character <= "متغير س = ".encode_utf16().count() as u32);

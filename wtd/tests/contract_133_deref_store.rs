@@ -1,0 +1,196 @@
+// Acceptance + regression tests for CONTRACT-133 (#133 / #88).
+//
+// Decision context (SH-UNIFICATION-01 phase 4, 2026-11-06):
+//   D-6 — `OwnershipForward` is the terminal authority for ownership verdicts.
+//   D-8 — lowering collects and converts facts; it does not create a competing
+//         ownership verdict authority.
+//
+// What used to happen (measured, .temp/slice138/baseline.tsv):
+//   `دالة عدّل(س: &عدد) { *س = 9 }` on the arena route was refused by LOWERING
+//   (`AO-ARENA-REF-STORE-NEEDS-MUTABLE-01`, arena_to_mir.rs:5255), while the
+//   legacy route compiled the same program and ran it (rc=2). One program, two
+//   answers, and neither answer came from the ownership authority.
+//
+// What must happen now:
+//   1. Lowering records `MirDerefStoreFact` for every store through a reference.
+//   2. `OwnershipForward` evaluates `OGA-DEREF-STORE` and rejects shared / raw.
+//   3. Both routes reach the same verdict through the same authority.
+//
+// Cells run the CURRENT binary on isolated fixtures — a shared fixture raced
+// under parallel execution and produced spurious failures (measured 2026-11-06
+// on tests/arena_unannotated_return.rs), so each cell owns its directory.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+fn shahin_exe() -> PathBuf {
+    PathBuf::from(r"A:/wtd/wtd/target/debug/shahin.exe")
+}
+
+struct Run {
+    exit: i32,
+    log: String,
+    artifact: bool,
+}
+
+fn run(cell: &str, code: &str, arena: bool) -> Run {
+    let dir = format!("A:/wtd/wtd/.temp/test133/{}", cell);
+    fs::create_dir_all(&dir).expect("create fixture dir");
+    let src = format!("{}/input.sha", dir);
+    fs::write(&src, code).expect("write fixture");
+
+    let exe = shahin_exe();
+    let mut cmd = Command::new(&exe);
+    cmd.arg("--dump-gate-report");
+    if arena {
+        cmd.arg("--arena");
+    }
+    // The compiler writes its temporary artifacts under TEMP/TMP. The machine
+    // default (`A:\Temp`) is not writable for this user, which made every cell
+    // fail with "Cannot create temporary file" instead of the behaviour under
+    // test (measured 2026-11-06). Pin both to the cell's own directory.
+    let output = cmd
+        .current_dir(&dir)
+        .env("TEMP", &dir)
+        .env("TMP", &dir)
+        .arg("input.sha")
+        .output()
+        .expect("run shahin");
+
+    let log = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Run {
+        exit: output.status.code().unwrap_or(-1),
+        log,
+        artifact: PathBuf::from(format!("{}/output.exe", dir)).exists(),
+    }
+}
+
+const SHARED_REF_STORE: &str = "دالة عدّل(س: &عدد) {\n    *س = 9\n}\n\n\
+دالة رئيسية() -> عدد {\n    متغير ج = 5\n    عدّل(&ج)\n    أرجع ج\n}\n";
+
+const MUTABLE_REF_STORE: &str = "دالة عدّل(س: &متحرك عدد) {\n    *س = 9\n}\n\n\
+دالة رئيسية() -> عدد {\n    متغير ج = 5\n    عدّل(&متحرك ج)\n    أرجع ج\n}\n";
+
+// ── (1) the gate names the refusal on BOTH routes ────────────────────────
+
+#[test]
+fn a1_arena_gate_refuses_a_write_through_a_shared_reference() {
+    let r = run("a1_arena", SHARED_REF_STORE, true);
+    assert!(
+        r.log.contains("OGA-DEREF-STORE-SHARED-REF"),
+        "the gate must name the shared-reference store (CONTRACT-133):\n{}",
+        r.log
+    );
+    assert!(!r.artifact, "no artifact may survive a refused store");
+    assert_ne!(r.exit, 0, "a refused program must not exit 0");
+}
+
+#[test]
+fn a2_legacy_reports_the_same_obligation_as_arena() {
+    let arena = run("a2_arena", SHARED_REF_STORE, true);
+    let legacy = run("a2_legacy", SHARED_REF_STORE, false);
+    assert!(
+        arena.log.contains("OGA-DEREF-STORE-SHARED-REF"),
+        "arena route must name the obligation:\n{}",
+        arena.log
+    );
+    assert!(
+        legacy.log.contains("OGA-DEREF-STORE-SHARED-REF"),
+        "the legacy route must reach the same authority, not a different one:\n{}",
+        legacy.log
+    );
+    assert_eq!(
+        arena.artifact, legacy.artifact,
+        "one program may not produce an artifact on one route and not the other"
+    );
+}
+
+// ── (2) the gate does not fire on a legal mutable store ──────────────────
+
+#[test]
+fn a3_mutable_reference_store_is_accepted() {
+    let r = run("a3_arena", MUTABLE_REF_STORE, true);
+    assert!(
+        !r.log.contains("OGA-DEREF-STORE-SHARED-REF"),
+        "a `&متحرك` store is legal and must not be refused:\n{}",
+        r.log
+    );
+    assert!(
+        r.log.contains("deref_store_checked=1"),
+        "the gate must have inspected the store (checked=N):\n{}",
+        r.log
+    );
+    assert!(
+        r.log.contains("deref_store_violations=0"),
+        "a legal store has no violation:\n{}",
+        r.log
+    );
+}
+
+#[test]
+fn a4_mutable_reference_store_agrees_across_routes() {
+    let arena = run("a4_arena", MUTABLE_REF_STORE, true);
+    let legacy = run("a4_legacy", MUTABLE_REF_STORE, false);
+    assert_eq!(
+        arena.log.contains("OGA-DEREF-STORE-SHARED-REF"),
+        legacy.log.contains("OGA-DEREF-STORE-SHARED-REF"),
+        "both routes must agree on a legal store"
+    );
+    assert!(
+        !arena.log.contains("OGA-DEREF-STORE-SHARED-REF"),
+        "the legal store must be accepted:\n{}",
+        arena.log
+    );
+}
+
+// ── (3) lowering no longer issues a competing verdict ────────────────────
+
+#[test]
+fn a5_lowering_does_not_issue_a_second_verdict_on_the_gate_route() {
+    let r = run("a5_arena", SHARED_REF_STORE, true);
+    assert!(
+        !r.log.contains("AO-ARENA-REF-STORE-NEEDS-MUTABLE-01"),
+        "D-8: lowering must collect the fact, not rule on it:\n{}",
+        r.log
+    );
+}
+
+// ── (4) regression guards: the obligation never blocks a legal program ───
+
+#[test]
+fn r1_plain_scalar_program_still_compiles() {
+    // The obligation must never fire on a program that has no store through a
+    // reference: that is the whole point of moving the authority to the gate
+    // (a fact that does not exist can not be graded).
+    let code = "دالة رئيسية() -> عدد {\n    متغير ج = 5\n    أرجع ج\n}\n";
+    let r = run("r1_plain", code, true);
+    assert!(
+        !r.log.contains("OGA-DEREF-STORE-SHARED-REF"),
+        "the new obligation must not fire without a store:\n{}",
+        r.log
+    );
+    assert!(
+        r.log.contains("deref_store_checked=0"),
+        "a program with no deref store checks nothing (gate metrics must be \
+         observability, not decoration):\n{}",
+        r.log
+    );
+}
+
+#[test]
+fn r2_unannotated_return_fix_is_still_intact() {
+    // #139 must not regress: an unannotated function returning a value keeps a
+    // value return type, not Void.
+    let code = "داله main() {\n    أرجع 7\n}\n";
+    let r = run("r2_unannotated", code, true);
+    assert!(
+        !r.log.contains("define void @shahin_main()"),
+        "#139 must not regress:\n{}",
+        r.log
+    );
+}

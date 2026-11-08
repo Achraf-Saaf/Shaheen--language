@@ -18,6 +18,22 @@ use crate::lexer::Lexer;
 use crate::source_manager::{BytePos, FileId, SourceSpan};
 use crate::token::Token;
 
+/// A structured syntax diagnostic (SH-UNIFICATION-01 phase 4, M1).
+///
+/// `errors()` keeps returning the same `Vec<String>` for every existing
+/// consumer; this vector adds the stable code, the byte span (anchored at the
+/// *first* character of the offending token), and a stable message key so CLI,
+/// library, and LSP can render the same identity.
+#[derive(Clone, Debug)]
+pub struct ParseDiagnostic {
+    /// Stable `E1xxx` code. `E10001` generic, `E10002` illegal token,
+    /// `E10003` unclosed block (D-1), `E10004` reserved for D-7.
+    pub code: &'static str,
+    pub span: SourceSpan,
+    pub message_key: &'static str,
+    pub message: String,
+}
+
 #[derive(PartialEq, PartialOrd)]
 enum Precedence {
     Lowest = 1,
@@ -46,6 +62,9 @@ pub struct Parser<'a> {
     /// DX-2: parallel (byte_pos, line, char_col) captured at the moment each
     /// parse error is pushed. Kept in sync with `errors` (same length).
     error_locations: Vec<(usize, usize, usize)>,
+    /// M1: structured view of the same diagnostics (code + byte span + key).
+    /// Same length and order as `errors` / `error_locations`.
+    diagnostics: Vec<ParseDiagnostic>,
     in_condition: bool,
     _session: &'a mut CompilerSession,
     _file_id: FileId,
@@ -57,6 +76,11 @@ pub struct Parser<'a> {
     cur_token_end: usize,
     peek_token_start: usize,
     peek_token_end: usize,
+    // 1-based line / 1-based char column of the *start* of each token.
+    cur_token_line: usize,
+    cur_token_column: usize,
+    peek_token_line: usize,
+    peek_token_column: usize,
 }
 
 /// # Parser Loop Invariant
@@ -154,9 +178,13 @@ impl<'a> Parser<'a> {
         let cur_token = l.next_token();
         let p2_start = l.token_start();
         let p2_end = l.token_end();
+        let p2_line = l.token_start_line();
+        let p2_column = l.token_start_column();
         let peek_token = l.next_token();
         let p3_start = l.token_start();
         let p3_end = l.token_end();
+        let p3_line = l.token_start_line();
+        let p3_column = l.token_start_column();
 
         Self {
             l,
@@ -164,6 +192,7 @@ impl<'a> Parser<'a> {
             peek_token,
             errors: Vec::new(),
             error_locations: Vec::new(),
+            diagnostics: Vec::new(),
             in_condition: false,
             _session: session,
             _file_id: file_id,
@@ -172,6 +201,10 @@ impl<'a> Parser<'a> {
             cur_token_end: p2_end,
             peek_token_start: p3_start,
             peek_token_end: p3_end,
+            cur_token_line: p2_line,
+            cur_token_column: p2_column,
+            peek_token_line: p3_line,
+            peek_token_column: p3_column,
         }
     }
 
@@ -179,11 +212,62 @@ impl<'a> Parser<'a> {
         &self.errors
     }
 
-    /// DX-2: push a parse error, capturing the lexer position at that moment.
-    /// `errors()` and `error_locations()` stay the same length and index.
+    /// M1: structured diagnostics aligned 1:1 with `errors()`.
+    pub fn diagnostics(&self) -> &[ParseDiagnostic] {
+        &self.diagnostics
+    }
+
+    /// DX-2/M1: push a parse error, anchored at the **start** of the current
+    /// token. This used to sample `self.l.get_position()`, which is the lexer
+    /// cursor *after* the current token (and after the peek token was lexed),
+    /// so every CLI position pointed one or more tokens too far.
     fn push_error(&mut self, msg: String) {
-        self.error_locations.push(self.l.get_position());
+        let start = self.cur_token_start;
+        let end = self.cur_token_end.max(start);
+        let line = self.cur_token_line;
+        let col = self.cur_token_column;
+        self.push_diagnostic_at("E10001", "syntax-error", msg, start, end, line, col);
+    }
+
+    /// Push a diagnostic with an explicit code/key at an explicit token span.
+    /// `line`/`col` are 1-based and align with the lexer's convention.
+    #[allow(clippy::too_many_arguments)]
+    fn push_diagnostic_at(
+        &mut self,
+        code: &'static str,
+        key: &'static str,
+        msg: String,
+        start: usize,
+        end: usize,
+        line: usize,
+        col: usize,
+    ) {
+        self.diagnostics.push(ParseDiagnostic {
+            code,
+            span: SourceSpan::new(
+                self._file_id,
+                BytePos::from_u32(start as u32),
+                BytePos::from_u32(end as u32),
+            ),
+            message_key: key,
+            message: msg.clone(),
+        });
+        self.error_locations.push((start, line, col));
         self.errors.push(msg);
+    }
+
+    /// E10002 — a character the lexer could not classify. The message text is
+    /// unchanged from the historical fallback; only the identity/position are new.
+    fn push_illegal_token(&mut self) {
+        let msg = format!(
+            "لا يوجد معرب بادئ للرمز {:?} في السطر (pos:{})",
+            self.cur_token, self.token_pos
+        );
+        let start = self.cur_token_start;
+        let end = self.cur_token_end.max(start);
+        let line = self.cur_token_line;
+        let col = self.cur_token_column;
+        self.push_diagnostic_at("E10002", "illegal-token", msg, start, end, line, col);
     }
 
     /// DX-2: (byte_pos, line, char_col) for each parse error, aligned with
@@ -379,9 +463,13 @@ impl<'a> Parser<'a> {
         self.cur_token = self.peek_token.clone();
         self.cur_token_start = self.peek_token_start;
         self.cur_token_end = self.peek_token_end;
+        self.cur_token_line = self.peek_token_line;
+        self.cur_token_column = self.peek_token_column;
         self.peek_token = self.l.next_token();
         self.peek_token_start = self.l.token_start();
         self.peek_token_end = self.l.token_end();
+        self.peek_token_line = self.l.token_start_line();
+        self.peek_token_column = self.l.token_start_column();
         self.token_pos += 1;
     }
 
@@ -663,12 +751,44 @@ impl<'a> Parser<'a> {
 
     fn parse_expression_statement(&mut self) -> Option<Box<dyn Statement>> {
         let start = self.cur_token_start;
+        // CONTRACT-134 / E10005: remember where the expression began so a
+        // swallowed continuation can be anchored at the token that should have
+        // started a new statement.
+        let expr_first_line = self.cur_token_line;
         let expr = self.parse_expression(Precedence::Lowest);
 
         if expr.is_none() {
             // Expression parsing failed - skip this token to avoid infinite loop
             self.next_token();
             return None;
+        }
+
+        // CONTRACT-134 (#134, decision D-2/E10005): `*س = 3` followed by
+        // `*س = 4` used to merge into ONE expression, so two stores became one
+        // and no diagnostic was ever issued. `parse_expression` stops at the
+        // operator it decided not to consume, so the PEEK token is the start of
+        // the next statement. A prefix-only operator on a LATER line can not be
+        // a continuation of the previous line: it is a new statement whose
+        // separator is missing.
+        if self.peek_token_line > expr_first_line && self.is_statement_start_after_expression() {
+            let (line, col, start_b, end_b) = (
+                self.peek_token_line,
+                self.peek_token_column,
+                self.peek_token_start,
+                self.peek_token_end.max(self.peek_token_start),
+            );
+            self.push_diagnostic_at(
+                "E10005",
+                "missing-statement-separator",
+                format!(
+                    "عبارة غير منتهية: يُتوقع ';' قبل {:?} في بداية العبارة التالية",
+                    self.peek_token
+                ),
+                start_b,
+                end_b,
+                line,
+                col,
+            );
         }
 
         // Don't advance here - the caller will handle it
@@ -905,11 +1025,20 @@ impl<'a> Parser<'a> {
         if !self.current_token_is(Token::RBrace) && !self.current_token_is(Token::EOF) {
             self.expect_peek(Token::RBrace);
         }
-        // Advance past RBrace if present
-        if self.current_token_is(Token::RBrace) {
-            self.next_token();
-        }
-
+        // AO-SWITCH-TAIL-STATEMENT-01 — `اختر` used to advance past its own
+        // closing brace here. Every other block-bodied statement (`اذاء`,
+        // `ردّد`, `لنفعل`, …) leaves `cur_token` AT the closing brace and lets
+        // the enclosing loop consume it (`parse_block_statement`,
+        // `parse_program` both call `next_token()` after a parsed statement).
+        // Because the switch ate the brace *and* the loop advanced again, the
+        // first token of the statement following a switch was skipped —
+        // measured on the bare parser with
+        // `اختر (…) { حالة 1 {…} افتراضي {…} } اطبع("بعد")`: the tail statement
+        // came back as an `ExpressionStatement` whose token is `)`, i.e. the
+        // call `اطبع` was deleted and only the grouped string remained, with no
+        // parse error and exit code 0 on both compiler routes. Silent source
+        // deletion is what SH-UNIFICATION-01 forbids, so the brace is now left
+        // for the caller.
         Some(Box::new(SwitchStatement {
             span: SourceSpan::default(),
             token,
@@ -1373,14 +1502,19 @@ impl<'a> Parser<'a> {
                 ));
                 None
             }
+            Token::Illegal(_) => {
+                // M1/E10002: a lexer-rejected character is a syntax error with
+                // a stable identity and a real position (token start).
+                self.push_illegal_token();
+                None
+            }
             _ => {
                 self.push_error(format!(
                     "لا يوجد معرب بادئ للرمز {:?} في السطر (pos:{})",
                     self.cur_token, self.token_pos
                 ));
                 None
-            }
-        };
+            }        };
 
         // Struct literals follow an identifier with {
         // But NOT if we are parsing a condition (where { starts the block)
@@ -1522,6 +1656,21 @@ impl<'a> Parser<'a> {
                 continue;
             }
             if !next_is_infix && !next_is_call {
+                return left_exp;
+            }
+
+            // CONTRACT-134 / E10005: a prefix-only operator that begins a NEW
+            // LINE never continues this expression. `*س = 3` then `*س = 4` is
+            // two stores; reading the second `*` as a multiplication swallowed
+            // the second store with no diagnostic at all. `*`, `!` and `~` have
+            // no infix meaning, so the boundary is exact — `-` is deliberately
+            // not included (genuine continuation on a wrapped line).
+            if self.peek_token_line > self.cur_token_line
+                && matches!(
+                    self.peek_token,
+                    Token::Asterisk | Token::Bang | Token::Tilde
+                )
+            {
                 return left_exp;
             }
 
@@ -1892,6 +2041,10 @@ impl<'a> Parser<'a> {
             statements: Vec::new(),
         };
         let block_start = self.cur_token_start;
+        // Captured before the body is consumed: D-1 anchors the diagnostic at
+        // the opening brace, not at EOF where the loop discovers the problem.
+        let block_line = self.cur_token_line;
+        let block_column = self.cur_token_column;
 
         self.next_token();
 
@@ -1911,6 +2064,21 @@ impl<'a> Parser<'a> {
             if !guard.tick(self) {
                 break;
             }
+        }
+
+        // D-1 (approved 2026-11-05, contract R2 appendix E): an unclosed block
+        // is a syntax error, not a silently accepted truncation. One diagnostic
+        // per unclosed block, anchored at its opening `{`, recovery to EOF.
+        if self.current_token_is(Token::EOF) {
+            self.push_diagnostic_at(
+                "E10003",
+                "unclosed-block",
+                "قوس إغلاق '}' مفقود للكتلة المفتوحة عند هذا الموضع".to_string(),
+                block_start,
+                block_start.saturating_add(1),
+                block_line,
+                block_column,
+            );
         }
 
         // Consuming the closing brace is now handled by the caller/loop
@@ -2268,6 +2436,21 @@ impl<'a> Parser<'a> {
 
     fn peek_precedence(&self) -> Precedence {
         Self::token_precedence(&self.peek_token)
+    }
+
+    /// CONTRACT-134 / E10005: true when the PEEK token is a prefix-only
+    /// operator that can only START an expression, never continue the previous
+    /// one. `*س = 3` followed by `*س = 4` is two statements; the parser used to
+    /// read the second `*` as a multiplication and silently swallow the store.
+    ///
+    /// Only prefix-only tokens are listed. `-` is excluded: `أ = ب` then
+    /// `-ج` on the next line is genuine subtraction far more often than a
+    /// missing separator.
+    fn is_statement_start_after_expression(&self) -> bool {
+        matches!(
+            self.peek_token,
+            Token::Asterisk | Token::Bang | Token::Tilde
+        )
     }
 
     fn cur_precedence(&self) -> Precedence {
@@ -3405,13 +3588,14 @@ impl<'a> Parser<'a> {
 
     fn parse_enum_statement(&mut self) -> Option<Box<dyn Statement>> {
         let token = self.cur_token.clone(); // 'نوع'
+        let start = self.cur_token_start;
 
         if !self.expect_peek_identifier() {
             return None;
         }
 
         let name = Identifier {
-            span: SourceSpan::default(),
+            span: self.cur_span(),
             token: self.cur_token.clone(),
             value: Parser::identifier_value_from_token(&self.cur_token),
         };
@@ -3430,7 +3614,7 @@ impl<'a> Parser<'a> {
         }
 
         Some(Box::new(EnumStatement {
-            span: SourceSpan::default(),
+            span: self.span_between(start),
             token,
             name,
             variants,
@@ -3462,8 +3646,9 @@ impl<'a> Parser<'a> {
                 break;
             }
 
+            let variant_start = self.cur_token_start;
             let variant_name = Identifier {
-                span: SourceSpan::default(),
+                span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: Parser::identifier_value_from_token(&self.cur_token),
             };
@@ -3560,7 +3745,7 @@ impl<'a> Parser<'a> {
             };
 
             variants.push(EnumVariant {
-                span: SourceSpan::default(),
+                span: self.span_between(variant_start),
                 name: variant_name,
                 associated_type,
                 fields,

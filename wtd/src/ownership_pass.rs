@@ -34,6 +34,12 @@ pub struct OwnershipPass {
     /// Variables that have had a field moved out (partial move tracking):
     /// variable symbol → set of moved field symbols.
     moved_fields: HashMap<SymbolId, HashSet<SymbolId>>,
+    /// `FieldAccess` nodes whose read the backend deep-duplicates
+    /// (`transfer_source::ValueReadReason::DuplicatedArrayField`). Such a read
+    /// yields an independent owner, so it must not mark the field moved —
+    /// otherwise the walk refuses a later read of a field that still owns its
+    /// original array.
+    deep_duplicated_field_reads: HashSet<NodeId>,
     /// Reference holders: holder symbol → borrowed variable symbols.
     /// Populated when `متغير ب = &أ` / `ب = &أ` — used for NLL and dangling checks.
     ref_holders: HashMap<SymbolId, Vec<SymbolId>>,
@@ -76,6 +82,14 @@ pub struct OwnershipPass {
     /// argument as a READ of caller memory, not a transfer, so those recorded
     /// moves are not transfers and must not trip the loop rule.
     loop_move_exemptions: Vec<HashSet<usize>>,
+    /// AO-BRANCH-JOIN-02: how the region the walk is inside leaves the point
+    /// after it — fall through, `ارجع`, `اكسر` or `اكمل`. Statements past a leaf
+    /// are unreachable and the region's exit decides which ownership state is
+    /// published where.
+    flow: Flow,
+    /// AO-BRANCH-JOIN-02: one frame per enclosing loop, holding the states that
+    /// reach its two exit edges.
+    loop_frames: Vec<LoopFrame>,
 }
 
 impl OwnershipPass {
@@ -90,6 +104,7 @@ impl OwnershipPass {
             next_scope_id: 0,
             symbol_strings: HashMap::new(),
             moved_fields: HashMap::new(),
+            deep_duplicated_field_reads: HashSet::new(),
             ref_holders: HashMap::new(),
             suppress_read_access: false,
             spans: None,
@@ -98,6 +113,8 @@ impl OwnershipPass {
             current_pattern_discriminant: None,
             ownership_signatures: None,
             loop_move_exemptions: Vec::new(),
+            flow: Flow::Live,
+            loop_frames: Vec::new(),
         };
         pass.enter_scope();
         pass
@@ -105,6 +122,13 @@ impl OwnershipPass {
 
     pub fn set_node_type_ids(&mut self, ids: HashMap<NodeId, usize>) {
         self.type_id_map = ids;
+    }
+
+    /// Node ids whose `FieldAccess` read is deep-duplicated by the backend
+    /// (see `SemanticArena::deep_duplicated_field_read_nodes`). Unwired means
+    /// empty, which keeps the pre-existing conservative behaviour.
+    pub fn set_deep_duplicated_field_reads(&mut self, nodes: HashSet<NodeId>) {
+        self.deep_duplicated_field_reads = nodes;
     }
 
     /// B.4.1: Provide the arena `SpanTable` so real source locations flow into
@@ -142,6 +166,31 @@ impl OwnershipPass {
         self.type_id_map.get(&node).copied().unwrap_or(0)
     }
 
+    /// AO-ARENA-PROJECTED-COPY-FIELD-01: the type the semantic core gave this
+    /// node, when it typed the node at all.
+    ///
+    /// This exists so a caller that must distinguish "known Copy" from "no
+    /// evidence" never goes through `type_id_for`, whose `0` fallback is the
+    /// Number TypeId — i.e. Copy. Treating an untyped node as Copy would
+    /// silently drop a real move; the ownership rule is the opposite
+    /// (fail-closed), so both callers of this helper turn `None` into "not
+    /// Copy".
+    fn typed_node(&self, node: NodeId) -> Option<usize> {
+        self.type_id_map.get(&node).copied()
+    }
+
+    /// AO-ARENA-PROJECTED-COPY-FIELD-01: is the VALUE this `field` access
+    /// names a Copy type?
+    ///
+    /// `type_prop_map.get()` answers "not Copy" for an unregistered TypeId, so
+    /// an unknown field type stays a move (conservative), and a field the
+    /// semantic core typed as a primitive/`نسخ_مباشر` aggregate is a copy.
+    fn projected_value_is_copy(&self, field_access: NodeId) -> bool {
+        self.typed_node(field_access)
+            .map(|tid| self.type_props.is_copy(tid))
+            .unwrap_or(false)
+    }
+
     fn sym_str(&self, sym: SymbolId) -> String {
         self.symbol_strings
             .get(&sym)
@@ -177,6 +226,8 @@ impl OwnershipPass {
         self.ref_holders.clear();
         self.function_scope_stack.clear();
         self.suppress_read_access = false;
+        self.flow = Flow::Live;
+        self.loop_frames.clear();
         self.enter_scope();
         self.visit_node(arena, root);
     }
@@ -234,19 +285,21 @@ impl OwnershipPass {
     ///  * a local declared inside the body owns a fresh value each iteration, so
     ///    the entry-owner test filters it out;
     ///  * an unconditional `اكسر` would let Rust accept the program, because the
-    ///    back-edge becomes unreachable. This pass does not prove exit
-    ///    reachability, and the program charter forbids accepting under
-    ///    uncertainty, so the move is reported anyway.
+    ///    back-edge becomes unreachable, so the state that `اكسر` leaves
+    ///    behind is folded into `post` in the same way the back edge re-enters
+    ///    with it (AO-BRANCH-JOIN-02). The rule keeps its conservatism for a
+    ///    body whose exit reachability the join cannot prove, which is what
+    ///    `tests/ownership_loop_move.rs` and `ownsec_10` pin.
     ///  * `exempt` removes the moves that do not repeat: a `ارجع` leaves the
     ///    function, and a pre-axis call-argument "move" is a read under
     ///    ADR-OWNERSHIP-ARGUMENT-TRANSFER-01.
     fn check_loop_body_moves(
         &mut self,
         entry: &OwnershipSnapshot,
+        post: &OwnershipSnapshot,
         loop_node: NodeId,
         exempt: &HashSet<usize>,
     ) {
-        let post = self.ctx.take_snapshot();
         let newly_moved: Vec<usize> = post
             .moved_variables
             .difference(&entry.moved_variables)
@@ -616,23 +669,38 @@ impl OwnershipPass {
 
     // Dangling check: if the dereferenced holder points to a dropped or
     // moved variable, this is a use of a dangling reference.
+    //
+    // AO-ARENA-FIELD-STORE-REF-01 (#124) — the R3-B.4 "using a reference after
+    // its borrow ended" arm was REMOVED from this use site, and here is the
+    // measurement that forces it. With a holder, `nll_end_for` ends the borrow
+    // at the holder's last use and `is_borrow_live_at` asks `location <= end`.
+    // This function runs AT a use of the holder, so the holder's true last use
+    // is at least this location: evaluated against a correct (retrospective)
+    // end the predicate is `location <= max(last_use over the whole body) >=
+    // location` — always true. The only way it can answer `false` is that this
+    // walk is forward and `last_use` so far is behind: every second `(*م)` use
+    // therefore reports a dead borrow. Measured on
+    // `.temp/probe124/v_*.sha` (`متغير م = &mut ه;` then two statements), arena
+    // verdict vs the legacy route:
+    //
+    // | spelling order          | arena today | legacy |
+    // | ----------------------- | ----------- | ------ |
+    // | `م.عمر` then `م.اسم`    | accept      | accept |
+    // | `(*م).عمر` then `(*م).عمر` | **reject** [E-OWNERSHIP] استخدام مرجع 'م' بعد انتهاء استعارته (السطر 6، العمود 6) | accept |
+    // | `(*م).عمر` then `م.عمر` | accept      | accept |
+    // | `م.عمر` then `(*م).عمر` | **reject**  | accept |
+    // | one `(*م).عمر` read     | accept      | accept |
+    //
+    // The witness cell is the 5th case vs the 2nd/4th: the same place written
+    // two ways, and only the `*` spelling is punished — a fact about this walk,
+    // not about the program. Region enforcement stays where it is location-aware
+    // and evidence-backed: `check_access` (`E-BORROW-CONFLICT`) at the access
+    // site, and the MIR NLL analyzer (`src/nll.rs:compute_borrow_ends_from_uses`)
+    // which DOES see the whole function before fixing an end. What remains here
+    // is the part that is decidable forward: the referent was dropped or moved
+    // before this deref — a dangling reference.
     fn check_dangling_use(&mut self, arena: &Arena<Node>, id: NodeId, target: NodeId) {
         if let Node::Identifier { name, .. } = arena.get(target) {
-            // R3-B.4 (D6): using a reference after its borrow ended is an error.
-            // The holder is being dereferenced here; if none of the borrows it
-            // holds are live at this location, the reference is dead.
-            if let Some((decl, _)) = self.scope_resolve(*name) {
-                if let Some(var_id) = self.ctx.lookup_variable(decl) {
-                    let loc = self.loc_for(arena, id);
-                    if !self.ctx.holder_borrows_live(var_id, loc) {
-                        self.ctx.error(
-                            format!("استخدام مرجع '{}' بعد انتهاء استعارته", self.sym_str(*name)),
-                            Some(id),
-                        );
-                        return;
-                    }
-                }
-            }
             if let Some(borrowed) = self.ref_holders.get(name).cloned() {
                 for b in borrowed {
                     if let Some((decl, _)) = self.scope_resolve(b) {
@@ -660,6 +728,268 @@ impl Default for OwnershipPass {
     }
 }
 
+// ── Region flow + branch join (SH-UNIFICATION-01 / AO-BRANCH-JOIN-01/02) ──
+//
+// One join rule for every branch form and every loop form the pass can meet.
+// Before AO-BRANCH-JOIN-01 only `visit_conditional_expression` restored the
+// pre-branch state per arm, and no arm knew that a branch which leaves the
+// function cannot contribute its end state to the code after the branch.
+// Before AO-BRANCH-JOIN-02 the walk also had no notion of `اكسر`, `اكمل` or the
+// back edge: it analysed a loop body straight through its exit leaf and
+// published the body residue as the state after the loop, which invented an
+// owner on the paths that never reach the tail and lost the tail on the paths
+// that skip it.
+
+/// How the region the pass is currently inside leaves the point after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    /// The region's tail is reachable.
+    Live,
+    /// The region left the function (`ارجع`).
+    Return,
+    /// The region left the innermost loop (`اكسر`).
+    Break,
+    /// The region jumped to the next iteration (`اكمل`).
+    Continue,
+}
+
+/// The states that reach the two edges out of the innermost loop, split by how
+/// they got there.
+struct LoopFrame {
+    /// `اكسر` paths: these reach the point after the loop.
+    break_states: Vec<OwnershipSnapshot>,
+    /// `اكمل` paths: these reach the loop head again.
+    continue_states: Vec<OwnershipSnapshot>,
+}
+
+impl OwnershipPass {
+    /// Is the point the walk is about to reach actually reachable?
+    fn is_reachable(&self) -> bool {
+        self.flow == Flow::Live
+    }
+
+    /// Enter a region, remembering how control arrived there so the region can
+    /// hand its own exit back to whatever encloses it.
+    fn begin_region(&mut self) -> Flow {
+        let entry = self.flow;
+        self.flow = Flow::Live;
+        entry
+    }
+
+    /// Leave a region. A region that fell through goes back to how control
+    /// arrived; a region that left keeps propagating, because the statements
+    /// after it — in the arm, in the enclosing block, in the loop body — are
+    /// unreachable through it. The leaf already published its state to the loop
+    /// frame once, so leaving a region never publishes again.
+    fn end_region(&mut self, entry: Flow) {
+        if self.flow == Flow::Live {
+            self.flow = entry;
+        }
+    }
+
+    /// `اكسر`: capture the state, publish it to the enclosing loop, and refuse to
+    /// walk the statements the leaf makes unreachable.
+    fn handle_break(&mut self) {
+        if self.is_reachable() {
+            self.push_break_state();
+            self.flow = Flow::Break;
+        }
+    }
+
+    /// `اكمل`: the same, but the state re-enters the loop head instead of leaving.
+    fn handle_continue(&mut self) {
+        if self.is_reachable() {
+            self.push_continue_state();
+            self.flow = Flow::Continue;
+        }
+    }
+
+    fn push_break_state(&mut self) {
+        if let Some(frame) = self.loop_frames.last_mut() {
+            frame.break_states.push(self.ctx.take_snapshot());
+        }
+    }
+
+    fn push_continue_state(&mut self) {
+        if let Some(frame) = self.loop_frames.last_mut() {
+            frame.continue_states.push(self.ctx.take_snapshot());
+        }
+    }
+
+    /// Open a loop region: the body runs with a fresh flow and its own frame.
+    fn begin_loop(&mut self) -> Flow {
+        let outer = self.begin_region();
+        self.loop_frames.push(LoopFrame {
+            break_states: Vec::new(),
+            continue_states: Vec::new(),
+        });
+        outer
+    }
+
+    /// The shared shape of every loop form: the state at the loop head, the
+    /// body as a region with its own frame, then the loop exit join.
+    fn walk_loop_region(&mut self, arena: &Arena<Node>, loop_node: NodeId, body: NodeId) {
+        let entry = self.ctx.take_snapshot();
+        let outer = self.begin_loop();
+        self.push_loop_body();
+        self.enter_scope();
+        self.visit_node(arena, body);
+        self.exit_scope();
+        let exempt = self.pop_loop_body();
+        self.finish_loop(outer, &entry, loop_node, &exempt);
+    }
+
+    /// Close a loop region and publish the state after it.
+    ///
+    /// The state after a loop is the fixpoint at its exit: the entry state (the
+    /// path that never iterated) joined with every state the body reached — its
+    /// `اكسر` paths, its `اكمل` paths, and its tail when that tail is reachable.
+    /// Folding the body-side states is the same rule that makes the back edge
+    /// re-enter with them, so a value moved inside the body stays moved after the
+    /// loop even though the zero-iteration path leaves it owned, while a value the
+    /// body *re-initializes* before moving stays owned, because the union sees the
+    /// fresh owner.
+    ///
+    /// `outer` is how control arrived at the loop: the leaf of a body cannot
+    /// decide what happens after the loop, so `اكسر` / `اكمل` / a trailing `ارجع`
+    /// all end there.
+    fn finish_loop(
+        &mut self,
+        outer: Flow,
+        entry: &OwnershipSnapshot,
+        loop_node: NodeId,
+        exempt: &HashSet<usize>,
+    ) {
+        let frame = self
+            .loop_frames
+            .pop()
+            .expect("a loop frame is pushed with its body");
+        let mut body_side: Vec<OwnershipSnapshot> = if self.is_reachable() {
+            vec![self.ctx.take_snapshot()]
+        } else {
+            Vec::new()
+        };
+        body_side.extend(frame.break_states.into_iter());
+        body_side.extend(frame.continue_states.into_iter());
+
+        // AO-LOOP-MOVE-01: what the body leaves behind is what the next iteration
+        // re-enters with, so a transfer of a value that already had an owner at
+        // the loop head lands on a moved place.
+        let post = self
+            .union_snapshots(&body_side)
+            .unwrap_or_else(|| entry.clone());
+        self.check_loop_body_moves(entry, &post, loop_node, exempt);
+
+        let mut at_exit = vec![entry.clone()];
+        at_exit.extend(body_side.into_iter());
+        let exit = self
+            .union_snapshots(&at_exit)
+            .unwrap_or_else(|| entry.clone());
+        self.ctx.restore_snapshot(&exit);
+        self.project_state_to_entry(entry);
+        self.flow = outer;
+    }
+
+    /// Fold states into one, without disturbing the state the walk is in. The
+    /// operations are a union for owners/moves/drops and an intersection for
+    /// borrows; both are associative, so a pairwise fold is exact.
+    fn union_snapshots(&mut self, states: &[OwnershipSnapshot]) -> Option<OwnershipSnapshot> {
+        let mut acc = states.first()?.clone();
+        if states.len() == 1 {
+            return Some(acc);
+        }
+        let current = self.ctx.take_snapshot();
+        self.ctx.restore_snapshot(&acc);
+        for state in &states[1..] {
+            self.ctx.merge_branch_states(&acc, state);
+            acc = self.ctx.take_snapshot();
+        }
+        self.ctx.restore_snapshot(&current);
+        Some(acc)
+    }
+
+    /// Locals are numbered once for the whole function, so a join that folds the
+    /// back edge into the loop exit must not also publish the locals the body
+    /// declared: they die with the region that declared them. Dropping them here
+    /// keeps the behaviour the walk already had before loops were modelled (the
+    /// state after a body-declared local goes dead with it) while retaining every
+    /// state the loop head already knew.
+    fn project_state_to_entry(&mut self, entry: &OwnershipSnapshot) {
+        let known = |local: &usize| {
+            entry.owners.contains_key(local)
+                || entry.moved_variables.contains(local)
+                || entry.dropped_variables.contains(local)
+        };
+        let mut cur = self.ctx.take_snapshot();
+        cur.owners.retain(|local, _| known(local));
+        cur.moved_variables.retain(known);
+        cur.dropped_variables.retain(known);
+        cur.is_borrowed.retain(|local, _| known(local));
+        cur.var_to_borrows.retain(|local, _| known(local));
+        cur.borrow_to_var.retain(|_, local| known(local));
+        let borrow_owner = cur.borrow_to_var.clone();
+        cur.active_borrows
+            .retain(|b| borrow_owner.get(&b.borrow_id).map_or(false, known));
+        self.ctx.restore_snapshot(&cur);
+    }
+
+    /// Merge the end states of the paths that can actually reach the point after
+    /// a branch. A path that leaves the region is already absent from `states`.
+    /// When no path falls through, the code after the branch is unreachable and
+    /// the state is left exactly as it was on entry to the branch.
+    fn join_fallthrough_states(
+        &mut self,
+        before: &OwnershipSnapshot,
+        states: Vec<OwnershipSnapshot>,
+    ) {
+        match self.union_snapshots(&states) {
+            Some(merged) => {
+                self.ctx.restore_snapshot(&merged);
+                self.flow = Flow::Live;
+            }
+            None => {
+                // No arm fell through: the code after the branch is unreachable
+                // through it. The exits the arms did have (`اكسر` / `اكمل`) were
+                // already published at their own boundaries, so all that is left
+                // is to stop the tail from being read — `Flow::Return` here means
+                // "this region left", not literally `ارجع`.
+                self.ctx.restore_snapshot(before);
+                self.flow = Flow::Return;
+            }
+        }
+    }
+
+    /// Analyze one arm from the state that entered the branch, hand its exit to
+    /// the enclosing region, and keep its end state only if the arm can fall
+    /// through. This replaces the old syntactic `body_diverges` guess: an arm is
+    /// diverging when the walk actually left it, whatever the leaf looked like.
+    fn visit_branch_arm(
+        &mut self,
+        arena: &Arena<Node>,
+        before: &OwnershipSnapshot,
+        body: NodeId,
+    ) -> Option<OwnershipSnapshot> {
+        self.ctx.restore_snapshot(before);
+        self.begin_region();
+        self.enter_scope();
+        self.visit_node(arena, body);
+        self.exit_scope();
+        self.close_arm_region()
+    }
+
+    /// Close one arm region: keep its end state only if the arm can fall
+    /// through, and hand a `اكسر` / `اكمل` to the enclosing loop. The arm does not
+    /// restore the enclosing arrival — each arm starts its own region, and the
+    /// branch join decides what the code after the branch sees.
+    fn close_arm_region(&mut self) -> Option<OwnershipSnapshot> {
+        if self.is_reachable() {
+            Some(self.ctx.take_snapshot())
+        } else {
+            None
+        }
+    }
+}
+
 impl ArenaVisitor for OwnershipPass {
     type Output = ();
 
@@ -672,10 +1002,18 @@ impl ArenaVisitor for OwnershipPass {
         statements: &[NodeId],
     ) -> ((), WalkControl) {
         self.enter_scope();
+        let entry_flow = self.begin_region();
         for &s in statements {
             self.visit_node(arena, s);
+            // AO-BRANCH-JOIN-02: past a leaf (`ارجع` / `اكسر` / `اكمل`) the
+            // remaining statements are unreachable, so they are not analysed and
+            // their state is not published anywhere.
+            if !self.is_reachable() {
+                break;
+            }
         }
         self.exit_scope();
+        self.end_region(entry_flow);
         ((), WalkControl::Continue)
     }
 
@@ -693,10 +1031,16 @@ impl ArenaVisitor for OwnershipPass {
     ) -> ((), WalkControl) {
         let fn_scope = self.enter_scope();
         self.function_scope_stack.push(fn_scope);
+        // AO-BRANCH-JOIN-02: a nested function is its own control-flow region —
+        // its `اكسر` cannot reach an outer loop and its `ارجع` leaves itself.
+        let caller_flow = std::mem::replace(&mut self.flow, Flow::Live);
+        let caller_frames = std::mem::take(&mut self.loop_frames);
         for &p in params {
             self.visit_node(arena, p);
         }
         self.visit_node(arena, body);
+        self.loop_frames = caller_frames;
+        self.flow = caller_flow;
         self.function_scope_stack.pop();
         self.exit_scope();
         ((), WalkControl::Continue)
@@ -711,14 +1055,22 @@ impl ArenaVisitor for OwnershipPass {
         alternative: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.visit_node(arena, condition);
-        self.enter_scope();
-        self.visit_node(arena, consequence);
-        self.exit_scope();
-        if let Some(a) = alternative {
-            self.enter_scope();
-            self.visit_node(arena, a);
-            self.exit_scope();
+        let before = self.ctx.take_snapshot();
+        let mut states = Vec::new();
+        if let Some(state) = self.visit_branch_arm(arena, &before, consequence) {
+            states.push(state);
         }
+        match alternative {
+            Some(alt) => {
+                if let Some(state) = self.visit_branch_arm(arena, &before, alt) {
+                    states.push(state);
+                }
+            }
+            // The branch may not have been taken at all, so the entry state is
+            // itself a reachable end state.
+            None => states.push(before.clone()),
+        }
+        self.join_fallthrough_states(&before, states);
         ((), WalkControl::Continue)
     }
 
@@ -730,34 +1082,28 @@ impl ArenaVisitor for OwnershipPass {
         body: NodeId,
     ) -> ((), WalkControl) {
         self.visit_node(arena, condition);
-        let entry = self.ctx.take_snapshot();
-        self.push_loop_body();
-        self.enter_scope();
-        self.visit_node(arena, body);
-        self.exit_scope();
-        let exempt = self.pop_loop_body();
-        self.check_loop_body_moves(&entry, id, &exempt);
+        self.walk_loop_region(arena, id, body);
         ((), WalkControl::Continue)
     }
 
     fn visit_for_statement(
         &mut self,
         arena: &Arena<Node>,
-        _id: NodeId,
+        id: NodeId,
         variable: NodeId,
         iterable: NodeId,
         end: NodeId,
         body: NodeId,
     ) -> ((), WalkControl) {
+        // `لكل` reaches this hook only as a nested node: the normalizer rewrites
+        // it into a `LoopExpression` whose lowering carries the same children,
+        // and that arm is the live one. Measured by
+        // `shuni02_01_loop_surface_and_exit_leaves_are_measured`.
         self.enter_scope();
         self.visit_node(arena, variable);
         self.visit_node(arena, iterable);
         self.visit_node(arena, end);
-        let entry = self.ctx.take_snapshot();
-        self.push_loop_body();
-        self.visit_node(arena, body);
-        let exempt = self.pop_loop_body();
-        self.check_loop_body_moves(&entry, body, &exempt);
+        self.walk_loop_region(arena, id, body);
         self.exit_scope();
         ((), WalkControl::Continue)
     }
@@ -765,7 +1111,7 @@ impl ArenaVisitor for OwnershipPass {
     fn visit_c_style_for_statement(
         &mut self,
         arena: &Arena<Node>,
-        _id: NodeId,
+        id: NodeId,
         init: Option<NodeId>,
         condition: Option<NodeId>,
         update: Option<NodeId>,
@@ -781,11 +1127,7 @@ impl ArenaVisitor for OwnershipPass {
         if let Some(upd) = update {
             self.visit_node(arena, upd);
         }
-        let entry = self.ctx.take_snapshot();
-        self.push_loop_body();
-        self.visit_node(arena, body);
-        let exempt = self.pop_loop_body();
-        self.check_loop_body_moves(&entry, body, &exempt);
+        self.walk_loop_region(arena, id, body);
         self.exit_scope();
         ((), WalkControl::Continue)
     }
@@ -799,14 +1141,20 @@ impl ArenaVisitor for OwnershipPass {
         alternative: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.visit_node(arena, condition);
-        self.enter_scope();
-        self.visit_node(arena, consequence);
-        self.exit_scope();
-        if let Some(a) = alternative {
-            self.enter_scope();
-            self.visit_node(arena, a);
-            self.exit_scope();
+        let before = self.ctx.take_snapshot();
+        let mut states = Vec::new();
+        if let Some(state) = self.visit_branch_arm(arena, &before, consequence) {
+            states.push(state);
         }
+        match alternative {
+            Some(alt) => {
+                if let Some(state) = self.visit_branch_arm(arena, &before, alt) {
+                    states.push(state);
+                }
+            }
+            None => states.push(before.clone()),
+        }
+        self.join_fallthrough_states(&before, states);
         ((), WalkControl::Continue)
     }
 
@@ -818,9 +1166,20 @@ impl ArenaVisitor for OwnershipPass {
         arms: &[NodeId],
     ) -> ((), WalkControl) {
         self.visit_node(arena, value);
-        for &a in arms {
-            self.visit_node(arena, a);
+        let before = self.ctx.take_snapshot();
+        let mut states = Vec::new();
+        for &arm in arms {
+            self.ctx.restore_snapshot(&before);
+            self.begin_region();
+            self.visit_node(arena, arm);
+            if let Some(state) = self.close_arm_region() {
+                states.push(state);
+            }
         }
+        // No exhaustiveness is assumed here: the unmatched path keeps the entry
+        // state, which is the conservative choice.
+        states.push(before.clone());
+        self.join_fallthrough_states(&before, states);
         ((), WalkControl::Continue)
     }
 
@@ -883,6 +1242,7 @@ impl ArenaVisitor for OwnershipPass {
 
         for branch in branches {
             self.ctx.restore_snapshot(&before_snap);
+            self.begin_region();
             match &branch.kind {
                 ConditionalBranchKind::Condition(c) => {
                     self.visit_node(arena, *c);
@@ -918,31 +1278,34 @@ impl ArenaVisitor for OwnershipPass {
             self.enter_scope();
             self.visit_node(arena, branch.consequence);
             self.exit_scope();
-            branch_states.push(self.ctx.take_snapshot());
+            // AO-BRANCH-JOIN-01: an arm that leaves the region has no
+            // fall-through state to contribute. AO-BRANCH-JOIN-02: the exit is
+            // handed to the enclosing region, so a leaf inside an arm reaches the
+            // loop exit / the statements behind the branch instead of the tail.
+            if let Some(state) = self.close_arm_region() {
+                branch_states.push(state);
+            }
         }
 
         if let Some(d) = default {
             self.ctx.restore_snapshot(&before_snap);
+            self.begin_region();
             self.enter_scope();
             self.visit_node(arena, d);
             self.exit_scope();
-            branch_states.push(self.ctx.take_snapshot());
+            if let Some(state) = self.close_arm_region() {
+                branch_states.push(state);
+            }
         } else {
             // The conditional may not have been taken — the pre-state is also
             // a reachable end state.
             branch_states.push(before_snap.clone());
         }
 
-        // Join the branch end-states (union for moves/drops, intersection for
-        // borrows — both set operations are associative, so pairwise folding is
-        // exact).
-        let mut acc = branch_states[0].clone();
-        self.ctx.restore_snapshot(&acc);
-        for s in &branch_states[1..] {
-            self.ctx.merge_branch_states(&acc, s);
-            acc = self.ctx.take_snapshot();
-        }
-        self.ctx.restore_snapshot(&acc);
+        // Join the end states of the arms that can actually reach this point
+        // (union for moves/drops, intersection for borrows — both set
+        // operations are associative, so pairwise folding is exact).
+        self.join_fallthrough_states(&before_snap, branch_states);
 
         ((), WalkControl::Continue)
     }
@@ -969,13 +1332,7 @@ impl ArenaVisitor for OwnershipPass {
         }
         // Only the BODY is compared against loop entry: the guard/iterator are
         // visited above, and a move there is a move the linear walk already sees.
-        let entry = self.ctx.take_snapshot();
-        self.push_loop_body();
-        self.enter_scope();
-        self.visit_node(arena, body);
-        self.exit_scope();
-        let exempt = self.pop_loop_body();
-        self.check_loop_body_moves(&entry, id, &exempt);
+        self.walk_loop_region(arena, id, body);
         ((), WalkControl::Continue)
     }
 
@@ -988,10 +1345,14 @@ impl ArenaVisitor for OwnershipPass {
         _return_type: Option<NodeId>,
     ) -> ((), WalkControl) {
         self.enter_scope();
+        let caller_flow = std::mem::replace(&mut self.flow, Flow::Live);
+        let caller_frames = std::mem::take(&mut self.loop_frames);
         for &p in params {
             self.visit_node(arena, p);
         }
         self.visit_node(arena, body);
+        self.loop_frames = caller_frames;
+        self.flow = caller_flow;
         self.exit_scope();
         ((), WalkControl::Continue)
     }
@@ -1076,12 +1437,27 @@ impl ArenaVisitor for OwnershipPass {
             }
         } else if let Node::FieldAccess { object, field, .. } = arena.get(value) {
             // `متغير الاسم = م.اسم;` — partial move of a struct field.
+            //
+            // AO-ARENA-PROJECTED-COPY-FIELD-01: a field whose OWN type is Copy
+            // is copied out, not moved. The previous rule keyed the decision on
+            // the struct's Copy-ness alone, so `متغير بداية = س.الموقع` (Number
+            // field of a non-Copy struct) left the field marked moved; every
+            // later read of it — and any whole use of `س` — was then refused.
+            // That false reject stopped `compiler/combined.sha` before the
+            // gate while the legacy route compiles the same shape. The field's
+            // type comes from the FieldAccess node itself (`SemanticArena`
+            // types it with the projected field's TypeId); absence of a type is
+            // "not known Copy", never the TypeId-0 (Number) fallback.
             if let Node::Identifier { name, .. } = arena.get(*object) {
                 if let Some((decl, _)) = self.scope_resolve(*name) {
                     if let Some(var_id) = self.ctx.lookup_variable(decl) {
                         if let Some(info) = self.ctx.variables().get(var_id) {
-                            let is_copy = self.type_props.is_copy(info.type_id);
-                            if !is_copy {
+                            let struct_is_copy = self.type_props.is_copy(info.type_id);
+                            let field_is_copy = self.projected_value_is_copy(value);
+                            if !struct_is_copy
+                                && !field_is_copy
+                                && !self.deep_duplicated_field_reads.contains(&value)
+                            {
                                 self.moved_fields.entry(*name).or_default().insert(*field);
                             }
                         }
@@ -1407,8 +1783,15 @@ impl ArenaVisitor for OwnershipPass {
         generic_args: &[NodeId],
     ) -> ((), WalkControl) {
         self.visit_node(arena, function);
+        // AO-TEMPORARY-BORROW-REGION-01: remember which borrows each argument
+        // created, so a reference-typed argument can be ended with the call.
+        let mut temp_arg_borrows: Vec<usize> = Vec::new();
         for &a in arguments {
+            let mark = self.ctx.borrow_mark();
             self.visit_node(arena, a);
+            if matches!(arena.get(a), Node::ReferenceExpression { .. }) {
+                temp_arg_borrows.extend(self.ctx.borrows_since(mark));
+            }
         }
 
         let callee = match arena.get(function) {
@@ -1516,10 +1899,53 @@ impl ArenaVisitor for OwnershipPass {
         for &ga in generic_args {
             self.visit_node(arena, ga);
         }
+
+        // AO-TEMPORARY-BORROW-REGION-01: a reference-typed argument
+        // (`زِد(&متحرك ج)`) borrows its place only for the call. The axis above
+        // already applies exactly this rule to a bare-place argument ("The borrow
+        // lasts only for the call"), but a `&x` argument goes through
+        // `visit_reference_expression`, which registers a borrow with no holder —
+        // and `nll_end_for` extends a holder-less borrow to the borrowed
+        // variable's own last use, which is the very access that comes next. The
+        // following read/write of `ج` was therefore reported as
+        // UseWhileBorrowed/MutateWhileBorrowed and the program refused: the
+        // refusal was itself the defect (the legacy route and the lowered code
+        // both run it). Ending the temporary at the call restores the region the
+        // language means, and it is scoped narrowly: only borrows that stayed
+        // unholdered are ended, so a reference bound to a holder variable
+        // (`متغير ر = &متحرك ج`) keeps its holder-based region — and a reference
+        // buried inside a compound argument (`ه { حقل: &س }`, which the callee can
+        // store) is not touched here either.
+        if !temp_arg_borrows.is_empty() {
+            let end = self.loc_for(arena, id);
+            for bid in temp_arg_borrows {
+                if self.ctx.borrow_is_unholdered(bid) {
+                    self.ctx.end_borrow(bid, end);
+                }
+            }
+        }
         ((), WalkControl::Continue)
     }
 
     // ── Return ──────────────────────────────────────────────────
+
+    fn visit_break_statement(
+        &mut self,
+        _arena: &Arena<Node>,
+        _id: NodeId,
+    ) -> ((), WalkControl) {
+        self.handle_break();
+        ((), WalkControl::Continue)
+    }
+
+    fn visit_continue_statement(
+        &mut self,
+        _arena: &Arena<Node>,
+        _id: NodeId,
+    ) -> ((), WalkControl) {
+        self.handle_continue();
+        ((), WalkControl::Continue)
+    }
 
     fn visit_return_statement(
         &mut self,
@@ -1583,6 +2009,11 @@ impl ArenaVisitor for OwnershipPass {
                     }
                 }
             }
+        }
+        // AO-BRANCH-JOIN-02: `ارجع` leaves the function, so the statements the
+        // walk would otherwise read next are unreachable.
+        if self.is_reachable() {
+            self.flow = Flow::Return;
         }
         ((), WalkControl::Continue)
     }

@@ -489,6 +489,17 @@ pub struct SemanticArena {
     /// fabricated/out-of-range span. Byte positions are not mapped to
     /// line/column here (the Gate's `spans` input stays `None` on Path B).
     pub source_spans: crate::intern::SpanTable,
+    /// AO-GATE-NO-POSITIONS-01: the canonical BYTE identity of every **borrow**
+    /// fact the AST materializer records (Path B). `source_spans` is a valid
+    /// index for `fact.span` but its `start_line`/`end_line` fields deliberately
+    /// hold BYTE OFFSETS for AST facts (the carrier resolves provenance through
+    /// `borrow_fact_for_source_span` by byte span), so it cannot answer "on
+    /// which line is this fact". This map is the honest anchor. Borrow and move
+    /// facts have separate `FactId` sequences, hence two maps. Never consulted
+    /// by any verdict.
+    pub borrow_fact_source_spans: HashMap<FactId, crate::source_manager::SourceSpan>,
+    /// Same byte anchor for **move** facts materialized from the AST.
+    pub move_fact_source_spans: HashMap<FactId, crate::source_manager::SourceSpan>,
     /// UAM (Blocker C): whether `materialize_move_facts` actually RAN on this
     /// arena. `analyze()` (arena/shipping path) materializes the carrier; the
     /// legacy `analyze_with_arena` path (`ast_to_mir`) does NOT — it has no
@@ -503,6 +514,8 @@ pub struct SemanticArena {
     pub diagnostics: Vec<Diagnostic>,
     /// Whether analysis was successful.
     pub valid: bool,
+    /// Explicit generic type/arity violations are a hard, non-bypassable codegen barrier.
+    generic_soundness_failed: bool,
     /// E0.3.2-B3: true while walking a loop body. Gates break/continue.
     /// Covers structured loops AND the بينما/كرر builtin-call shapes that
     /// conversion produces for while/repeat source syntax.
@@ -516,6 +529,19 @@ pub struct SemanticArena {
     // ── Phase 2: Type Resolution ──────────────────────────────────
     /// Named type registry: maps type name SymbolId → TypeId
     pub named_types: HashMap<SymbolId, TypeId>,
+    /// #96 / AO-ARENA-FORWARD-STRUCT-TYPE-IDENTITY-01: the stable TypeId given
+    /// to every top-level type declaration BEFORE any signature is resolved.
+    ///
+    /// Pass 1 (`pre_register_functions`) resolves parameter and return
+    /// annotations, and the analysis walk registers `هيكل` declarations only when
+    /// it reaches them in source order. Measured on `compiler/combined_self_host.sha`:
+    /// every `&محلل` / `&مجمع_تشخيصات` parameter was resolved while its pointee was
+    /// still unknown, so the registry held `Ref(Unknown)` — and an unknown pointee
+    /// (a) is compatible with everything, so the type axis cannot judge the call,
+    /// and (b) has no field list, so a projected borrow (`&م.المشخصات`) cannot be
+    /// named. One name must have ONE identity from the moment it is declared;
+    /// the placeholder carries that identity and is filled in place.
+    pub forward_type_ids: HashMap<SymbolId, TypeId>,
     /// Function signature registry: maps function name SymbolId → signature
     pub function_registry: HashMap<SymbolId, FunctionSignature>,
     /// Compiler-internal builtin names (from `crate::builtin_registry`). Arity
@@ -561,6 +587,9 @@ pub struct SemanticArena {
     /// Trait method TypeId registry: trait name → methods with TypeId (populated at register time).
     /// Parallel to trait_registry for TypeId consumers. Eliminates ShahinType usage at the storage layer.
     trait_method_typeids: HashMap<String, Vec<ArenaTraitMethodTypeIds>>,
+    /// Canonical abstract receiver TypeId for each trait that declares default methods.
+    /// Default-method MIR receives this TypeVar and specializes it at concrete dispatch.
+    trait_self_typevars: HashMap<String, TypeId>,
     /// Trait implementation registry: trait → struct → (origin, method → (params, return)).
     trait_impls: HashMap<
         String,
@@ -681,6 +710,11 @@ pub struct SemanticArena {
     /// reported as an unsupported stdlib operation (E20024) instead of the
     /// misleading `متغير غير معرّف`, because the declaration really exists.
     unsupported_stdlib_names: HashSet<String>,
+    /// AO-EXTERN-RETURN-TYPE-UNKNOWN-01: the `خارجي` declarations of the prelude
+    /// the engine was handed, kept until `analyze` has registered the builtins
+    /// (the builtins are what make a name *supported*; the declarations say what
+    /// each one returns).
+    stdlib_extern_decls: Vec<crate::stdlib_authority::ExternDecl>,
     /// Current `غير_آمن` nesting depth. FFI calls, raw-pointer dereference,
     /// and integer↔pointer casts are rejected at depth 0. Deferred bodies
     /// (functions, closures) reset it: their code runs later, outside any
@@ -693,6 +727,11 @@ pub struct SemanticArena {
     /// for one expression (the same defect AO-E30003-DIAGNOSTIC-CONTRACT-01 was
     /// written to stop for ownership signatures).
     raw_access_guarded: HashSet<NodeId>,
+    /// D-5 / #85: the explicit import root — the directory of the file being
+    /// compiled. `None` keeps the legacy CWD fallback (library callers that never
+    /// set it behave exactly as before). The CLI sets it, so a module next to the
+    /// importing file resolves identically from every working directory.
+    import_base: Option<std::path::PathBuf>,
 }
 
 impl SemanticArena {
@@ -720,12 +759,15 @@ impl SemanticArena {
             move_fact_ids: HashMap::new(),
             move_fact_by_span: HashMap::new(),
             source_spans: crate::intern::SpanTable::new(),
+            borrow_fact_source_spans: HashMap::new(),
+            move_fact_source_spans: HashMap::new(),
             move_facts_materialized: false,
             types: Vec::new(),
             registration_states: Vec::new(),
             type_prop_map: TypePropertyMap::new(),
             node_method_resolutions: HashMap::new(),
             named_types: HashMap::new(),
+            forward_type_ids: HashMap::new(),
             function_registry: HashMap::new(),
             builtin_symbols: HashSet::new(),
             ownership_signatures: HashMap::new(),
@@ -738,6 +780,7 @@ impl SemanticArena {
             trait_registry: HashMap::new(),
             symbol_trait_info_registry: HashMap::new(),
             trait_method_typeids: HashMap::new(),
+            trait_self_typevars: HashMap::new(),
             trait_impls: HashMap::new(),
             trait_impl_typeids: HashMap::new(),
             symbol_trait_impls: HashMap::new(),
@@ -749,6 +792,7 @@ impl SemanticArena {
             type_bounds: HashMap::new(),
             diagnostics: Vec::new(),
             valid: true,
+            generic_soundness_failed: false,
             current_function_return: None,
             current_function_name: None,
             type_param_stack: Vec::new(),
@@ -777,8 +821,10 @@ impl SemanticArena {
             invalid_bindings: HashSet::new(),
             unsafe_extern_symbols: HashSet::new(),
             unsupported_stdlib_names: HashSet::new(),
+            stdlib_extern_decls: Vec::new(),
             unsafe_depth: 0,
             raw_access_guarded: HashSet::new(),
+            import_base: None,
         };
         sa.register_primitive_types();
         sa
@@ -804,6 +850,12 @@ impl SemanticArena {
         self.pool = pool;
     }
 
+    /// D-5 / #85: set the explicit import root (the directory of the file being
+    /// compiled). `None` restores the legacy CWD-first behavior.
+    pub fn set_import_base(&mut self, base: Option<std::path::PathBuf>) {
+        self.import_base = base;
+    }
+
     /// `AO-STDLIB-UNSUPPORTED-BOUNDARY-01`: tell the arena which stdlib
     /// declarations this build cannot honor.
     ///
@@ -817,6 +869,76 @@ impl SemanticArena {
     pub fn set_stdlib_prelude(&mut self, header: &str) {
         self.unsupported_stdlib_names =
             crate::stdlib_authority::unsupported_declarations(header);
+        // AO-EXTERN-RETURN-TYPE-UNKNOWN-01 (SH-UNIFICATION-01 stage 3): keep the
+        // prelude's own `خارجي` declarations so `analyze` can fill the return
+        // types the builtin table leaves undecided. They cannot be applied here:
+        // the registry this writes into is only built inside `analyze`
+        // (`register_primitive_types` then `register_builtins`), and interning a
+        // declared type before the primitives exist would shift every TypeId.
+        self.stdlib_extern_decls = crate::stdlib_authority::extern_declarations(header);
+    }
+
+    /// AO-EXTERN-RETURN-TYPE-UNKNOWN-01: give a supported prelude extern the
+    /// return type *it declares*.
+    ///
+    /// `register_builtins` types every builtin from
+    /// `builtin_registry::builtin_return_type_name`, a hand-maintained name
+    /// table; a name it does not list becomes `unknown`, i.e. TypeId 11 =
+    /// `ArenaTypeKind::Unknown`. Because `Unknown` is conservatively `is_drop`
+    /// (fail-closed), the result local of such a call is then reported by the
+    /// terminal authority as `[OGA-DROP-MISSING-DROP] ... (type id 11, registered
+    /// is_drop)` and a legal program is refused: `طول_نص(ن) >= 3` — declared
+    /// `خارجي دالة طول_نص(ن: نص) -> عدد` (src/stdlib/نصوص.sha:5), and typed
+    /// `عدد` by the legacy route because that route registers the parsed
+    /// declarations — was refused on that arithmetic result. The MIR dump said it
+    /// plainly: `return_type: Some(TypeId(11))` on the `shahin_strlen` call and a
+    /// `BinaryOp(Ge, Copy(TypeId(11), _), Copy(TypeId(0), _))` comparing an
+    /// Unknown with a `عدد`.
+    ///
+    /// The repair migrates that legacy capability (a declaration is the authority
+    /// on what it declares) into the unified core, read through the single
+    /// prelude reader (`stdlib_authority::extern_declarations` — the same function
+    /// that classifies unsupported names, so the two views of the header cannot
+    /// drift apart). It is deliberately a *gap-fill*: the builtin table keeps
+    /// answering for every name it has a decided answer for, because that table
+    /// also encodes the runtime ABI and overriding it would re-type calls the
+    /// whole corpus is measured against today. Only an answer of `unknown` is
+    /// replaced, and only by the type the programmer wrote.
+    /// `builtin_registry::is_builtin` stays the authority for whether a name is
+    /// supported at all, so nothing here makes an unsupported extern callable.
+    fn apply_stdlib_extern_return_types(&mut self) {
+        for decl in self.stdlib_extern_decls.clone() {
+            if !crate::builtin_registry::is_builtin(&decl.name) {
+                continue;
+            }
+            let Some(return_spelling) = decl.return_type.as_deref() else {
+                continue;
+            };
+            let name_sym = self.pool.intern(&decl.name);
+            let Some(sig) = self.function_registry.get(&name_sym).cloned() else {
+                continue;
+            };
+            let decided = !matches!(
+                self.types.get(sig.return_type.0),
+                None | Some(ArenaTypeKind::Unknown)
+            );
+            if decided {
+                continue;
+            }
+            let return_sym = self.pool.intern(return_spelling);
+            let kind = self.resolve_annotation_kind(return_sym, None);
+            if matches!(kind, ArenaTypeKind::Unknown) {
+                continue;
+            }
+            let return_tid = self.intern_type(kind);
+            self.function_registry.insert(
+                name_sym,
+                FunctionSignature {
+                    param_types: sig.param_types,
+                    return_type: return_tid,
+                },
+            );
+        }
     }
 
     pub fn take_pool(&mut self) -> InternPool {
@@ -904,6 +1026,13 @@ impl SemanticArena {
             }
             self.builtin_symbols.insert(name_sid);
         }
+        // AO-EXTERN-RETURN-TYPE-UNKNOWN-01: the table above is a name list, not a
+        // language. Where it has no answer, the loaded prelude's own `خارجي`
+        // declaration is asked — after the primitives exist (this runs inside
+        // `analyze`, right after `register_primitive_types`) and before any user
+        // declaration is pre-registered, so a declaration in the analyzed source
+        // still wins.
+        self.apply_stdlib_extern_return_types();
     }
 
     /// Map a builtin return-type name (from `builtin_registry::all_builtins`)
@@ -939,6 +1068,110 @@ impl SemanticArena {
     // ========================================================================
     // RC3: Two-pass registration (symbols first, bodies second)
     // ========================================================================
+
+    /// #96 (AO-ARENA-FORWARD-STRUCT-TYPE-IDENTITY-01) Pass 0: give every
+    /// top-level type declaration ONE stable TypeId before any signature is
+    /// resolved.
+    ///
+    /// Pass 1 resolves parameter and return annotations, and the walk registers
+    /// a `هيكل` only when it reaches it. So a parameter declared `&محلل` above the
+    /// declaration of `محلل` resolved to `Ref(Unknown)`: an unknown pointee is
+    /// compatible with everything (the type axis cannot judge the call at all)
+    /// and has no field list (a projected borrow `&م.المشخصات` cannot name its
+    /// field). Measured on `compiler/combined_self_host.sha`: 12 projected borrows
+    /// refused to lower for exactly this reason.
+    ///
+    /// The placeholder is created in the `Frozen` state — identity assigned,
+    /// components not yet registered — which is what the INV-17 machine is for:
+    /// a query that needs the components (`الحقل … غير موجود في الهيكل …`) must not
+    /// run against it, while a name-based query already has its answer.
+    fn predeclare_top_level_types(&mut self, arena: &Arena<Node>, root: NodeId) {
+        let Node::Program { statements, .. } = arena.get(root) else {
+            return;
+        };
+        for &stmt in statements {
+            let (name, kind) = match arena.get(stmt) {
+                Node::StructDeclaration { name, generics, .. } => {
+                    if !generics.is_empty() {
+                        // A generic template is instantiated per call site; it has
+                        // no single identity to freeze here.
+                        continue;
+                    }
+                    (
+                        *name,
+                        ArenaTypeKind::Struct(*name, Vec::new()),
+                    )
+                }
+                Node::EnumDeclaration { name, generics, .. } => {
+                    if !generics.is_empty() {
+                        continue;
+                    }
+                    (*name, ArenaTypeKind::Enum(*name, Vec::new()))
+                }
+                _ => continue,
+            };
+            if self.named_types.contains_key(&name) || self.forward_type_ids.contains_key(&name) {
+                continue;
+            }
+            let id = self.begin_composite_registration(kind);
+            // `begin` interns by value, so an empty identity that already exists is
+            // returned rather than duplicated. Freeze only a fresh transaction.
+            if self.registration_state(id) == RegistrationState::Declared {
+                self.freeze_composite(id);
+            }
+            self.named_types.insert(name, id);
+            self.forward_type_ids.insert(name, id);
+        }
+    }
+
+    /// #96: register a composite type under `name`, reusing the identity Pass 0 gave
+    /// it when that placeholder is still unfilled. Returns the TypeId that names this
+    /// type — always the SAME one for the same name.
+    fn register_composite_type(&mut self, kind: ArenaTypeKind, name: SymbolId) -> TypeId {
+        if let Some(id) = self.forward_type_ids.get(&name).copied() {
+            let placeholder = match self.types.get(id.0) {
+                Some(ArenaTypeKind::Struct(sym, fields)) => *sym == name && fields.is_empty(),
+                Some(ArenaTypeKind::Enum(sym, variants)) => *sym == name && variants.is_empty(),
+                _ => false,
+            };
+            if placeholder {
+                // Fill in place: the identity assigned before the components were
+                // known is the identity every earlier reference already points at.
+                let props = self.type_properties_for_kind(&kind);
+                self.types[id.0] = kind;
+                self.type_prop_map.set(id.0, props);
+                // INV-17 is a forward-only adjacent machine: the placeholder sits at
+                // `Frozen` (identity assigned, components not registered), so filling
+                // it walks the remaining steps rather than restarting the transaction.
+                match self.registration_state(id) {
+                    RegistrationState::Frozen => {
+                        self.define_composite(id);
+                        self.link_composite(id);
+                        self.ready_composite(id);
+                    }
+                    RegistrationState::Declared => self.commit_composite(id),
+                    _ => {}
+                }
+                self.named_types.insert(name, id);
+                return id;
+            }
+        }
+        // No unfilled placeholder carries this name, so this is either a first
+        // registration or a re-registration of a type that is already complete.
+        // `begin_composite_registration` interns by value, so an identical kind
+        // returns the existing TypeId — and an existing type that has already
+        // reached `Ready` has nothing left to commit. Re-running the transaction
+        // on it is not a second registration, it is the machine violating its own
+        // forward-only invariant (measured: the legacy route registers every
+        // `هيكل` twice, once through the arena walk and once through `add_struct`,
+        // and the second call panicked `Ready → Frozen`).
+        let id = self.begin_composite_registration(kind);
+        if self.registration_state(id) == RegistrationState::Declared {
+            self.commit_composite(id);
+        }
+        self.named_types.insert(name, id);
+        id
+    }
 
     /// RC3 Pass 1: pre-register every top-level non-generic function signature
     /// (parameter types + return type) into the function registry BEFORE the
@@ -1003,9 +1236,7 @@ impl SemanticArena {
                     type_annotation: Some(t),
                     ..
                 } => match arena.get(*t) {
-                    Node::TypeAnnotation { name: tn, .. } => {
-                        Some(self.pool.get(*tn).to_string())
-                    }
+                    Node::TypeAnnotation { name: tn, .. } => Some(self.pool.get(*tn).to_string()),
                     _ => None,
                 },
                 _ => None,
@@ -1084,8 +1315,22 @@ impl SemanticArena {
                     ..
                 } => {
                     if let Node::TypeAnnotation { name: tn, .. } = arena.get(*t) {
-                        let k = self.resolve_named_type(*tn, Some(&self.pool));
-                        k
+                        // #123 (AO-ARENA-AUTOREF-ARG-NO-BORROW-01): the registry
+                        // must describe the SAME type the parameter binding gets.
+                        // This call site used `resolve_named_type` directly, which
+                        // has no `&T` arm, so a `&عدد` parameter was registered as
+                        // `Unknown` — and `Unknown` is compatible with everything,
+                        // so the call axis admitted the value, the auto-borrow rule
+                        // never fired, and the carrier copied an `i64` into an
+                        // `i64*` parameter (a silent type-confusion miscompile that
+                        // dies with SIGSEGV while the Gate prints `Accept`).
+                        // Only the reference arm is added here: pre-registration
+                        // runs before the `ثابت` environment exists, so a
+                        // `مصفوفة<عدد, 10>` parameter must keep the old, side-effect
+                        // free path rather than const-evaluate a size too early.
+                        let name_str = self.pool_str(*tn).to_string();
+                        self.resolve_reference_annotation(&name_str, None)
+                            .unwrap_or_else(|| self.resolve_named_type(*tn, Some(&self.pool)))
                     } else {
                         ArenaTypeKind::Unknown
                     }
@@ -1630,8 +1875,8 @@ impl SemanticArena {
     ) {
         let callee = match arena.get(function) {
             Node::Identifier { name, .. } => {
-                let normalized =
-                    crate::trait_checker::normalize_arabic_name(self.pool.get(*name)).to_lowercase();
+                let normalized = crate::trait_checker::normalize_arabic_name(self.pool.get(*name))
+                    .to_lowercase();
                 if normalized == "مصفوفة_احصل" || normalized == "مصفوفة_عين" {
                     normalized
                 } else {
@@ -1870,6 +2115,9 @@ impl SemanticArena {
         // `crate::builtin_registry` SSOT (same names/counts/return types the
         // legacy pipeline resolves via `semantic::builtins`).
         self.register_builtins();
+        // RC3 Pass 0 (#96): one stable TypeId per top-level type declaration,
+        // assigned before any signature annotation is resolved.
+        self.predeclare_top_level_types(arena, root);
         // RC3 Pass 1: pre-register all top-level function signatures so the
         // analysis walk (Pass 2) can resolve forward calls.
         self.pre_register_functions(arena, root);
@@ -1884,6 +2132,25 @@ impl SemanticArena {
         // AO-E30003-DIAGNOSTIC-CONTRACT-01: a whole-program registration
         // guarantee, reported once per name (never per call site).
         self.validate_ownership_signatures();
+
+        // Allocate abstract Self variables only after source-level generic
+        // variables have been assigned, so adding trait defaults cannot
+        // renumber user TypeVars or perturb monomorphization identities.
+        let mut default_traits: Vec<String> = self
+            .trait_registry
+            .iter()
+            .filter(|(_, info)| info.has_default_impl)
+            .map(|(name, _)| name.clone())
+            .collect();
+        default_traits.sort();
+        for trait_name in default_traits {
+            if self.trait_self_typevars.contains_key(&trait_name) {
+                continue;
+            }
+            let self_kind = self.new_type_var();
+            let self_typevar = self.intern_type(self_kind);
+            self.trait_self_typevars.insert(trait_name, self_typevar);
+        }
     }
 
     /// Intern a ShahinType into the arena using read-only pool.
@@ -2427,12 +2694,13 @@ impl SemanticArena {
             .iter()
             .map(|(fname, fty)| (self.pool.intern(fname), self.shahin_type_to_type_id(fty)))
             .collect();
-        let id = self.begin_composite_registration(ArenaTypeKind::Struct(symbol, field_ids));
-        // I11.0.5 Phase 4.4B.2: Only transition if the type is in Declared state
-        // If it's already Ready, it was previously registered (idempotent)
+        let id = self.register_composite_type(ArenaTypeKind::Struct(symbol, field_ids), symbol);
+        // A placeholder that never went through the transaction (already `Ready`
+        // because the same definition was registered before) is idempotent here.
         if self.registration_state(id) == RegistrationState::Declared {
             self.commit_composite(id);
         }
+        let _ = id;
     }
 
     /// Legacy: look up a struct by name. Wraps lookup_type.
@@ -2842,6 +3110,11 @@ impl SemanticArena {
             .unwrap_or(&[])
     }
 
+    /// Canonical abstract receiver type for a trait's default-method MIR.
+    pub fn lookup_trait_self_typevar(&self, name: &str) -> Option<TypeId> {
+        self.trait_self_typevars.get(name).copied()
+    }
+
     pub fn has_trait_legacy(&self, name: &str) -> bool {
         self.trait_registry.contains_key(name)
     }
@@ -3144,9 +3417,7 @@ impl SemanticArena {
         let normalized_struct = crate::trait_checker::normalize_arabic_name(struct_name);
         let mut found = None;
         for (candidate_trait, impls) in &self.trait_impls {
-            if crate::trait_checker::normalize_arabic_name(candidate_trait)
-                != normalized_trait
-            {
+            if crate::trait_checker::normalize_arabic_name(candidate_trait) != normalized_trait {
                 continue;
             }
             for (candidate_struct, (_origin, methods)) in impls {
@@ -3165,7 +3436,8 @@ impl SemanticArena {
     }
 
     pub fn has_trait_impl_legacy(&self, trait_name: &str, struct_name: &str) -> bool {
-        self.lookup_trait_impl_legacy(trait_name, struct_name).is_some()
+        self.lookup_trait_impl_legacy(trait_name, struct_name)
+            .is_some()
     }
 
     /// Conservative check: might a registered generic impl candidate satisfy
@@ -3500,6 +3772,101 @@ impl SemanticArena {
         self.pool.get(sym)
     }
 
+    /// Validate a generic call argument after applying the call's explicit
+    /// type substitution. Unlike ordinary compatibility, this path is strict:
+    /// unresolved Unknown/TypeVar values cannot silently make an explicit
+    /// annotation succeed.
+    fn explicit_type_substitution_compatible(
+        &self,
+        expected: &ArenaTypeKind,
+        actual: &ArenaTypeKind,
+        substitutions: &HashMap<usize, ArenaTypeKind>,
+    ) -> bool {
+        match expected {
+            ArenaTypeKind::TypeVar(var_id) => {
+                let Some(substituted) = substitutions.get(var_id) else {
+                    return false;
+                };
+                if let ArenaTypeKind::TypeVar(mapped_id) = substituted {
+                    return matches!(actual, ArenaTypeKind::TypeVar(actual_id) if actual_id == mapped_id);
+                }
+                self.explicit_type_substitution_compatible(substituted, actual, substitutions)
+            }
+            ArenaTypeKind::Array(expected_inner, expected_size) => {
+                let ArenaTypeKind::Array(actual_inner, actual_size) = actual else {
+                    return false;
+                };
+                let size_matches = match (expected_size, actual_size) {
+                    (Some(left), Some(right)) => left == right,
+                    _ => true,
+                };
+                size_matches
+                    && self
+                        .types
+                        .get(expected_inner.0)
+                        .zip(self.types.get(actual_inner.0))
+                        .map(|(left, right)| {
+                            self.explicit_type_substitution_compatible(left, right, substitutions)
+                        })
+                        .unwrap_or(false)
+            }
+            ArenaTypeKind::Optional(expected_inner) => {
+                let ArenaTypeKind::Optional(actual_inner) = actual else {
+                    return false;
+                };
+                self.types
+                    .get(expected_inner.0)
+                    .zip(self.types.get(actual_inner.0))
+                    .map(|(left, right)| {
+                        self.explicit_type_substitution_compatible(left, right, substitutions)
+                    })
+                    .unwrap_or(false)
+            }
+            ArenaTypeKind::Result(expected_ok, expected_err) => {
+                let ArenaTypeKind::Result(actual_ok, actual_err) = actual else {
+                    return false;
+                };
+                self.types
+                    .get(expected_ok.0)
+                    .zip(self.types.get(actual_ok.0))
+                    .zip(self.types.get(expected_err.0).zip(self.types.get(actual_err.0)))
+                    .map(|((left_ok, right_ok), (left_err, right_err))| {
+                        self.explicit_type_substitution_compatible(left_ok, right_ok, substitutions)
+                            && self.explicit_type_substitution_compatible(left_err, right_err, substitutions)
+                    })
+                    .unwrap_or(false)
+            }
+            ArenaTypeKind::Generic(expected_name, expected_args) => {
+                let ArenaTypeKind::Generic(actual_name, actual_args) = actual else {
+                    return false;
+                };
+                expected_name == actual_name
+                    && expected_args.len() == actual_args.len()
+                    && expected_args.iter().zip(actual_args).all(|(left, right)| {
+                        self.types
+                            .get(left.0)
+                            .zip(self.types.get(right.0))
+                            .map(|(left_kind, right_kind)| {
+                                self.explicit_type_substitution_compatible(
+                                    left_kind,
+                                    right_kind,
+                                    substitutions,
+                                )
+                            })
+                            .unwrap_or(false)
+                    })
+            }
+            _ => {
+                if matches!(expected, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_))
+                    || matches!(actual, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_))
+                {
+                    return false;
+                }
+                self.types_compatible(expected, actual)
+            }
+        }
+    }
+
     /// Check if two ArenaTypeKinds are compatible for type annotation checking.
     /// Unknown/TypeVar are compatible with anything (unresolved types).
     fn types_compatible(&self, ann: &ArenaTypeKind, val: &ArenaTypeKind) -> bool {
@@ -3618,6 +3985,11 @@ impl SemanticArena {
         self.scopes[self.current_scope.0]
             .declarations
             .push((name, decl_id));
+    }
+
+    /// Whether an explicit generic call violated the type/arity contract.
+    pub fn has_generic_soundness_errors(&self) -> bool {
+        self.generic_soundness_failed
     }
 
     fn error(&mut self, msg: String, node: Option<NodeId>) {
@@ -3741,6 +4113,37 @@ impl SemanticArena {
         });
     }
 
+    /// The `&T` / `&mut T` / `&متحرك T` arm of annotation resolution, factored
+    /// out of [`SemanticArena::resolve_annotation_kind`] so the parameter-type
+    /// registry and the binding path share ONE rule (#123).
+    ///
+    /// `None` means "this is not a reference annotation" — every other form
+    /// keeps its caller's own resolution, so no unrelated annotation changes
+    /// behaviour here (in particular `مصفوفة<عدد, 10>` is not const-evaluated at
+    /// pre-registration time, when the `ثابت` environment is not built yet).
+    fn resolve_reference_annotation(
+        &mut self,
+        name_str: &str,
+        node: Option<NodeId>,
+    ) -> Option<ArenaTypeKind> {
+        let rest = name_str.trim().strip_prefix('&')?.trim();
+        let (inner_name, is_mutable) = if let Some(r) = rest
+            .strip_prefix("mut ")
+            .or_else(|| rest.strip_prefix("متحرك "))
+        {
+            (r.trim(), true)
+        } else {
+            (rest, false)
+        };
+        if inner_name.is_empty() {
+            return None;
+        }
+        let inner_sym = self.pool.intern(inner_name);
+        let inner = self.resolve_annotation_kind(inner_sym, node);
+        // A doubled `&&T` stays a pointer chain rather than collapsing.
+        Some(ArenaTypeKind::Ref(self.intern_type(inner), is_mutable))
+    }
+
     /// C2 (D3): resolve a type annotation to an ArenaTypeKind. `مصفوفة<..>`
     /// annotations evaluate their const size through the ONE engine
     /// (`const_eval::evaluate`) with the const environment of previously
@@ -3749,6 +4152,20 @@ impl SemanticArena {
     /// `resolve_named_type` path (named types, type params, primitives).
     fn resolve_annotation_kind(&mut self, name: SymbolId, node: Option<NodeId>) -> ArenaTypeKind {
         let name_str = self.pool_str(name).to_string();
+        // AO-ARENA-REF-ANNOT-01 (SH-UNI-01 stage 3): a `&T` / `&mut T` /
+        // `&متحرك T` annotation is a reference type, not an unknown name. The
+        // legacy engine has always resolved it (`semantic::string_to_type`);
+        // the arena engine did not, so `دالة ف(ع: &عنوان_IP)` gave `ع` the type
+        // `Unknown`, which propagated into the MIR local table and left the
+        // backend with a field read whose aggregate name could not be resolved
+        // (`[SH-IR-LAYOUT] cannot resolve the layout of <empty struct_type>` on
+        // `src/stdlib/شبكة.sha`). Resolving it here — from the annotation string
+        // that the parser produces, in the single place annotations become kinds
+        // — is the migration of a legacy capability into the unified core, not a
+        // second type system.
+        if let Some(kind) = self.resolve_reference_annotation(&name_str, node) {
+            return kind;
+        }
         if let Some((base, parts)) = Self::split_generic_annotation(&name_str) {
             if Self::is_array_base(&base) && !parts.is_empty() {
                 return self.resolve_array_annotation(&name_str, node);
@@ -3823,7 +4240,10 @@ impl SemanticArena {
         // annotation does through `resolve_annotation_kind` →
         // `resolve_named_type`, and only fall through to the primitive table for
         // a name nothing has declared.
-        for candidate in [trimmed.to_string(), crate::trait_checker::normalize_arabic_name(trimmed)] {
+        for candidate in [
+            trimmed.to_string(),
+            crate::trait_checker::normalize_arabic_name(trimmed),
+        ] {
             if let Some(sym) = self.pool.lookup(&candidate) {
                 let named = self.resolve_named_type(sym, Some(&self.pool));
                 if !matches!(named, ArenaTypeKind::Unknown) {
@@ -4165,6 +4585,35 @@ impl SemanticArena {
                     && self.statement_guarantees_value(arena, *default)
             }
             Node::SwitchArm { body, .. } => self.statement_guarantees_value(arena, *body),
+            // A `طابق`/`اختر` that was normalized into a conditional expression
+            // reaches this function as an expression statement, so the statement
+            // wrapper is transparent: ask the expression itself.
+            Node::ExpressionStatement { expression, .. } => {
+                self.statement_guarantees_value(arena, *expression)
+            }
+            // AO-ARENA-SWITCH-RETURN-EXHAUST-01 — the normalizer rewrites `اختر`
+            // into a conditional expression whose branches carry `SwitchValue`
+            // arms plus a `Default` (`normalizer.rs::switch_to_conditional`), so
+            // the `Node::SwitchStatement` arm above can never match a real
+            // program. Only the legacy AST sees a switch node. Without this arm
+            // a function whose returns live inside switch arms was rejected as
+            // "لا يرجّع قيمة في كل المسارات" while the legacy route accepted the
+            // same source — one path accepting and the other rejecting the same
+            // program is exactly what SH-UNIFICATION-01 forbids.
+            // A conditional guarantees a value only when every path does: each
+            // arm must return AND a default arm must exist, because the fall
+            // through `افتراضي` is a path with no value otherwise.
+            Node::ConditionalExpression {
+                branches,
+                default: Some(default),
+                ..
+            } => {
+                !branches.is_empty()
+                    && branches.iter().all(|branch| {
+                        self.statement_guarantees_value(arena, branch.consequence)
+                    })
+                    && self.statement_guarantees_value(arena, *default)
+            }
             _ => false,
         }
     }
@@ -4389,6 +4838,65 @@ impl SemanticArena {
             }
         }
         result
+    }
+
+    /// Propagate a declared generic return parameter through an inferred call.
+    /// Example: identity(x) returns the concrete type inferred for T, not
+    /// Unknown. This is required for nested generic calls to compose.
+    fn propagate_generic_call_return_type(
+        &mut self,
+        arena: &Arena<Node>,
+        fn_name_sym: SymbolId,
+        call_id: NodeId,
+        param_map: &[(String, String)],
+    ) {
+        let fn_name = self.pool.get(fn_name_sym).to_string();
+        let Some(infos) = self.generic_functions.get(&fn_name).cloned() else {
+            return;
+        };
+        let declaration_ids = self.symbol_decls.get(&fn_name_sym).cloned().unwrap_or_default();
+
+        for declaration_id in declaration_ids {
+            let declaration = &self.declarations[declaration_id.0];
+            if declaration.kind != DeclarationKind::Function {
+                continue;
+            }
+            let Node::FunctionDeclaration {
+                return_type: Some(return_node),
+                ..
+            } = arena.get(declaration.node)
+            else {
+                continue;
+            };
+            let Some(ArenaTypeKind::TypeVar(return_var)) =
+                self.node_types.get(return_node).cloned()
+            else {
+                continue;
+            };
+            let Some(return_param) = infos.iter().find(|info| info.type_var == return_var) else {
+                continue;
+            };
+            let Some((_, concrete_name)) =
+                param_map.iter().find(|(name, _)| name == &return_param.name)
+            else {
+                continue;
+            };
+
+            let mut return_kind = Self::type_name_to_kind(concrete_name);
+            if matches!(return_kind, ArenaTypeKind::Unknown) {
+                return_kind = self
+                    .named_types
+                    .iter()
+                    .find(|(symbol, _)| self.pool.get(**symbol) == concrete_name)
+                    .and_then(|(_, type_id)| self.types.get(type_id.0))
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+            }
+            if !matches!(return_kind, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
+                self.set_node_type(call_id, return_kind);
+            }
+            return;
+        }
     }
 
     /// Retrieve the resolved type for a given AST NodeId.
@@ -4743,10 +5251,56 @@ impl SemanticArena {
             .map(FactId)
     }
 
-    /// M5 (RES-5): record one canonical structural borrow fact.
+    /// AO-GATE-NO-POSITIONS-01: build the span table the terminal Gate should
+    /// consume, with every fact's `SpanId` re-anchored to its REAL 1-based
+    /// (line, column).
+    ///
+    /// The AST materializers store byte offsets in `source_spans` line fields
+    /// on purpose (the carrier resolves provenance by byte span), so that table
+    /// cannot be handed to the Gate as-is. This method returns a COPY in which
+    /// each fact whose byte identity is known is re-resolved through
+    /// `source_map`. Facts with no byte anchor keep their alloc'd entry (which
+    /// the Gate treats as unresolved when it is the dummy 0/0). Never mutates
+    /// `self`, so provenance lookups keep their byte encoding.
+    pub fn gate_span_table(
+        &self,
+        source_map: &crate::source_manager::SourceManager,
+    ) -> crate::intern::SpanTable {
+        let mut table = self.source_spans.clone();
+        let mut anchor = |span_id: crate::intern::SpanId,
+                          source_span: crate::source_manager::SourceSpan| {
+            if let Some(lc) = source_map.line_col(source_span) {
+                let file = table.get(span_id).file_id;
+                table.set(
+                    span_id,
+                    crate::intern::Span::new(
+                        lc.line as usize,
+                        lc.column as usize,
+                        lc.line as usize,
+                        lc.column as usize,
+                        file,
+                    ),
+                );
+            }
+        };
+        for (i, fact) in self.borrow_facts.iter().enumerate() {
+            if let Some(span) = self.borrow_fact_source_spans.get(&FactId(i)) {
+                anchor(fact.span, *span);
+            }
+        }
+        for (i, fact) in self.move_facts.iter().enumerate() {
+            if let Some(span) = self.move_fact_source_spans.get(&FactId(i)) {
+                anchor(fact.span, *span);
+            }
+        }
+        table
+    }
     /// Returns the new `FactId`. The ONLY writer is the authority
     /// (SemanticArena), invoked from `visit_reference_expression` during
-    /// `analyze()`. `ArenaToMir` must never call this.
+    /// `analyze()` for a `&place` the program wrote, and from
+    /// [`SemanticArena::record_autoref_borrow_fact`] (#123) during the same
+    /// `analyze()` walk for the `&place` the language inserts at a `&T`
+    /// parameter. `ArenaToMir` must never call this.
     fn record_borrow_fact(
         &mut self,
         source: NodeId,
@@ -5603,12 +6157,34 @@ impl SemanticArena {
             }
             Node::ReturnStatement { value, .. } => {
                 if let Some(v) = value {
-                    self.maybe_record_move_fact(
-                        arena,
-                        crate::ownership_gate::MoveTransferClass::Return,
-                        *v,
-                        node,
-                    );
+                    let duplicated_borrowed_field = match arena.get(*v) {
+                        Node::FieldAccess { object, .. } => {
+                            let base_is_reference = self
+                                .type_of(*object)
+                                .and_then(|tid| self.types.get(tid.0))
+                                .map(|kind| {
+                                    matches!(
+                                        kind,
+                                        ArenaTypeKind::Ref(_, _) | ArenaTypeKind::Pointer(_)
+                                    )
+                                })
+                                .unwrap_or(false);
+                            let field_is_duplicable = self
+                                .type_of(*v)
+                                .map(|tid| self.arena_type_deep_duplicable(tid))
+                                .unwrap_or(false);
+                            base_is_reference && field_is_duplicable
+                        }
+                        _ => false,
+                    };
+                    if !duplicated_borrowed_field {
+                        self.maybe_record_move_fact(
+                            arena,
+                            crate::ownership_gate::MoveTransferClass::Return,
+                            *v,
+                            node,
+                        );
+                    }
                 }
             }
             _ => {}
@@ -5859,6 +6435,7 @@ impl SemanticArena {
                         // facts are): a fact that is not in the index is a
                         // false record at the gate.
                         self.borrow_fact_ids.insert(NodeId(fact_id.0), fact_id);
+                        self.borrow_fact_source_spans.insert(fact_id, span);
                     }
                 }
             }
@@ -5963,6 +6540,7 @@ impl SemanticArena {
                 ty: TypeId(0),
             });
             self.borrow_fact_ids.insert(NodeId(fact_id.0), fact_id);
+            self.borrow_fact_source_spans.insert(fact_id, span);
         }
     }
 
@@ -6417,10 +6995,7 @@ impl SemanticArena {
         scopes: &mut Vec<HashMap<String, TypeId>>,
         next_id: &mut usize,
     ) {
-        if let Some(ie) = source
-            .as_any()
-            .downcast_ref::<crate::ast::IfExpression>()
-        {
+        if let Some(ie) = source.as_any().downcast_ref::<crate::ast::IfExpression>() {
             self.record_branch_block_tail(kind, &ie.consequence, scopes, next_id);
             if let Some(alt) = &ie.alternative {
                 self.record_branch_statement_tail(kind, alt.as_ref(), scopes, next_id);
@@ -6448,7 +7023,10 @@ impl SemanticArena {
             self.record_branch_block_tail(kind, b, scopes, next_id);
             return;
         }
-        if let Some(es) = stmt.as_any().downcast_ref::<crate::ast::ExpressionStatement>() {
+        if let Some(es) = stmt
+            .as_any()
+            .downcast_ref::<crate::ast::ExpressionStatement>()
+        {
             if let Some(expr) = &es.expression {
                 self.record_branch_expression_tail(kind, expr.as_ref(), scopes, next_id);
             }
@@ -6517,6 +7095,27 @@ impl SemanticArena {
         // the two type-dependent answers from its own type authority, and an
         // unresolved type keeps the transfer promise (fail-closed).
         let any = source.as_any();
+        let duplicated_borrowed_field = any
+            .downcast_ref::<crate::ast::FieldAccess>()
+            .map(|field| {
+                let base_is_reference = self
+                    .resolve_place_type_id_ast(field.object.as_ref(), scopes)
+                    .and_then(|tid| self.types.get(tid.0))
+                    .map(|kind| {
+                        matches!(kind, ArenaTypeKind::Ref(_, _) | ArenaTypeKind::Pointer(_))
+                    })
+                    .unwrap_or(false);
+                let field_is_duplicable = self
+                    .resolve_place_type_id_ast(source, scopes)
+                    .map(|tid| self.arena_type_deep_duplicable(tid))
+                    .unwrap_or(false);
+                base_is_reference && field_is_duplicable
+            })
+            .unwrap_or(false);
+        if duplicated_borrowed_field {
+            return;
+        }
+
         let duplicates_element = if any.is::<crate::ast::IndexExpression>() {
             self.resolve_place_type_id_ast(source, scopes)
                 .map(|elem| self.arena_type_deep_duplicable(elem))
@@ -6570,6 +7169,7 @@ impl SemanticArena {
             let root_sym = self.pool.intern("<array-literal>");
             let fact_id = self.record_move_fact(kind, source_id, host_id, tid, span_id, root_sym);
             self.move_fact_by_span.insert(al.span, fact_id);
+            self.move_fact_source_spans.insert(fact_id, al.span);
             return;
         }
         // A fresh STRUCT literal is the same shape: a temporary whose owned
@@ -6601,6 +7201,7 @@ impl SemanticArena {
             let root_sym = self.pool.intern("<struct-literal>");
             let fact_id = self.record_move_fact(kind, source_id, host_id, tid, span_id, root_sym);
             self.move_fact_by_span.insert(sl.span, fact_id);
+            self.move_fact_source_spans.insert(fact_id, sl.span);
             return;
         }
         let Some((root_name, _root_span)) = Self::root_symbol_of_place_ast(source) else {
@@ -6645,6 +7246,7 @@ impl SemanticArena {
         let root_sym = self.pool.intern(&root_name);
         let fact_id = self.record_move_fact(kind, source_id, host_id, tid, span_id, root_sym);
         self.move_fact_by_span.insert(source_span, fact_id);
+        self.move_fact_source_spans.insert(fact_id, source_span);
     }
 
     /// Path B: root symbol name + span of a place expression, mirroring
@@ -6748,6 +7350,37 @@ impl SemanticArena {
             Some(_) => true,
             None => false,
         }
+    }
+
+    /// Field reads that are value reads, not partial moves: an array-typed
+    /// field whose elements the backend deep-duplicates
+    /// (`transfer_source::ValueReadReason::DuplicatedArrayField`).
+    ///
+    /// The canonical carrier and the ownership walk must answer this the same
+    /// way. The carrier asks `maybe_record_move_fact_ast` and records no fact,
+    /// and `MirToIr` clones the array into the destination; the walk used to
+    /// mark the field moved regardless, so it refused a later read of a field
+    /// that still owned its original array.
+    pub fn deep_duplicated_field_read_nodes(
+        &self,
+        arena: &Arena<Node>,
+    ) -> HashSet<NodeId> {
+        self.node_type_ids
+            .iter()
+            .filter_map(|(&node, &tid)| {
+                if !matches!(arena.get(node), Node::FieldAccess { .. }) {
+                    return None;
+                }
+                match self.types.get(tid.0) {
+                    Some(ArenaTypeKind::Array(inner, _))
+                        if self.arena_type_deep_duplicable(*inner) =>
+                    {
+                        Some(node)
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
     }
 
     /// Path B mirror of `MirToIr::type_needs_null`: does a value of this type
@@ -7208,6 +7841,37 @@ impl SemanticArena {
             }
             return self.check_type_compatible(&a_inner, &b_inner, node);
         }
+        // AO-ARENA-AUTOREF-TYPE-01 (measured 2026-11-05, probe
+        // `.temp/probe122/rc4_ref_autoref_probe.rs`): two `Ref` kinds were
+        // compared by identity only, so `&Unknown` against `&حالة_محلل` was a
+        // hard mismatch even though the very same `Unknown` is compatible at
+        // top level. The `Ref(Unknown)` side is real — a parameter annotated
+        // with a struct declared LATER in the file (`هيكل محلل` at
+        // `compiler/combined_self_host.sha:1992`, used at `:1329`) is bound
+        // before that struct is registered, which is the filed
+        // `AO-ARENA-FORWARD-STRUCT-TYPE-IDENTITY-01` (#96). That is a
+        // resolution defect to fix at its own site; it does not make the call
+        // illegal, and all 12 measured self-host mismatches are this pair.
+        // Recurse like Result/Optional/Array already do. Mutability is still
+        // required to line up: `&T` vs `&mut T` (a unique borrow read as
+        // shared) is legal, `&mut T` expected with a shared borrow given is
+        // not, and falls through to the mismatch below rather than getting a
+        // second message.
+        if let (ArenaTypeKind::Ref(a, a_mut), ArenaTypeKind::Ref(b, b_mut)) = (expected, actual) {
+            if a_mut == b_mut || (*b_mut && !*a_mut) {
+                let a_inner = self
+                    .types
+                    .get(a.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                let b_inner = self
+                    .types
+                    .get(b.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                return self.check_type_compatible(&a_inner, &b_inner, node);
+            }
+        }
         self.error(
             format!(
                 "عدم تطابق النوع: توقع {:?} ولكن وجد {:?}{}",
@@ -7220,6 +7884,181 @@ impl SemanticArena {
             node,
         );
         false
+    }
+
+    /// Does `node` name a *place* — something the language can borrow without
+    /// the program writing `&`? Follows the same projection chain
+    /// [`SemanticArena::reference_pointee_type`] walks (field / deref / element
+    /// projections over an identifier root). A literal, a call result, a struct
+    /// or array literal is NOT a place: borrowing one of those is the
+    /// temporary-borrow case `AO-TEMPORARY-BORROW-REGION-01` already refuses,
+    /// and no argument rule may authorise it silently.
+    ///
+    /// The deref arm is measured, not guessed (probe
+    /// `.temp/probe122/rc4_ref_autoref_probe.rs::probe_c`, 2026-11-05): a
+    /// source-level `(*س).المدخل` converts to
+    /// `FieldAccess { object: PrefixExpression { operator: '*', right: … } }`
+    /// (`src/convert.rs:896-902` interns the operator; the same convention is
+    /// relied on by `src/arena_to_mir.rs:7499-7522` and pinned by its B3 test).
+    /// `Node::DereferenceExpression` is the *synthetic* form that
+    /// `src/ownership_pass.rs:2256` mints, so handling only that variant left
+    /// every real `(*س).المدخل` argument unrecognised — the residual 2 reds in
+    /// `test_compiler_lexer_sha` (`compiler/lexer_state.sha:38`, `:67`).
+    /// Non-deref prefixes (`!`, `-`, …) are NOT places: they yield a value.
+    fn is_autoref_place(&self, arena: &Arena<Node>, node: NodeId) -> bool {
+        let mut current = node;
+        let mut depth = 0;
+        loop {
+            depth += 1;
+            if depth > 32 {
+                return false;
+            }
+            match arena.get_opt(current) {
+                Some(Node::Identifier { .. }) => return true,
+                Some(Node::FieldAccess { object, .. }) => current = *object,
+                Some(Node::DereferenceExpression { target, .. }) => current = *target,
+                Some(Node::PrefixExpression { operator, right, .. })
+                    if self.pool_str(*operator) == "*" =>
+                {
+                    current = *right
+                }
+                Some(Node::IndexExpression { left, .. }) => current = *left,
+                _ => return false,
+            }
+        }
+    }
+
+    /// Argument-position compatibility (`AO-ARENA-AUTOREF-TYPE-01`).
+    ///
+    /// A `&T` parameter receives the argument by AUTO-BORROW: the ratified rule
+    /// lives in the shared walk (`src/semantic/mod.rs:7571-7594`), which records
+    /// a `Borrow` fact for an identifier argument instead of moving it — the
+    /// program never wrote `&`. The type axis has to judge the same fact, and
+    /// until now it compared `Ref(T)` with the place's own type and rejected the
+    /// call. Measured witnesses (both were red in the lib suite):
+    ///   `مصفوفة_عين(س, …)` with `س: مصفوفة<عدد>` against `م: &مصفوفة<عدد>`
+    ///   `طول_نص(س.المدخل)` against `ن: &نص` (12 sites in `compiler/lexer.sha`)
+    /// The unwrap is applied ONLY in an argument position — this helper is
+    /// called from the two call sites and from nowhere else, so
+    /// `متغير ب: &نص = س` still requires the explicit `&` — and ONLY for a
+    /// syntactic place. Mutability is deliberately not decided here: the borrow
+    /// axis owns it, and inventing a second mutability rule would be a second
+    /// authority for one fact.
+    ///
+    /// #123 reach measurement: `extern_abi` marks a call through the `خارجي`
+    /// boundary. There the `&` is spelled for the LINKER, not for the borrow
+    /// axis — the callee receives the address the value already holds, so the
+    /// type axis still accepts a place for `&T` (ratified: `طول_نص(س.المدخل)`
+    /// against `ن: &نص`, 12 sites in `compiler/lexer.sha`), but the authority
+    /// must NOT record a borrow fact for it. A fact is a promise that the carrier
+    /// emits an `Rvalue::Borrow`; on this boundary the carrier must pass the value
+    /// (the C callee expects `const char *`, not `const char **`), so the promise
+    /// would be graded by the Gate as a false promise. Measured: minting the fact
+    /// here produced 17 unserved promises; suppressing the *type* admission as well
+    /// broke 3 lib cells. The two decisions are separable and are separated here.
+    fn check_call_argument_compatible(
+        &mut self,
+        arena: &Arena<Node>,
+        expected: &ArenaTypeKind,
+        actual: &ArenaTypeKind,
+        arg: NodeId,
+        extern_abi: bool,
+    ) -> bool {
+        if let ArenaTypeKind::Ref(inner_tid, _mutable) = expected {
+            // The unwrap is only ever a *borrow insertion*. If the argument is
+            // already a reference — `دالة ب(م: &حالة)` called as `ب(ح)` where `ح`
+            // is itself a `&حالة` — the parameter receives the value it names and
+            // the plain check judges it (that pair is the `Ref`-vs-`Ref`
+            // recursion above). Measured: applying the unwrap there compared the
+            // pointee with a reference and turned 12 real mismatches into 41
+            // invented ones.
+            if !matches!(actual, ArenaTypeKind::Ref(..))
+                && self.is_autoref_place(arena, arg)
+            {
+                let inner = self
+                    .types
+                    .get(inner_tid.0)
+                    .cloned()
+                    .unwrap_or(ArenaTypeKind::Unknown);
+                // #123 AO-ARENA-AUTOREF-ARG-NO-BORROW-01: granting the call on
+                // the type axis IS the promise "the carrier will borrow this
+                // place". A promise the authority records and the carrier fails
+                // to serve is graded by the Gate as OGA-BORROW false-promise
+                // (Reject); a promise nobody records is invisible, and the
+                // carrier passed the VALUE where the callee declared a pointer —
+                // measured as a silent miscompile (see the slice's witness).
+                // So the auto-borrow is recorded at the exact moment it is
+                // admitted, by the exact same authority that admits it — except
+                // across the `خارجي` boundary, which serves the value and can
+                // therefore never be asked to keep that promise.
+                if !extern_abi {
+                    self.record_autoref_borrow_fact(arena, arg, *inner_tid, *_mutable);
+                }
+                return self.check_type_compatible(&inner, actual, Some(arg));
+            }
+        }
+        self.check_type_compatible(expected, actual, Some(arg))
+    }
+
+    /// #123 (AO-ARENA-AUTOREF-ARG-NO-BORROW-01): one canonical borrow fact for
+    /// an argument-position AUTO-BORROW — the `&place` the program never wrote.
+    ///
+    /// Keyed by the argument node itself (existing arena identity; no new
+    /// identity is invented), which is exactly the door the carrier reads:
+    /// [`SemanticArena::borrow_fact_for_node`] on the argument id. The fact's
+    /// `target` is the root `Identifier` the place walks down to, and its `ty`
+    /// is the parameter's own `Ref(T, m)` — the type the emitted
+    /// `Rvalue::Borrow` must carry.
+    ///
+    /// Idempotent: one fact per node, never a second promise for one place.
+    fn record_autoref_borrow_fact(
+        &mut self,
+        arena: &Arena<Node>,
+        arg: NodeId,
+        inner: TypeId,
+        mutable: bool,
+    ) {
+        if self.borrow_fact_ids.contains_key(&arg) {
+            return;
+        }
+        let Some(root) = self.autoref_place_root(arena, arg) else {
+            return;
+        };
+        let kind = if mutable {
+            crate::mir::BorrowKind::Mutable
+        } else {
+            crate::mir::BorrowKind::Shared
+        };
+        let ref_tid = self.intern_type(ArenaTypeKind::Ref(inner, mutable));
+        let span = crate::ast_arena::get_node_span(arena.get(arg));
+        self.record_borrow_fact(arg, root, kind, span, ref_tid);
+    }
+
+    /// The `Identifier` root of an auto-borrowable place (the same projection
+    /// chain [`SemanticArena::is_autoref_place`] walks), or `None` when the node
+    /// is not a place. The canonical borrow fact names the borrowed *variable*,
+    /// so a projected argument (`س.المدخل`) is anchored to `س`.
+    fn autoref_place_root(&self, arena: &Arena<Node>, node: NodeId) -> Option<NodeId> {
+        let mut current = node;
+        let mut depth = 0;
+        loop {
+            depth += 1;
+            if depth > 32 {
+                return None;
+            }
+            match arena.get_opt(current) {
+                Some(Node::Identifier { .. }) => return Some(current),
+                Some(Node::FieldAccess { object, .. }) => current = *object,
+                Some(Node::DereferenceExpression { target, .. }) => current = *target,
+                Some(Node::PrefixExpression { operator, right, .. })
+                    if self.pool_str(*operator) == "*" =>
+                {
+                    current = *right
+                }
+                Some(Node::IndexExpression { left, .. }) => current = *left,
+                _ => return None,
+            }
+        }
     }
 
     /// Check that a condition expression is boolean
@@ -7785,6 +8624,51 @@ impl ArenaVisitor for SemanticArena {
             }
         }
 
+        // #135 (AO-ARENA-UNANNOTATED-RETURN-VOID-01): an OMITTED `->` is the
+        // absence of a return declaration, not a declaration of Void. Pass 1
+        // (`pre_register_function_signature`) runs before any body fact
+        // exists, so it defaults every omitted annotation to Void — and BOTH
+        // consumers of that single registry fact inherit the default:
+        //   * the callee's MIR signature, so `داله main() { أرجع 7 }` lowered
+        //     to `define void @shahin_main` + `ret void` and the value was
+        //     dropped with no diagnostic (measured: arena run=0 / legacy run=7);
+        //   * the call site's result type (semantic_arena.rs:10924 reads the
+        //     same `sig.return_type`), so `متغير ب = أ()` with
+        //     `دالة أ() { أرجع 5 }` lowered a void call into a value slot and
+        //     llc rejected the emitted IR with "void type only allowed for
+        //     function results" — no artifact, while legacy serves run=5.
+        //
+        // One rule, in one place, written at the first moment the fact exists
+        // (immediately after the body was typed) into the SAME registry the
+        // consumers already read — no second authority is introduced:
+        //     omitted annotation + a body that returns a value ⇒ that value's
+        // type. `infer_body_value_type` is the authority the carrier already
+        // trusts for un-annotated generic templates (arena_to_mir.rs:1998), so
+        // this reuses a fact source rather than inventing one. An explicit
+        // `-> وحدة` is a DECLARATION and stays Void: the rule below only fires
+        // where the annotation was absent.
+        //
+        // Measured residual, filed with this slice: a call site that PRECEDES
+        // the declaration still sees the Pass-1 default, because the body is
+        // only typed here (forward-reference reach measured in §#138).
+        if return_type.is_none() {
+            if let Some(kind) = self.infer_body_value_type(arena, body) {
+                if !matches!(kind, ArenaTypeKind::Void | ArenaTypeKind::Unknown) {
+                    if let Some(new_tid) = self.find_type_id_by_kind(&kind) {
+                        if let Some(sig) = self.function_registry.get_mut(&name) {
+                            if self
+                                .types
+                                .get(sig.return_type.0)
+                                .map_or(false, |k| matches!(k, ArenaTypeKind::Void))
+                            {
+                                sig.return_type = new_tid;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if is_generic {
             self.type_param_stack.pop();
         }
@@ -7995,9 +8879,9 @@ impl ArenaVisitor for SemanticArena {
 
         // Register the struct type — INV-17: transaction lifecycle
         let struct_type = ArenaTypeKind::Struct(name, field_types);
-        let tid = self.begin_composite_registration(struct_type);
-        self.commit_composite(tid);
-        self.named_types.insert(name, tid);
+        // #96: fill the identity Pass 0 assigned, so a signature resolved before this
+        // declaration points at the SAME TypeId the declaration defines.
+        self.register_composite_type(struct_type, name);
 
         ((), WalkControl::Continue)
     }
@@ -8152,9 +9036,8 @@ impl ArenaVisitor for SemanticArena {
         }
 
         let enum_type = ArenaTypeKind::Enum(name, variant_infos);
-        let tid = self.begin_composite_registration(enum_type);
-        self.commit_composite(tid);
-        self.named_types.insert(name, tid);
+        // #96: same identity rule as a struct declaration.
+        self.register_composite_type(enum_type, name);
 
         ((), WalkControl::Continue)
     }
@@ -8312,9 +9195,7 @@ impl ArenaVisitor for SemanticArena {
             if let Some(tk) = tk {
                 self.set_node_type(id, tk);
             }
-        } else if self.current_impl_self.is_some()
-            && self.pool.get(name) == "ذات"
-        {
+        } else if self.current_impl_self.is_some() && self.pool.get(name) == "ذات" {
             let receiver_type = self.current_impl_self.clone().unwrap();
             self.set_node_type(id, receiver_type);
         } else {
@@ -8493,7 +9374,15 @@ impl ArenaVisitor for SemanticArena {
                         }
                     } else if !impl_methods.is_empty()
                         || Self::is_copy_marker_trait(&trait_name_str)
+                        || self
+                            .trait_registry
+                            .get(&trait_name_str)
+                            .map_or(false, |info| info.has_default_impl)
                     {
+                        // Empty concrete impl blocks are semantically meaningful for traits
+                        // with default methods: they opt the target type into the trait and
+                        // select the default body at dispatch. Dropping this registration
+                        // makes generic bounds reject valid user-defined implementors.
                         // AO-COPY-AUTHORITY-ARENA-NATIVE-01: a method-less
                         // `تطبيق نسخ_مباشر لـ نوع { }` is the normal form of the
                         // opt-in marker (ADR-OWNERSHIP-COPY-AUTHORITY-01). The
@@ -9494,10 +10383,7 @@ impl ArenaVisitor for SemanticArena {
         if let Node::Identifier { name: fn_name, .. } = arena.get(function) {
             let callee_name = self.pool.get(*fn_name).to_string();
             let is_shadowed_by_user_function = self.declared_function_symbols.contains(fn_name);
-            if callee_name == "اطبع"
-                && arguments.len() == 1
-                && !is_shadowed_by_user_function
-            {
+            if callee_name == "اطبع" && arguments.len() == 1 && !is_shadowed_by_user_function {
                 if let Some(ArenaTypeKind::Struct(type_sym, _)) = arg_types.first() {
                     let concrete_type_name = self.pool.get(*type_sym).to_string();
                     let impl_method = self
@@ -9556,13 +10442,19 @@ impl ArenaVisitor for SemanticArena {
                 );
 
                 // ADV05-b FIX: validate generic arity — explicit or inferred.
-                if let Some(infos) = self.generic_functions.get(&fn_name_str) {
+                if let Some(infos) = self.generic_functions.get(&fn_name_str).cloned() {
                     let expected = infos.len();
                     // P0-B s06: value-argument arity overflow. A generic call
                     // that passes more value args than the function declares
                     // must be diagnosed (legacy behavior); the value-arg count
                     // is stored separately because GenericParamInfo tracks only
                     // type/const params.
+                    //
+                    // GEN-SOUND-01 #10: overflow is not only a diagnostic. The
+                    // positional argument-to-parameter alignment below the
+                    // overflow point is meaningless, so the call must not
+                    // produce an instantiation and must not reach MIR lowering.
+                    let mut value_arity_overflow = false;
                     if let Some(&declared_value_params) =
                         self.generic_function_value_arity.get(&fn_name_str)
                     {
@@ -9573,6 +10465,8 @@ impl ArenaVisitor for SemanticArena {
                                 fn_name_str, declared_value_params, actual_value_args
                             );
                             self.error(msg, Some(id));
+                            value_arity_overflow = true;
+                            self.generic_soundness_failed = true;
                         }
                     }
                     if !explicit_type_arg_names.is_empty()
@@ -9580,26 +10474,206 @@ impl ArenaVisitor for SemanticArena {
                     {
                         // Turbofish arity mismatch (e.g. foo::<عدد, نص>(x) for fn foo<ت>(x))
                         let msg = format!(
-                            "الدالة '{}' تتطلب {} معاملات نوع صريحة لكن تم تقديم {}",
+                            "الدالة '{}' لا يطابق عدد المعاملات النوعية الصريحة: تتطلب {} لكن تم تقديم {}",
                             fn_name_str,
                             expected,
                             explicit_type_arg_names.len()
                         );
                         self.error(msg, Some(id));
                     } else if !explicit_type_arg_names.is_empty() {
-                        // Explicit arity matches — use the explicit map
-                        let param_map = self.build_param_name_map_from_type_names(
-                            arena,
-                            *fn_name,
-                            &explicit_type_arg_names,
-                        );
-                        if !param_map.is_empty() {
-                            self.push_generic_instantiation(
-                                &fn_name_str,
-                                function_id,
-                                param_map,
-                                id,
+                        // Explicit substitutions are authoritative: resolve each
+                        // supplied type, substitute it into the declared parameter
+                        // types, and validate the actual value arguments BEFORE
+                        // publishing a monomorphization request.
+                        let explicit_kinds: Vec<ArenaTypeKind> = generic_args
+                            .iter()
+                            .map(|generic_arg| {
+                                self.node_types
+                                    .get(generic_arg)
+                                    .cloned()
+                                    .unwrap_or(ArenaTypeKind::Unknown)
+                            })
+                            .collect();
+                        let substitutions: HashMap<usize, ArenaTypeKind> = infos
+                            .iter()
+                            .zip(explicit_kinds.iter())
+                            .map(|(info, kind)| (info.type_var, kind.clone()))
+                            .collect();
+
+                        let mut invalid_explicit_type = explicit_kinds.len() != expected
+                            || explicit_kinds
+                                .iter()
+                                .any(|kind| matches!(kind, ArenaTypeKind::Unknown | ArenaTypeKind::Void));
+
+                        if invalid_explicit_type {
+                            self.error(
+                                format!(
+                                    "استدعاء الدالة '{}' يحتوي نوعًا صريحًا غير معروف أو غير صالح",
+                                    fn_name_str
+                                ),
+                                Some(id),
                             );
+                        }
+
+                        let declaration_ids = self
+                            .symbol_decls
+                            .get(fn_name)
+                            .cloned()
+                            .unwrap_or_default();
+                        for declaration_id in declaration_ids {
+                            let declaration = &self.declarations[declaration_id.0];
+                            if declaration.kind != DeclarationKind::Function {
+                                continue;
+                            }
+                            let Node::FunctionDeclaration { params, .. } =
+                                arena.get(declaration.node)
+                            else {
+                                continue;
+                            };
+
+                            if params.len() != arguments.len() {
+                                invalid_explicit_type = true;
+                                self.error(
+                                    format!(
+                                        "عدد وسائط الدالة '{}' لا يطابق عدد المعاملات المعلنة",
+                                        fn_name_str
+                                    ),
+                                    Some(id),
+                                );
+                                break;
+                            }
+
+                            for (index, (param_id, actual_id)) in
+                                params.iter().zip(arguments.iter()).enumerate()
+                            {
+                                let expected_kind = self
+                                    .node_types
+                                    .get(param_id)
+                                    .cloned()
+                                    .unwrap_or(ArenaTypeKind::Unknown);
+                                let actual_kind = arg_types
+                                    .get(index)
+                                    .cloned()
+                                    .unwrap_or(ArenaTypeKind::Unknown);
+                                if !self.explicit_type_substitution_compatible(
+                                    &expected_kind,
+                                    &actual_kind,
+                                    &substitutions,
+                                ) {
+                                    invalid_explicit_type = true;
+                                    self.error(
+                                        format!(
+                                            "المعامل {} للدالة '{}' لا يطابق النوع الصريح المعلن",
+                                            index + 1,
+                                            fn_name_str
+                                        ),
+                                        Some(*actual_id),
+                                    );
+                                    break;
+                                }
+                            }
+                            break;
+                        }
+
+                        if invalid_explicit_type {
+                            self.generic_soundness_failed = true;
+                        }
+
+                        if !invalid_explicit_type {
+                            let param_map = self.build_param_name_map_from_type_names(
+                                arena,
+                                *fn_name,
+                                &explicit_type_arg_names,
+                            );
+                            if !param_map.is_empty() {
+                                self.push_generic_instantiation(
+                                    &fn_name_str,
+                                    function_id,
+                                    param_map,
+                                    id,
+                                );
+                            }
+
+                            // Publish the specialized return type on the call
+                            // expression. Nested generic calls depend on this
+                            // fact: without it, an outer inferred call sees
+                            // Unknown instead of the inner call's concrete T.
+                            let declaration_ids = self
+                                .symbol_decls
+                                .get(fn_name)
+                                .cloned()
+                                .unwrap_or_default();
+                            for declaration_id in declaration_ids {
+                                let declaration = &self.declarations[declaration_id.0];
+                                if declaration.kind != DeclarationKind::Function {
+                                    continue;
+                                }
+                                if let Node::FunctionDeclaration {
+                                    return_type,
+                                    body,
+                                    ..
+                                } = arena.get(declaration.node)
+                                {
+                                    let return_kind = if let Some(return_node) = return_type {
+                                        self.node_types
+                                            .get(return_node)
+                                            .cloned()
+                                            .and_then(|kind| match kind {
+                                                ArenaTypeKind::TypeVar(var_id) => {
+                                                    substitutions.get(&var_id).cloned()
+                                                }
+                                                other
+                                                    if !matches!(other, ArenaTypeKind::Unknown) =>
+                                                {
+                                                    Some(other)
+                                                }
+                                                _ => None,
+                                            })
+                                    } else if self.node_scopes.contains_key(body) {
+                                        // An omitted return annotation is inferred from the
+                                        // already-visited body. A body with no value result is
+                                        // Void; a returned TypeVar must be concretized through
+                                        // this call's explicit substitution. If the body has not
+                                        // been visited yet, do not guess a result type.
+                                        self.infer_body_value_type(arena, *body)
+                                            .map(|kind| match kind {
+                                                ArenaTypeKind::TypeVar(var_id) => substitutions
+                                                    .get(&var_id)
+                                                    .cloned()
+                                                    .unwrap_or(ArenaTypeKind::Unknown),
+                                                other => other,
+                                            })
+                                            .or(Some(ArenaTypeKind::Void))
+                                    } else {
+                                        None
+                                    };
+
+                                    if let Some(return_kind) = return_kind {
+                                        if matches!(return_kind, ArenaTypeKind::Unknown) {
+                                            self.generic_soundness_failed = true;
+                                            self.error(
+                                                format!(
+                                                    "تعذر حسم نوع إرجاع الدالة العامة '{}'؛ أضف نوع إرجاع صريحاً أو عرّف الدالة قبل الاستدعاء",
+                                                    fn_name_str
+                                                ),
+                                                Some(id),
+                                            );
+                                        } else {
+                                            self.set_node_type(id, return_kind);
+                                        }
+                                    } else {
+                                        self.generic_soundness_failed = true;
+                                        self.error(
+                                            format!(
+                                                "تعذر حسم نوع إرجاع الدالة العامة '{}' قبل التخصيص",
+                                                fn_name_str
+                                            ),
+                                            Some(id),
+                                        );
+                                    }
+                                }
+                                break;
+                            }
                         }
                     } else {
                         // Inference path: check all params were resolved.
@@ -9621,7 +10695,104 @@ impl ArenaVisitor for SemanticArena {
                         let has_invalid_mapping_value = param_map
                             .iter()
                             .any(|(_, ty)| ty == "خلاء" || ty == "غير_معروف");
-                        if param_map.len() + deferred < expected || has_invalid_mapping_value {
+                        // GEN-SOUND-01 #2/#4/#10 on the inference path. The
+                        // explicit (turbofish) arm validates every actual
+                        // argument against the substituted parameter before it
+                        // enqueues an instantiation; an inferred call must meet
+                        // the same bar. A parameter carrying a CONCRETE
+                        // annotation (not a TypeVar) is not solved by inference
+                        // — the argument must fit it. When it does not, the call
+                        // is unsound: the specialization is the compiler
+                        // inventing a type for an argument it already rejected.
+                        // The same rule covers value-argument arity overflow:
+                        // positional alignment past the declared parameter count
+                        // is meaningless, so no instance may be produced.
+                        let mut annotated_param_mismatch: Option<(String, String, String)> = None;
+                        if value_arity_overflow {
+                            annotated_param_mismatch = Some((
+                                String::new(),
+                                String::new(),
+                                String::new(),
+                            ));
+                        } else {
+                            let declaration_ids = self
+                                .symbol_decls
+                                .get(fn_name)
+                                .cloned()
+                                .unwrap_or_default();
+                            for declaration_id in declaration_ids {
+                                let declaration = &self.declarations[declaration_id.0];
+                                if declaration.kind != DeclarationKind::Function {
+                                    continue;
+                                }
+                                let Node::FunctionDeclaration { params, .. } =
+                                    arena.get(declaration.node)
+                                else {
+                                    continue;
+                                };
+                                for (index, (param_id, actual_kind)) in
+                                    params.iter().zip(arg_types.iter()).enumerate()
+                                {
+                                    let Some(expected_kind) =
+                                        self.node_types.get(param_id).cloned()
+                                    else {
+                                        continue;
+                                    };
+                                    // Only a concrete annotation is a constraint
+                                    // here; TypeVar parameters are exactly what
+                                    // inference solves, and Unknown means the
+                                    // front end has no fact to contradict.
+                                    if matches!(
+                                        expected_kind,
+                                        ArenaTypeKind::TypeVar(_) | ArenaTypeKind::Unknown
+                                    ) {
+                                        continue;
+                                    }
+                                    if matches!(
+                                        actual_kind,
+                                        ArenaTypeKind::TypeVar(_) | ArenaTypeKind::Unknown
+                                    ) {
+                                        continue;
+                                    }
+                                    if !self.types_compatible(&expected_kind, actual_kind) {
+                                        let param_name = match arena.get(*param_id) {
+                                            Node::FunctionParameter { name, .. } => {
+                                                self.pool.get(*name).to_string()
+                                            }
+                                            _ => String::new(),
+                                        };
+                                        annotated_param_mismatch = Some((
+                                            param_name,
+                                            self.arena_type_kind_name(&expected_kind),
+                                            self.arena_type_kind_name(actual_kind),
+                                        ));
+                                        break;
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                        if let Some((param_name, expected_name, actual_name)) =
+                            annotated_param_mismatch
+                        {
+                            self.generic_soundness_failed = true;
+                            // An arity overflow was already reported by the
+                            // shared prelude above; here it only blocks the
+                            // instantiation. A parameter mismatch gets its own
+                            // site-specific message because the generic branch,
+                            // not the registry fallback, is the authority for
+                            // generic call sites.
+                            if !param_name.is_empty() {
+                                self.error(
+                                    format!(
+                                        "نوع وسيط غير مطابق في استدعاء عام: المعامل '{}' للدالة '{}' يتوقع النوع {} لكن الوسيط {}",
+                                        param_name, fn_name_str, expected_name, actual_name
+                                    ),
+                                    Some(id),
+                                );
+                            }
+                        } else if param_map.len() + deferred < expected || has_invalid_mapping_value {
+                            self.generic_soundness_failed = true;
                             let msg = format!(
                                 "لا يمكن استنتاج جميع المعاملات العامة للدالة '{}' — مطلوب {} لكن تم استنتاج {}",
                                 fn_name_str, expected, param_map.len()
@@ -9661,6 +10832,7 @@ impl ArenaVisitor for SemanticArena {
                                                             fn_name_str, an, at, bn, bt
                                                         );
                                                         self.error(msg, Some(id));
+                                                        self.generic_soundness_failed = true;
                                                         violates_constraint = true;
                                                         break;
                                                     }
@@ -9676,6 +10848,12 @@ impl ArenaVisitor for SemanticArena {
                                     function_id,
                                     param_map.clone(),
                                     id,
+                                );
+                                self.propagate_generic_call_return_type(
+                                    arena,
+                                    *fn_name,
+                                    id,
+                                    &param_map,
                                 );
                                 // E17 P5/AC-5: propagate solved return type to the call node
                                 // so `متغير ن: نص = جمع(10,20)` can be diagnosed.
@@ -9758,7 +10936,9 @@ impl ArenaVisitor for SemanticArena {
                     if let (Some(expected), Some(actual)) =
                         (self.types.get(expected_tid.0).cloned(), arg_types.get(i))
                     {
-                        self.check_type_compatible(&expected, actual, Some(arguments[i]));
+                        self.check_call_argument_compatible(
+                            arena, &expected, actual, arguments[i], true,
+                        );
                     }
                 }
                 self.types
@@ -9810,7 +10990,9 @@ impl ArenaVisitor for SemanticArena {
                                     if let (Some(expected), Some(actual)) =
                                         (expected, arg_types.get(i))
                                     {
-                                        self.check_type_compatible(&expected, actual, Some(arg_id));
+                                        self.check_call_argument_compatible(
+                                            arena, &expected, actual, arg_id, false,
+                                        );
                                     }
                                 }
                             }
@@ -10383,10 +11565,38 @@ impl ArenaVisitor for SemanticArena {
         &mut self,
         _arena: &Arena<Node>,
         id: NodeId,
-        _module_path: &[SymbolId],
+        module_path: &[SymbolId],
         _alias: Option<SymbolId>,
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
+
+        // SH-UNI-01 (AO-ARENA-IMPORT-NOTFOUND-01): an import that resolves to no
+        // file is part of the program's meaning, not a cosmetic detail. The
+        // legacy analyzer has always rejected it with `تعذر إيجاد الملف: …`;
+        // the Arena core ignored the statement, so `--arena` accepted a program
+        // whose imported names were never resolved by anything (measured: the
+        // only two accept/reject splits in the 146-file parity corpus).
+        // Resolution now goes through the one shared routine both engines use,
+        // and failure is fail-closed like every other semantic error.
+        //
+        // D-5 / #85: the importing file's directory is the explicit root, so the
+        // verdict cannot change with the process working directory.
+        let raw_path = module_path
+            .iter()
+            .map(|sym| self.pool.get(*sym).to_string())
+            .collect::<Vec<_>>()
+            .join("::");
+        if crate::import_paths::resolve_import_path_from(&raw_path, self.import_base.as_deref())
+            .is_none()
+        {
+            self.valid = false;
+            self.diagnostics.push(Diagnostic {
+                message: format!("تعذر إيجاد الملف: {}", raw_path),
+                node: Some(id),
+                code: None,
+            });
+        }
+
         ((), WalkControl::Continue)
     }
 
@@ -10525,6 +11735,29 @@ impl ArenaVisitor for SemanticArena {
 
         match &struct_type {
             ArenaTypeKind::Struct(sname, expected_fields) => {
+                // #96: a `هيكل` declared further down the program is registered by Pass 0
+                // as an identity WITHOUT components, so a literal that precedes the
+                // declaration sees an empty field list. That absence is not a fact about
+                // the program — it is the registration machine mid-transaction, and only a
+                // `Ready` type may answer a component query (INV-17). Failing to accept
+                // the literal's fields here would invent a false reject.
+                let unfilled_placeholder = expected_fields.is_empty()
+                    && self
+                        .named_types
+                        .get(&name)
+                        .map_or(false, |tid| self.registration_state(*tid) != RegistrationState::Ready);
+                // The lenient path: an unfilled placeholder knows nothing about the
+                // program, so it may neither reject a field nor demand one. Type the
+                // literal from the only evidence available — the literal itself — and
+                // let the real declaration own the component query once it is `Ready`.
+                if unfilled_placeholder {
+                    let literal_fields: Vec<(SymbolId, TypeId)> = field_value_types
+                        .iter()
+                        .map(|(fname, _, val_type)| (*fname, self.intern_type(val_type.clone())))
+                        .collect();
+                    self.set_node_type(id, ArenaTypeKind::Struct(*sname, literal_fields));
+                    return ((), WalkControl::Continue);
+                }
                 // Check each field value against expected field types
                 for &(fname, fval_node_id, ref val_type) in &field_value_types {
                     let found = expected_fields.iter().find(|(efn, _)| efn == &fname);
@@ -11028,9 +12261,9 @@ mod tests {
             "unsupported await must invalidate semantic analysis"
         );
         assert!(
-            sa.diagnostics.iter().any(|d| {
-                d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC)
-            }),
+            sa.diagnostics
+                .iter()
+                .any(|d| { d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC) }),
             "await must produce E20025 instead of being erased: {:#?}",
             sa.diagnostics
         );
@@ -11044,9 +12277,9 @@ mod tests {
             "unsupported async function must invalidate semantic analysis"
         );
         assert!(
-            sa.diagnostics.iter().any(|d| {
-                d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC)
-            }),
+            sa.diagnostics
+                .iter()
+                .any(|d| { d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC) }),
             "async function must produce E20025 until suspension lowering exists: {:#?}",
             sa.diagnostics
         );
@@ -11059,9 +12292,10 @@ mod tests {
             !sa.valid,
             "async trait methods must invalidate semantic analysis"
         );
-        assert!(sa.diagnostics.iter().any(|d| {
-            d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC)
-        }));
+        assert!(sa
+            .diagnostics
+            .iter()
+            .any(|d| { d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC) }));
     }
 
     #[test]
@@ -11071,9 +12305,10 @@ mod tests {
             !sa.valid,
             "async struct methods must invalidate semantic analysis"
         );
-        assert!(sa.diagnostics.iter().any(|d| {
-            d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC)
-        }));
+        assert!(sa
+            .diagnostics
+            .iter()
+            .any(|d| { d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC) }));
     }
 
     #[test]

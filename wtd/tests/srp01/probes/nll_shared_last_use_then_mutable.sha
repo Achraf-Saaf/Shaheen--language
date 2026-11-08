@@ -1,0 +1,10 @@
+// NLL probe: shared reference last-use followed by exclusive mutable borrow.
+دالة main() -> عدد {
+    هيكل شخص { الاسم: نص }
+    متغير س = شخص { الاسم: "أحمد" }
+    متغير ر = &س
+    اطبع(ر.الاسم)
+    متغير م = &متحرك س
+    اطبع(م.الاسم)
+    ارجع 0
+}
