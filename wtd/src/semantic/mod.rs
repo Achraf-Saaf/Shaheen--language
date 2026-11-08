@@ -5243,6 +5243,9 @@ impl SemanticAnalyzer {
                         SemanticErrorType::Other("Conflicting discriminant".to_string()),
                     );
                 }
+                // Implicit values reserve their slot too: a later explicit value
+                // that reuses it (`أول، ثاني = 0`) was silently accepted before.
+                used_discriminants.insert(implicit);
                 next_discriminant += 1;
                 implicit
             };
@@ -10177,6 +10180,65 @@ mod tests {
         );
     }
 
+    const ENUM_EXPLICIT_AFTER_IMPLICIT: &str =
+        "نوع علم {\n    أول,\n    ثاني = 0,\n}\nدالة ف() {}\n";
+
+    #[test]
+    fn enum_explicit_value_reusing_an_earlier_implicit_one_is_rejected() {
+        // `أول` takes 0 implicitly; `ثاني = 0` reuses it. The explicit branch
+        // used to see an empty `used_discriminants` because implicit values were
+        // never recorded, so this shape was accepted on both routes.
+        let analyzer = analyze_source_with_span_source(ENUM_EXPLICIT_AFTER_IMPLICIT);
+        let diags = enum_discriminant_diags(&analyzer);
+        assert_eq!(
+            diags.len(),
+            1,
+            "the explicit variant reusing an implicit 0 must be rejected exactly once, got {:?}",
+            diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+        let span = diags[0]
+            .primary_span
+            .as_ref()
+            .expect("injected source must resolve the explicit variant's real position");
+        assert_eq!(
+            (span.start.line, span.start.column),
+            (3, 5),
+            "the position must be the explicit variant's own name (line 3, column 5)"
+        );
+    }
+
+    const ENUM_IMPLICIT_LANDS_ON_EXISTING: &str =
+        "نوع ت {\n    أ = 2,\n    ب = 1,\n    ج,\n}\nدالة ف() {}\n";
+
+    #[test]
+    fn enum_implicit_value_landing_on_an_existing_one_is_rejected() {
+        // `أ = 2` then `ب = 1` rewinds the implicit counter to 2, so `ج` (implicit)
+        // collides with `أ`. This is the reachable case for the implicit branch:
+        // a descending explicit value puts the next implicit value back on a slot.
+        let analyzer = analyze_source_with_span_source(ENUM_IMPLICIT_LANDS_ON_EXISTING);
+        let diags = enum_discriminant_diags(&analyzer);
+        assert_eq!(
+            diags.len(),
+            1,
+            "the implicit `ج` landing on 2 must be rejected exactly once, got {:?}",
+            diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+        assert!(
+            diags[0].message.contains("تضارب في القيمة المميزة"),
+            "the implicit branch reports a conflict, not a duplicate: {}",
+            diags[0].message
+        );
+        let span = diags[0]
+            .primary_span
+            .as_ref()
+            .expect("the implicit variant's real position must resolve");
+        assert_eq!(
+            (span.start.line, span.start.column),
+            (4, 5),
+            "the position must be `ج`'s own name (line 4, column 5)"
+        );
+    }
+
     #[test]
     fn enum_discriminant_positions_do_not_change_the_verdict_set() {
         let codes = |a: &SemanticAnalyzer| -> Vec<String> {
@@ -10190,7 +10252,11 @@ mod tests {
             v.sort();
             v
         };
-        for source in [ENUM_DUPLICATE_DISCRIMINANT, ENUM_IMPLICIT_CONFLICT] {
+        for source in [
+            ENUM_DUPLICATE_DISCRIMINANT,
+            ENUM_IMPLICIT_CONFLICT,
+            ENUM_EXPLICIT_AFTER_IMPLICIT,
+        ] {
             let with = analyze_source_with_span_source(source);
             let without = analyze_source_for_async_gate(source);
             assert_eq!(

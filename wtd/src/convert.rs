@@ -417,6 +417,9 @@ fn convert_stmt(
         let name = pool.intern(&s.name.value);
         let mut variants = Vec::new();
         for v in &s.variants {
+            // #153: the variant's own span, not the declaration's — a
+            // discriminant diagnostic must land on the variant's line.
+            let variant_span = real_span(spans, v.span, resolver);
             let vname = pool.intern(&v.name.value);
             let mut fields = Vec::new();
             for f in &v.fields {
@@ -441,7 +444,7 @@ fn convert_stmt(
                 name: vname,
                 fields,
                 discriminant,
-                span,
+                span: variant_span,
             }));
         }
         let generics: Vec<NodeId> = s

@@ -8956,6 +8956,11 @@ impl ArenaVisitor for SemanticArena {
         // reference engine. Any evaluation failure becomes a coded diagnostic
         // (E20013..E20017) via emit_const_error — never a silent fallback to 0.
         let mut next_discriminant: i64 = 0;
+        // Duplicate/conflict parity with the legacy resolver: every assigned
+        // value reserves its slot, implicit ones included, so `أول، ثاني = 0`
+        // cannot slip through.
+        let mut used_discriminants: std::collections::HashSet<i64> =
+            std::collections::HashSet::new();
         self.push_scope();
         for &v in variants {
             self.visit_node(arena, v);
@@ -8982,6 +8987,19 @@ impl ArenaVisitor for SemanticArena {
                             match crate::const_eval::evaluate(&expr, &self.const_environment()) {
                                 Ok(crate::const_eval::ConstValue::Int(n)) => {
                                     let value = n as i64;
+                                    if !used_discriminants.insert(value) {
+                                        let message = format!(
+                                            "قيمة مكررة '{}' لمتغير التعداد '{}' في تعداد '{}'",
+                                            value,
+                                            self.pool_str(*vname),
+                                            self.pool_str(name)
+                                        );
+                                        self.error_coded(
+                                            message,
+                                            Some(v),
+                                            crate::diagnostic::error_codes::SEM_INVALID_OPERATION,
+                                        );
+                                    }
                                     next_discriminant = value + 1;
                                     value
                                 }
@@ -9019,6 +9037,19 @@ impl ArenaVisitor for SemanticArena {
                     }
                 } else {
                     let value = next_discriminant;
+                    if !used_discriminants.insert(value) {
+                        let message = format!(
+                            "تضارب في القيمة المميزة '{}' لمتغير التعداد '{}' في تعداد '{}' - القيمة محجوزة بواسطة متغير آخر بقيمة صريحة",
+                            value,
+                            self.pool_str(*vname),
+                            self.pool_str(name)
+                        );
+                        self.error_coded(
+                            message,
+                            Some(v),
+                            crate::diagnostic::error_codes::SEM_INVALID_OPERATION,
+                        );
+                    }
                     next_discriminant += 1;
                     value
                 };
@@ -12253,6 +12284,57 @@ mod tests {
         sa
     }
 
+    /// `analyze` with a real `SourceManager`-backed resolver, so node spans carry
+    /// line/column. The CLI arena route converts the same way
+    /// (`AO-SPAN-SINGLE-SOURCE-01`, `src/main.rs:1298-1330`); plain
+    /// `convert_program` uses `NullResolver` and stamps every node `Span::dummy`.
+    fn analyze_positioned(source: &str) -> (SemanticArena, Arena<Node>, SpanTable) {
+        let file_id = FileId::new();
+        let lexer = Lexer::new(source);
+        let mut session = CompilerSession::default();
+        let mut parser = Parser::new(lexer, &mut session, file_id);
+        let program = parser.parse_program();
+        let mut pool = InternPool::new();
+        let mut spans = SpanTable::new();
+        let mut sm = crate::source_manager::SourceManager::new();
+        sm.add_file_with_id(
+            file_id,
+            std::path::PathBuf::from("enum_positions.sha"),
+            source.to_string(),
+        );
+
+        struct TestResolver<'a>(&'a crate::source_manager::SourceManager);
+
+        impl<'a> crate::convert::SourceSpanResolver for TestResolver<'a> {
+            fn resolve(
+                &self,
+                span: crate::source_manager::SourceSpan,
+            ) -> Option<(usize, usize, usize, usize)> {
+                let file = self.0.get(span.file)?;
+                let start = file.line_col(span.start)?;
+                let end = file.line_col(span.end).unwrap_or(start);
+                Some((
+                    start.line as usize,
+                    start.column as usize,
+                    end.line as usize,
+                    end.column as usize,
+                ))
+            }
+        }
+
+        let resolver = TestResolver(&sm);
+        let (arena, root) = crate::convert::convert_program_with_resolver(
+            &program,
+            &mut pool,
+            &mut spans,
+            &resolver,
+        );
+        let mut sa = SemanticArena::new();
+        sa.set_pool(pool);
+        sa.analyze(&arena, root);
+        (sa, arena, spans)
+    }
+
     #[test]
     fn unsupported_await_is_rejected_before_mir() {
         let sa = analyze("انتظر جلب_بيانات()");
@@ -12309,6 +12391,89 @@ mod tests {
             .diagnostics
             .iter()
             .any(|d| { d.code == Some(crate::diagnostic::error_codes::SEM_UNSUPPORTED_ASYNC) }));
+    }
+
+    #[test]
+    fn enum_explicit_reusing_an_implicit_value_is_rejected_with_a_node() {
+        // Legacy parity (#153 gap 2): implicit values reserve their slot, so the
+        // explicit `ثاني = 0` collides with the implicit `أول = 0`.
+        let sa = analyze("نوع علم {\n    أول,\n    ثاني = 0,\n}\nدالة ف() {}\n");
+        assert!(
+            !sa.valid,
+            "duplicate discriminants must invalidate the arena analysis"
+        );
+        let diags: Vec<_> = sa
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("لمتغير التعداد"))
+            .collect();
+        assert_eq!(
+            diags.len(),
+            1,
+            "exactly one duplicate diagnostic, got {:#?}",
+            sa.diagnostics
+        );
+        assert_eq!(
+            diags[0].code,
+            Some(crate::diagnostic::error_codes::SEM_INVALID_OPERATION),
+            "the arena must carry the same E20004 identity as legacy"
+        );
+        assert!(
+            diags[0].node.is_some(),
+            "the diagnostic must point at the explicit variant node"
+        );
+    }
+
+    #[test]
+    fn enum_duplicate_discriminant_lands_on_the_variant_line() {
+        // #153: the position must be the VARIANT's, not the enum declaration's.
+        // `src/convert.rs` used to stamp every variant with `s.span`.
+        for (source, needle, line) in [
+            (
+                "نوع علم {\n    أول,\n    ثاني = 0,\n}\nدالة ف() {}\n",
+                "قيمة مكررة",
+                3,
+            ),
+            (
+                // `أ = 2` then `ب = 1` rewinds the implicit counter to 2, so the
+                // implicit `ج` lands on a taken slot — the implicit branch.
+                "نوع ت {\n    أ = 2,\n    ب = 1,\n    ج,\n}\nدالة ف() {}\n",
+                "تضارب في القيمة",
+                4,
+            ),
+        ] {
+            let (sa, arena, spans) = analyze_positioned(source);
+            let d = sa
+                .diagnostics
+                .iter()
+                .find(|d| d.message.contains(needle))
+                .unwrap_or_else(|| {
+                    panic!("no `{needle}` diagnostic: {:#?}", sa.diagnostics)
+                });
+            let node = d.node.expect("the diagnostic must carry a node");
+            let sp = spans.get(crate::ast_arena::get_node_span(arena.get(node)));
+            assert_eq!(
+                (sp.start_line, sp.start_column),
+                (line, 5),
+                "`{needle}` must point at the variant name on line {line} \
+                 (not the enum declaration), got {:?}",
+                sp
+            );
+        }
+    }
+
+    #[test]
+    fn enum_duplicate_explicit_discriminants_are_rejected() {
+        let sa = analyze("نوع لون {\n    أحمر = 1,\n    أخضر = 1,\n}\nدالة ف() {}\n");
+        assert!(!sa.valid);
+        assert!(
+            sa.diagnostics.iter().any(|d| {
+                d.message.contains("قيمة مكررة")
+                    && d.code == Some(crate::diagnostic::error_codes::SEM_INVALID_OPERATION)
+            }),
+            "the arena must reject a repeated explicit value: {:#?}",
+            sa.diagnostics
+        );
     }
 
     #[test]
@@ -13311,10 +13476,13 @@ mod tests {
     }
 
     /// T7 (RFC §8): enum discriminants evaluate const expressions
-    /// (`أحمر = 1+1` → 2, `أزرق = 2` → 2), not the fallback 0,1.
+    /// (`أحمر = 1+1` → 2, `أزرق = 1+2` → 3), not the fallback 0,1.
+    /// The fixture originally used `أزرق = 2` (a duplicate of 2), which is now
+    /// correctly rejected as E20004 — the const-eval intent is preserved with a
+    /// distinct value, and duplicate rejection is pinned by its own test.
     #[test]
     fn test_c2_t7_enum_discriminant_const_expression() {
-        let sa = analyze("نوع لون { أحمر = 1+1, أزرق = 2 }");
+        let sa = analyze("نوع لون { أحمر = 1+1, أزرق = 1+2 }");
         assert!(
             sa.valid,
             "Valid const discriminants must not invalidate the program. Diagnostics: {:#?}",
@@ -13323,13 +13491,13 @@ mod tests {
         let ok = sa.types.iter().any(|t| match t {
             ArenaTypeKind::Enum(_, variants) => {
                 let discs: Vec<i64> = variants.iter().map(|v| v.discriminant).collect();
-                discs == vec![2, 2]
+                discs == vec![2, 3]
             }
             _ => false,
         });
         assert!(
             ok,
-            "أحمر = 1+1 must evaluate to 2 and أزرق = 2 must stay 2. Types: {:#?}",
+            "أحمر = 1+1 must evaluate to 2 and أزرق = 1+2 must evaluate to 3. Types: {:#?}",
             sa.types
         );
     }
