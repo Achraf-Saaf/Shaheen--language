@@ -126,12 +126,42 @@ Place::Local {
 - **البوابة:** `cargo test --lib` بلا حركة، + خلايا وحدة جديدة للمواضع، + G2/G3 بلا تغيير.
 - **شرط القبول:** لا خفض يُنتج `Index` بعد؛ كل سلوك المشاريع كما هو بايت-ببايت.
 
-### M2 — استعارة العنصر (ترفع الحاجز بالطريق الصحيح)
+### M2 — استعارة العنصر (ترفع الحاجز بالطريق الصحيح) — **مُغلَقٌ 2026-11-08**
 - الخفض يُنتج `Place[Index]` للاستعارة، والخلفية تخفضه إلى `element_ref`.
 - `MIR_UNSUPPORTED_BORROW_PLACE` يبقى للأشكال خارج §2.1 (جذرٌ غير مباشر، مسارٌ متداخل).
 - تعارضات: الكتابة/النقل/التحرير أثناء استعارة حيّة → `OGA-ELEMENT-BORROW-CONFLICT`.
 - **البوابة:** خلايا e7/e7b/e7c/e8b تنتقل من «حاجز» إلى «Accept + تشغيل صحيح» بعد تأكيد أن
   `&م[0]` تكلّفت 0x0 سابقاً؛ وضوابط `&ج` و`&ج.قيمة` بلا تغيير؛ G2/G3 مطابقان.
+
+**المنفَّذ (ملفّاتٌ بالاسم).**
+- `src/mir_optimize.rs`: `get_place_locals` يجمع محالّ `Index` داخل الموضع. بلا هذا كان
+  DCE يحذف `Assign` الذي يهيّئ محلَّ الفهرس، فيقرأ `element_ref` خانةً غيرَ مهيّأة.
+- `src/mir_to_ir.rs`: `element_place_type` + `emit_element_address`، و`Rvalue::Borrow` يفضّلهما
+  على `emit_field_address` حين ينتهي الموضع بـ`Index`.
+- `src/ast_to_mir.rs`: `lower_element_borrow` (وتُستدعى من `lower_variable` و`lower_expression`).
+- `src/semantic_arena.rs`: `&م[i]` صار هدفَ موضعٍ في `collect_borrow_facts_expr`.
+- `src/qamar/runtime.c` + `src/runtime_abi.rs` + `src/name_sanitizer.rs`:
+  `shahin_array_element_ref` (فشلٌ معرَّفٌ خارجَ المدى، ولا NULL).
+- `src/mir_to_ir.rs` (`emit_pointer_store`): الكتابة عبر مرجعٍ إلى خانةٍ **مالكةٍ للنصّ** تُثبّت
+  نسخةً على الكومة بدلَ مؤشّرٍ ثابتٍ (كانت `*س = "ت"` تُفسد الكومة عند التحرير: 0xc0000374).
+
+**القياس (ويندوز، 2026-11-08).**
+
+| الشاهد | المسار | rc | مُخرَج | تشغيل | `n_Index_proj` |
+| --- | --- | --- | --- | --- | --- |
+| e7 (نصّ) | legacy | 0 | نعم | 0، «أ/» | 2 |
+| e7b (عدد) | legacy | 0 | نعم | 4 (`ارجع *س`) | 2 |
+| e7c (`&ج.عناصر[0]`) | legacy | 0 | نعم | 0، «أ/» | 2 |
+| e8b (`&متحرك (م[0])` ثم كتابة) | legacy | 0 | نعم | 0، «ت/» | 2 |
+| e7/e7b/e7c/e8b | arena | 1 | لا | — | — (M4) |
+
+- `cargo test --lib`: 2034 ناجحًا / 0 فاشل / 7 متجاهَلاً.
+- `tests/element_borrow_place.rs`: 9/0؛ `tests/legacy_borrow_place_unsupported.rs`: 4/0 (يشهد
+  الآن على `&*مؤشر` و`م[0][1]` فقط)؛ `tests/contract_133_deref_store.rs`: 8/0.
+- G2: 136 AGREE / 10 SAME_VERDICT_DIFF_SET / 0 split — مطابق.
+- G3: 145 MATCH / 1 MISMATCH (146 صفًّا من 13 نافذةً حديثة؛ الصفُّ `compiler/combined.sha`
+  وحدَه) — مطابق.
+- ضوابط `&ج` و`&ج.قيمة`: بلا تغيير (خلية `borrows_of_variables_and_fields_still_compile_and_run`).
 
 ### M3 — نقل العنصر وكتابته (قرار لغة، §7)
 - نقل خارج/داخل عبر `take`/`replace_move`، ورفع UAM وDouble-Move.
@@ -170,5 +200,9 @@ Place::Local {
 | G2 (146) | 136 AGREE / 10 SAME_VERDICT_DIFF_SET / 0 split، الجدول بايت-ببايت |
 | G3 (146) | 145 MATCH / 1 MISMATCH (`compiler/combined.sha`، CODEGEN-LLC مقابل CLEAN-RUN) |
 | `cargo test --lib` | 2034 passed / 0 failed / 7 ignored (بعد إصلاح الحاجز) |
-| `tests/legacy_borrow_place_unsupported.rs` | 4/0 |
-| الجيران | 36/0/2 ignored |
+| `tests/legacy_borrow_place_unsupported.rs` | 4/0 (أشكالٌ خارجَ §2.1 فقط) |
+| `tests/element_borrow_place.rs` | 9/0 |
+| `tests/contract_133_deref_store.rs` | 8/0 |
+| الجيران | 62/0/2 ignored (8 أهداف: deref/field-store/borrow-place) |
+
+كلُّ صفٍّ أعلاه أُعيدَ قياسُه بعد M2 (2026-11-08) وبقي كما هو؛ الجدولان بايت-ببايت.

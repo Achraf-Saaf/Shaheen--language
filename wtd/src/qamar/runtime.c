@@ -999,6 +999,42 @@ void* shahin_array_element_ptr(void* array, int64_t index) {
     return arr->data + (size_t)index * (size_t)arr->element_size;
 }
 
+// D-8 M2: address of an element slot, for a real borrow (`&م[i]`).
+//
+// `shahin_array_element_ptr` is an accessor: a caller that cannot find the
+// element has nothing to read and gets NULL. A BORROW is different — the
+// reference must name storage that exists — so a null descriptor or an index
+// outside the array is a defined failure here, never a null referent. The
+// element slot holds the element value itself (string handle or 8-byte
+// scalar), so its address is the referent.
+void* shahin_array_element_ref(void* array, int64_t index) {
+    if (!array) {
+        fprintf(stderr, "Error: cannot borrow an element of a null array\n");
+        fflush(stderr);
+        abort();
+    }
+    ShahinArray* arr = (ShahinArray*)array;
+    // Bounds are checked here rather than through `shahin_array_index_is_valid`,
+    // which aborts with the indexing message. A borrow that cannot name storage
+    // must say so, otherwise the diagnostic points at a read that never happened.
+    if (!shahin_array_is_well_formed(arr)) {
+        fprintf(stderr, "Error: invalid array descriptor while borrowing an element\n");
+        fflush(stderr);
+        abort();
+    }
+    if (index < 0 || index >= arr->length) {
+        fprintf(
+            stderr,
+            "Error: array element borrow index %lld is out of range (length %lld)\n",
+            (long long)index,
+            (long long)arr->length
+        );
+        fflush(stderr);
+        abort();
+    }
+    return arr->data + (size_t)index * (size_t)arr->element_size;
+}
+
 // P0-b: read the word an element slot holds (the box pointer of an aggregate,
 // or the runtime handle of a nested array). The address of the slot is not a
 // value; a field store through an element starts from this handle. Bounds are

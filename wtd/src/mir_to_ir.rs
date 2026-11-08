@@ -543,6 +543,11 @@ impl<'a> MirToIr<'a> {
         self.ir_lines
             .push("declare i8* @shahin_array_element_ptr(i8*, i64)".to_string());
 
+        // D-8 M2: a borrow of an element needs the address of the slot, and a
+        // missing element is a defined failure (not NULL).
+        self.ir_lines
+            .push("declare i8* @shahin_array_element_ref(i8*, i64)".to_string());
+
         // P0-b element lvalue primitives: the slot handle (box / nested array
         // descriptor) and the on-demand zeroed box for an aggregate element.
         self.ir_lines
@@ -3409,6 +3414,19 @@ impl<'a> MirToIr<'a> {
         }
     }
 
+    /// Does the slot a reference names own a `نص` value? Only then does a
+    /// store through the reference have to install a heap string; a scalar
+    /// referent stores its bits as they are.
+    fn place_referent_owns_string(&self, reference_place: &Place) -> bool {
+        let Some(mut ty) = self.place_shahin_type(reference_place) else {
+            return false;
+        };
+        while let ShahinType::Ref(inner, _) | ShahinType::Pointer(inner) = ty {
+            ty = *inner;
+        }
+        matches!(ty, ShahinType::Str)
+    }
+
     /// A by-value parameter (or a field of one) is CALLER memory: the callee
     /// never owns what it names, and the caller's scope sweep releases it.
     /// A value taken out of such a place is therefore a borrow, whatever its
@@ -4183,6 +4201,106 @@ impl<'a> MirToIr<'a> {
         }
     }
 
+    /// The element type named by an element place: the array local's element,
+    /// or the element of the array held by the last field of the prefix.
+    ///
+    /// Returns `None` for any shape the backend cannot address, before a single
+    /// instruction is emitted, so a caller that fails closed leaves no IR
+    /// behind.
+    fn element_place_type(&self, place: &Place) -> Option<ShahinType> {
+        let (last, prefix) = place.projection().split_last()?;
+        if !matches!(last, Projection::Index(_)) {
+            return None;
+        }
+
+        let mut shahin_ty = self.local_shahin_types.get(&place.local())?.clone();
+        while let ShahinType::Ref(inner, _) | ShahinType::Pointer(inner) = shahin_ty {
+            shahin_ty = *inner;
+        }
+        for projection in prefix {
+            let Projection::Field(index) = projection else {
+                return None;
+            };
+            let ShahinType::Struct(_, fields) = &shahin_ty else {
+                return None;
+            };
+            shahin_ty = fields.get(*index as usize)?.1.clone();
+            while let ShahinType::Ref(inner, _) | ShahinType::Pointer(inner) = shahin_ty {
+                shahin_ty = *inner;
+            }
+        }
+        match shahin_ty {
+            ShahinType::Array(inner, _) => Some(*inner),
+            _ => None,
+        }
+    }
+
+    /// Address of an element slot, for a place whose LAST projection is a
+    /// runtime `Index` (`[Field*, Index]`).
+    ///
+    /// This is the one path that can address an `Index` projection;
+    /// `emit_field_address` refuses it. The index is read from the MIR local
+    /// the lowering materialised it into, and the slot address comes from
+    /// `shahin_array_element_ref`, which refuses a null descriptor or an
+    /// out-of-range index instead of handing out a null referent.
+    ///
+    /// Every rejection happens before any IR is emitted.
+    fn emit_element_address(&mut self, place: &Place) -> Option<(String, String)> {
+        let (last, prefix) = place.projection().split_last()?;
+        let Projection::Index(index_local) = last else {
+            return None;
+        };
+
+        let element_ty = self.element_place_type(place)?;
+        let element_ir = self.shahin_type_to_ir(&element_ty);
+
+        let (slot_address, slot_ty) = if prefix.is_empty() {
+            let local = place.local();
+            let slot_ty = self
+                .local_types
+                .get(&local)
+                .cloned()
+                .unwrap_or_else(|| "i64".to_string());
+            (format!("%{}", local), slot_ty)
+        } else {
+            let base = Place::Local {
+                local: place.local(),
+                projection: prefix.to_vec(),
+            };
+            self.emit_field_address(&base)?
+        };
+        // Only an array handle slot can be indexed; anything else would call
+        // the runtime with a non-descriptor.
+        if slot_ty != "i8*" {
+            return None;
+        }
+
+        let handle = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines
+            .push(format!("  %{} = load i8*, i8** {}", handle, slot_address));
+
+        let index = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines
+            .push(format!("  %{} = load i64, i64* %{}", index, index_local));
+
+        let raw = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines.push(format!(
+            "  %{} = call i8* @shahin_array_element_ref(i8* %{}, i64 %{})",
+            raw, handle, index
+        ));
+
+        let typed = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines.push(format!(
+            "  %{} = bitcast i8* %{} to {}*",
+            typed, raw, element_ir
+        ));
+        Some((format!("%{}", typed), element_ir))
+    }
+
     /// Emit a getelementptr chain that computes the address of a projected
 
     /// field place. Only supports pure `Field` projections (e.g. `s.field`
@@ -4496,7 +4614,19 @@ impl<'a> MirToIr<'a> {
     /// Store the RHS of a `*ptr = value` assignment through a pointer value
     /// held in `ptr_reg`. `ptr_type` is the loaded pointer's IR type; an `i64`
     /// slot is an integer-encoded pointer and needs `inttoptr` first.
-    fn emit_pointer_store(&mut self, ptr_reg: String, ptr_type: String, rvalue: &Rvalue) {
+    ///
+    /// `referent_owns_string` says the slot being written owns a `نص` value.
+    /// The store must then install a HEAP string, exactly like an assignment to
+    /// an owned local does: a literal's static global would otherwise be freed
+    /// by the slot's destructor (measured: STATUS_HEAP_CORRUPTION 0xc0000374 in
+    /// `*س = "ت"` for both a plain string local and an array element).
+    fn emit_pointer_store(
+        &mut self,
+        ptr_reg: String,
+        ptr_type: String,
+        rvalue: &Rvalue,
+        referent_owns_string: bool,
+    ) {
         let value_type = match rvalue {
             Rvalue::Use(_, op) => self.operand_to_type(op),
             _ => "i64".to_string(),
@@ -4518,11 +4648,27 @@ impl<'a> MirToIr<'a> {
             return;
         };
         let value_type = self.operand_to_type(operand);
+        // A `Move` out of storage this function owns hands the handle over;
+        // every other store into an owning string slot needs its own heap copy
+        // (a literal has no owner, and caller memory keeps its own).
+        let needs_dup = referent_owns_string
+            && !matches!(operand, Operand::Move(_, place) if !self.place_root_is_parameter(place));
         let src = self.operand_to_string(operand);
         if matches!(operand, Operand::Constant(_, _)) {
+            let stored = if needs_dup {
+                let dup_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = call i8* @shahin_strdup(i8* {})",
+                    dup_reg, src
+                ));
+                format!("%{}", dup_reg)
+            } else {
+                src
+            };
             self.ir_lines.push(format!(
                 "  store {} {}, {}* {}",
-                value_type, src, value_type, actual_ptr
+                value_type, stored, value_type, actual_ptr
             ));
         } else {
             let load_val_reg = self.next_reg;
@@ -4532,9 +4678,20 @@ impl<'a> MirToIr<'a> {
                 "  %{} = load {}, {}* {}",
                 load_val_reg, src_type, src_type, src
             ));
+            let stored = if needs_dup {
+                let dup_reg = self.next_reg;
+                self.next_reg += 1;
+                self.ir_lines.push(format!(
+                    "  %{} = call i8* @shahin_strdup(i8* %{})",
+                    dup_reg, load_val_reg
+                ));
+                format!("%{}", dup_reg)
+            } else {
+                format!("%{}", load_val_reg)
+            };
             self.ir_lines.push(format!(
-                "  store {} %{}, {}* {}",
-                value_type, load_val_reg, value_type, actual_ptr
+                "  store {} {}, {}* {}",
+                value_type, stored, value_type, actual_ptr
             ));
             if let Operand::Move(_, place) = operand {
                 self.null_moved_place(place);
@@ -4618,7 +4775,12 @@ impl<'a> MirToIr<'a> {
                     "  %{} = load {}, {}* {}",
                     ptr_reg, slot_ty, slot_ty, slot
                 ));
-                self.emit_pointer_store(format!("%{}", ptr_reg), slot_ty, rvalue);
+                self.emit_pointer_store(
+                    format!("%{}", ptr_reg),
+                    slot_ty,
+                    rvalue,
+                    self.place_referent_owns_string(&pointer_place),
+                );
                 return;
             }
         }
@@ -4643,7 +4805,8 @@ impl<'a> MirToIr<'a> {
                 ptr_reg, ptr_type, ptr_type, ptr_local
             ));
 
-            self.emit_pointer_store(format!("%{}", ptr_reg), ptr_type, rvalue);
+            let referent = self.place_referent_owns_string(&Place::local_only(ptr_local));
+            self.emit_pointer_store(format!("%{}", ptr_reg), ptr_type, rvalue, referent);
 
             return;
         }
@@ -4986,6 +5149,8 @@ impl<'a> MirToIr<'a> {
                         .cloned()
                         .unwrap_or_else(|| "i64".to_string());
                     (format!("%{}", src_local), src_type)
+                } else if let Some(address) = self.emit_element_address(place) {
+                    address
                 } else {
                     let Some(address) = self.emit_field_address(place) else {
                         self.backend_error = Some(format!(

@@ -833,6 +833,19 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
         .with_ownership(vec![ParamOwnership::Borrow, ParamOwnership::Copy])
         .with_section(RuntimeAbiSection::Array),
     );
+    // D-8 M2: the address of an element slot, for `&م[i]`. Same shape as
+    // `element_ptr`, but a missing element is a defined failure instead of
+    // NULL: a borrow cannot name nothing.
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_element_ref",
+            "declare i8* @shahin_array_element_ref(i8*, i64)",
+        )
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Ptr)
+        .with_ownership(vec![ParamOwnership::Borrow, ParamOwnership::Copy])
+        .with_section(RuntimeAbiSection::Array),
+    );
     registry.register(
         RuntimeAbiFunction::new(
             "shahin_array_get",
@@ -1425,6 +1438,7 @@ mod tests {
             "declare void @shahin_array_free(i8*)".to_string(),
             "declare void @shahin_array_free_with_drop(i8*, i8*)".to_string(),
             "declare i8* @shahin_array_element_ptr(i8*, i64)".to_string(),
+            "declare i8* @shahin_array_element_ref(i8*, i64)".to_string(),
             "declare void @shahin_array_copy_out(i8*, i64, i8*, i64)".to_string(),
             "declare void @shahin_array_copy_in(i8*, i64, i8*, i64)".to_string(),
             "declare i8* @shahin_array_push_copy(i8*, i8*, i64)".to_string(),

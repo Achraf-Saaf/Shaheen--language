@@ -642,7 +642,7 @@ impl<'a> AstToMir<'a> {
                 marker, shape
             ),
         )
-        .with_note("الصيغ المدعومة اليوم هي &متغير و &هيكل.حقل؛ استعارة عنصر مصفوفة تحتاج إسقاط Index في MIR المخدوم (D-8).")
+        .with_note("الصيغ المدعومة اليوم هي &متغير و &هيكل.حقل و &م[i] لعنصرٍ مضمَّن (نص/عدد)؛ العنصر المركّب أو المتداخل يحتاج موضعاً مخدوماً في MIR (D-8).")
         .build();
 
         self.diagnostics.emit_fatal(diagnostic);
@@ -3498,6 +3498,145 @@ impl<'a> AstToMir<'a> {
         Some((place, field_ty, base_local))
     }
 
+    /// D-8 M2: the two element shapes a borrow can be rooted at — the array
+    /// local itself, or a struct field that holds an array. Returns the base
+    /// place and the ARRAY type; anything else (a nested element, an indexed
+    /// field path, a reference-to-array parameter) has no servable place and
+    /// stays on the `E40009` barrier.
+    fn element_borrow_base(
+        &mut self,
+        expr: &dyn Expression,
+        mir: &MirFunction,
+    ) -> Option<(Place, TypeId)> {
+        let any = expr.as_any();
+        if let Some(ident) = any.downcast_ref::<Identifier>() {
+            let local = self.lookup_var(&ident.value)?;
+            let ty = mir.locals.get(local)?.ty;
+            if !matches!(self.type_of(ty)?, ShahinType::Array(_, _)) {
+                return None;
+            }
+            return Some((Place::local_only(local), ty));
+        }
+        if let Some(field) = any.downcast_ref::<FieldAccess>() {
+            let object = field.object.as_any().downcast_ref::<Identifier>()?;
+            let local = self.lookup_var(&object.value)?;
+            let base_ty = mir.locals.get(local)?.ty;
+            let (field_idx, field_ty) =
+                self.struct_field_of_operand_type(base_ty, &field.field.value)?;
+            if !matches!(self.type_of(field_ty)?, ShahinType::Array(_, _)) {
+                return None;
+            }
+            return Some((
+                Place::Local {
+                    local,
+                    projection: vec![Projection::Field(field_idx)],
+                },
+                field_ty,
+            ));
+        }
+        None
+    }
+
+    /// Element types the runtime keeps INLINE: the slot holds the value
+    /// itself, so its address is a referent. Boxed elements (aggregates,
+    /// optionals, nested arrays) have no address of their own and are not
+    /// borrowable yet.
+    fn element_borrow_supported(ty: &ShahinType) -> bool {
+        matches!(
+            ty,
+            ShahinType::Str
+                | ShahinType::Number
+                | ShahinType::Int64
+                | ShahinType::Char
+                | ShahinType::Float
+                | ShahinType::Float64
+                | ShahinType::Float32
+        )
+    }
+
+    /// D-8 M2: lower `&م[i]` / `&س.عناصر[i]` into a real MIR place ending in
+    /// `Projection::Index`. The index is materialised into its own local
+    /// because the projection names a local, not an operand.
+    ///
+    /// Returns the reference local; the caller decides whether it becomes a
+    /// binding or an expression operand.
+    fn lower_element_borrow(
+        &mut self,
+        inner: &dyn Expression,
+        mutable: bool,
+        span: &crate::source_manager::SourceSpan,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> Option<(BlockId, LocalId)> {
+        let index_expr = inner.as_any().downcast_ref::<IndexExpression>()?;
+
+        let (base_place, base_ty) = self.element_borrow_base(index_expr.left.as_ref(), mir)?;
+        let element_ty = self.array_element_type_of(base_ty)?;
+        if !Self::element_borrow_supported(&self.type_of(element_ty)?) {
+            return None;
+        }
+        let element = self.type_of(element_ty)?;
+
+        let (index_op, block) = self.lower_expression(index_expr.index.as_ref(), mir, block);
+        let index_local = match index_op {
+            Operand::Copy(_, place) if place.is_simple() => place.local(),
+            other => {
+                let local = self.next_local_id;
+                self.next_local_id += 1;
+                mir.add_local(self.semantic.number_type(), Mutability::Immutable, None);
+                if let Some(b) = mir.blocks.get_mut(block) {
+                    b.push_instruction(Instruction::StorageLive(local));
+                    b.push_instruction(Instruction::Assign(
+                        Place::local_only(local),
+                        Rvalue::Use(self.semantic.number_type(), other),
+                    ));
+                }
+                local
+            }
+        };
+
+        let ref_type = self.intern_type(ShahinType::Ref(Box::new(element), mutable));
+        let ref_local = self.next_local_id;
+        self.next_local_id += 1;
+        mir.add_local(ref_type, Mutability::Immutable, None);
+        let ref_place = Place::local_only(ref_local);
+
+        let mut borrow_place = base_place;
+        if let Place::Local { projection, .. } = &mut borrow_place {
+            projection.push(Projection::Index(index_local));
+        }
+
+        let kind = if mutable {
+            BorrowKind::Mutable
+        } else {
+            BorrowKind::Shared
+        };
+        let instruction = Instruction::Assign(
+            ref_place,
+            Rvalue::Borrow(ref_type, kind, borrow_place.clone()),
+        );
+
+        if let Some(b) = mir.blocks.get_mut(block) {
+            let stmt_idx = b.instructions.len();
+            b.push_instruction(instruction);
+            self.register_borrow(
+                mir,
+                kind,
+                borrow_place.clone(),
+                block,
+                stmt_idx,
+                Some(span),
+            );
+
+            if ref_local >= mir.borrow_source.len() {
+                mir.borrow_source.resize(ref_local + 1, None);
+            }
+            mir.borrow_source[ref_local] = Some(borrow_place.local());
+        }
+
+        Some((block, ref_local))
+    }
+
     /// Lower a variable declaration to MIR
     fn lower_variable(
         &mut self,
@@ -3677,8 +3816,23 @@ impl<'a> AstToMir<'a> {
                     }
                 }
 
-                // D-8: every other borrow target (`&م[i]`, `&*مؤشر`, a nested
-                // field path) has no place this carrier can name. The variable
+                // D-8 M2: `&م[i]` / `&س.عناصر[i]` — the element IS a place the
+                // carrier can name, so the binding takes the reference local
+                // like `&x` and `&s.f` do.
+                if let Some((next, ref_local)) = self.lower_element_borrow(
+                    inner_expr.as_ref(),
+                    ref_expr.is_mutable,
+                    &ref_expr.span,
+                    mir,
+                    current_block,
+                ) {
+                    let var_name = var.name.value.clone();
+                    self.redefine_var(var_name, ref_local);
+                    return next;
+                }
+
+                // D-8: every other borrow target (`&*مؤشر`, a nested field
+                // path) has no place this carrier can name. The variable
                 // was previously left uninitialised here, which compiled and
                 // then read the slot through a null pointer.
                 self.emit_unsupported_borrow_place(inner_expr.as_ref(), ref_expr.is_mutable);
@@ -4591,6 +4745,22 @@ impl<'a> AstToMir<'a> {
                         }
                     }
                 }
+            }
+
+            // D-8 M2: an element borrow is nameable — lower it as a real place
+            // and hand the reference back as an operand.
+            if let Some((next, ref_local)) = self.lower_element_borrow(
+                inner_expr.as_ref(),
+                ref_expr.is_mutable,
+                &ref_expr.span,
+                mir,
+                block,
+            ) {
+                let ref_type = mir.locals[ref_local].ty;
+                return (
+                    Operand::Copy(ref_type, Place::local_only(ref_local)),
+                    next,
+                );
             }
 
             // D-8: no place this carrier can name. Returning the integer 0 here

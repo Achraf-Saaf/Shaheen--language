@@ -1,9 +1,10 @@
 // AO-LEGACY-BORROW-PLACE-UNSUPPORTED-01 (D-8) -- an explicit `&place` whose
 // target the legacy MIR cannot name must fail closed.
 //
-// Measured 2026-11-08 (.temp/verify_d8/RESULTS_borrow.tsv), Windows default route:
+// Measured 2026-11-08 (.temp/verify_d8/RESULTS_borrow.tsv), Windows default
+// route, BEFORE the M2 element-place stage:
 //
-// | fixture                          | pre-repair                     | after repair                          |
+// | fixture                          | pre-repair                     | after the D-8 barrier                  |
 // | -------------------------------- | ------------------------------ | ------------------------------------- |
 // | `متغير س = &م[0]` (string)       | artifact PRESENT, rc 139       | `[AO-LEGACY-BORROW-PLACE-UNSUPPORTED- |
 // |                                  | (0xc0000005 null dereference)  | 01]`, NO artifact, compile rc=1       |
@@ -26,6 +27,13 @@
 // The barrier is `MIR_UNSUPPORTED_BORROW_PLACE` (E40009) and it is fatal, so
 // `--force` cannot turn a missing place into an artifact either. This is a
 // capability gap tagged for D-8, not an ownership verdict.
+//
+// M2 (2026-11-08) turned the INLINE element shapes (`[Index]`, `[Field, Index]`
+// over string/number elements) into served places -- see
+// tests/element_borrow_place.rs for their acceptance and run-time cells. The
+// cases pinned HERE are the ones that are still unnameable in this carrier:
+// a nested element (`[Index, Index]`), an element field (`[Index, Field]`),
+// and a borrow through an explicit dereference.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -69,23 +77,26 @@ fn run(artifact: &Path, dir: &Path) -> Option<i32> {
 
 // ── (1) the two silences are closed ──────────────────────────────────────
 
-const ELEMENT_BINDING: &str = r#"دالة رئيسية() -> عدد {
-    متغير م = ["أ", "ب"]
-    متغير س = &م[0]
+/// A borrow through an explicit dereference: `&*مؤشر` names no projected
+/// place in this carrier (the pointee has no local of its own).
+const DEREF_BINDING: &str = r#"دالة رئيسية() -> عدد {
+    متغير قيمة = 5
+    متغير مؤشر = &قيمة
+    متغير س = &*مؤشر
     أرجع 0
 }
 "#;
 
 #[test]
-fn binding_an_array_element_borrow_is_a_loud_error_and_yields_no_executable() {
+fn binding_a_borrow_through_a_dereference_is_a_loud_error_and_yields_no_executable() {
     let dir = tempfile::tempdir().expect("binding workspace");
     let exe = env!("CARGO_BIN_EXE_shahin");
-    let src = workspace(dir.path(), "element_binding.sha", ELEMENT_BINDING);
+    let src = workspace(dir.path(), "deref_binding.sha", DEREF_BINDING);
     let (report, artifact) = compile(exe, &src, dir.path(), &[]);
 
     assert!(
         report.contains(SYMBOL),
-        "an element borrow the carrier cannot name must name itself: {report}"
+        "a borrow target the carrier cannot name must name itself: {report}"
     );
     assert!(
         !artifact.exists(),
@@ -94,20 +105,26 @@ fn binding_an_array_element_borrow_is_a_loud_error_and_yields_no_executable() {
     );
 }
 
-const ELEMENT_ARGUMENT: &str = r#"دالة اقرأ(س: &عدد) -> عدد {
+/// A nested element (`[Index, Index]`) has no slot address in M2: the slot of
+/// `م[i]` holds a descriptor, not an inline value.
+const NESTED_ELEMENT_ARGUMENT: &str = r#"دالة اقرأ(س: &عدد) -> عدد {
     أرجع *س
 }
 دالة رئيسية() -> عدد {
-    متغير أرقام = [10, 20]
-    أرجع اقرأ(&أرقام[0])
+    متغير م = [[1, 2], [3, 4]]
+    أرجع اقرأ(&م[0][1])
 }
 "#;
 
 #[test]
-fn an_element_borrow_in_argument_position_is_not_a_silent_zero() {
+fn an_unnameable_borrow_in_argument_position_is_not_a_silent_zero() {
     let dir = tempfile::tempdir().expect("argument workspace");
     let exe = env!("CARGO_BIN_EXE_shahin");
-    let src = workspace(dir.path(), "element_argument.sha", ELEMENT_ARGUMENT);
+    let src = workspace(
+        dir.path(),
+        "nested_argument.sha",
+        NESTED_ELEMENT_ARGUMENT,
+    );
     let (report, artifact) = compile(exe, &src, dir.path(), &[]);
 
     assert!(
@@ -126,7 +143,7 @@ fn an_element_borrow_in_argument_position_is_not_a_silent_zero() {
 fn force_does_not_bypass_the_borrow_place_barrier() {
     let dir = tempfile::tempdir().expect("force workspace");
     let exe = env!("CARGO_BIN_EXE_shahin");
-    let src = workspace(dir.path(), "element_force.sha", ELEMENT_BINDING);
+    let src = workspace(dir.path(), "deref_force.sha", DEREF_BINDING);
     let (report, artifact) = compile(exe, &src, dir.path(), &["--force"]);
 
     assert!(

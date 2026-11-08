@@ -337,7 +337,20 @@ fn get_instruction_uses(instr: &Instruction) -> Vec<LocalId> {
 /// Get locals from a place
 fn get_place_locals(place: &Place) -> Vec<LocalId> {
     match place {
-        Place::Local { local, .. } => vec![*local],
+        // D-8 (element places): an `Index` projection names a local that holds
+        // the offset, so reading the place reads that local too. Reporting only
+        // the base made DCE delete the assignment that materialised the index
+        // (the borrow place "did not use" it), and the backend then loaded an
+        // uninitialised slot.
+        Place::Local { local, projection } => {
+            let mut locals = vec![*local];
+            for projection in projection {
+                if let crate::mir::Projection::Index(index_local) = projection {
+                    locals.push(*index_local);
+                }
+            }
+            locals
+        }
     }
 }
 

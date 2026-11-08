@@ -22,6 +22,7 @@ impl NameSanitizer {
             | "shahin_array_length"
             | "shahin_array_element_size"
             | "shahin_array_element_ptr"
+            | "shahin_array_element_ref"
             | "shahin_array_push_move"
             | "shahin_array_free_with_drop"
             | "shahin_array_replace_move"

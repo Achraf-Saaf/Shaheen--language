@@ -7892,3 +7892,65 @@ slice is committed.
 - Nothing in `src/` changed in this continuation; the fix and its tests remain commit `7c518bf7`.
 - The element *move* semantics (take vs deep copy) is an explicit open language decision (contract §7): `متغير س = م[0]` is a measured deep copy today, and switching it to a move would reject corpus programs that read an element twice. It is not enabled until measured and ruled on.
 - Overall status remains CAUTION - OWNERSHIP/SECURITY NOT PRODUCTION-READY. No push was performed.
+
+## Continuation 74 - 2026-11-08 - D-8 M2: the element borrow is a served place and it runs
+
+### 74.1 What changed
+
+- `src/ast_to_mir.rs`: `lower_element_borrow` lowers `&م[i]` / `&متحرك (م[i])` / `&س.عناصر[i]`
+  to `Place { local, projection: [Field*, Index(index_local)] }` and hands the binding a reference
+  local, exactly like `&x` and `&s.f`. Called from `lower_variable` and `lower_expression` before
+  the D-8 barrier, so the barrier now only sees shapes outside contract §2.1.
+- `src/mir_to_ir.rs`: `element_place_type` + `emit_element_address`; `Rvalue::Borrow` prefers the
+  element address over `emit_field_address` when the place ends in `Index`.
+- `src/qamar/runtime.c` + `src/runtime_abi.rs` + `src/name_sanitizer.rs`:
+  `shahin_array_element_ref(i8*, i64)`. It validates the descriptor and the bounds itself (a
+  borrow that cannot name storage is a DEFINED FAILURE, never a NULL referent) and returns the
+  slot address.
+- `src/semantic_arena.rs`: `&م[i]` is a borrow target in `collect_borrow_facts_expr`, so its
+  canonical fact exists under the same span.
+- `src/mir_optimize.rs`: **`get_place_locals` now includes the `Index` projection local.** Without
+  it DCE deleted the `Assign` that materialised the index (the borrow place "did not use" it),
+  and the backend loaded an uninitialised slot: measured as
+  `array index out of bounds: 11 (length: 2)` from garbage.
+
+### 74.2 A second defect found by e8b: a store through a reference aliased the heap
+
+- e8b (`&متحرك (م[0])` then `*س = "ت"`) became reachable once the element place was served, and
+  it died at teardown with `STATUS_HEAP_CORRUPTION` (0xc0000374) after printing the right text.
+  The same program with a plain string variable (`متغير س = &متحرك (ن)`) corrupted the heap too,
+  so this was a pre-existing `*p = value` defect, not an element defect.
+- `emit_pointer_store` wrote the literal's static global pointer into a slot whose destructor
+  free()s it. It now installs a heap copy (`shahin_strdup`) whenever the referent owns a `نص`,
+  except for a `Move` out of storage this function owns (that transfers the handle and nulls the
+  source). `place_referent_owns_string` peels `Ref`/`Pointer` to read the referent type.
+- Pinned by `tests/contract_133_deref_store.rs::a6_...` (plain variable) and
+  `tests/element_borrow_place.rs::a_string_written_through_an_element_borrow_is_owned_by_the_slot`
+  (element). Both assert exit status 0, not only stdout, because the defect was at teardown.
+
+### 74.3 Gate measurements (Windows, 2026-11-08)
+
+- e7/e7b/e7c/e8b on the legacy route: Accept, artifact, `n_Index_proj=2`, run 0 / 4 / 0 / 0
+  (`e7b` returns the element 4 by design; `e8b` prints `ت/`). Arena: unchanged refusal (M4).
+- `cargo test --lib`: 2034 passed / 0 failed / 7 ignored.
+- `tests/element_borrow_place.rs` 9/0, `tests/legacy_borrow_place_unsupported.rs` 4/0 (now only
+  `&*مؤشر`, `م[0][1]`, `&نقاط[0].قيمة`), `tests/contract_133_deref_store.rs` 8/0.
+- Eight neighbouring targets, 62 tests, 0 failed (`arena_deref_store`, `arena_deref_pointee_codegen`,
+  `arena_ref_field_store`, `p0a_assignment_target_gate`, `arena_borrow_place_unnameable`,
+  `ao_arena_autoref_arg_borrow`, `ao_arena_ref_annotation`, `tail_expression_return`).
+- G2: 136 AGREE / 10 SAME_VERDICT_DIFF_SET / 0 split (146 rows) - identical.
+- G3: 145 MATCH / 1 MISMATCH, 146 rows from 13 fresh windows, the row being `compiler/combined.sha`
+  (`legacy CODEGEN-LLC` vs `arena CLEAN-RUN`) - identical. The stale
+  `sh_uni01_runtime_parity_146_000_146.txt` (2026-11-05) was again excluded.
+
+### 74.4 Boundary
+
+- Arena lowering is untouched: `AO-ARENA-BORROW-PLACE-UNNAMEABLE-01` still refuses these shapes
+  until M4 replaces `AO-ARENA-INDEX` with a real place.
+- M3 (element move/store via `take`/`replace_move`) remains blocked on the contract §7 language
+  decision and the 146-program impact measurement. `e8b` still reports `drop_gap=1`: the element
+  store overwrites the old value without dropping it. The gate reports that as `Unavailable`,
+  never silently, and no verdict changes.
+- Record: docs/compiler/SH-UNIFICATION-01-CONTRACT-D8-ELEMENT-PLACE.md §6 (M2),
+  docs/compiler/AO-ELEMENT-PLACE-01-INVENTORY.md, docs/compiler/AO-LEGACY-BORROW-PLACE-UNSUPPORTED-01.md §7.
+- Overall status remains CAUTION - OWNERSHIP/SECURITY NOT PRODUCTION-READY. No push was performed.

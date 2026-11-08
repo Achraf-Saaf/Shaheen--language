@@ -32,6 +32,7 @@ struct Run {
     exit: i32,
     log: String,
     artifact: bool,
+    artifact_path: PathBuf,
 }
 
 fn run(cell: &str, code: &str, arena: bool) -> Run {
@@ -67,6 +68,7 @@ fn run(cell: &str, code: &str, arena: bool) -> Run {
         exit: output.status.code().unwrap_or(-1),
         log,
         artifact: PathBuf::from(format!("{}/output.exe", dir)).exists(),
+        artifact_path: PathBuf::from(format!("{}/output.exe", dir)),
     }
 }
 
@@ -157,6 +159,43 @@ fn a5_lowering_does_not_issue_a_second_verdict_on_the_gate_route() {
         !r.log.contains("AO-ARENA-REF-STORE-NEEDS-MUTABLE-01"),
         "D-8: lowering must collect the fact, not rule on it:\n{}",
         r.log
+    );
+}
+
+// ── (3b) the referent owns the value it is given ─────────────────────────
+//
+// A store through a reference installs a VALUE into the referent's storage.
+// When that storage owns its value (`نص`), the store has to supply a heap
+// string: the pre-fix backend wrote the literal's static pointer into the
+// slot, the slot's destructor free()d a program-image address, and the
+// process died at teardown with STATUS_HEAP_CORRUPTION (0xc0000374) — after
+// printing the right text, so only the exit status exposed it.
+
+const MUTABLE_STRING_REF_STORE: &str = "دالة رئيسية() -> عدد {\n    متغير ن = \"أ\"\n    \
+متغير س = &متحرك (ن)\n    *س = \"ت\"\n    اطبع(ن)\n    أرجع 0\n}\n";
+
+#[test]
+fn a6_a_string_store_through_a_reference_is_owned_by_the_referent() {
+    let r = run("a6_string_store", MUTABLE_STRING_REF_STORE, false);
+    assert!(
+        r.artifact,
+        "the program is legal; the string value is the object under test:\n{}",
+        r.log
+    );
+    let out = Command::new(&r.artifact_path)
+        .current_dir(r.artifact_path.parent().expect("cell dir"))
+        .output()
+        .expect("run artifact");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "the referent must own the replacement and release it exactly once: {stdout} {stderr}"
+    );
+    assert!(
+        stdout.contains('ت'),
+        "the store must change the referent's value: {stdout}"
     );
 }
 

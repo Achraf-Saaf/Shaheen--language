@@ -6390,8 +6390,12 @@ impl SemanticArena {
         let any = expr.as_any();
         if let Some(reference) = any.downcast_ref::<ReferenceExpression>() {
             let target = reference.expression.as_ref();
-            let target_is_place =
-                target.as_any().is::<Identifier>() || target.as_any().is::<FieldAccess>();
+            let target_is_place = target.as_any().is::<Identifier>()
+                || target.as_any().is::<FieldAccess>()
+                // D-8 M2: `&م[i]` is a borrow of a real place too. The carrier
+                // lowers it to `Place[Index]`, so its canonical fact must exist
+                // under the same span or the borrow reaches the gate unbacked.
+                || target.as_any().is::<IndexExpression>();
             if target_is_place {
                 // Keyed by the REFERENCE expression, exactly as the carrier emits
                 // the borrow for it; the target's own span can coincide with a
