@@ -71,7 +71,9 @@
 ## 4. ما يلزمُ لإغلاق D-8 تنفيذًا
 
 1. عقدُ موضعِ العنصر: `Projection::Index` في MIR المخدومِ على المسارين، مع قواعدِ التطبيع
-   (Field+Index، Index+Field، Index متداخل).
+   (Field+Index، Index+Field، Index متداخل). **مكتوبٌ الآن**:
+   [`SH-UNIFICATION-01-CONTRACT-D8-ELEMENT-PLACE.md`](SH-UNIFICATION-01-CONTRACT-D8-ELEMENT-PLACE.md)
+   (مراحل M1–M4، كلٌّ ببوابةِ قياسٍ).
 2. خفضُ القراءة/الكتابةِ عبرَ الموضعِ بدلَ استدعاءٍ يُعيدُ قيمة (أو توثيقُ الإبقاءِ على القيمةِ
    مع حكمِ ملكيٍّ صريح).
 3. وقائعُ ملكيةٍ للعنصر (`MoveFact`/`BorrowFact` عنصريّ) تُعرَضُ على البوابة، وحكمٌ واحدٌ

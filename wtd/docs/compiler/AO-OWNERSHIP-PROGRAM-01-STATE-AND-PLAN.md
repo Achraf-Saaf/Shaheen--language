@@ -7863,3 +7863,32 @@ slice is committed.
 - This closes a memory-safety silence; it does not implement element borrows, an element place, or an element ownership verdict. D-8's element-place contract (Projection::Index in served MIR + element move/borrow facts + one gate verdict) remains open.
 - Out-of-scope gaps recorded in the inventory: `مصفوفة<خيار<نص>>` vs `اختياري[نص]` type-name identity (E20003), and `&متحرك م[0]` parse error E10005 unless parenthesised.
 - Overall status remains CAUTION - OWNERSHIP/SECURITY NOT PRODUCTION-READY. No push was performed.
+
+## Continuation 73 - 2026-11-08 - post-fix G2/G3 re-measurement, and the D-8 element-place contract
+
+### 73.1 G2 and G3 after the borrow barrier
+
+- G2 (146 rows, `--compare`): 136 AGREE / 10 SAME_VERDICT_DIFF_SET / 0 split, 0 UNPARSED, `G2 RESULT: TABLE BYTE-IDENTICAL`. No corpus verdict moved because `&m[i]` does not occur in the 146-program corpus.
+- G3 (146 rows, runtime parity): **145 MATCH / 1 MISMATCH**, the single row being `compiler/combined.sha` (`legacy CODEGEN-LLC` vs `arena CLEAN-RUN`) — the known mismatch, unchanged. The fresh table is **byte-identical** to every historical aggregate (`ALL_ROWS.post147.txt`, `ALL_ROWS.pre132.txt`, `ALL_ROWS.post86.txt`, `ALL_ROWS.post88.txt`, `ALL_ROWS.new.txt`, `ALL_ROWS.txt`).
+- Raw: `.temp/uni_parity/g3_post/tranche_*.log` plus the 13 fresh `sh_uni01_runtime_parity_146_<start>_<end>.txt` files.
+
+### 73.2 Tooling defect found while measuring G3
+
+- `run_g3_windows.sh` prepends `/c/Users/user/.cargo/bin` to PATH; on this host cargo lives under `A:\CData\dot\.cargo\bin`, so **all 13 windows aborted with rc=127 (`cargo: command not found`) before running a single program**. The wrapper still returned exit 0 and the old record files were still on disk, which is exactly the failure mode the script's own header warns about (an unmeasured run reading as a measurement).
+- Added `.temp/run_g3_ps.ps1`: correct toolchain env, deletes each record before the run, and copies a window aside only when the harness printed its summary line AND the record is newer than that window's start. It reported `ALL WINDOWS DONE (every window freshly measured)`.
+- `g3_post/sh_uni01_runtime_parity_146_000_146.txt` is a stale single-process capture (spawn exhaustion near row 110) and must not be used for comparison.
+
+### 73.3 D-8 element-place contract
+
+- Written: docs/compiler/SH-UNIFICATION-01-CONTRACT-D8-ELEMENT-PLACE.md. It fixes the place shape (`Place { local: <array local>, projection: [Index(idx_local)] }`), the fact/verdict split (D-6/D-8, mirroring `MirDerefStoreFact` / `OGA-DEREF-STORE`), the per-layer requirements (nine files, named), the runtime contract (take / replace_move / set_owned / element_ptr / free), and four stages:
+  - **M1** analysis plumbing with no emission (no behavior change),
+  - **M2** element borrow through `element_ref`, removing `E40009` only once the borrow runs (Accept + correct output),
+  - **M3** element move/store (gated on the language decision in contract §7 and a 146-program impact measurement),
+  - **M4** arena parity (replacing `AO-ARENA-INDEX`).
+- Verified for the contract: zeroed element slots are already tolerated by `emit_array_element_drops` (`src/mir_to_ir.rs:2404`) and the string path's null check; nested-container slot release already exists (`emit_array_slot_release`, `:2534`).
+
+### 73.4 Boundary
+
+- Nothing in `src/` changed in this continuation; the fix and its tests remain commit `7c518bf7`.
+- The element *move* semantics (take vs deep copy) is an explicit open language decision (contract §7): `متغير س = م[0]` is a measured deep copy today, and switching it to a move would reject corpus programs that read an element twice. It is not enabled until measured and ruled on.
+- Overall status remains CAUTION - OWNERSHIP/SECURITY NOT PRODUCTION-READY. No push was performed.
