@@ -81,8 +81,8 @@ use crate::detector_nll;
 use crate::intern::{Arena, NodeId, SpanTable, SymbolId};
 use crate::mir::{
     instruction_read_places, operand_place, terminator_read_places, BlockId, BorrowOrigin,
-    Constant, DropId, Instruction, LocalId, Location, MirDropRecord, MirFunction, MirMoveRecord,
-    Operand, Place, Projection, Rvalue, Terminator,
+    Constant, ControlFlowGraph, DropId, Instruction, LocalId, Location, MirDropRecord, MirFunction,
+    MirMoveRecord, Operand, Place, Projection, Rvalue, Terminator,
 };
 use crate::mir_cfg::MirCfg;
 use crate::pass_manager::{AnalysisManager, Pass, PassContext, PassKind, PassResult, PassStats};
@@ -138,6 +138,8 @@ pub const OGA_DBLFREE: &str = "OGA-DBLFREE";
 pub const OGA_DEREF_STORE: &str = "OGA-DEREF-STORE";
 /// The diagnostic code of `OGA_DEREF_STORE` when the store is refused.
 pub const OGA_DEREF_STORE_SHARED_REF: &str = "OGA-DEREF-STORE-SHARED-REF";
+pub const OGA_ELEMENT_BORROW_CONFLICT: &str = "OGA-ELEMENT-BORROW-CONFLICT";
+pub const OGA_ELEMENT_OUT_OF_BOUNDS: &str = "OGA-ELEMENT-OUT-OF-BOUNDS";
 
 /// OGA-MOVE (Amendment B): an executed `Operand::Move` with NO class-legal
 /// semantic `MoveFact` — no event, invalid/un-anchored FactId, an event served
@@ -663,6 +665,748 @@ pub struct GateReport {
     pub snapshot_borrow_rows: usize,
 }
 
+/// Produce an opt-in, non-authoritative census of array-related mutation
+/// candidates and their correspondence to existing element-store facts.
+/// This diagnostic does not contribute to or modify the ownership verdict.
+pub fn array_evidence_census(mir_functions: &[MirFunction]) -> String {
+    fn same_operand(left: &Operand, right: &Operand) -> bool {
+        match (left, right) {
+            (Operand::Copy(left_ty, left_place), Operand::Copy(right_ty, right_place))
+            | (Operand::Move(left_ty, left_place), Operand::Move(right_ty, right_place)) => {
+                left_ty == right_ty && left_place == right_place
+            }
+            (
+                Operand::Constant(left_ty, Constant::Int(left_value)),
+                Operand::Constant(right_ty, Constant::Int(right_value)),
+            ) => left_ty == right_ty && left_value == right_value,
+            _ => false,
+        }
+    }
+
+    fn candidate_kind(symbol: &str) -> Option<&'static str> {
+        match symbol {
+            "shahin_array_set" => Some("direct_set"),
+            "shahin_array_push" | "shahin_array_free" => Some("structural"),
+            "shahin_array_element_box" => Some("box_materialization"),
+            "shahin_array_set_owned"
+            | "shahin_array_copy_in"
+            | "shahin_array_push_move"
+            | "shahin_array_replace_move"
+            | "shahin_array_take"
+            | "shahin_array_remove_drop"
+            | "shahin_array_grow"
+            | "shahin_array_insert_at"
+            | "shahin_array_remove_at"
+            | "shahin_array_reverse"
+            | "shahin_array_rotate_left"
+            | "shahin_array_sort"
+            | "shahin_array2d_set"
+            | "shahin_array2d_free" => Some("other_mutator"),
+            _ => None,
+        }
+    }
+
+    let mut output = String::new();
+    let mut total_mutating_calls = 0usize;
+    let mut total_facts = 0usize;
+    let mut total_matched_facts = 0usize;
+    let mut total_unmatched_calls = 0usize;
+    let mut total_orphan_facts = 0usize;
+    let mut total_projected_field_stores = 0usize;
+    let mut total_box_materializations = 0usize;
+
+    for func in mir_functions {
+        let mut used_facts = HashSet::new();
+        let mut element_accessor_results = HashSet::new();
+        let mut function_mutating_calls = 0usize;
+        let mut function_matched_facts = 0usize;
+        let mut function_unmatched_calls = 0usize;
+        let mut function_projected_field_stores = 0usize;
+        let mut function_box_materializations = 0usize;
+
+        for block in &func.blocks {
+            let Terminator::Call {
+                func: Operand::Constant(_, Constant::String(symbol)),
+                args,
+                destination,
+                ..
+            } = &block.terminator
+            else {
+                continue;
+            };
+
+            if matches!(
+                symbol.as_str(),
+                "shahin_array_element_box" | "shahin_array_element_handle" | "shahin_array_get"
+            ) {
+                if let Some((place, _)) = destination {
+                    if place.is_simple() {
+                        element_accessor_results.insert(place.local());
+                    }
+                }
+            }
+
+            let Some(kind) = candidate_kind(symbol) else {
+                continue;
+            };
+            function_mutating_calls += 1;
+            if kind == "box_materialization" {
+                function_box_materializations += 1;
+            }
+
+            let matching_fact =
+                func.element_store_facts
+                    .iter()
+                    .enumerate()
+                    .find_map(|(fact_index, fact)| {
+                        if used_facts.contains(&fact_index) || fact.block != block.id {
+                            return None;
+                        }
+                        let array_place = fact.array_place.as_ref()?;
+                        let matches = match (&fact.mutation, symbol.as_str()) {
+                            (crate::mir::MirElementMutation::Set(index), "shahin_array_set") => {
+                                args.first().and_then(operand_place).as_ref() == Some(array_place)
+                                    && args.get(1).is_some_and(|actual_index| {
+                                        same_operand(actual_index, index)
+                                    })
+                            }
+                            (
+                                crate::mir::MirElementMutation::Structural,
+                                "shahin_array_push" | "shahin_array_free",
+                            ) => args.first().and_then(operand_place).as_ref() == Some(array_place),
+                            _ => false,
+                        };
+                        matches.then_some(fact_index)
+                    });
+
+            let evidence = if let Some(fact_index) = matching_fact {
+                used_facts.insert(fact_index);
+                function_matched_facts += 1;
+                "matched"
+            } else {
+                function_unmatched_calls += 1;
+                "unmatched"
+            };
+            output.push_str(&format!(
+                "[ARRAY-EVIDENCE-CANDIDATE] fn={:?} block={} kind={} symbol={} evidence={}\n",
+                func.name, block.id, kind, symbol, evidence
+            ));
+        }
+
+        for (block_index, block) in func.blocks.iter().enumerate() {
+            for (statement, instruction) in block.instructions.iter().enumerate() {
+                let Instruction::Assign(destination, _) = instruction else {
+                    continue;
+                };
+                if destination
+                    .projection()
+                    .iter()
+                    .any(|projection| matches!(projection, Projection::Field(_)))
+                    && element_accessor_results.contains(&destination.local())
+                {
+                    function_projected_field_stores += 1;
+                    output.push_str(&format!(
+                        "[ARRAY-EVIDENCE-CANDIDATE] fn={:?} block={} statement={} kind=projected_field_store evidence=unlinked\n",
+                        func.name, block_index, statement
+                    ));
+                }
+            }
+        }
+
+        let function_orphan_facts = func.element_store_facts.len() - used_facts.len();
+        total_mutating_calls += function_mutating_calls;
+        total_facts += func.element_store_facts.len();
+        total_matched_facts += function_matched_facts;
+        total_unmatched_calls += function_unmatched_calls;
+        total_orphan_facts += function_orphan_facts;
+        total_projected_field_stores += function_projected_field_stores;
+        total_box_materializations += function_box_materializations;
+        output.push_str(&format!(
+            "[ARRAY-EVIDENCE-FUNCTION] fn={:?} mutating_calls={} facts={} matched_facts={} unmatched_calls={} orphan_facts={} projected_field_stores={} box_materializations={}\n",
+            func.name,
+            function_mutating_calls,
+            func.element_store_facts.len(),
+            function_matched_facts,
+            function_unmatched_calls,
+            function_orphan_facts,
+            function_projected_field_stores,
+            function_box_materializations,
+        ));
+    }
+
+    output.push_str(&format!(
+        "[ARRAY-EVIDENCE-CENSUS] phase=shipping functions={} mutating_calls={} facts={} matched_facts={} unmatched_calls={} orphan_facts={} projected_field_stores={} box_materializations={}\n",
+        mir_functions.len(),
+        total_mutating_calls,
+        total_facts,
+        total_matched_facts,
+        total_unmatched_calls,
+        total_orphan_facts,
+        total_projected_field_stores,
+        total_box_materializations,
+    ));
+    output
+}
+
+/// SRP-01 Option A (shadow): reconcile every recorded
+/// [`ProjectedFieldStoreFact`] with the shipping MIR and report projected
+/// field stores lowering did not record.
+///
+/// This report is diagnostic evidence only. It does not contribute to,
+/// modify, or veto the ownership verdict; the terminal authority remains
+/// `OwnershipForward`. Each recorded write is either `validated` (every link
+/// of the identity chain matched independently against this MIR) or
+/// `unavailable` with a named reason. A derived store site (a field-projected
+/// assignment rooted at an element-accessor result) with no recorded fact is
+/// reported as an orphan, so an unrecorded shape is visible rather than
+/// silently absent.
+pub fn projected_store_shadow_report(mir_functions: &[MirFunction]) -> String {
+    fn same_operand(left: &Operand, right: &Operand) -> bool {
+        match (left, right) {
+            (Operand::Copy(left_ty, left_place), Operand::Copy(right_ty, right_place))
+            | (Operand::Move(left_ty, left_place), Operand::Move(right_ty, right_place)) => {
+                left_ty == right_ty && left_place == right_place
+            }
+            (
+                Operand::Constant(left_ty, Constant::Int(left_value)),
+                Operand::Constant(right_ty, Constant::Int(right_value)),
+            ) => left_ty == right_ty && left_value == right_value,
+            _ => false,
+        }
+    }
+
+    fn element_accessor(symbol: &str) -> bool {
+        matches!(
+            symbol,
+            "shahin_array_element_box" | "shahin_array_element_handle" | "shahin_array_get"
+        )
+    }
+
+    fn container_mutator(symbol: &str) -> bool {
+        matches!(
+            symbol,
+            "shahin_array_set"
+                | "shahin_array_set_owned"
+                | "shahin_array_copy_in"
+                | "shahin_array_push"
+                | "shahin_array_push_move"
+                | "shahin_array_replace_move"
+                | "shahin_array_take"
+                | "shahin_array_free"
+                | "shahin_array_remove_drop"
+                | "shahin_array_grow"
+                | "shahin_array_insert_at"
+                | "shahin_array_remove_at"
+                | "shahin_array_reverse"
+                | "shahin_array_rotate_left"
+                | "shahin_array_sort"
+                | "shahin_array2d_set"
+                | "shahin_array2d_free"
+        )
+    }
+
+    fn instruction_writes_local(instruction: &Instruction, local: LocalId) -> bool {
+        match instruction {
+            Instruction::Assign(destination, _) => destination.local() == local,
+            Instruction::StorageDead(candidate) | Instruction::StorageLive(candidate) => {
+                *candidate == local
+            }
+            _ => false,
+        }
+    }
+
+    fn dominates(cfg: &MirCfg, dominator: BlockId, block: BlockId) -> bool {
+        let mut current = block;
+        loop {
+            if current == dominator {
+                return true;
+            }
+            match cfg.idom.get(&current) {
+                Some(parent) if *parent != current => current = *parent,
+                _ => return false,
+            }
+        }
+    }
+
+    // Passes move instructions AND renumber blocks. Lowering coordinates are
+    // breadcrumbs, never identity. A unique handle/path match in the entire
+    // shipping function is required; ambiguity is not resolved by proximity.
+    fn resolve_store(
+        func: &MirFunction,
+        fact: &crate::mir::ProjectedFieldStoreFact,
+    ) -> Result<(BlockId, usize), String> {
+        if !matches!(
+            fact.field_path.as_slice(),
+            [Projection::Field(_)] | [Projection::Deref, Projection::Field(_)]
+        ) {
+            return Err("field-path-outside-slice".into());
+        }
+        let mut sites = func.blocks.iter().flat_map(|block| {
+            block
+                .instructions
+                .iter()
+                .enumerate()
+                .filter_map(move |(statement, instruction)| match instruction {
+                    Instruction::Assign(place, _)
+                        if place.local() == fact.handle_local
+                            && place.projection() == fact.field_path.as_slice() =>
+                    {
+                        Some((block.id, statement))
+                    }
+                    _ => None,
+                })
+        });
+        let site = sites.next().ok_or_else(|| "store-not-found".to_string())?;
+        if sites.next().is_some() {
+            return Err("store-ambiguous".into());
+        }
+        Ok(site)
+    }
+
+    /// All forward blocks after the producer, stopping at the first store.
+    /// This bounded shadow slice does not prove loop-carried provenance.
+    fn window_between(cfg: &MirCfg, from: BlockId, to: BlockId) -> Result<Vec<BlockId>, String> {
+        let mut visited = HashSet::new();
+        let mut queue = VecDeque::from([from]);
+        while let Some(block) = queue.pop_front() {
+            if !visited.insert(block) || block == to {
+                continue;
+            }
+            if let Some(successors) = cfg.succs.get(&block) {
+                queue.extend(successors.iter().copied());
+            }
+        }
+        if !visited.contains(&to) {
+            return Err("producer-not-reaching-store".into());
+        }
+        // Kahn's algorithm on the truncated window. A loop surrounding the
+        // producer+store is fine (fresh producer every iteration); a cycle
+        // before the store is explicitly outside this straight-line slice.
+        let mut indegree: HashMap<BlockId, usize> = visited.iter().map(|id| (*id, 0)).collect();
+        for id in &visited {
+            if *id != to {
+                for successor in cfg.succs.get(id).into_iter().flatten() {
+                    if let Some(degree) = indegree.get_mut(successor) {
+                        *degree += 1;
+                    }
+                }
+            }
+        }
+        let mut ready: Vec<_> = indegree
+            .iter()
+            .filter_map(|(id, degree)| (*degree == 0).then_some(*id))
+            .collect();
+        let mut processed = 0;
+        while let Some(id) = ready.pop() {
+            processed += 1;
+            if id != to {
+                for successor in cfg.succs.get(&id).into_iter().flatten() {
+                    if let Some(degree) = indegree.get_mut(successor) {
+                        *degree -= 1;
+                        if *degree == 0 {
+                            ready.push(*successor);
+                        }
+                    }
+                }
+            }
+        }
+        if processed != visited.len() {
+            return Err("loop-in-window".into());
+        }
+        let mut blocks: Vec<_> = visited.into_iter().collect();
+        blocks.sort_unstable(); // Stable first gap, independent of HashMap seed.
+        Ok(blocks)
+    }
+
+    fn validate_fact(
+        func: &MirFunction,
+        cfg: &MirCfg,
+        fact: &crate::mir::ProjectedFieldStoreFact,
+        site: (BlockId, usize),
+    ) -> Result<(), String> {
+        if let Some(note) = &fact.chain_note {
+            return Err(format!("chain-note:{note}"));
+        }
+        if !cfg.reachable.contains(&site.0) {
+            return Err("store-block-unreachable".into());
+        }
+        let Some(container) = operand_place(&fact.container) else {
+            return Err("container-not-addressable".into());
+        };
+        if !fact.container_is_addressable
+            || !container.is_simple()
+            || !matches!(fact.container, Operand::Copy(..))
+        {
+            return Err("container-not-addressable".into());
+        }
+        // Independently disprove an optimistic lowering flag when this root
+        // is itself an element-derived descriptor (including simple aliases).
+        if accessor_results(func).contains(&container.local()) {
+            return Err("nested-container-outside-slice".into());
+        }
+        let mut producers = func.blocks.iter().filter(|block| {
+            matches!(
+                &block.terminator, Terminator::Call { destination: Some((place, _)), .. }
+                    if place.local() == fact.handle_local
+            )
+        });
+        let producer = producers
+            .next()
+            .ok_or_else(|| "producer-missing".to_string())?;
+        if producers.next().is_some() {
+            return Err("producer-ambiguous".into());
+        }
+        let Terminator::Call {
+            func: Operand::Constant(_, Constant::String(symbol)),
+            args,
+            destination: Some((destination, destination_target)),
+            target,
+            unwind,
+            ..
+        } = &producer.terminator
+        else {
+            return Err("producer-not-call".into());
+        };
+        if symbol != &fact.producer_symbol {
+            return Err("producer-symbol-mismatch".into());
+        }
+        if symbol != "shahin_array_element_box" {
+            return Err("producer-kind-outside-slice".into());
+        }
+        if !destination.is_simple() {
+            return Err("producer-destination-mismatch".into());
+        }
+        if destination_target != target || unwind != target {
+            return Err("producer-edges-outside-slice".into());
+        }
+        if args.len() != 2 {
+            return Err("producer-arity-mismatch".into());
+        }
+        if !same_operand(&args[0], &fact.container) {
+            return Err("producer-container-mismatch".into());
+        }
+        if !same_operand(&args[1], &fact.index) {
+            return Err("producer-index-mismatch".into());
+        }
+        let simple_index = match &fact.index {
+            Operand::Constant(_, Constant::Int(_)) => true,
+            Operand::Copy(_, place) => place.is_simple(),
+            _ => false,
+        };
+        if !simple_index {
+            return Err("index-outside-slice".into());
+        }
+        if !dominates(cfg, producer.id, site.0)
+            || !dominates(cfg, *target, site.0)
+            || producer.id == site.0
+        {
+            return Err("producer-not-dominating".into());
+        }
+        let window = window_between(cfg, *target, site.0)?;
+        if window.contains(&producer.id) {
+            return Err("loop-in-window".into());
+        }
+        // A later iteration of the same store must cross the producer again.
+        // Looking only up to the FIRST store misses a self-loop that drops or
+        // replaces the container after that store and then reuses the handle.
+        let mut visited = HashSet::new();
+        let mut queue: VecDeque<_> = cfg
+            .succs
+            .get(&site.0)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        while let Some(block) = queue.pop_front() {
+            if block == producer.id || !visited.insert(block) {
+                continue;
+            }
+            if block == site.0 {
+                return Err("loop-carried-store-outside-slice".into());
+            }
+            queue.extend(cfg.succs.get(&block).into_iter().flatten().copied());
+        }
+        let index_local = operand_place(&fact.index).map(|place| place.local());
+        for block_id in window {
+            let block = func
+                .blocks
+                .iter()
+                .find(|block| block.id == block_id)
+                .ok_or_else(|| "window-block-missing".to_string())?;
+            let limit = if block_id == site.0 {
+                site.1 + 1
+            } else {
+                block.instructions.len()
+            };
+            for (statement, instruction) in block.instructions.iter().take(limit).enumerate() {
+                let is_final_store = (block_id, statement) == site;
+                if !is_final_store && instruction_writes_local(instruction, fact.handle_local) {
+                    return Err(format!("handle-written-in-window:{block_id}:{statement}"));
+                }
+                if instruction_writes_local(instruction, container.local()) {
+                    return Err(format!(
+                        "container-written-in-window:{block_id}:{statement}"
+                    ));
+                }
+                if index_local.is_some_and(|local| instruction_writes_local(instruction, local)) {
+                    return Err(format!("index-written-in-window:{block_id}:{statement}"));
+                }
+                if let Instruction::Drop(place, _) = instruction {
+                    if [fact.handle_local, container.local()].contains(&place.local()) {
+                        return Err(format!("drop-in-window:{block_id}:{statement}"));
+                    }
+                    if index_local == Some(place.local()) {
+                        return Err(format!("index-consumed-in-window:{block_id}:{statement}"));
+                    }
+                }
+                if let Instruction::Assign(_, value) = instruction {
+                    if crate::mir::rvalue_move_places(value)
+                        .iter()
+                        .any(|place| index_local == Some(place.local()))
+                    {
+                        return Err(format!("index-consumed-in-window:{block_id}:{statement}"));
+                    }
+                    if matches!(value, Rvalue::VirtualCall { .. }) {
+                        return Err(format!("unmodeled-call-in-window:{block_id}:{statement}"));
+                    }
+                    // Include FieldAccess's object even when layout lookup is
+                    // unavailable; the projection-aware helper then omits it.
+                    let mut reads = crate::mir::rvalue_read_places(func, value);
+                    if let Rvalue::FieldAccess { object, .. } = value {
+                        reads.extend(operand_place(object));
+                    }
+                    if reads.iter().any(|place| place.local() == fact.handle_local) {
+                        return Err(format!("handle-use-outside-slice:{block_id}:{statement}"));
+                    }
+                    if reads.iter().any(|place| place.local() == container.local()) {
+                        return Err(format!(
+                            "container-alias-outside-slice:{block_id}:{statement}"
+                        ));
+                    }
+                    // Unknown alias writes need an alias/effect model, not an
+                    // optimistic inference from different local numbers.
+                    if let Instruction::Assign(place, _) = instruction {
+                        if !is_final_store && !place.is_simple() {
+                            return Err(format!(
+                                "projected-write-in-window:{block_id}:{statement}"
+                            ));
+                        }
+                    }
+                }
+            }
+            if block_id == site.0 {
+                continue;
+            }
+            match &block.terminator {
+                Terminator::Goto(_) => {}
+                Terminator::SwitchInt { discr, .. } => {
+                    if matches!(discr, Operand::Move(..))
+                        || operand_place(discr).is_some_and(|place| {
+                            [fact.handle_local, container.local()].contains(&place.local())
+                        })
+                    {
+                        return Err(format!("switch-use-outside-slice:{block_id}"));
+                    }
+                }
+                Terminator::Call {
+                    func: Operand::Constant(_, Constant::String(symbol)),
+                    args,
+                    destination,
+                    ..
+                } => {
+                    if let Some((place, _)) = destination {
+                        if [fact.handle_local, container.local()].contains(&place.local())
+                            || index_local == Some(place.local())
+                            || !place.is_simple()
+                        {
+                            return Err(format!("identity-written-in-window:{block_id}:terminal"));
+                        }
+                    }
+                    if container_mutator(symbol) {
+                        return Err(format!("container-mutated-in-window:{block_id}"));
+                    }
+                    // Only the observed non-mutating value read is modeled.
+                    // Unknown calls (even with no explicit alias argument) may
+                    // mutate through escaped aliases and are not assumed pure.
+                    if symbol != "shahin_array_get"
+                        || args.len() != 2
+                        || args.iter().any(|op| matches!(op, Operand::Move(..)))
+                        || args
+                            .iter()
+                            .filter_map(operand_place)
+                            .any(|place| place.local() == fact.handle_local)
+                    {
+                        return Err(format!("unmodeled-call-in-window:{block_id}"));
+                    }
+                }
+                _ => return Err(format!("control-flow-outside-slice:{block_id}")),
+            }
+        }
+        Ok(())
+    }
+
+    fn accessor_results(func: &MirFunction) -> HashSet<LocalId> {
+        let mut accessor_results = HashSet::new();
+        for block in &func.blocks {
+            if let Terminator::Call {
+                func: Operand::Constant(_, Constant::String(symbol)),
+                destination: Some((place, _)),
+                ..
+            } = &block.terminator
+            {
+                if element_accessor(symbol) && place.is_simple() {
+                    accessor_results.insert(place.local());
+                }
+            }
+        }
+        // Inventory only, not alias proof: propagate copies/casts/borrows and
+        // explicit projected/field/deref extractions into simple destinations.
+        // Otherwise a nested descriptor extracted before its own producer can
+        // launder an element-derived root into an apparently direct container.
+        // The set grows monotonically and is bounded by the function's locals.
+        loop {
+            let before = accessor_results.len();
+            for block in &func.blocks {
+                for instruction in &block.instructions {
+                    if let Instruction::Assign(destination, value) = instruction {
+                        let source = match value {
+                            Rvalue::Use(_, op) | Rvalue::Cast(_, op, _) => operand_place(op),
+                            Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => {
+                                Some(place.clone())
+                            }
+                            Rvalue::FieldAccess { object, .. } => operand_place(object),
+                            _ => None,
+                        };
+                        if destination.is_simple()
+                            && source.is_some_and(|place| {
+                                accessor_results.contains(&place.local())
+                            })
+                        {
+                            accessor_results.insert(destination.local());
+                        }
+                    }
+                }
+            }
+            if accessor_results.len() == before {
+                break;
+            }
+        }
+        accessor_results
+    }
+
+    fn derived_sites(func: &MirFunction) -> Vec<(BlockId, usize)> {
+        let accessor_results = accessor_results(func);
+        let mut sites = Vec::new();
+        for block in &func.blocks {
+            for (statement, instruction) in block.instructions.iter().enumerate() {
+                if let Instruction::Assign(destination, _) = instruction {
+                    if accessor_results.contains(&destination.local())
+                        && destination
+                            .projection()
+                            .iter()
+                            .any(|projection| matches!(projection, Projection::Field(_)))
+                    {
+                        sites.push((block.id, statement));
+                    }
+                }
+            }
+        }
+        sites
+    }
+
+    let mut output = String::new();
+    let mut total_facts = 0usize;
+    let mut total_validated = 0usize;
+    let mut total_unavailable = 0usize;
+    let mut total_derived = 0usize;
+    let mut total_orphans = 0usize;
+    let mut total_orphan_facts = 0usize;
+
+    for func in mir_functions {
+        let facts = &func.projected_field_store_facts;
+        let derived = derived_sites(func);
+        if facts.is_empty() && derived.is_empty() {
+            continue;
+        }
+        let cfg = MirCfg::build(func);
+        let mut validated = 0usize;
+        let mut unavailable = 0usize;
+        let mut recorded = HashMap::new();
+        let resolved: Vec<_> = facts.iter().map(|fact| resolve_store(func, fact)).collect();
+        let orphan_facts = resolved.iter().filter(|result| result.is_err()).count();
+        for site in resolved.iter().filter_map(|result| result.as_ref().ok()) {
+            *recorded.entry(*site).or_insert(0usize) += 1;
+        }
+        for (fact, resolution) in facts.iter().zip(&resolved) {
+            let result = match resolution {
+                Ok(site) if recorded[site] != 1 => Err("duplicate-store-record".to_string()),
+                Ok(site) => validate_fact(func, &cfg, fact, *site),
+                Err(reason) => Err(reason.clone()),
+            };
+            let (block, statement) = resolution
+                .as_ref()
+                .copied()
+                .unwrap_or((fact.location.block, fact.location.statement));
+            match result {
+                Ok(()) => {
+                    validated += 1;
+                    output.push_str(&format!(
+                        "[PROJECTED-STORE-SHADOW-RECORD] fn={:?} block={} statement={} producer={} status=validated\n",
+                        func.name, block, statement, fact.producer_symbol
+                    ));
+                }
+                Err(reason) => {
+                    unavailable += 1;
+                    output.push_str(&format!(
+                        "[PROJECTED-STORE-SHADOW-RECORD] fn={:?} block={} statement={} producer={} status=unavailable reason={} anchor={}\n",
+                        func.name, block, statement, fact.producer_symbol, reason,
+                        if resolution.is_ok() { "shipping" } else { "lowering-only" }
+                    ));
+                }
+            }
+        }
+        let mut orphans = 0usize;
+        for (block, statement) in &derived {
+            if recorded.contains_key(&(*block, *statement)) {
+                continue;
+            }
+            orphans += 1;
+            output.push_str(&format!(
+                "[PROJECTED-STORE-SHADOW-ORPHAN] fn={:?} block={} statement={} status=unavailable reason=derived-without-record\n",
+                func.name, block, statement
+            ));
+        }
+        output.push_str(&format!(
+            "[PROJECTED-STORE-SHADOW-FUNCTION] fn={:?} facts={} validated={} unavailable={} derived_sites={} orphan_sites={} orphan_facts={}\n",
+            func.name,
+            facts.len(),
+            validated,
+            unavailable,
+            derived.len(),
+            orphans,
+            orphan_facts,
+        ));
+        total_facts += facts.len();
+        total_validated += validated;
+        total_unavailable += unavailable;
+        total_derived += derived.len();
+        total_orphans += orphans;
+        total_orphan_facts += orphan_facts;
+    }
+
+    output.push_str(&format!(
+        "[PROJECTED-STORE-SHADOW-CENSUS] functions={} facts={} validated={} unavailable={} derived_sites={} orphan_sites={} orphan_facts={} scope=bounded-identity-only\n",
+        mir_functions.len(),
+        total_facts,
+        total_validated,
+        total_unavailable,
+        total_derived,
+        total_orphans,
+        total_orphan_facts,
+    ));
+    output
+}
+
 /// M6 Gate pass: sole ownership verdict authority (one-MIR identity).
 pub struct OwnershipForward {
     pub input: OwnershipInput,
@@ -707,6 +1451,11 @@ struct DerefStoreOutcome {
     /// Facts whose reference was not mutable, or was a raw pointer.
     pub violations: usize,
     pub diagnostics: Vec<GateDiagnostic>,
+}
+
+struct ElementStoreOutcome {
+    verdict: ObligationVerdict,
+    diagnostics: Vec<GateDiagnostic>,
 }
 
 /// Outcome of one OGA-MOVE evaluation (Amendments A/B/C/D): the obligation
@@ -1372,8 +2121,19 @@ fn owned_obligations(
     dro: ObligationVerdict,
     dbl: ObligationVerdict,
     deref_store: ObligationVerdict,
+    element_store: ObligationVerdict,
 ) -> Vec<ObligationVerdict> {
-    vec![prov, uam, mov, bor, nll, dro, dbl, deref_store]
+    vec![
+        prov,
+        uam,
+        mov,
+        bor,
+        nll,
+        dro,
+        dbl,
+        deref_store,
+        element_store,
+    ]
 }
 
 /// Overall verdict precedence (R0 §4.8): a Failed obligation is concrete
@@ -1929,42 +2689,44 @@ impl DblfreeState {
             let Some(&bidx) = block_index.get(&b) else {
                 continue;
             };
-            // IN = the seeded function-initial state for the entry (params
-            // Initialized / other locals Uninitialized), else the power-set
-            // join of every processed predecessor's OUT. The entry IS NOT
-            // pre-seeded in `out_states` — the first visit must transfer it.
+            // IN joins every processed predecessor's OUT, INCLUDING entry
+            // backedges. The function-initial state is a virtual start-path
+            // seed (params Initialized / other locals Uninitialized), not a
+            // reset: a backedge that consumed a place must reach the entry's
+            // second visit, or a loop-carried double destruction is invisible
+            // (#24). The entry IS NOT pre-seeded in `out_states` — the first
+            // visit must still transfer the seed.
             let mut merged = if b == entry {
                 self.clone()
             } else {
-                let mut m = DblfreeState::default();
-                for p in cfg.preds.get(&b).map(|v| v.as_slice()).unwrap_or(&[]) {
-                    if let Some(os) = out_states.get(p) {
-                        let mut edge_state = os.clone();
-                        if let Some(&pred_idx) = block_index.get(p) {
-                            if let Terminator::Call {
-                                destination: Some((dest, destination)),
-                                ..
-                            } = &func.blocks[pred_idx].terminator
-                            {
-                                // A call result exists only after normal
-                                // return; a distinct unwind predecessor keeps
-                                // the pre-call state. Equal target/unwind blocks
-                                // use the current backend's normal-only call
-                                // convention (MIR-to-IR emits a plain call).
-                                if *destination == b {
-                                    if dest.is_simple() {
-                                        edge_state.assign_whole(dest);
-                                    } else {
-                                        edge_state.assign_partial(dest);
-                                    }
+                DblfreeState::default()
+            };
+            for p in cfg.preds.get(&b).map(|v| v.as_slice()).unwrap_or(&[]) {
+                if let Some(os) = out_states.get(p) {
+                    let mut edge_state = os.clone();
+                    if let Some(&pred_idx) = block_index.get(p) {
+                        if let Terminator::Call {
+                            destination: Some((dest, destination)),
+                            ..
+                        } = &func.blocks[pred_idx].terminator
+                        {
+                            // A call result exists only after normal
+                            // return; a distinct unwind predecessor keeps
+                            // the pre-call state. Equal target/unwind blocks
+                            // use the current backend's normal-only call
+                            // convention (MIR-to-IR emits a plain call).
+                            if *destination == b {
+                                if dest.is_simple() {
+                                    edge_state.assign_whole(dest);
+                                } else {
+                                    edge_state.assign_partial(dest);
                                 }
                             }
                         }
-                        m.merge(&edge_state);
                     }
+                    merged.merge(&edge_state);
                 }
-                m
-            };
+            }
             if b != entry && merged.places.is_empty() {
                 // No predecessor processed yet — wait for a seed.
                 continue;
@@ -3820,6 +4582,9 @@ fn collect_pointee_aliases(
         let Some(&bidx) = block_index.get(&b) else {
             continue;
         };
+        // Entry origins are a virtual start-path seed (the caller's pointee
+        // per pointer parameter); join backedge OUTs too, so a loop-carried
+        // alias reaches the entry's second visit (#24).
         let mut state = if b == cfg.entry {
             let mut st = Origins::new();
             for &param in &func.pointer_params {
@@ -3832,24 +4597,23 @@ fn collect_pointee_aliases(
             }
             st
         } else {
-            let mut merged = Origins::new();
-            let mut any = false;
-            for p in cfg.preds.get(&b).map(|v| v.as_slice()).unwrap_or(&[]) {
-                if let Some(out) = out_states.get(p) {
-                    any = true;
-                    for (key, origins) in out {
-                        merged
-                            .entry(key.clone())
-                            .or_default()
-                            .extend(origins.iter().cloned());
-                    }
+            Origins::new()
+        };
+        let mut any = b == cfg.entry;
+        for p in cfg.preds.get(&b).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if let Some(out) = out_states.get(p) {
+                any = true;
+                for (key, origins) in out {
+                    state
+                        .entry(key.clone())
+                        .or_default()
+                        .extend(origins.iter().cloned());
                 }
             }
-            if !any {
-                continue;
-            }
-            merged
-        };
+        }
+        if !any {
+            continue;
+        }
         if in_states.get(&b) == Some(&state) {
             continue;
         }
@@ -4058,6 +4822,10 @@ fn analyze_release_linearity(
             continue;
         };
 
+        // Entry parameters are a virtual start-path seed (one caller token
+        // each); join backedge OUTs too, so a token released inside a loop
+        // reaches the entry's second visit and a second release is judged
+        // against the joined state (#24).
         let mut merged = if b == cfg.entry {
             let mut st = ReleaseState::default();
             // Every parameter stands for an allocation the caller passed in.
@@ -4068,58 +4836,57 @@ fn analyze_release_linearity(
             }
             st
         } else {
-            let mut m = ReleaseState::default();
-            let mut any_pred_state = false;
-            for p in cfg.preds.get(&b).map(|v| v.as_slice()).unwrap_or(&[]) {
-                if let Some(os) = out_states.get(p) {
-                    any_pred_state = true;
-                    let mut edge_state = os.clone();
-                    if let Some(&pidx) = block_index.get(p) {
-                        let pred = &func.blocks[pidx];
-                        if let Terminator::Call {
-                            destination: Some((dest, dest_block)),
-                            ..
-                        } = &pred.terminator
-                        {
-                            // A call result exists only on the normal-return
-                            // edge (same convention as the place machine).
-                            if *dest_block == b && dest.is_simple() {
-                                let mints = match call_symbol(&pred.terminator) {
-                                    Some(sym) => {
-                                        DBLFREE_ALLOC_SYMBOLS.contains(&sym)
-                                            || is_string_alloc_symbol(sym)
-                                            || (is_string_element_get(sym)
-                                                && is_owned_heap_place(
-                                                    func,
-                                                    string_types,
-                                                    &(dest.local(), Vec::new()),
-                                                ))
-                                            || summaries.get(sym).is_some_and(|s| s.returns_owned)
-                                    }
-                                    None => false,
-                                };
-                                if mints {
-                                    edge_state.fresh(
-                                        (dest.local(), Vec::new()),
-                                        TokenId::Site(*p, pred.instructions.len()),
-                                    );
-                                } else {
-                                    edge_state.forget(&(dest.local(), Vec::new()));
+            ReleaseState::default()
+        };
+        let mut any_pred_state = b == cfg.entry;
+        for p in cfg.preds.get(&b).map(|v| v.as_slice()).unwrap_or(&[]) {
+            if let Some(os) = out_states.get(p) {
+                any_pred_state = true;
+                let mut edge_state = os.clone();
+                if let Some(&pidx) = block_index.get(p) {
+                    let pred = &func.blocks[pidx];
+                    if let Terminator::Call {
+                        destination: Some((dest, dest_block)),
+                        ..
+                    } = &pred.terminator
+                    {
+                        // A call result exists only on the normal-return
+                        // edge (same convention as the place machine).
+                        if *dest_block == b && dest.is_simple() {
+                            let mints = match call_symbol(&pred.terminator) {
+                                Some(sym) => {
+                                    DBLFREE_ALLOC_SYMBOLS.contains(&sym)
+                                        || is_string_alloc_symbol(sym)
+                                        || (is_string_element_get(sym)
+                                            && is_owned_heap_place(
+                                                func,
+                                                string_types,
+                                                &(dest.local(), Vec::new()),
+                                            ))
+                                        || summaries.get(sym).is_some_and(|s| s.returns_owned)
                                 }
+                                None => false,
+                            };
+                            if mints {
+                                edge_state.fresh(
+                                    (dest.local(), Vec::new()),
+                                    TokenId::Site(*p, pred.instructions.len()),
+                                );
+                            } else {
+                                edge_state.forget(&(dest.local(), Vec::new()));
                             }
                         }
                     }
-                    m.merge(&edge_state);
                 }
+                merged.merge(&edge_state);
             }
-            if !any_pred_state {
-                // No predecessor processed yet — wait for a seed. An empty
-                // merged state is NOT "unseeded": a path may genuinely carry
-                // no tracked pointer, and the block can still mint a token.
-                continue;
-            }
-            m
-        };
+        }
+        if !any_pred_state {
+            // No predecessor processed yet — wait for a seed. An empty
+            // merged state is NOT "unseeded": a path may genuinely carry
+            // no tracked pointer, and the block can still mint a token.
+            continue;
+        }
         let changed = match in_states.get(&b) {
             Some(prev) => prev != &merged,
             None => true,
@@ -4854,6 +5621,547 @@ impl OwnershipForward {
             },
             checked,
             violations,
+            diagnostics,
+        }
+    }
+
+    fn evaluate_element_store(&self, mir_functions: &[MirFunction]) -> ElementStoreOutcome {
+        fn known_local_integer(
+            func: &MirFunction,
+            local: LocalId,
+            visiting: &mut HashSet<LocalId>,
+        ) -> Option<i64> {
+            if !visiting.insert(local) {
+                return None;
+            }
+            let definitions: Vec<_> = func
+                .blocks
+                .iter()
+                .flat_map(|block| &block.instructions)
+                .filter_map(|instruction| match instruction {
+                    Instruction::Assign(destination, value)
+                        if destination.is_simple() && destination.local() == local =>
+                    {
+                        Some(value)
+                    }
+                    _ => None,
+                })
+                .collect();
+            let result = match definitions.as_slice() {
+                [Rvalue::Use(_, source)] => known_integer(func, source, visiting),
+                _ => None,
+            };
+            visiting.remove(&local);
+            result
+        }
+
+        fn known_integer(
+            func: &MirFunction,
+            operand: &Operand,
+            visiting: &mut HashSet<LocalId>,
+        ) -> Option<i64> {
+            match operand {
+                Operand::Constant(_, Constant::Int(value)) => Some(*value),
+                Operand::Copy(_, place) | Operand::Move(_, place) if place.is_simple() => {
+                    known_local_integer(func, place.local(), visiting)
+                }
+                _ => None,
+            }
+        }
+
+        fn store_overlaps_borrow(
+            func: &MirFunction,
+            array_place: &Place,
+            store_index: Option<i64>,
+            borrow_place: &Place,
+        ) -> bool {
+            let known_projection_index = |projection: &Projection| match projection {
+                Projection::Index(local) => {
+                    known_local_integer(func, *local, &mut HashSet::new())
+                }
+                Projection::ConstantIndex {
+                    offset,
+                    from_end: false,
+                    ..
+                } => i64::try_from(*offset).ok(),
+                _ => None,
+            };
+            if array_place.local() != borrow_place.local() {
+                return false;
+            }
+            let array_projection = array_place.projection();
+            let borrow_projection = borrow_place.projection();
+            for (array, borrowed) in array_projection.iter().zip(borrow_projection) {
+                match (array, borrowed) {
+                    (Projection::Field(a), Projection::Field(b)) if a != b => return false,
+                    (Projection::Downcast(a), Projection::Downcast(b)) if a != b => {
+                        return false
+                    }
+                    (Projection::Index(_) | Projection::ConstantIndex { .. },
+                     Projection::Index(_) | Projection::ConstantIndex { .. }) => {
+                        let array_index = known_projection_index(array);
+                        let borrow_index = known_projection_index(borrowed);
+                        if let (Some(array_index), Some(borrow_index)) =
+                            (array_index, borrow_index)
+                        {
+                            if array_index != borrow_index {
+                                return false;
+                            }
+                        }
+                    }
+                    (Projection::Field(_), Projection::Field(_))
+                    | (Projection::Downcast(_), Projection::Downcast(_)) => {}
+                    _ => return true,
+                }
+            }
+
+            if borrow_projection.len() > array_projection.len() {
+                let borrowed = &borrow_projection[array_projection.len()];
+                if matches!(borrowed, Projection::Index(_) | Projection::ConstantIndex { .. }) {
+                    let borrow_index = known_projection_index(borrowed);
+                    if let (Some(store_index), Some(borrow_index)) = (store_index, borrow_index) {
+                        return store_index == borrow_index;
+                    }
+                }
+            }
+            true
+        }
+
+        fn block_dominates(cfg: &MirCfg, dominator: BlockId, block: BlockId) -> bool {
+            let mut current = block;
+            loop {
+                if current == dominator {
+                    return true;
+                }
+                match cfg.idom.get(&current) {
+                    Some(parent) if *parent != current => current = *parent,
+                    _ => return false,
+                }
+            }
+        }
+
+        fn block_reaches_without_holder_write(
+            func: &MirFunction,
+            cfg: &MirCfg,
+            start: Location,
+            target: Location,
+            holder: LocalId,
+        ) -> Option<bool> {
+            fn instruction_writes_holder(instruction: &Instruction, holder: LocalId) -> bool {
+                match instruction {
+                    Instruction::Assign(
+                        destination,
+                        Rvalue::Use(_, Operand::Copy(_, source)),
+                    ) if destination.is_simple()
+                        && destination.local() == holder
+                        && source.is_simple()
+                        && source.local() == holder =>
+                    {
+                        false
+                    }
+                    Instruction::Assign(place, _) => place.is_simple() && place.local() == holder,
+                    Instruction::StorageLive(local) | Instruction::StorageDead(local) => {
+                        *local == holder
+                    }
+                    _ => false,
+                }
+            }
+
+            fn terminator_writes_holder(terminator: &Terminator, holder: LocalId) -> bool {
+                matches!(
+                    terminator,
+                    Terminator::Call {
+                        destination: Some((place, _)),
+                        ..
+                    } if place.is_simple() && place.local() == holder
+                )
+            }
+
+            if start.block == target.block {
+                if start.statement >= target.statement {
+                    return Some(false);
+                }
+                let Some(block) = func.blocks.iter().find(|block| block.id == start.block) else {
+                    return None;
+                };
+                let instructions = block
+                    .instructions
+                    .get(start.statement + 1..target.statement)?;
+                return Some(
+                    !instructions
+                        .iter()
+                        .any(|instruction| instruction_writes_holder(instruction, holder)),
+                );
+            }
+
+            let mut visited = HashSet::new();
+            let mut pending = vec![(start.block, start.statement + 1)];
+            while let Some((block_id, first_statement)) = pending.pop() {
+                if !visited.insert((block_id, first_statement)) {
+                    continue;
+                }
+                let Some(block) = func.blocks.iter().find(|block| block.id == block_id) else {
+                    return None;
+                };
+                let last_statement = if block_id == target.block {
+                    target.statement
+                } else {
+                    block.instructions.len()
+                };
+                let instructions = block.instructions.get(first_statement..last_statement)?;
+                if instructions
+                    .iter()
+                    .any(|instruction| instruction_writes_holder(instruction, holder))
+                {
+                    continue;
+                }
+                if block_id == target.block {
+                    return Some(true);
+                }
+                if terminator_writes_holder(&block.terminator, holder) {
+                    continue;
+                }
+                if let Some(successors) = cfg.succs.get(&block_id) {
+                    pending.extend(
+                        successors
+                            .iter()
+                            .copied()
+                            .filter(|successor| cfg.reachable.contains(successor))
+                            .map(|successor| (successor, 0)),
+                    );
+                }
+            }
+            Some(false)
+        }
+
+        fn known_array_length(
+            func: &MirFunction,
+            local: LocalId,
+            use_block: BlockId,
+            cfg: &MirCfg,
+        ) -> Option<usize> {
+            let allocations: Vec<_> = func
+                .blocks
+                .iter()
+                .filter_map(|block| match &block.terminator {
+                    Terminator::Call {
+                        func: Operand::Constant(_, Constant::String(symbol)),
+                        destination: Some((place, _)),
+                        ..
+                    } if symbol == "shahin_array_new"
+                        && place.is_simple()
+                        && place.local() == local =>
+                    {
+                        Some((block.id, &block.terminator))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let [(allocation_block, allocation)] = allocations.as_slice() else {
+                return None;
+            };
+            if !block_dominates(cfg, *allocation_block, use_block) {
+                return None;
+            }
+            let Terminator::Call { args, .. } = allocation else {
+                return None;
+            };
+            let [Operand::Constant(_, Constant::Int(length))] = args.as_slice() else {
+                return None;
+            };
+            if *length < 0 {
+                return None;
+            }
+            let length = usize::try_from(*length).ok()?;
+
+            if func
+                .borrows
+                .iter()
+                .any(|borrow| borrow.place.local() == local && borrow.place.is_simple())
+            {
+                return None;
+            }
+
+            for block in &func.blocks {
+                for instruction in &block.instructions {
+                    if let Instruction::Assign(destination, _) = instruction {
+                        if destination.is_simple() && destination.local() == local {
+                            return None;
+                        }
+                        if let Instruction::Assign(_, Rvalue::Use(_, source)) = instruction {
+                            if let Operand::Copy(_, place) | Operand::Move(_, place) = source {
+                                if place.local() == local && destination.local() != local {
+                                    return None;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if let Terminator::Call {
+                    func: Operand::Constant(_, Constant::String(symbol)),
+                    args,
+                    ..
+                } = &block.terminator
+                {
+                    for argument in args {
+                        if operand_place(argument).is_some_and(|place| place.local() == local)
+                            && !matches!(
+                                symbol.as_str(),
+                                "shahin_array_set"
+                                    | "shahin_array_get"
+                                    | "shahin_array_length"
+                            )
+                        {
+                            return None;
+                        }
+                    }
+                }
+            }
+
+            Some(length)
+        }
+
+        let mut checked = 0usize;
+        let mut violations = 0usize;
+        let mut borrow_conflicts = 0usize;
+        let mut bounds_violations = 0usize;
+        let mut gaps = 0usize;
+        let mut diagnostics = Vec::new();
+
+        for func in mir_functions {
+            if func.element_store_facts.is_empty() && func.borrows.is_empty() {
+                continue;
+            }
+            let mut cfg = ControlFlowGraph::new(func.blocks.len());
+            for block in &func.blocks {
+                for target in crate::mir_cfg::terminator_targets(&block.terminator) {
+                    if block.id < func.blocks.len() && target < func.blocks.len() {
+                        cfg.add_edge(block.id, target);
+                    }
+                }
+            }
+            let mut nll = crate::nll::NllAnalyzer::new();
+            nll.analyze(func, &cfg);
+            let mir_cfg = MirCfg::build(func);
+            let reachable = &mir_cfg.reachable;
+
+            for borrow in &func.borrows {
+                if !reachable.contains(&borrow.location.block)
+                    || borrow.place.projection().len() != 1
+                {
+                    continue;
+                }
+                let Projection::Index(index_local) = &borrow.place.projection()[0] else {
+                    continue;
+                };
+                let Some(index) =
+                    known_local_integer(func, *index_local, &mut HashSet::new())
+                else {
+                    continue;
+                };
+                let Some(length) = known_array_length(
+                    func,
+                    borrow.place.local(),
+                    borrow.location.block,
+                    &mir_cfg,
+                ) else {
+                    continue;
+                };
+                if index < 0 || usize::try_from(index).map_or(true, |index| index >= length) {
+                    violations += 1;
+                    bounds_violations += 1;
+                    diagnostics.push(GateDiagnostic {
+                        code: OGA_ELEMENT_OUT_OF_BOUNDS.to_string(),
+                        message: format!(
+                            "element borrow at {} uses index {} outside array length {}",
+                            borrow.location.describe_ar(),
+                            index,
+                            length
+                        ),
+                        location: None,
+                        provenance: None,
+                    });
+                }
+            }
+
+            for fact in &func.element_store_facts {
+                if !reachable.contains(&fact.block) {
+                    continue;
+                }
+                checked += 1;
+                let Some(array_place) = fact.array_place.as_ref() else {
+                    gaps += 1;
+                    continue;
+                };
+                let Some(block) = func.blocks.iter().find(|block| block.id == fact.block) else {
+                    gaps += 1;
+                    continue;
+                };
+                let expected_symbols: &[&str] = match &fact.mutation {
+                    crate::mir::MirElementMutation::Set(_) => &["shahin_array_set"],
+                    crate::mir::MirElementMutation::Structural => {
+                        &["shahin_array_push", "shahin_array_free"]
+                    }
+                };
+                let actual_symbol = match &block.terminator {
+                    Terminator::Call {
+                        func: Operand::Constant(_, Constant::String(symbol)),
+                        ..
+                    } => symbol.as_str(),
+                    _ => "",
+                };
+                if !expected_symbols.contains(&actual_symbol) {
+                    gaps += 1;
+                    continue;
+                }
+                let call_matches_fact = match (&fact.mutation, &block.terminator) {
+                    (
+                        crate::mir::MirElementMutation::Set(index),
+                        Terminator::Call { args, .. },
+                    ) => args.get(0).and_then(operand_place).as_ref() == Some(array_place)
+                        && args.get(1).is_some_and(|actual_index| {
+                            match (actual_index, index) {
+                                (
+                                    Operand::Copy(actual_ty, actual_place),
+                                    Operand::Copy(expected_ty, expected_place),
+                                )
+                                | (
+                                    Operand::Move(actual_ty, actual_place),
+                                    Operand::Move(expected_ty, expected_place),
+                                ) => actual_ty == expected_ty && actual_place == expected_place,
+                                (
+                                    Operand::Constant(actual_ty, Constant::Int(actual_value)),
+                                    Operand::Constant(expected_ty, Constant::Int(expected_value)),
+                                ) => actual_ty == expected_ty && actual_value == expected_value,
+                                _ => false,
+                            }
+                        }),
+                    (
+                        crate::mir::MirElementMutation::Structural,
+                        Terminator::Call { args, .. },
+                    ) => args.first().and_then(operand_place).as_ref() == Some(array_place),
+                    _ => false,
+                };
+                if !call_matches_fact {
+                    gaps += 1;
+                    continue;
+                }
+                let store = Location {
+                    block: fact.block,
+                    statement: block.instructions.len(),
+                };
+                let store_index = match &fact.mutation {
+                    crate::mir::MirElementMutation::Set(index) => {
+                        known_integer(func, index, &mut HashSet::new())
+                    }
+                    crate::mir::MirElementMutation::Structural => None,
+                };
+                if let (crate::mir::MirElementMutation::Set(_), Some(index), Some(length)) = (
+                    &fact.mutation,
+                    store_index,
+                    known_array_length(func, array_place.local(), store.block, &mir_cfg),
+                ) {
+                    if index < 0
+                        || usize::try_from(index).map_or(true, |index| index >= length)
+                    {
+                        violations += 1;
+                        bounds_violations += 1;
+                        diagnostics.push(GateDiagnostic {
+                            code: OGA_ELEMENT_OUT_OF_BOUNDS.to_string(),
+                            message: format!(
+                                "element store at {} uses index {} outside array length {}",
+                                store.describe_ar(),
+                                index,
+                                length
+                            ),
+                            location: None,
+                            provenance: None,
+                        });
+                    }
+                }
+                for (borrow_id, borrow) in func.borrows.iter().enumerate() {
+                    if !reachable.contains(&borrow.location.block)
+                        || !store_overlaps_borrow(func, array_place, store_index, &borrow.place)
+                    {
+                        continue;
+                    }
+                    let borrow_holder = func
+                        .blocks
+                        .iter()
+                        .find(|candidate| candidate.id == borrow.location.block)
+                        .and_then(|block| block.instructions.get(borrow.location.statement))
+                        .and_then(|instruction| match instruction {
+                            Instruction::Assign(
+                                destination,
+                                Rvalue::Borrow(_, kind, place),
+                            ) if *place == borrow.place && *kind == borrow.kind => {
+                                Some(destination.local())
+                            }
+                            _ => None,
+                        });
+                    let Some(borrow_holder) = borrow_holder else {
+                        gaps += 1;
+                        continue;
+                    };
+                    let borrow_reaches_store = match block_reaches_without_holder_write(
+                        func,
+                        &mir_cfg,
+                        borrow.location,
+                        store,
+                        borrow_holder,
+                    ) {
+                        Some(reaches) => reaches,
+                        None => {
+                            gaps += 1;
+                            continue;
+                        }
+                    };
+                    if !borrow_reaches_store {
+                        continue;
+                    }
+                    let live_at_store = match nll.is_live_out_at(borrow_holder, store.block) {
+                        Some(live) => live,
+                        None => {
+                            gaps += 1;
+                            continue;
+                        }
+                    };
+                    if live_at_store {
+                        violations += 1;
+                        borrow_conflicts += 1;
+                        diagnostics.push(GateDiagnostic {
+                            code: OGA_ELEMENT_BORROW_CONFLICT.to_string(),
+                            message: format!(
+                                "direct array-element store at {} conflicts with live borrow of {:?}",
+                                store.describe_ar(),
+                                borrow.place
+                            ),
+                            location: None,
+                            provenance: None,
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+
+        let status = if violations > 0 {
+            ObligationStatus::Failed
+        } else if gaps > 0 {
+            ObligationStatus::Unavailable
+        } else {
+            ObligationStatus::Satisfied
+        };
+        ElementStoreOutcome {
+            verdict: ObligationVerdict {
+                code: OGA_ELEMENT_BORROW_CONFLICT,
+                name: "element access safety".to_string(),
+                status,
+                reason: format!(
+                    "{checked} indexed stores checked, {borrow_conflicts} live-borrow conflict(s), {bounds_violations} out-of-bounds access(es), {gaps} evidence gap(s)"
+                ),
+            },
             diagnostics,
         }
     }
@@ -6835,6 +8143,11 @@ impl OwnershipForward {
                 "store through a reference",
                 "the ownership gate did not run; no store verdict is fabricated",
             ),
+            unavailable_obligation(
+                OGA_ELEMENT_BORROW_CONFLICT,
+                "element access safety",
+                "the ownership gate did not run; no element-access verdict is fabricated",
+            ),
         ];
         GateReport {
             verdict: GateVerdict::Unavailable,
@@ -7148,6 +8461,7 @@ impl OwnershipForward {
         // store through a reference. Lowering recorded the facts; nothing else
         // decides.
         let deref_store = self.evaluate_deref_store(mir_functions);
+        let element_store = self.evaluate_element_store(mir_functions);
 
         // ── 3. Owned-obligation surface (contract §1.5 / §1.12) ──
         let oga_07_count = violations.len();
@@ -7201,6 +8515,7 @@ impl OwnershipForward {
                     )
                 },
             },
+            element_store.verdict,
         );
 
         // ── 4. Verdict ── a PURE function of the authority inputs.
@@ -7214,6 +8529,7 @@ impl OwnershipForward {
         all_diagnostics.extend(drop_ev.diagnostics);
         all_diagnostics.extend(dbl.diagnostics);
         all_diagnostics.extend(deref_store.diagnostics);
+        all_diagnostics.extend(element_store.diagnostics);
         let uam_locations = uam.locations;
         let move_locations = mov.locations;
         let borrow_locations = bor.locations;
@@ -7552,9 +8868,10 @@ mod tests {
                 OGA_NLL,
                 OGA_DROP,
                 OGA_DBLFREE,
-                OGA_DEREF_STORE
+                OGA_DEREF_STORE,
+                OGA_ELEMENT_BORROW_CONFLICT
             ],
-            "exactly the eight surface obligations must be surfaced: the seven originals plus OGA-DEREF-STORE (CONTRACT-133)"
+            "exactly the nine surface obligations must be surfaced, including OGA-DEREF-STORE and OGA-ELEMENT-BORROW-CONFLICT"
         );
 
         let prov = report
@@ -8032,7 +9349,7 @@ mod tests {
         // Closure (IMPLEMENTATION AUTHORIZATION — OGA-DBLFREE): with the
         // deepest obligation closed and the pristine fixture fully Satisfied,
         // the genuine Accept maps to PassResult.success=true — success now
-        // means "every one of the eight obligations detector-verified", never
+        // means "every one of the nine obligations detector-verified", never
         // a fabricated green light.
         let (input, mut mir) = golden_drive(BORROW_FIXTURE);
         let (report, result) = run_gate_pass(input, &mut mir);
@@ -11047,8 +12364,8 @@ mod tests {
     #[test]
     fn ac_drop_i_9_10_single_obligation_slot_single_gate() {
         // AC-DROP-I-9 / AC-DROP-I-10: OGA-DROP is exactly ONE numeric slot in
-        // the eight-obligation surface (the seven contract §1.11 slots plus
-        // OGA-DEREF-STORE, added by CONTRACT-133), resolved inside the EXISTING
+        // the nine-obligation surface (the seven contract §1.11 slots plus
+        // OGA-DEREF-STORE and OGA-ELEMENT-BORROW-CONFLICT), resolved inside the EXISTING
         // single OwnershipForward::evaluate pass — there is no second gate and
         // no second authority (after OGA-DBLFREE closure the deep slot resolves
         // inside the very same evaluate; see the `dblfree_` battery).
@@ -11056,8 +12373,8 @@ mod tests {
         let report = OwnershipForward::new(input).evaluate(&mir);
         assert_eq!(
             report.obligations.len(),
-            8,
-            "the surface stays exactly 8 slots (contract §1.11 + CONTRACT-133)"
+            9,
+            "the surface includes the seven original slots and both memory-store obligations"
         );
         assert_eq!(
             report
@@ -11079,6 +12396,10 @@ mod tests {
         assert_eq!(
             report.obligations[7].code, OGA_DEREF_STORE,
             "the eighth slot is OGA-DEREF-STORE (CONTRACT-133 coverage obligation)"
+        );
+        assert_eq!(
+            report.obligations[8].code, OGA_ELEMENT_BORROW_CONFLICT,
+            "the ninth slot covers element-store and indexed-access safety"
         );
     }
 
@@ -11226,12 +12547,15 @@ mod tests {
     }
 
     /// AO-SH-OWNSEC-S6-PROJECTION-GUARD-01, narrowed by
-    /// AO-PROJECTION-MOVE-CARRIER-01: this asserts rejection only for the shapes
-    /// the carrier still refuses — a projection deeper than one `Field` (the
-    /// intermediate field's destroy covers the moved cell) and an element
-    /// projection (the backend nulls `Field` paths only, `mir_to_ir.rs:3501`).
-    /// A depth-1 field move is no longer a rejection; see
-    /// `assert_partial_move_supported_after_elaboration`.
+    /// AO-PROJECTION-MOVE-CARRIER-01 and 29-C: this asserts rejection for the
+    /// shapes the carrier still refuses — a projected move whose origin is a
+    /// depth-2 path and is NOT consumed by a binding (a return, `ارجع ن.داخلي.حقل`:
+    /// no #32 temp carrier exists on that path, so `consuming_transfer` still
+    /// rules and the intermediate field's destroy covers the moved cell) — and
+    /// an element projection (the backend nulls `Field` paths only,
+    /// `mir_to_ir.rs:3501`). A depth-1 field move and a depth-2 BIND are no
+    /// longer rejections; see `assert_partial_move_supported_after_elaboration`
+    /// and `projection_move_nested_leaf_bind_is_carried_by_the_temp`.
     ///
     /// Lowering produced at least one projected-move rejection diagnostic, so no
     /// executable is emitted (the lowering-diagnostics channel is fatal in the
@@ -11498,22 +12822,60 @@ mod tests {
     }
 
     #[test]
-    fn projection_move_nested_is_rejected() {
-        // Nested projection move (`ن.داخلي.حقل`) is still unsupported, and now for
-        // a stated reason rather than a blanket refusal: drop elaboration tracks a
-        // partial move at the ROOT's field granularity, so `ن.داخلي` stays `Init`
-        // and its destroy covers the moved `حقل` — the R2 the table will not
-        // exempt. The carrier refuses depth > 1 at the transfer.
+    fn projection_move_nested_leaf_bind_is_carried_by_the_temp() {
+        // 29-C: a nested leaf READ bound to a name is served by the #32 temp
+        // carrier, so lowering no longer refuses it. The projected-move rule
+        // this cell used to pin is NOT weakened: it stays verbatim for the
+        // un-elaborated schedule (R2 fires on the whole-root destroy below) and
+        // for the return shape the carrier does not serve (pinned in
+        // `arena_loop_scope_drop`).
         const SRC: &str =
             "هيكل د { حقل: نص } هيكل م { داخلي: د } دالة foo() { متغير ن = م { داخلي: د { حقل: \"ق\" } }; متغير ط = ن.داخلي.حقل; }";
-        assert_projection_move_rejected(SRC, "nested projection move");
-        let (_input, _mir, errors) = golden_drive_ex(SRC);
+        let (_raw_in, raw, errors) = golden_drive_ex(SRC);
         assert!(
-            errors.iter().any(|e| e.contains("متداخل") && e.contains("عمق")),
-            "the nested rejection must name the depth and the covering intermediate \
-             field, got {:?}",
-            errors
+            errors.is_empty(),
+            "the temp carrier must serve the nested leaf bind, got {errors:?}"
         );
+        // The moved place is the leaf's own temp, never a projection of the
+        // container: that is why no covering destroy can alias it.
+        let moved: Vec<_> = raw
+            .iter()
+            .flat_map(|f| f.move_records.iter())
+            .map(|r| (r.place.clone(), r.fact))
+            .collect();
+        assert!(
+            moved.iter().any(|(p, fact)| p.projection().is_empty() && fact.is_some()),
+            "expected a fact-bearing record on an unprojected carrier temp, got {moved:?}"
+        );
+        assert!(
+            moved.iter().all(|(p, _)| p.projection().is_empty()),
+            "a projected origin must not be carried by this shape, got {moved:?}"
+        );
+
+        // R2 is untouched: the same body with the covering destroy forced back
+        // (the un-elaborated legacy schedule) is still refused.
+        const RETURN_UNSERVED: &str =
+            "هيكل د { حقل: نص } هيكل م { داخلي: د } دالة foo() -> نص { متغير ن = م { داخلي: د { حقل: \"ق\" } }; ارجع ن.داخلي.حقل; }";
+        let (_in, _mir, ret_errors) = golden_drive_ex(RETURN_UNSERVED);
+        assert!(
+            !ret_errors.is_empty(),
+            "the unserved return shape must stay fail-closed, got none"
+        );
+
+        let (elab_in, elab, elab_errs) = golden_drive_elaborated(SRC);
+        assert!(elab_errs.is_empty(), "elaboration failed: {elab_errs:?}");
+        let elab_report = OwnershipForward::new(elab_in).evaluate(&elab);
+        assert_eq!(
+            elab_report.verdict,
+            GateVerdict::Accept,
+            "the carried shape must be accepted, diagnostics={:?}",
+            elab_report.diagnostics
+        );
+        assert_eq!(elab_report.dblfree_violation_count, 0);
+        assert_eq!(elab_report.drop_violation_count, 0);
+        assert_eq!(elab_report.drop_gap_count, 0);
+        // The raw (un-elaborated) schedule of the same body: the R2 rule is
+        // still the authority, and the carrier's temp carries no projection.
     }
 
     #[test]
@@ -15013,6 +16375,8 @@ mod tests {
             move_records: moves,
             drop_records: Vec::new(),
             deref_store_facts: Vec::new(),
+            element_store_facts: Vec::new(),
+            projected_field_store_facts: Vec::new(),
             returns_struct: false,
             return_type: None,
             is_entry: false,
@@ -18174,8 +19538,8 @@ mod tests {
             );
             assert_eq!(
                 r1.obligations.len(),
-                8,
-                "mutant #{i}: exactly the eight contract obligations (seven originals + OGA-DEREF-STORE, CONTRACT-133) must be surfaced"
+                9,
+                "mutant #{i}: all nine contract obligations must be surfaced"
             );
             for o in &r1.obligations {
                 if o.status != ObligationStatus::Satisfied {

@@ -570,14 +570,28 @@ impl<'a> Parser<'a> {
                     } else {
                         break;
                     }
-                }
-                if self.peek_token_is(Token::Gt) {
-                    self.next_token(); // consume >
-                    break;
-                } else if self.peek_token_is(Token::Comma) {
-                    self.next_token(); // consume comma before continue (so loop's next_token gets the param name)
-                    continue;
                 } else {
+                    // #170 (AO-PARSER-RESERVED-GENERIC-SILENT-DROP-01): a reserved
+                    // keyword inside the parameter list used to fall through to the
+                    // delimiter branch below and vanish, producing a "valid"
+                    // declaration with a truncated parameter list (measured:
+                    // `دالة زوج<ت، ك>(أ: ت) -> ت` parsed with ZERO errors and `ك`
+                    // simply disappeared). A type-parameter name is an identifier;
+                    // anything else is a hard syntax error. The wording avoids the
+                    // bound-separator phrases (`فاصل`/`قيود`) that the impl path
+                    // treats as the recoverable "return empty params" signal.
+                    self.push_error(format!(
+                        "خطأ نحوي: اسم معامل النوع يجب أن يكون معرّفاً صالحاً، ووجدنا {:?}. الكلمات المحجوزة (مثل 'ك') لا تصلح معاملات أنواع",
+                        self.cur_token
+                    ));
+                    // Skip to the closing delimiter so the caller resumes on the
+                    // declaration itself instead of cascading on the bad token.
+                    while !matches!(self.cur_token, Token::Gt | Token::Shr | Token::EOF) {
+                        self.next_token();
+                    }
+                    if matches!(self.cur_token, Token::Gt) {
+                        self.next_token();
+                    }
                     break;
                 }
             }

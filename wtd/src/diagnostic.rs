@@ -549,6 +549,22 @@ pub mod error_codes {
     /// integer 0 -- both compiled without a diagnostic. This barrier is fatal:
     /// `--force` must not turn a missing place into an artifact.
     pub const MIR_UNSUPPORTED_BORROW_PLACE: ErrorCode = ErrorCode::mir(9);
+    /// `AO-LEGACY-OPTION-INSTANCE-UNRESOLVED-01`: a builtin `خيار<T>` /
+    /// `نتيجه<T, E>` value reached lowering without a concrete instance.
+    ///
+    /// The canonical layout is `{ payload…, i1 tag }`; its width and field
+    /// types come from the instance, so a value whose payload type cannot be
+    /// named has no honest representation. Guessing one (the old `{ i64, i64 }`
+    /// fallback or a bare `enum_<base>`) writes a layout the binding was not
+    /// declared with — an ABI-level miscompile, not a cosmetic gap. Fatal:
+    /// `--force` must not turn an unknown layout into an artifact.
+    pub const MIR_UNSUPPORTED_OPTION_INSTANCE: ErrorCode = ErrorCode::mir(10);
+    /// `AO-LEGACY-IFLET-PATTERN-UNSUPPORTED-01`: `اذا دع <pattern> = …` whose
+    /// pattern is not a plain binding. Served legacy MIR binds exactly one
+    /// payload slot, so a destructuring pattern cannot be honoured; before this
+    /// code the pattern was ignored and the body ran with the whole aggregate
+    /// bound to the name (or with no binding at all).
+    pub const MIR_UNSUPPORTED_IF_LET_PATTERN: ErrorCode = ErrorCode::mir(11);
 
     // Backend errors (E5000-E5999)
     pub const BACKEND_LLVM_ERROR: ErrorCode = ErrorCode::backend(1);

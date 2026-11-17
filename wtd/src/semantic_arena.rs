@@ -416,6 +416,17 @@ pub const POINTER_KEYWORD: &str = "مؤشر";
 /// The raw-pointer type keyword `رمز` (U+0631, U+0645, U+0632).
 pub const RAW_POINTER_KEYWORD: &str = "رمز";
 
+/// #171 (AO-ARENA-BODY-BINDING-UNDIAGNOSED-01): the *shape* a body operator
+/// imposes on an inferred parameter's typevar when the other operand is a
+/// concrete type. Deliberately a category, not an exact type: `عدد + α`
+/// requires α to be numeric (`عدد + عشري` stays legal), while `نص + α` under
+/// the documented concat exemption requires α to be `نص`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum InferredBinding {
+    Numeric,
+    Str,
+}
+
 pub struct SemanticArena {
     /// All scopes in the program.
     pub scopes: Vec<Scope>,
@@ -684,6 +695,12 @@ pub struct SemanticArena {
     // Keyed by function name string (pool_str) to avoid SymbolId type confusion.
     pub(crate) inferred_equalities: HashMap<String, Vec<(usize, usize)>>,
     pub(crate) inferred_return_typevar: HashMap<String, usize>,
+    /// #171 (AO-ARENA-BODY-BINDING-UNDIAGNOSED-01): mixed annotated/inferred
+    /// signatures. A concrete operand binds an inferred parameter's typevar
+    /// through the body operator (`دالة مزيج(س: عدد، ص) { ارجع س + ص }` forces
+    /// αص to be numeric). Equality alone cannot express this, so the shape of
+    /// the binding is recorded per function and enforced at the call site.
+    pub(crate) inferred_bindings: HashMap<String, Vec<(usize, InferredBinding)>>,
 
     // Internal state during traversal
     scope_stack: Vec<ScopeId>,
@@ -812,6 +829,7 @@ impl SemanticArena {
             canonical_type_bounds: HashMap::new(),
             inferred_equalities: HashMap::new(),
             inferred_return_typevar: HashMap::new(),
+            inferred_bindings: HashMap::new(),
             scope_stack: vec![global_scope],
             current_scope: global_scope,
             next_type_var: 0,
@@ -6029,6 +6047,14 @@ impl SemanticArena {
             Node::Identifier { name, span, .. } => Some((*name, *span)),
             Node::FieldAccess { object, .. } => Self::root_symbol_of_place(arena, *object),
             Node::IndexExpression { left, .. } => Self::root_symbol_of_place(arena, *left),
+            // #29-A: a struct literal lowered into an anonymous temporary is
+            // consumed whole by its host (struct field / binding). Its identity
+            // is the literal itself — name of the constructed struct, span of
+            // the literal — so the fact is anchored to source evidence, never
+            // to a fabricated place. Only owning aggregate types reach the
+            // recording door (`classify()` rejects Copy), and the carrier flips
+            // there iff this fact exists.
+            Node::StructLiteral { name, span, .. } => Some((*name, *span)),
             _ => None,
         }
     }
@@ -6112,12 +6138,19 @@ impl SemanticArena {
         }
         match arena.get(node) {
             Node::LetStatement { value, .. } => {
-                self.maybe_record_move_fact(
-                    arena,
-                    crate::ownership_gate::MoveTransferClass::Bind,
-                    *value,
-                    node,
-                );
+                // #29-A: a struct literal initialising a binding is built in
+                // the binding's own slot (in-place), so the carrier emits no
+                // move there. Recording a Bind fact for it would promise a
+                // transfer that never happens (`OGA-UAM-FALSE-COPY`). Literal
+                // sources are transfer candidates only at struct-field hosts.
+                if !matches!(arena.get(*value), Node::StructLiteral { .. }) {
+                    self.maybe_record_move_fact(
+                        arena,
+                        crate::ownership_gate::MoveTransferClass::Bind,
+                        *value,
+                        node,
+                    );
+                }
             }
             Node::InfixExpression {
                 left,
@@ -6881,6 +6914,18 @@ impl SemanticArena {
             }
             self.walk_ast_expression(inf.left.as_ref(), scopes, next_id);
             self.walk_ast_expression(inf.right.as_ref(), scopes, next_id);
+            return;
+        }
+        // #29-B: an array literal's ELEMENTS own their payloads just as a
+        // struct literal's fields do, and a nested struct literal inside them
+        // is a transfer host for its own fields. The walk never descended into
+        // `elements`, so those literals minted no fact and the carrier's move
+        // had no evidence channel (`OGA-UAM-UNRESOLVED`). Visiting only: the
+        // array owns its elements, so the element itself is not a host.
+        if let Some(al) = any.downcast_ref::<crate::ast::ArrayLiteral>() {
+            for element in &al.elements {
+                self.walk_ast_expression(element.as_ref(), scopes, next_id);
+            }
             return;
         }
         if let Some(sl) = any.downcast_ref::<crate::ast::StructLiteral>() {
@@ -8473,6 +8518,8 @@ impl ArenaVisitor for SemanticArena {
                 }
                 // Walk body subtree to find `+` equalities and return type
                 let mut equalities: Vec<(usize, usize)> = Vec::new();
+                // #171: concrete-operand bindings for mixed signatures.
+                let mut bindings: Vec<(usize, InferredBinding)> = Vec::new();
                 let mut return_vid: Option<usize> = None;
                 let mut stack: Vec<NodeId> = vec![body];
                 let mut visited: HashSet<NodeId> = HashSet::new();
@@ -8553,6 +8600,44 @@ impl ArenaVisitor for SemanticArena {
                                     }
                                 }
                             }
+                            // #171 (AO-ARENA-BODY-BINDING-UNDIAGNOSED-01):
+                            // when only ONE operand is an inferred parameter and
+                            // the other carries a concrete type, the operator
+                            // binds that parameter's typevar to the operand's
+                            // shape. `س: عدد` with `س + ص` therefore forces αص to
+                            // be numeric; a call supplying `نص` for ص is a body
+                            // conflict, not a legal specialisation. The equality
+                            // axis above cannot express this because the concrete
+                            // side has no typevar to equate.
+                            for (param_node, other_node) in [(*left, *right), (*right, *left)] {
+                                let Node::Identifier { name: pn, .. } = arena.get(param_node) else {
+                                    continue;
+                                };
+                                let Some(&vid) = param_map.get(pn) else {
+                                    continue;
+                                };
+                                let Some(other_kind) = self.node_types.get(&other_node).cloned()
+                                else {
+                                    continue;
+                                };
+                                let shape = match other_kind {
+                                    // `+` is the only concat-capable operator in
+                                    // the operator set here (mirrors the arena
+                                    // walk's Str+Str exemption).
+                                    ArenaTypeKind::Str if op == "+" => {
+                                        Some(InferredBinding::Str)
+                                    }
+                                    kind if kind.is_numeric() => {
+                                        Some(InferredBinding::Numeric)
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(shape) = shape {
+                                    if !bindings.contains(&(vid, shape)) {
+                                        bindings.push((vid, shape));
+                                    }
+                                }
+                            }
                             stack.push(*left);
                             stack.push(*right);
                         }
@@ -8590,6 +8675,10 @@ impl ArenaVisitor for SemanticArena {
                 if !equalities.is_empty() {
                     self.inferred_equalities
                         .insert(self.pool_str(name).to_string(), equalities);
+                }
+                if !bindings.is_empty() {
+                    self.inferred_bindings
+                        .insert(self.pool_str(name).to_string(), bindings);
                 }
                 if let Some(rv) = return_vid {
                     self.inferred_return_typevar
@@ -10872,6 +10961,61 @@ impl ArenaVisitor for SemanticArena {
                                                         break;
                                                     }
                                                 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            // #171 (AO-ARENA-BODY-BINDING-UNDIAGNOSED-01):
+                            // enforce the concrete-operand bindings collected
+                            // from the body. A call whose substituted type has
+                            // the wrong shape for the body operator is the same
+                            // class of rejection as the equality conflict above:
+                            // diagnosed as تعارض, never instantiated.
+                            if !violates_constraint {
+                                if let Some(bindings) = self.inferred_bindings.get(&fn_name_str) {
+                                    if let Some(infos) = self.generic_functions.get(&fn_name_str)
+                                    {
+                                        for (vid, shape) in bindings {
+                                            let Some(info) =
+                                                infos.iter().find(|i| &i.type_var == vid)
+                                            else {
+                                                continue;
+                                            };
+                                            let Some((_, at)) = param_map
+                                                .iter()
+                                                .find(|(n, _)| n == &info.name)
+                                            else {
+                                                continue;
+                                            };
+                                            let accepts = match shape {
+                                                InferredBinding::Numeric => matches!(
+                                                    at.as_str(),
+                                                    "عدد"
+                                                        | "صحيح32"
+                                                        | "صحيح64"
+                                                        | "عائم"
+                                                        | "عائم32"
+                                                        | "عائم64"
+                                                ),
+                                                InferredBinding::Str => matches!(
+                                                    at.as_str(),
+                                                    "نص" | "Str" | "String"
+                                                ),
+                                            };
+                                            if !accepts {
+                                                let expected = match shape {
+                                                    InferredBinding::Numeric => "نوعاً عددياً",
+                                                    InferredBinding::Str => "نصاً",
+                                                };
+                                                let msg = format!(
+                                                    "تعارض أنواع لاستدعاء '{}': المعامل '{}' حل إلى {} بينما عملية الجسم مع نوع صريح تتطلب {}",
+                                                    fn_name_str, info.name, at, expected
+                                                );
+                                                self.error(msg, Some(id));
+                                                self.generic_soundness_failed = true;
+                                                violates_constraint = true;
+                                                break;
                                             }
                                         }
                                     }

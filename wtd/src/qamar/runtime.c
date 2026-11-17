@@ -629,6 +629,38 @@ static int shahin_array_index_is_valid(const ShahinArray* arr, int64_t index) {
     return 1;
 }
 
+static int shahin_array_report_null_argument(
+    const void* value,
+    const char* operation,
+    const char* argument
+) {
+    if (value != NULL) {
+        return 1;
+    }
+    fprintf(stderr, "Error: %s requires a non-null %s\n", operation, argument);
+    fflush(stderr);
+    return 0;
+}
+
+static void shahin_array_require_nonnull(
+    const void* value,
+    const char* operation,
+    const char* argument
+) {
+    if (!shahin_array_report_null_argument(value, operation, argument)) abort();
+}
+
+static void shahin_array_require_well_formed(
+    const ShahinArray* array,
+    const char* operation
+) {
+    if (!shahin_array_is_well_formed(array)) {
+        fprintf(stderr, "Error: %s received an invalid array descriptor\n", operation);
+        fflush(stderr);
+        abort();
+    }
+}
+
 // Typed array operations — B.2 ABI
 // These are the authoritative array primitives. The compiler generates calls
 // to these based on ShahinType::Array(elem_type). The runtime does NOT need
@@ -637,8 +669,14 @@ static int shahin_array_index_is_valid(const ShahinArray* arr, int64_t index) {
 // Create a typed array with given count and element size.
 // Returns a ShahinArray* (cast to void* for C ABI).
 void* shahin_array_new_typed(int64_t count, int64_t element_size) {
-    if (element_size <= 0) return NULL;
-    if (count < 0) count = 0;
+    if (element_size <= 0) {
+        fprintf(stderr, "Error: array element size must be positive\n");
+        return NULL;
+    }
+    if (count < 0) {
+        fprintf(stderr, "Error: array length cannot be negative\n");
+        return NULL;
+    }
     ShahinArray* arr = (ShahinArray*)malloc(sizeof(ShahinArray));
     if (!arr) return NULL;
     arr->length = count;
@@ -658,13 +696,15 @@ void* shahin_array_new_typed(int64_t count, int64_t element_size) {
 
 // Copy element at index into dst (raw memcpy, no type semantics).
 void shahin_array_copy_out(void* array, int64_t index, void* dst, int64_t elem_size) {
-    if (!array || !dst) return;
+    shahin_array_require_nonnull(array, "array copy-out", "array");
+    shahin_array_require_nonnull(dst, "array copy-out", "destination");
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_index_is_valid(arr, index)) return;
     if (elem_size != arr->element_size) {
         fprintf(stderr, "Error: array element size mismatch: expected %lld, got %lld\n",
                 (long long)arr->element_size, (long long)elem_size);
-        return;
+        fflush(stderr);
+        abort();
     }
     memmove(
         dst,
@@ -675,13 +715,15 @@ void shahin_array_copy_out(void* array, int64_t index, void* dst, int64_t elem_s
 
 // Copy from src into element at index (raw memcpy, no type semantics).
 void shahin_array_copy_in(void* array, int64_t index, const void* src, int64_t elem_size) {
-    if (!array || !src) return;
+    shahin_array_require_nonnull(array, "array copy-in", "array");
+    shahin_array_require_nonnull(src, "array copy-in", "source");
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_index_is_valid(arr, index)) return;
     if (elem_size != arr->element_size) {
         fprintf(stderr, "Error: array element size mismatch: expected %lld, got %lld\n",
                 (long long)arr->element_size, (long long)elem_size);
-        return;
+        fflush(stderr);
+        abort();
     }
     memmove(
         arr->data + (size_t)index * (size_t)arr->element_size,
@@ -692,20 +734,23 @@ void shahin_array_copy_in(void* array, int64_t index, const void* src, int64_t e
 
 // Push element by copying raw bytes. Grows capacity if needed.
 void* shahin_array_push_copy(void* array, const void* src, int64_t elem_size) {
-    if (!array || !src) return array;
+    if (!shahin_array_report_null_argument(array, "array push-copy", "array")
+        || !shahin_array_report_null_argument(src, "array push-copy", "source")) {
+        return NULL;
+    }
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_is_well_formed(arr)) {
         fprintf(stderr, "Error: invalid array descriptor\n");
-        return array;
+        return NULL;
     }
     if (elem_size != arr->element_size) {
         fprintf(stderr, "Error: array element size mismatch: expected %lld, got %lld\n",
                 (long long)arr->element_size, (long long)elem_size);
-        return array;
+        return NULL;
     }
     if (arr->length == INT64_MAX) {
         fprintf(stderr, "Error: array length overflow\n");
-        return array;
+        return NULL;
     }
 
     const void* copy_src = src;
@@ -714,7 +759,7 @@ void* shahin_array_push_copy(void* array, const void* src, int64_t elem_size) {
     size_t new_bytes;
     if (!shahin_array_buffer_size(arr->capacity, arr->element_size, &new_bytes)) {
         fprintf(stderr, "Error: array capacity overflow\n");
-        return array;
+        return NULL;
     }
 
     if (arr->length == arr->capacity) {
@@ -724,7 +769,7 @@ void* shahin_array_push_copy(void* array, const void* src, int64_t elem_size) {
         if (new_capacity <= arr->capacity
             || !shahin_array_buffer_size(new_capacity, arr->element_size, &new_bytes)) {
             fprintf(stderr, "Error: array capacity overflow\n");
-            return array;
+            return NULL;
         }
 
         size_t old_bytes = (size_t)arr->capacity * (size_t)arr->element_size;
@@ -733,19 +778,19 @@ void* shahin_array_push_copy(void* array, const void* src, int64_t elem_size) {
         if (old_bytes > UINTPTR_MAX - data_start
             || (uintptr_t)arr->element_size > UINTPTR_MAX - src_start) {
             fprintf(stderr, "Error: array push address range overflow\n");
-            return array;
+            return NULL;
         }
         uintptr_t data_end = data_start + old_bytes;
         uintptr_t src_end = src_start + (uintptr_t)arr->element_size;
         if (src_start < data_end && data_start < src_end) {
             if (src_start < data_start || src_end > data_end) {
                 fprintf(stderr, "Error: array push source overlaps an incomplete element\n");
-                return array;
+                return NULL;
             }
             aliased_src_copy = malloc((size_t)arr->element_size);
             if (!aliased_src_copy) {
                 fprintf(stderr, "Error: unable to preserve aliased array push source\n");
-                return array;
+                return NULL;
             }
             memcpy(aliased_src_copy, src, (size_t)arr->element_size);
             copy_src = aliased_src_copy;
@@ -757,7 +802,7 @@ void* shahin_array_push_copy(void* array, const void* src, int64_t elem_size) {
         if (!new_data) {
             track_allocation(old_data, (size_t)arr->capacity * (size_t)arr->element_size);
             free(aliased_src_copy);
-            return array;
+            return NULL;
         }
         arr->data = new_data;
         arr->capacity = new_capacity;
@@ -777,7 +822,10 @@ void* shahin_array_push_copy(void* array, const void* src, int64_t elem_size) {
 // Transfer one element into an array. `src` must point to a live value of
 // `elem_size` bytes; it is zeroed only after the append succeeds.
 int64_t shahin_array_push_move(void* array, void* src, int64_t elem_size) {
-    if (!array || !src) return 0;
+    if (!shahin_array_report_null_argument(array, "array push-move", "array")
+        || !shahin_array_report_null_argument(src, "array push-move", "source")) {
+        return 0;
+    }
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_is_well_formed(arr) || elem_size != arr->element_size) {
         fprintf(stderr, "Error: invalid array descriptor or element size mismatch\n");
@@ -845,7 +893,10 @@ int64_t shahin_array_replace_move(
     int64_t elem_size,
     void (*drop_element)(void*)
 ) {
-    if (!array || !src) return 0;
+    if (!shahin_array_report_null_argument(array, "array replace-move", "array")
+        || !shahin_array_report_null_argument(src, "array replace-move", "source")) {
+        return 0;
+    }
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_index_is_valid(arr, index) || elem_size != arr->element_size) {
         fprintf(stderr, "Error: invalid array descriptor or element size mismatch\n");
@@ -898,7 +949,10 @@ int64_t shahin_array_replace_move(
 
 // Move a slot out to an empty destination. The array slot is left zeroed.
 int64_t shahin_array_take(void* array, int64_t index, void* dst, int64_t elem_size) {
-    if (!array || !dst) return 0;
+    if (!shahin_array_report_null_argument(array, "array take", "array")
+        || !shahin_array_report_null_argument(dst, "array take", "destination")) {
+        return 0;
+    }
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_index_is_valid(arr, index) || elem_size != arr->element_size) {
         fprintf(stderr, "Error: invalid array descriptor or element size mismatch\n");
@@ -947,7 +1001,7 @@ int64_t shahin_array_remove_drop(
     int64_t elem_size,
     void (*drop_element)(void*)
 ) {
-    if (!array) return 0;
+    if (!shahin_array_report_null_argument(array, "array remove-drop", "array")) return 0;
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_index_is_valid(arr, index) || elem_size != arr->element_size) {
         fprintf(stderr, "Error: invalid array descriptor or element size mismatch\n");
@@ -971,29 +1025,23 @@ int64_t shahin_array_remove_drop(
 
 // Get array length (shared across all typed arrays)
 int64_t shahin_array_length(void* array) {
-    if (!array) return 0;
+    shahin_array_require_nonnull(array, "array length", "array");
     ShahinArray* arr = (ShahinArray*)array;
-    if (!shahin_array_is_well_formed(arr)) {
-        fprintf(stderr, "Error: invalid array descriptor\n");
-        return 0;
-    }
+    shahin_array_require_well_formed(arr, "array length");
     return arr->length;
 }
 
 // Get the byte size of one element (shared across all typed arrays)
 int64_t shahin_array_element_size(void* array) {
-    if (!array) return 0;
+    shahin_array_require_nonnull(array, "array element size", "array");
     ShahinArray* arr = (ShahinArray*)array;
-    if (!shahin_array_is_well_formed(arr)) {
-        fprintf(stderr, "Error: invalid array descriptor\n");
-        return 0;
-    }
+    shahin_array_require_well_formed(arr, "array element size");
     return arr->element_size;
 }
 
 // Get element pointer at index (returns pointer into data buffer, no copy)
 void* shahin_array_element_ptr(void* array, int64_t index) {
-    if (!array) return NULL;
+    shahin_array_require_nonnull(array, "array element access", "array");
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_index_is_valid(arr, index)) return NULL;
     return arr->data + (size_t)index * (size_t)arr->element_size;
@@ -1100,23 +1148,25 @@ void* shahin_array_new(int64_t size) {
 // Legacy void* array functions — operate on the new ShahinArray layout.
 // These are wrappers for backward compatibility; prefer typed primitives.
 void* shahin_array_get(void* array, int64_t index) {
-    if (!array) return NULL;
+    shahin_array_require_nonnull(array, "legacy array get", "array");
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_index_is_valid(arr, index)) return NULL;
     if (arr->element_size != (int64_t)sizeof(void*)) {
         fprintf(stderr, "Error: legacy array access requires pointer-sized elements\n");
-        return NULL;
+        fflush(stderr);
+        abort();
     }
     return *(void**)(arr->data + (size_t)index * (size_t)arr->element_size);
 }
 
 void shahin_array_set(void* array, int64_t index, void* value) {
-    if (!array) return;
+    shahin_array_require_nonnull(array, "legacy array set", "array");
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_index_is_valid(arr, index)) return;
     if (arr->element_size != (int64_t)sizeof(void*)) {
         fprintf(stderr, "Error: legacy array access requires pointer-sized elements\n");
-        return;
+        fflush(stderr);
+        abort();
     }
     *(void**)(arr->data + (size_t)index * (size_t)arr->element_size) = value;
 }
@@ -1152,30 +1202,35 @@ void* shahin_array_push(void* array, void* value) {
 // Create a new 2D array with given rows and columns
 // Returns: pointer to flat array storing int64_t values directly
 void* shahin_array2d_new(int64_t rows, int64_t cols) {
-    // Store: rows (int64), cols (int64), then flat data array of int64_t
+    if (rows <= 0 || cols <= 0 || rows > INT64_MAX / cols) {
+        fprintf(stderr, "Error: invalid or overflowing 2D array dimensions\n");
+        return NULL;
+    }
+
     int64_t total_size = rows * cols;
-    
     if (!check_size_safe(total_size)) {
         return NULL;
     }
-    
-    // Total: 2 int64 for metadata + rows*cols int64 for data
-    int64_t bytes_needed = (2 + total_size) * sizeof(int64_t);
-    void* ptr = malloc((size_t)bytes_needed);
-    
+
+    if ((uint64_t)total_size > (uint64_t)(SIZE_MAX / sizeof(int64_t)) - 2) {
+        fprintf(stderr, "Error: 2D array allocation size overflow\n");
+        return NULL;
+    }
+
+    size_t bytes_needed = ((size_t)total_size + 2) * sizeof(int64_t);
+    void* ptr = malloc(bytes_needed);
     if (ptr != NULL) {
-        track_allocation(ptr, (size_t)bytes_needed);
-        
-        // Store rows and cols at the beginning
+        track_allocation(ptr, bytes_needed);
         *(int64_t*)ptr = rows;
         *((int64_t*)ptr + 1) = cols;
-        
-        // Initialize all elements to 0
         int64_t* data = (int64_t*)((char*)ptr + sizeof(int64_t) * 2);
-        memset(data, 0, (size_t)(total_size * sizeof(int64_t)));
+        memset(data, 0, (size_t)total_size * sizeof(int64_t));
     }
-    
     return ptr;
+}
+
+static int shahin_array2d_dimensions_are_valid(int64_t rows, int64_t cols) {
+    return rows > 0 && cols > 0 && rows <= INT64_MAX / cols;
 }
 
 // Get element at [row, col] from 2D array
@@ -1187,14 +1242,13 @@ int64_t shahin_array2d_get(void* array2d, int64_t row, int64_t col) {
     }
     int64_t rows = *(int64_t*)array2d;
     int64_t cols = *((int64_t*)array2d + 1);
-    
-    if (row < 0 || row >= rows || col < 0 || col >= cols) {
+    if (!shahin_array2d_dimensions_are_valid(rows, cols)
+        || row < 0 || row >= rows || col < 0 || col >= cols) {
         fprintf(stderr, "Error: 2D array index out of bounds: [%lld, %lld] (size: %lld x %lld)\n", 
                 (long long)row, (long long)col, (long long)rows, (long long)cols);
         fflush(stderr);
         abort();
     }
-    
     int64_t* data = (int64_t*)((char*)array2d + sizeof(int64_t) * 2);
     int64_t index = row * cols + col;
     return data[index];
@@ -1209,14 +1263,13 @@ void shahin_array2d_set(void* array2d, int64_t row, int64_t col, int64_t value) 
     }
     int64_t rows = *(int64_t*)array2d;
     int64_t cols = *((int64_t*)array2d + 1);
-    
-    if (row < 0 || row >= rows || col < 0 || col >= cols) {
+    if (!shahin_array2d_dimensions_are_valid(rows, cols)
+        || row < 0 || row >= rows || col < 0 || col >= cols) {
         fprintf(stderr, "Error: 2D array index out of bounds: [%lld, %lld] (size: %lld x %lld)\n", 
                 (long long)row, (long long)col, (long long)rows, (long long)cols);
         fflush(stderr);
         abort();
     }
-    
     int64_t* data = (int64_t*)((char*)array2d + sizeof(int64_t) * 2);
     int64_t index = row * cols + col;
     data[index] = value;
@@ -1224,24 +1277,40 @@ void shahin_array2d_set(void* array2d, int64_t row, int64_t col, int64_t value) 
 
 // Get number of rows in 2D array
 int64_t shahin_array2d_rows(void* array2d) {
-    if (array2d == NULL) return 0;
+    if (array2d == NULL) {
+        fprintf(stderr, "Error: cannot read the row count of a null 2D array\n");
+        fflush(stderr);
+        abort();
+    }
+    int64_t cols = *((int64_t*)array2d + 1);
+    if (!shahin_array2d_dimensions_are_valid(*(int64_t*)array2d, cols)) {
+        fprintf(stderr, "Error: invalid 2D array dimensions\n");
+        fflush(stderr);
+        abort();
+    }
     return *(int64_t*)array2d;
 }
 
 // Get number of columns in 2D array
 int64_t shahin_array2d_cols(void* array2d) {
-    if (array2d == NULL) return 0;
+    if (array2d == NULL) {
+        fprintf(stderr, "Error: cannot read the column count of a null 2D array\n");
+        fflush(stderr);
+        abort();
+    }
+    int64_t rows = *(int64_t*)array2d;
+    if (!shahin_array2d_dimensions_are_valid(rows, *((int64_t*)array2d + 1))) {
+        fprintf(stderr, "Error: invalid 2D array dimensions\n");
+        fflush(stderr);
+        abort();
+    }
     return *((int64_t*)array2d + 1);
 }
 
 // Free 2D array
 void shahin_array2d_free(void* array2d) {
     if (array2d == NULL) return;
-    
-    int64_t rows = *(int64_t*)array2d;
-    int64_t cols = *((int64_t*)array2d + 1);
-    int64_t bytes_needed = (2 + rows * cols) * sizeof(int64_t);
-    
+
     untrack_allocation(array2d);
     free(array2d);
 }
@@ -1279,7 +1348,7 @@ void shahin_free(void* ptr) {
 // allocation leaks. `shahin_array_new_typed` zero-initializes its buffer, so
 // untouched slots read back as NULL and need no release.
 void shahin_array_set_owned(void* array, int64_t index, void* value) {
-    if (!array) return;
+    shahin_array_require_nonnull(array, "owned array set", "array");
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_index_is_valid(arr, index)) return;
     if (arr->element_size != (int64_t)sizeof(void*)) {
@@ -2222,7 +2291,8 @@ void shahin_array_free_with_drop(void* array, void (*drop_element)(void*)) {
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_is_well_formed(arr)) {
         fprintf(stderr, "Error: refusing to destroy elements of an invalid array\n");
-        return;
+        fflush(stderr);
+        abort();
     }
     if (drop_element) {
         for (int64_t i = 0; i < arr->length; i++) {
@@ -3187,6 +3257,3 @@ void* shahin_dict_values(void* dict) {
         *(void**)(a->data + (size_t)i * sizeof(void*)) = e->value; /* borrowed, not owned */
     return arr;
 }
-
-
-

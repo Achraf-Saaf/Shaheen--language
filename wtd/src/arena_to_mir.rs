@@ -25,6 +25,7 @@ use crate::semantic_arena::SemanticArena;
 /// Every gap therefore carries a stable tag (the same convention as
 /// `AO-ARENA-INDEX` / `AO-ARENA-ARRAY-LITERAL`), the node it stopped at, and
 /// wording that names the producer, not the ownership model.
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoweringGap {
     /// The consuming transfer is rooted at a projected place (an element cell,
@@ -316,13 +317,22 @@ pub struct ArenaToMir {
 
     /// The `خيار<...>` instance resolved so far in the function being lowered.
     /// `لا_شيء` carries no payload, so it inherits the instance that a sibling
-    /// `بعض(x)` established in the same body.
-    current_fn_option_instance: Option<String>,
+    /// `بعض(x)` established in the same body. The `TypeId` travels with the
+    /// name: the constructed slot and the operand type must be the same type
+    /// the instance was spelled from, and a name alone cannot supply one.
+    current_fn_option_instance: Option<(String, TypeId)>,
 
     /// The declared return `TypeId` of the function being lowered. Option and
     /// Result constructors use it so the constructed local, the enclosing
     /// function's return type, and every call site agree on one aggregate.
     current_fn_return_type: Option<TypeId>,
+
+    /// `AO-LEGACY-OPTION-CTOR-IFLET-01` (assignment host): the declared type of
+    /// the destination binding while its right-hand side is being lowered.
+    /// `ر = فشل("خطأ")` has no annotation on the constructor node itself, so
+    /// without this hint the instance is unresolved and lowering fails closed
+    /// even though the destination names the type exactly.
+    assign_type_hint: Option<TypeId>,
 
     /// Maps mangled method name to receiver kind (for mutability tracking)
     pub method_receiver_kinds: HashMap<String, crate::ast::Receiver>,
@@ -406,7 +416,7 @@ pub struct ArenaToMir {
     /// owners of one buffer and the scope sweep freed both (double free across
     /// the call boundary). Handing the binding's own slot to the call as its
     /// destination means the binding is the single owner from the start.
-    call_dest_hint: Option<(NodeId, LocalId)>,
+    initializer_dest_hint: Option<(NodeId, LocalId)>,
 
     /// Names the source program declares as functions, collected by the
     /// `generate_mir` pre-pass so it is complete before any body is lowered.
@@ -516,6 +526,8 @@ impl ArenaToMir {
 
             current_fn_return_type: None,
 
+            assign_type_hint: None,
+
             method_receiver_kinds: HashMap::new(),
 
             sem_to_mir: HashMap::new(),
@@ -558,10 +570,35 @@ impl ArenaToMir {
 
             authoritative_registry: None,
 
-            call_dest_hint: None,
+            initializer_dest_hint: None,
 
             declared_fn_names: std::collections::HashSet::new(),
         }
+    }
+
+    /// Create a lowerer with typed element-handle types registered for
+    /// aggregate array elements. Registration appends missing pointer types,
+    /// preserving every TypeId already assigned by semantic analysis.
+    pub fn new_with_element_handles(semantic: &mut SemanticArena) -> Self {
+        let mut aggregate_elements = Vec::new();
+        for kind in &semantic.types {
+            if let crate::semantic_arena::ArenaTypeKind::Array(element, _) = kind {
+                if matches!(
+                    semantic.types.get(element.0),
+                    Some(crate::semantic_arena::ArenaTypeKind::Struct(_, _))
+                ) && !aggregate_elements.contains(element)
+                {
+                    aggregate_elements.push(*element);
+                }
+            }
+        }
+        for element in aggregate_elements {
+            let pointer_kind = crate::semantic_arena::ArenaTypeKind::Pointer(element);
+            if semantic.find_type_id_by_kind(&pointer_kind).is_none() {
+                semantic.pointer_type(element);
+            }
+        }
+        Self::new(semantic)
     }
 
     pub fn set_authoritative_registry(
@@ -1408,6 +1445,107 @@ impl ArenaToMir {
         &self.lower_gaps
     }
 
+    /// #32 (A) — AO-INDEXED-FIELD-READ-BIND-FALSE-COPY-01 (Arena carrier).
+    ///
+    /// An indexed field read (`م[0].اسم`) materialises its result into a fresh
+    /// owned temporary (the `FieldAccess` destination). The binding is that
+    /// temporary's only consumer, so the canonical `Bind` fact is a genuine
+    /// transfer of the TEMPORARY, not a move out of the container: the read
+    /// deep-copies the leaf and the container stays live (the #28 contract).
+    ///
+    /// `consuming_transfer` cannot serve this fact for an indexed root because
+    /// it resolves the origin as a projection of the container (`م` +
+    /// `[Index, Field]`) and `borrow_target_place` has no index arm, so lowering
+    /// stops at `AO-ARENA-MOVE-ORIGIN-GAP`. Serving it by copying leaves the temp
+    /// and the binding sharing one allocation with both scheduled for drop (the
+    /// rejected design's `DBLFREE-RELEASE-R1`). Moving the temp makes codegen
+    /// null its handle and the drop schedule mark it uninitialized, leaving
+    /// exactly one owner.
+    ///
+    /// Scoped to the binding host, a DIRECT indexed object, and a temp created
+    /// by this initializer; every other shape keeps the previous fail-closed
+    /// path.
+    #[allow(clippy::too_many_arguments)]
+    fn indexed_field_read_binding_transfer(
+        &mut self,
+        arena: &Arena<Node>,
+        semantic: &crate::semantic_arena::SemanticArena,
+        source_node: NodeId,
+        op: &Operand,
+        mir: &mut MirFunction,
+        block: BlockId,
+        statement: usize,
+        first_temp_local: LocalId,
+    ) -> Option<Operand> {
+        let Node::FieldAccess { object, .. } = arena.get(source_node) else {
+            return None;
+        };
+        // The object must be a PLACE PATH (29-C §1 Site 3): a directly indexed
+        // object (the #32 shape) or a nested field path (`ن.موقع.مدينة`,
+        // `م[0].موقع.مدينة`). This is the ONLY widening; every guard below —
+        // the anonymous temp, its FieldAccess destination, the Bind fact — is
+        // unchanged. A literal/call object is the read's own owner, not a
+        // container slot, so it keeps the previous path.
+        if !self.is_nested_place_path(arena, *object) {
+            return None;
+        }
+        let fact = semantic.move_fact_for_node(source_node)?;
+        let Operand::Copy(ty, place) = op else {
+            return None;
+        };
+        let ty = *ty;
+        let temp = place.local();
+        let anonymous = place.projection().is_empty()
+            && temp >= first_temp_local
+            && temp < mir.locals.len()
+            && mir.locals[temp].name.is_none()
+            && self.type_is_resolved(semantic, ty);
+        if !anonymous {
+            return None;
+        }
+        // The temp must be this read's FieldAccess destination, not an element
+        // handle or another borrowed view.
+        let produced_by_field_read = mir.blocks.iter().any(|b| {
+            b.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction,
+                    Instruction::Assign(dest, Rvalue::FieldAccess { .. })
+                        if dest.is_simple() && dest.local() == temp
+                )
+            })
+        });
+        if !produced_by_field_read {
+            return None;
+        }
+        let place = Place::local_only(temp);
+        mir.add_move_record(MirMoveRecord {
+            place: place.clone(),
+            ty,
+            location: Location { block, statement },
+            terminal: false,
+            fact: Some(fact),
+        });
+        Some(Operand::Move(ty, place))
+    }
+
+    /// 29-C — is `node` a FIELD PATH rooted in a real place rather than in a
+    /// struct literal built at this read?
+    ///
+    /// The #32 carrier moves the read's own anonymous result temp, a different
+    /// allocation from the one the object still owns; what soundness needs is
+    /// that the object is a place path — a container slot read through
+    /// `IndexExpression`/`FieldAccess` — not a literal or a call result the read
+    /// itself owns. A field path is the arena's `FieldAccess` node (measured:
+    /// `object` of the nested bind is `FieldAccess`, which is what the old
+    /// `matches!(.., Node::IndexExpression)` declined). Every other node keeps
+    /// the previous path (fail closed).
+    fn is_nested_place_path(&self, arena: &Arena<Node>, node: NodeId) -> bool {
+        matches!(
+            arena.get(node),
+            Node::IndexExpression { .. } | Node::FieldAccess { .. }
+        )
+    }
+
     /// S6 (D.4 / AC-PROD-2/3/4): the single door through which the Arena
     /// carrier resolves move provenance. A transfer-host source node has a
     /// golden `move_facts` entry iff `SemanticArena::materialize_move_facts`
@@ -1762,7 +1900,7 @@ impl ArenaToMir {
         }
 
         let specialized = self.map_semantic_type(semantic, type_id);
-        semantic
+        if let Some(existing) = semantic
             .types
             .iter()
             .enumerate()
@@ -1772,7 +1910,165 @@ impl ArenaToMir {
                     .filter(|candidate| candidate == &specialized)
                     .map(|_| TypeId(index))
             })
-            .unwrap_or(type_id)
+        {
+            return existing;
+        }
+
+        // AO-ARENA-GENERIC-INSTANCE-NOT-INTERNED-01: an instantiation spells a
+        // concrete builtin instance (`خيار<عدد>`, `نتيجه<عدد, نص>`) that the
+        // semantic pass never interned — it interns only the template's
+        // `Optional(TypeVar)` / `Generic(نتيجه, [TypeVar, …])`. The MIR and
+        // LLVM type tables ARE the arena's tables (`mir_to_ir` indexes
+        // `type_arena`), so an instance with no entry cannot be spelled at all:
+        // constructors named a bare or foreign instance, and a generic
+        // function's declared return type silently fell back to the template id
+        // (wrong aggregate layout in the ABI). Mint the instance through the
+        // authority's own interning; it dedups, so this is idempotent.
+        //
+        // Scoped to builtin Option/Result instances on purpose: every other
+        // generic type keeps the previous fallback, so this repair cannot move
+        // a verdict or a layout outside the defect it names.
+        if Self::builtin_enum_instance_name_of(&specialized).is_some() {
+            if let Some(minted) = self.intern_concrete_builtin_instance(&specialized) {
+                return minted;
+            }
+        }
+
+        type_id
+    }
+
+    /// True when `ty` names a type without any placeholder left in it. An
+    /// unresolved `TypeVar`/`Unknown` is not a type: interning one would freeze
+    /// a placeholder into the authority's table, so it must keep failing closed.
+    ///
+    /// `Enum`/`EnumVariant` are excluded because the arena-to-`ShahinType` bridge
+    /// is lossy for them (variants are dropped), so a minted entry would be a
+    /// different type carrying the same name.
+    fn type_is_fully_concrete(ty: &ShahinType) -> bool {
+        match ty {
+            ShahinType::Number
+            | ShahinType::Int32
+            | ShahinType::Int64
+            | ShahinType::Float
+            | ShahinType::Float32
+            | ShahinType::Float64
+            | ShahinType::Boolean
+            | ShahinType::Char
+            | ShahinType::Byte
+            | ShahinType::Str
+            | ShahinType::Void
+            | ShahinType::Send
+            | ShahinType::Sync
+            | ShahinType::TraitObject(_) => true,
+
+            ShahinType::TypeVar(_) | ShahinType::Unknown => false,
+
+            ShahinType::Enum(_, _) | ShahinType::EnumVariant(_, _) => false,
+
+            ShahinType::Optional(inner)
+            | ShahinType::Pointer(inner)
+            | ShahinType::Future(inner)
+            | ShahinType::Region(inner)
+            | ShahinType::Array(inner, _) => Self::type_is_fully_concrete(inner),
+
+            ShahinType::Ref(inner, _) => Self::type_is_fully_concrete(inner),
+
+            ShahinType::Function(params, ret) | ShahinType::UnsafeFunction(params, ret) => {
+                params.iter().all(Self::type_is_fully_concrete)
+                    && Self::type_is_fully_concrete(ret)
+            }
+
+            ShahinType::Struct(_, fields) => fields
+                .iter()
+                .all(|(_, field_ty)| Self::type_is_fully_concrete(field_ty)),
+
+            ShahinType::Generic(_, args) => args.iter().all(Self::type_is_fully_concrete),
+        }
+    }
+
+    /// Mint a fully concrete builtin instance into the arena's type table, or
+    /// return the existing entry with the same type (`intern_shahin_type`
+    /// dedups). Returns `None` — fail closed — when the type is not concrete or
+    /// no arena is attached.
+    ///
+    /// The write-through mirrors `pool_str_intern`: the arena is the single type
+    /// authority and lowering may extend its tables. `intern_shahin_type` is the
+    /// authority's own path (dedup + Declared→…→Ready lifecycle + derived
+    /// properties), so the entry is indistinguishable from one minted during
+    /// analysis; drop/copy facts are derived structurally (`kind_needs_drop`,
+    /// `type_properties_for_kind`) and therefore correct for a late entry.
+    fn intern_concrete_builtin_instance(&self, ty: &ShahinType) -> Option<TypeId> {
+        if !Self::type_is_fully_concrete(ty) || self.semantic.is_null() {
+            return None;
+        }
+
+        let arena = unsafe {
+            &mut *(self.semantic as *mut crate::semantic_arena::SemanticArena)
+        };
+
+        Some(arena.intern_shahin_type(ty))
+    }
+
+    /// The concrete payload type of a builtin Option/Result instance, for the
+    /// slot the matched variant occupies (`0` = `بعض` / `نجاح`, `1` = `فشل`).
+    ///
+    /// AO-ARENA-PATTERN-PAYLOAD-TYPEVAR-01: a pattern node inside a generic
+    /// template is typed `TypeVar(ت)`, and the arena never interns the concrete
+    /// payload either. The scrutinee operand is the value actually matched and
+    /// carries the instantiated type, so it is the authority for the narrowing;
+    /// the pattern node's template type is only a fallback.
+    fn builtin_instance_payload_type(&self, tid: TypeId, slot: usize) -> Option<TypeId> {
+        let shahin = self.shahin_type_of(tid)?;
+
+        let payload = match &shahin {
+            ShahinType::Optional(inner) if slot == 0 => (**inner).clone(),
+
+            ShahinType::Generic(name, params) if params.len() == 2 => {
+                let base = crate::trait_checker::normalize_arabic_name(name);
+                if !matches!(base.as_str(), "نتيجه" | "نتيجة" | "result") {
+                    return None;
+                }
+                params.get(slot)?.clone()
+            }
+
+            _ => return None,
+        };
+
+        self.intern_concrete_builtin_instance(&payload)
+    }
+
+    /// I8.3c (AO-ARENA-TRAIT-OBLIGATION-UNDIAGNOSED-01): an un-annotated
+    /// parameter of a *generic* function must take its type from the active
+    /// instantiation substitution, not from the `عدد` default. Without this,
+    /// every specialised instance is lowered with `i64` parameters (observed:
+    /// `اضرب__ns_ns` typed all locals as `TypeId(0) = Number` while the call
+    /// passed string pointers), which both hides body obligations and makes
+    /// the emitted code crash at runtime.
+    ///
+    /// Returns `None` when no substitution applies (non-generic lowering) or
+    /// when the result is still unresolved — callers keep the legacy default.
+    fn specialize_unannotated_param(
+        &mut self,
+        semantic: &crate::semantic_arena::SemanticArena,
+        param_id: NodeId,
+    ) -> Option<TypeId> {
+        if self.current_type_mapping.is_empty() {
+            return None;
+        }
+
+        let sem_tid = semantic.type_of(param_id)?;
+        let specialized = self.specialize_type_id(semantic, sem_tid);
+        let kind = semantic.types.get(specialized.0)?;
+
+        if matches!(
+            kind,
+            crate::semantic_arena::ArenaTypeKind::TypeVar(_)
+                | crate::semantic_arena::ArenaTypeKind::Unknown
+        ) {
+            return None;
+        }
+
+        Some(specialized)
     }
 
     fn mir_type_of(
@@ -1985,28 +2281,29 @@ impl ArenaToMir {
                         }
                     }
 
-                    // M1-ABI-AUTHORITY / A.2: an omitted `->` must still record a
-                    // canonical return type. The SemanticArena `function_registry`
-                    // is the documented SSOT for return types (see
-                    // semantic_arena.rs:1495) and its pre-pass already maps an
-                    // omitted return annotation to Void (semantic_arena.rs:696).
+                    // AO-ARENA-UNANNOTATED-RETURN-VOID-01 (measured 2026-11-09):
+                    // an omitted `->` used to take its return type from the
+                    // SemanticArena `function_registry` FIRST. That registry maps
+                    // every omitted annotation to Void (semantic_arena.rs:696), so
+                    // it shadowed the two real evidence channels that follow and
+                    // published `ret void` for a function whose body returns a
+                    // value (`دالة جمع(س, ص) { ارجع س + ص }` printed 0).
                     //
-                    // Without this, unannotated functions recorded nothing and
-                    // codegen was left to guess "i64" (mir_to_ir.rs:2041).
+                    // Precedence is now evidence-first:
+                    //   explicit annotation (above)   — declared contract
+                    //   inferred_return_typevar       — E17 inferred template, tied
+                    //                                   to a value parameter and
+                    //                                   resolved by monomorphization
+                    //   infer_body_value_type         — already-typed body, incl.
+                    //                                   an implicit Void result
+                    //   function_registry Void        — LAST RESORT only, so codegen
+                    //                                   still never guesses "i64"
+                    //                                   (mir_to_ir.rs:2041)
                     if !self.fn_return_types.contains_key(&fn_name) {
-                        if let Some(sig) = semantic.lookup_function_id(*name) {
-                            let func_id = semantic.symbols.get_or_create_function_id(&fn_name);
-                            self.fn_return_types
-                                .insert(fn_name.clone(), sig.return_type);
-                            self.fn_return_types_by_id.insert(func_id, sig.return_type);
-                        }
-                    }
-
-                    // E17 inferred templates carry their return contract as a
-                    // TypeVar tied to one of the inferred value parameters. Keep
-                    // that semantic fact in the same canonical return map; the
-                    // monomorphization pass resolves it through current_type_mapping.
-                    if !self.fn_return_types.contains_key(&fn_name) {
+                        // E17 inferred templates carry their return contract as a
+                        // TypeVar tied to one of the inferred value parameters. Keep
+                        // that semantic fact in the same canonical return map; the
+                        // monomorphization pass resolves it through current_type_mapping.
                         if let Some(&return_var) = semantic.inferred_return_typevar.get(&fn_name) {
                             if let Some(return_tid) = semantic.find_type_id_by_kind(
                                 &crate::semantic_arena::ArenaTypeKind::TypeVar(return_var),
@@ -2019,9 +2316,9 @@ impl ArenaToMir {
                             // Declared generic functions are intentionally omitted from
                             // function_registry, and an omitted return annotation may still
                             // be represented by an inferred placeholder NodeId in the AST.
-                            // When no canonical return fact was recorded above, recover it
-                            // from the already-typed body (including an implicit Void result)
-                            // and keep the same canonical TypeId for monomorphization.
+                            // Recover it from the already-typed body (including an
+                            // implicit Void result) and keep the same canonical TypeId
+                            // for monomorphization.
                             if let Some(inferred_kind) =
                                 semantic.infer_body_value_type(arena, *body)
                             {
@@ -2034,6 +2331,19 @@ impl ArenaToMir {
                                     self.fn_return_types_by_id.insert(func_id, return_tid);
                                 }
                             }
+                        }
+                    }
+
+                    // M1-ABI-AUTHORITY / A.2: an omitted `->` must still record a
+                    // canonical return type even when no body/inference evidence
+                    // exists. The registry's pre-pass representation of omission is
+                    // Void, so this stays last: it must never outrank real evidence.
+                    if !self.fn_return_types.contains_key(&fn_name) {
+                        if let Some(sig) = semantic.lookup_function_id(*name) {
+                            let func_id = semantic.symbols.get_or_create_function_id(&fn_name);
+                            self.fn_return_types
+                                .insert(fn_name.clone(), sig.return_type);
+                            self.fn_return_types_by_id.insert(func_id, sig.return_type);
                         }
                     }
 
@@ -2457,6 +2767,13 @@ impl ArenaToMir {
                 | Node::FunctionDeclaration { .. }
                 | Node::ImplDeclaration { .. }
                 | Node::TraitDeclaration { .. }
+                // AO-ARENA-IMPORT-LOWERING-INCOMPLETE-01 (#19): an import is a
+                // module item, not an executable top-level statement. Counting it
+                // here synthesised a spurious empty `shahin_main` for a program
+                // whose only top-level node was an import (measured: ast.sha
+                // legacy=4 functions/no entry, arena=1 empty entry). Legacy emits
+                // no entry for such a program; align by excluding the import.
+                | Node::ImportStatement { .. }
                 | Node::ExternStatement { .. } => {
 
                     // Ignore top-level declarations
@@ -2600,9 +2917,30 @@ impl ArenaToMir {
             {
                 let old_mapping = std::mem::replace(&mut self.current_type_mapping, type_mapping);
 
+                // AO-ARENA-CTOR-INSTANCE-STALE-RETURN-01: a constructor's third
+                // type source is the enclosing function's return type. For an
+                // instantiation that fact must be the TEMPLATE's declared return
+                // type substituted through this instance's typevar map — not the
+                // global left behind by the last top-level function. The stale
+                // value named an unrelated `خيار`/`نتيجه` instance (wrong payload
+                // layout) or none at all (a legal program falsely rejected).
+                let saved_return_type = self.current_fn_return_type;
+
+                let saved_option_instance = self.current_fn_option_instance.take();
+
+                self.current_fn_return_type = self
+                    .fn_return_types
+                    .get(&inst.fn_key)
+                    .copied()
+                    .map(|tid| self.specialize_type_id(semantic, tid));
+
                 let mangled_name = self.mangle_name_from_map(&inst.fn_key, &inst.typevar_map);
 
                 let res = self.lower_function(arena, semantic, orig_name, &params, body, None);
+
+                self.current_fn_return_type = saved_return_type;
+
+                self.current_fn_option_instance = saved_option_instance;
 
                 self.current_type_mapping = old_mapping;
 
@@ -2613,6 +2951,19 @@ impl ArenaToMir {
                 .map(|t| (t.struct_name.clone(), t.name, t.params.clone(), t.body))
             {
                 let old_mapping = std::mem::replace(&mut self.current_type_mapping, type_mapping);
+
+                // Same fact for a generic METHOD instance (see the function
+                // branch above): the method's own declared return type, resolved
+                // against this instance's substitution.
+                let saved_return_type = self.current_fn_return_type;
+
+                let saved_option_instance = self.current_fn_option_instance.take();
+
+                self.current_fn_return_type = self
+                    .method_return_types
+                    .get(&inst.fn_key)
+                    .copied()
+                    .map(|tid| self.specialize_type_id(semantic, tid));
 
                 let mangled_name = self.mangle_name_from_map(&inst.fn_key, &inst.typevar_map);
 
@@ -2626,6 +2977,10 @@ impl ArenaToMir {
                     &mangled_name,
                 );
 
+                self.current_fn_return_type = saved_return_type;
+
+                self.current_fn_option_instance = saved_option_instance;
+
                 self.current_type_mapping = old_mapping;
 
                 (res, mangled_name)
@@ -2637,6 +2992,30 @@ impl ArenaToMir {
 
             match result {
                 (Ok(mut mir_fn), mangled_name) => {
+                    // I8.3b (AO-ARENA-TRAIT-OBLIGATION-UNDIAGNOSED-01): declared
+                    // bounds are checked above, but obligations *imposed by the
+                    // generic body itself* (e.g. `س * ص` requires قابل_للجمع) are
+                    // only visible after the typevar map is substituted. The
+                    // semantic walk is deliberately lenient on TypeVar operands,
+                    // so without this gate `اضرب("أ","ب")` is accepted and the
+                    // emitted instance crashes at runtime. Check the specialised
+                    // MIR before the instance becomes part of the program.
+                    let obligation_errors =
+                        self.verify_body_obligations_for_instance(semantic, &mir_fn, &mangled_name);
+
+                    if !obligation_errors.is_empty() {
+                        errors.extend(obligation_errors);
+
+                        // The instance is not part of the program: drop its cache
+                        // registration so no caller can observe it as emitted.
+                        // The identity cache is left intact on purpose — a repeat
+                        // request for the same substitution must not duplicate the
+                        // diagnostic.
+                        self.instantiation_cache.remove(&cache_key);
+
+                        continue;
+                    }
+
                     mir_fn.name = Some(mangled_name.clone());
 
                     let impls = semantic.get_trait_impls();
@@ -2809,6 +3188,30 @@ impl ArenaToMir {
 
             ShahinType::Str => Some("نص".to_string()),
 
+            // AO-NESTED-BUILTIN-ENUM-INSTANCE-01: a builtin instance is itself a
+            // legal type argument (`بعض(بعض(3))` is `خيار<خيار<عدد>>`). Without
+            // this recursion the payload had no spelling, so the outer
+            // constructor resolved no instance and a legal nested value failed
+            // closed (measured: adv03, both routes).
+            ShahinType::Optional(inner) => Some(format!(
+                "خيار<{}>",
+                Self::concrete_type_name_from_shahin(inner)?
+            )),
+
+            ShahinType::Generic(name, params) => {
+                let base = crate::trait_checker::normalize_arabic_name(name);
+                let base = match base.as_str() {
+                    "خيار" | "اختياري" | "option" => "خيار",
+                    "نتيجه" | "نتيجة" | "result" => "نتيجه",
+                    _ => return None,
+                };
+                let args: Vec<String> = params
+                    .iter()
+                    .map(Self::concrete_type_name_from_shahin)
+                    .collect::<Option<Vec<_>>>()?;
+                Some(format!("{}<{}>", base, args.join(", ")))
+            }
+
             _ => None,
         }
     }
@@ -2925,6 +3328,144 @@ impl ArenaToMir {
         }
 
         errors
+    }
+
+    /// I8.3b (AO-ARENA-TRAIT-OBLIGATION-UNDIAGNOSED-01): verify the trait
+    /// obligations a generic function's *body* imposes on its parameters,
+    /// after the instantiation's substitution has been applied.
+    ///
+    /// The semantic walk deliberately skips operator validation while an
+    /// operand is still a `TypeVar` (see `visit_infix_expression`'s leniency).
+    /// Once monomorphised, the specialised MIR carries concrete operand types,
+    /// so the same rule the walk applies to non-generic code can be enforced
+    /// here: arithmetic (`+ - * / %`) requires numeric operands, with the
+    /// documented `نص + نص` concatenation exemption for `+` only.
+    ///
+    /// Emits at most one diagnostic per instance (deduplicated by the identity
+    /// cache upstream) and returns it for the caller to reject the instance.
+    fn verify_body_obligations_for_instance(
+        &self,
+        semantic: &crate::semantic_arena::SemanticArena,
+        mir_fn: &MirFunction,
+        instance_name: &str,
+    ) -> Vec<String> {
+        use crate::semantic_arena::ArenaTypeKind;
+
+        // Deterministic first violation: (operator, operand type name).
+        let mut first_violation: Option<(String, String)> = None;
+
+        let operand_kind = |operand: &Operand| -> ArenaTypeKind {
+            let tid = match operand {
+                Operand::Copy(t, _) | Operand::Move(t, _) | Operand::Constant(t, _) => *t,
+            };
+            semantic
+                .types
+                .get(tid.0)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown)
+        };
+
+        let mut consider = |op_name: &str, kind: &ArenaTypeKind| {
+            if matches!(
+                kind,
+                ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)
+            ) {
+                // Unresolved after specialisation: leniency is safer than a
+                // false reject, and mirrors the walk's own policy.
+                return;
+            }
+            if kind.is_numeric() {
+                return;
+            }
+            let name = Self::obligation_kind_name(semantic, kind);
+            let candidate = (op_name.to_string(), name);
+            if first_violation
+                .as_ref()
+                .map(|current| candidate < *current)
+                .unwrap_or(true)
+            {
+                first_violation = Some(candidate);
+            }
+        };
+
+        for block in &mir_fn.blocks {
+            for instruction in &block.instructions {
+                let Instruction::Assign(_, rvalue) = instruction else {
+                    continue;
+                };
+                let Rvalue::BinaryOp(_, op, lhs, rhs) = rvalue else {
+                    continue;
+                };
+                let op_name = match op {
+                    BinaryOp::Add => "+",
+                    BinaryOp::Sub => "-",
+                    BinaryOp::Mul => "*",
+                    BinaryOp::Div => "/",
+                    BinaryOp::Mod => "%",
+                    _ => continue,
+                };
+
+                let lt = operand_kind(lhs);
+                let rt = operand_kind(rhs);
+
+                if op_name == "+" {
+                    // `نص + نص` is concatenation, not an arithmetic obligation.
+                    if lt == ArenaTypeKind::Str && rt == ArenaTypeKind::Str {
+                        continue;
+                    }
+                    if lt.is_numeric() && rt.is_numeric() {
+                        continue;
+                    }
+                    consider(op_name, &lt);
+                    consider(op_name, &rt);
+                } else {
+                    consider(op_name, &lt);
+                    consider(op_name, &rt);
+                }
+            }
+        }
+
+        let Some((op_name, type_name)) = first_violation else {
+            return Vec::new();
+        };
+
+        let diagnostic = crate::trait_diagnostics::TraitDiagnostic::trait_not_implemented(
+            type_name,
+            "قابل_للجمع".to_string(),
+        );
+
+        vec![format!(
+            "[{}] {} (العملية '{}' في التخصص العام '{}')",
+            diagnostic.code().as_str(),
+            diagnostic.message(),
+            op_name,
+            instance_name,
+        )]
+    }
+
+    /// Arabic display name for an operand type in an obligation diagnostic.
+    fn obligation_kind_name(
+        semantic: &crate::semantic_arena::SemanticArena,
+        kind: &crate::semantic_arena::ArenaTypeKind,
+    ) -> String {
+        use crate::semantic_arena::ArenaTypeKind;
+        match kind {
+            ArenaTypeKind::Number => "عدد".to_string(),
+            ArenaTypeKind::Float => "عائم".to_string(),
+            ArenaTypeKind::Int32 => "صحيح32".to_string(),
+            ArenaTypeKind::Int64 => "صحيح64".to_string(),
+            ArenaTypeKind::Float32 => "عائم32".to_string(),
+            ArenaTypeKind::Float64 => "عائم64".to_string(),
+            ArenaTypeKind::Boolean => "منطق".to_string(),
+            ArenaTypeKind::Char => "حرف".to_string(),
+            ArenaTypeKind::Byte => "بايت".to_string(),
+            ArenaTypeKind::Str => "نص".to_string(),
+            ArenaTypeKind::Void => "خلاء".to_string(),
+            ArenaTypeKind::Struct(sym, _) => semantic.pool().get(*sym).to_string(),
+            ArenaTypeKind::Enum(sym, _) => semantic.pool().get(*sym).to_string(),
+            ArenaTypeKind::Generic(sym, _) => semantic.pool().get(*sym).to_string(),
+            other => format!("{:?}", other),
+        }
     }
 
     /// I8.4: Compute a deterministic cache key for an instantiation.
@@ -3540,101 +4081,152 @@ impl ArenaToMir {
         Self::builtin_enum_instance_name_of(&self.shahin_type_of(tid)?)
     }
 
-    /// Resolve the concrete instance name for a built-in Result value.
+    /// Resolve the concrete instance (name + the `TypeId` it was spelled from)
+    /// for a built-in Option/Result constructor.
     ///
-    /// `نجاح(x)` carries only the Ok payload type, so the instance is taken
-    /// from the enclosing function's declared return type, which is the only
-    /// place both `T` and `E` are known.
-    fn result_instance_name(
+    /// AO-ARENA-OPTION-BIND-BARE-INSTANCE-01. Precedence:
+    ///
+    ///   1. the constructor node's own semantic type (`بعض(5)` is
+    ///      `Optional(Number)`; on the Result side `نجاح(5)` may only carry the
+    ///      Ok payload, so this step often cannot spell `E`);
+    ///   2. the declared type of the binding this constructor initialises —
+    ///      the ONLY authority that knows `لا_شيء`'s payload, because its own
+    ///      type is `Optional(Unknown)` and the annotation never reaches it;
+    ///   3. the enclosing function's declared return type, which is the only
+    ///      place both `T` and `E` are known in `ارجع نجاح(x)`;
+    ///   4. an instance a sibling constructor already established in the body.
+    ///
+    /// `None` means no concrete instance can be spelled, and the caller must
+    /// fail closed. A bare `enum_خيار` is not a lesser instance: the backend
+    /// degrades it to `{ i64, i64 }`, so the layout and the drop obligation
+    /// would both describe a type the program never declared.
+    fn resolve_ctor_instance(
         &mut self,
         semantic: &crate::semantic_arena::SemanticArena,
+        mir: &MirFunction,
         expr_id: NodeId,
-    ) -> String {
-        if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-            if let Some(st) = self.shahin_type_of(ty) {
-                if let Some(n) = Self::builtin_enum_instance_name_of(&st) {
-                    return n;
+    ) -> Option<(String, TypeId)> {
+        let mut candidates: Vec<TypeId> = Vec::new();
+
+        if let Some(tid) = self.mir_type_of(semantic, expr_id) {
+            candidates.push(tid);
+        }
+
+        if let Some((hint_node, hint_local)) = self.initializer_dest_hint {
+            if hint_node == expr_id {
+                if let Some(decl) = mir.locals.get(hint_local as usize) {
+                    candidates.push(decl.ty);
                 }
             }
         }
 
-        if let Some(t) = self.current_fn_return_type {
-            if let Some(n) = self.builtin_enum_instance_name(t) {
-                return n;
+        // An assignment destination names the type just as an annotated binding
+        // does; the constructor node carries none of its own.
+        if let Some(tid) = self.assign_type_hint {
+            candidates.push(tid);
+        }
+
+        if let Some(tid) = self.current_fn_return_type {
+            candidates.push(tid);
+        }
+
+        for tid in candidates {
+            let resolved = self.builtin_enum_instance_name(tid);
+            if let Some(name) = resolved {
+                return Some((name, tid));
             }
         }
 
-        "نتيجه".to_string()
+        self.current_fn_option_instance.clone()
     }
 
-    /// Resolve the concrete instance name for a built-in Option/Result value.
+    /// The `TypeId` of a `LetStatement` annotation when it spells a concrete
+    /// built-in Option/Result instance AND the initializer is one of the
+    /// built-in constructor forms whose own type cannot name the payload.
     ///
-    /// Prefers the semantic type recorded on the constructor node, then the
-    /// enclosing function's declared return type, then an instance a sibling
-    /// constructor already established, and finally the bare base name.
-    fn option_instance_name(
+    /// Only those two shapes are redirected: for every other initializer the
+    /// value's own type stays the binding's type, so the blast radius of
+    /// AO-ARENA-OPTION-BIND-BARE-INSTANCE-01 is the defect it describes and
+    /// nothing else.
+    fn annotated_builtin_ctor_tid(
         &mut self,
+        arena: &Arena<Node>,
         semantic: &crate::semantic_arena::SemanticArena,
-        expr_id: NodeId,
-        _has_payload: bool,
-    ) -> String {
-        // 1. Semantic type of the constructor expression itself. `لا_شيء` types
-        //    as Optional(Unknown), so an unresolved payload keeps looking.
+        annotation: Option<NodeId>,
+        initializer: NodeId,
+    ) -> Option<TypeId> {
+        let annotation = annotation?;
 
-        if let Some(ty) = self.mir_type_of(semantic, expr_id) {
-            if let Some(st) = self.shahin_type_of(ty) {
-                if let Some(n) = Self::builtin_enum_instance_name_of(&st) {
-                    return n;
-                }
-            }
+        let is_builtin_ctor = match arena.get(initializer) {
+            Node::OptionalValue { .. } => true,
+
+            Node::CallExpression { function, .. } => matches!(
+                arena.get(*function),
+                Node::Identifier { name, .. }
+                    if matches!(self.sym_str(*name).as_str(), "نجاح" | "فشل")
+            ),
+
+            _ => false,
+        };
+
+        if !is_builtin_ctor {
+            return None;
         }
 
-        // 2. The enclosing function's declared return type.
+        let tid = self.mir_type_of(semantic, annotation)?;
 
-        if let Some(t) = self.current_fn_return_type {
-            if let Some(n) = self.builtin_enum_instance_name(t) {
-                self.current_fn_option_instance = Some(n.clone());
-
-                return n;
-            }
-        }
-
-        // 3. An instance a sibling `بعض(x)` already established in this body.
-
-        if let Some(n) = self.current_fn_option_instance.clone() {
-            return n;
-        }
-
-        "خيار".to_string()
+        Self::builtin_enum_instance_name_of(&self.shahin_type_of(tid)?).map(|_| tid)
     }
 
     /// Emit a built-in Option/Result constructor as a tagged aggregate.
     ///
     /// `payloads` are the variant's arguments, written to the payload slots
     /// `first_slot .. first_slot + payloads.len()`. Every other declared slot is
-    /// zeroed so no arm can observe uninitialised memory. The result carries the
-    /// enclosing function's declared instance `TypeId`, which is what makes the
-    /// definition, the call site and the match arms agree on one layout.
+    /// zeroed so no arm can observe uninitialised memory. `result_ty` is the
+    /// instance `TypeId` the caller resolved (`resolve_ctor_instance`), so the
+    /// definition, the binding, the call site and the match arms all agree on
+    /// one layout and one drop obligation.
     fn lower_builtin_enum_value(
         &mut self,
         instance_name: &str,
+        result_ty: TypeId,
         discriminant: i64,
         first_slot: usize,
         payloads: Vec<Operand>,
         mir: &mut MirFunction,
         block: BlockId,
+        expr_id: NodeId,
     ) -> (Operand, BlockId) {
-        let result_ty = self
-            .current_fn_return_type
-            .unwrap_or_else(|| self.number_type());
-
         let num_tid = self.number_type();
 
-        let local_id = self.fresh_local_typed(mir, result_ty);
+        // AO-ARENA-OPTION-BIND-IN-PLACE-01: when this constructor initialises a
+        // binding, build the aggregate in the binding's own slot. Materialising
+        // it in a temporary and copying it into the binding gave one heap
+        // payload two owning aggregates and made the gate read a `Copy` of an
+        // owning aggregate as a second owner.
+        let place = match self.initializer_dest_hint {
+            Some((hint_node, hint_local))
+                if hint_node == expr_id
+                    && mir
+                        .locals
+                        .get(hint_local as usize)
+                        .map_or(false, |decl| decl.ty == result_ty) =>
+            {
+                self.initializer_dest_hint = None;
 
-        let place = Place::Local {
-            local: local_id,
-            projection: vec![],
+                Place::Local {
+                    local: hint_local,
+                    projection: vec![],
+                }
+            }
+            _ => {
+                let local_id = self.fresh_local_typed(mir, result_ty);
+
+                Place::Local {
+                    local: local_id,
+                    projection: vec![],
+                }
+            }
         };
 
         // One payload slot per declared type argument of the instance.
@@ -4064,7 +4656,19 @@ impl ArenaToMir {
         let ir_name = if is_main {
             "shahin_main".to_string()
         } else {
-            func_name
+            // AO-ARENA-FN-NAME-UNSANITIZED-01: the MIR function name must equal
+            // the sanitized symbol emitted at every call site (lower_call →
+            // NameSanitizer::sanitize) and by the legacy lowerer (ast_to_mir).
+            // Leaving the raw name here made the Arena MIR internally
+            // inconsistent: a callee `ك` was keyed "ك" while callers invoked
+            // "w_x643", so the ownership gate's interprocedural release
+            // summaries (keyed by func.name, ownership_gate.rs:5490) never
+            // matched the call symbol (:5413) and the callee's release was
+            // silently dropped as `unknown-callee` (:5457) — an unsound Accept
+            // of a genuine double-release. Codegen re-sanitizes the name
+            // (mir_to_ir::sanitize_name), which is why the defect was invisible
+            // at runtime. `func_name` stays raw for the semantic lookups above.
+            crate::name_sanitizer::NameSanitizer::sanitize(&func_name)
         };
 
         mir.name = Some(ir_name);
@@ -4148,7 +4752,8 @@ impl ArenaToMir {
                                 .map(|sem_tid| self.specialize_type_id(semantic, sem_tid))
                                 .unwrap_or_else(|| self.number_type())
                         } else {
-                            self.number_type()
+                            self.specialize_unannotated_param(semantic, *param_id)
+                                .unwrap_or_else(|| self.number_type())
                         };
 
                         let id = self.fresh_local_typed(&mut mir, param_type);
@@ -4309,7 +4914,8 @@ impl ArenaToMir {
                                 .map(|sem_tid| self.specialize_type_id(semantic, sem_tid))
                                 .unwrap_or_else(|| self.number_type())
                         } else {
-                            self.number_type()
+                            self.specialize_unannotated_param(semantic, *param_id)
+                                .unwrap_or_else(|| self.number_type())
                         };
 
                         let id = self.fresh_local_typed(&mut mir, param_type);
@@ -4468,11 +5074,27 @@ impl ArenaToMir {
                 name,
                 value,
                 mutable: _,
+                type_annotation,
                 ..
             } => {
-                // C1: Use semantic type for the variable local
+                // C1: Use semantic type for the variable local.
+                //
+                // AO-ARENA-OPTION-BIND-BARE-INSTANCE-01: an annotated binding
+                // whose initializer is a builtin Option/Result constructor
+                // takes its DECLARED type. `لا_شيء` is typed
+                // `Optional(Unknown)`, so deriving the slot from the
+                // initializer alone dropped the annotation on the floor: the
+                // slot stayed `Optional(Unknown)` (registered `is_drop`, but
+                // `type_needs_drop_static` says otherwise, so no `Drop` was
+                // emitted) and the constructor degraded to a bare
+                // `enum_خيار`. The gate then rejected a legal program.
 
-                let local_id = if let Some(ty) = self.mir_type_of(semantic, *value) {
+                let annotated_ctor_tid =
+                    self.annotated_builtin_ctor_tid(arena, semantic, *type_annotation, *value);
+
+                let local_id = if let Some(ty) = annotated_ctor_tid
+                    .or_else(|| self.mir_type_of(semantic, *value))
+                {
                     let local_name = self.sym_str(*name);
 
                     let id = self.fresh_local_typed_named(mir, ty, local_name);
@@ -4500,18 +5122,32 @@ impl ArenaToMir {
                     return block;
                 }
 
-                // Arena counterpart of the legacy `call_dest_hint`: offer the
-                // binding's own slot to a direct call initialiser. Lowering the
+                // Offer the binding's own slot to a direct owning initializer.
+                // Lowering the
                 // call on its own materialises a temporary owner; copying that
                 // temporary into the binding left two owners of one buffer and
                 // the scope sweep freed both (double free across the call).
-                if matches!(arena.get(*value), Node::CallExpression { .. }) {
-                    self.call_dest_hint = Some((*value, local_id));
+                // Builtin Option/Result constructors belong here for the same
+                // reason (AO-ARENA-OPTION-BIND-IN-PLACE-01): their payload can
+                // own a heap string.
+                if annotated_ctor_tid.is_some()
+                    || matches!(
+                        arena.get(*value),
+                        Node::CallExpression { .. }
+                            | Node::IndexExpression { .. }
+                            | Node::ArrayLiteral { .. }
+                            | Node::OptionalValue { .. }
+                            | Node::StructLiteral { .. }
+                    )
+                {
+                    self.initializer_dest_hint = Some((*value, local_id));
                 }
+
+                let first_temp_local = self.next_local_id;
 
                 let (rhs, new_block) = self.lower_expression(arena, semantic, *value, mir, block);
 
-                self.call_dest_hint = None;
+                self.initializer_dest_hint = None;
 
                 block = new_block;
 
@@ -4560,8 +5196,25 @@ impl ArenaToMir {
 
                 let stmt_idx = mir.blocks.get(block).map_or(0, |b| b.instructions.len());
 
-                let rhs = self
-                    .consuming_transfer(arena, mir, semantic, *value, rhs, block, stmt_idx, false);
+                // #32 (A): the binding is the single consumer of an indexed
+                // field read's materialised result temp, so the Bind fact is
+                // served by transferring that TEMP (never by projecting a move
+                // out of the container). See the helper.
+                let rhs = match self.indexed_field_read_binding_transfer(
+                    arena,
+                    semantic,
+                    *value,
+                    &rhs,
+                    mir,
+                    block,
+                    stmt_idx,
+                    first_temp_local,
+                ) {
+                    Some(moved) => moved,
+                    None => self.consuming_transfer(
+                        arena, mir, semantic, *value, rhs, block, stmt_idx, false,
+                    ),
+                };
 
                 let b = mir.block_mut(block);
 
@@ -5000,13 +5653,16 @@ impl ArenaToMir {
 
                 b.push_instruction(Instruction::StorageLive(local_id));
 
-                if matches!(arena.get(*value), Node::CallExpression { .. }) {
-                    self.call_dest_hint = Some((*value, local_id));
+                if matches!(
+                    arena.get(*value),
+                    Node::CallExpression { .. } | Node::IndexExpression { .. }
+                ) {
+                    self.initializer_dest_hint = Some((*value, local_id));
                 }
 
                 let (rhs, new_block) = self.lower_expression(arena, semantic, *value, mir, block);
 
-                self.call_dest_hint = None;
+                self.initializer_dest_hint = None;
 
                 block = new_block;
 
@@ -5209,6 +5865,66 @@ impl ArenaToMir {
         }
     }
 
+    fn borrow_target_place_with_index(
+        &mut self,
+        arena: &Arena<Node>,
+        semantic: &SemanticArena,
+        target: NodeId,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> Option<(Place, TypeId, BlockId)> {
+        let Node::IndexExpression { left, index, .. } = arena.get(target) else {
+            return self
+                .borrow_target_place(arena, target)
+                .map(|(place, ty)| (place, ty, block));
+        };
+        let (base, _) = self.borrow_target_place(arena, *left)?;
+        let referent_ty = semantic.type_of(target)?;
+
+        // AO-ARENA-BOXED-ELEMENT-BORROW-01 (measured 2026-11-10): an element
+        // slot only holds the element VALUE for inline scalars and `نص`. For a
+        // boxed aggregate the slot holds a pointer to the aggregate, so the
+        // slot address the backend feeds to `Rvalue::Borrow` is a pointer-word
+        // address, not the element. Measured on `أودع(&متحرك حسابات[0], 15)`
+        // over `[حساب; 2]`: the gate printed Accept, the executable printed
+        // `100` then a garbage value and died 0xc0000374. The legacy carrier
+        // has always refused this place (E40009); the arena served it. Fail
+        // closed with a name instead of emitting a wrong referent.
+        let referent_inline = self
+            .shahin_type_of(referent_ty)
+            .map_or(false, |ty| ty.is_inline_array_element());
+        if !referent_inline {
+            self.lower_errors.push(format!(
+                "AO-ARENA-BOXED-ELEMENT-BORROW-01: استعارة عنصر مصفوفةٍ نوعه مركّب/مغلّف غير مدعومة (الخانة تحمل مؤشراً لا القيمة) عند العقدة {}؛ الإنزال مُغلق بدل تسليم مرجعٍ إلى خانة المؤشر",
+                target.0
+            ));
+            return None;
+        }
+
+        let (index_operand, index_block) =
+            self.lower_expression(arena, semantic, *index, mir, block);
+        let index_ty = crate::mir::operand_type_id(&index_operand);
+        let index_local = self.fresh_local_typed(mir, index_ty);
+        let index_place = Place::local_only(index_local);
+        let current = mir.block_mut(index_block);
+        current.push_instruction(Instruction::StorageLive(index_local));
+        current.push_instruction(Instruction::Assign(
+            index_place,
+            Rvalue::Use(index_ty, index_operand),
+        ));
+
+        let mut projection = base.projection().to_vec();
+        projection.push(Projection::Index(index_local));
+        Some((
+            Place::Local {
+                local: base.local(),
+                projection,
+            },
+            referent_ty,
+            index_block,
+        ))
+    }
+
     /// #132 AO-ARENA-DEREF-STORE-01 — serve `*م = س` on the arena route.
     ///
     /// A store through a reference updates the referent, and the machinery
@@ -5381,7 +6097,9 @@ impl ArenaToMir {
         mir: &mut MirFunction,
         block: BlockId,
     ) -> Option<(Operand, BlockId)> {
-        let Some((borrow_place, _place_ty)) = self.borrow_target_place(arena, arg) else {
+        let Some((borrow_place, _place_ty, block)) =
+            self.borrow_target_place_with_index(arena, semantic, arg, mir, block)
+        else {
             return None;
         };
 
@@ -5907,7 +6625,11 @@ impl ArenaToMir {
                 // `BorrowFact` channel has no projector representation), so its row
                 // arrives with `fact = None`. The Gate grades that muting as an honest
                 // evidence gap — never a fabricated record or promise.
-                if let Some((borrow_place, ref_ty)) = self.borrow_target_place(arena, *target) {
+                if let Some((borrow_place, ref_ty, block)) = self
+                    .borrow_target_place_with_index(
+                        arena, semantic, *target, mir, block,
+                    )
+                {
                     let borrow_ty = match self.ref_type_of(semantic, ref_ty, *mutable) {
                         Some(ty) => ty,
                         None => {
@@ -5998,6 +6720,20 @@ impl ArenaToMir {
 
                 let mut disc_op: Option<Operand> = None;
 
+                // AO-MATCH-SCRUTINEE-TEMP-LEAK-01 (measured 2026-11-10): the
+                // normalizer turns `طابق` into this Pattern-branch conditional,
+                // so THIS is the live match lowering on the arena route. The
+                // discriminant temporary it evaluates (`طابق ف() { … }` over an
+                // owned `نتيجه<…>`) is a compiler temporary: `fresh_local_typed`
+                // registers no lexical scope, `drop_scope_locals` therefore
+                // never sees it, and the return sweep only destroys it when
+                // EVERY path to the exit initialized it — a match nested in
+                // `اذا` fails that intersection on the sibling branch. The gate
+                // caught the leak (OGA-DROP-MISSING-DROP). Its lifetime ends
+                // where the pattern chain completes, so destroy it on the one
+                // continuation all falling-through branches reach.
+                let locals_before_discriminant = self.next_local_id;
+
                 if let Some(d) = discriminant {
                     let (op, op_block) =
                         self.lower_expression(arena, semantic, *d, mir, cond_block);
@@ -6006,6 +6742,22 @@ impl ArenaToMir {
 
                     cond_block = op_block;
                 }
+
+                let disc_owned_temp: Option<LocalId> = match disc_op.as_ref() {
+                    Some(Operand::Copy(_, place)) if place.projection().is_empty() => {
+                        let local = place.local();
+                        let needs_drop = mir
+                            .locals
+                            .get(local)
+                            .and_then(|decl| self.shahin_type_of(decl.ty))
+                            .map_or(false, |ty| Self::type_needs_drop_static(&ty));
+                        (local >= locals_before_discriminant
+                            && local >= mir.param_count
+                            && needs_drop)
+                            .then_some(local)
+                    }
+                    _ => None,
+                };
 
                 for branch in branches {
                     match &branch.kind {
@@ -6207,12 +6959,117 @@ impl ArenaToMir {
                             cond_block = merge_block;
                         }
 
-                        // AO-ARENA-IFLET-SILENT-DROP-01 (open): `IfLet` still
-                        // falls through this catch-all and is discarded. It is
-                        // left un-armed in this slice on purpose — turning it
-                        // into a hard error changes which programs are
-                        // accepted, and that needs its own suite evidence.
-                        _ => {}
+                        // AO-ARENA-IFLET-SILENT-DROP-01 — `اذا دع` reaches
+                        // this loop as an `IfLet` branch
+                        // (normalizer::if_let_to_conditional). It used to fall
+                        // through a catch-all, so the tagged value was built
+                        // and the arm body was erased: `اذا دع س = بعض(7)`
+                        // printed nothing. Test the payload tag, bind the
+                        // narrowed value inside the arm scope, and lower the
+                        // body.
+                        crate::ast_arena::ConditionalBranchKind::IfLet(name, init) => {
+                            let (init_op, init_block) =
+                                self.lower_expression(arena, semantic, *init, mir, cond_block);
+
+                            let then_block = mir.add_block();
+                            let else_block = mir.add_block();
+
+                            let num_tid = self.number_type();
+                            let struct_type = self
+                                .operand_type_id(&init_op)
+                                .and_then(|t| self.builtin_enum_instance_name(t))
+                                .map(|inst| format!("enum_{}", inst))
+                                .unwrap_or_else(|| "enum_خيار".to_string());
+
+                            // The tag is a fresh integer temporary (Copy),
+                            // mirroring the `PatternEnum` arm: a Move here
+                            // would create a carrier-less ownership event on
+                            // the scrutinee.
+                            let tag_local = self.fresh_local_typed(mir, num_tid);
+                            let tag_place = Place::Local {
+                                local: tag_local,
+                                projection: vec![],
+                            };
+
+                            let b = mir.block_mut(init_block);
+                            b.push_instruction(Instruction::Assign(
+                                tag_place.clone(),
+                                Rvalue::FieldAccess {
+                                    result_ty: num_tid,
+                                    object: init_op.clone(),
+                                    field: "tag".to_string(),
+                                    struct_type: struct_type.clone(),
+                                },
+                            ));
+                            // `بعض(payload)` is tag 0; `لا_شيء` is tag 1.
+                            b.terminator = Terminator::SwitchInt {
+                                discr: Operand::Copy(num_tid, tag_place),
+                                targets: vec![(0, then_block)],
+                                otherwise: else_block,
+                            };
+
+                            let branch_scope_depth = self.scope_local_stack.len();
+                            self.enter_scope();
+
+                            // AO-ARENA-PATTERN-PAYLOAD-TYPEVAR-01: the `اذا دع`
+                            // binding narrows the INITIALISER's value, so the
+                            // scrutinee operand's instantiated type names the
+                            // payload; the binding node itself is still typed
+                            // `TypeVar(ت)` inside a generic template.
+                            let payload_ty = self
+                                .operand_type_id(&init_op)
+                                .and_then(|t| self.builtin_instance_payload_type(t, 0))
+                                .or_else(|| {
+                                    semantic.type_of(*init).and_then(|tid| {
+                                        match &semantic.types[tid.0] {
+                                            crate::semantic_arena::ArenaTypeKind::Optional(
+                                                inner,
+                                            ) => Some(self.mir_type_id_of(semantic, *inner)),
+                                            _ => None,
+                                        }
+                                    })
+                                })
+                                .unwrap_or_else(|| self.number_type());
+
+                            let payload_local = self.fresh_local_typed(mir, payload_ty);
+                            let payload_place = Place::Local {
+                                local: payload_local,
+                                projection: vec![],
+                            };
+
+                            if let Some(pb) = mir.blocks.get_mut(then_block) {
+                                pb.push_instruction(Instruction::Assign(
+                                    payload_place,
+                                    Rvalue::FieldAccess {
+                                        result_ty: payload_ty,
+                                        object: init_op,
+                                        field: "data0".to_string(),
+                                        struct_type: struct_type.clone(),
+                                    },
+                                ));
+                            }
+                            self.define_var(*name, payload_local);
+                            self.var_type_map.insert(*name, payload_ty);
+
+                            let body_end = self.lower_block_body(
+                                arena,
+                                semantic,
+                                branch.consequence,
+                                mir,
+                                then_block,
+                            );
+
+                            if let Some(b) = mir.blocks.get_mut(body_end) {
+                                if matches!(b.terminator, Terminator::Unreachable) {
+                                    b.terminator = Terminator::Goto(merge_block);
+                                }
+                            }
+
+                            self.drop_scope_locals(mir, body_end, branch_scope_depth);
+                            self.exit_scope();
+
+                            cond_block = else_block;
+                        }
                     }
                 }
 
@@ -6239,6 +7096,38 @@ impl ArenaToMir {
                             b.terminator = Terminator::Goto(merge_block);
                         }
                     }
+                }
+
+                // AO-MATCH-SCRUTINEE-TEMP-LEAK-01: destroy the discriminant
+                // temporary when the pattern chain completes. The drop record
+                // keeps the gate's schedule anchored like any other, and
+                // `scoped_drop_locals` keeps every later sweep off the slot.
+                if let Some(local) =
+                    disc_owned_temp.filter(|l| !self.scoped_drop_locals.contains(l))
+                {
+                    let ty = mir
+                        .locals
+                        .get(local)
+                        .map(|decl| decl.ty)
+                        .unwrap_or_else(|| self.number_type());
+                    let statement = mir.blocks.get(merge_block).map_or(0, |b| b.instructions.len());
+                    let drop_id = mir.drop_records.len();
+                    if let Some(b) = mir.blocks.get_mut(merge_block) {
+                        b.push_instruction(Instruction::Drop(Place::local_only(local), drop_id));
+                    }
+                    mir.drop_records.push(MirDropRecord {
+                        id: drop_id,
+                        place: Place::local_only(local),
+                        ty,
+                        location: Location {
+                            block: merge_block,
+                            statement,
+                        },
+                        terminal: false,
+                        fact: None,
+                        retired: None,
+                    });
+                    self.scoped_drop_locals.insert(local);
                 }
 
                 (
@@ -6281,7 +7170,26 @@ impl ArenaToMir {
 
                 let discriminant = if inner.is_some() { 0 } else { 1 };
 
-                let instance_name = self.option_instance_name(semantic, expr_id, inner.is_some());
+                // AO-ARENA-OPTION-BIND-BARE-INSTANCE-01: `لا_شيء` is typed
+                // `Optional(Unknown)`, so its own type cannot name the payload.
+                // The annotated binding it initialises can, and so can the
+                // function's declared return type. Without one of them the
+                // instance is unspellable, and a bare `enum_خيار` is not a
+                // fallback: the backend degrades it to `{ i64, i64 }` while the
+                // type table still marks the slot `is_drop`, so the gate rejects
+                // a legal program. Fail closed instead.
+                let Some((instance_name, result_tid)) =
+                    self.resolve_ctor_instance(semantic, mir, expr_id)
+                else {
+                    self.lower_errors.push(format!(
+                        "AO-ARENA-OPTION-INSTANCE-UNRESOLVED-01: `{}` بلا نوع خيار ملموس \
+                         (لا نوع للعقدة ولا نوع ربط معنون ولا نوع إرجاع دالة)؛ \
+                         الإنزال مُغلق ولم يُولَّد أي أثر",
+                        if inner.is_some() { "بعض" } else { "لا_شيء" }
+                    ));
+
+                    return (Operand::Constant(self.number_type(), Constant::Int(0)), cur_block);
+                };
 
                 if Self::builtin_enum_instance_name_of(
                     &self
@@ -6290,16 +7198,18 @@ impl ArenaToMir {
                 )
                 .is_some()
                 {
-                    self.current_fn_option_instance = Some(instance_name.clone());
+                    self.current_fn_option_instance = Some((instance_name.clone(), result_tid));
                 }
 
                 return self.lower_builtin_enum_value(
                     &instance_name,
+                    result_tid,
                     discriminant,
                     0,
                     vec![data_op],
                     mir,
                     cur_block,
+                    expr_id,
                 );
             }
 
@@ -6312,13 +7222,56 @@ impl ArenaToMir {
 
                 let mut cur_block = block;
 
+                // `AO-ARENA-OPTION-INSTANCE-UNRESOLVED-01` (struct-field host):
+                // a field whose declared type is a builtin Option/Result names
+                // that instance exactly, the same way an assignment destination
+                // does. Publish it for the duration of the field value so
+                // `بعض`/`لا_شيء`/`نجاح`/`فشل` resolve instead of failing closed
+                // with only the payload in hand. Inert for other field types:
+                // `resolve_ctor_instance` only accepts builtin enum instances.
+                let struct_field_types: Vec<(String, TypeId)> = {
+                    let mut resolved = Vec::new();
+                    for candidate in [
+                        struct_name.clone(),
+                        struct_name.replace('\u{0647}', "\u{0629}"),
+                    ] {
+                        if let Some(tid) = semantic.lookup_type_id_by_name(&candidate) {
+                            if let Some(crate::semantic_arena::ArenaTypeKind::Struct(
+                                _,
+                                fields,
+                            )) = semantic.lookup_type_by_id(tid)
+                            {
+                                resolved = fields
+                                    .iter()
+                                    .map(|(fsym, ftid)| (self.sym_str(*fsym), *ftid))
+                                    .collect();
+                                break;
+                            }
+                        }
+                    }
+                    resolved
+                };
+
                 for field_id in fields {
                     if let Node::StructFieldValue {
                         name: fname, value, ..
                     } = arena.get(*field_id)
                     {
+                        let declared_field_ty = struct_field_types
+                            .iter()
+                            .find(|(name, _)| {
+                                name == &self.sym_str(*fname)
+                                    || name.replace('\u{0647}', "\u{0629}")
+                                        == self
+                                            .sym_str(*fname)
+                                            .replace('\u{0647}', "\u{0629}")
+                            })
+                            .map(|(_, tid)| *tid);
+                        let saved_assign_hint = self.assign_type_hint;
+                        self.assign_type_hint = declared_field_ty;
                         let (op, nb) =
                             self.lower_expression(arena, semantic, *value, mir, cur_block);
+                        self.assign_type_hint = saved_assign_hint;
 
                         cur_block = nb;
 
@@ -6342,11 +7295,33 @@ impl ArenaToMir {
                         .unwrap_or_else(|| self.number_type())
                 };
 
-                let local_id = self.fresh_local_typed(mir, struct_type_id);
+                // #29-A (in-place slice): a struct literal that initialises a
+                // binding is built in the binding's own slot. Materialising it
+                // in a temporary first made the binding a second owner of the
+                // temporary's owned leaves (`اطبع(ن.اسم)` double-freed). The
+                // temporary is still created for a literal used anywhere else.
+                let hinted_place = match self.initializer_dest_hint {
+                    Some((hint_node, hint_local))
+                        if hint_node == expr_id
+                            && mir
+                                .locals
+                                .get(hint_local as usize)
+                                .map_or(false, |decl| decl.ty == struct_type_id) =>
+                    {
+                        self.initializer_dest_hint = None;
 
-                let place = Place::Local {
-                    local: local_id,
-                    projection: vec![],
+                        Some(Place::local_only(hint_local))
+                    }
+                    _ => None,
+                };
+
+                let place = match hinted_place {
+                    Some(place) => place,
+                    None => {
+                        let local_id = self.fresh_local_typed(mir, struct_type_id);
+
+                        Place::local_only(local_id)
+                    }
                 };
 
                 // S6: struct-field values are golden move-fact transfer hosts
@@ -6429,7 +7404,44 @@ impl ArenaToMir {
                     }
                 }
 
-                let (mut obj_op, blk) = self.lower_expression(arena, semantic, *object, mir, block);
+                // #28 (AO-ARENA-INDEX-OWNED-VALUE-CONTEXT): a field read directly
+                // off an indexed STRUCT element that needs drop has no destination
+                // binding for the element's deep copy, so the index arm refuses it.
+                // Offer a compiler temp of the element type as the destination hint:
+                // the index arm then deep-copies via `shahin_array_get` into the temp
+                // (the exact Legacy shape) and the field is read from that independent
+                // struct owner. The container is never consumed; the field read
+                // duplicates string leaves into the result; the temp and the result
+                // are each released once. Reading through an `element_box` Pointer
+                // handle was investigated and REJECTED: the Arena gate's
+                // `place_type_id` resolves fields via `struct_layouts` keyed by the
+                // root type with no deref step, and `attach_struct_layouts_from_arena`
+                // registers layouts only for `Struct` kinds (never Pointer/Ref), so a
+                // handle root would not mint fresh tokens for the strdup'd result.
+                // Nested indexed-field paths stay fail-closed (#29): only a DIRECT
+                // IndexExpression object is handled here.
+                let indexed_element_drop_temp = match arena.get(*object) {
+                    Node::IndexExpression { .. } => {
+                        self.mir_type_of(semantic, *object).filter(|ty| {
+                            self.shahin_type_of(*ty).is_some_and(|t| {
+                                matches!(t, ShahinType::Struct(..))
+                                    && Self::type_needs_drop_static(&t)
+                            })
+                        })
+                    }
+                    _ => None,
+                };
+                let (mut obj_op, blk) = if let Some(element_ty) = indexed_element_drop_temp {
+                    let temp = self.fresh_local_typed(mir, element_ty);
+                    mir.block_mut(block)
+                        .push_instruction(Instruction::StorageLive(temp));
+                    self.initializer_dest_hint = Some((*object, temp));
+                    let (op, b) = self.lower_expression(arena, semantic, *object, mir, block);
+                    self.initializer_dest_hint = None;
+                    (op, b)
+                } else {
+                    self.lower_expression(arena, semantic, *object, mir, block)
+                };
 
                 let field_name = self.sym_str(*field);
 
@@ -6557,20 +7569,54 @@ impl ArenaToMir {
                             payloads.push(op);
                         }
 
-                        let instance_name = self.result_instance_name(semantic, expr_id);
+                        // Same authority as `بعض`/`لا_شيء`: the node's own type,
+                        // then the annotated binding, then the declared return
+                        // type. `فشل(x)` alone knows only the error payload, so a
+                        // bare `enum_نتيجه` here would put the payload in slot 0
+                        // of a layout nothing declared and leave the declared
+                        // error slot uninitialised.
+                        let Some((instance_name, result_tid)) =
+                            self.resolve_ctor_instance(semantic, mir, expr_id)
+                        else {
+                            self.lower_errors.push(format!(
+                                "AO-ARENA-OPTION-INSTANCE-UNRESOLVED-01: `{}` بلا نوع نتيجة \
+                                 ملموس (لا نوع للعقدة ولا نوع ربط معنون ولا نوع إرجاع دالة)؛ \
+                                 الإنزال مُغلق ولم يُولَّد أي أثر",
+                                variant
+                            ));
+
+                            return (
+                                Operand::Constant(self.number_type(), Constant::Int(0)),
+                                cur_block,
+                            );
+                        };
 
                         return self.lower_builtin_enum_value(
                             &instance_name,
+                            result_tid,
                             discriminant,
                             discriminant as usize,
                             payloads,
                             mir,
                             cur_block,
+                            expr_id,
                         );
                     }
                 }
 
                 // Extract function name directly from the AST instead of lowering as an expression.
+
+                // AO-ARENA-GENERIC-CALL-RETURN-01: the call node's semantic type
+                // still names the template's `Optional(TypeVar)` /
+                // `Generic(نتيجه, [TypeVar, …])`. The value this call actually
+                // returns is the template's declared return type substituted
+                // through the callee's inferred type arguments. Without it the
+                // caller allocated a template-typed aggregate while the
+                // instantiation returned the concrete one: the gate reported a
+                // missing drop on a payload-free `Optional(TypeVar)` (which is
+                // conservatively a Drop type), and any payload that is not
+                // `عدد` would have been read at the wrong width.
+                let mut call_return_override: Option<TypeId> = None;
 
                 let func_op = match arena.get(*function) {
                     Node::Identifier { name, .. } => {
@@ -6610,6 +7656,27 @@ impl ArenaToMir {
 
                             let type_mapping =
                                 self.build_typevar_mapping(semantic, &fn_str, &concrete_types);
+
+                            // AO-ARENA-GENERIC-CALL-RETURN-01: substitute the
+                            // template's return type with THIS call's type
+                            // arguments so the destination local, the callee's
+                            // signature and every later projection agree on one
+                            // concrete instance. `specialize_type_id` mints the
+                            // instance into the type table; an unresolved
+                            // substitution keeps the template id (fail closed).
+                            if !type_mapping.is_empty() {
+                                if let Some(template_ret) =
+                                    self.fn_return_types.get(&fn_str).copied()
+                                {
+                                    let saved_mapping = std::mem::replace(
+                                        &mut self.current_type_mapping,
+                                        type_mapping.clone(),
+                                    );
+                                    call_return_override =
+                                        Some(self.specialize_type_id(semantic, template_ret));
+                                    self.current_type_mapping = saved_mapping;
+                                }
+                            }
 
                             // A call inside a generic template may have been
                             // deferred by semantic analysis because its argument
@@ -6678,7 +7745,22 @@ impl ArenaToMir {
                                         is_displayable_primitive(
                                             &self.map_semantic_type(semantic, arg_tid),
                                         )
-                                    });
+                                    }) || match arena.get(arguments[0]) {
+                                        // AO-ARENA-PATTERN-PAYLOAD-DISPLAY-01: a
+                                        // pattern/`اذا دع` binding's semantic node
+                                        // is still the template `TypeVar`, while
+                                        // its MIR local was typed from the
+                                        // instantiated scrutinee. Read the value
+                                        // type the lowering will actually use.
+                                        Node::Identifier { name, .. } => self
+                                            .var_type_map
+                                            .get(name)
+                                            .and_then(|t| semantic.type_id_to_shahin_type_opt(*t))
+                                            .map_or(false, |ty| {
+                                                is_displayable_primitive(&ty)
+                                            }),
+                                        _ => false,
+                                    };
 
                                 if displayable {
                                     Operand::Constant(self.number_type(), Constant::Int(-1))
@@ -6819,7 +7901,9 @@ impl ArenaToMir {
                         "حرف_في_موضع" => self.number_type(), // Returns i64 (character code)
 
                         _ => {
-                            if let Some(ty) = self.mir_type_of(semantic, expr_id) {
+                            if let Some(ty) = call_return_override.take() {
+                                ty
+                            } else if let Some(ty) = self.mir_type_of(semantic, expr_id) {
                                 ty
                             } else {
                                 self.fn_return_types
@@ -6835,6 +7919,32 @@ impl ArenaToMir {
                     self.number_type()
                 };
 
+                let structural_array_mutation = match &func_op {
+                    Operand::Constant(_, Constant::String(symbol))
+                        if matches!(symbol.as_str(), "shahin_array_push" | "shahin_array_free") =>
+                    {
+                        Some(symbol.as_str())
+                    }
+                    _ => None,
+                };
+                if let Some(symbol) = structural_array_mutation {
+                    match args.first() {
+                        Some(Operand::Copy(_, array_place) | Operand::Move(_, array_place)) => {
+                            mir.element_store_facts
+                                .push(crate::mir::MirElementStoreFact {
+                                    array_place: Some(array_place.clone()),
+                                    mutation: crate::mir::MirElementMutation::Structural,
+                                    block: block_current,
+                                });
+                        }
+                        _ => self.lower_errors.push(format!(
+                            "AO-ARENA-ELEMENT-MUTATION-PLACE: {} requires an addressable array operand at node {}",
+                            symbol,
+                            expr_id.0
+                        )),
+                    }
+                }
+
                 // A void-returning call must not allocate a result local: LLVM
                 // rejects `alloca void`. Emit the call with no destination and
                 // yield a unit operand.
@@ -6842,8 +7952,9 @@ impl ArenaToMir {
                 if matches!(self.shahin_type_of(ret_type), Some(ShahinType::Void)) {
                     // A void result has no slot to write; drop a matching hint so
                     // it cannot leak into the next call in the same expression.
-                    if matches!(self.call_dest_hint, Some((hint_node, _)) if hint_node == expr_id) {
-                        self.call_dest_hint = None;
+                    if matches!(self.initializer_dest_hint, Some((hint_node, _)) if hint_node == expr_id)
+                    {
+                        self.initializer_dest_hint = None;
                     }
 
                     let void_next = mir.add_block();
@@ -6870,7 +7981,7 @@ impl ArenaToMir {
                 // The enclosing `متغير`/`ثابت` offered its own slot when this is
                 // the initialiser call: write straight into it instead of
                 // materialising a temporary owner that the binding would copy.
-                let local_id = match self.call_dest_hint {
+                let local_id = match self.initializer_dest_hint {
                     Some((hint_node, hint_local))
                         if hint_node == expr_id
                             && mir
@@ -6878,7 +7989,7 @@ impl ArenaToMir {
                                 .get(hint_local as usize)
                                 .map_or(false, |decl| decl.ty == ret_type) =>
                     {
-                        self.call_dest_hint = None;
+                        self.initializer_dest_hint = None;
                         hint_local
                     }
                     _ => self.fresh_local_typed(mir, ret_type),
@@ -7559,41 +8670,211 @@ impl ArenaToMir {
             },
 
             Node::ArrayLiteral { elements, .. } => {
-                // The Arena frontend is experimental and non-shipping (owner
-                // disposition U-2(a)); the legacy `ast_to_mir` path is the
-                // authority for array literals (it builds the runtime handle
-                // with `shahin_array_new`/`shahin_array_set`). This arm used to
-                // type the slot as NUMBER and store each element into a field
-                // projection of that number, which produced `%1 = alloca i64`
-                // read as `i8*` -- `shahin_array_free` then received a
-                // non-pointer and the process died with heap corruption. A
-                // wrong-typed value must not be emitted silently, so the
-                // feature fails closed with an explicit diagnostic (the error
-                // aborts before LLVM IR generation).
-                self.lower_errors.push(format!(
-                    "AO-ARENA-ARRAY-LITERAL: حرف المصفوفة غير مدعوم في مسار Arena التجريبي ({} عنصرًا)؛ استخدم المسار الافتراضي أو أنشئ المصفوفة عبر واجهة runtime",
-                    elements.len()
-                ));
-
-                (
-                    Operand::Constant(self.number_type(), Constant::Int(0)),
-                    block,
-                )
+                let Some(array_ty) = self
+                    .mir_type_of(semantic, expr_id)
+                    .filter(|ty| self.type_is_resolved(semantic, *ty))
+                else {
+                    self.lower_errors.push(format!(
+                        "AO-ARENA-ARRAY-LITERAL-TYPE: cannot resolve array type at node {}",
+                        expr_id.0
+                    ));
+                    return (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    );
+                };
+                let Some(array_shape @ ShahinType::Array(..)) = self.shahin_type_of(array_ty)
+                else {
+                    self.lower_errors.push(format!(
+                        "AO-ARENA-ARRAY-LITERAL-TYPE: literal node {} has no array type",
+                        expr_id.0
+                    ));
+                    return (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    );
+                };
+                let local = match self.initializer_dest_hint {
+                    Some((hint_node, hint_local)) if hint_node == expr_id => {
+                        self.initializer_dest_hint = None;
+                        let matches_shape = mir
+                            .locals
+                            .get(hint_local as usize)
+                            .and_then(|decl| self.shahin_type_of(decl.ty))
+                            .is_some_and(|ty| ty == array_shape);
+                        if matches_shape {
+                            Some(hint_local)
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                let Some(local) = local else {
+                    self.lower_errors.push(format!(
+                        "AO-ARENA-ARRAY-LITERAL-DESTINATION: array literal at node {} needs a direct owning binding",
+                        expr_id.0
+                    ));
+                    return (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    );
+                };
+                let place = Place::local_only(local);
+                let number_type = self.number_type();
+                let initialized = mir.add_block();
+                if let Some(current) = mir.blocks.get_mut(block) {
+                    current.terminator = Terminator::Call {
+                        func: Operand::Constant(
+                            number_type,
+                            Constant::String("shahin_array_new".to_string()),
+                        ),
+                        args: vec![Operand::Constant(
+                            number_type,
+                            Constant::Int(elements.len() as i64),
+                        )],
+                        destination: Some((place.clone(), initialized)),
+                        target: initialized,
+                        unwind: initialized,
+                        return_type: Some(array_ty),
+                    };
+                }
+                let mut current_block = initialized;
+                for (offset, element) in elements.iter().enumerate() {
+                    let (value, value_block) =
+                        self.lower_expression(arena, semantic, *element, mir, current_block);
+                    current_block = value_block;
+                    let next = mir.add_block();
+                    // B4 (Option B / #21, SRP-01-INDEXED-STORE-OPTION-B-CONTRACT-01
+                    // §4.2): record the literal-init element store as a `Set` fact,
+                    // mirroring the inspected indexed-store branch, so the gate checks
+                    // it (constant `offset` within the `shahin_array_new` length).
+                    // Additive evidence only: no gate rule or schema change.
+                    mir.element_store_facts
+                        .push(crate::mir::MirElementStoreFact {
+                            array_place: Some(place.clone()),
+                            mutation: crate::mir::MirElementMutation::Set(Operand::Constant(
+                                number_type,
+                                Constant::Int(offset as i64),
+                            )),
+                            block: current_block,
+                        });
+                    if let Some(current) = mir.blocks.get_mut(current_block) {
+                        current.terminator = Terminator::Call {
+                            func: Operand::Constant(
+                                number_type,
+                                Constant::String("shahin_array_set".to_string()),
+                            ),
+                            args: vec![
+                                Operand::Copy(array_ty, place.clone()),
+                                Operand::Constant(number_type, Constant::Int(offset as i64)),
+                                value,
+                            ],
+                            destination: None,
+                            target: next,
+                            unwind: next,
+                            return_type: None,
+                        };
+                    }
+                    current_block = next;
+                }
+                (Operand::Copy(array_ty, place), current_block)
             }
 
-            Node::IndexExpression { .. } => {
-                // Previously lowered `a[i]` as `a + i` (integer addition on the
-                // array handle) typed as `number` — a silent miscompile. The
-                // experimental Arena carrier has no array/index runtime model,
-                // so reject instead of producing a wrong value.
-                self.lower_errors.push(format!(
-                    "AO-ARENA-INDEX: التعبير الفهرس غير مدعوم في مسار Arena التجريبي (العقدة {})؛ استخدم المسار الافتراضي",
-                    expr_id.0
-                ));
-                (
-                    Operand::Constant(self.number_type(), Constant::Int(0)),
-                    block,
-                )
+            Node::IndexExpression { left, index, .. } => {
+                let Some(array_ty) = self.mir_type_of(semantic, *left) else {
+                    self.lower_errors.push(format!(
+                        "AO-ARENA-INDEX-TYPE: cannot resolve array type at node {}",
+                        expr_id.0
+                    ));
+                    return (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    );
+                };
+                if !matches!(self.shahin_type_of(array_ty), Some(ShahinType::Array(..))) {
+                    self.lower_errors.push(format!(
+                        "AO-ARENA-INDEX-TYPE: indexed expression at node {} is not an array",
+                        expr_id.0
+                    ));
+                    return (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    );
+                }
+                let Some(element_ty) = self
+                    .mir_type_of(semantic, expr_id)
+                    .filter(|ty| self.type_is_resolved(semantic, *ty))
+                else {
+                    self.lower_errors.push(format!(
+                        "AO-ARENA-INDEX-TYPE: cannot resolve element type at node {}",
+                        expr_id.0
+                    ));
+                    return (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    );
+                };
+
+                let (array_operand, array_block) =
+                    self.lower_expression(arena, semantic, *left, mir, block);
+                let (index_operand, index_block) =
+                    self.lower_expression(arena, semantic, *index, mir, array_block);
+                let (hinted_local, uses_hint) = match self.initializer_dest_hint {
+                    Some((hint_node, hint_local)) if hint_node == expr_id => {
+                        self.initializer_dest_hint = None;
+                        if mir
+                            .locals
+                            .get(hint_local as usize)
+                            .is_some_and(|decl| decl.ty == element_ty)
+                        {
+                            (Some(hint_local), true)
+                        } else {
+                            (None, false)
+                        }
+                    }
+                    _ => (None, false),
+                };
+                // A deep-copied owned value must land directly in its binding;
+                // an intermediate owner would need an authority-backed move.
+                let needs_drop = self
+                    .shahin_type_of(element_ty)
+                    .map(|ty| Self::type_needs_drop_static(&ty))
+                    .unwrap_or(true);
+                let local = match hinted_local {
+                    Some(local) => local,
+                    None if !needs_drop => self.fresh_local_typed(mir, element_ty),
+                    None => {
+                        self.lower_errors.push(format!(
+                            "AO-ARENA-INDEX-OWNED-VALUE-CONTEXT: an owned indexed value at node {} needs a destination binding for its deep copy",
+                            expr_id.0
+                        ));
+                        return (
+                            Operand::Constant(self.number_type(), Constant::Int(0)),
+                            index_block,
+                        );
+                    }
+                };
+                let destination = Place::local_only(local);
+                let next_block = mir.add_block();
+                if let Some(current) = mir.blocks.get_mut(index_block) {
+                    if !uses_hint {
+                        current.push_instruction(Instruction::StorageLive(local));
+                    }
+                    current.terminator = Terminator::Call {
+                        func: Operand::Constant(
+                            self.number_type(),
+                            Constant::String("shahin_array_get".to_string()),
+                        ),
+                        args: vec![array_operand, index_operand],
+                        destination: Some((destination.clone(), next_block)),
+                        target: next_block,
+                        unwind: next_block,
+                        return_type: Some(element_ty),
+                    };
+                }
+
+                (Operand::Copy(element_ty, destination), next_block)
             }
 
             Node::DereferenceExpression { target, .. } => {
@@ -7854,6 +9135,175 @@ impl ArenaToMir {
         mir: &mut MirFunction,
         block: BlockId,
     ) -> (Operand, BlockId) {
+        let mut indexed_root = object;
+        loop {
+            match arena.get(indexed_root) {
+                Node::FieldAccess { object, .. } => indexed_root = *object,
+                Node::InfixExpression { left, operator, .. } if self.sym_str(*operator) == "." => {
+                    indexed_root = *left;
+                }
+                _ => break,
+            }
+        }
+        if let Node::IndexExpression { left, index, .. } = arena.get(indexed_root) {
+            if indexed_root != object {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-ELEMENT-FIELD-PATH-UNSUPPORTED: nested projected write rooted at an indexed element is not supported (node {})",
+                    left_node.0
+                ));
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            }
+
+            let Some((array_place, array_ty)) = self.borrow_target_place(arena, *left) else {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-ELEMENT-FIELD-STORE-PLACE: cannot resolve the array place for indexed field write (node {})",
+                    left_node.0
+                ));
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            };
+            let Some(element_ty) = semantic.type_of(object) else {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-ELEMENT-FIELD-STORE-TYPE: cannot resolve indexed element type (node {})",
+                    left_node.0
+                ));
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            };
+            let array_element_ty = match semantic.types.get(array_ty.0) {
+                Some(crate::semantic_arena::ArenaTypeKind::Array(inner, _))
+                    if *inner == element_ty =>
+                {
+                    *inner
+                }
+                _ => {
+                    self.lower_errors.push(format!(
+                        "AO-ARENA-ELEMENT-FIELD-STORE-TYPE: array and indexed element types disagree (node {})",
+                        left_node.0
+                    ));
+                    return (
+                        Operand::Constant(self.number_type(), Constant::Int(0)),
+                        block,
+                    );
+                }
+            };
+            let Some(crate::semantic_arena::ArenaTypeKind::Struct(_, fields)) =
+                semantic.types.get(array_element_ty.0)
+            else {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-ELEMENT-FIELD-STORE-TYPE: indexed field writes currently require a struct element (node {})",
+                    left_node.0
+                ));
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            };
+            let field_name = self.sym_str(field);
+            let Some((field_index, field_ty)) = fields
+                .iter()
+                .enumerate()
+                .find(|(_, (name, _))| self.sym_str(*name) == field_name)
+                .map(|(index, (_, ty))| (index as u32, *ty))
+            else {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-ELEMENT-FIELD-STORE-FIELD: cannot resolve field '{}' on indexed struct element (node {})",
+                    field_name, left_node.0
+                ));
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            };
+            let Some(handle_ty) = semantic.find_type_id_by_kind(
+                &crate::semantic_arena::ArenaTypeKind::Pointer(array_element_ty),
+            ) else {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-ELEMENT-FIELD-HANDLE-TYPE: typed element handle was not registered (node {})",
+                    left_node.0
+                ));
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            };
+
+            let (index_operand, index_block) =
+                self.lower_expression(arena, semantic, *index, mir, block);
+            let container_operand = Operand::Copy(array_ty, array_place.clone());
+            let handle_local = self.fresh_local_typed(mir, handle_ty);
+            let handle_place = Place::local_only(handle_local);
+            let next_block = mir.add_block();
+            let current = mir.block_mut(index_block);
+            current.push_instruction(Instruction::StorageLive(handle_local));
+            current.terminator = Terminator::Call {
+                func: Operand::Constant(
+                    self.number_type(),
+                    Constant::String("shahin_array_element_box".to_string()),
+                ),
+                args: vec![
+                    container_operand.clone(),
+                    index_operand.clone(),
+                ],
+                destination: Some((handle_place.clone(), next_block)),
+                target: next_block,
+                unwind: next_block,
+                return_type: Some(handle_ty),
+            };
+
+            let (mut rhs, rhs_block) =
+                self.lower_expression(arena, semantic, right, mir, next_block);
+            let statement = mir
+                .blocks
+                .get(rhs_block)
+                .map_or(0, |current| current.instructions.len());
+            rhs = self.consuming_transfer(
+                arena, mir, semantic, right, rhs, rhs_block, statement, false,
+            );
+            mir.block_mut(rhs_block)
+                .push_instruction(Instruction::Assign(
+                    Place::Local {
+                        local: handle_local,
+                        projection: vec![Projection::Deref, Projection::Field(field_index)],
+                    },
+                    Rvalue::Use(field_ty, rhs),
+                ));
+            // SRP-01 Option A (shadow): preserve the producer→store identity
+            // chain as a FACT. The store is the last instruction just pushed;
+            // the shadow reporter re-validates every link against this MIR.
+            let store_statement = mir
+                .block_mut(rhs_block)
+                .instructions
+                .len()
+                .saturating_sub(1);
+            mir.projected_field_store_facts
+                .push(crate::mir::ProjectedFieldStoreFact {
+                    producer_symbol: "shahin_array_element_box".to_string(),
+                    container: container_operand,
+                    container_is_addressable: true,
+                    index: index_operand,
+                    handle_local,
+                    producer_block: index_block,
+                    location: crate::mir::Location {
+                        block: rhs_block,
+                        statement: store_statement,
+                    },
+                    field_path: vec![Projection::Deref, Projection::Field(field_index)],
+                    chain_note: None,
+                });
+            return (
+                Operand::Constant(self.number_type(), Constant::Int(0)),
+                rhs_block,
+            );
+        }
+
         let (obj_op, mut cur) = match arena.get(object) {
             Node::DereferenceExpression { target, .. } => {
                 self.lower_expression(arena, semantic, *target, mir, block)
@@ -8074,6 +9524,46 @@ impl ArenaToMir {
 
         block: BlockId,
     ) -> (Operand, BlockId) {
+        if let Node::IndexExpression { left, index, .. } = arena.get(left) {
+            let Some((array_place, array_ty)) = self.borrow_target_place(arena, *left) else {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-ELEMENT-STORE-PLACE-UNNAMEABLE: cannot resolve array place at node {}",
+                    left.0
+                ));
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            };
+            let (index_operand, index_block) =
+                self.lower_expression(arena, semantic, *index, mir, block);
+            let (value_operand, value_block) =
+                self.lower_expression(arena, semantic, right, mir, index_block);
+            mir.element_store_facts
+                .push(crate::mir::MirElementStoreFact {
+                    array_place: Some(array_place.clone()),
+                    mutation: crate::mir::MirElementMutation::Set(index_operand.clone()),
+                    block: value_block,
+                });
+            let next_block = mir.add_block();
+            mir.block_mut(value_block).terminator = Terminator::Call {
+                func: Operand::Constant(
+                    self.number_type(),
+                    Constant::String("shahin_array_set".to_string()),
+                ),
+                args: vec![
+                    Operand::Copy(array_ty, array_place),
+                    index_operand,
+                    value_operand.clone(),
+                ],
+                destination: None,
+                target: next_block,
+                unwind: next_block,
+                return_type: None,
+            };
+            return (value_operand, next_block);
+        }
+
         if let Node::FieldAccess { object, field, .. } = arena.get(left) {
             return self
                 .lower_field_assignment(arena, semantic, left, *object, *field, right, mir, block);
@@ -8098,7 +9588,13 @@ impl ArenaToMir {
         match arena.get(left) {
             Node::Identifier { name, .. } => {
                 if let Some(local_id) = self.lookup_var(*name) {
+                    // The destination's declared type is the only type the
+                    // right-hand side can be judged against: offer it to a
+                    // builtin Option/Result constructor while the RHS lowers.
+                    let saved_hint = self.assign_type_hint;
+                    self.assign_type_hint = self.var_type_map.get(name).copied();
                     let (rhs, block) = self.lower_expression(arena, semantic, right, mir, block);
+                    self.assign_type_hint = saved_hint;
 
                     let place = Place::Local {
                         local: local_id,
@@ -8431,7 +9927,33 @@ impl ArenaToMir {
     ) -> (Operand, BlockId) {
         // Lower the matched value
 
+        // AO-MATCH-SCRUTINEE-TEMP-LEAK-01 (measured 2026-11-10): the arena
+        // lowering created the scrutinee temporary and never destroyed it —
+        // `fresh_local_typed` registers no lexical scope, so `drop_scope_locals`
+        // never sees it, and the return sweep only destroys it when every path to
+        // the exit initialized it (a match inside `اذا` fails that intersection
+        // on the sibling branch). The gate caught the leak
+        // (OGA-DROP-MISSING-DROP) on a `نتيجه<…>` scrutinee. Its lifetime ends
+        // where the match value is produced: destroy it on the one continuation
+        // every fall-through arm reaches, and record it in `scoped_drop_locals`
+        // so no later sweep destroys the slot twice.
+        let locals_before_scrutinee = self.next_local_id;
+
         let (val_op, val_block) = self.lower_expression(arena, semantic, value, mir, block);
+
+        let scrutinee_owned_temp: Option<LocalId> = match &val_op {
+            Operand::Copy(_, place) if place.projection().is_empty() => {
+                let local = place.local();
+                let needs_drop = mir
+                    .locals
+                    .get(local)
+                    .and_then(|decl| self.shahin_type_of(decl.ty))
+                    .map_or(false, |ty| Self::type_needs_drop_static(&ty));
+                (local >= locals_before_scrutinee && local >= mir.param_count && needs_drop)
+                    .then_some(local)
+            }
+            _ => None,
+        };
 
         let merge_block = mir.add_block();
 
@@ -8507,6 +10029,37 @@ impl ArenaToMir {
             if matches!(b.terminator, Terminator::Unreachable) {
                 b.terminator = Terminator::Goto(merge_block);
             }
+        }
+
+        // AO-MATCH-SCRUTINEE-TEMP-LEAK-01: destroy the scrutinee temporary when
+        // the match value is produced. `drop_scope_locals` only owns lexical
+        // bindings, so this compiler temporary needs its own destruction site;
+        // the drop record keeps the gate's schedule anchored like any other.
+        if let Some(local) = scrutinee_owned_temp.filter(|l| !self.scoped_drop_locals.contains(l))
+        {
+            let ty = mir
+                .locals
+                .get(local)
+                .map(|decl| decl.ty)
+                .unwrap_or_else(|| self.number_type());
+            let statement = mir.blocks.get(merge_block).map_or(0, |b| b.instructions.len());
+            let drop_id = mir.drop_records.len();
+            if let Some(b) = mir.blocks.get_mut(merge_block) {
+                b.push_instruction(Instruction::Drop(Place::local_only(local), drop_id));
+            }
+            mir.drop_records.push(MirDropRecord {
+                id: drop_id,
+                place: Place::local_only(local),
+                ty,
+                location: Location {
+                    block: merge_block,
+                    statement,
+                },
+                terminal: false,
+                fact: None,
+                retired: None,
+            });
+            self.scoped_drop_locals.insert(local);
         }
 
         (Operand::Copy(result_type, result_place), merge_block)
@@ -8789,8 +10342,19 @@ impl ArenaToMir {
 
                 for (i, &arg_id) in args.iter().enumerate() {
                     if let Node::PatternIdentifier { name: arg_name, .. } = arena.get(arg_id) {
-                        let Some(payload_ty) = self.require_pattern_binding_type(semantic, arg_id)
-                        else {
+                        // Each variant owns the payload slot at its own
+                        // discriminant, so `نجاح` reads slot 0 and `فشل` slot 1.
+                        let slot = discriminant.max(0) as usize + i;
+
+                        // The scrutinee's instantiated type names the payload;
+                        // the pattern node still carries the template TypeVar
+                        // (AO-ARENA-PATTERN-PAYLOAD-TYPEVAR-01).
+                        let payload_ty = self
+                            .operand_type_id(val_op)
+                            .and_then(|t| self.builtin_instance_payload_type(t, slot))
+                            .or_else(|| self.require_pattern_binding_type(semantic, arg_id));
+
+                        let Some(payload_ty) = payload_ty else {
                             continue;
                         };
                         let payload_local = self.fresh_local_typed(mir, payload_ty);
@@ -8799,11 +10363,6 @@ impl ArenaToMir {
                             local: payload_local,
                             projection: vec![],
                         };
-
-                        // Each variant owns the payload slot at its own
-                        // discriminant, so `نجاح` reads slot 0 and `فشل` slot 1.
-
-                        let slot = discriminant.max(0) as usize + i;
 
                         let b = mir.block_mut(current_block);
 
@@ -8821,6 +10380,11 @@ impl ArenaToMir {
                         ));
 
                         self.define_var(*arg_name, payload_local);
+                        // The binding's MIR local now carries the instantiated
+                        // payload type; publish it so later reads type the
+                        // operand (and the display dispatch) from the VALUE, not
+                        // from the pattern node's template `TypeVar`.
+                        self.var_type_map.insert(*arg_name, payload_ty);
                     }
                 }
 
@@ -9718,7 +11282,83 @@ mod tests {
 
         assert_eq!(fns.len(), 1);
 
-        assert_eq!(fns[0].name.as_deref(), Some("foo"));
+        // AO-ARENA-FN-NAME-UNSANITIZED-01: the MIR name is the sanitized symbol
+        // ("foo" → "w_foo"), matching every call site and the legacy lowerer.
+        // Restated from the raw "foo" pin, which encoded the name inconsistency
+        // that blinded the gate's interprocedural release summaries.
+        assert_eq!(fns[0].name.as_deref(), Some("w_foo"));
+    }
+
+    #[test]
+    fn arena_fn_name_matches_call_symbol_for_arabic_callee() {
+        // AO-ARENA-FN-NAME-UNSANITIZED-01 regression (W2 double-release split).
+        // A plain Arabic-named callee must be keyed in the MIR by the SAME
+        // sanitized symbol its call sites emit, exactly like the legacy lowerer.
+        // Before the fix the definition stayed raw ("ك") while the call was
+        // "w_x643", so the gate's interprocedural release summaries (keyed by
+        // func.name, ownership_gate.rs:5490) never matched the call symbol
+        // (:5413) and the callee's release was dropped as `unknown-callee`
+        // (:5457) — an unsound Accept of a genuine double-release.
+        let source = "دالة ك(س: نص) { تحرير(س); }\n\
+                      دالة الرئيسية() {\n\
+                          متغير أ = \"س\";\n\
+                          ك(أ);\n\
+                          اطبع(أ);\n\
+                      }";
+        let (arena, root, semantic) = convert_source_and_analyze(source);
+        assert!(semantic.valid, "{:?}", semantic.diagnostics);
+        let mut lowering = ArenaToMir::new(&semantic);
+        let (fns, errors) = lowering.generate_mir(&arena, &semantic, root);
+        assert!(errors.is_empty(), "Errors: {:?}", errors);
+
+        let sanitized = crate::name_sanitizer::NameSanitizer::sanitize("ك");
+        assert_eq!(sanitized, "w_x643");
+
+        // The callee definition is keyed by the sanitized symbol, never raw.
+        let callee = fns
+            .iter()
+            .find(|f| f.name.as_deref() == Some(sanitized.as_str()))
+            .expect("callee must be present under its sanitized name");
+        assert_eq!(callee.name.as_deref(), Some("w_x643"));
+
+        // No user-function definition keeps a raw non-ASCII name (externs are
+        // call symbols only, not MirFunction definitions, on this program).
+        for f in &fns {
+            if let Some(n) = &f.name {
+                assert!(
+                    n.is_ascii(),
+                    "MIR function name must be sanitized, got raw {n:?}"
+                );
+            }
+        }
+
+        // The entry calls the callee by its sanitized symbol, and that symbol
+        // resolves to a defined MIR name — definition/call consistency, which
+        // is what lets the gate match the callee's release summary.
+        let entry = fns
+            .iter()
+            .find(|f| f.name.as_deref() == Some("shahin_main"))
+            .expect("entry must be shahin_main");
+        let defined: std::collections::HashSet<&str> =
+            fns.iter().filter_map(|f| f.name.as_deref()).collect();
+        let mut saw_callee_call = false;
+        for block in &entry.blocks {
+            if let Terminator::Call { ref func, .. } = block.terminator {
+                if let Operand::Constant(_, Constant::String(ref sym)) = func {
+                    if sym == &sanitized {
+                        saw_callee_call = true;
+                        assert!(
+                            defined.contains(sym.as_str()),
+                            "call symbol {sym:?} must match a defined MIR name"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            saw_callee_call,
+            "entry must call the callee by its sanitized symbol"
+        );
     }
 
     #[test]
@@ -14499,9 +16139,12 @@ mod tests {
         let (fns, errors) = a2m.generate_mir(&arena, &semantic, root);
         assert!(errors.is_empty(), "{errors:?}");
 
+        // AO-ARENA-FN-NAME-UNSANITIZED-01: the MIR name is the sanitized symbol
+        // (matching call sites + legacy), so look the function up by `sani(...)`.
+        let fname = sani("اختبار_الاقتراض_المقسم");
         let func = fns
             .iter()
-            .find(|f| f.name.as_deref() == Some("اختبار_الاقتراض_المقسم"))
+            .find(|f| f.name.as_deref() == Some(fname.as_str()))
             .expect("split-borrow function must be lowered");
 
         // Every `deref` destination local.

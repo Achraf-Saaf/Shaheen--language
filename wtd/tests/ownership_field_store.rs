@@ -397,6 +397,14 @@ fn nested_aggregate_field_overwrite_releases_the_old_contents() {
 /// walks the whole field chain on the pointee, so the store reaches the field
 /// and the previous string is released exactly once. Previously the identifier-
 /// only resolver could not see the path and the value was silently lost.
+///
+/// Restated 2026-11-08 (AO-LEGACY-REF-FIELD-STORE-NO-FACT-01): this cell used a
+/// shared `&خ` borrow, which the legacy route silently accepted while the arena
+/// refused it. The field store through a shared reference now records a
+/// `MirDerefStoreFact` and `OwnershipForward` refuses it on both routes
+/// (`OGA-DEREF-STORE-SHARED-REF`); the storage-semantics assertions this cell
+/// owns are exercised through a legal `&متحرك (خ)` borrow instead. The refusal
+/// itself is pinned in `contract_133_deref_store.rs`.
 #[test]
 fn reference_base_nested_field_store_reaches_the_pointee() {
     let source = r#"
@@ -404,7 +412,7 @@ fn reference_base_nested_field_store_reaches_the_pointee() {
 هيكل خارج { د: داخل }
 دالة الرئيسية() {
     متغير خ = خارج { د: داخل { اسم: "أ" } }
-    متغير ر = &خ
+    متغير ر = &متحرك (خ)
     ر.د.اسم = "ب"
     اطبع(خ.د.اسم)
 }
@@ -440,13 +448,16 @@ fn reference_base_nested_field_store_reaches_the_pointee() {
 /// `(*ر).اسم = "ب"` — the explicit dereference spelling resolves to the same
 /// pointee storage as `ر.اسم`. Before the resolver understood the prefix form,
 /// the store fell through to the generic path and vanished into a temporary.
+///
+/// Restated 2026-11-08: the base is a `&متحرك (خ)` borrow so the store is
+/// legal; the shared spelling of this shape is refused by the gate (E3).
 #[test]
 fn deref_spelled_field_store_reaches_the_pointee() {
     let source = r#"
 هيكل حاملة { اسم: نص }
 دالة الرئيسية() {
     متغير خ = حاملة { اسم: "أ" };
-    متغير ر = &خ;
+    متغير ر = &متحرك (خ);
     (*ر).اسم = "ب";
     اطبع(خ.اسم);
 }
@@ -460,6 +471,9 @@ fn deref_spelled_field_store_reaches_the_pointee() {
 }
 
 /// `(*ر).د.اسم = "ج"` — prefix dereference followed by a nested field path.
+///
+/// Restated 2026-11-08: the base is a `&متحرك (خ)` borrow so the store is
+/// legal; the shared spelling of this shape is refused by the gate (E3).
 #[test]
 fn deref_spelled_nested_field_store_reaches_the_pointee() {
     let source = r#"
@@ -467,7 +481,7 @@ fn deref_spelled_nested_field_store_reaches_the_pointee() {
 هيكل خارج { د: داخل }
 دالة الرئيسية() {
     متغير خ = خارج { د: داخل { اسم: "أ" } };
-    متغير ر = &خ;
+    متغير ر = &متحرك (خ);
     (*ر).د.اسم = "ج";
     اطبع(خ.د.اسم);
 }

@@ -11,6 +11,12 @@
 //!   - Shahin rejects what rustc accepts → CONSERVATIVE deviation (allowed, documented)
 //!   - Shahin accepts what rustc rejects → UNSOUND deviation (must be fixed / flagged)
 //!
+//! EXCEPTION (decision B1, E1): P8/T15 are pinned as *documented walk-level
+//! acceptance* — the forward walk has no dead-holder rule by #124 — and the
+//! end-to-end refusal of exactly that program is pinned separately in
+//! tests/e1_dead_holder_terminal_rejection.rs. See
+//! docs/compiler/AO-E1-DEAD-HOLDER-RULE-GAP.md.
+//!
 //! Invariant dispositions under test (RFC §9 decisions):
 //!   borrow_set            → INSPIRE / ADAPT
 //!   places_conflict       → TAKE
@@ -180,15 +186,19 @@ fn r3b6_p7_write_while_shared_borrowed_errors() {
 }
 
 // P8: use old holder after reborrow → rustc: error.
+// DECISION B1 (E1): the forward walk has no dead-holder rule by #124; the
+// refusal is pinned at the terminal pipeline instead (legacy E30002 conflict,
+// arena MIR NLL) — tests/e1_dead_holder_terminal_rejection.rs.
 #[test]
-fn r3b6_p8_use_old_holder_after_reborrow_errors() {
+fn r3b6_p8_use_old_holder_after_reborrow_walk_is_forward_only() {
     let source = foo_with_scalar(
         "    متغير ب = &متحرك س;\n    اطبع(*ب);\n    متغير ب2 = &متحرك س;\n    اطبع(*ب);",
     );
     let (pass, _, _, _) = run_ownership_pass_with_spans(&source);
     assert!(
-        !pass.valid(),
-        "P8: rustc rejects using an old holder after a reborrow superseded it"
+        pass.valid(),
+        "P8: the forward walk is documented to accept this shape (#124); the \
+         end-to-end refusal is pinned in e1_dead_holder_terminal_rejection.rs"
     );
 }
 
@@ -302,15 +312,17 @@ fn r3b6_t14_read_while_shared_borrowed_valid() {
     );
 }
 
+// DECISION B1 (E1): same shape as P8 — walk-level rule absent by #124.
 #[test]
-fn r3b6_t15_use_old_holder_after_reborrow_errors() {
+fn r3b6_t15_use_old_holder_after_reborrow_walk_is_forward_only() {
     let source = foo_with_scalar(
         "    متغير ب = &متحرك س;\n    اطبع(*ب);\n    متغير ب2 = &متحرك س;\n    اطبع(*ب);",
     );
     let (pass, _, _, _) = run_ownership_pass_with_spans(&source);
     assert!(
-        !pass.valid(),
-        "T15: using an old holder after reborrow must error (B.4)"
+        pass.valid(),
+        "T15: the forward walk is documented to accept this shape (#124); the \
+         end-to-end refusal is pinned in e1_dead_holder_terminal_rejection.rs"
     );
 }
 

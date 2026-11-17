@@ -49,6 +49,15 @@ fn normalize_name(n: &str) -> String {
         .collect()
 }
 
+/// Plain (non-specialized) MIR symbol the production lowerer emits for a
+/// non-generic function. Contract: the lexer folds Arabic spellings (mirrored
+/// here by `normalize_name`), then `arena_to_mir::lower_function` sanitizes the
+/// symbol (AO-ARENA-FN-NAME-UNSANITIZED-01 / #18) so it equals every call-site
+/// symbol and the Legacy lowerer's emission.
+fn plain_symbol(raw: &str) -> String {
+    shahin::name_sanitizer::NameSanitizer::sanitize(&normalize_name(raw))
+}
+
 fn count_specializations(names: &[String], fn_name: &str) -> usize {
     let prefix = format!("{}__", normalize_name(fn_name));
     names
@@ -177,7 +186,7 @@ fn a4_03_v4_non_generic_list_return_still_lowers() {
     assert!(!out.iced, "V4 must not ICE");
     assert!(!has_e20018(&out), "V4 no E20018: {:?}", out.sema_messages);
     assert!(
-        out.mir_names.iter().any(|n| normalize_name(n) == "ثابته"),
+        out.mir_names.iter().any(|n| n == &plain_symbol("ثابتة")),
         "{:?}",
         out.mir_names
     );
@@ -194,7 +203,7 @@ fn a4_04_v5_non_generic_array_int_return_still_lowers() {
     assert!(
         out.mir_names
             .iter()
-            .any(|n| normalize_name(n) == "مصفوفه_عدد"),
+            .any(|n| n == &plain_symbol("مصفوفة_عدد")),
         "{:?}",
         out.mir_names
     );

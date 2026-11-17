@@ -233,3 +233,96 @@ fn r2_unannotated_return_fix_is_still_intact() {
         r.log
     );
 }
+
+// ── (5) AO-LEGACY-REF-FIELD-STORE-NO-FACT-01 (E3) ───────────────────────
+//
+// A projected store whose base is a reference (`ن.س = 9` where `ن: &نقطة`) is
+// a store THROUGH that reference: the emitter loads the pointer out of the
+// base slot and writes the pointee. Legacy lowering used to build the field
+// place and call `lower_projected_field_store` WITHOUT recording a
+// `MirDerefStoreFact`, so the terminal authority never saw the store and the
+// route compiled and ran it (measured: program exit 9) while the arena route
+// refused it. Recorded 2026-11-08; the witness lives at
+// `.temp/slice138/w_fieldstore_shared.sha`.
+
+const FIELD_STORE_THROUGH_SHARED_REF: &str = "هيكل نقطة {\n    س: عدد,\n}\n\n\
+دالة اضبط(ن: &نقطة) {\n    ن.س = 9\n}\n\n\
+دالة رئيسية() -> عدد {\n    متغير ج = نقطة { س: 1 }\n    اضبط(&ج)\n    أرجع ج.س\n}\n";
+
+const FIELD_STORE_THROUGH_MUTABLE_REF: &str = "هيكل نقطة {\n    س: عدد,\n}\n\n\
+دالة اضبط(ن: &متحرك نقطة) {\n    ن.س = 9\n}\n\n\
+دالة رئيسية() -> عدد {\n    متغير ج = نقطة { س: 1 }\n    اضبط(&متحرك ج)\n    اطبع(ج.س)\n    أرجع 0\n}\n";
+
+const FIELD_STORE_ON_A_VALUE_LOCAL: &str = "هيكل نقطة {\n    س: عدد,\n}\n\n\
+دالة رئيسية() -> عدد {\n    متغير ج = نقطة { س: 1 }\n    ج.س = 9\n    أرجع ج.س\n}\n";
+
+#[test]
+fn e1_field_store_through_a_shared_reference_is_refused_on_both_routes() {
+    let arena = run("e1_arena", FIELD_STORE_THROUGH_SHARED_REF, true);
+    let legacy = run("e1_legacy", FIELD_STORE_THROUGH_SHARED_REF, false);
+    for (route, r) in [("arena", &arena), ("legacy", &legacy)] {
+        assert!(
+            r.log.contains("OGA-DEREF-STORE-SHARED-REF"),
+            "{route}: a field store through `&` must reach the terminal \
+             authority (E3 — it used to be invisible on legacy):\n{}",
+            r.log
+        );
+        assert!(
+            r.log.contains("deref_store_checked=1"),
+            "{route}: the gate must have counted the store:\n{}",
+            r.log
+        );
+        assert!(
+            r.log.contains("deref_store_violations=1"),
+            "{route}: the shared store is one violation:\n{}",
+            r.log
+        );
+        assert_ne!(r.exit, 0, "{route}: a refused program must not exit 0");
+        assert!(!r.artifact, "{route}: no artifact may survive a refusal");
+    }
+    assert_eq!(
+        arena.artifact, legacy.artifact,
+        "one program may not produce an artifact on one route and not the other"
+    );
+}
+
+#[test]
+fn e2_field_store_through_a_mutable_reference_updates_the_referent() {
+    let r = run("e2_legacy", FIELD_STORE_THROUGH_MUTABLE_REF, false);
+    assert!(
+        r.artifact,
+        "a `&متحرك` field store is legal and must compile:\n{}",
+        r.log
+    );
+    assert!(
+        r.log.contains("deref_store_checked=1") && r.log.contains("deref_store_violations=0"),
+        "the legal store must be inspected and cleared:\n{}",
+        r.log
+    );
+    let out = Command::new(&r.artifact_path)
+        .current_dir(r.artifact_path.parent().expect("cell dir"))
+        .output()
+        .expect("run artifact");
+    assert_eq!(out.status.code(), Some(0), "the program must run clean");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains('9'),
+        "the store must reach the referent: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn e3_a_value_field_store_records_no_deref_fact() {
+    let r = run("e3_value", FIELD_STORE_ON_A_VALUE_LOCAL, false);
+    assert!(
+        r.artifact,
+        "a field store on an owned local stays legal:\n{}",
+        r.log
+    );
+    assert!(
+        r.log.contains("deref_store_checked=0"),
+        "no reference is involved, so no deref fact may be recorded:\n{}",
+        r.log
+    );
+}
+

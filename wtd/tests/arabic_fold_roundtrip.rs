@@ -181,9 +181,15 @@ fn declaration_and_reference_with_different_spellings_still_resolve() {
     // not produce an undefined-name / unresolved MIR error.
     let src = "دالة مكتبة(س: عدد) -> عدد { رجع س } دالة الربط() -> عدد { مكتبه(5) }";
     let names = mir_function_names(src);
+    // AO-ARENA-FN-NAME-UNSANITIZED-01 (#18): the folded callee is emitted under
+    // its sanitized symbol — the lexer folds ة→ه, then lower_function sanitizes
+    // — equal to the call-site symbol. Resolution itself is proven by to_mir's
+    // errors.is_empty() and the spelling-equivalence test above; this asserts
+    // the folded callee exists under the corrected (sanitized) contract.
+    let folded = shahin::name_sanitizer::NameSanitizer::sanitize("مكتبه");
     assert!(
-        names.iter().any(|n| n.contains("مكتبه")),
-        "folded callee must exist: {:?}",
+        names.iter().any(|n| n == &folded),
+        "folded callee must exist under its sanitized symbol: {:?}",
         names
     );
 }

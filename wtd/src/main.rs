@@ -22,6 +22,8 @@ pub use shahin::arena_to_mir;
 
 pub use shahin::convert;
 
+pub use shahin::arena_imports;
+
 pub use shahin::ast;
 
 pub use shahin::ast_to_mir;
@@ -65,6 +67,8 @@ pub use shahin::nll;
 pub use shahin::ownership;
 
 pub use shahin::ownership_gate;
+
+pub use shahin::parity_observable;
 
 pub use shahin::parser;
 
@@ -177,8 +181,11 @@ fn print_cli_help() {
   --stop-after <STAGE>   mir|ir|llvm|exe|link
   --dump-before <PATH>   حفظ MIR قبل التمريرات
   --dump-after <PATH>    حفظ MIR بعد التمريرات والبوابة
+  --dump-observable <PATH>  حفظ عقد Observable المعياري عند البوابة (مراقبة فقط، لا يغيّر الحكم)
   --dump-gate-report     طباعة تقرير بوابة الملكية
   --dump-gate-records    طباعة سجلات بوابة الملكية
+  --dump-array-evidence-census  تعداد تشخيصي لعمليات المصفوفة ووقائع MIR
+  --dump-projected-store-shadow  تدقيق ظل لتخزين الحقل عبر عنصر مفهرس (لا يغيّر الحكم)
   --explain <E-CODE>     شرح رمز خطأ
   --list-errors          عرض رموز الأخطاء المتاحة
 
@@ -234,6 +241,8 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
         "--fuzz",
         "--dump-gate-report",
         "--dump-gate-records",
+        "--dump-array-evidence-census",
+        "--dump-projected-store-shadow",
     ];
     const OPTIONAL_PATH_FLAGS: &[&str] = &[
         "--quality",
@@ -289,7 +298,7 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
                 }
                 index += 2;
             }
-            "--dump-before" | "--dump-after" | "--crash-dir" => {
+            "--dump-before" | "--dump-after" | "--dump-observable" | "--crash-dir" => {
                 let _ = required_cli_value(args, index, flag)?;
                 index += 2;
             }
@@ -310,6 +319,12 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
     let has = |name: &str| args.iter().any(|arg| arg == name);
     if (has("--corpus") || has("--crash-dir")) && !has("--fuzz") {
         return Err("--corpus and --crash-dir require --fuzz".to_string());
+    }
+    if has("--dump-array-evidence-census") && has("--compare") {
+        return Err("--dump-array-evidence-census is not available with --compare".to_string());
+    }
+    if has("--dump-projected-store-shadow") && has("--compare") {
+        return Err("--dump-projected-store-shadow is not available with --compare".to_string());
     }
     if has("--iterations")
         && !has("--fuzz")
@@ -809,6 +824,17 @@ fn real_main() {
 
     let mut dump_gate_records = false;
 
+    let mut dump_array_evidence_census = false;
+
+    let mut dump_projected_store_shadow = false;
+
+    // SH-UNIFICATION-01 Stage 0b (instrument upgrade): inert observability flag.
+    // When present, the shipping driver serializes its canonical observable
+    // contract (gate verdict/stats/obligations/diagnostics + full canonical MIR
+    // + ownership evidence) at the authoritative gate point. Decides nothing,
+    // gates nothing, changes no verdict — pure measurement, like --dump-after.
+    let mut dump_observable: Option<String> = None;
+
     let mut i = 0;
 
     let raw_vec: Vec<String> = raw_args.iter().cloned().collect();
@@ -851,6 +877,27 @@ fn real_main() {
             continue;
         }
 
+        if a == "--dump-array-evidence-census" {
+            dump_array_evidence_census = true;
+
+            i += 1;
+            continue;
+        }
+
+        if a == "--dump-projected-store-shadow" {
+            dump_projected_store_shadow = true;
+
+            i += 1;
+            continue;
+        }
+
+        if a == "--dump-observable" && i + 1 < raw_vec.len() {
+            dump_observable = Some(raw_vec[i + 1].clone());
+
+            i += 2;
+            continue;
+        }
+
         i += 1;
     }
 
@@ -870,6 +917,7 @@ fn real_main() {
             if a == "--verify"
                 || a == "--dump-before"
                 || a == "--dump-after"
+                || a == "--dump-observable"
                 || a == "--stop-after"
                 || a == "--iterations"
             {
@@ -894,6 +942,8 @@ fn real_main() {
                 && a != "--reproducible-check"
                 && a != "--dump-gate-report"
                 && a != "--dump-gate-records"
+                && a != "--dump-array-evidence-census"
+                && a != "--dump-projected-store-shadow"
         })
         .map(|(_, a)| a)
         .collect();
@@ -1327,8 +1377,18 @@ fn real_main() {
             }
         }
 
-        let (arena, root) = crate::convert::convert_program_with_resolver(
+        // AO-ARENA-IMPORT-LOWERING-INCOMPLETE-01 (#19): load imported modules so
+        // their functions enter Arena analysis + lowering, mirroring legacy's
+        // `imported_programs` (imported first, dependency order). The main program
+        // keeps its `ImportStatement` nodes for the fail-closed notfound verdict.
+        let (arena_program, import_load_errors) = crate::arena_imports::expand_program_imports(
             &normalized_program,
+            import_base.as_deref(),
+            &mut span_source_manager,
+        );
+
+        let (arena, root) = crate::convert::convert_program_with_resolver(
+            &arena_program,
             &mut session.interner,
             &mut spans,
             &CliSpanResolver(&span_source_manager),
@@ -1365,6 +1425,21 @@ fn real_main() {
 
         sema.analyze(&arena, root);
 
+        // AO-ARENA-IMPORT-LOWERING-INCOMPLETE-01 (#19): surface fail-closed import
+        // loading errors (nested missing file, circular import, read/parse failure)
+        // through the same semantic barrier. Root-level notfound is already
+        // reported by `visit_import_statement` and is not duplicated here.
+        if !import_load_errors.is_empty() {
+            sema.valid = false;
+            for message in &import_load_errors {
+                sema.diagnostics.push(crate::semantic_arena::Diagnostic {
+                    message: message.clone(),
+                    node: None,
+                    code: None,
+                });
+            }
+        }
+
         // C2.5-B: Compare old vs new engine results
 
         let old_facts = shahin::shadow_mode::extract_old_facts(&sema, &shadow_registry);
@@ -1378,17 +1453,52 @@ fn real_main() {
 
         metrics.collect_from_arena(&arena);
 
+        // Imported coordinates must identify their own file, not look like a
+        // location in the entry source. Keep existing main-file text unchanged.
+        let print_imported_source = |node: Option<crate::intern::NodeId>| {
+            if let Some(n) = node {
+                let sp = spans.get(crate::ast_arena::get_node_span(arena.get(n)));
+                if sp.file_id.0 != file_id && sp.start_line > 0 && sp.start_column > 0 {
+                    if let Some(source) = span_source_manager.get(FileId::from_u32(sp.file_id.0 as u32)) {
+                        println!("    --> {}:{}:{}", source.path.display(), sp.start_line, sp.start_column);
+                    }
+                }
+            }
+        };
+
         if sema.valid {
             println!("âœ… Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Arena) Ù†Ø§Ø¬Ø­!");
         } else {
             println!("âŒ Ø£Ø®Ø·Ø§Ø¡ Ø§Ù„ØªØ­Ù„ÙŠÙ„ Ø§Ù„Ø¯Ù„Ø§Ù„ÙŠ (Arena):");
 
             for d in &sema.diagnostics {
-                match d.code {
-                    Some(c) => println!("  - [{}] {}", c, d.message),
-
-                    None => println!("  - {}", d.message),
+                // M3 (D-3): the arena diagnostic carries the node it is about.
+                // Print that node's REAL source position, exactly like the
+                // ownership walk below prints its own; a dummy (0,0) span or a
+                // node-less diagnostic stays an honest absence. This loop used
+                // to print no position at all for every arena diagnostic, so
+                // `--arena` was the one route where a known position was
+                // withheld (AO-SEMANTIC-FABRICATED-SPAN-01 §3.7 residual).
+                let pos = d.node.and_then(|n| {
+                    let sp = spans.get(crate::ast_arena::get_node_span(arena.get(n)));
+                    if sp.start_line == 0 && sp.start_column == 0 {
+                        None
+                    } else {
+                        Some((sp.start_line, sp.start_column))
+                    }
+                });
+                match (d.code, pos) {
+                    (Some(c), Some((line, col))) => println!(
+                        "  - [{}] {} (السطر {}، العمود {})",
+                        c, d.message, line, col
+                    ),
+                    (Some(c), None) => println!("  - [{}] {}", c, d.message),
+                    (None, Some((line, col))) => {
+                        println!("  - {} (السطر {}، العمود {})", d.message, line, col)
+                    }
+                    (None, None) => println!("  - {}", d.message),
                 }
+                print_imported_source(d.node);
             }
 
             if sema.has_generic_soundness_errors() {
@@ -1508,6 +1618,7 @@ fn real_main() {
                     ),
                     None => println!("  - [{}] {}", d.code(), message),
                 }
+                print_imported_source(d.node);
             }
         }
 
@@ -1532,7 +1643,7 @@ fn real_main() {
 
         let arena_to_mir_sw = Stopwatch::start();
 
-        let mut arena_to_mir = crate::arena_to_mir::ArenaToMir::new(&sema)
+        let mut arena_to_mir = crate::arena_to_mir::ArenaToMir::new_with_element_handles(&mut sema)
             // CONTRACT-133 (decisions D-6/D-8): the gate is the terminal
             // ownership authority on this route, so lowering records the
             // deref-store facts and leaves the verdict to `OwnershipForward`.
@@ -2075,6 +2186,15 @@ fn real_main() {
             };
             let gate = OwnershipForward::new(input);
             let report = gate.evaluate(&mir_functions);
+            if dump_array_evidence_census {
+                eprint!("{}", ownership_gate::array_evidence_census(&mir_functions));
+            }
+            if dump_projected_store_shadow {
+                eprint!(
+                    "{}",
+                    ownership_gate::projected_store_shadow_report(&mir_functions)
+                );
+            }
             // SH-AO-B6: mirror the default path's --dump-gate-report/--dump-gate-records
             // emission (main.rs:2472-2523) onto the arena path. Same schema, same
             // tag lines, same content source (`report`), emitted here — after the
@@ -2155,6 +2275,16 @@ fn real_main() {
                 ) {
                     Ok(n) => eprintln!("[DUMP-AFTER] wrote {} MIR function(s) to {}", n, path),
                     Err(e) => eprintln!("WARN --dump-after: could not write {}: {}", path, e),
+                }
+            }
+            // SH-UNIFICATION-01 Stage 0b: emit the canonical observable contract
+            // ABOVE the verdict match so Accept / Reject / Unavailable all honour
+            // `--dump-observable`. Same hoisting discipline as --dump-after.
+            if let Some(path) = dump_observable.as_deref() {
+                let program = source_file_arg.as_deref().unwrap_or("<stdin>");
+                match write_observable_dump(path, "arena", program, &report, &mir_functions, &sema) {
+                    Ok(n) => eprintln!("[DUMP-OBSERVABLE] route=arena wrote {} function(s) to {}", n, path),
+                    Err(e) => eprintln!("WARN --dump-observable: could not write {}: {}", path, e),
                 }
             }
             match report.verdict {
@@ -2468,7 +2598,14 @@ fn real_main() {
             all_programs.push(imported);
         }
 
-        all_programs.push(&program);
+        // #176 (AO-TOPLEVEL-INIT-NOT-EXECUTED-01): this lowerer runs on the raw
+        // parsed program, so the entry-prologue merge applied to
+        // `normalized_program` never reached it: a program-level statement read
+        // as 0 on the default route while the arena route printed the value.
+        // Apply the same rewrite here, without any other normalization.
+        let legacy_lowering_program = crate::normalizer::merge_entry_prologue_into(&program);
+
+        all_programs.push(&legacy_lowering_program);
 
         // Materialize the canonical move carrier from the analyzed AST (Path B, no Arena<Node>)
         let _ = sema_arena.materialize_move_facts_ast(&all_programs[..]);
@@ -2771,6 +2908,15 @@ fn real_main() {
         };
         let gate = OwnershipForward::new(input);
         let report = gate.evaluate(&mir_functions);
+        if dump_array_evidence_census {
+            eprint!("{}", ownership_gate::array_evidence_census(&mir_functions));
+        }
+        if dump_projected_store_shadow {
+            eprint!(
+                "{}",
+                ownership_gate::projected_store_shadow_report(&mir_functions)
+            );
+        }
         if dump_gate_report {
             eprintln!("[GATE-REPORT] verdict={:?}", report.verdict);
             for o in &report.obligations {
@@ -2856,6 +3002,15 @@ fn real_main() {
             match write_mir_dump(path, &mir_functions, "shipping MIR, after the pass pipeline") {
                 Ok(n) => eprintln!("[DUMP-AFTER] wrote {} MIR function(s) to {}", n, path),
                 Err(e) => eprintln!("WARN --dump-after: could not write {}: {}", path, e),
+            }
+        }
+        // SH-UNIFICATION-01 Stage 0b: emit the canonical observable contract
+        // ABOVE the verdict match (Accept / Reject / Unavailable all honour it).
+        if let Some(path) = dump_observable.as_deref() {
+            let program = source_file_arg.as_deref().unwrap_or("<stdin>");
+            match write_observable_dump(path, "legacy", program, &report, &mir_functions, &sema_arena) {
+                Ok(n) => eprintln!("[DUMP-OBSERVABLE] route=legacy wrote {} function(s) to {}", n, path),
+                Err(e) => eprintln!("WARN --dump-observable: could not write {}: {}", path, e),
             }
         }
         match report.verdict {
@@ -3200,6 +3355,28 @@ fn write_mir_dump(
     Ok(funcs.len())
 }
 
+/// SH-UNIFICATION-01 Stage 0b — serialize the SHIPPING route's canonical
+/// observable contract at the authoritative gate point. Pure observability:
+/// builds the contract from the same `report`/`mir_functions`/`SemanticArena`
+/// the verdict is computed from, and writes pretty JSON. It decides nothing and
+/// changes no verdict; the inert `--dump-observable <path>` flag is the only
+/// caller. Both routes call this so neither can drift into a different contract.
+fn write_observable_dump(
+    path: &str,
+    route: &str,
+    program: &str,
+    report: &crate::ownership_gate::GateReport,
+    funcs: &[crate::mir::MirFunction],
+    semantic: &crate::semantic_arena::SemanticArena,
+) -> std::io::Result<usize> {
+    let observable =
+        crate::parity_observable::observable_contract(route, program, report, funcs, semantic);
+    let json = serde_json::to_string_pretty(&observable)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(path, json)?;
+    Ok(funcs.len())
+}
+
 /// AO-GATE-UNAVAILABLE-SILENT-01 — one explanation renderer for both routes.
 ///
 /// `GateVerdict::Unavailable` is the honest fail-closed answer: an authority
@@ -3374,9 +3551,27 @@ mod cli_argument_tests {
     #[test]
     fn supported_options_and_optional_audit_paths_are_accepted() {
         validate_cli_args(&argv(&[
-            "--verify", "ownership", "--stop-after", "ir", "--determinism", "--iterations", "3",
-            "--quality", "src", "--dump-before", "before.mir", "program.sha",
+            "--verify",
+            "ownership",
+            "--stop-after",
+            "ir",
+            "--determinism",
+            "--iterations",
+            "3",
+            "--quality",
+            "src",
+            "--dump-before",
+            "before.mir",
+            "--dump-array-evidence-census",
+            "program.sha",
         ]))
         .expect("supported arguments should pass");
+    }
+
+    #[test]
+    fn array_evidence_census_is_rejected_with_compare_mode() {
+        let error = validate_cli_args(&argv(&["--compare", "--dump-array-evidence-census"]))
+            .expect_err("the census is not wired to the dual-pipeline harness");
+        assert!(error.contains("not available with --compare"));
     }
 }

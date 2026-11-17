@@ -376,6 +376,28 @@ impl ShahinType {
         }
     }
 
+    /// Whether an array slot of this type holds the VALUE itself, so the slot
+    /// address is a valid referent for `&م[i]`.
+    ///
+    /// Boxed aggregates (structs, enums, optionals) and nested array handles
+    /// store a POINTER in the slot; handing that slot address out as `&T`
+    /// gives the callee a `T*` that actually points at a pointer word
+    /// (AO-ARENA-BOXED-ELEMENT-BORROW-01, measured: heap corruption and a
+    /// garbage read). The same list the legacy carrier has always used to
+    /// decide which element borrows it can name.
+    pub fn is_inline_array_element(&self) -> bool {
+        matches!(
+            self,
+            ShahinType::Str
+                | ShahinType::Number
+                | ShahinType::Int64
+                | ShahinType::Char
+                | ShahinType::Float
+                | ShahinType::Float64
+                | ShahinType::Float32
+        )
+    }
+
     /// حساب حجم النوع بالبايتات
     pub fn get_size(&self) -> u64 {
         match self {
@@ -1051,6 +1073,24 @@ pub struct SemanticAnalyzer {
     current_function_return: Option<ShahinType>,
     in_loop: bool,
     in_async: bool,
+    /// #172 (AO-LEGACY-TYPE-IDENTITY-FALSE-REJECTS-01 / G5): true while the
+    /// statement being analysed is a bare `ارجع` that is NOT the last statement
+    /// of its block. The frozen G5 rule (tests/e3_g5) counts only an arm's
+    /// TERMINAL value-return towards the result type — a return followed by
+    /// sibling statements has unreachable trailing code and does not
+    /// contribute. Legacy used to unify such a return into the function's
+    /// inferred return type, so a legal program was rejected with
+    /// «تضارب في الأنواع: عدد لا يتطابق مع نص». Only bare returns are
+    /// suppressed; returns inside nested blocks/ifs establish their own
+    /// terminality when that block is analysed.
+    suppress_return_type_check: bool,
+    /// #172: true while the enclosing function has NO declared return annotation
+    /// (its `current_function_return` is a fresh inference variable). The G5
+    /// terminal-return suppression above applies ONLY to this inferred axis:
+    /// an explicitly annotated function must still reject a non-terminal
+    /// `ارجع "نص";` in a `-> عدد` body, otherwise the repair would open a
+    /// type-confusion hole instead of closing a false reject.
+    current_return_is_inferred: bool,
     /// Nesting depth for explicit `unsafe { ... }` blocks. Raw-pointer
     /// dereferences are rejected unless this depth is nonzero.
     unsafe_depth: usize,
@@ -1130,6 +1170,21 @@ pub struct SemanticAnalyzer {
     ref_targets: HashMap<String, String>,
     // I11.0.5 Phase 4.4A.2: Canonical identity-based reference targets
     ref_targets_by_id: HashMap<LocalId, LocalId>,
+    // AO-LEGACY-REBORROW-FALSE-REJECT-01: the borrow id created by the most
+    // recent `&...`/`&متحرك ...` expression, so the enclosing declaration can
+    // bind it to the reference variable that holds it. The arena does this in
+    // `ownership_context::bind_last_borrow_to_holder`; the legacy walk never
+    // did, which left every legacy borrow unholdered and made `nll_end_for`
+    // fall back to the borrowed variable's last use (the measured false
+    // reject of a legal P6/T16 reborrow).
+    last_reference_borrow: Option<usize>,
+
+    // AO-LEGACY-MUT-BORROW-LIVENESS-01 (#104): while the target of a borrow
+    // (`&س` / `&متحرك س`) is being analyzed, reading the place is not a use of
+    // it — the borrow machinery (`OwnershipSystem::borrow`) owns that verdict.
+    // Set around the target analysis in `analyze_reference_expression` so the
+    // new read-while-mutably-borrowed check does not fire on the borrow itself.
+    suppress_borrow_read_check: bool,
 
     // ADR-OWNERSHIP-ARGUMENT-TRANSFER-01: LocalIds bound to by-value function
     // parameters. A parameter is caller memory, so it is never consumed: reading
@@ -1346,6 +1401,8 @@ impl SemanticAnalyzer {
             current_function_return: None,
             in_loop: false,
             in_async: false,
+            suppress_return_type_check: false,
+            current_return_is_inferred: false,
             unsafe_depth: 0,
             arena_for_analysis: None,
             pending_functions: Vec::new(),
@@ -1390,6 +1447,8 @@ impl SemanticAnalyzer {
             ref_targets: HashMap::new(),
             // I11.0.5 Phase 4.4A.2: Canonical identity-based reference targets
             ref_targets_by_id: HashMap::new(),
+            last_reference_borrow: None,
+            suppress_borrow_read_check: false,
             // ADR-OWNERSHIP-ARGUMENT-TRANSFER-01: by-value parameter LocalIds
             byval_param_local_ids: HashSet::new(),
             // Track extern function names
@@ -1573,6 +1632,55 @@ impl SemanticAnalyzer {
     /// Returns `None` when no manager is injected or the span does not belong
     /// to a registered file; an absent position is honest, an invented one is
     /// the defect this closes.
+    /// D-3 (M3): an `ast::Span` is displayable only when it names a 1-based
+    /// source site. `(0,0)` is the bookkeeping sentinel (`Location::dummy`),
+    /// never a position — a caller that has nothing better stays `None`.
+    fn display_span(span: Span) -> Option<Span> {
+        if span.start.line == 0 || span.start.column == 0 {
+            None
+        } else {
+            Some(span)
+        }
+    }
+
+    /// D-3 (M3): the source site an ownership error already carries.
+    ///
+    /// `OwnershipError` records the locations of the two facts involved; the
+    /// diagnostic used to pass `None` at these call sites even though the
+    /// error held a real span, so the CLI showed the message with no `-->`
+    /// line. The span that names the *offending* site is used:
+    /// the use for use-after-move, the new borrow for a conflict, the store
+    /// for a drop-while-borrowed. `LifetimeMismatch` carries no span (it names
+    /// two lifetimes, not a source site) and stays an honest absence.
+    fn ownership_error_span(err: &crate::ownership::OwnershipError) -> Option<Span> {
+        use crate::ownership::OwnershipError as E;
+        let span = match err {
+            E::UseAfterMove { use_location, .. } => *use_location,
+            E::UseOfUndeclaredVariable { location, .. } => *location,
+            E::BorrowConflict { second_borrow, .. } => *second_borrow,
+            E::MutBorrowWhileSharedBorrow { new_borrow, .. } => *new_borrow,
+            E::SharedBorrowWhileMutBorrow { new_borrow, .. } => *new_borrow,
+            E::MoveFromMutableReference { location, .. } => *location,
+            E::UseAfterPartialMove { use_location, .. } => *use_location,
+            E::NullPointerDereference { location } => *location,
+            E::UseAfterDrop { use_location, .. } => *use_location,
+            E::DropWhileBorrowed { drop_location, .. } => *drop_location,
+            E::DropWhileMoved { drop_location, .. } => *drop_location,
+            E::UseAfterLifetime { use_location, .. } => *use_location,
+            E::BorrowAfterLifetime { borrow_location, .. } => *borrow_location,
+            E::DanglingReference {
+                reference_location, ..
+            } => *reference_location,
+            E::ReturnReferenceToLocal { location, .. } => *location,
+            E::MoveWhileBorrowed { move_location, .. } => *move_location,
+            E::MutateWhileBorrowed { mutate_location, .. } => *mutate_location,
+            E::UseWhileBorrowed { use_location, .. } => *use_location,
+            E::BorrowMutOfImmutable { location, .. } => *location,
+            E::LifetimeMismatch { .. } => return None,
+        };
+        Self::display_span(span)
+    }
+
     pub fn span_of(&self, ss: &crate::source_manager::SourceSpan) -> Option<Span> {
         let sm = self.span_source.as_ref()?;
         if *ss == crate::source_manager::SourceSpan::UNKNOWN {
@@ -2219,7 +2327,27 @@ impl SemanticAnalyzer {
             | (ShahinType::Int32, ShahinType::Float)
             | (ShahinType::Float, ShahinType::Int32)
             | (ShahinType::Float32, ShahinType::Float64)
-            | (ShahinType::Float64, ShahinType::Float32) => true,
+            | (ShahinType::Float64, ShahinType::Float32)
+            // #172 (AO-LEGACY-TYPE-IDENTITY-FALSE-REJECTS-01 / G4): the float
+            // triangle was incomplete — `عشري` (Float) ↔ `عشري64` (Float64) and
+            // `عشري32` (Float32) ↔ `عشري64` existed, but `عشري32 = 2.5` (a Float
+            // literal against a Float32 annotation) was rejected with
+            // «تضارب في الأنواع: عدد عشري32 لا يتطابق مع عدد عشري».
+            | (ShahinType::Float, ShahinType::Float32)
+            | (ShahinType::Float32, ShahinType::Float)
+            // #172: `عشري64 = 4.25` (Float literal vs Float64 annotation) was
+            // the remaining hole in the same triangle.
+            | (ShahinType::Float, ShahinType::Float64)
+            | (ShahinType::Float64, ShahinType::Float)
+            // #172 (AO-LEGACY-TYPE-IDENTITY-FALSE-REJECTS-01 / G4): the canonical
+            // alias table (docs §9/§10, tests/e3_g4) maps `عدد64` to Number on the
+            // arena route, but legacy maps it to Int64 (`string_to_type`) and the
+            // coercion list above omitted the Number↔Int64 pair, so `متغير س:
+            // عدد64 = 99` was rejected with the self-contradictory message
+            // «تضارب في الأنواع: عدد لا يتطابق مع عدد». Both denote the same
+            // canonical kind, so they coerce like every other numeric pair here.
+            | (ShahinType::Number, ShahinType::Int64)
+            | (ShahinType::Int64, ShahinType::Number) => true,
             // Auto-ref: allow T to match Ref(T, _) — auto-borrow
             (ShahinType::Ref(ref_ty, _), other) => {
                 if *ref_ty == other {
@@ -2400,6 +2528,27 @@ impl SemanticAnalyzer {
                         }
                     }
                     "اختياري" | "option" | "Optional" => {
+                        if !params.is_empty() {
+                            ShahinType::Optional(Box::new(params[0].clone()))
+                        } else {
+                            ShahinType::Optional(Box::new(ShahinType::Unknown))
+                        }
+                    }
+                    // AO-LEGACY-OPTION-ANNOT-ALIAS-01: `خيار<T>` is the Option
+                    // annotation spelling the builtin family already accepts
+                    // (`is_builtin_option_name`, the parser's `enum_name:"خيار"`),
+                    // but it had no type-table entry, so an annotation resolved to
+                    // `Generic("خيار", [T])` and never unified with the
+                    // `Optional(T)` that `بعض(...)` produces (measured: g8_8/g8_9,
+                    // "خيار<عدد> لا يتطابق مع اختياري[عدد]"). The fold is applied
+                    // ONLY when no declaration of that name exists: `src/stdlib/
+                    // خيارات.sha` declares `هيكل خيار<T>`, and an imported program
+                    // must keep the struct rule — the `_` arm below performs the
+                    // registered-generic lookup in that case.
+                    "خيار"
+                        if self.get_generic_struct(base_name).is_none()
+                            && self.get_generic_enum(base_name).is_none() =>
+                    {
                         if !params.is_empty() {
                             ShahinType::Optional(Box::new(params[0].clone()))
                         } else {
@@ -2855,6 +3004,9 @@ impl SemanticAnalyzer {
                     "نقل داخل جسم حلقة: قيمة المتغير '{name}' تُنقل في كل تكرار، فاستعماله في التكرار التالي استعمالٌ لقيمة منقولة"
                 ),
                 error_codes::OWN_USE_AFTER_MOVE,
+                // D-3 (M3): the difference of two ownership snapshots names a
+                // local, not a source site; the snapshot does not retain the
+                // move's span, so no position is available to print.
                 None,
             );
         }
@@ -3326,6 +3478,7 @@ impl SemanticAnalyzer {
         trait_name: String,
         struct_name: String,
         methods: HashMap<String, (Vec<ShahinType>, ShahinType)>,
+        span: Option<Span>,
     ) {
         // Check for duplicate impl
         if self.has_trait_impl(&trait_name, &struct_name) {
@@ -3334,7 +3487,7 @@ impl SemanticAnalyzer {
                     "تطبيق مكرر: السمة '{}' مطبقة بالفعل على النوع '{}'",
                     trait_name, struct_name
                 ),
-                None,
+                span,
                 SemanticErrorType::DuplicateImpl,
             );
             return;
@@ -3629,6 +3782,9 @@ impl SemanticAnalyzer {
             crate::trait_checker::check_trait_coherence(unsafe { (*arena).get_trait_impls() });
         for err in coherence_errors {
             let td: crate::trait_diagnostics::TraitDiagnostic = (&err).into();
+            // D-3 (M3): trait-coherence diagnostics are whole-program facts
+            // (the diagnostic model carries no source site for them); `None`
+            // is honest here, not a withheld known position.
             self.add_error(td.message(), None, SemanticErrorType::DuplicateImpl);
         }
 
@@ -3736,13 +3892,16 @@ impl SemanticAnalyzer {
         // 1. Validate all lifetimes (check for use-after-lifetime, borrow-after-lifetime)
         let lifetime_errors = self.ownership.validate_all_lifetimes();
         for err in lifetime_errors {
-            self.add_ownership_error(format!("{}", err), error_codes::OWN_CANNOT_BORROW, None);
+            // M3 (D-3): the error carries the use/borrow site; print it.
+            let span = Self::ownership_error_span(&err);
+            self.add_ownership_error(format!("{}", err), error_codes::OWN_CANNOT_BORROW, span);
         }
 
         // 2. Validate lifetime constraints ('a: 'b outlives relationships)
         let constraint_errors = self.ownership.validate_lifetime_constraints();
         for err in constraint_errors {
-            self.add_ownership_error(format!("{}", err), error_codes::OWN_CANNOT_BORROW, None);
+            let span = Self::ownership_error_span(&err);
+            self.add_ownership_error(format!("{}", err), error_codes::OWN_CANNOT_BORROW, span);
         }
 
         // 3. Validate the entire program ownership state
@@ -3752,7 +3911,8 @@ impl SemanticAnalyzer {
         let final_span = node_span.unwrap_or_else(|| crate::ast::Span::new(0, 0));
         let program_errors = self.ownership.validate_program(final_span);
         for err in program_errors {
-            self.add_ownership_error(format!("{}", err), error_codes::OWN_USE_AFTER_MOVE, None);
+            let span = Self::ownership_error_span(&err);
+            self.add_ownership_error(format!("{}", err), error_codes::OWN_USE_AFTER_MOVE, span);
         }
 
         // 4. Signature coverage validation — every discovered function must have a
@@ -3799,6 +3959,9 @@ impl SemanticAnalyzer {
                         "Compiler Internal Error — Missing ownership signature for function '{}'. This indicates a compiler registration bug.",
                         name
                     ),
+                    // D-3 (M3): a whole-program registration gap, not a source
+                    // site. This pass holds function NAMES, not their nodes, so
+                    // there is no honest position to print; `None` states that.
                     None,
                     SemanticErrorType::OwnershipSignatureMissing,
                 );
@@ -3811,6 +3974,15 @@ impl SemanticAnalyzer {
 
         if let Some(var_stmt) = any.downcast_ref::<VarStatement>() {
             self.analyze_var_statement(var_stmt);
+        } else if let Some(const_stmt) = any.downcast_ref::<ConstStatement>() {
+            // #176 (AO-TOPLEVEL-INIT-NOT-EXECUTED-01): the legacy analyzer had
+            // no `ثابت` arm, so a declared constant was reported as
+            // «المتغير '…' غير معرّف» (E20001) on every read even though the
+            // arena route analyzes the same source cleanly. Bind it through the
+            // declaration path; immutability enforcement is a separate open
+            // defect on BOTH routes (assignment to a constant currently lowers
+            // as a store on the arena too).
+            self.analyze_const_statement(const_stmt);
         } else if let Some(expr_stmt) = any.downcast_ref::<ExpressionStatement>() {
             self.analyze_expression_statement(expr_stmt);
         } else if let Some(block) = any.downcast_ref::<BlockStatement>() {
@@ -3828,7 +4000,7 @@ impl SemanticAnalyzer {
                         var_name, borrow_location.start.line
                     ),
                     error_codes::OWN_CANNOT_BORROW,
-                    None,
+                    Self::display_span(borrow_location),
                 );
             }
             self.pop_scope();
@@ -3888,7 +4060,7 @@ impl SemanticAnalyzer {
                 self.add_ownership_error(
                     "async trait methods are not supported until async trait dispatch and suspension semantics are implemented".to_string(),
                     error_codes::SEM_UNSUPPORTED_ASYNC,
-                    None,
+                    self.span_of(&stmt.span),
                 );
             }
             let method_name = method.name.value.clone();
@@ -3971,7 +4143,7 @@ impl SemanticAnalyzer {
             if declared_param_names.contains(&param_name) {
                 self.add_error(
                     format!("متغير نوع '{}' معلن أكثر من مرة في نفس التطبيق", param_name),
-                    None,
+                    self.span_of(&param.name.span),
                     SemanticErrorType::InvalidOperation,
                 );
             } else {
@@ -3990,7 +4162,7 @@ impl SemanticAnalyzer {
         if !trait_exists {
             self.add_error(
                 format!("السمة '{}' غير معرَّفة", trait_name),
-                None,
+                self.span_of(&stmt.trait_name.span),
                 SemanticErrorType::UndefinedVariable,
             );
             return;
@@ -4002,7 +4174,7 @@ impl SemanticAnalyzer {
         if !struct_exists {
             self.add_error(
                 format!("الهيكل '{}' غير معرَّف", struct_name),
-                None,
+                self.span_of(&stmt.struct_name.span),
                 SemanticErrorType::UndefinedVariable,
             );
             return;
@@ -4052,7 +4224,7 @@ impl SemanticAnalyzer {
                             "الدالة '{}' غير موجودة في السمة '{}'",
                             method_name, trait_name
                         ),
-                        None,
+                        self.span_of(&func_stmt.name.span),
                         SemanticErrorType::InvalidOperation,
                     );
                 }
@@ -4083,7 +4255,7 @@ impl SemanticAnalyzer {
                                 "عدد المعاملات للدالة '{}' لا يتطابق مع السمة '{}' (المتوقع: {}، المستلم: {})",
                                 method_name, trait_name, required.parameters.len(), param_types.len()
                             ),
-                            None,
+                            self.span_of(&func_stmt.name.span),
                             SemanticErrorType::TypeMismatch,
                         );
                     } else {
@@ -4100,7 +4272,7 @@ impl SemanticAnalyzer {
                                         method_name,
                                         trait_name
                                     ),
-                                    None,
+                                    self.span_of(&func_stmt.name.span),
                                     SemanticErrorType::TypeMismatch,
                                 );
                             }
@@ -4113,7 +4285,7 @@ impl SemanticAnalyzer {
                                 "نوع الإرجاع للدالة '{}' لا يتطابق مع السمة '{}' (المتوقع: {}، المستلم: {})",
                                 method_name, trait_name, required.return_type, return_type
                             ),
-                            None,
+                            self.span_of(&func_stmt.name.span),
                             SemanticErrorType::TypeMismatch,
                         );
                     }
@@ -4135,7 +4307,7 @@ impl SemanticAnalyzer {
                             "الدالة '{}' مطلوبة في السمة '{}' لكنها غير مُطبَّقة",
                             required_method.name, trait_name
                         ),
-                        None,
+                        self.span_of(&stmt.span),
                         SemanticErrorType::InvalidOperation,
                     );
                 } else {
@@ -4166,6 +4338,7 @@ impl SemanticAnalyzer {
             trait_name.clone(),
             normalized_struct_for_impl.clone(),
             impl_methods.clone(),
+            self.span_of(&stmt.span),
         );
 
         // Also add trait methods to struct_methods so MIR generator can find them
@@ -4202,7 +4375,7 @@ impl SemanticAnalyzer {
             if self.import_stack.contains(&full_path) {
                 self.add_error(
                     "استيراد دائري detected".to_string(),
-                    None,
+                    self.span_of(&stmt.path.span),
                     SemanticErrorType::Other("Circular import".to_string()),
                 );
                 return;
@@ -4230,7 +4403,7 @@ impl SemanticAnalyzer {
                 if !p.errors().is_empty() {
                     self.add_error(
                         format!("خطأ في تحليل الملف المستورد: {}", path),
-                        None,
+                        self.span_of(&stmt.path.span),
                         SemanticErrorType::Other("Import parse error".to_string()),
                     );
                     self.import_stack.pop();
@@ -4407,14 +4580,14 @@ impl SemanticAnalyzer {
             } else {
                 self.add_error(
                     format!("تعذر قراءة الملف: {}", path),
-                    None,
+                    self.span_of(&stmt.path.span),
                     SemanticErrorType::Other("Cannot read file".to_string()),
                 );
             }
         } else {
             self.add_error(
                 format!("تعذر إيجاد الملف: {}", path),
-                None,
+                self.span_of(&stmt.path.span),
                 SemanticErrorType::Other("File not found".to_string()),
             );
         }
@@ -4505,7 +4678,7 @@ impl SemanticAnalyzer {
         if target_type == ShahinType::Unknown {
             self.add_error(
                 format!("نوع مجهول للتحويل إليه: '{}'", expr.target_type.value),
-                None, // Span could be improved
+                self.span_of(&expr.span),
                 SemanticErrorType::TypeMismatch,
             );
             return ShahinType::Unknown;
@@ -4527,7 +4700,7 @@ impl SemanticAnalyzer {
             self.add_error(
                 "Cannot cast a non-owning reference into a raw pointer: the borrow does not carry allocator provenance"
                     .to_string(),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::InvalidOperation,
             );
             return target_type;
@@ -4548,7 +4721,7 @@ impl SemanticAnalyzer {
                 | (ShahinType::Number, ShahinType::Pointer(_)) => {
                     self.add_error(
                         "تحويل العدد إلى مؤشر يجب أن يكون باستخدام 'كـ_غير_آمن'".to_string(),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::InvalidOperation,
                     );
                 }
@@ -4654,7 +4827,7 @@ impl SemanticAnalyzer {
         } else {
             self.add_error(
                 format!("الهيكل '{}' غير معرّف", struct_name),
-                None,
+                self.span_of(&stmt.struct_name.span),
                 SemanticErrorType::UndefinedVariable,
             );
         }
@@ -4669,7 +4842,7 @@ impl SemanticAnalyzer {
             self.add_ownership_error(
                 "async methods are not supported until suspension, ownership, and drop semantics are implemented".to_string(),
                 error_codes::SEM_UNSUPPORTED_ASYNC,
-                None,
+                self.span_of(&stmt.span),
             );
         }
         self.push_scope();
@@ -4754,7 +4927,13 @@ impl SemanticAnalyzer {
         };
 
         let old_return = self.current_function_return.clone();
+        let old_return_inferred = self.current_return_is_inferred;
         let old_async = self.in_async;
+        // #172: on this path the return axis is a declared annotation or
+        // `Unknown` (never an inference variable), so the G5 non-terminal-return
+        // suppression must stay off inside this body — and an outer inferred
+        // function must not leak its flag into a nested declaration.
+        self.current_return_is_inferred = false;
         self.current_function_return = Some(ret_type);
         self.in_async = stmt.is_async;
 
@@ -4767,6 +4946,7 @@ impl SemanticAnalyzer {
 
         self.in_async = old_async;
         self.current_function_return = old_return;
+        self.current_return_is_inferred = old_return_inferred;
         self.var_local_id_scopes.pop();
         self.pop_scope();
     }
@@ -4927,7 +5107,7 @@ impl SemanticAnalyzer {
                         self.add_ownership_error(
                             "async struct methods are not supported until suspension, ownership, and drop semantics are implemented".to_string(),
                             error_codes::SEM_UNSUPPORTED_ASYNC,
-                            None,
+                            self.span_of(&stmt.span),
                         );
                     }
 
@@ -5131,6 +5311,8 @@ impl SemanticAnalyzer {
 
                     // Track return type for the method
                     let old_return = self.current_function_return.clone();
+                    let old_return_inferred = self.current_return_is_inferred;
+                    self.current_return_is_inferred = false;
                     self.current_function_return = Some(return_type.clone());
 
                     // Analyze the method body
@@ -5138,6 +5320,7 @@ impl SemanticAnalyzer {
 
                     // Restore return type and pop scope
                     self.current_function_return = old_return;
+                    self.current_return_is_inferred = old_return_inferred;
                     self.var_local_id_scopes.pop();
                     self.pop_scope();
                     // === END FIX ===
@@ -5276,6 +5459,21 @@ impl SemanticAnalyzer {
         }
     }
 
+    fn analyze_const_statement(&mut self, stmt: &ConstStatement) {
+        // #176: a constant is a binding, not an unknown name. Reuse the exact
+        // declaration path (`متغير` semantics: value analysis, move state,
+        // ownership declaration, scope registration) while carrying the
+        // constant's own annotation/value/span.
+        let as_var = VarStatement {
+            token: stmt.token.clone(),
+            name: stmt.name.clone(),
+            var_type: stmt.const_type.clone(),
+            value: stmt.value.clone(),
+            span: stmt.span.clone(),
+        };
+        self.analyze_var_statement(&as_var);
+    }
+
     fn analyze_var_statement(&mut self, stmt: &VarStatement) {
         let var_name = stmt.name.value.clone();
 
@@ -5334,7 +5532,7 @@ impl SemanticAnalyzer {
                             self.add_ownership_error(
                                 e.to_string(),
                                 error_codes::OWN_CANNOT_MOVE,
-                                None,
+                                Self::ownership_error_span(&e),
                             );
                         }
                     }
@@ -5348,6 +5546,17 @@ impl SemanticAnalyzer {
             self.new_type_var()
         };
 
+        // AO-LEGACY-REBORROW-FALSE-REJECT-01: a reference initializer's borrow is
+        // held by the variable being declared. Taking the id here (later than the
+        // value analysis, earlier than any other expression) keeps a stale borrow
+        // from an earlier statement out of this declaration.
+        let pending_borrow = self.last_reference_borrow.take();
+        let declares_reference = stmt
+            .value
+            .as_ref()
+            .map(|v| v.as_any().downcast_ref::<ReferenceExpression>().is_some())
+            .unwrap_or(false);
+
         // Determine final type
         if stmt.value.is_some()
             && matches!(self.resolve_type(inferred_type.clone()), ShahinType::Void)
@@ -5357,7 +5566,7 @@ impl SemanticAnalyzer {
                     "لا يمكن تهيئة المتغير '{}' بنتيجة تعبير لا يُرجع قيمة (فارغ)",
                     var_name
                 ),
-                None,
+                self.span_of(&stmt.span),
                 SemanticErrorType::TypeMismatch,
             );
         }
@@ -5368,7 +5577,7 @@ impl SemanticAnalyzer {
                         "نوع المتغير المذكور '{}' لا يتطابق مع نوع القيمة المسندة '{}'",
                         explicit, inferred_type
                     ),
-                    None,
+                    self.span_of(&stmt.span),
                     SemanticErrorType::TypeMismatch,
                 );
             }
@@ -5409,6 +5618,15 @@ impl SemanticAnalyzer {
         };
         self.ownership
             .declare_variable_with_type(local_id, &var_name, true, &type_name, span);
+        // `متغير ب = &متحرك س` / `متغير ب = &س`: `ب` is the holder of the borrow
+        // just created. With the holder attached, this borrow's NLL end is the
+        // holder's last use (a legal reborrow after that point is accepted; a
+        // stale use of the holder revives it and is judged at scope exit).
+        if declares_reference {
+            if let Some(borrow_id) = pending_borrow {
+                self.ownership.set_borrow_holder(borrow_id, local_id);
+            }
+        }
         // A local needs drop tracking exactly when its type is not Copy — the
         // same rule the canonical type properties use (`is_copy` and `is_drop`
         // are one derivation, spec §3.3/§3.6). `is_primitive()` was the old test
@@ -5419,7 +5637,7 @@ impl SemanticAnalyzer {
         }
 
         if let Err(e) = self.current_scope().define(var_name, var_type.clone()) {
-            self.add_error(e, None, SemanticErrorType::AlreadyDefined);
+            self.add_error(e, self.span_of(&stmt.span), SemanticErrorType::AlreadyDefined);
         }
     }
 
@@ -5452,7 +5670,7 @@ impl SemanticAnalyzer {
                         self.add_ownership_error(
                             err.to_string(),
                             error_codes::OWN_CANNOT_BORROW,
-                            None,
+                            Self::ownership_error_span(&err),
                         );
                     }
                 }
@@ -5464,6 +5682,19 @@ impl SemanticAnalyzer {
         };
 
         // Check return type matches function
+        // #172 (AO-LEGACY-TYPE-IDENTITY-FALSE-REJECTS-01 / G5): a non-terminal
+        // bare return does not contribute to the inferred result type (the
+        // frozen G5 terminal-return rule). The value expression was still
+        // analysed above; only the return-type unification is skipped.
+        //
+        // #172 hardening: this suppression is legal ONLY on the inference axis
+        // of an unannotated function. `current_return_is_inferred` is false for
+        // a declared return type, a Void body, a method body and a trait-default
+        // body, so a non-terminal `ارجع "نص";` inside `-> عدد` is still rejected
+        // (measured witness: tests/a_owner_type_soundness_2026_11_09.rs).
+        if self.suppress_return_type_check && self.current_return_is_inferred {
+            return;
+        }
         if let Some(expected) = &self.current_function_return {
             let expected_inner = (*expected).clone();
 
@@ -5475,28 +5706,28 @@ impl SemanticAnalyzer {
                         "نوع الإرجاع '{}' لا يتطابق مع نوع الدالة المذكور '{}'",
                         resolved_ret, resolved_expected
                     ),
-                    None,
+                    self.span_of(&stmt.span),
                     SemanticErrorType::TypeMismatch,
                 );
             }
         }
     }
 
-    fn analyze_break_statement(&mut self, _stmt: &BreakStatement) {
+    fn analyze_break_statement(&mut self, stmt: &BreakStatement) {
         if !self.in_loop {
             self.add_error(
                 "'اكسر' خارج الحلقة".to_string(),
-                None,
+                self.span_of(&stmt.span),
                 SemanticErrorType::InvalidBreak,
             );
         }
     }
 
-    fn analyze_continue_statement(&mut self, _stmt: &ContinueStatement) {
+    fn analyze_continue_statement(&mut self, stmt: &ContinueStatement) {
         if !self.in_loop {
             self.add_error(
                 "'أكمل' خارج الحلقة".to_string(),
-                None,
+                self.span_of(&stmt.span),
                 SemanticErrorType::InvalidContinue,
             );
         }
@@ -5513,7 +5744,7 @@ impl SemanticAnalyzer {
                         "نوع قيمة الحالة '{}' لا يتطابق مع نوع المحدد '{}'",
                         arm_type, disc_type
                     ),
-                    None,
+                    self.span_of(&arm.span),
                     SemanticErrorType::TypeMismatch,
                 );
             }
@@ -5521,7 +5752,7 @@ impl SemanticAnalyzer {
                 if seen_values.contains(&int_lit.value) {
                     self.add_error(
                         format!("قيمة مكررة '{}' في جملة اختر", int_lit.value),
-                        None,
+                        self.span_of(&arm.span),
                         SemanticErrorType::DuplicateCase,
                     );
                 }
@@ -5567,7 +5798,7 @@ impl SemanticAnalyzer {
                         "النوع '{}' لا يطبق السمة 'قابل_للطباعة' المطلوبة للطباعة",
                         struct_name
                     ),
-                    None,
+                    self.span_of(&stmt.span),
                     SemanticErrorType::InvalidOperation,
                 );
             }
@@ -5575,7 +5806,7 @@ impl SemanticAnalyzer {
         if matches!(printed, ShahinType::Void) {
             self.add_error(
                 "لا يمكن طباعة تعبير لا يُرجع قيمة (فارغ)".to_string(),
-                None,
+                self.span_of(&stmt.span),
                 SemanticErrorType::TypeMismatch,
             );
         }
@@ -5586,7 +5817,7 @@ impl SemanticAnalyzer {
         if self.current_scope().get(&var_name).is_none() {
             self.add_error(
                 format!("المتغير '{}' غير معرّف للإدخال", var_name),
-                None,
+                self.span_of(&stmt.variable.span),
                 SemanticErrorType::UndefinedVariable,
             );
         }
@@ -5696,7 +5927,7 @@ impl SemanticAnalyzer {
             self.add_ownership_error(
                 "async functions are not supported until suspension, ownership, and drop semantics are implemented".to_string(),
                 error_codes::SEM_UNSUPPORTED_ASYNC,
-                None,
+                self.span_of(&stmt.span),
             );
         }
         let func_name = stmt.name.value.clone();
@@ -5832,7 +6063,7 @@ impl SemanticAnalyzer {
                     // Genuine duplicate definition
                     self.add_error(
                         format!("الدالة '{}' معرّفة مسبقاً", func_name),
-                        None,
+                        self.span_of(&stmt.name.span),
                         SemanticErrorType::AlreadyDefined,
                     );
                     self.pop_scope();
@@ -5842,7 +6073,7 @@ impl SemanticAnalyzer {
                 if let Err(e) =
                     self.scopes[scope_depth - 2].define(func_name.clone(), func_type.clone())
                 {
-                    self.add_error(e, None, SemanticErrorType::AlreadyDefined);
+                    self.add_error(e, self.span_of(&stmt.name.span), SemanticErrorType::AlreadyDefined);
                     self.pop_scope();
                     return;
                 }
@@ -5856,10 +6087,17 @@ impl SemanticAnalyzer {
 
         // Keep track of expected return type for return statements
         let old_return = self.current_function_return.clone();
+        let old_return_inferred = self.current_return_is_inferred;
         let old_async = self.in_async;
         // Preserve the inference variable so its unified result can be
         // committed to the shared function registry after body analysis.
         let declared_return_type = ret_type.clone();
+        // #172: this body's return axis is an inference variable only for an
+        // UNANNOTATED free function that returns a value. `-> عدد` stays strict
+        // and a Void body stays strict, so the G5 terminal-return suppression
+        // can never hide a real type conflict behind a declared return type.
+        self.current_return_is_inferred = stmt.return_type.is_none()
+            && matches!(ret_type, ShahinType::TypeVar(_));
         self.current_function_return = Some(ret_type);
         self.in_async = stmt.is_async;
 
@@ -5925,6 +6163,7 @@ impl SemanticAnalyzer {
         self.pop_scope();
         self.var_local_id_scopes.pop();
         self.current_function_return = old_return;
+        self.current_return_is_inferred = old_return_inferred;
         self.in_async = old_async;
     }
 
@@ -5946,7 +6185,7 @@ impl SemanticAnalyzer {
             ShahinType::Void
         };
 
-        self.verify_extern_runtime_abi(&stmt.name.value, &param_types, &ret_type);
+        self.verify_extern_runtime_abi(&stmt.name.value, &param_types, &ret_type, self.span_of(&stmt.span));
 
         // Store the function return type for MIR-to-IR conversion
         self.add_function_return_type(func_name.clone(), ret_type.clone());
@@ -5994,7 +6233,7 @@ impl SemanticAnalyzer {
     /// declaration like `خارجي دالة ذاكرة_احصل(حجم: عدد) -> عدد` retypes the
     /// allocator's `i8*` return as an integer and silently turns raw pointer
     /// bits into a number (spec/04_ownership.md §3.6, INV-FFI-12).
-    fn verify_extern_runtime_abi(&mut self, name: &str, params: &[ShahinType], ret: &ShahinType) {
+    fn verify_extern_runtime_abi(&mut self, name: &str, params: &[ShahinType], ret: &ShahinType, span: Option<Span>) {
         use crate::runtime_abi::{RuntimeAbiSection, RuntimeAbiVerifier};
 
         let Some(registry) = self.runtime_abi_registry.as_ref() else {
@@ -6060,7 +6299,7 @@ impl SemanticAnalyzer {
                     name, c_name, detail
                 ),
                 error_codes::OWN_FFI_ABI_MISMATCH,
-                None,
+                span,
             );
         }
     }
@@ -6122,8 +6361,39 @@ impl SemanticAnalyzer {
         // Enter new scope in ownership system
         self.ownership.enter_scope();
 
-        for stmt in &block.statements {
+        // #172 (AO-LEGACY-TYPE-IDENTITY-FALSE-REJECTS-01 / G5): a bare `ارجع`
+        // that is not the block's last statement is not the arm/block's terminal
+        // value-return, so it must not constrain the inferred return type (its
+        // trailing statements are unreachable and outside result extraction).
+        // Only bare returns are affected: an `اذا`/block statement establishes
+        // terminality for its own inner statements when it is analysed below.
+        let last_index = block.statements.len().saturating_sub(1);
+        for (index, stmt) in block.statements.iter().enumerate() {
+            let nonterminal_return = index < last_index
+                && stmt
+                    .as_ref()
+                    .as_any()
+                    .downcast_ref::<ReturnStatement>()
+                    .is_some();
+            let saved_suppress = self.suppress_return_type_check;
+            if nonterminal_return {
+                self.suppress_return_type_check = true;
+            }
             self.analyze_statement(stmt.as_ref());
+            self.suppress_return_type_check = saved_suppress;
+        }
+
+        // AO-LEGACY-REBORROW-FALSE-REJECT-01: re-judge the borrow-conflict pairs
+        // this forward walk could not decide (a borrow that read dead at the
+        // second borrow site but whose holder is used again later in this scope).
+        // Resolve before the exit bookkeeping so the borrows are still active.
+        let scope_id = *self.ownership.current_scope_id();
+        for err in self.ownership.resolve_deferred_borrow_conflicts(scope_id) {
+            self.add_ownership_error(
+                format!("خطأ استعارة: {}", err),
+                error_codes::OWN_CANNOT_BORROW,
+                Self::ownership_error_span(&err),
+            );
         }
 
         // Check for dangling references before exiting scope
@@ -6135,7 +6405,7 @@ impl SemanticAnalyzer {
                     var_name, borrow_location.start.line
                 ),
                 error_codes::OWN_CANNOT_BORROW,
-                None,
+                Self::display_span(borrow_location),
             );
         }
 
@@ -6241,6 +6511,13 @@ impl SemanticAnalyzer {
                 self.ownership
                     .update_last_use(local_id, crate::ownership::Location::from_span(&use_span));
 
+                // AO-LEGACY-MUT-BORROW-LIVENESS-01 (#104): the read itself is
+                // the use the live mutable borrow forbids. Checked after the
+                // last-use update (the shared NLL rule reads the holder's), and
+                // suppressed while analyzing a borrow target.
+                let read_span = self.span_of(&ident.span);
+                self.check_read_while_mutably_borrowed(local_id, read_span);
+
                 if is_moved {
                     let _local_type = format!("{:?}", var_type);
                     // AO-SEMANTIC-FABRICATED-SPAN-01 §3.5: العارض يمرّر موضع العقدة
@@ -6306,7 +6583,10 @@ impl SemanticAnalyzer {
 
                 self.add_error(
                     format!("المتغير '{}' غير معرّف", var_name),
-                    None,
+                    // D-3 (M3): the concrete `Identifier` is in scope (`ident`),
+                    // so its own span is the honest site of the undefined
+                    // reference — the same node the moved-use error below names.
+                    self.span_of(&ident.span),
                     SemanticErrorType::UndefinedVariable,
                 );
                 return ShahinType::Unknown;
@@ -6499,7 +6779,7 @@ impl SemanticAnalyzer {
                     if !self.unify(c_type.clone(), ShahinType::Boolean, None) {
                         self.add_error(
                             format!("شرط يجب أن يكون من نوع منطقي، وليس من نوع '{}'", c_type),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::TypeMismatch,
                         );
                     }
@@ -6526,7 +6806,7 @@ impl SemanticAnalyzer {
                                 "نوع قيمة الحالة '{}' لا يتطابق مع نوع المحدد '{}'",
                                 arm_type, disc_type
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::TypeMismatch,
                         );
                     }
@@ -6534,7 +6814,7 @@ impl SemanticAnalyzer {
                         if seen_values.contains(&int_lit.value) {
                             self.add_error(
                                 format!("قيمة مكررة '{}' في جملة اختر/طابق", int_lit.value),
-                                None,
+                                self.span_of(&expr.span),
                                 SemanticErrorType::DuplicateCase,
                             );
                         }
@@ -6563,7 +6843,7 @@ impl SemanticAnalyzer {
             // an unknown-variable use inside an arm was accepted only because
             // nothing declared the binding — never because it was checked.
             if let crate::ast::ConditionalBranchKind::Pattern(pattern) = &branch.kind {
-                self.analyze_pattern(pattern, &resolved_disc);
+                self.analyze_pattern(pattern, &resolved_disc, self.span_of(&expr.span));
             }
             // AO-LEGACY-PATTERN-BINDING-LOST-01: `اذا دع س = خ` binds `س` to the
             // narrowed payload of `خ`, in this arm's scope only — the same rule
@@ -6583,7 +6863,7 @@ impl SemanticAnalyzer {
                             other => {
                                 // `اذا دع بعض(ص) = خ` and friends: the payload names
                                 // come from the pattern, typed by the narrowed value.
-                                self.analyze_pattern(other, &ShahinType::Optional(Box::new(bind_type)));
+                                self.analyze_pattern(other, &ShahinType::Optional(Box::new(bind_type)), self.span_of(&expr.span));
                             }
                         }
                     }
@@ -6593,7 +6873,7 @@ impl SemanticAnalyzer {
                                 "تعبير 'اذا دع' يتطلب نوع خيار (Optional) أو نتيجه (Result) وليس '{}'",
                                 resolved_init
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::TypeMismatch,
                         );
                     }
@@ -6657,7 +6937,7 @@ impl SemanticAnalyzer {
                 if cond_type != ShahinType::Boolean && cond_type != ShahinType::Unknown {
                     self.add_error(
                         format!("شرط الحلقة يجب أن يكون منطقي، لكنه {}", cond_type),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::TypeMismatch,
                     );
                 }
@@ -6675,7 +6955,8 @@ impl SemanticAnalyzer {
             .ownership
             .validate_loop_borrow(&crate::ownership::Location::from_span(&loop_span));
         for err in loop_errors {
-            self.add_ownership_error(err.to_string(), error_codes::OWN_CANNOT_BORROW, None);
+            let span = Self::ownership_error_span(&err);
+            self.add_ownership_error(err.to_string(), error_codes::OWN_CANNOT_BORROW, span);
         }
 
         self.in_loop = true;
@@ -6953,6 +7234,57 @@ impl SemanticAnalyzer {
         None
     }
 
+    /// AO-LEGACY-MUT-BORROW-LIVENESS-01 (#104): refuse a READ of a place while
+    /// a LIVE mutable borrow of that place exists.
+    ///
+    /// The arena walk already asks `OwnershipSystem::check_access(Read)` at the
+    /// full place of every identifier / field / index read
+    /// (`ownership_pass.rs:572-580`, `1537`, `1751`, `1767`). The legacy
+    /// semantic path only consulted borrow state for a bare-identifier STORE
+    /// (`:7121-7140`) and for the right-hand side of an assignment
+    /// (`:7278-7287`), so a field read `ج.قيمة` and a by-value argument
+    /// `خذ(ج)` were accepted while `ر = &متحرك ج` was still live — the two
+    /// filed witnesses of #104.
+    ///
+    /// Liveness is the shared NLL rule (`is_borrow_live_at`): with a bound
+    /// holder the borrow ends at the holder's last use, so a read AFTER that
+    /// use stays legal (the P6/T16 reborrow case). This function is pure
+    /// validation; it changes no borrow state.
+    fn check_read_while_mutably_borrowed(&mut self, local_id: LocalId, span: Option<Span>) {
+        if self.suppress_borrow_read_check {
+            return;
+        }
+        // AO-LEGACY-READ-CHECK-NULL-SPAN-01 (measured 2026-11-09): the NLL
+        // liveness predicate orders uses by source position. Without an
+        // injected `SourceManager` every span is the dummy `(0,0)`, so the
+        // borrow's start, its holder's last use and this read all compare
+        // equal and `is_borrow_live_at` reports EVERY holdered borrow live —
+        // a legal `&متحرك` + later read was refused in every null-resolver
+        // harness (`tests/golden/ownership/mut_borrow_move`,
+        // `tests/ownership_field_store.rs` x3). The same programs are accepted
+        // by the CLI, which does inject positions (measured). With no
+        // positional evidence the premise "the borrow is still live at this
+        // read" cannot be established, so the front-end must not invent it —
+        // the same reason move-while-borrowed is left to the canonical MIR/NLL
+        // channel below. The check stays armed whenever a real position
+        // exists (the #104 witnesses are CLI-measured and unaffected).
+        let Some(span) = span else {
+            return;
+        };
+        let location = crate::ownership::Location::from_span(&span);
+        if let Err(e) = self.ownership.check_access(
+            &crate::ownership::Place::Variable(local_id),
+            crate::ownership::AccessKind::Read,
+            location,
+        ) {
+            // E30002 is the code the legacy route already uses for every
+            // borrow conflict (`خطأ استعارة: ...`), so the new refusal joins
+            // the existing family instead of inventing a code.
+            let span = Self::ownership_error_span(&e);
+            self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_BORROW, span);
+        }
+    }
+
     fn analyze_infix_expression(&mut self, expr: &InfixExpression) -> ShahinType {
         let operator = &expr.operator;
 
@@ -7024,7 +7356,7 @@ impl SemanticAnalyzer {
                             "لا يمكن تعديل المتغير '{}' بينما توجد استعارة نشطة (استعارة في السطر {})",
                             var_name, borrow_loc.start.line
                         ),
-                        None,
+                        node_span,
                         SemanticErrorType::OwnershipError,
                     );
                 }
@@ -7096,7 +7428,7 @@ impl SemanticAnalyzer {
                                         borrowed_var, left_var
                                     ),
                                     error_codes::OWN_CANNOT_BORROW,
-                                    None,
+                                    self.span_of(&expr.span),
                                 );
                             }
 
@@ -7156,7 +7488,7 @@ impl SemanticAnalyzer {
                                 self.add_ownership_error(
                                     e.to_string(),
                                     error_codes::OWN_CANNOT_MOVE,
-                                    None,
+                                    Self::ownership_error_span(&e),
                                 );
                             }
                         }
@@ -7171,7 +7503,8 @@ impl SemanticAnalyzer {
                     let node_span = self.span_of(&right_ident.span);
                     let span = node_span.unwrap_or_else(|| Span::new(0, 0));
                     if let Err(e) = self.ownership.can_use_variable(local_id, span) {
-                        self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_MOVE, None);
+                        let span = Self::ownership_error_span(&e);
+                        self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_MOVE, span);
                     }
                 }
             }
@@ -7190,7 +7523,7 @@ impl SemanticAnalyzer {
                 {
                     self.add_error(
                         format!("العملية المنطقية '{}' تتطلب قيمتين منطقيتين", operator),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::TypeMismatch,
                     );
                 }
@@ -7232,9 +7565,29 @@ impl SemanticAnalyzer {
                     if unified {
                         self.add_error(
                             format!("العملية '+' تتطلب عدد+عدد أو نص+نص وليس {} مع {}", l, r),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::TypeMismatch,
                         );
+                    }
+                }
+
+                // AO-LEGACY-STR-MUL-ACCEPT-01 (#174): parity with the arena rule
+                // (semantic_arena.rs visit_infix_expression). '-', '*', '/' and '%'
+                // require numeric operands; before this, legacy typed `نص * نص` as
+                // Number and MIR lowering emitted `ptrtoint` + `mul` on two string
+                // pointers (an accepted program with a meaningless integer result).
+                // Unknown/TypeVar operands stay lenient, exactly as in the arena.
+                if matches!(operator.as_str(), "-" | "*" | "/" | "%") {
+                    for operand in [&l, &r] {
+                        if !is_numeric_for_add(operand)
+                            && !matches!(operand, ShahinType::Unknown | ShahinType::TypeVar(_))
+                        {
+                            self.add_error(
+                                format!("العملية '{}' تتطلب أرقاماً وليس {}", operator, operand),
+                                self.span_of(&expr.span),
+                                SemanticErrorType::TypeMismatch,
+                            );
+                        }
                     }
                 }
 
@@ -7257,7 +7610,7 @@ impl SemanticAnalyzer {
             if right_type != ShahinType::Boolean {
                 self.add_error(
                     format!("عامل 'ليس' يتطلب قيمة منطقية، لكنه получил {}", right_type),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::TypeMismatch,
                 );
             }
@@ -7272,7 +7625,7 @@ impl SemanticAnalyzer {
         }
 
         if expr.operator == "*" {
-            self.require_unsafe_for_raw_pointer(&right_type);
+            self.require_unsafe_for_raw_pointer(&right_type, self.span_of(&expr.span));
             return match right_type {
                 ShahinType::Ref(ref inner, _) => *inner.clone(),
                 ShahinType::Pointer(ref inner) => *inner.clone(),
@@ -7291,15 +7644,29 @@ impl SemanticAnalyzer {
                     "Calling external function '{}' requires an explicit unsafe block",
                     func_name
                 ),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::InvalidOperation,
             );
         }
 
         // Analyze arguments once and store their types
         let mut arg_types = Vec::new();
+        // AO-LEGACY-MUT-BORROW-LIVENESS-01 (#104): an explicit `&…` / `&متحرك …`
+        // argument creates a borrow that lasts only for the call. It used to stay
+        // in `active_borrows` forever (no holder was ever bound to it), so once
+        // reads started consulting borrow state the first later read of the
+        // variable was a false reject. The ids are collected here and ended with
+        // the auto-borrows below, at the same call-duration end point.
+        let mut explicit_arg_borrows: Vec<usize> = Vec::new();
         for arg in &expr.arguments {
+            let was_reference =
+                arg.as_any().downcast_ref::<ReferenceExpression>().is_some();
             let arg_type = self.analyze_expression(arg.as_ref());
+            if was_reference {
+                if let Some(borrow_id) = self.last_reference_borrow.take() {
+                    explicit_arg_borrows.push(borrow_id);
+                }
+            }
             arg_types.push(arg_type);
         }
 
@@ -7312,7 +7679,7 @@ impl SemanticAnalyzer {
                         index + 1,
                         func_name
                     ),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::TypeMismatch,
                 );
             }
@@ -7332,7 +7699,7 @@ impl SemanticAnalyzer {
                                 "Calling external function value '{}' requires an explicit unsafe block",
                                 func_name
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::InvalidOperation,
                         );
                     }
@@ -7342,7 +7709,7 @@ impl SemanticAnalyzer {
                                 "Calling through raw function pointer '{}' requires an explicit unsafe block",
                                 func_name
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::InvalidOperation,
                         );
                     }
@@ -7355,7 +7722,7 @@ impl SemanticAnalyzer {
                                     "Cannot prove that called value '{}' has a safe function type",
                                     func_name
                                 ),
-                                None,
+                                self.span_of(&expr.span),
                                 SemanticErrorType::InvalidOperation,
                             );
                         }
@@ -7366,7 +7733,7 @@ impl SemanticAnalyzer {
                                 "Cannot prove that called value '{}' has a safe function type",
                                 func_name
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::InvalidOperation,
                         );
                     }
@@ -7394,7 +7761,7 @@ impl SemanticAnalyzer {
                             "النوع '{}' لا يطبق السمة 'قابل_للطباعة' المطلوبة لاستدعاء اطبع",
                             struct_name
                         ),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::InvalidOperation,
                     );
                 }
@@ -7474,7 +7841,7 @@ impl SemanticAnalyzer {
                         func_name
                     )
                 };
-                self.add_error(message, None, SemanticErrorType::InvalidOperation);
+                self.add_error(message, self.span_of(&expr.span), SemanticErrorType::InvalidOperation);
             }
         }
 
@@ -7521,7 +7888,7 @@ impl SemanticAnalyzer {
                                         param_types.len(),
                                         arg_types.len()
                                     ),
-                                    None,
+                                    self.span_of(&expr.span),
                                     SemanticErrorType::InvalidArgument,
                                 );
                                 break;
@@ -7536,7 +7903,7 @@ impl SemanticAnalyzer {
                                 "الطريقة '{}' غير موجودة في الهيكل '{}' ولا في سماته",
                                 method_name, struct_name_owned
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::UndefinedVariable,
                         );
                         return ShahinType::Unknown;
@@ -7570,7 +7937,7 @@ impl SemanticAnalyzer {
                                             "متغير التعداد '{}::{}' يتوقع {} معاملات، لكن تم تمرير {}",
                                             enum_name, variant_name, variant.fields.len(), expr.arguments.len()
                                         ),
-                                        None,
+                                        self.span_of(&expr.span),
                                         SemanticErrorType::InvalidArgument,
                                     );
                                 } else {
@@ -7587,7 +7954,7 @@ impl SemanticAnalyzer {
                                                     "المعامل {} لمنشئ '{}::{}' غير متطابق: يتوقع {} وجد {}",
                                                     i + 1, enum_name, variant_name, expected_type, arg_type
                                                 ),
-                                                None,
+                                                self.span_of(&expr.span),
                                                 SemanticErrorType::TypeMismatch,
                                             );
                                         }
@@ -7603,6 +7970,49 @@ impl SemanticAnalyzer {
                     }
                 }
             }
+        }
+
+        // AO-LEGACY-RESULT-CTOR-SIG-01 (#68): `نجاح(ق)` / `فشل(خ)` are the
+        // builtin Result constructors, not calls to a registered function. The
+        // arena path types them before its callee walk (`semantic_arena.rs`,
+        // `visit_call_expression`: `Result(payload, Unknown)` /
+        // `Result(Unknown, payload)`); this path fell through to the
+        // ownership-signature lookup and reported E30010 for EVERY call, so the
+        // three G8 Result gates (`tests/g8_iflet_gates.rs`: g8_2, g8_8, g8_9)
+        // were red for a registration reason, not a narrowing one. Mirroring the
+        // arena rule here (same slot order, same one-argument contract, same
+        // shadowing of a same-named user function) keeps one constructor
+        // definition across both routes. The base is spelled `نتيجة` because
+        // that is the hamza form `string_to_type` produces for an annotation
+        // (`نتيجه<…>` normalizes to it), so a declared `نتيجه<عدد، نص>` unifies
+        // with the constructed value by name; the unknown slot unifies with any
+        // concrete annotation on the other side.
+        if func_name == "نجاح" || func_name == "فشل" {
+            if expr.arguments.len() != 1 {
+                self.add_error(
+                    format!(
+                        "إنشاء '{}' يتطلب وسيطاً واحداً وجد {}",
+                        func_name,
+                        expr.arguments.len()
+                    ),
+                    self.span_of(&expr.span),
+                    SemanticErrorType::InvalidArgument,
+                );
+            }
+            let payload = arg_types.first().cloned().unwrap_or(ShahinType::Unknown);
+            let slots = if func_name == "نجاح" {
+                vec![payload, ShahinType::Unknown]
+            } else {
+                vec![ShahinType::Unknown, payload]
+            };
+            // Same call-duration cleanup as the ordinary call path below (#104):
+            // an explicit `&…` argument ends with the constructor call.
+            let end_line = self.current_line;
+            for borrow_id in explicit_arg_borrows {
+                self.ownership
+                    .end_borrow(borrow_id, crate::ownership::Location::new(end_line, 1));
+            }
+            return ShahinType::Generic("نتيجة".to_string(), slots);
         }
 
         // Ownership: use FunctionOwnershipSignature exclusively
@@ -7661,7 +8071,7 @@ impl SemanticAnalyzer {
                 if self.is_unsupported_stdlib_name(&func_name) {
                     self.add_error(
                         crate::stdlib_authority::unsupported_message(&func_name),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::UnsupportedStdlibOperation,
                     );
                     Vec::new()
@@ -7671,7 +8081,7 @@ impl SemanticAnalyzer {
                             "توقيع الملكية مفقود للدالة '{}': لا يوجد توقيع مسجَّل بهذا الاسم",
                             func_name
                         ),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::OwnershipSignatureMissing,
                     );
                     Vec::new()
@@ -7721,11 +8131,17 @@ impl SemanticAnalyzer {
             }
         }
 
-        // End borrows after the call — the borrow was only needed for the call duration.
+        // End borrows after the call — the borrow was only needed for the call
+        // duration. Explicit `&…` / `&متحرك …` arguments (#104) end here too, by
+        // borrow id, so a later read of the borrowed variable is legal again.
         let end_line = self.current_line;
         for (local_id, _) in &borrowed_locals {
             self.ownership
                 .end_borrows_at_last_use(*local_id, crate::ownership::Location::new(end_line, 1));
+        }
+        for borrow_id in explicit_arg_borrows {
+            self.ownership
+                .end_borrow(borrow_id, crate::ownership::Location::new(end_line, 1));
         }
 
         // Check if function is defined (check function registry first for pre-registered helper functions)
@@ -7783,7 +8199,7 @@ impl SemanticAnalyzer {
                                 param_mapping.len(),
                                 expr.generic_args.len()
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::InvalidArgument,
                         );
                     } else {
@@ -7801,7 +8217,7 @@ impl SemanticAnalyzer {
                                         "استدعاء الدالة '{}' لا يطابق النوع الصريح المعلن للمعامل '{}'",
                                         func_name, type_name
                                     ),
-                                    None,
+                                    self.span_of(&expr.span),
                                     SemanticErrorType::TypeMismatch,
                                 );
                             }
@@ -7821,7 +8237,7 @@ impl SemanticAnalyzer {
                             params.len(),
                             arg_types.len()
                         ),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::InvalidArgument,
                     );
                 }
@@ -7854,7 +8270,7 @@ impl SemanticAnalyzer {
                                 resolved_param,
                                 resolved_arg
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::TypeMismatch,
                         );
                     } else if !self.unify(param_type, arg_type.clone(), None) {
@@ -7868,7 +8284,7 @@ impl SemanticAnalyzer {
                                 resolved_param,
                                 resolved_arg
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::TypeMismatch,
                         );
                     }
@@ -7929,7 +8345,7 @@ impl SemanticAnalyzer {
                             "الدالة '{}' تتوقع مصفوفة كمعامل أول، لكن تم تمرير مرجع؛ لا يمكن تعديل أو قراءة مصفوفة عبر مرجع غير مُفكّ الإشارة",
                             func_name
                         ),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::TypeMismatch,
                     );
                 }
@@ -8000,7 +8416,7 @@ impl SemanticAnalyzer {
         if cond_type != ShahinType::Boolean {
             self.add_error(
                 format!("شرط 'اذا' يجب أن يكون منطقي، لكنه {}", cond_type),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::TypeMismatch,
             );
         }
@@ -8041,7 +8457,7 @@ impl SemanticAnalyzer {
         if cond_type != ShahinType::Boolean {
             self.add_error(
                 format!("شرط 'بينما' يجب أن يكون منطقي، لكنه {}", cond_type),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::TypeMismatch,
             );
         }
@@ -8057,7 +8473,8 @@ impl SemanticAnalyzer {
             .ownership
             .validate_loop_borrow(&crate::ownership::Location::from_span(&loop_span));
         for err in loop_errors {
-            self.add_ownership_error(err.to_string(), error_codes::OWN_CANNOT_BORROW, None);
+            let span = Self::ownership_error_span(&err);
+            self.add_ownership_error(err.to_string(), error_codes::OWN_CANNOT_BORROW, span);
         }
 
         // AO-LOOP-MOVE-01: the state the body starts from, taken just before the
@@ -8084,7 +8501,7 @@ impl SemanticAnalyzer {
                     "تعبير 'اذا_دع' يجب أن يُنتج نوع Optional، لكن النوع المُعطى هو: {}",
                     init_type
                 ),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::TypeMismatch,
             );
             return ShahinType::Void;
@@ -8098,7 +8515,7 @@ impl SemanticAnalyzer {
             // Add the binding to scope with the inner type of Optional
             let resolved_type = self.resolve_type(inner_type.clone());
             if let Err(e) = self.current_scope().define(name.clone(), resolved_type) {
-                self.add_error(e, None, SemanticErrorType::AlreadyDefined);
+                self.add_error(e, self.span_of(&expr.span), SemanticErrorType::AlreadyDefined);
             }
             self.analyze_block_statement(&expr.consequence);
             let then_snap = self.ownership.take_snapshot();
@@ -8119,7 +8536,7 @@ impl SemanticAnalyzer {
         } else {
             self.add_error(
                 format!("النمط في 'اذا_دع' يجب أن يكون معرف بسيط"),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::TypeMismatch,
             );
         }
@@ -8140,7 +8557,7 @@ impl SemanticAnalyzer {
                     "تعبير 'بينما_دع' يجب أن يُنتج نوع Optional، لكن النوع المُعطى هو: {}",
                     init_type
                 ),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::TypeMismatch,
             );
             return ShahinType::Void;
@@ -8153,7 +8570,7 @@ impl SemanticAnalyzer {
             // Add the binding to scope with the inner type of Optional
             let resolved_type = self.resolve_type(inner_type.clone());
             if let Err(e) = self.current_scope().define(name.clone(), resolved_type) {
-                self.add_error(e, None, SemanticErrorType::AlreadyDefined);
+                self.add_error(e, self.span_of(&expr.span), SemanticErrorType::AlreadyDefined);
             }
             // AO-LOOP-MOVE-01: see `analyze_while_expression`.
             let body_entry = self.ownership.take_snapshot();
@@ -8164,7 +8581,7 @@ impl SemanticAnalyzer {
         } else {
             self.add_error(
                 format!("النمط في 'بينما_دع' يجب أن يكون معرف بسيط"),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::TypeMismatch,
             );
         }
@@ -8202,7 +8619,7 @@ impl SemanticAnalyzer {
                         "عناصر المصفوفة يجب أن تكون من نفس النوع،found {} at index {}",
                         elem_type, i
                     ),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::TypeMismatch,
                 );
             }
@@ -8218,7 +8635,7 @@ impl SemanticAnalyzer {
         if index_type != ShahinType::Number {
             self.add_error(
                 format!("فهرس المصفوفة يجب أن يكون رقم، لكنه {}", index_type),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::TypeMismatch,
             );
         }
@@ -8228,7 +8645,7 @@ impl SemanticAnalyzer {
             if index_val < 0 {
                 self.add_error(
                     format!("فهرس المصفوفة يجب أن يكون موجباً، لكنه {}", index_val),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::InvalidIndex,
                 );
             }
@@ -8247,7 +8664,7 @@ impl SemanticAnalyzer {
 
         self.add_error(
             format!("لا يمكن الفهرسة على النوع {}", left_type),
-            None,
+            self.span_of(&expr.span),
             SemanticErrorType::InvalidOperation,
         );
 
@@ -8272,7 +8689,7 @@ impl SemanticAnalyzer {
             if start_type != ShahinType::Number {
                 self.add_error(
                     format!("بداية الـslice يجب أن تكون رقم، لكن {}", start_type),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::TypeMismatch,
                 );
             }
@@ -8284,7 +8701,7 @@ impl SemanticAnalyzer {
             if end_type != ShahinType::Number {
                 self.add_error(
                     format!("نهاية الـslice يجب أن تكون رقم، لكن {}", end_type),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::TypeMismatch,
                 );
             }
@@ -8298,7 +8715,7 @@ impl SemanticAnalyzer {
 
         self.add_error(
             format!("لا يمكن تطبيق slice على النوع {}", array_type),
-            None,
+            self.span_of(&expr.span),
             SemanticErrorType::InvalidOperation,
         );
 
@@ -8320,7 +8737,7 @@ impl SemanticAnalyzer {
         if let ShahinType::Pointer(inner) = resolved_object.clone() {
             let pointee = self.resolve_type(*inner);
             if matches!(pointee, ShahinType::Struct(..)) {
-                self.require_unsafe_for_raw_pointer(&resolved_object);
+                self.require_unsafe_for_raw_pointer(&resolved_object, self.span_of(&expr.span));
                 resolved_object = pointee;
             }
         }
@@ -8341,7 +8758,7 @@ impl SemanticAnalyzer {
                         "الحقل '{}' غير موجود في الهيكل '{}'",
                         field_name, struct_name
                     ),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::UndefinedVariable,
                 );
                 return ShahinType::Unknown;
@@ -8410,7 +8827,7 @@ impl SemanticAnalyzer {
                 "لا يمكن الوصول لحقل '{}' على النوع {}",
                 field_name, resolved_object
             ),
-            None,
+            self.span_of(&expr.span),
             SemanticErrorType::InvalidOperation,
         );
 
@@ -8460,7 +8877,7 @@ impl SemanticAnalyzer {
                             "Struct literal '{}' has unresolved TypeVar in field '{}'. Specify type parameters explicitly, e.g., {}<T>",
                             struct_type_name, field_name, struct_type_name
                         ),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::TypeMismatch,
                     );
                     return ShahinType::Unknown;
@@ -8470,7 +8887,7 @@ impl SemanticAnalyzer {
         } else {
             self.add_error(
                 format!("النوع '{}' غير معرّف كهيكل", struct_type_name),
-                None,
+                self.span_of(&expr.struct_type.span),
                 SemanticErrorType::UndefinedVariable,
             );
             return ShahinType::Unknown;
@@ -8489,14 +8906,14 @@ impl SemanticAnalyzer {
                             "نوع الحقل '{}' (وجد {}) لا يتطابق مع النوع المتوقع '{}' في هيكل '{}'",
                             field_name, field_value_type, expected_type, name
                         ),
-                        None,
+                        self.span_of(&field_value.span),
                         SemanticErrorType::TypeMismatch,
                     );
                 }
             } else {
                 self.add_error(
                     format!("الحقل '{}' غير موجود في هيكل '{}'", field_name, name),
-                    None,
+                    self.span_of(&field_value.name.span),
                     SemanticErrorType::UndefinedVariable,
                 );
             }
@@ -8507,14 +8924,26 @@ impl SemanticAnalyzer {
 
     // تحليل تعبير الاستعارة (Reference Expression) - مثل: &متغير أو &mut متغير
     fn analyze_reference_expression(&mut self, expr: &ReferenceExpression) -> ShahinType {
+        // AO-LEGACY-REBORROW-FALSE-REJECT-01: only a borrow created by THIS
+        // expression may be bound to a holder — drop any pending stale id.
+        self.last_reference_borrow = None;
+
         // تحليل التعبير الذي نأخذ استعارة له
+        // AO-LEGACY-MUT-BORROW-LIVENESS-01 (#104): borrowing a place is not a
+        // USE of it — the borrow rules (`OwnershipSystem::borrow`) judge that
+        // question, and firing the new read check here would turn one
+        // borrow-conflict diagnostic into two. Mirrors the arena's
+        // `suppress_read_access` for path prefixes.
+        let saved_read_check = self.suppress_borrow_read_check;
+        self.suppress_borrow_read_check = true;
         let inner_type = self.analyze_expression(expr.expression.as_ref());
+        self.suppress_borrow_read_check = saved_read_check;
 
         // التحقق من أن التعبير قابل للاستعارة
         if inner_type == ShahinType::Unknown {
             self.add_error(
                 "لا يمكن إنشاء استعارة من تعبير مجهول النوع".to_string(),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::TypeMismatch,
             );
             return ShahinType::Unknown;
@@ -8535,12 +8964,19 @@ impl SemanticAnalyzer {
             let node_span = self.span_of(&expr.span);
             let span = node_span.unwrap_or_else(|| Span::new(0, 0)); // ← موقع #152-18: استعارة صريحة — حكم (بداية سجل + تعارض حي). التحويل بربط مباشر من expr.span
             let local_id = self.get_or_create_local_id(var_name);
-            if let Err(e) = self.ownership.borrow(local_id, var_name, borrow_kind, span) {
-                self.add_ownership_error(
-                    format!("خطأ استعارة: {}", e),
-                    error_codes::OWN_CANNOT_BORROW,
-                    None,
-                );
+            match self.ownership.borrow(local_id, var_name, borrow_kind, span) {
+                Ok(borrow_id) => {
+                    // Hand the id to the enclosing declaration so it can bind
+                    // the holder (see `analyze_var_statement`).
+                    self.last_reference_borrow = Some(borrow_id);
+                }
+                Err(e) => {
+                    self.add_ownership_error(
+                        format!("خطأ استعارة: {}", e),
+                        error_codes::OWN_CANNOT_BORROW,
+                        Self::ownership_error_span(&e),
+                    );
+                }
             }
         }
 
@@ -8570,7 +9006,7 @@ impl SemanticAnalyzer {
                 let ptr_type = self.analyze_expression(infix.left.as_ref());
                 // Analyze the right side (the assigned value)
                 let _right_type = self.analyze_expression(infix.right.as_ref());
-                self.require_unsafe_for_raw_pointer(&ptr_type);
+                self.require_unsafe_for_raw_pointer(&ptr_type, self.span_of(&expr.span));
                 return match ptr_type {
                     ShahinType::Pointer(inner) | ShahinType::Ref(inner, _) => {
                         println!(
@@ -8586,7 +9022,7 @@ impl SemanticAnalyzer {
                     _ => {
                         self.add_error(
                             format!("لا يمكن فك الاستعارة من نوع غير مؤشر: {}", ptr_type),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::CannotDereference,
                         );
                         ShahinType::Unknown
@@ -8597,7 +9033,7 @@ impl SemanticAnalyzer {
 
         // تحليل المؤشر
         let ptr_type = self.analyze_expression(expr.expression.as_ref());
-        self.require_unsafe_for_raw_pointer(&ptr_type);
+        self.require_unsafe_for_raw_pointer(&ptr_type, self.span_of(&expr.span));
 
         // يجب أن يكون النوع مؤشر أو استعارة
         match ptr_type {
@@ -8612,7 +9048,7 @@ impl SemanticAnalyzer {
             _ => {
                 self.add_error(
                     format!("لا يمكن فك الاستعارة من نوع غير مؤشر: {}", ptr_type),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::CannotDereference,
                 );
                 ShahinType::Unknown
@@ -8620,11 +9056,11 @@ impl SemanticAnalyzer {
         }
     }
 
-    fn require_unsafe_for_raw_pointer(&mut self, pointer_type: &ShahinType) {
+    fn require_unsafe_for_raw_pointer(&mut self, pointer_type: &ShahinType, span: Option<Span>) {
         if matches!(pointer_type, ShahinType::Pointer(_)) && self.unsafe_depth == 0 {
             self.add_error(
                 "Dereferencing a raw pointer requires an explicit unsafe block".to_string(),
-                None,
+                span,
                 SemanticErrorType::InvalidOperation,
             );
         }
@@ -8725,7 +9161,11 @@ impl SemanticAnalyzer {
                     // التحقق من صحة الالتقاط عبر نظام الملكية
                     let span = Span::new(0, 0); // ← موقع #152-20: التقاط closures — عرض فقط. لا عقدة موحَّدة للأسماء هنا، لذا sentinel صادق (0,0) بلا اختلاق
                     if let Err(e) = self.ownership.can_capture_in_closure(local_id, mode, span) {
-                        self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_MOVE, None);
+                        // The capture site was never localized; the error's
+                        // locations are the (0,0) sentinel, so `display_span`
+                        // keeps this an honest absence rather than printing 0:0.
+                        let span = Self::ownership_error_span(&e);
+                        self.add_ownership_error(e.to_string(), error_codes::OWN_CANNOT_MOVE, span);
                     }
                     // إضافة المتغير الملتقط إلى closure
                     expr.captures
@@ -8785,7 +9225,7 @@ impl SemanticAnalyzer {
             self.push_scope(); // Scope for pattern bindings
 
             // Analyze the pattern and bind variables
-            self.analyze_pattern(&arm.pattern, &resolved_matched);
+            self.analyze_pattern(&arm.pattern, &resolved_matched, self.span_of(&arm.span));
 
             match &arm.pattern {
                 Pattern::Wildcard | Pattern::Binding(_) => {}
@@ -8806,7 +9246,7 @@ impl SemanticAnalyzer {
                             "نوع نتيجة غصن الطابق '{}' لا يتطابق مع الأنواع السابقة '{}'",
                             arm_type, existing_type
                         ),
-                        None,
+                        self.span_of(&arm.span),
                         SemanticErrorType::TypeMismatch,
                     );
                 }
@@ -8859,10 +9299,10 @@ impl SemanticAnalyzer {
         }
 
         // Report unreachable arms
-        for _idx in unreachable_arms {
+        for idx in unreachable_arms {
             self.add_error(
                 "نمط طابق غير قابل للوصول (redundant pattern)".to_string(),
-                None, // In a real impl, we'd use arm.pattern.span()
+                self.span_of(&expr.arms[idx].span),
                 SemanticErrorType::TypeMismatch,
             );
         }
@@ -8882,7 +9322,7 @@ impl SemanticAnalyzer {
                             name,
                             missing.join("، ")
                         ),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::TypeMismatch,
                     );
                 }
@@ -8895,7 +9335,7 @@ impl SemanticAnalyzer {
                     };
                     self.add_error(
                         format!("تعبير 'طابق' للقيمة المنطقية غير شامل. يفتقد: {}", missing),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::TypeMismatch,
                     );
                 }
@@ -8906,7 +9346,7 @@ impl SemanticAnalyzer {
                         "تعبير 'طابق' للنوع '{}' يتطلب غصناً شاملاً (wildcard _)",
                         resolved_matched
                     ),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::TypeMismatch,
                 );
             }
@@ -8915,7 +9355,7 @@ impl SemanticAnalyzer {
         result_type.unwrap_or(ShahinType::Unknown)
     }
 
-    fn analyze_pattern(&mut self, pattern: &Pattern, matched_type: &ShahinType) {
+    fn analyze_pattern(&mut self, pattern: &Pattern, matched_type: &ShahinType, span: Option<Span>) {
         // AO-LEGACY-PATTERN-BINDING-LOST-01 — the builtins `خيار`/`نتيجه` are
         // spelled as enum patterns by the parser (`parser.rs`: `بعض(ص)` and
         // `لا_شئ` carry `enum_name:"خيار"`, `نجاح(ق)`/`فشل(خ)` carry `نتيجه`),
@@ -9016,7 +9456,7 @@ impl SemanticAnalyzer {
                 if !matched_type.is_number() {
                     self.add_error(
                         "نمط الرقم يتطلب تعبير رقمي".to_string(),
-                        None,
+                        span,
                         SemanticErrorType::TypeMismatch,
                     );
                 }
@@ -9025,7 +9465,7 @@ impl SemanticAnalyzer {
                 if !matched_type.is_boolean() {
                     self.add_error(
                         "نمط منطقي يتطلب تعبير منطقي".to_string(),
-                        None,
+                        span,
                         SemanticErrorType::TypeMismatch,
                     );
                 }
@@ -9047,14 +9487,14 @@ impl SemanticAnalyzer {
                                 "نمط التعداد '{}' لا يتطابق مع النوع المطبوق '{}'",
                                 enum_name, e_name
                             ),
-                            None,
+                            span,
                             SemanticErrorType::TypeMismatch,
                         );
                     }
                 } else {
                     self.add_error(
                         "نمط التعداد يتطلب تعبير من نوع تعداد".to_string(),
-                        None,
+                        span,
                         SemanticErrorType::TypeMismatch,
                     );
                 }
@@ -9075,7 +9515,7 @@ impl SemanticAnalyzer {
                                 payloads.len(),
                                 bindings.len()
                             ),
-                            None,
+                            span,
                             SemanticErrorType::InvalidArgument,
                         );
                     } else {
@@ -9092,7 +9532,7 @@ impl SemanticAnalyzer {
                                 "نمط التعداد '{}' لا يتطابق مع النوع المطبوق '{}'",
                                 enum_name, e_name
                             ),
-                            None,
+                            span,
                             SemanticErrorType::TypeMismatch,
                         );
                     }
@@ -9105,7 +9545,7 @@ impl SemanticAnalyzer {
                                     v_info.fields.len(),
                                     bindings.len()
                                 ),
-                                None,
+                                span,
                                 SemanticErrorType::InvalidArgument,
                             );
                         } else {
@@ -9136,7 +9576,7 @@ impl SemanticAnalyzer {
         self.add_ownership_error(
             "await is not supported until future/task typing and suspension-safe ownership are implemented".to_string(),
             error_codes::SEM_UNSUPPORTED_ASYNC,
-            None,
+            self.span_of(&expr.span),
         );
         let _ = self.analyze_expression(expr.value.as_ref());
         ShahinType::Unknown
@@ -9161,7 +9601,7 @@ impl SemanticAnalyzer {
             .current_scope()
             .define(catch_var_name.clone(), ShahinType::Str)
         {
-            self.add_error(e, None, SemanticErrorType::AlreadyDefined);
+            self.add_error(e, self.span_of(&expr.catch_var.span), SemanticErrorType::AlreadyDefined);
         }
 
         // Analyze the catch block
@@ -9287,7 +9727,7 @@ impl SemanticAnalyzer {
                 "خطأ: لا يمكن استخدام ? مع type '{:?}'. ? يمكن فقط مع Result أو Option",
                 resolved_type
             ),
-            None,
+            self.span_of(&expr.span),
             SemanticErrorType::TypeMismatch,
         );
 
@@ -9329,7 +9769,7 @@ impl SemanticAnalyzer {
                                     variant.fields.len(),
                                     expr.arguments.len()
                                 ),
-                                None,
+                                self.span_of(&expr.span),
                                 SemanticErrorType::InvalidArgument,
                             );
                             return ShahinType::Enum(type_name, variants);
@@ -9350,7 +9790,7 @@ impl SemanticAnalyzer {
                                         expected_type,
                                         arg_type
                                     ),
-                                    None,
+                                    self.span_of(&expr.span),
                                     SemanticErrorType::TypeMismatch,
                                 );
                             }
@@ -9377,7 +9817,7 @@ impl SemanticAnalyzer {
                             variant.fields.len(),
                             expr.arguments.len()
                         ),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::InvalidArgument,
                     );
                     return ShahinType::Enum(enum_name.clone(), variants.clone());
@@ -9398,7 +9838,7 @@ impl SemanticAnalyzer {
                                 expected_type,
                                 arg_type
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::TypeMismatch,
                         );
                     }
@@ -9415,7 +9855,7 @@ impl SemanticAnalyzer {
                         "المتغير '{}' غير موجود في التعداد '{}'",
                         method_name, enum_name
                     ),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::UndefinedVariable,
                 );
             }
@@ -9503,7 +9943,7 @@ impl SemanticAnalyzer {
                                     resolved_p,
                                     resolved_a
                                 ),
-                                None,
+                                self.span_of(&expr.span),
                                 SemanticErrorType::TypeMismatch,
                             );
                         }
@@ -9551,7 +9991,7 @@ impl SemanticAnalyzer {
                     "الطريقة '{}' غير موجودة في الهيكل '{}' ولا في سماته",
                     method_name, full_name
                 ),
-                None,
+                self.span_of(&expr.span),
                 SemanticErrorType::UndefinedVariable,
             );
             return ShahinType::Unknown;
@@ -9601,7 +10041,7 @@ impl SemanticAnalyzer {
                                     "الطريقة '{}' غير موجودة في حدود النوع المتغير",
                                     method_name
                                 ),
-                                None,
+                                self.span_of(&expr.span),
                                 SemanticErrorType::UndefinedVariable,
                             );
                             return ShahinType::Unknown;
@@ -9615,7 +10055,7 @@ impl SemanticAnalyzer {
                             "الطريقة '{}' غير موجودة في حدود النوع المتغير - Arena required for canonical resolution",
                             method_name
                         ),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::UndefinedVariable,
                     );
                     return ShahinType::Unknown;
@@ -9640,7 +10080,7 @@ impl SemanticAnalyzer {
                             param_types.len(),
                             expr.arguments.len()
                         ),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::TypeMismatch,
                     );
                 }
@@ -9655,7 +10095,7 @@ impl SemanticAnalyzer {
                 "لا يمكن استدعاء طريقة '{}' على النوع '{}'",
                 method_name, resolved_object
             ),
-            None,
+            self.span_of(&expr.span),
             SemanticErrorType::InvalidOperation,
         );
         ShahinType::Unknown
@@ -9686,7 +10126,7 @@ impl SemanticAnalyzer {
                                 variant.fields.len(),
                                 expr.arguments.len()
                             ),
-                            None,
+                            self.span_of(&expr.span),
                             SemanticErrorType::InvalidArgument,
                         );
                         return ShahinType::Enum(name, variants);
@@ -9707,7 +10147,7 @@ impl SemanticAnalyzer {
                                     expected_type,
                                     arg_type
                                 ),
-                                None,
+                                self.span_of(&expr.span),
                                 SemanticErrorType::TypeMismatch,
                             );
                         }
@@ -9720,7 +10160,7 @@ impl SemanticAnalyzer {
                             "المتغير '{}' غير موجود في التعداد '{}'",
                             method_name, full_name
                         ),
-                        None,
+                        self.span_of(&expr.span),
                         SemanticErrorType::UndefinedVariable,
                     );
                 }
@@ -9785,7 +10225,7 @@ impl SemanticAnalyzer {
                                         s_full_name,
                                         method_name
                                     ),
-                                    None,
+                                    self.span_of(&expr.span),
                                     SemanticErrorType::TypeMismatch,
                                 );
                             }
@@ -9800,14 +10240,14 @@ impl SemanticAnalyzer {
                         "الطريقة الثابتة '{}' غير موجودة في الهيكل '{}'",
                         method_name, s_full_name
                     ),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::UndefinedVariable,
                 );
             }
             _ => {
                 self.add_error(
                     format!("النوع '{}' غير معرّف أو لا يدعم الوصول عبر '::'", full_name),
-                    None,
+                    self.span_of(&expr.span),
                     SemanticErrorType::UndefinedVariable,
                 );
             }
@@ -9828,7 +10268,7 @@ impl SemanticAnalyzer {
                             "المتغير '{}::{}' يتطلب بيانات ولا يمكن الوصول إليه كقيمة مفردة",
                             enum_name, variant_name
                         ),
-                        None,
+                        self.span_of(&expr.enum_type.span),
                         SemanticErrorType::InvalidOperation,
                     );
                 }
@@ -9839,7 +10279,7 @@ impl SemanticAnalyzer {
                         "المتغير '{}' غير موجود في التعداد '{}'",
                         variant_name, enum_name
                     ),
-                    None,
+                    self.span_of(&expr.enum_type.span),
                     SemanticErrorType::UndefinedVariable,
                 );
             }
@@ -10038,26 +10478,76 @@ mod tests {
     }
 
     /// #152: the call-argument borrow door (`analyze_call_expression` →
-    /// `ownership.borrow` on an `&ident` argument) records the argument
-    /// node's real line. Witness: `.temp/slice152/probe_call_borrow.out`.
+    /// `analyze_reference_expression` → `ownership.borrow` on an `&ident`
+    /// argument) records the argument node's real source position, not the
+    /// removed fabricated `(current_line, 1)` root.
+    ///
+    /// Restated for #104 (AO-LEGACY-MUT-BORROW-LIVENESS-01 §6.3): a call
+    /// argument's explicit borrow lasts only for the call, so a mutation after
+    /// the call is legal and the old fixture's single verdict is now zero by
+    /// design. The ledger record is therefore observed *while it is still
+    /// live*: the second argument of the same call conflicts with the first,
+    /// and the conflict message embeds the first borrow's full recorded span
+    /// (`line:col-line:col`). A fabricated root would print `line:1-line:1`.
     #[test]
     fn bookkeeping_call_argument_borrow_ledger_line_is_real() {
-        let source = "دالة اقرأ(ع: &عدد) -> عدد { رجع *ع }\nدالة الرئيسية() -> عدد {\n    متغير س = 5\n    اقرأ(&س)\n    س = 7\n    رجع 0\n}\n";
+        let source = "دالة اقرأ(ع: &عدد) -> عدد { رجع *ع }\n\
+دالة قارن(أ: &متحرك عدد, ب: &عدد) -> عدد { رجع *أ + *ب }\n\
+دالة الرئيسية() -> عدد {\n    متغير س = 5\n    اقرأ(&س)\n    س = 7\n    قارن(&متحرك س, &س)\n    رجع 0\n}\n";
         let analyzer = analyze_source_with_span_source(source);
-        let diags = mutation_while_borrowed_diags(&analyzer);
+
+        // #104 pin: the call-duration borrow ended with the call at line 5.
         assert_eq!(
-            diags.len(),
-            1,
-            "the mutation-while-borrowed verdict must fire exactly once, got {:?}",
-            diags.iter().map(|d| &d.message).collect::<Vec<_>>()
+            mutation_while_borrowed_diags(&analyzer).len(),
+            0,
+            "#104: a mutation after a call-duration `&` argument is legal"
         );
-        let byte = source.find("&س").expect("the borrowed argument is present");
-        let real_line = source[..byte].matches('\n').count() + 1;
-        assert_eq!(real_line, 4, "fixture witness: the argument sits on line 4");
+
+        let conflicts: Vec<crate::diagnostic::Diagnostic> = analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .filter(|d| d.message.contains("بينما يوجد اقتراض متغير في"))
+            .cloned()
+            .collect();
         assert_eq!(
-            embedded_borrow_line(&diags[0]),
-            real_line,
+            conflicts.len(),
+            1,
+            "expected exactly one shared-over-mutable conflict, got {:?}",
+            conflicts.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+
+        let marker = "بينما يوجد اقتراض متغير في ";
+        let embedded = conflicts[0]
+            .message
+            .split(marker)
+            .nth(1)
+            .and_then(|tail| tail.split(" (محاولة").next())
+            .expect("the conflict message embeds the existing borrow span");
+        let mut parts = embedded.split(':');
+        let start_line: usize = parts
+            .next()
+            .and_then(|s| s.trim().parse().ok())
+            .expect("the embedded span starts with a line");
+        let start_column: usize = parts
+            .next()
+            .and_then(|s| s.split('-').next())
+            .and_then(|s| s.trim().parse().ok())
+            .expect("the embedded span carries a column");
+
+        let byte = source
+            .find("&متحرك س")
+            .expect("the first argument is present");
+        let real_line = source[..byte].matches('\n').count() + 1;
+        assert_eq!(real_line, 7, "fixture witness: the argument sits on line 7");
+        assert_eq!(
+            start_line, real_line,
             "the call-argument borrow ledger must carry the argument's real line"
+        );
+        assert!(
+            start_column > 1,
+            "the recorded borrow must carry a real column, not the fabricated \
+             column-1 root (got {start_column} in {embedded})"
         );
     }
 
@@ -11674,5 +12164,82 @@ mod tests {
         assert!(analyzer.diagnostics().diagnostics().iter().any(|d| {
             d.code == error_codes::SEM_UNSUPPORTED_ASYNC
         }));
+    }
+
+    // AO-LEGACY-READ-CHECK-NULL-SPAN-01 (measured 2026-11-09): the #104 read
+    // check must not decide liveness it cannot order. Without a span source the
+    // dummy (0,0) positions make every holdered borrow look live, so a legal
+    // borrow-then-read was refused in every null-resolver harness. With real
+    // positions the same program is accepted (CLI, measured), the filed #104
+    // witness is still refused, and a read after the holder's last use stays
+    // legal — the three halves of the rule.
+    const LEGAL_BORROW_THEN_READ: &str = "هيكل نقطه { قيمه: عدد }\n\
+دالة main() -> عدد {\n\
+    متغير ج = نقطه { قيمه: 4 }\n\
+    متغير ر = &متحرك ج\n\
+    ر.قيمه = 9\n\
+    اطبع(ج.قيمه)\n\
+    رجع 0\n\
+}";
+    const LIVE_BORROW_READ: &str = "هيكل نقطه { قيمه: عدد }\n\
+دالة main() -> عدد {\n\
+    متغير ج = نقطه { قيمه: 4 }\n\
+    متغير ر = &متحرك ج\n\
+    اطبع(ج.قيمه)\n\
+    رجع 0\n\
+}";
+
+    fn has_read_while_borrowed(analyzer: &SemanticAnalyzer) -> bool {
+        analyzer.diagnostics().diagnostics().iter().any(|d| {
+            d.code == error_codes::OWN_CANNOT_BORROW
+                && d.message.contains("لا يمكن قراءة المتغير")
+        })
+    }
+
+    #[test]
+    fn null_resolver_read_check_does_not_invent_liveness() {
+        // No `SourceManager`: every position is (0,0), so the check must stay
+        // silent instead of refusing the legal P6/T16 reborrow shape.
+        let analyzer = analyze_source_for_async_gate(LEGAL_BORROW_THEN_READ);
+        assert!(
+            !has_read_while_borrowed(&analyzer),
+            "null-resolver mode refused a legal read after the holder's last use: {:?}",
+            analyzer
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .map(|d| d.message.clone())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn real_positions_still_refuse_a_read_under_a_live_unique_borrow() {
+        let analyzer = analyze_source_with_span_source(LIVE_BORROW_READ);
+        assert!(
+            has_read_while_borrowed(&analyzer),
+            "the #104 witness must stay refused when positions exist: {:?}",
+            analyzer
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .map(|d| d.message.clone())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn real_positions_accept_a_read_after_the_holder_last_use() {
+        let analyzer = analyze_source_with_span_source(LEGAL_BORROW_THEN_READ);
+        assert!(
+            !has_read_while_borrowed(&analyzer),
+            "a read after the holder's last use is legal under NLL: {:?}",
+            analyzer
+                .diagnostics()
+                .diagnostics()
+                .iter()
+                .map(|d| d.message.clone())
+                .collect::<Vec<_>>()
+        );
     }
 }

@@ -103,6 +103,19 @@ const SMOKE_CELLS: &[(&str, &str)] = &[
         "tests/e2e/fixtures/ownership_if_return_join.sha",
         "ownership_if_return_join",
     ),
+    // DEBT-E2E-08 / AO-LEGACY-ENUM-CTOR-ZERO-01 (fixed 2026-11-09): the legacy
+    // lowering typed the Option/Result constructor as a struct return but
+    // lowered `بعض(30)` / `لا_شيء` / `نجاح` / `فشل` to the integer 0
+    // (`bitcast i64 0 to { i64, i1 }`), so llc refused the module. The
+    // constructors now build the canonical tagged aggregate on both routes.
+    // All five capstones run clean on BOTH paths with the committed goldens
+    // (measured: 30 / -2 / 25 / -4 / 30,-2,25,-4). This supersedes the
+    // arena-only capture test with a strictly stronger both-path guard.
+    ("tests/m1_capstones/capstone1_opt_some_30.sha", "capstone1"),
+    ("tests/m1_capstones/capstone2_opt_none_minus2.sha", "capstone2"),
+    ("tests/m1_capstones/capstone3_res_ok_25.sha", "capstone3"),
+    ("tests/m1_capstones/capstone4_res_err_minus4.sha", "capstone4"),
+    ("tests/m1_capstones/capstone_e19_06_full.sha", "capstone_full"),
 ];
 
 /// Wall-clock bound for one compiler invocation. The compiler runs `gcc` and `llc`
@@ -456,6 +469,17 @@ fn shahin_exe() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_shahin"))
 }
 
+/// 29-C: SHA-256 of the harness's own compiler binary, so the sweep PROVES which
+/// binary produced its rows instead of leaving that to a caller's mtime guess.
+/// The crate already ships a dependency-free, known-answer-tested SHA-256
+/// (`certification_engine::sha256_hex`); duplicating one here would be a second
+/// implementation to keep correct.
+fn sha256_of_file(path: &Path) -> Option<String> {
+    fs::read(path)
+        .ok()
+        .map(|bytes| shahin::certification_engine::sha256_hex(&bytes))
+}
+
 /// Golden stdout is compared after normalising CRLF: the runtime writes `\r\n` on
 /// Windows and the October captures are stored that way.
 fn normalise(bytes: &[u8]) -> Vec<u8> {
@@ -576,11 +600,12 @@ fn e2e_smoke_programs_run_on_both_paths() {
     );
 }
 
-/// DEBT-E2E-02 promotion: Option/Result capstones now run through the real Arena CLI.
+/// DEBT-E2E-02 promotion: Option/Result capstones run through the real Arena CLI.
 /// The expected byte captures are the already-verified E19 executable outputs from
-/// the library pipeline. The legacy CLI path remains PRE-GATE for these fixtures,
-/// so this is intentionally an Arena-only promotion rather than a false both-path
-/// parity claim.
+/// the library pipeline. Since DEBT-E2E-08 was fixed (2026-11-09) the legacy CLI
+/// runs them too, and the stronger both-path guard lives in SMOKE_CELLS
+/// (`capstone1`…`capstone4`, `capstone_full`); this test is retained as the
+/// arena-side cross-check against the original E19 executable captures.
 #[test]
 fn e2e_option_result_capstones_run_on_arena_match_legacy_captures() {
     let root = repo_root();
@@ -670,13 +695,19 @@ fn e2e_instrument_sees_its_own_failure_modes() {
     let exe = shahin_exe();
     let tmp = work_root(&root);
 
-    // The three classes the instrument must be able to tell apart, each witnessed by a
+    // The classes the instrument must be able to tell apart, each witnessed by a
     // cell measured on the current tree. CLEAN-RUN uses an ARABIC entry point on
-    // purpose: that is the cell the old suite could not see. The October record's own
-    // GATE-REJECT entries no longer reject here (measured: `compiler/lexer_state.sha`
-    // now prints `verdict=Accept` on the legacy path), so the reject witness is a live
-    // one rather than a historical claim.
-    let cases: [(&str, bool, Class); 5] = [
+    // purpose: that is the cell the old suite could not see. The reject witness is
+    // the parse-error fixture (stops before the gate on both paths).
+    //
+    // The former CODEGEN-LLC witness was compiler/combined.sha on the LEGACY path
+    // (`'%19' defined with type 'i1' but expected 'i64'`,
+    // AO-LEGACY-BOOL-MIXED-WIDTH-01). #53 fixed that emitter defect, so — as the
+    // original comment required — the witness is RESTATED, never deleted:
+    // `combined.sha` is now a both-path CLEAN-RUN cell, a STRONGER claim than the
+    // rejection it replaces (the whole self-host source compiles and links on both
+    // routes, where one route genuinely failed before).
+    let cases: [(&str, bool, Class); 7] = [
         ("tests/e2e/fixtures/print_ok.sha", true, Class::CleanRun),
         ("tests/e2e/fixtures/print_ok.sha", false, Class::CleanRun),
         (
@@ -687,8 +718,10 @@ fn e2e_instrument_sees_its_own_failure_modes() {
         (
             "tests/m1_capstones/capstone1_opt_some_30.sha",
             false,
-            Class::PreGate,
+            Class::CleanRun,
         ),
+        ("compiler/combined.sha", false, Class::CleanRun),
+        ("compiler/combined.sha", true, Class::CleanRun),
         ("tests/e2e/fixtures/parse_error.sha", true, Class::PreGate),
     ];
 
@@ -759,25 +792,16 @@ fn e2e_pinned_defects_still_reproduce() {
 
     // (source, path, defect id, currently-pinned wrong class, currently-pinned stdout)
     let register: &[(&str, bool, &str, Class, Option<&str>)] = &[
-        // DEBT-E2E-02 (Arena half fixed): the five Arena capstones are promoted
-        // into e2e_option_result_capstones_run_on_arena_match_legacy_captures,
-        // which checks their actual stdout against the E19 executable captures.
-        // The legacy CLI path still stops before the gate (PRE-GATE), so those two
-        // rows remain pinned separately as a frontend/pipeline integration gap.
-        (
-            "tests/m1_capstones/capstone1_opt_some_30.sha",
-            false,
-            "DEBT-E2E-02-LEGACY",
-            Class::PreGate,
-            None,
-        ),
-        (
-            "tests/m1_capstones/capstone_e19_06_full.sha",
-            false,
-            "DEBT-E2E-02-LEGACY",
-            Class::PreGate,
-            None,
-        ),
+        // DEBT-E2E-02 is fixed on BOTH halves: the five capstones are promoted
+        // into SMOKE_CELLS (both paths, committed goldens).
+        //
+        // DEBT-E2E-08 (AO-LEGACY-ENUM-CTOR-ZERO-01) is fixed (measured
+        // 2026-11-09): the legacy constructors build the canonical tagged
+        // aggregate instead of the integer 0, so llc no longer sees
+        // `bitcast i64 0 to { i64, i1 }`. The two pinned legacy rows
+        // (capstone1_opt_some_30, capstone_e19_06_full) were promoted into
+        // SMOKE_CELLS and deleted here, per this register's contract.
+        //
         // DEBT-E2E-03 is fixed: parse-error sources must stop before the gate.
         // The permanent regression is e2e_parse_errors_are_rejected_before_gate.
     ];
@@ -862,22 +886,33 @@ fn e2e_defect_promotion_check() {
         }
     }
 
-    // The legacy CLI path remains PRE-GATE for these fixtures and is pinned
-    // separately; do not misreport that as Arena failure or parity.
-    for (idx, rel) in [
-        "tests/m1_capstones/capstone1_opt_some_30.sha",
-        "tests/m1_capstones/capstone_e19_06_full.sha",
+    // DEBT-E2E-08 fixed (2026-11-09): the legacy CLI path now runs all five
+    // capstones clean with the same E19 captures. Assert the correct behaviour
+    // on legacy too — the old PRE-GATE expectation was already superseded by
+    // the CodegenLlc re-pin and is now superseded by the fix itself.
+    for (idx, (stem, golden)) in [
+        ("capstone1_opt_some_30", "exe1_stdout.bin"),
+        ("capstone2_opt_none_minus2", "exe2_stdout.bin"),
+        ("capstone3_res_ok_25", "exe3_stdout.bin"),
+        ("capstone4_res_err_minus4", "exe4_stdout.bin"),
+        ("capstone_e19_06_full", "exe_full_stdout.bin"),
     ]
     .into_iter()
     .enumerate()
     {
-        let res = run_cell(&root, &exe, &tmp, rel, 6_200 + idx, false);
-        if res.class != Class::PreGate {
+        let rel = format!("tests/m1_capstones/{}.sha", stem);
+        let expected_path = root.join("tests/m1_capstones").join(golden);
+        let expected = normalise(&fs::read(&expected_path).expect("E19 executable capture"));
+        let res = run_cell(&root, &exe, &tmp, &rel, 6_200 + idx, false);
+        let got = normalise(res.program_stdout.as_deref().unwrap_or_default());
+        if res.class != Class::CleanRun || got != expected {
             still_broken.push(format!(
-                "{} [legacy]: expected PRE-GATE, got {} (exit {})",
+                "{} [legacy]: {} (exit {}) stdout={:?} want={:?}",
                 rel,
                 res.class.label(),
-                res.exit
+                res.exit,
+                String::from_utf8_lossy(&got),
+                String::from_utf8_lossy(&expected)
             ));
         }
     }
@@ -1044,9 +1079,18 @@ fn e2e_sh_uni01_runtime_parity_146() {
     };
     let selected: Vec<_> = files[start..end].iter().collect();
 
-    let out_path = root.join(format!(
-        "target/e2e-sweep/sh_uni01_runtime_parity_146_{start:03}_{end:03}.txt"
-    ));
+    // 29-C: an explicit record path lets the caller point the window OUTSIDE
+    // `target/e2e-sweep`, where cargo does not clean it and no earlier run can
+    // leave a same-shaped file behind. Default unchanged.
+    let out_path = match std::env::var("SHAHIN_UNI01_RECORD") {
+        Ok(p) if !p.is_empty() => PathBuf::from(p),
+        _ => root.join(format!(
+            "target/e2e-sweep/sh_uni01_runtime_parity_146_{start:03}_{end:03}.txt"
+        )),
+    };
+    if let Some(parent) = out_path.parent() {
+        fs::create_dir_all(parent).expect("create record directory");
+    }
     let mut out = BufWriter::new(
         fs::File::create(&out_path)
             .unwrap_or_else(|e| panic!("create {}: {e}", out_path.display())),
@@ -1108,6 +1152,16 @@ fn e2e_sh_uni01_runtime_parity_146() {
         counts,
         out_path.display()
     );
+    // 29-C: the compiler this window actually measured, so a caller can prove
+    // every row came from the binary it reports (never inferred from mtimes).
+    eprintln!(
+        "SH-UNI01 G3 compiler={}",
+        sha256_of_file(&exe).unwrap_or_else(|| "<unreadable>".to_string())
+    );
+    // 29-C: the per-row verdict is already printed above with the histogram, and
+    // every row is on disk. Aborting here used to truncate the sweep at the first
+    // mismatching program, so windows after it were never measured. The caller
+    // grades the rows against the frozen baseline (attribute_g3_29c2.py).
     assert!(
         mismatches.is_empty(),
         "SH-UNI01 G3 runtime parity mismatches ({}):\n{}",

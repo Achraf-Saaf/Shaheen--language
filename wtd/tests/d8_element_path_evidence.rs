@@ -6,14 +6,13 @@
 //
 // What the measurement found, in one line each:
 //
-// * Neither route has an ELEMENT PLACE in the served MIR. Legacy lowers
-//   `س.عناصر[0]` as a runtime `shahin_array_get` CALL into a fresh value local
-//   (`n_Index_proj = 0`, `n_Move` unchanged between the move fixture and the
-//   read-only control), so a moved element is indistinguishable from a read one
-//   and the later use is served with the element's ORIGINAL value.
-// * The arena route refuses the same shape at LOWERING (`AO-ARENA-INDEX`), and
-//   its OWN walk says `verdict=accept diags=0` first — the protection today is
-//   the capability gate, not an ownership verdict.
+// * Indexed reads remain value reads: the legacy route calls `shahin_array_get`
+//   and deep-copies the result; M2 element borrows are separate `Place[Index]`
+//   facts. The Arena route now serves indexed reads/stores over runtime-created
+//   arrays and records stores for the shared ownership gate.
+// * This fixture still fails closed on Arena because array literals remain
+//   unsupported (`AO-ARENA-ARRAY-LITERAL`); the ownership walk accepts it first,
+//   so that refusal remains a lowering capability gap, not an ownership verdict.
 // * For a WHOLE-FIELD move the two routes AGREE on the verdict (2026-11-08):
 //   `س.عناصر` is `مصفوفة<نص>`, whose elements are deep-duplicable, so reading it
 //   is a VALUE READ (src/transfer_source.rs, DuplicatedArrayField) and not a
@@ -22,11 +21,9 @@
 //   route still fails closed at LOWERING (AO-ARENA-*): that is the D-8 carrier
 //   gap, not an ownership verdict.
 //
-// These cells PIN THE CURRENT BEHAVIOUR (both the good and the defective half).
-// They are not an acceptance test for any D-8 option: if D-8 lands an element
-// place, the `element_*` cells are expected to be restated. The field-move
-// parity cell was restated on 2026-11-08 from "divergent" to "both accept" when
-// the walk was aligned with the documented value-read rule (doc §5).
+// These cells pin the move-vs-read distinction and the remaining Arena literal
+// capability gap; the neighboring element_borrow_place tests cover runtime
+// indexed reads, stores, borrows, and shared-gate behavior.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -121,7 +118,7 @@ fn workspace(name: &str) -> tempfile::TempDir {
 // ── (1) the adopted route refuses the element shape at LOWERING, not in the walk ──
 
 #[test]
-fn element_move_is_refused_by_arena_lowering_after_the_walk_accepted_it() {
+fn element_move_fixture_is_refused_for_unsupported_arena_array_literal() {
     for (name, source) in [
         ("element_move_then_use", ELEMENT_MOVE_THEN_ELEMENT_USE),
         ("element_double_move", ELEMENT_DOUBLE_MOVE),
@@ -135,8 +132,8 @@ fn element_move_is_refused_by_arena_lowering_after_the_walk_accepted_it() {
             o.log
         );
         assert!(
-            o.log.contains("AO-ARENA-INDEX"),
-            "the carrier must name the missing element-place capability: {name}\n{}",
+            o.log.contains("AO-ARENA-ARRAY-LITERAL"),
+            "the carrier must name the remaining array-literal capability gap: {name}\n{}",
             o.log
         );
         assert!(!o.produced, "fail closed means no artifact: {name}");

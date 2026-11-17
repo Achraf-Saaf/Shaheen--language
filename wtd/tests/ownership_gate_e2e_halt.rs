@@ -75,6 +75,28 @@ fn run(fixture_name: &str) -> (ExitStatus, String, String) {
     )
 }
 
+/// Same driver boundary as `run`, on the opt-in Arena route (`--arena`).
+/// Serialized on the same lock: the driver writes a CWD-relative `output.exe`.
+fn run_arena(fixture_name: &str) -> (ExitStatus, String, String) {
+    let _guard = DRIVER_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let out = Command::new(bin())
+        .arg(fixture(fixture_name))
+        .arg("--arena")
+        .arg("--stop-after")
+        .arg("mir")
+        .arg("--dump-gate-report")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("shahin binary must run");
+    (
+        out.status,
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
 fn assert_accept(fixture_name: &str) {
     let (status, stdout, stderr) = run(fixture_name);
     assert!(
@@ -150,6 +172,55 @@ fn reject_double_release_halts_at_gate() {
     assert!(
         stdout.contains(PHASE_4_BANNER),
         "the phase banner is printed before the gate; it must not be treated as a verdict signal\nstdout: {stdout}"
+    );
+}
+
+#[test]
+fn reject_double_release_halts_at_gate_arena() {
+    // AO-ARENA-FN-NAME-UNSANITIZED-01 (W2): the Arena route must reach the SAME
+    // sound Reject as legacy on this genuinely unsafe program. Before the fix
+    // the Arena callee was keyed by its raw Arabic name ("ك") while the call
+    // site used the sanitized symbol ("w_x643"), so the gate's interprocedural
+    // release summary never matched and the callee's `shahin_free` was dropped
+    // as `unknown-callee` — an unsound Accept (3 sites, 1 unjudged). The producer
+    // now sanitizes the definition name (arena_to_mir.rs lower_function), so the
+    // callee's release propagates: 4 sites checked, 0 evidence gaps, U1 + R1.
+    let (status, stdout, stderr) = run_arena("gate_reject_double_release.sha");
+
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "the Arena route must reject this double-release (exit 1)\nstdout: {stdout}\nstderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("[GATE-REPORT] verdict=Reject"),
+        "Arena must report the Reject verdict\nstderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("[OWNERSHIP GATE] REJECT"),
+        "Arena's reject channel must fire\nstderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("code=OGA-DBLFREE") && stderr.contains("status=Failed"),
+        "the concrete counter-evidence must be the Failed DBLFREE obligation\nstderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("DBLFREE-RELEASE-U1") && stderr.contains("DBLFREE-RELEASE-R1"),
+        "Arena must surface the same use-after-release + double-release evidence as legacy\nstderr: {stderr}"
+    );
+    // The unsound-Accept signature must be gone: no unjudged unknown-callee site,
+    // and the anchored evidence scope must cover all 4 sites with 0 gaps.
+    assert!(
+        !stderr.contains("unknown-callee") && !stderr.contains("reported, not judged"),
+        "the callee release must be judged, not dropped as unknown-callee\nstderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("4 destruction/release/access/escape site(s) checked, 0 evidence gap(s)"),
+        "Arena evidence must match legacy: 4 sites checked, 0 gaps\nstderr: {stderr}"
+    );
+    assert!(
+        !stdout.contains("[STOP-AFTER mir]"),
+        "a rejected program must halt at the gate on the Arena route too\nstdout: {stdout}"
     );
 }
 

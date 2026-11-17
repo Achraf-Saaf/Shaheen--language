@@ -27,6 +27,21 @@ static void test_size_overflow_is_rejected(void) {
     assert(shahin_array_new_typed(INT64_MAX, 2) == NULL);
     assert(shahin_array_new_typed(1, 0) == NULL);
     assert(shahin_array_new_typed(1, -1) == NULL);
+    assert(shahin_array_new_typed(-1, (int64_t)sizeof(int64_t)) == NULL);
+}
+
+static void test_2d_array_size_overflow_is_rejected(void) {
+    assert(shahin_array2d_new(INT64_MAX, INT64_MAX) == NULL);
+    assert(shahin_array2d_new(INT64_MAX, 2) == NULL);
+    assert(shahin_array2d_new(0, 1) == NULL);
+
+    void* array = shahin_array2d_new(2, 3);
+    assert(array != NULL);
+    assert(shahin_array2d_rows(array) == 2);
+    assert(shahin_array2d_cols(array) == 3);
+    shahin_array2d_set(array, 1, 2, 37);
+    assert(shahin_array2d_get(array, 1, 2) == 37);
+    shahin_array2d_free(array);
 }
 
 static void test_copy_operations_require_exact_element_size(void) {
@@ -36,12 +51,7 @@ static void test_copy_operations_require_exact_element_size(void) {
 
     shahin_array_copy_in(array, 0, &initial, (int64_t)sizeof(initial));
 
-    int32_t copied = -1;
-    shahin_array_copy_out(array, 0, &copied, (int64_t)sizeof(copied) - 1);
-    assert(copied == -1);
-
-    int64_t oversized = 99;
-    shahin_array_copy_in(array, 0, &oversized, (int64_t)sizeof(oversized));
+    int32_t copied = 0;
     shahin_array_copy_out(array, 0, &copied, (int64_t)sizeof(copied));
     assert(copied == initial);
     assert(shahin_array_element_ptr(array, 0) != NULL);
@@ -58,7 +68,9 @@ static void test_push_checks_size_and_preserves_aliased_source_on_growth(void) {
     assert(array != NULL);
 
     shahin_array_copy_in(array, 0, &initial, (int64_t)sizeof(initial));
-    shahin_array_push_copy(array, &initial, (int64_t)sizeof(initial) - 1);
+    assert(shahin_array_push_copy(
+        array, &initial, (int64_t)sizeof(initial) - 1
+    ) == NULL);
     assert(array->length == 1);
 
     shahin_array_push_copy(array, array->data, (int64_t)sizeof(initial));
@@ -81,8 +93,7 @@ static void test_corrupt_capacity_is_rejected_before_growth(void) {
     array->length = INT64_MAX;
     array->capacity = INT64_MAX;
     int64_t value = 3;
-    assert(shahin_array_length(array) == 0);
-    assert(shahin_array_push_copy(array, &value, (int64_t)sizeof(value)) == array);
+    assert(shahin_array_push_copy(array, &value, (int64_t)sizeof(value)) == NULL);
     assert(array->length == INT64_MAX);
 
     array->length = 1;
@@ -96,8 +107,6 @@ static void test_legacy_access_rejects_non_pointer_elements(void) {
     assert(array != NULL);
 
     shahin_array_copy_in(array, 0, &value, (int64_t)sizeof(value));
-    assert(shahin_array_get(array, 0) == NULL);
-    shahin_array_set(array, 0, (void*)(uintptr_t)1);
 
     int32_t copied = 0;
     shahin_array_copy_out(array, 0, &copied, (int64_t)sizeof(copied));
@@ -225,8 +234,118 @@ static void test_owned_dictionary_drops_replaced_deleted_and_remaining_values(vo
     assert(drop_count == 3);
 }
 
-int main(void) {
+static int run_runtime_failure_case(const char* test_case) {
+    int64_t value = 0;
+    void* array = shahin_array_new_typed(1, (int64_t)sizeof(value));
+    assert(array != NULL);
+
+    if (strcmp(test_case, "invalid-new-element-size") == 0) {
+        return shahin_array_new_typed(1, 0) == NULL ? 0 : 3;
+    } else if (strcmp(test_case, "invalid-new-negative-length") == 0) {
+        return shahin_array_new_typed(-1, (int64_t)sizeof(value)) == NULL ? 0 : 3;
+    } else if (strcmp(test_case, "push-copy-size-mismatch") == 0) {
+        return shahin_array_push_copy(array, &value, (int64_t)sizeof(value) - 1) == NULL
+            ? 0
+            : 3;
+    } else if (strcmp(test_case, "push-copy-invalid-descriptor") == 0) {
+        ((ShahinArray*)array)->length = ((ShahinArray*)array)->capacity + 1;
+        return shahin_array_push_copy(array, &value, (int64_t)sizeof(value)) == NULL
+            ? 0
+            : 3;
+    } else if (strcmp(test_case, "copy-out-size-mismatch") == 0) {
+        int32_t smaller = 0;
+        shahin_array_copy_out(array, 0, &smaller, (int64_t)sizeof(smaller) - 1);
+    } else if (strcmp(test_case, "copy-in-size-mismatch") == 0) {
+        shahin_array_copy_in(array, 0, &value, (int64_t)sizeof(value) - 1);
+    } else if (strcmp(test_case, "legacy-get-size-mismatch") == 0) {
+        int32_t narrow_value = 0;
+        void* numeric = shahin_array_new_typed(1, (int64_t)sizeof(narrow_value));
+        assert(numeric != NULL);
+        shahin_array_get(numeric, 0);
+    } else if (strcmp(test_case, "legacy-set-size-mismatch") == 0) {
+        int32_t narrow_value = 0;
+        void* numeric = shahin_array_new_typed(1, (int64_t)sizeof(narrow_value));
+        assert(numeric != NULL);
+        shahin_array_set(numeric, 0, NULL);
+    } else if (strcmp(test_case, "null-copy-in-array") == 0) {
+        shahin_array_copy_in(NULL, 0, &value, (int64_t)sizeof(value));
+    } else if (strcmp(test_case, "null-copy-in-source") == 0) {
+        shahin_array_copy_in(array, 0, NULL, (int64_t)sizeof(value));
+    } else if (strcmp(test_case, "null-copy-out-array") == 0) {
+        shahin_array_copy_out(NULL, 0, &value, (int64_t)sizeof(value));
+    } else if (strcmp(test_case, "null-copy-out-destination") == 0) {
+        shahin_array_copy_out(array, 0, NULL, (int64_t)sizeof(value));
+    } else if (strcmp(test_case, "null-push-copy-array") == 0) {
+        return shahin_array_push_copy(NULL, &value, (int64_t)sizeof(value)) == NULL ? 0 : 3;
+    } else if (strcmp(test_case, "null-push-copy-source") == 0) {
+        return shahin_array_push_copy(array, NULL, (int64_t)sizeof(value)) == NULL ? 0 : 3;
+    } else if (strcmp(test_case, "null-push-move-array") == 0) {
+        return shahin_array_push_move(NULL, &value, (int64_t)sizeof(value)) == 0 ? 0 : 3;
+    } else if (strcmp(test_case, "null-push-move-source") == 0) {
+        return shahin_array_push_move(array, NULL, (int64_t)sizeof(value)) == 0 ? 0 : 3;
+    } else if (strcmp(test_case, "null-replace-move-array") == 0) {
+        return shahin_array_replace_move(
+            NULL, 0, &value, (int64_t)sizeof(value), NULL
+        ) == 0 ? 0 : 3;
+    } else if (strcmp(test_case, "null-replace-move-source") == 0) {
+        return shahin_array_replace_move(
+            array, 0, NULL, (int64_t)sizeof(value), NULL
+        ) == 0 ? 0 : 3;
+    } else if (strcmp(test_case, "null-take-array") == 0) {
+        return shahin_array_take(NULL, 0, &value, (int64_t)sizeof(value)) == 0 ? 0 : 3;
+    } else if (strcmp(test_case, "null-take-destination") == 0) {
+        return shahin_array_take(array, 0, NULL, (int64_t)sizeof(value)) == 0 ? 0 : 3;
+    } else if (strcmp(test_case, "null-remove-drop-array") == 0) {
+        return shahin_array_remove_drop(NULL, 0, (int64_t)sizeof(value), NULL) == 0 ? 0 : 3;
+    } else if (strcmp(test_case, "null-legacy-set-array") == 0) {
+        shahin_array_set(NULL, 0, NULL);
+    } else if (strcmp(test_case, "null-owned-set-array") == 0) {
+        shahin_array_set_owned(NULL, 0, NULL);
+    } else if (strcmp(test_case, "null-array-length") == 0) {
+        shahin_array_length(NULL);
+    } else if (strcmp(test_case, "null-array-element-size") == 0) {
+        shahin_array_element_size(NULL);
+    } else if (strcmp(test_case, "null-array-element-ptr") == 0) {
+        shahin_array_element_ptr(NULL, 0);
+    } else if (strcmp(test_case, "null-legacy-array-get") == 0) {
+        shahin_array_get(NULL, 0);
+    } else if (strcmp(test_case, "invalid-array-length") == 0) {
+        ((ShahinArray*)array)->length = ((ShahinArray*)array)->capacity + 1;
+        shahin_array_length(array);
+    } else if (strcmp(test_case, "invalid-array-element-size") == 0) {
+        ((ShahinArray*)array)->element_size = 0;
+        shahin_array_element_size(array);
+    } else if (strcmp(test_case, "invalid-array-free-with-drop") == 0) {
+        ((ShahinArray*)array)->length = ((ShahinArray*)array)->capacity + 1;
+        shahin_array_free_with_drop(array, NULL);
+    } else if (strcmp(test_case, "null-array2d-rows") == 0) {
+        shahin_array2d_rows(NULL);
+    } else if (strcmp(test_case, "null-array2d-cols") == 0) {
+        shahin_array2d_cols(NULL);
+    } else if (strcmp(test_case, "invalid-array2d-rows") == 0) {
+        void* array2d = shahin_array2d_new(2, 2);
+        assert(array2d != NULL);
+        *(int64_t*)array2d = -1;
+        shahin_array2d_rows(array2d);
+    } else if (strcmp(test_case, "invalid-array2d-cols") == 0) {
+        void* array2d = shahin_array2d_new(2, 2);
+        assert(array2d != NULL);
+        *((int64_t*)array2d + 1) = INT64_MAX;
+        shahin_array2d_cols(array2d);
+    } else {
+        shahin_array_free(array);
+        return 2;
+    }
+
+    shahin_array_free(array);
+    return 0;
+}
+
+int main(int argc, char** argv) {
+    if (argc == 2) return run_runtime_failure_case(argv[1]);
+
     test_size_overflow_is_rejected();
+    test_2d_array_size_overflow_is_rejected();
     test_copy_operations_require_exact_element_size();
     test_push_checks_size_and_preserves_aliased_source_on_growth();
     test_corrupt_capacity_is_rejected_before_growth();

@@ -26,6 +26,9 @@ static CODEGEN_RUN_LOCK: Mutex<()> = Mutex::new(());
 /// pipeline wrote through an uninitialised pointer temporary.
 const FIELD_THROUGH_ELEMENT: &str = "\u{647}\u{64a}\u{643}\u{644} \u{634}\u{62e}\u{635}\u{64a}\u{647} { \u{627}\u{633}\u{645}: \u{646}\u{635}, \u{639}\u{645}\u{631}: \u{639}\u{62f}\u{62f} }\n\u{62f}\u{627}\u{644}\u{629} \u{627}\u{644}\u{631}\u{626}\u{64a}\u{633}\u{64a}\u{629}() {\n    \u{645}\u{62a}\u{63a}\u{64a}\u{631} \u{645} = [\u{634}\u{62e}\u{635}\u{64a}\u{647} { \u{627}\u{633}\u{645}: \"\u{623}\", \u{639}\u{645}\u{631}: 7 }];\n    \u{645}[0].\u{627}\u{633}\u{645} = \"\u{628}\";\n    \u{645}[0].\u{639}\u{645}\u{631} = 9;\n    \u{627}\u{637}\u{628}\u{639}(\u{645}[0].\u{627}\u{633}\u{645});\n    \u{627}\u{637}\u{628}\u{639}_\u{639}\u{62f}\u{62f}(\u{645}[0].\u{639}\u{645}\u{631});\n}\n";
 
+/// Arena must store through the indexed element handle, not a copied struct.
+const ARENA_SCALAR_FIELD_WRITE: &str = "\u{647}\u{64a}\u{643}\u{644} \u{62d}\u{633}\u{627}\u{628} { \u{631}\u{635}\u{64a}\u{62f}: \u{639}\u{62f}\u{62f}, \u{639}\u{644}\u{627}\u{645}\u{629}: \u{639}\u{62f}\u{62f} }\n\u{62f}\u{627}\u{644}\u{629} \u{627}\u{644}\u{631}\u{626}\u{64a}\u{633}\u{64a}\u{629}() {\n    \u{645}\u{62a}\u{63a}\u{64a}\u{631} \u{62d}\u{633}\u{627}\u{628}\u{627}\u{62a} = [\u{62d}\u{633}\u{627}\u{628} { \u{631}\u{635}\u{64a}\u{62f}: 7, \u{639}\u{644}\u{627}\u{645}\u{629}: 7 }, \u{62d}\u{633}\u{627}\u{628} { \u{631}\u{635}\u{64a}\u{62f}: 2, \u{639}\u{644}\u{627}\u{645}\u{629}: 3 }];\n    \u{62d}\u{633}\u{627}\u{628}\u{627}\u{62a}[0].\u{631}\u{635}\u{64a}\u{62f} = 42;\n    \u{627}\u{637}\u{628}\u{639}_\u{639}\u{62f}\u{62f}(\u{62d}\u{633}\u{627}\u{628}\u{627}\u{62a}[0].\u{631}\u{635}\u{64a}\u{62f});\n    \u{627}\u{637}\u{628}\u{639}_\u{639}\u{62f}\u{62f}(\u{62d}\u{633}\u{627}\u{628}\u{627}\u{62a}[0].\u{639}\u{644}\u{627}\u{645}\u{629});\n    \u{627}\u{637}\u{628}\u{639}_\u{639}\u{62f}\u{62f}(\u{62d}\u{633}\u{627}\u{628}\u{627}\u{62a}[1].\u{631}\u{635}\u{64a}\u{62f});\n}\n";
+
 /// `\u{645}[0][0] = "\u{628}"` addresses an element inside a nested array.
 const NESTED_ELEMENT: &str = "\u{62f}\u{627}\u{644}\u{629} \u{627}\u{644}\u{631}\u{626}\u{64a}\u{633}\u{64a}\u{629}() {\n    \u{645}\u{62a}\u{63a}\u{64a}\u{631} \u{645}: \u{645}\u{635}\u{641}\u{648}\u{641}\u{629}<\u{645}\u{635}\u{641}\u{648}\u{641}\u{629}<\u{646}\u{635}>> = [[\"\u{623}\"], [\"\u{62c}\"]];\n    \u{645}[0][0] = \"\u{628}\";\n    \u{627}\u{637}\u{628}\u{639}(\u{645}[0][0]);\n    \u{627}\u{637}\u{628}\u{639}(\u{645}[1][0]);\n}\n";
 
@@ -55,10 +58,18 @@ const STRUCT_FIELD_THROUGH_ELEMENT: &str = "\u{647}\u{64a}\u{643}\u{644} \u{645}
 const OUT_OF_BOUNDS_ABORT: &str = "\u{647}\u{64a}\u{643}\u{644} \u{634}\u{62e}\u{635}\u{64a}\u{647} { \u{627}\u{633}\u{645}: \u{646}\u{635} }\n\u{62f}\u{627}\u{644}\u{629} \u{627}\u{644}\u{631}\u{626}\u{64a}\u{633}\u{64a}\u{629}() {\n    \u{645}\u{62a}\u{63a}\u{64a}\u{631} \u{645} = [\u{634}\u{62e}\u{635}\u{64a}\u{647} { \u{627}\u{633}\u{645}: \"\u{623}\" }];\n    \u{645}[5].\u{627}\u{633}\u{645} = \"\u{628}\";\n    \u{627}\u{637}\u{628}\u{639}(\"MARKER_UNREACHABLE\");\n}\n";
 
 fn run_program(dir: &Path, file: &str, src: &str) -> (String, Option<i32>) {
+    run_program_with_arena(dir, file, src, false)
+}
+
+fn run_program_with_arena(dir: &Path, file: &str, src: &str, arena: bool) -> (String, Option<i32>) {
     let path = dir.join(file);
     std::fs::write(&path, src).expect("write cell");
     // Run from the cell directory because the compiler writes its executable there.
-    let out = Command::new(env!("CARGO_BIN_EXE_shahin"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_shahin"));
+    if arena {
+        command.args(["--arena", "--dump-gate-report"]);
+    }
+    let out = command
         .arg(&path)
         .current_dir(dir)
         .output()
@@ -106,6 +117,62 @@ fn field_through_element_store_reaches_the_slot() {
     assert!(
         out.contains("\u{628}") && out.contains("7"),
         "the stored field and the untouched sibling field must both be read back:\n{out}"
+    );
+}
+
+#[test]
+fn arena_scalar_field_store_updates_only_the_indexed_element() {
+    let _guard = CODEGEN_RUN_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (out, code) = run_program_with_arena(
+        dir.path(),
+        "p0b_arena_scalar_field.wtd",
+        ARENA_SCALAR_FIELD_WRITE,
+        true,
+    );
+    assert_clean_run(&out, code);
+    assert!(
+        printed_lines(&out)
+            .windows(3)
+            .any(|lines| lines[0] == "42" && lines[1] == "7" && lines[2] == "2"),
+        "Arena must update the selected field while preserving its sibling and other element:\n{out}"
+    );
+    // B4 (Option B / #21, PREREGISTRATION_B4 §5 — restated WITH disclosure,
+    // empirical gate passed first on debug ba9ae886 + release b6a9ec5a):
+    // the old pin "0 indexed stores checked" froze the Form-1 literal-init
+    // evidence gap. B4 records a Set fact per literal `shahin_array_set`,
+    // so the gate now honestly checks the 2 literal stores. Accept and the
+    // semantic output 42/7/2 (#22) are preserved; dblfree_violation=0.
+    // The indexed FIELD write itself (Form 2) still carries no gate
+    // authority until B1 — the runtime fix must not be mistaken for it.
+    assert!(
+        out.contains("[GATE-REPORT] verdict=Accept") && out.contains("2 indexed stores checked"),
+        "B4: literal-init stores are checked; the Form-2 field write is not yet gate evidence:\n{out}"
+    );
+}
+
+#[test]
+fn arena_rejects_nested_field_store_through_indexed_element() {
+    let _guard = CODEGEN_RUN_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (out, code) = run_program_with_arena(
+        dir.path(),
+        "p0b_arena_nested_field_unsupported.wtd",
+        NESTED_FIELD_THROUGH_ELEMENT,
+        true,
+    );
+    assert_ne!(
+        code,
+        Some(0),
+        "an unsupported nested indexed-field write must not compile as a copy-out store:\n{out}"
+    );
+    assert!(
+        out.contains("AO-ARENA-ELEMENT-FIELD-PATH-UNSUPPORTED"),
+        "the lowering must identify the unsupported projection path:\n{out}"
     );
 }
 

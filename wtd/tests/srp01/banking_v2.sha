@@ -1,0 +1,134 @@
+// SRP-01 / P01 — simulated banking core, milestone 1 (serial, in-memory).
+// Executable validation workload, not a financial product. Synthetic data only.
+//
+// Capability scope (measured 2026-11-10, binary after the paired match-temp
+// repair and the boxed-element-borrow guard):
+//   - numeric account records in an array literal and direct field stores on
+//     array elements: legacy AND arena;
+//   - `نتيجه<عدد, نص>` returned and matched, including nested inside `اذا`:
+//     both routes;
+//   - `&متحرك` deposit mutating a struct field through a reference over a
+//     LOCAL: both routes;
+//   - owned text moved from a LOCAL field into a record: both routes;
+//   - `&متحرك` of a BOXED array element is BLOCKED on both routes (the arena
+//     used to accept it and emitted a heap-corrupting program; the guard now
+//     refuses) — it lives in probes/blocked_boxed_element_borrow.sha with its
+//     own pins, and this program deposits through a struct local instead.
+
+هيكل حساب {
+    معرف: عدد
+    رصيد: عدد
+    نشط: منطقي
+}
+
+هيكل عميل {
+    اسم: نص
+    معرف_حساب: عدد
+}
+
+هيكل قيد {
+    حساب: عدد
+    مبلغ: عدد
+    مدين: عدد
+}
+
+دالة نفذ_سحب(رصيد: عدد, مبلغ: عدد) -> نتيجه<عدد, نص> {
+    اذا (مبلغ > رصيد) {
+        ارجع فشل("رصيد غير كافٍ")
+    }
+    ارجع نجاح(رصيد - مبلغ)
+}
+
+دالة أودع(ح: &متحرك حساب, مبلغ: عدد) {
+    ح.رصيد = ح.رصيد + مبلغ
+}
+
+دالة main() -> عدد {
+    متغير حسابات = [
+        حساب { معرف: 1, رصيد: 100, نشط: صحيح },
+        حساب { معرف: 2, رصيد: 50, نشط: صحيح },
+        حساب { معرف: 3, رصيد: 0, نشط: خطأ }
+    ]
+
+    متغير آخر_طلب = 0
+    متغير الطلبات_المقبولة = 0
+    متغير الطلبات_المرفوضة = 0
+
+    // 1) balanced transfer 30: account 0 -> account 1, through the Result path.
+    متغير معرف_الطلب = 9001
+    اذا (معرف_الطلب == آخر_طلب) {
+        الطلبات_المرفوضة = الطلبات_المرفوضة + 1
+    } وإلا {
+        اذا (حسابات[0].نشط) {
+            اذا (حسابات[1].نشط) {
+                طابق نفذ_سحب(حسابات[0].رصيد, 30) {
+                    نجاح(جديد) => {
+                        حسابات[0].رصيد = جديد
+                        حسابات[1].رصيد = حسابات[1].رصيد + 30
+                        آخر_طلب = معرف_الطلب
+                        الطلبات_المقبولة = الطلبات_المقبولة + 1
+                    }
+                    فشل(سبب) => {
+                        الطلبات_المرفوضة = الطلبات_المرفوضة + 1
+                    }
+                }
+            } وإلا {
+                الطلبات_المرفوضة = الطلبات_المرفوضة + 1
+            }
+        } وإلا {
+            الطلبات_المرفوضة = الطلبات_المرفوضة + 1
+        }
+    }
+
+    // 2) replay of the same request must not apply twice.
+    اذا (معرف_الطلب == آخر_طلب) {
+        الطلبات_المرفوضة = الطلبات_المرفوضة + 1
+    }
+
+    // 3) overdraft 200 must fail closed and leave balances unchanged.
+    طابق نفذ_سحب(حسابات[0].رصيد, 200) {
+        نجاح(جديد) => {
+            حسابات[0].رصيد = جديد
+            الطلبات_المقبولة = الطلبات_المقبولة + 1
+        }
+        فشل(سبب) => {
+            الطلبات_المرفوضة = الطلبات_المرفوضة + 1
+        }
+    }
+
+    // 4) deposit 15 through an exclusive mutable reference over a struct local,
+    //    then feed the account array through the supported element field store.
+    متغير حساب_نقدي = حساب { معرف: 4, رصيد: 0, نشط: صحيح }
+    أودع(&متحرك حساب_نقدي, 15)
+    حسابات[0].رصيد = حسابات[0].رصيد + 15
+
+    // 5) debit/credit ledger over a loop (loop-carried ownership of the sums).
+    متغير قيود = [
+        قيد { حساب: 1, مبلغ: 30, مدين: 1 },
+        قيد { حساب: 2, مبلغ: 30, مدين: 0 }
+    ]
+    متغير مجموع_المدين = 0
+    متغير مجموع_الدائن = 0
+    لكل ف من 0 الى 1 {
+        اذا (قيود[ف].مدين == 1) {
+            مجموع_المدين = مجموع_المدين + قيود[ف].مبلغ
+        } وإلا {
+            مجموع_الدائن = مجموع_الدائن + قيود[ف].مبلغ
+        }
+    }
+
+    // 6) owned text moved from a local into the customer record.
+    متغير الاسم = "سالم"
+    متغير عميل١ = عميل { اسم: الاسم, معرف_حساب: 1 }
+
+    اطبع(عميل١.اسم)
+    اطبع_عدد(حسابات[0].رصيد)
+    اطبع_عدد(حسابات[1].رصيد)
+    اطبع_عدد(حسابات[0].رصيد + حسابات[1].رصيد)
+    اطبع_عدد(مجموع_المدين)
+    اطبع_عدد(مجموع_الدائن)
+    اطبع_عدد(الطلبات_المقبولة)
+    اطبع_عدد(الطلبات_المرفوضة)
+    اطبع_عدد(حساب_نقدي.رصيد)
+    ارجع 0
+}

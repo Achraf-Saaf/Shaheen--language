@@ -542,6 +542,30 @@ pub struct Borrow {
     pub holder: Option<LocalId>,
 }
 
+/// AO-LEGACY-REBORROW-FALSE-REJECT-01: a borrow-conflict pair whose verdict
+/// needs the completed last-use map.
+///
+/// The legacy walk is forward: at a second borrow site `last_use` only holds
+/// the uses seen so far, so a holdered borrow can *look* dead now and be
+/// revived by a later use of its holder. Rejecting on the forward reading is
+/// the measured false reject (legal P6/T16 reborrow); accepting silently would
+/// drop the stale-holder rejection (P8/T15). The pair is therefore recorded
+/// here and re-judged at scope exit by `resolve_deferred_borrow_conflicts`,
+/// when every use inside the scope has been seen.
+#[derive(Debug, Clone)]
+pub struct DeferredBorrowConflict {
+    /// The earlier borrow whose liveness is in question.
+    pub first_borrow_id: usize,
+    /// Where that borrow was created (diagnostic anchor).
+    pub first_location: Span,
+    /// The second borrow site (the verdict's position).
+    pub second_location: Span,
+    /// The variable being borrowed.
+    pub local_id: LocalId,
+    pub first_kind: BorrowKind,
+    pub second_kind: BorrowKind,
+}
+
 /// A variable's ownership state
 #[derive(Debug, Clone)]
 pub enum OwnerState {
@@ -923,6 +947,9 @@ pub struct OwnershipSystem {
     borrow_ends: HashMap<usize, Location>,
     /// Variable last use locations (for NLL)
     last_use: HashMap<LocalId, Location>,
+    /// AO-LEGACY-REBORROW-FALSE-REJECT-01: conflict pairs the forward walk
+    /// could not decide yet (see `DeferredBorrowConflict`).
+    deferred_borrow_conflicts: Vec<DeferredBorrowConflict>,
     /// Monotonic counter for NLL ordering — stamps every location so that
     /// `nll_end_for` can distinguish operations even when source spans are
     /// all `(0, 0)` (NullResolver).
@@ -1011,6 +1038,7 @@ impl OwnershipSystem {
             lifetime_ends: HashMap::new(),
             borrow_ends: HashMap::new(),
             last_use: HashMap::new(),
+            deferred_borrow_conflicts: Vec::new(),
             next_seq: 1,
             borrow_to_var: HashMap::new(),
             var_to_borrows: HashMap::new(),
@@ -1726,15 +1754,23 @@ impl OwnershipSystem {
 
         // التحقق من تعارض مع استعارات متغيرة موجودة (Projection-aware)
         // R3-B.4: only LIVE borrows conflict — a reborrow after the holder's
-        // last use is allowed (P6/T16).
+        // last use is allowed (P6/T16). A borrow that reads LIVE now is live
+        // for good (last-use is monotone), so it is rejected here; one that
+        // reads DEAD can still be revived by a later use of its holder, so the
+        // pair is deferred to the scope-exit re-judgement
+        // (AO-LEGACY-REBORROW-FALSE-REJECT-01).
+        let now = Location::from_span(&location);
+        let mut deferred: Vec<(usize, Span, BorrowKind)> = Vec::new();
         for borrow in &self.active_borrows {
-            if places_conflict(
+            if !places_conflict(
                 &borrow.place,
                 &place,
                 AccessDepth::Deep,
                 PlaceConflictBias::Overlap,
-            ) && self.is_borrow_live_at(borrow.borrow_id, &Location::from_span(&location))
-            {
+            ) {
+                continue;
+            }
+            if self.is_borrow_live_at(borrow.borrow_id, &now) {
                 if borrow.kind == BorrowKind::Mutable {
                     return Err(OwnershipError::SharedBorrowWhileMutBorrow {
                         variable: self
@@ -1746,7 +1782,19 @@ impl OwnershipSystem {
                         new_borrow: location,
                     });
                 }
+            } else if borrow.kind == BorrowKind::Mutable {
+                deferred.push((borrow.borrow_id, borrow.location.clone(), borrow.kind));
             }
+        }
+        for (first_borrow_id, first_location, first_kind) in deferred {
+            self.deferred_borrow_conflicts.push(DeferredBorrowConflict {
+                first_borrow_id,
+                first_location,
+                second_location: location.clone(),
+                local_id,
+                first_kind,
+                second_kind: BorrowKind::Shared,
+            });
         }
 
         // Create the borrow
@@ -1818,14 +1866,21 @@ impl OwnershipSystem {
         // 1. لا يمكن وجود استعارتين متغيرتين في نفس الوقت لمواقع متداخلة
         // 2. لا يمكن وجود استعارة متغيرة بينما توجد استعارات مشتركة لمواقع متداخلة
         // R3-B.4: only LIVE borrows conflict (NLL last-use liveness).
+        // AO-LEGACY-REBORROW-FALSE-REJECT-01: forward-live ⇒ finally live, so
+        // those pairs are rejected here; forward-dead is inconclusive and is
+        // re-judged at scope exit against the completed last-use map.
+        let now = Location::from_span(&location);
+        let mut deferred: Vec<(usize, Span, BorrowKind)> = Vec::new();
         for borrow in &self.active_borrows {
-            if places_conflict(
+            if !places_conflict(
                 &borrow.place,
                 &place,
                 AccessDepth::Deep,
                 PlaceConflictBias::Overlap,
-            ) && self.is_borrow_live_at(borrow.borrow_id, &Location::from_span(&location))
-            {
+            ) {
+                continue;
+            }
+            if self.is_borrow_live_at(borrow.borrow_id, &now) {
                 if borrow.kind == BorrowKind::Mutable {
                     // يوجد بالفعل استعارة متغيرة متداخلة - تعارض!
                     return Err(OwnershipError::BorrowConflict {
@@ -1849,7 +1904,19 @@ impl OwnershipSystem {
                         new_borrow: location,
                     });
                 }
+            } else {
+                deferred.push((borrow.borrow_id, borrow.location.clone(), borrow.kind));
             }
+        }
+        for (first_borrow_id, first_location, first_kind) in deferred {
+            self.deferred_borrow_conflicts.push(DeferredBorrowConflict {
+                first_borrow_id,
+                first_location,
+                second_location: location.clone(),
+                local_id,
+                first_kind,
+                second_kind: BorrowKind::Mutable,
+            });
         }
 
         // Check if variable is declared as mutable — cannot take &mut of an immutable variable
@@ -2425,6 +2492,7 @@ impl OwnershipSystem {
         self.lifetime_ends.clear();
         self.borrow_ends.clear();
         self.last_use.clear();
+        self.deferred_borrow_conflicts.clear();
         self.borrow_to_var.clear();
         self.var_to_borrows.clear();
         self.is_borrowed.clear();
@@ -2530,6 +2598,74 @@ impl OwnershipSystem {
         {
             borrow.holder = Some(holder);
         }
+    }
+
+    /// AO-LEGACY-REBORROW-FALSE-REJECT-01: re-judge the borrow-conflict pairs
+    /// the forward walk deferred (`DeferredBorrowConflict`) against the
+    /// completed last-use map of the scope that is closing.
+    ///
+    /// - The earlier borrow is read again with the same `is_borrow_live_at`
+    ///   predicate the borrow sites use — only the evidence changed (all uses
+    ///   inside the scope have now been seen).
+    /// - A pair whose earlier borrow belongs to an outer scope stays pending
+    ///   for that scope's exit (its end can still move); a pair whose borrow
+    ///   has already ended or left `active_borrows` is dropped.
+    /// - Legal reborrows (P6/T16) resolve here with `end < second_location`
+    ///   and produce nothing; stale-holder uses (P8/T15) resolve live and
+    ///   produce the same `BorrowConflict` the immediate path emits.
+    pub fn resolve_deferred_borrow_conflicts(
+        &mut self,
+        scope_id: usize,
+    ) -> Vec<OwnershipError> {
+        let pending = std::mem::take(&mut self.deferred_borrow_conflicts);
+        let mut keep: Vec<DeferredBorrowConflict> = Vec::new();
+        let mut errors: Vec<OwnershipError> = Vec::new();
+
+        for rec in pending {
+            let borrow_scope = self
+                .active_borrows
+                .iter()
+                .find(|b| b.borrow_id == rec.first_borrow_id)
+                .map(|b| b.scope_id);
+            let borrow_scope = match borrow_scope {
+                Some(s) => s,
+                // Ended or scope-exited: nothing left to conflict with.
+                None => continue,
+            };
+            if borrow_scope != scope_id {
+                keep.push(rec);
+                continue;
+            }
+
+            let at = Location::from_span(&rec.second_location);
+            if !self.is_borrow_live_at(rec.first_borrow_id, &at) {
+                continue;
+            }
+
+            let variable = self
+                .id_to_name
+                .get(&rec.local_id)
+                .cloned()
+                .unwrap_or_else(|| rec.local_id.to_string());
+            match (rec.first_kind, rec.second_kind) {
+                (BorrowKind::Mutable, _) => errors.push(OwnershipError::BorrowConflict {
+                    variable,
+                    first_borrow: rec.first_location,
+                    second_borrow: rec.second_location,
+                }),
+                (BorrowKind::Shared, BorrowKind::Mutable) => {
+                    errors.push(OwnershipError::MutBorrowWhileSharedBorrow {
+                        variable,
+                        existing_borrow: rec.first_location,
+                        new_borrow: rec.second_location,
+                    });
+                }
+                (BorrowKind::Shared, BorrowKind::Shared) => {}
+            }
+        }
+
+        self.deferred_borrow_conflicts = keep;
+        errors
     }
 
     /// AO-TEMPORARY-BORROW-REGION-01: is this borrow still active and without a

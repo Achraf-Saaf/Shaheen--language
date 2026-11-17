@@ -180,6 +180,13 @@ const PARTIAL_MOVE_THEN_SIBLING_READ: &str = r#"هيكل شخص { الاسم: ن
 const NESTED_PROJECTION_MOVE: &str = r#"هيكل د { حقل: نص } هيكل م { داخلي: د }
 دالة foo() -> عدد { متغير ن = م { داخلي: د { حقل: "ق" } }; متغير ط = ن.داخلي.حقل; ارجع 0 }"#;
 
+/// The same path consumed by a RETURN instead of a binding (`ارجع ن.داخلي.حقل`).
+/// There is no #32 temp carrier on that path — nothing binds the leaf's temp —
+/// so the projected move still rules and the shape must stay refused (29-C §2:
+/// the covering-destroy argument is preserved where it actually applies).
+const NESTED_PROJECTION_RETURN: &str = r#"هيكل د { حقل: نص } هيكل م { داخلي: د }
+دالة foo() -> نص { متغير ن = م { داخلي: د { حقل: "ق" } }; ارجع ن.داخلي.حقل }"#;
+
 /// An element projection: `ع[0]`.
 const ELEMENT_PROJECTION_MOVE: &str = r#"دالة foo() -> عدد { متغير ع = مصفوفة["ق", "ر"]; متغير ط = ع[0]; ارجع 0 }"#;
 
@@ -311,21 +318,95 @@ fn copy_typed_sibling_read_keeps_the_whole_root_destroy() {
     );
 }
 
-/// The nested projection stays rejected, and it is rejected at the transfer with
-/// the reason. Drop elaboration tracks a partial move at the ROOT's field
-/// granularity, so `ن.داخلي` remains `Init` and its destroy covers the moved
-/// `حقل` — the R2 the ratified table refuses to exempt.
+/// The nested projection's LEAF is accepted by the temp carrier (29-C).
+///
+/// The old pin here required a rejection: the transfer resolved the origin as a
+/// projection of the container (`ن` + `[Field(داخلي), Field(حقل)]`) and drop
+/// elaboration, which tracks a partial move at the ROOT's field granularity,
+/// left `ن.داخلي` `Init` so its destroy covered the moved cell (R2). That is
+/// still true of the projected move — `ب.عنصر.س` (an element's field returned
+/// by value) is refused where no temp carrier exists, pinned in
+/// `arena_loop_scope_drop::nested_projected_owner_return_remains_fail_closed_on_both_paths`.
+///
+/// What changed is the DESTINATION shape: a binding consumes the read's own
+/// anonymous result temp. `ن.داخلي` materialises `د` in temp 3, the leaf read
+/// writes temp 4, and the binding takes temp 4 by `Move` — a temp this binder
+/// solely owns, so no container cell is vacated and no root destroy is ever
+/// left covering a moved one. Measured on `bea1db6d`+29-C:
+///   * `Move(local4)` into the binding, `MirMoveRecord { place: local4, fact:
+///     Some(FactId(1)) }` — the carrier record serves the Bind fact;
+///   * drops: `د` (temp 3), the binding, and the container `ن`; the moved temp 4
+///     keeps no drop;
+///   * gate Accept, `false_copy=0`, `move_false_copy=0`, `drop_violation=0`,
+///     `dblfree_violation=0`, `drop_gap=0`, and MIR validation clean.
+/// The soundness argument is the #28/#32 contract: the read deep-copied the
+/// leaf into temp 4, so the container's own copy is untouched. Re-measured
+/// end to end (output `ق`, zero double frees) by the §6 probe before this
+/// assertion was written.
 #[test]
-fn nested_projection_move_is_still_rejected_at_the_transfer() {
+fn nested_leaf_bind_is_accepted_by_the_temp_carrier() {
     let p = run(NESTED_PROJECTION_MOVE);
     assert!(
-        !p.lower_errors.is_empty(),
-        "a nested projection move must not compile"
+        p.lower_errors.is_empty(),
+        "the temp carrier must serve the nested leaf bind, got {:?}",
+        p.lower_errors
     );
     assert!(
-        p.lower_errors.iter().any(|e| e.contains("نقل من حقل")),
-        "expected the projection-move rejection, got {:?}",
-        p.lower_errors
+        p.elaboration_errors.is_empty(),
+        "drop elaboration failed on the accepted shape: {:?}",
+        p.elaboration_errors
+    );
+    assert!(
+        p.lower_gaps.is_empty(),
+        "an accepted shape must record no lowering gap, got {:?}",
+        p.lower_gaps
+    );
+    assert_eq!(
+        p.report.verdict,
+        GateVerdict::Accept,
+        "gate rejected a sound nested leaf bind: {:?}",
+        p.report
+            .diagnostics
+            .iter()
+            .map(|d| d.message.clone())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(p.report.dblfree_violation_count, 0);
+    assert_eq!(p.report.drop_violation_count, 0);
+    assert_eq!(p.report.drop_gap_count, 0);
+    assert!(
+        validator_errors(&p.fns).is_empty(),
+        "MIR validation failed on the elaborated body"
+    );
+
+    // The carrier moved the TEMP (no projection), and its record carries the
+    // canonical Bind fact — that is what distinguishes this mechanism from the
+    // projected move the root schedule cannot model.
+    let carrier: Vec<_> = p
+        .fns
+        .iter()
+        .flat_map(|f| f.move_records.iter())
+        .filter(|r| r.place.projection().is_empty())
+        .collect();
+    assert!(
+        carrier.iter().any(|r| r.fact.is_some()),
+        "no fact-bearing move record on the carrier temp, got {:?}",
+        p.fns
+            .iter()
+            .flat_map(|f| f.move_records.iter())
+            .map(|r| (&r.place, r.fact))
+            .collect::<Vec<_>>()
+    );
+
+    // The temp the carriage moved is not destroyed: exactly one owner survives.
+    let moved_temp = carrier
+        .iter()
+        .map(|r| r.place.local())
+        .find(|l| emitted_drops(&p.fns).iter().all(|d| d.local() != *l));
+    assert!(
+        moved_temp.is_some(),
+        "the moved temp is still scheduled for drop: {:?}",
+        emitted_drops(&p.fns)
     );
 }
 
@@ -566,37 +647,74 @@ fn storing_a_sibling_field_does_not_revive_the_moved_one() {
 // the ownership model; the safety ruling for the supported shape still comes
 // from the model (a real `MirMoveRecord`, graded by the gate).
 
-/// The depth limit is the case lowering refuses on its own (the schedule cannot
-/// model a covering destroy of the moved cell), so it must say so as a producer
-/// gap with a tag — not as a ruling about ownership.
+/// The nested path consumed by a RETURN stays refused, with its reason.
+///
+/// This is the shape that keeps the R2 argument alive: `ارجع ن.داخلي.حقل` has
+/// no binding to consume the leaf's temp, so the carrier declines, the transfer
+/// still resolves the origin as `ن` + `[Field, Field]` and the depth guard fires
+/// — the intermediate field's destroy would cover the moved cell. Restating the
+/// binding cell must not soften this one, so it is pinned here explicitly (the
+/// CLI-level twin is `arena_loop_scope_drop`).
 #[test]
-fn a_nested_projection_stops_as_a_tagged_capability_gap() {
+fn nested_projection_return_is_still_refused_at_the_transfer() {
+    use shahin::arena_to_mir::LoweringGap;
+    let p = run(NESTED_PROJECTION_RETURN);
+    assert!(
+        !p.lower_errors.is_empty(),
+        "a nested projection move consumed by a return must not compile"
+    );
+    assert!(
+        p.lower_gaps.contains(&LoweringGap::NestedProjectionDepth)
+            || p.lower_gaps.contains(&LoweringGap::UnresolvedMoveOrigin),
+        "the depth/origin guard must be the one refusing it, got {:?}",
+        p.lower_gaps
+    );
+    assert!(
+        p.abort_before_codegen(),
+        "the refused shape must stop the build"
+    );
+}
+
+/// The depth limit no longer fires for the binding shape, and the stop is gone.
+///
+/// The old pin required `LoweringGap::NestedProjectionDepth`, a tag and
+/// `abort_before_codegen()`. The carrier consumes the leaf's temp before any
+/// transfer resolution, so the depth guard (`consuming_transfer`) is never
+/// reached for this host; the gap ledger stays empty and the build proceeds.
+/// The rest of the old pin is KEPT and made checkable: lowering still never
+/// words any diagnostic as an ownership-model verdict — asserted here and,
+/// for every shape in this file, by
+/// `lowering_never_words_a_refusal_as_an_ownership_verdict`.
+#[test]
+fn nested_leaf_bind_records_no_depth_gap() {
     use shahin::arena_to_mir::LoweringGap;
     let p = run(NESTED_PROJECTION_MOVE);
     assert!(
-        p.lower_gaps.contains(&LoweringGap::NestedProjectionDepth),
-        "the depth limit must record a typed gap in the ledger, got {:?}",
+        !p.lower_gaps.contains(&LoweringGap::NestedProjectionDepth),
+        "the temp carrier must precede the depth guard, got {:?}",
         p.lower_gaps
     );
+    assert!(
+        !p.lower_gaps
+            .contains(&LoweringGap::ProjectedMoveShape),
+        "the accepted shape must not be classified as a projected move, got {:?}",
+        p.lower_gaps
+    );
+    assert!(
+        p.lower_errors.is_empty(),
+        "no lowering diagnostic expected, got {:?}",
+        p.lower_errors
+    );
+    assert!(
+        !p.abort_before_codegen(),
+        "the accepted shape must not stop the build: {:?}",
+        p.lower_errors
+    );
     let text = p.lower_errors.join("\n");
-    assert!(
-        text.contains(LoweringGap::NestedProjectionDepth.tag()),
-        "the gap must carry its stable tag, got {:?}",
-        p.lower_errors
-    );
-    assert!(
-        text.contains("فجوة قدرة"),
-        "the gap must name itself a capability gap, got {:?}",
-        p.lower_errors
-    );
     assert!(
         !text.contains("نموذج الملكية"),
         "lowering must not claim an ownership-model verdict, got {:?}",
         p.lower_errors
-    );
-    assert!(
-        p.abort_before_codegen(),
-        "a nested projection must still stop the build"
     );
 }
 
@@ -610,6 +728,7 @@ fn lowering_never_words_a_refusal_as_an_ownership_verdict() {
         SIBLING_COPY,
         PARTIAL_MOVE_THEN_SIBLING_READ,
         NESTED_PROJECTION_MOVE,
+        NESTED_PROJECTION_RETURN,
         ELEMENT_PROJECTION_MOVE,
     ] {
         let p = run(src);

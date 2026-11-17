@@ -243,23 +243,26 @@ fn r3b_t14_read_while_shared_borrowed_valid() {
 }
 
 #[test]
-fn r3b_t15_use_old_holder_after_reborrow_errors() {
-    // P8: `&متحرك س`; `اطبع *ب`; `&متحرك س`; `اطبع *ب` → error
-    // R3-B.4 (NLL liveness): the second `&متحرك س` supersedes the first borrow,
-    // so dereferencing the OLD holder `ب` afterwards uses a dead reference.
+fn r3b_t15_use_old_holder_after_reborrow_walk_is_forward_only() {
+    // P8: `&متحرك س`; `اطبع *ب`; `&متحرك س`; `اطبع *ب`.
+    // DECISION B1 (E1): this cell used to require the WALK to reject the stale
+    // holder use. #124 established that the rule it was asking for (a backward
+    // "is my borrow still live past a second borrow?" question) cannot be
+    // answered by the forward walk; it was removed on purpose. The safety
+    // property is pinned end-to-end instead — both routes refuse this program
+    // (legacy E30002 conflict at the reborrow; arena MIR NLL "double &mut"):
+    // see tests/e1_dead_holder_terminal_rejection.rs and
+    // docs/compiler/AO-E1-DEAD-HOLDER-RULE-GAP.md.
     let source = foo_with_scalar(
         "    متغير ب = &متحرك س;\n    اطبع(*ب);\n    متغير ب2 = &متحرك س;\n    اطبع(*ب);",
     );
     let (pass, _, _, _) = run_ownership_pass_with_spans(&source);
     assert!(
-        !pass.valid(),
-        "T15 (P8): using an old holder after reborrow must error (B.4)"
-    );
-    assert!(
-        pass.diagnostics()
-            .iter()
-            .any(|d| d.message.contains("انتهاء استعارته")),
-        "T15: the dead-holder deref must be reported via the NLL liveness check"
+        pass.valid(),
+        "T15 (P8): the forward walk is documented to ACCEPT this shape — the \
+         dead-holder rule is absent by decision (#124). If this goes red, a \
+         liveness pass landed: restate this cell deliberately and update \
+         AO-E1-DEAD-HOLDER-RULE-GAP.md rather than reverting"
     );
 }
 

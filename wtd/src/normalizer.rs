@@ -203,10 +203,118 @@ pub fn normalize_program(program: &Program) -> Program {
     for stmt in &program.statements {
         normalized_statements.push(normalize_statement(stmt.as_ref()));
     }
-    Program {
+    merge_entry_prologue(Program {
         span: program.span,
         statements: normalized_statements,
+    })
+}
+
+/// #176: the *legacy* lowerer consumes the raw parsed program (unlike both
+/// analyzers and the arena route, which consume `normalize_program`), so the
+/// entry-prologue rewrite has to be applied to the raw tree as well. This
+/// reuses `merge_entry_prologue` without re-running any other normalization,
+/// keeping the legacy lowering input otherwise unchanged.
+pub fn merge_entry_prologue_into(program: &Program) -> Program {
+    merge_entry_prologue(Program {
+        span: program.span,
+        statements: program.statements.iter().map(|s| s.clone_box()).collect(),
+    })
+}
+
+/// #176 (AO-TOPLEVEL-INIT-NOT-EXECUTED-01): program-level statements must run
+/// before a user-declared `main`, in the same scope. Both lowerers build an
+/// implicit entry function from those statements and the explicit `main` wins
+/// the entry slot, so the statements were dropped in silence and any name they
+/// declared read as 0.
+///
+/// The canonical program shape rewrites them into the entry body instead:
+/// `[ثابت ج = 3, دالة main() { … }]` ⇒ `[دالة main() { ثابت ج = 3; … }]`.
+/// Declarations (functions, structs, enums, impls, traits, externs, type
+/// aliases) and imports stay at program level; only executable statements move.
+/// With no explicit entry function the implicit main is unchanged.
+fn merge_entry_prologue(program: Program) -> Program {
+    let has_entry = program.statements.iter().any(|stmt| {
+        stmt.as_any()
+            .downcast_ref::<FunctionStatement>()
+            .map(|f| is_entry_name(&f.name.value))
+            .unwrap_or(false)
+    });
+    if !has_entry {
+        return program;
     }
+
+    let mut prologue: Vec<Box<dyn Statement>> = Vec::new();
+    let mut kept: Vec<Box<dyn Statement>> = Vec::new();
+    for stmt in program.statements {
+        if is_executable_program_statement(stmt.as_ref()) {
+            prologue.push(stmt);
+        } else {
+            kept.push(stmt);
+        }
+    }
+    if prologue.is_empty() {
+        return Program {
+            span: program.span,
+            statements: kept,
+        };
+    }
+
+    let statements = kept
+        .into_iter()
+        .map(|stmt| {
+            let Some(func) = stmt.as_any().downcast_ref::<FunctionStatement>() else {
+                return stmt;
+            };
+            if !is_entry_name(&func.name.value) {
+                return stmt;
+            }
+            let mut body_statements: Vec<Box<dyn Statement>> = Vec::new();
+            body_statements.extend(prologue.iter().map(|s| s.clone_box()));
+            body_statements.extend(func.body.statements.iter().map(|s| s.clone_box()));
+            Box::new(FunctionStatement {
+                token: func.token.clone(),
+                name: func.name.clone(),
+                parameters: func.parameters.clone(),
+                return_type: func.return_type.clone(),
+                body: BlockStatement {
+                    span: func.body.span,
+                    token: func.body.token.clone(),
+                    statements: body_statements,
+                },
+                type_params: func.type_params.clone(),
+                where_clause: func.where_clause.clone(),
+                is_inline: func.is_inline,
+                is_public: func.is_public,
+                is_async: func.is_async,
+                span: func.span,
+            })
+        })
+        .collect();
+
+    Program {
+        span: program.span,
+        statements,
+    }
+}
+
+fn is_entry_name(name: &str) -> bool {
+    matches!(
+        name,
+        "الرئيسيه" | "الرئيسية" | "رئيسيه" | "رئيسية" | "main" | "Main" | "MAIN"
+    )
+}
+
+fn is_executable_program_statement(stmt: &dyn Statement) -> bool {
+    let any = stmt.as_any();
+    !(any.downcast_ref::<FunctionStatement>().is_some()
+        || any.downcast_ref::<StructStatement>().is_some()
+        || any.downcast_ref::<EnumStatement>().is_some()
+        || any.downcast_ref::<ImplStatement>().is_some()
+        || any.downcast_ref::<ImplTraitStatement>().is_some()
+        || any.downcast_ref::<TraitStatement>().is_some()
+        || any.downcast_ref::<ExternStatement>().is_some()
+        || any.downcast_ref::<TypeAliasStatement>().is_some()
+        || any.downcast_ref::<ImportStatement>().is_some())
 }
 
 fn normalize_statement(stmt: &dyn Statement) -> Box<dyn Statement> {

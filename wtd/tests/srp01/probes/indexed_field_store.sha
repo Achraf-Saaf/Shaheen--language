@@ -1,0 +1,29 @@
+// SRP-01 / P01 — indexed field store probe (synthetic data).
+// Writes a field of an array element: once with a constant index, then inside a
+// loop with the loop variable as the index. Reads back the same field, a
+// sibling field of the same element, and a field of another element.
+هيكل سجل_حساب {
+    معرف: عدد
+    رصيد: عدد
+    وكيل: عدد
+}
+
+دالة main() -> عدد {
+    متغير حسابات = [
+        سجل_حساب { معرف: 1، رصيد: 10، وكيل: 0 },
+        سجل_حساب { معرف: 2، رصيد: 20، وكيل: 0 },
+        سجل_حساب { معرف: 3، رصيد: 30، وكيل: 0 }
+    ]
+
+    حسابات[0].رصيد = 42
+
+    لكل فهرس من 0 الى 2 {
+        حسابات[فهرس].رصيد = حسابات[فهرس].رصيد + 5
+    }
+
+    اطبع_عدد(حسابات[0].رصيد)
+    اطبع_عدد(حسابات[2].رصيد)
+    اطبع_عدد(حسابات[0].وكيل)
+    اطبع_عدد(حسابات[1].معرف)
+    ارجع 0
+}

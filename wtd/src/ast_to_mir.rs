@@ -157,6 +157,17 @@ pub struct AstToMir<'a> {
     /// `CallExpression` initializer and CONSUMED (taken) by `lower_call_expression`,
     /// so a nested call inside the argument list can never steal it.
     call_dest_hint: Option<Place>,
+    /// `AO-LEGACY-OPTION-INSTANCE-UNRESOLVED-01`: the declared type of an
+    /// assignment destination while its right-hand side is being lowered.
+    ///
+    /// `ر = فشل("خطأ")` carries no annotation on the constructor node, and the
+    /// assignment host offers no destination place to the constructor (the
+    /// aggregate is built into a temporary and then stored). The destination
+    /// binding's declared type is the only place the two payload types are
+    /// written down, so it is published here for exactly the duration of the
+    /// right-hand side and read by the constructor lowering as a declared-type
+    /// source ahead of the enclosing function's return type.
+    assign_type_hint: Option<ShahinType>,
     /// Names of extern (FFI) functions that borrow rather than move non-Copy arguments.
     /// Populated during the first pass from ExternStatement AST nodes.
     known_extern_functions: HashSet<String>,
@@ -231,12 +242,37 @@ enum StoreTarget {
     Place {
         place: Place,
         ty: TypeId,
+        /// SRP-01 Option A: when this place was reached through a runtime
+        /// element handle, the chain is preserved until the final store so a
+        /// `ProjectedFieldStoreFact` can carry it. `None` for every store that
+        /// does not cross an element handle.
+        origin: Option<ProjectedStoreOrigin>,
     },
     Element {
         array: Operand,
         index: Operand,
         ty: TypeId,
+        /// True when `array` names an addressable place in the frame rather
+        /// than a handle produced by an outer element access (nested
+        /// container). Only the direct form is inside the shadow slice.
+        container_is_addressable: bool,
     },
+}
+
+/// SRP-01 Option A: the producer side of a projected indexed field store,
+/// captured while resolving `م[i].حقل` as an assignment target. Recorded as a
+/// `ProjectedFieldStoreFact` once the final `Assign` lands.
+#[derive(Clone)]
+struct ProjectedStoreOrigin {
+    producer_symbol: &'static str,
+    container: Operand,
+    container_is_addressable: bool,
+    index: Operand,
+    handle_local: LocalId,
+    producer_block: BlockId,
+    /// Non-empty when lowering already folded an unsupported shape into the
+    /// destination (for example a dereference after the handle).
+    chain_note: Option<String>,
 }
 
 impl<'a> AstToMir<'a> {
@@ -275,6 +311,7 @@ impl<'a> AstToMir<'a> {
             loop_target_stack: Vec::new(),
             loop_scope_base: Vec::new(),
             call_dest_hint: None,
+            assign_type_hint: None,
             known_extern_functions: HashSet::new(),
             last_block_terminated: false,
             last_block_value_is_tail: false,
@@ -887,7 +924,12 @@ impl<'a> AstToMir<'a> {
                     let ret_ty = func
                         .return_type
                         .as_ref()
-                        .map(|return_type| self.resolve_type_identifier(return_type))
+                        .map(|return_type| {
+                            self.prefer_resolved_return_type(
+                                self.resolve_type_identifier(return_type),
+                                &func.name.value,
+                            )
+                        })
                         .or_else(|| {
                             self.semantic
                                 .lookup_function_return_type_legacy(&func.name.value)
@@ -1006,6 +1048,7 @@ impl<'a> AstToMir<'a> {
                 self.known_extern_functions
                     .insert(extern_stmt.name.value.clone());
             } else if any.downcast_ref::<VarStatement>().is_some()
+                || any.downcast_ref::<ConstStatement>().is_some()
                 || any.downcast_ref::<ExpressionStatement>().is_some()
                 || any.downcast_ref::<PrintStatement>().is_some()
                 || any.downcast_ref::<InputStatement>().is_some()
@@ -2097,6 +2140,32 @@ impl<'a> AstToMir<'a> {
                 };
                 let base_type = self.resolve_type_identifier(&base_ident);
 
+                // Builtin Option/Result annotations: `خيار<T>` / `نتيجه<T, E>`.
+                // The base name is not a struct, so the code below returns it
+                // WITHOUT the parameters — the annotation collapsed to the bare
+                // base (or `Unknown`) and the binding was laid out as a
+                // non-optional while its initializer produced the canonical
+                // aggregate. A user type that happens to own the name wins:
+                // only an UNREGISTERED base is the builtin family.
+                let base_registered = self.lookup_by_name(base_name).is_some()
+                    || self
+                        .lookup_by_name(&base_name.replace('\u{0647}', "\u{0629}"))
+                        .is_some();
+                if !base_registered {
+                    let base = crate::trait_checker::normalize_arabic_name(base_name);
+                    match base.as_str() {
+                        "خيار" | "اختياري" | "option" | "Optional" if params.len() == 1 => {
+                            return ShahinType::Optional(Box::new(params.remove(0)));
+                        }
+                        "نتيجه" | "نتيجة" | "result" | "Result" if params.len() == 2 => {
+                            let err = params.pop().unwrap();
+                            let ok = params.pop().unwrap();
+                            return ShahinType::Generic("نتيجه".to_string(), vec![ok, err]);
+                        }
+                        _ => {}
+                    }
+                }
+
                 // `مؤشر<T>` names the pointee. Collapsing it to a bare
                 // `مؤشر<فارغ>` erases the struct the program reaches through
                 // the pointer, so field access and its layout would be unknown.
@@ -2257,6 +2326,274 @@ impl<'a> AstToMir<'a> {
                 ShahinType::Unknown
             }
         }
+    }
+
+    /// AO-LEGACY-OPTION-RETURN-ANNOT-01 (measured 2026-11-09): the annotation
+    /// parser above (`resolve_type_identifier`) knows primitives, references,
+    /// pointers, arrays and structs, but it has no arm for the builtin
+    /// `خيار<T>` / `نتيجه<T, E>` families, so `-> خيار<عدد>` answers
+    /// `Unknown`. `Unknown` is registered `is_drop` in the type table, and the
+    /// semantic analyzer had ALREADY resolved the same annotation correctly
+    /// (`string_to_type` has the option/result/alias arms; measured:
+    /// `ابحث_عمر -> Optional(Number)`). Publishing this lowering's `Unknown`
+    /// over that answer typed every call destination as a drop-owning local
+    /// that is never dropped, so the terminal gate refused two legal capstones
+    /// (`capstone1_opt_some_30`, `capstone_e19_06_full`:
+    /// `OGA-DROP-MISSING-DROP ... type id 11, registered is_drop`).
+    ///
+    /// When this lowering cannot resolve an EXPLICIT annotation, take the
+    /// analyzer's resolved signature instead of inventing `Unknown`; a concrete
+    /// annotation keeps authority exactly as before. If the analyzer also has
+    /// nothing concrete, the old `Unknown` answer is preserved.
+    fn prefer_resolved_return_type(&self, resolved: ShahinType, name: &str) -> ShahinType {
+        if matches!(resolved, ShahinType::Unknown) {
+            if let Some(from_registry) = self.semantic.lookup_function_return_type_legacy(name) {
+                if !matches!(from_registry, ShahinType::Unknown) {
+                    return from_registry;
+                }
+            }
+        }
+        resolved
+    }
+
+    /// `AO-LEGACY-OPTION-INSTANCE-UNRESOLVED-01`: the concrete type spelling
+    /// used inside a builtin `خيار<T>` / `نتيجه<T, E>` instance name.
+    ///
+    /// `mir_to_ir` resolves `enum_<base><args>` by parsing those argument
+    /// spellings back to `ShahinType`s (`resolve_canonical_by_struct_name`).
+    /// The vocabulary has to agree in both directions, so this is the exact
+    /// inverse of that table: `عدد`, `نص`, `منطقي`, `عائم`, `حرف`, `بايت`, and
+    /// a struct's own name. `None` means the payload has no concrete name yet,
+    /// and the caller must fail closed rather than guess a layout.
+    fn concrete_type_spelling(&self, ty: &ShahinType) -> Option<String> {
+        match ty {
+            ShahinType::Number | ShahinType::Int64 | ShahinType::Int32 => Some("عدد".to_string()),
+            ShahinType::Str => Some("نص".to_string()),
+            ShahinType::Boolean => Some("منطقي".to_string()),
+            ShahinType::Float | ShahinType::Float64 | ShahinType::Float32 => {
+                Some("عائم".to_string())
+            }
+            ShahinType::Char => Some("حرف".to_string()),
+            ShahinType::Byte => Some("بايت".to_string()),
+            ShahinType::Struct(name, _) => Some(name.clone()),
+
+            // AO-NESTED-BUILTIN-ENUM-INSTANCE-01: a builtin instance is itself a
+            // legal type argument. `بعض(بعض(3))` is `خيار<خيار<عدد>>`; without
+            // this recursion the inner instance had no spelling, so the OUTER
+            // constructor resolved nothing and the whole program failed closed
+            // on a legal nested value (measured: adv03 on both routes).
+            ShahinType::Optional(inner) => {
+                Some(format!("خيار<{}>", self.concrete_type_spelling(inner)?))
+            }
+            ShahinType::Generic(name, params) => {
+                let base = crate::trait_checker::normalize_arabic_name(name);
+                match (base.as_str(), params.len()) {
+                    ("خيار" | "اختياري" | "option" | "Optional", 1) => {
+                        Some(format!("خيار<{}>", self.concrete_type_spelling(&params[0])?))
+                    }
+                    ("نتيجه" | "نتيجة" | "result" | "Result", 2) => Some(format!(
+                        "نتيجه<{}, {}>",
+                        self.concrete_type_spelling(&params[0])?,
+                        self.concrete_type_spelling(&params[1])?
+                    )),
+                    _ => None,
+                }
+            }
+
+            _ => None,
+        }
+    }
+
+    /// Builtin instance name (`خيار<عدد>` / `نتيجه<عدد, نص>`) for a type that
+    /// IS the aggregate, or `None` when this is not a builtin Option/Result or
+    /// a payload type has no concrete spelling.
+    fn builtin_enum_instance_name_of(&self, ty: &ShahinType) -> Option<String> {
+        match ty {
+            ShahinType::Optional(inner) => {
+                Some(format!("خيار<{}>", self.concrete_type_spelling(inner)?))
+            }
+            ShahinType::Generic(name, params) => {
+                let base = crate::trait_checker::normalize_arabic_name(name);
+                match (base.as_str(), params.len()) {
+                    ("خيار" | "اختياري" | "option" | "Optional", 1) => {
+                        Some(format!("خيار<{}>", self.concrete_type_spelling(&params[0])?))
+                    }
+                    ("نتيجه" | "نتيجة" | "result" | "Result", 2) => Some(format!(
+                        "نتيجه<{}, {}>",
+                        self.concrete_type_spelling(&params[0])?,
+                        self.concrete_type_spelling(&params[1])?
+                    )),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Canonical tag of a builtin Option/Result variant, or `None` when the
+    /// pair is not a builtin family.
+    ///
+    /// AO-LEGACY-MATCH-BUILTIN-DISCRIMINANT-01: the pattern arms compared the
+    /// tag against a discriminant looked up in the user enum registry. Builtin
+    /// `خيار`/`نتيجه` are not registered there, so every builtin variant was
+    /// discriminant 0 — `بعض` (tag 0) matched by luck while `فشل` (tag 1) never
+    /// did, and the error arm of a `طابق` was dead code that fell through to the
+    /// arm after it (measured: a failing `نتيجه<عدد, نص>` printed only the
+    /// success value and exited 0). Constructors write some/success = 0 and
+    /// none/failure = 1 (`lower_builtin_option_ctor`, `lower_builtin_result_ctor`).
+    fn builtin_variant_discriminant(enum_name: &str, variant: &str) -> Option<i64> {
+        use crate::trait_checker::normalize_arabic_name;
+        let base = normalize_arabic_name(enum_name);
+        let variant = normalize_arabic_name(variant);
+        match base.as_str() {
+            "خيار" | "اختياري" | "option" => match variant.as_str() {
+                "بعض" | "Some" | "some" => Some(0),
+                "لا_شئ" | "لا_شيء" | "None" | "none" => Some(1),
+                _ => None,
+            },
+            "نتيجه" | "نتيجة" | "result" => match variant.as_str() {
+                "نجاح" | "Ok" | "ok" => Some(0),
+                "فشل" | "Err" | "err" => Some(1),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Builtin Option/Result return annotation of a generic function, with
+    /// every type argument substituted from the call's own type-param mapping.
+    ///
+    /// AO-LEGACY-GENERIC-CALL-RETURN-TYPE-01: a generic function declared
+    /// `-> خيار<ت>` (or `نتيجه<ت, خ>`) returns a canonical aggregate
+    /// (`{ T, i1 }` / `{ { T, E }, i1 }`), never a named struct instance. The
+    /// struct-instantiation ladder in `lower_call_expression` can never match
+    /// those names, so it left the call destination typed `Number` while the
+    /// specialized callee returned the aggregate. The LLVM call then declared
+    /// `i64` against a `{ i64, i1 }` definition: the result was truncated, and
+    /// the `طابق` that consumed it read a payload as the tag.
+    ///
+    /// `None` when the annotation is not a builtin family, when a user type
+    /// owns the base name (same rule as `resolve_type_identifier`), or when an
+    /// argument cannot be resolved to a concrete spellable type — in every one
+    /// of those cases the previous behaviour is kept.
+    fn specialized_builtin_enum_return(
+        &self,
+        raw: &str,
+        type_param_names: &[String],
+        concrete_types: &[ShahinType],
+    ) -> Option<ShahinType> {
+        let raw = raw.trim();
+        let open = raw.find('<')?;
+        if !raw.ends_with('>') {
+            return None;
+        }
+
+        let base_name = raw[..open].trim();
+        let base = crate::trait_checker::normalize_arabic_name(base_name);
+        let is_optional = matches!(base.as_str(), "خيار" | "اختياري" | "option");
+        let is_result = matches!(base.as_str(), "نتيجه" | "نتيجة" | "result");
+        if !is_optional && !is_result {
+            return None;
+        }
+
+        // A user type that owns the name wins; only an UNREGISTERED base is
+        // the builtin family.
+        if self.lookup_by_name(base_name).is_some()
+            || self
+                .lookup_by_name(&base_name.replace('\u{0647}', "\u{0629}"))
+                .is_some()
+        {
+            return None;
+        }
+
+        // Split the argument list on top-level commas only, so a nested
+        // instantiation such as `نتيجه<زوج<عدد, نص>, نص>` keeps its shape.
+        let args_src = &raw[open + 1..raw.len() - 1];
+        let mut args: Vec<String> = Vec::new();
+        let mut current = String::new();
+        let mut depth = 0usize;
+        for c in args_src.chars() {
+            match c {
+                '<' => {
+                    depth += 1;
+                    current.push(c);
+                }
+                '>' => {
+                    depth = depth.saturating_sub(1);
+                    current.push(c);
+                }
+                ',' if depth == 0 => {
+                    args.push(current.trim().to_string());
+                    current.clear();
+                }
+                _ => current.push(c),
+            }
+        }
+        if !current.trim().is_empty() {
+            args.push(current.trim().to_string());
+        }
+
+        let mut resolved: Vec<ShahinType> = Vec::new();
+        for arg in &args {
+            let ty = match type_param_names.iter().position(|n| n == arg) {
+                Some(idx) => concrete_types.get(idx)?.clone(),
+                None => {
+                    // A concrete argument spelled in the annotation itself.
+                    let ident = Identifier {
+                        token: Token::Identifier(arg.clone()),
+                        value: arg.clone(),
+                        span: SourceSpan::default(),
+                    };
+                    self.resolve_type_identifier(&ident)
+                }
+            };
+            // Only a fully concrete, spellable payload can name an instance.
+            self.concrete_type_spelling(&ty)?;
+            resolved.push(ty);
+        }
+
+        match (is_optional, is_result, resolved.len()) {
+            (true, false, 1) => resolved
+                .pop()
+                .map(|inner| ShahinType::Optional(Box::new(inner))),
+            (false, true, 2) => {
+                let err = resolved.pop()?;
+                let ok = resolved.pop()?;
+                Some(ShahinType::Generic("نتيجه".to_string(), vec![ok, err]))
+            }
+            _ => None,
+        }
+    }
+
+    /// ShahinType of an operand's own `TypeId`, as recorded by the arena.
+    fn operand_shahin_type(&self, op: &Operand) -> Option<ShahinType> {
+        match op {
+            Operand::Copy(tid, _) | Operand::Move(tid, _) | Operand::Constant(tid, _) => {
+                self.type_of(*tid)
+            }
+        }
+    }
+
+    /// Report a builtin Option/Result value whose instance cannot be named.
+    /// Fatal: the canonical layout is `{ payload…, i1 tag }` and its width comes
+    /// from the instance, so any fallback layout disagrees with the type the
+    /// binding was declared with.
+    fn emit_unsupported_option_instance(&mut self, shape: &str, why: &str) {
+        use crate::diagnostic::{error_codes, DiagnosticBuilder};
+
+        let diagnostic = DiagnosticBuilder::new(
+            error_codes::MIR_UNSUPPORTED_OPTION_INSTANCE,
+            format!(
+                "AO-LEGACY-OPTION-INSTANCE-UNRESOLVED-01: {} — {}؛ الإنزال مُغلق ولم يُولَّد أي أثر",
+                shape, why
+            ),
+        )
+        .with_note(
+            "التمثيل القانوني للخيار/النتيجة هو { الحمولة…, وسم i1 }، وعرضه وأنواع حقوله تأتي من النسخة نفسها؛ تخمين نسخة يكتب تخطيطاً يخالف نوع المتغير المُعلن.",
+        )
+        .build();
+
+        self.diagnostics.emit_fatal(diagnostic);
     }
 
     /// Substitute type parameters in a type with concrete types
@@ -2651,7 +2988,12 @@ impl<'a> AstToMir<'a> {
         let return_type = func
             .return_type
             .as_ref()
-            .map(|ret_id| self.resolve_type_identifier(ret_id))
+            .map(|ret_id| {
+                self.prefer_resolved_return_type(
+                    self.resolve_type_identifier(ret_id),
+                    &func_name,
+                )
+            })
             .or_else(|| self.semantic.lookup_function_return_type_legacy(&func_name))
             .unwrap_or(ShahinType::Void);
         let return_type = self.specialize_type(return_type, &std::collections::HashMap::new());
@@ -3088,6 +3430,19 @@ impl<'a> AstToMir<'a> {
         // Try to downcast to each statement type
         if let Some(var) = any.downcast_ref::<VarStatement>() {
             self.lower_variable(var, mir, block)
+        } else if let Some(const_stmt) = any.downcast_ref::<ConstStatement>() {
+            // #176: `ثابت` is a binding. The legacy lowering had no arm for it,
+            // so even after the semantic side learns the name the value would
+            // never reach MIR. Lower it through the same path as `متغير`
+            // (mutability enforcement is a separate open defect on both routes).
+            let as_var = VarStatement {
+                token: const_stmt.token.clone(),
+                name: const_stmt.name.clone(),
+                var_type: const_stmt.const_type.clone(),
+                value: const_stmt.value.clone(),
+                span: const_stmt.span.clone(),
+            };
+            self.lower_variable(&as_var, mir, block)
         } else if let Some(print_stmt) = any.downcast_ref::<PrintStatement>() {
             self.lower_print_statement(print_stmt, mir, block)
         } else if let Some(expr_stmt) = any.downcast_ref::<ExpressionStatement>() {
@@ -3213,6 +3568,111 @@ impl<'a> AstToMir<'a> {
         }
         self.moved_locals.insert(src_local);
         self.definitely_moved_locals.insert(src_local);
+    }
+
+    /// #32 (A) — AO-INDEXED-FIELD-READ-BIND-FALSE-COPY-01 (legacy carrier).
+    ///
+    /// `متغير س = م[0].اسم` reads the field through an indexed element into a
+    /// fresh owned temporary; the binding is that temporary's single consumer,
+    /// so the canonical `Bind` fact is a transfer of the TEMP — the container
+    /// is not consumed (the read deep-copies the leaf; #28). `projected_move_place`
+    /// can only serve an identifier-rooted projection, so this shape used to
+    /// fall through to a `Copy` and the authority's guaranteed move had no
+    /// carrier (false-Copy at the gate). Rejecting the fact instead is not a
+    /// repair: it left the temp and the binding sharing one allocation, which
+    /// the rejected design measured as a double free on Arena and a silent
+    /// miscompile on Legacy. Moving the temp is the sound carrier: codegen
+    /// nulls its handle and the drop sweep sees it uninitialized, leaving one
+    /// owner.
+    ///
+    /// Scoped to the binding host, a DIRECT indexed object, and an anonymous
+    /// temp created by this initializer. Every other shape keeps its previous
+    /// fail-closed path.
+    fn indexed_field_read_binding_operand(
+        &mut self,
+        value: &dyn Expression,
+        operand: &Operand,
+        mir: &mut MirFunction,
+        block: BlockId,
+        first_temp_local: LocalId,
+        dest_local: LocalId,
+    ) -> Option<Operand> {
+        let field = value.as_any().downcast_ref::<FieldAccess>()?;
+        // The object must be a PLACE PATH (29-C §1 Site 2): a directly indexed
+        // object (the #32 shape) or a nested field path whose own read this
+        // binder consumes (`ن.موقع.مدينة`, `م[0].موقع.مدينة`). `nested_place_path`
+        // is the ONLY widening; every guard below is unchanged, so a source
+        // outliveable by its container keeps whatever edge it had.
+        if !Self::nested_place_path(field.object.as_ref()) {
+            return None;
+        }
+        let fact = self.semantic.move_fact_for_span(&field.span)?;
+        let Operand::Copy(ty, place) = operand else {
+            return None;
+        };
+        let temp = place.local();
+        let anonymous = place.projection().is_empty()
+            && temp >= first_temp_local
+            && temp != dest_local
+            && temp < mir.locals.len()
+            && mir.locals[temp].name.is_none()
+            && self
+                .type_of(*ty)
+                .is_some_and(|shahin_ty| self.type_needs_drop(&shahin_ty));
+        if !anonymous {
+            return None;
+        }
+        // The temp must be this read's FieldAccess destination, not an element
+        // handle or another borrowed view.
+        let produced_by_field_read = mir.blocks.iter().any(|b| {
+            b.instructions.iter().any(|instruction| {
+                matches!(
+                    instruction,
+                    Instruction::Assign(dest, Rvalue::FieldAccess { .. })
+                        if dest.is_simple() && dest.local() == temp
+                )
+            })
+        });
+        if !produced_by_field_read {
+            return None;
+        }
+        let place = Place::local_only(temp);
+        let statement = mir
+            .blocks
+            .get(block)
+            .map(|b| b.instructions.len())
+            .unwrap_or(0);
+        mir.add_move_record(MirMoveRecord {
+            place: place.clone(),
+            ty: *ty,
+            location: Location { block, statement },
+            terminal: false,
+            fact: Some(fact),
+        });
+        self.moved_locals.insert(temp);
+        self.definitely_moved_locals.insert(temp);
+        Some(Operand::Move(*ty, place))
+    }
+
+    /// 29-C — is `object` a FIELD PATH rooted in a real place rather than in a
+    /// struct literal built at this read?
+    ///
+    /// The #32 carrier moves the read's own anonymous result temp; that is a
+    /// different allocation from the one the object still owns, so the soundness
+    /// question is only whether the object itself is the declaring container's
+    /// slot. A literal (`شخص { .. }.اسم`) or a call result is the read's own
+    /// single-use owner, and it is NOT this carrier's shape: it keeps the
+    /// previous path. An indexed root (`م[0]`) is the #32 shape verbatim.
+    /// Anything else (a parenthesised or otherwise composite expression that is
+    /// not itself a field path) also keeps it.
+    ///
+    /// A nested field OBJECT is accepted because its operand is that read's own
+    /// result temp (`ن.داخلي` materialises `د` in an anonymous temp before the
+    /// leaf `حقل` is read), which this carrier moves exactly as #32 moves an
+    /// indexed leaf's temp. The container keeps its independent copy (#28).
+    fn nested_place_path(object: &dyn Expression) -> bool {
+        object.as_any().downcast_ref::<IndexExpression>().is_some()
+            || object.as_any().downcast_ref::<FieldAccess>().is_some()
     }
 
     /// A consume-plus-mint allocator (`shahin_realloc(ptr, n)`,
@@ -3855,10 +4315,18 @@ impl<'a> AstToMir<'a> {
                 // the call lowering as the destination hint, so the call writes its
                 // result straight into the variable's slot. No temporary, no transfer,
                 // nothing to drop twice -- `س` is the single owner from the start.
-                if value.as_any().downcast_ref::<CallExpression>().is_some() {
+                // `AO-LEGACY-OPTION-CTOR-IFLET-01`: a builtin `بعض(…)` /
+                // `لا_شيء` initializer is a fresh aggregate exactly like a call
+                // result. Handing it the binding's slot keeps one owner from the
+                // start (the aggregate is built *in* `س`, not copied into it),
+                // which is what the call hint already guarantees for calls.
+                if value.as_any().downcast_ref::<CallExpression>().is_some()
+                    || value.as_any().downcast_ref::<SomeExpression>().is_some()
+                    || value.as_any().downcast_ref::<NoneExpression>().is_some()
+                {
                     self.call_dest_hint = Some(Place::local_only(local_id));
                 }
-                let (operand, new_block) = if let Some(sl) =
+                let (mut operand, new_block) = if let Some(sl) =
                     value.as_any().downcast_ref::<StructLiteral>()
                 {
                     // Pass the target place for struct literals
@@ -3878,6 +4346,23 @@ impl<'a> AstToMir<'a> {
                 };
                 self.call_dest_hint = None;
                 current_block = new_block;
+
+                // #32 (A): an indexed field read materialises its result in a
+                // fresh owned temporary, and this binding is that temporary's
+                // single consumer. Serve the canonical Bind fact by moving the
+                // TEMPORARY (the read already deep-copied the leaf; the
+                // container is not consumed), instead of failing to project the
+                // move out of the container. See the helper.
+                if let Some(moved) = self.indexed_field_read_binding_operand(
+                    value.as_ref(),
+                    &operand,
+                    mir,
+                    current_block,
+                    first_temp_local,
+                    local_id,
+                ) {
+                    operand = moved;
+                }
 
                 // D3-A: when the initialiser wrote the variable's own slot (the call
                 // consumed the destination hint), or it is a struct literal that already
@@ -4078,6 +4563,56 @@ impl<'a> AstToMir<'a> {
                             if fname == field_access.field.value {
                                 return self.intern_type(fty.clone());
                             }
+                        }
+                    }
+                }
+            }
+
+            // #32 (B) — AO-INDEXED-FIELD-READ-BIND-FALSE-COPY-01: a field read
+            // whose object is an INDEXED place (`م[0].اسم`) has no struct name
+            // through `get_struct_name`, which walks only identifiers and field
+            // paths. This arm used to fall through to the numeric default, so
+            // `متغير س = م[0].اسم` declared `س` as `عدد` while the read itself
+            // materialized a `نص` result temp — the binding slot and the read
+            // disagreed, and `اطبع(س)` took the integer path on a heap pointer.
+            // The element type of an indexed object is already known to this
+            // inference (the `IndexExpression` arm below returns the array's
+            // element type), so resolve the field from it and keep the slot and
+            // the read in agreement.
+            // 29-C — extend the same resolution to a NESTED field path
+            // (`م[0].موقع.مدينة`): the object is then a `FieldAccess` whose own
+            // inferred type is the middle struct, resolved by this same inference
+            // recursively. Scoped to PLACE-PATH objects (`IndexExpression` or
+            // `FieldAccess`) whose inferred type is a struct; any other unresolved
+            // shape keeps the previous numeric default rather than inferring a
+            // struct the expression does not have. This is type inference only —
+            // the move carrier and the Gate are untouched, so the shape stays
+            // fail-closed at lowering exactly as before (no acceptance is claimed
+            // or produced by this change).
+            let object_is_place_path = field_access
+                .object
+                .as_any()
+                .downcast_ref::<IndexExpression>()
+                .is_some()
+                || field_access
+                    .object
+                    .as_any()
+                    .downcast_ref::<FieldAccess>()
+                    .is_some();
+            if object_is_place_path {
+                let element_tid =
+                    self.infer_type_from_expression(field_access.object.as_ref(), mir);
+                let element_ty = self.type_of(element_tid).unwrap_or(ShahinType::Unknown);
+                let element_ty = match element_ty {
+                    ShahinType::Ref(inner, _) | ShahinType::Pointer(inner) => *inner,
+                    other => other,
+                };
+                if let ShahinType::Struct(_, fields) = element_ty {
+                    let field_name = field_access.field.value.replace('\u{0647}', "\u{0629}");
+                    for (fname, fty) in &fields {
+                        let candidate = fname.replace('\u{0647}', "\u{0629}");
+                        if candidate == field_name {
+                            return self.intern_type(fty.clone());
                         }
                     }
                 }
@@ -4432,6 +4967,20 @@ impl<'a> AstToMir<'a> {
             // Unresolved: `lower_method_call` emits the diagnostic and uses
             // the same continuation value, so the slot and the call agree.
             return self.semantic.number_type();
+        }
+
+        // `بعض(ق)` types as `خيار<نوع ق>`; a bare `لا_شيء` has no payload of its
+        // own, so the declared type is the only source of its instance (an
+        // unannotated `لا_شيء` keeps `Optional<Unknown>` and lowering then fails
+        // closed instead of guessing a layout).
+        if let Some(some_expr) = any.downcast_ref::<SomeExpression>() {
+            let inner_tid = self.infer_type_from_expression(some_expr.value.as_ref(), mir);
+            if let Some(inner) = self.type_of(inner_tid) {
+                return self.intern_type(ShahinType::Optional(Box::new(inner)));
+            }
+        }
+        if any.downcast_ref::<NoneExpression>().is_some() {
+            return self.intern_type(ShahinType::Optional(Box::new(ShahinType::Unknown)));
         }
 
         // Default to Number
@@ -4951,6 +5500,17 @@ impl<'a> AstToMir<'a> {
         // Handle Throw expression
         if let Some(throw) = any.downcast_ref::<ThrowExpression>() {
             return self.lower_throw_expression(throw, mir, block);
+        }
+
+        // Builtin `بعض(ق)` / `لا_شيء` → the canonical tagged aggregate
+        // (`enum_خيار<…>`). Without these arms both fell through the catch-all
+        // below and compiled as the integer 0, so an Option-returning function
+        // returned an untagged zero and no arm could ever observe `بعض`.
+        if let Some(some_expr) = any.downcast_ref::<SomeExpression>() {
+            return self.lower_builtin_option_ctor(Some(some_expr.value.as_ref()), mir, block);
+        }
+        if any.downcast_ref::<NoneExpression>().is_some() {
+            return self.lower_builtin_option_ctor(None, mir, block);
         }
 
         // Handle Question expression (? operator)
@@ -5850,6 +6410,21 @@ impl<'a> AstToMir<'a> {
             let (op, new_block) = self.lower_expression(element.as_ref(), mir, current_block);
             current_block = new_block;
             let after_set = mir.add_block();
+            // B4 (Option B / #21, SRP-01-INDEXED-STORE-OPTION-B-CONTRACT-01 §4.2):
+            // record the literal-init element store as a `Set` fact, mirroring the
+            // inspected `array[i]=value` branch, so the ownership gate checks it
+            // (constant index `i` within the `shahin_array_new` length) instead of
+            // leaving an applicable candidate with no evidence. Additive evidence
+            // only: no gate rule, verdict logic, or MIR schema change.
+            mir.element_store_facts
+                .push(crate::mir::MirElementStoreFact {
+                    array_place: Some(place.clone()),
+                    mutation: crate::mir::MirElementMutation::Set(Operand::Constant(
+                        number_type,
+                        Constant::Int(i as i64),
+                    )),
+                    block: current_block,
+                });
             if let Some(b) = mir.blocks.get_mut(current_block) {
                 b.terminator = Terminator::Call {
                     func: Operand::Constant(
@@ -6067,10 +6642,42 @@ impl<'a> AstToMir<'a> {
         // no fact and fall through unchanged (fail-closed).
         let mut field_values: Vec<(String, Operand)> = Vec::new();
         let first_field_move_record = mir.move_records.len();
+        // `AO-LEGACY-OPTION-CTOR-IFLET-01` (struct-field host): a field whose
+        // declared type is a builtin Option/Result names that instance exactly,
+        // the same way an assignment destination does. Publish it for the
+        // duration of the field value so `بعض`/`لا_شيء`/`نجاح`/`فشل` resolve
+        // instead of failing closed with only the payload in hand. The hint is
+        // inert for every other field type: both constructor lowerers filter it
+        // through `builtin_enum_instance_name_of`.
+        let declared_field_types: Vec<(String, ShahinType)> = mir
+            .locals
+            .get(place.local())
+            .map(|decl| decl.ty)
+            .and_then(|ty| {
+                self.struct_fields(ty).or_else(|| match self.type_of(ty) {
+                    Some(ShahinType::Struct(_, fields)) => Some(fields),
+                    _ => None,
+                })
+            })
+            .unwrap_or_default();
+        // #29-B: floor for temporaries created by this literal's fields.
+        let first_field_temp_floor = self.next_local_id;
+        let mut field_literal_spans: Vec<Option<crate::source_manager::SourceSpan>> = Vec::new();
         for field in &struct_expr.fields {
             let first_field_temp = self.next_local_id;
+            let declared_field_type = declared_field_types
+                .iter()
+                .find(|(name, _)| {
+                    name == &field.name.value
+                        || name.replace('\u{0647}', "\u{0629}")
+                            == field.name.value.replace('\u{0647}', "\u{0629}")
+                })
+                .map(|(_, ty)| ty.clone());
+            let saved_assign_hint = self.assign_type_hint.take();
+            self.assign_type_hint = declared_field_type;
             let (field_op, new_block) =
                 self.lower_consuming_expression(field.value.as_ref(), mir, current_block, false);
+            self.assign_type_hint = saved_assign_hint;
             current_block = new_block;
             // The constructed aggregate owns each field value: the backend
             // loads the materialisation temporary's handle into the field and
@@ -6079,6 +6686,13 @@ impl<'a> AstToMir<'a> {
             // time (measured: false DBLFREE-RELEASE-R1 on a struct parameter
             // field copied into a literal and then overwritten).
             self.consume_anonymous_owned_temp(&field_op, place.local(), first_field_temp, mir);
+            field_literal_spans.push(
+                field
+                    .value
+                    .as_any()
+                    .downcast_ref::<StructLiteral>()
+                    .map(|literal| literal.span.clone()),
+            );
             field_values.push((field.name.value.clone(), field_op));
         }
 
@@ -6103,6 +6717,57 @@ impl<'a> AstToMir<'a> {
                 }
             }
         }
+
+        // #29-B (OGA-DROP-MISSING-DROP): a nested struct literal's temporary is
+        // consumed by this aggregate (its handle is loaded into the field and
+        // its slot nulled), so `consume_anonymous_owned_temp` retires its drop.
+        // The authority reads MOVE RECORDS, so the transfer must be recorded and
+        // served by an explicit `Move` — anchored to the fact the semantic door
+        // mints for this literal's own span (never fabricated).
+        for (idx, (_, operand)) in field_values.iter_mut().enumerate() {
+            let Operand::Copy(ty, src_place) = operand else {
+                continue;
+            };
+            let src_local = src_place.local();
+            let anonymous_consumed = src_place.projection().is_empty()
+                && src_local >= first_field_temp_floor
+                && src_local < mir.locals.len()
+                && mir.locals[src_local].name.is_none()
+                && self.definitely_moved_locals.contains(&src_local)
+                && self
+                    .type_of(*ty)
+                    .is_some_and(|shahin_ty| self.type_needs_drop(&shahin_ty));
+            if !anonymous_consumed {
+                continue;
+            }
+            let ty = *ty;
+            let place = src_place.clone();
+            let fact = field_literal_spans
+                .get(idx)
+                .and_then(|span| span.as_ref())
+                .and_then(|span| self.semantic.move_fact_for_span(span));
+            if fact.is_none() {
+                // No anchored evidence: keep the previous fail-closed shape.
+                continue;
+            }
+            mir.add_move_record(MirMoveRecord {
+                ty,
+                place: place.clone(),
+                location: consumer_location,
+                terminal: false,
+                fact,
+            });
+            *operand = Operand::Move(ty, place);
+        }
+
+        // #29-B (OGA-DROP-MISSING-DROP): when a nested struct literal's
+        // temporary is consumed by this aggregate, the drop sweep skips its
+        // scope-exit drop (`consume_anonymous_owned_temp`) because the field
+        // load takes the handle. The gate reads MOVE RECORDS, not that internal
+        // set, so the transfer must be recorded too — otherwise the temporary
+        // is "dropped nowhere and moved nowhere" (measured on `م[0].موقع.
+        // مدينة.اسم`, local 3). No fact is fabricated: the record mirrors the
+        // carrier's own consumption of the temporary.
 
         // Generate struct construction using the new Rvalue::StructConstruct
         // Use the specialized struct name for correct IR generation
@@ -6318,6 +6983,45 @@ impl<'a> AstToMir<'a> {
         });
     }
 
+    /// AO-LEGACY-REF-FIELD-STORE-NO-FACT-01 (CONTRACT-133 pattern, mirroring
+    /// `arena_to_mir`'s `reference_info`): a projected store whose base local
+    /// is a reference/pointer is a store THROUGH that reference — the emitter
+    /// loads the pointer out of the base slot and walks the field chain on the
+    /// pointee. Record the same `MirDerefStoreFact` the arena route records;
+    /// the mutability verdict belongs to `OwnershipForward`
+    /// (`OGA-DEREF-STORE-SHARED-REF`), never to lowering.
+    fn record_projected_ref_store_fact(
+        &mut self,
+        place: &Place,
+        mir: &MirFunction,
+        block: BlockId,
+    ) {
+        let base_local = place.local();
+        let Some(ty) = mir.locals.get(base_local).map(|local| local.ty) else {
+            return;
+        };
+        let Some(kind) = self.semantic.types.get(ty.0) else {
+            return;
+        };
+        let (referent_ty, is_mut, is_raw_pointer) = match kind {
+            crate::semantic_arena::ArenaTypeKind::Ref(inner, mutable) => (*inner, *mutable, false),
+            crate::semantic_arena::ArenaTypeKind::Pointer(inner) => (*inner, false, true),
+            _ => return,
+        };
+        let statement = mir
+            .blocks
+            .get(block)
+            .map(|b| b.instructions.len())
+            .unwrap_or(0);
+        self.deref_store_facts.push(crate::mir::MirDerefStoreFact {
+            ptr_place: Place::local_only(base_local),
+            referent_ty,
+            is_mut,
+            is_raw_pointer,
+            location: Location { block, statement },
+        });
+    }
+
     /// Resolve a pure lvalue expression (`ident` or a `a.b.c` field chain) to
     /// the MIR place it names, WITHOUT emitting any read. Used by the
     /// assignment lowering, which must store into the named place rather than
@@ -6394,6 +7098,7 @@ impl<'a> AstToMir<'a> {
         rhs: &dyn Expression,
         mir: &mut MirFunction,
         block: BlockId,
+        origin: Option<ProjectedStoreOrigin>,
     ) -> (Operand, BlockId) {
         let base_local = dest_place.local();
         let field_needs_drop = self
@@ -6434,6 +7139,8 @@ impl<'a> AstToMir<'a> {
                 }
             }
         }
+        let field_path = dest_place.projection().to_vec();
+        let store_base_local = Some(dest_place.local());
         if let Some(b) = mir.blocks.get_mut(b2) {
             if field_needs_drop {
                 b.push_instruction(Instruction::Drop(
@@ -6445,6 +7152,33 @@ impl<'a> AstToMir<'a> {
                 dest_place,
                 Rvalue::Use(field_ty, right_op.clone()),
             ));
+        }
+        // SRP-01 Option A: preserve the element-handle provenance of the write
+        // as a FACT. The store index is the last instruction just pushed; the
+        // shadow reporter re-validates every link against this MIR, so a wrong
+        // or missing link is reported, never assumed safe.
+        if let Some(origin) = origin {
+            let statement = mir
+                .blocks
+                .get(b2)
+                .map(|b| b.instructions.len().saturating_sub(1))
+                .unwrap_or(0);
+            debug_assert_eq!(Some(origin.handle_local), store_base_local);
+            mir.projected_field_store_facts
+                .push(crate::mir::ProjectedFieldStoreFact {
+                    producer_symbol: origin.producer_symbol.to_string(),
+                    container: origin.container,
+                    container_is_addressable: origin.container_is_addressable,
+                    index: origin.index,
+                    handle_local: origin.handle_local,
+                    producer_block: origin.producer_block,
+                    location: Location {
+                        block: b2,
+                        statement,
+                    },
+                    field_path,
+                    chain_note: origin.chain_note,
+                });
         }
         self.moved_locals.remove(&base_local);
         self.definitely_moved_locals.remove(&base_local);
@@ -7020,7 +7754,30 @@ impl<'a> AstToMir<'a> {
         mir: &mut MirFunction,
         block: BlockId,
     ) -> (Operand, BlockId) {
+        // AO-MATCH-SCRUTINEE-TEMP-LEAK-01 (measured 2026-11-10): an owned
+        // scrutinee temporary (`طابق ف() { … }` over a `نتيجه<…>`/`خيار<…>`)
+        // has no owner besides this expression. The enclosing block sweep skips
+        // it when the match is that block's trailing expression
+        // (`locals_before_last`), and the function-level sweep only destroys it
+        // when EVERY path to the exit initialized it — a match nested inside an
+        // `اذا` fails that intersection on the sibling branch. The temporary was
+        // then owned and dropped nowhere (gate: OGA-DROP-MISSING-DROP). Its
+        // lifetime ends where the match value is produced, so destroy it on the
+        // one continuation every fall-through arm reaches. `Drop` removes it
+        // from `definitely_initialized_locals_at_block_end`, and `scope_dropped`
+        // tells every enclosing sweep this site already owns the destruction.
+        let locals_before_scrutinee = self.next_local_id;
         let (val_op, val_block) = self.lower_expression(match_expr.expression.as_ref(), mir, block);
+        let scrutinee_owned_temp: Option<LocalId> = match &val_op {
+            Operand::Copy(_, place) if place.projection().is_empty() => {
+                let local = place.local();
+                (local >= locals_before_scrutinee
+                    && local >= mir.param_count
+                    && self.needs_drop(local, mir))
+                .then_some(local)
+            }
+            _ => None,
+        };
 
         let merge_block = mir.add_block();
         let mut current_eval_block = val_block;
@@ -7049,8 +7806,34 @@ impl<'a> AstToMir<'a> {
             }
         };
 
-        for arm in &match_expr.arms {
-            let resolved_pattern: std::borrow::Cow<'_, Pattern> = match &arm.pattern {
+        // AO-LEGACY-MATCH-BUILTIN-INSTANCE-01 (cont.): the scrutinee's own
+        // type names the concrete Option/Result instance whose canonical layout
+        // the constructor wrote. Both tag/payload projections below must address
+        // through that instance, never through the pattern's bare enum name.
+        let scrutinee_value_ty = self.operand_shahin_type(&val_op);
+        let scrutinee_builtin_instance = scrutinee_value_ty
+            .as_ref()
+            .and_then(|ty| self.builtin_enum_instance_name_of(ty));
+
+        // AO-LEGACY-MATCH-EXHAUSTIVE-FALLTHROUGH-01 (measured 2026-11-09):
+        // every match lowers a final "no arm matched" block that jumps to
+        // `merge_block`, where the result local is read. The result is assigned
+        // only by arm bodies, so that fall-through read uninitialized storage
+        // whenever the analysis could still reach the block — e.g. an inner
+        // `طابق` over `خيار<عدد>` whose two arms cover both tags: the compiler
+        // tracks no tag range, so "tag == 2" stayed a reachable path and both
+        // maybe-uninit engines reported `استخدام متغير غير مُهيأ` on a program
+        // whose arms are exhaustive (`بعض(بعض(3))`).
+        //
+        // Resolve the arm patterns once, here, and prove coverage against the
+        // scrutinee's CLOSED variant set. Only a proven-exhaustive match turns
+        // the fall-through into `Unreachable` (a real trap, never a value read
+        // from uninitialized memory); a match that can genuinely fall through
+        // keeps `Goto(merge_block)` so the uninit diagnostic still fires.
+        let resolved_patterns: Vec<std::borrow::Cow<'_, Pattern>> = match_expr
+            .arms
+            .iter()
+            .map(|arm| match &arm.pattern {
                 Pattern::Binding(name)
                     if scrutinee_enum
                         .as_ref()
@@ -7066,7 +7849,75 @@ impl<'a> AstToMir<'a> {
                     })
                 }
                 other => std::borrow::Cow::Borrowed(other),
-            };
+            })
+            .collect();
+
+        let closed_variants: Option<Vec<String>> = match (&scrutinee_enum, &scrutinee_builtin_instance) {
+            (Some((_, variants)), _) => Some(variants.clone()),
+            (None, Some(instance)) => {
+                let base = instance.split('<').next().unwrap_or(instance.as_str());
+                let base_norm = crate::trait_checker::normalize_arabic_name(base);
+                let is_optional = ["خيار", "اختياري", "option", "Optional"]
+                    .iter()
+                    .any(|n| crate::trait_checker::normalize_arabic_name(n) == base_norm);
+                let is_result = ["نتيجه", "نتيجة", "result", "Result"]
+                    .iter()
+                    .any(|n| crate::trait_checker::normalize_arabic_name(n) == base_norm);
+                if is_optional {
+                    Some(vec!["بعض".to_string(), "لا_شيء".to_string()])
+                } else if is_result {
+                    Some(vec!["نجاح".to_string(), "فشل".to_string()])
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
+        let has_catch_all = resolved_patterns.iter().any(|p| {
+            matches!(
+                p.as_ref(),
+                Pattern::Wildcard
+                    | Pattern::Binding(_)
+                    | Pattern::StrLiteral(_)
+                    | Pattern::Struct { .. }
+                    | Pattern::Array { .. }
+                    | Pattern::Range { .. }
+                    | Pattern::Or(_)
+            )
+        });
+        // Spelling authority: the parser emits `لا_شئ` (Token::None arm) while
+        // user source may spell `لا_شيء`; `normalize_arabic_name` does NOT unify
+        // hamza forms. Coverage therefore compares canonical discriminants via
+        // `builtin_variant_discriminant` — the same single source the arm loop
+        // uses — instead of a second, divergent spelling table.
+        let builtin_base = scrutinee_builtin_instance
+            .as_ref()
+            .map(|inst| inst.split('<').next().unwrap_or(inst.as_str()).to_string());
+        let covers_closed_set = closed_variants.as_ref().is_some_and(|variants| {
+            variants.iter().all(|v| {
+                resolved_patterns.iter().any(|p| match p.as_ref() {
+                    Pattern::EnumUnit { variant, .. } | Pattern::EnumTuple { variant, .. } => {
+                        match (&builtin_base, scrutinee_enum.is_some()) {
+                            (Some(base), false) => {
+                                match (
+                                    Self::builtin_variant_discriminant(base, variant),
+                                    Self::builtin_variant_discriminant(base, v),
+                                ) {
+                                    (Some(a), Some(b)) => a == b,
+                                    _ => variant == v,
+                                }
+                            }
+                            _ => variant == v,
+                        }
+                    }
+                    _ => false,
+                })
+            })
+        });
+        let arms_exhaustive = has_catch_all || covers_closed_set;
+
+        for (arm, resolved_pattern) in match_expr.arms.iter().zip(resolved_patterns.iter()) {
             let arm_body_block = mir.add_block();
             let next_eval_block = mir.add_block();
 
@@ -7149,6 +8000,18 @@ impl<'a> AstToMir<'a> {
                 Pattern::EnumUnit { enum_name, variant } => {
                     let actual_enum_name = enum_name.clone();
 
+                    // AO-LEGACY-MATCH-BUILTIN-INSTANCE-01: a builtin
+                    // Option/Result scrutinee names a CONCRETE instance. The
+                    // bare `enum_خيار` fallback addresses `{ i64, i64 }`, while
+                    // the constructor wrote `{ payload, i1 tag }` — the tag read
+                    // then lands on the payload, the switch never matches and a
+                    // correct program prints nothing and exits 0 (measured on
+                    // `طابق س { بعض(ق) => … لا_شيء => … }`).
+                    let aggregate_struct_type = match &scrutinee_builtin_instance {
+                        Some(instance) => format!("enum_{}", instance),
+                        None => format!("enum_{}", actual_enum_name),
+                    };
+
                     let tag_local_id = self.next_local_id;
                     self.next_local_id += 1;
                     mir.add_local(self.semantic.number_type(), Mutability::Immutable, None);
@@ -7161,12 +8024,17 @@ impl<'a> AstToMir<'a> {
                                 result_ty: self.semantic.number_type(),
                                 object: val_op.clone(),
                                 field: "tag".to_string(),
-                                struct_type: format!("enum_{}", actual_enum_name),
+                                struct_type: aggregate_struct_type,
                             },
                         ));
                     }
 
-                    let mut variant_discriminant = 0;
+                    // AO-LEGACY-MATCH-BUILTIN-DISCRIMINANT-01: a builtin family
+                    // has no user enum entry to read a discriminant from, and
+                    // its tags are fixed by the constructors.
+                    let mut variant_discriminant =
+                        Self::builtin_variant_discriminant(&actual_enum_name, variant)
+                            .unwrap_or(0);
                     if let Some(type_id) = self.lookup_by_name(&actual_enum_name) {
                         if let Some(ShahinType::Enum(_, variants)) = self.type_of(type_id) {
                             for v in variants.iter() {
@@ -7197,6 +8065,36 @@ impl<'a> AstToMir<'a> {
                 } => {
                     let actual_enum_name = enum_name.clone();
 
+                    // AO-LEGACY-MATCH-BUILTIN-INSTANCE-01: address the
+                    // scrutinee through its CONCRETE instance, exactly as the
+                    // constructor wrote it. A bare `enum_خيار` resolves to the
+                    // `{ i64, i64 }` tagged fallback, so the tag read lands on
+                    // the payload (`{ payload, i1 tag }`) and no arm matches.
+                    let aggregate_struct_type = match &scrutinee_builtin_instance {
+                        Some(instance) => format!("enum_{}", instance),
+                        None => format!("enum_{}", actual_enum_name),
+                    };
+
+                    let mut variant_discriminant =
+                        Self::builtin_variant_discriminant(&actual_enum_name, variant)
+                            .unwrap_or(0);
+                    if let Some(type_id) = self.lookup_by_name(&actual_enum_name) {
+                        if let Some(ShahinType::Enum(_, variants)) = self.type_of(type_id) {
+                            for v in variants.iter() {
+                                if v.name == *variant {
+                                    variant_discriminant = v.discriminant;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    // The builtin payload slot follows the constructor's rule:
+                    // بعض/نجاح write slot 0, فشل writes slot 1, and the variant
+                    // discriminant numbers them in the same order.
+                    let builtin_payload_slot = scrutinee_builtin_instance
+                        .as_ref()
+                        .map(|_| variant_discriminant.max(0) as usize);
+
                     // Extract tag
                     let tag_local_id = self.next_local_id;
                     self.next_local_id += 1;
@@ -7210,41 +8108,34 @@ impl<'a> AstToMir<'a> {
                                 result_ty: self.semantic.number_type(),
                                 object: val_op.clone(),
                                 field: "tag".to_string(),
-                                struct_type: format!("enum_{}", actual_enum_name),
+                                struct_type: aggregate_struct_type.clone(),
                             },
                         ));
                     }
 
-                    let mut variant_discriminant = 0;
-                    if let Some(type_id) = self.lookup_by_name(&actual_enum_name) {
-                        if let Some(ShahinType::Enum(_, variants)) = self.type_of(type_id) {
-                            for v in variants.iter() {
-                                if v.name == *variant {
-                                    variant_discriminant = v.discriminant;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    // Bind the payload (Simplified: single payload field `data`)
+                    // Bind the payload
                     if !bindings.is_empty() {
                         let binding_name = bindings[0].clone();
                         let payload_local_id = self.next_local_id;
                         self.next_local_id += 1;
 
-                        // Look up the actual type of the payload instead of hardcoding Number
-                        let mut payload_shahin_ty = ShahinType::Number;
-                        if let Some(type_id) = self.lookup_by_name(&actual_enum_name) {
-                            if let Some(ShahinType::Enum(_, variants)) = self.type_of(type_id) {
-                                for v in variants {
-                                    if v.name == *variant && !v.fields.is_empty() {
-                                        payload_shahin_ty = v.fields[0].1.clone();
-                                        break;
-                                    }
+                        // AO-LEGACY-MATCH-PAYLOAD-TYPE-01: a builtin instance
+                        // names its payload slot; the old fallback read the
+                        // `tag` field into the binding and typed it Number, so a
+                        // `نص` payload was printed as an address.
+                        let builtin_payload_ty = builtin_payload_slot.and_then(|slot| {
+                            match (&scrutinee_value_ty, slot) {
+                                (Some(ShahinType::Optional(inner)), 0) => {
+                                    Some((**inner).clone())
                                 }
+                                (Some(ShahinType::Generic(_, params)), slot) => {
+                                    params.get(slot).cloned()
+                                }
+                                _ => None,
                             }
-                        }
+                        });
+                        let payload_shahin_ty =
+                            builtin_payload_ty.clone().unwrap_or(ShahinType::Number);
 
                         let payload_type_id = self.intern_type(payload_shahin_ty);
                         mir.add_local(
@@ -7254,6 +8145,11 @@ impl<'a> AstToMir<'a> {
                         );
                         self.define_var(binding_name.clone(), payload_local_id);
 
+                        let payload_field = match builtin_payload_slot {
+                            Some(slot) => format!("data{}", slot),
+                            None => "tag".to_string(),
+                        };
+
                         let payload_place = Place::local_only(payload_local_id);
                         // Add extraction in the matching block (ideally should be in arm_body_block to not extract if false, but doing it before conditional is okay for simple cases)
                         if let Some(b) = mir.blocks.get_mut(current_eval_block) {
@@ -7262,8 +8158,8 @@ impl<'a> AstToMir<'a> {
                                 Rvalue::FieldAccess {
                                     result_ty: payload_type_id,
                                     object: val_op.clone(),
-                                    field: "tag".to_string(),
-                                    struct_type: format!("enum_{}", actual_enum_name),
+                                    field: payload_field,
+                                    struct_type: aggregate_struct_type,
                                 },
                             ));
                         }
@@ -7309,7 +8205,27 @@ impl<'a> AstToMir<'a> {
         }
 
         if let Some(b) = mir.blocks.get_mut(current_eval_block) {
-            b.terminator = Terminator::Goto(merge_block);
+            b.terminator = if arms_exhaustive {
+                Terminator::Unreachable
+            } else {
+                Terminator::Goto(merge_block)
+            };
+        }
+
+        // AO-MATCH-SCRUTINEE-TEMP-LEAK-01: the scrutinee temporary dies when the
+        // match value is produced. A `Move` out of it (recorded in
+        // `moved_locals`) or a destruction already scheduled elsewhere
+        // (`scope_dropped`) keeps the sweep's hands off it.
+        if let Some(temp_local) = scrutinee_owned_temp.filter(|local| {
+            !self.moved_locals.contains(local) && !self.scope_dropped.contains(local)
+        }) {
+            if let Some(b) = mir.blocks.get_mut(merge_block) {
+                b.push_instruction(Instruction::Drop(
+                    Place::local_only(temp_local),
+                    crate::mir::DROP_ID_UNASSIGNED,
+                ));
+            }
+            self.scope_dropped.insert(temp_local);
         }
 
         (Operand::Copy(var_type, result_place), merge_block)
@@ -7359,58 +8275,445 @@ impl<'a> AstToMir<'a> {
         exit_block
     }
 
+    /// Lower a builtin Option/Result constructor to the ONE canonical tagged
+    /// aggregate (`enum_<instance>`) that `mir_to_ir` resolves for both the
+    /// value and its `tag` / `data<N>` projections.
+    ///
+    /// `slot_count` is the instance's declared payload slot count (1 for
+    /// `خيار<T>`, 2 for `نتيجه<T, E>`), `first_slot` the slot the first payload
+    /// occupies (`نجاح` → 0, `فشل` → 1), and every other slot is zeroed so no
+    /// arm can observe uninitialised memory.
+    #[allow(clippy::too_many_arguments)]
+    fn lower_builtin_enum_value(
+        &mut self,
+        instance_name: &str,
+        slot_count: usize,
+        discriminant: i64,
+        first_slot: usize,
+        payloads: Vec<Operand>,
+        result_ty: TypeId,
+        mir: &mut MirFunction,
+        block: BlockId,
+        dest: Option<Place>,
+    ) -> (Operand, BlockId) {
+        let num_tid = self.semantic.number_type();
+
+        // A binding's own slot is used when the caller offered one: the
+        // aggregate is then BUILT there and the binding is its only owner (no
+        // temporary to copy out of and nothing to retire). `mir_to_ir` stores
+        // struct constructs to their destination in place.
+        let place = match dest {
+            Some(place) if place.is_simple() => place,
+            _ => {
+                let local_id = self.next_local_id;
+                self.next_local_id += 1;
+                mir.add_local(result_ty, Mutability::Immutable, None);
+                Place::local_only(local_id)
+            }
+        };
+
+        let mut fields: Vec<(String, Operand)> = vec![(
+            "tag".to_string(),
+            Operand::Constant(num_tid, Constant::Int(discriminant)),
+        )];
+        for slot in 0..slot_count {
+            let operand = if slot >= first_slot {
+                payloads.get(slot - first_slot).cloned()
+            } else {
+                None
+            }
+            .unwrap_or(Operand::Constant(num_tid, Constant::Int(0)));
+            fields.push((format!("data{}", slot), operand));
+        }
+
+        if let Some(b) = mir.blocks.get_mut(block) {
+            b.push_instruction(Instruction::Assign(
+                place.clone(),
+                Rvalue::StructConstruct {
+                    result_ty,
+                    struct_type: format!("enum_{}", instance_name),
+                    fields,
+                },
+            ));
+        }
+
+        (Operand::Copy(result_ty, place), block)
+    }
+
+    /// Lower a builtin Option constructor (`بعض(ق)` / `لا_شيء`) to the ONE
+    /// canonical tagged aggregate that `mir_to_ir` resolves for both the value
+    /// and its `tag` / `data0` projections.
+    ///
+    /// Instance precedence, mirroring the arena route (`option_instance_name`):
+    /// the binding's declared type (the destination hint), then the payload's
+    /// own type, then the enclosing function's declared return type. Anything
+    /// else fails closed: the canonical layout's width comes from the instance,
+    /// so guessing one writes a layout that disagrees with the declared type.
+    fn lower_builtin_option_ctor(
+        &mut self,
+        payload: Option<&dyn Expression>,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        let discarded = |this: &mut Self| {
+            (
+                Operand::Constant(this.semantic.number_type(), Constant::Int(0)),
+                block,
+            )
+        };
+
+        // Take the binding hint unconditionally: a nested constructor in the
+        // payload must not inherit the outer binding's slot.
+        let hinted = self.call_dest_hint.take();
+        let hint_ty = hinted
+            .as_ref()
+            .and_then(|place| {
+                place
+                    .is_simple()
+                    .then(|| {
+                        mir.locals
+                            .get(place.local())
+                            .and_then(|decl| self.type_of(decl.ty))
+                    })
+                    .flatten()
+            })
+            .or_else(|| self.assign_type_hint.clone());
+        let hint_instance = hint_ty
+            .as_ref()
+            .and_then(|ty| self.builtin_enum_instance_name_of(ty));
+        if hinted.is_some() && hint_instance.is_none() {
+            self.emit_unsupported_option_instance(
+                "بعض/لا_شيء مربوطة بنوع مُعلن",
+                "نوع الربط المُعلن ليس خياراً/نتيجةً بحمولة قابلة للحل",
+            );
+            return discarded(self);
+        }
+
+        let mut cur_block = block;
+        let mut payloads: Vec<Operand> = Vec::new();
+        let mut payload_ty = None;
+        if let Some(p) = payload {
+            let (op, nb) = self.lower_consuming_expression(p, mir, cur_block, false);
+            cur_block = nb;
+            payload_ty = self.operand_shahin_type(&op);
+            payloads.push(op);
+        }
+
+        let resolved: Option<(TypeId, String)> = match (hint_ty, hint_instance) {
+            (Some(ty), Some(inst)) => Some((self.intern_type(ty), inst)),
+            _ => {
+                if let Some(pt) = payload_ty {
+                    let ty = ShahinType::Optional(Box::new(pt));
+                    self.builtin_enum_instance_name_of(&ty)
+                        .map(|inst| (self.intern_type(ty.clone()), inst))
+                } else {
+                    // `لا_شيء` with no binding type: the enclosing function's
+                    // declared return type is the only place the payload is known.
+                    mir.return_type.and_then(|rt| {
+                        self.type_of(rt).and_then(|ty| {
+                            self.builtin_enum_instance_name_of(&ty)
+                                .map(|inst| (rt, inst))
+                        })
+                    })
+                }
+            }
+        };
+
+        let Some((result_ty, instance)) = resolved else {
+            self.emit_unsupported_option_instance(
+                "بعض/لا_شيء",
+                "لا نوع ربط ولا حمولة ولا نوع إرجاع يحسم نسخة خيار/نتيجة",
+            );
+            return discarded(self);
+        };
+
+        let discriminant = if payload.is_some() { 0 } else { 1 };
+        self.lower_builtin_enum_value(
+            &instance,
+            1,
+            discriminant,
+            0,
+            payloads,
+            result_ty,
+            mir,
+            cur_block,
+            hinted,
+        )
+    }
+
+    /// Lower `نجاح(ق)` / `فشل(خ)` to the canonical `enum_نتيجه<…>` aggregate.
+    ///
+    /// Unlike `بعض`, a Result carries TWO slot types and a single argument
+    /// names only one of them, so the instance can only come from a declared
+    /// type: the binding's (destination hint) or the enclosing function's
+    /// return. With neither, lowering fails closed instead of guessing `E`.
+    fn lower_builtin_result_ctor(
+        &mut self,
+        first_slot: usize,
+        discriminant: i64,
+        arguments: &[Box<dyn Expression>],
+        dest: Option<Place>,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        let fail = |this: &mut Self, why: &str| {
+            this.emit_unsupported_option_instance("نجاح/فشل", why);
+            (
+                Operand::Constant(this.semantic.number_type(), Constant::Int(0)),
+                block,
+            )
+        };
+
+        if arguments.len() != 1 {
+            return fail(self, "إنشاء النتيجة يتطلب وسيطاً واحداً");
+        }
+
+        let dest_ty = dest
+            .as_ref()
+            .filter(|place| place.is_simple())
+            .and_then(|place| {
+                mir.locals
+                    .get(place.local())
+                    .and_then(|decl| self.type_of(decl.ty))
+            });
+        let declared = dest_ty
+            .filter(|ty| self.builtin_enum_instance_name_of(ty).is_some())
+            .or_else(|| {
+                self.assign_type_hint
+                    .clone()
+                    .filter(|ty| self.builtin_enum_instance_name_of(ty).is_some())
+            })
+            .or_else(|| {
+                mir.return_type
+                    .and_then(|rt| self.type_of(rt))
+                    .filter(|ty| self.builtin_enum_instance_name_of(ty).is_some())
+            });
+        let Some(declared_ty) = declared else {
+            return fail(self, "لا نوع ربط ولا نوع إرجاع يحسم نوع الخطأ في النتيجة");
+        };
+        let Some(instance) = self.builtin_enum_instance_name_of(&declared_ty) else {
+            return fail(self, "نوع النتيجة المُعلن غير قابل للحل");
+        };
+        let result_ty = self.intern_type(declared_ty);
+
+        let (payload_op, cur_block) =
+            self.lower_consuming_expression(arguments[0].as_ref(), mir, block, false);
+        self.lower_builtin_enum_value(
+            &instance,
+            2,
+            discriminant,
+            first_slot,
+            vec![payload_op],
+            result_ty,
+            mir,
+            cur_block,
+            dest,
+        )
+    }
+
+    /// The payload type of a builtin Option/Result aggregate, or `None` when
+    /// `ty` is neither. Optional yields its single payload; Result yields the
+    /// Ok payload, which is the value an `اذا دع` binding narrows to on both
+    /// routes (the analyzer registers `Result(ok, _) => ok`).
+    fn builtin_payload_type_of(&self, ty: &ShahinType) -> Option<ShahinType> {
+        match ty {
+            ShahinType::Optional(inner) => Some((**inner).clone()),
+            ShahinType::Generic(name, params) => {
+                let base = crate::trait_checker::normalize_arabic_name(name);
+                match (base.as_str(), params.len()) {
+                    ("خيار" | "اختياري" | "option" | "Optional", 1) => Some(params[0].clone()),
+                    ("نتيجه" | "نتيجة" | "result" | "Result", 2) => Some(params[0].clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Lower `اذا دع نمط = قيمة { … } [والا …]`.
+    ///
+    /// The consequence only runs when the canonical tag says the payload is
+    /// present (`بعض`/`نجاح` = 0), and inside it the binding names a NARROWED
+    /// payload (`data0`), never the whole aggregate. Before this, the arm ran
+    /// unconditionally against a `Unknown`-typed copy of the initializer: the
+    /// `والا` branch also ran, the narrowed value was never bound, and the
+    /// aggregate's owned payload was dropped nowhere (the measured
+    /// `OGA-DROP-MISSING-DROP` on every Option-returning function).
     fn lower_if_let_expression(
         &mut self,
         if_let_expr: &IfLetExpression,
         mir: &mut MirFunction,
         block: BlockId,
     ) -> (Operand, BlockId) {
-        // For now, we implement a simple version:
-        // 1. Evaluate the initializer
-        // 2. Create a new local variable for the binding
-        // 3. Execute the consequence block
-
-        // Lower the initializer expression
         let (init_op, init_block) =
             self.lower_expression(if_let_expr.initializer.as_ref(), mir, block);
 
-        // Create a local variable for the binding
-        let local_id = self.next_local_id;
-        self.next_local_id += 1;
-        let var_type = self.semantic.unknown_type();
-        mir.add_local(var_type, Mutability::Mutable, None);
+        // Only a binding pattern can be served: any other pattern needs a
+        // narrowing rule this lowering does not implement. Fail closed rather
+        // than run the arm with the wrong subject.
+        let binding = match &if_let_expr.pattern {
+            Pattern::Binding(name) => name.clone(),
+            _ => {
+                use crate::diagnostic::{error_codes, DiagnosticBuilder};
+                let diagnostic = DiagnosticBuilder::new(
+                    error_codes::MIR_UNSUPPORTED_IF_LET_PATTERN,
+                    "AO-LEGACY-IFLET-PATTERN-UNSUPPORTED-01: نمط `اذا دع` غير مدعوم — \
+                     الإنزال مُغلق ولم يُولَّد أي أثر"
+                        .to_string(),
+                )
+                .with_note(
+                    "المسار الافتراضي ينزل `اذا دع اسم = …` فقط؛ الأنماط المركّبة تتطلب قاعدة \
+                     تضييق غير منفّذة هنا، وتشغيل الفرع بموضوع خاطئ أسوأ من الرفض.",
+                )
+                .build();
+                self.diagnostics.emit_fatal(diagnostic);
+                return (
+                    Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
+                    init_block,
+                );
+            }
+        };
 
-        // Define the variable in our local scope
-        if let Pattern::Binding(name) = &if_let_expr.pattern {
-            self.define_var(name.clone(), local_id);
-        }
-
-        // Assign the initializer to the local variable
-        let place = Place::local_only(local_id);
-        if let Some(b) = mir.blocks.get_mut(init_block) {
-            b.push_instruction(Instruction::Assign(
-                place.clone(),
-                Rvalue::Use(var_type, init_op.clone()),
-            ));
-        }
-
-        // Lower the consequence block
-        let (_, cons_block) = self.lower_block_statement(&if_let_expr.consequence, mir, init_block);
-
-        // Handle else branch if present
-        if let Some(alt) = &if_let_expr.alternative {
-            // For now, just analyze the else block without the binding
-            // A proper implementation would handle the else case properly
-            let alt_block = self.lower_statement(alt.as_ref(), mir, cons_block);
+        let Some(init_ty) = self.operand_shahin_type(&init_op) else {
+            self.emit_unsupported_option_instance(
+                "اذا دع",
+                "نوع القيمة المفحوصة غير معروف فلا نسخة خيار/نتيجة تُحلّ",
+            );
             return (
                 Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
-                alt_block,
+                init_block,
             );
+        };
+        let (Some(instance), Some(payload_shahin)) = (
+            self.builtin_enum_instance_name_of(&init_ty),
+            self.builtin_payload_type_of(&init_ty),
+        ) else {
+            self.emit_unsupported_option_instance(
+                "اذا دع",
+                "القيمة المفحوصة ليست خياراً/نتيجةً بحمولة قابلة للحل",
+            );
+            return (
+                Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
+                init_block,
+            );
+        };
+
+        let num_tid = self.semantic.number_type();
+        let enum_struct_type = format!("enum_{}", instance);
+        let moved_before_iflet = self.definitely_moved_locals.clone();
+
+        let then_block = mir.add_block();
+        let else_block = mir.add_block();
+        let merge_block = mir.add_block();
+
+        // The tag is read through a fresh integer temporary, exactly like the
+        // arena route: a `Move` of the aggregate here would create a
+        // carrier-less ownership event on the scrutinee.
+        let tag_local = self.next_local_id;
+        self.next_local_id += 1;
+        mir.add_local(num_tid, Mutability::Immutable, None);
+        let tag_place = Place::local_only(tag_local);
+        if let Some(b) = mir.blocks.get_mut(init_block) {
+            b.push_instruction(Instruction::Assign(
+                tag_place.clone(),
+                Rvalue::FieldAccess {
+                    result_ty: num_tid,
+                    object: init_op.clone(),
+                    field: "tag".to_string(),
+                    struct_type: enum_struct_type.clone(),
+                },
+            ));
+            b.terminator = Terminator::SwitchInt {
+                discr: Operand::Copy(num_tid, tag_place),
+                targets: vec![(0, then_block)],
+                otherwise: else_block,
+            };
         }
 
+        // ---- القسم الموجب: ربط الاسم بالحمولة المضيَّقة ----
+        self.enter_scope();
+        let payload_tid = self.intern_type(payload_shahin);
+        let payload_local = self.next_local_id;
+        self.next_local_id += 1;
+        mir.add_local(payload_tid, Mutability::Immutable, None);
+        let payload_place = Place::local_only(payload_local);
+        if let Some(b) = mir.blocks.get_mut(then_block) {
+            b.push_instruction(Instruction::Assign(
+                payload_place.clone(),
+                Rvalue::FieldAccess {
+                    result_ty: payload_tid,
+                    object: init_op,
+                    field: "data0".to_string(),
+                    struct_type: enum_struct_type.clone(),
+                },
+            ));
+        }
+        self.define_var(binding, payload_local);
+
+        let (_, then_end) = self.lower_block_statement(&if_let_expr.consequence, mir, then_block);
+        let then_terminated = self.last_block_terminated;
+        let moved_after_then = self.definitely_moved_locals.clone();
+        if !then_terminated {
+            // The narrowed value dies with the arm when the body did not move it
+            // on. `scope_dropped` keeps the enclosing block's sweep (and the
+            // function cleanup) from destroying it a second time.
+            if self.needs_drop(payload_local, mir)
+                && !self.moved_locals.contains(&payload_local)
+            {
+                if let Some(b) = mir.blocks.get_mut(then_end) {
+                    b.push_instruction(Instruction::Drop(
+                        Place::local_only(payload_local),
+                        crate::mir::DROP_ID_UNASSIGNED,
+                    ));
+                }
+                self.scope_dropped.insert(payload_local);
+            }
+            if let Some(b) = mir.blocks.get_mut(then_end) {
+                b.terminator = Terminator::Goto(merge_block);
+            }
+        }
+        self.exit_scope();
+
+        // ---- قسم `والا` (أو السقوط المباشر إلى الدمج) ----
+        self.definitely_moved_locals = moved_before_iflet.clone();
+        let else_terminated = if let Some(alt) = &if_let_expr.alternative {
+            let (_, else_end, terminated) =
+                if let Some(block_stmt) = alt.as_any().downcast_ref::<BlockStatement>() {
+                    let (_, end) = self.lower_block_statement(block_stmt, mir, else_block);
+                    ((), end, self.last_block_terminated)
+                } else {
+                    let end = self.lower_statement(alt.as_ref(), mir, else_block);
+                    ((), end, self.last_block_terminated)
+                };
+            if !terminated {
+                if let Some(b) = mir.blocks.get_mut(else_end) {
+                    b.terminator = Terminator::Goto(merge_block);
+                }
+            }
+            terminated
+        } else {
+            if let Some(b) = mir.blocks.get_mut(else_block) {
+                b.terminator = Terminator::Goto(merge_block);
+            }
+            false
+        };
+
+        let moved_after_else = self.definitely_moved_locals.clone();
+        self.definitely_moved_locals = match (then_terminated, else_terminated) {
+            (false, false) => moved_after_then
+                .intersection(&moved_after_else)
+                .copied()
+                .collect(),
+            (false, true) => moved_after_then,
+            (true, false) => moved_after_else,
+            (true, true) => moved_before_iflet,
+        };
+
+        // A fallthrough expression: it continues at the merge block.
+        self.last_block_terminated = false;
         (
             Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
-            cons_block,
+            merge_block,
         )
     }
 
@@ -7812,6 +9115,7 @@ impl<'a> AstToMir<'a> {
                 StoreTarget::Place {
                     place: Place::local_only(local),
                     ty,
+                    origin: None,
                 },
             ));
         }
@@ -7829,12 +9133,15 @@ impl<'a> AstToMir<'a> {
             let (mut block, base) = self.resolve_store_target(index.left.as_ref(), mir, block)?;
             let (index_op, next) = self.lower_expression(index.index.as_ref(), mir, block);
             block = next;
-            let (array, base_ty) = match base {
-                StoreTarget::Place { place, ty } => (Operand::Copy(ty, place), ty),
+            let (array, base_ty, container_is_addressable) = match base {
+                StoreTarget::Place { place, ty, .. } => {
+                    (Operand::Copy(ty, place), ty, true)
+                }
                 StoreTarget::Element {
                     array,
                     index: outer_index,
                     ty,
+                    ..
                 } => {
                     // The outer slot holds a nested array descriptor. Read the
                     // descriptor out of the slot first; its elements are then
@@ -7851,7 +9158,9 @@ impl<'a> AstToMir<'a> {
                         block,
                     );
                     block = next;
-                    (handle, ty)
+                    // The container is an intermediate handle, not a frame
+                    // place: outside the direct-container shadow slice.
+                    (handle, ty, false)
                 }
             };
             let elem_ty = self.array_element_type_of(base_ty)?;
@@ -7861,15 +9170,21 @@ impl<'a> AstToMir<'a> {
                     array,
                     index: index_op,
                     ty: elem_ty,
+                    container_is_addressable,
                 },
             ));
         }
 
         if let Some(field) = any.downcast_ref::<FieldAccess>() {
             let (mut block, base) = self.resolve_store_target(field.object.as_ref(), mir, block)?;
-            let (place, object_ty) = match base {
-                StoreTarget::Place { place, ty } => (place, ty),
-                StoreTarget::Element { array, index, ty } => {
+            let (place, object_ty, origin) = match base {
+                StoreTarget::Place { place, ty, origin } => (place, ty, origin),
+                StoreTarget::Element {
+                    array,
+                    index,
+                    ty,
+                    container_is_addressable,
+                } => {
                     let mut element = self.type_of(ty)?;
                     while let ShahinType::Pointer(inner) | ShahinType::Ref(inner, _) = element {
                         element = *inner;
@@ -7889,19 +9204,31 @@ impl<'a> AstToMir<'a> {
                     } else {
                         "shahin_array_element_box"
                     };
+                    let producer_block = block;
+                    let container_operand = array;
+                    let index_operand = index;
                     let (handle, after) = self.emit_element_runtime_call(
                         symbol,
-                        vec![array, index],
+                        vec![container_operand.clone(), index_operand.clone()],
                         ptr_ty,
                         mir,
                         block,
                     );
                     block = after;
-                    let local = match handle {
+                    let local = match &handle {
                         Operand::Copy(_, place) => place.local(),
                         _ => return None,
                     };
-                    (Place::local_only(local), ptr_ty)
+                    let origin = ProjectedStoreOrigin {
+                        producer_symbol: symbol,
+                        container: container_operand,
+                        container_is_addressable,
+                        index: index_operand,
+                        handle_local: local,
+                        producer_block,
+                        chain_note: None,
+                    };
+                    (Place::local_only(local), ptr_ty, Some(origin))
                 }
             };
             let (field_idx, field_ty) =
@@ -7915,6 +9242,7 @@ impl<'a> AstToMir<'a> {
                 StoreTarget::Place {
                     place,
                     ty: field_ty,
+                    origin,
                 },
             ));
         }
@@ -7934,12 +9262,31 @@ impl<'a> AstToMir<'a> {
     ) -> Option<(BlockId, StoreTarget)> {
         let (block, target) = self.resolve_store_target(inner, mir, block)?;
         match target {
-            StoreTarget::Place { mut place, ty } => {
+            StoreTarget::Place {
+                mut place,
+                ty,
+                mut origin,
+            } => {
                 if let Place::Local { projection, .. } = &mut place {
                     projection.push(Projection::Deref);
                 }
+                // SRP-01 Option A: a dereference folded into an element-handle
+                // destination is outside the shadow slice. The record stays
+                // (the write must not be silently absent) with an explicit
+                // note the shadow reporter surfaces as unavailable.
+                if let Some(origin) = origin.as_mut() {
+                    origin.chain_note =
+                        Some("deref-folded-into-element-destination".to_string());
+                }
                 let pointee = self.pointee_type_of(ty)?;
-                Some((block, StoreTarget::Place { place, ty: pointee }))
+                Some((
+                    block,
+                    StoreTarget::Place {
+                        place,
+                        ty: pointee,
+                        origin,
+                    },
+                ))
             }
             StoreTarget::Element { .. } => None,
         }
@@ -8045,13 +9392,21 @@ impl<'a> AstToMir<'a> {
         // element, release the slot it replaces).
         if infix.operator == "=" && Self::store_target_contains_index(infix.left.as_ref()) {
             match self.resolve_store_target(infix.left.as_ref(), mir, block) {
-                Some((b1, StoreTarget::Place { place, ty })) => {
+                Some((
+                    b1,
+                    StoreTarget::Place {
+                        place,
+                        ty,
+                        origin,
+                    },
+                )) => {
                     return self.lower_projected_field_store(
                         place,
                         ty,
                         infix.right.as_ref(),
                         mir,
                         b1,
+                        origin,
                     );
                 }
                 Some((
@@ -8060,9 +9415,20 @@ impl<'a> AstToMir<'a> {
                         array,
                         index,
                         ty: _,
+                        ..
                     },
                 )) => {
                     let (value_op, b2) = self.lower_expression(infix.right.as_ref(), mir, b1);
+                    let array_place = match &array {
+                        Operand::Copy(_, place) | Operand::Move(_, place) => Some(place.clone()),
+                        Operand::Constant(_, _) => None,
+                    };
+                    mir.element_store_facts
+                        .push(crate::mir::MirElementStoreFact {
+                            array_place,
+                            mutation: crate::mir::MirElementMutation::Set(index.clone()),
+                            block: b2,
+                        });
                     let next = mir.add_block();
                     if let Some(b) = mir.blocks.get_mut(b2) {
                         b.terminator = Terminator::Call {
@@ -8164,12 +9530,14 @@ impl<'a> AstToMir<'a> {
                         self.resolve_lvalue_place(infix.left.as_ref(), mir)
                     {
                         if matches!(dest_place.projection().last(), Some(Projection::Field(_))) {
+                            self.record_projected_ref_store_fact(&dest_place, mir, block);
                             return self.lower_projected_field_store(
                                 dest_place,
                                 field_ty,
                                 infix.right.as_ref(),
                                 mir,
                                 block,
+                                None,
                             );
                         }
                     }
@@ -8203,12 +9571,14 @@ impl<'a> AstToMir<'a> {
                                         local: base_local,
                                         projection: vec![Projection::Field(field_idx as u32)],
                                     };
+                                    self.record_projected_ref_store_fact(&field_place, mir, block);
                                     return self.lower_projected_field_store(
                                         field_place,
                                         field_ty,
                                         infix.right.as_ref(),
                                         mir,
                                         block,
+                                        None,
                                     );
                                 }
                             }
@@ -8232,6 +9602,21 @@ impl<'a> AstToMir<'a> {
         let (left_op, b1) = self.lower_expression(infix.left.as_ref(), mir, block);
         let rhs_move_record_start = mir.move_records.len();
         let first_rhs_temp = self.next_local_id;
+        // `AO-LEGACY-OPTION-CTOR-IFLET-01` (assignment host): the destination
+        // binding's declared type is the only declared-type source for a
+        // right-hand side that carries no annotation of its own (`ر = فشل("…")`).
+        // Publish it for exactly the duration of the right-hand side.
+        if infix.operator == "=" {
+            if let Operand::Copy(_, place) | Operand::Move(_, place) = &left_op {
+                if place.is_simple() {
+                    self.assign_type_hint = mir
+                        .locals
+                        .get(place.local())
+                        .and_then(|decl| self.type_of(decl.ty))
+                        .filter(|ty| self.builtin_enum_instance_name_of(ty).is_some());
+                }
+            }
+        }
         let (right_op, b2) = if infix.operator == "=" {
             // Assignment is a transfer host when the Path-B authority recorded
             // a MoveFact. Preserve that fact through the carrier; plain reads
@@ -8240,6 +9625,7 @@ impl<'a> AstToMir<'a> {
         } else {
             self.lower_expression(infix.right.as_ref(), mir, b1)
         };
+        self.assign_type_hint = None;
 
         // Handle assignment separately
         if infix.operator == "=" {
@@ -8544,6 +9930,41 @@ impl<'a> AstToMir<'a> {
         } else {
             None
         };
+
+        // `AO-LEGACY-OPTION-CTOR-IFLET-01`: `نجاح(ق)` / `فشل(خ)` are the builtin
+        // Result constructors (the legacy analyzer already types them that way).
+        // Without this arm they fell through to the ordinary call path, looked
+        // up as user functions and rejected the whole program; DEBT-E2E-08 was
+        // the measured half of that (the arena route had this arm, legacy did
+        // not). A user function with the same name still wins.
+        if closure_info.is_none() {
+            if let Some(ident) = call
+                .function
+                .as_any()
+                .downcast_ref::<crate::ast::Identifier>()
+            {
+                let result_ctor = match ident.value.as_str() {
+                    "نجاح" => Some((0usize, 0i64)),
+                    "فشل" => Some((1usize, 1i64)),
+                    _ => None,
+                };
+                if let Some((first_slot, discriminant)) = result_ctor {
+                    let ir_name = NameSanitizer::sanitize(&ident.value);
+                    let shadowed = self.function_return_types.contains_key(&ident.value)
+                        || self.function_return_types.contains_key(&ir_name);
+                    if !shadowed {
+                        return self.lower_builtin_result_ctor(
+                            first_slot,
+                            discriminant,
+                            &call.arguments,
+                            dest_hint.take(),
+                            mir,
+                            block,
+                        );
+                    }
+                }
+            }
+        }
 
         if let Some((fn_name, cap_names)) = closure_info {
             // This is a closure call - use the closure function name directly
@@ -8894,7 +10315,34 @@ impl<'a> AstToMir<'a> {
             self.type_mapping.insert(i, ct.clone());
         }
 
-        let inferred_return_type = if let Some(rt) = self.function_return_types.get(&func_name) {
+        // AO-LEGACY-GENERIC-CALL-RETURN-TYPE-01: a generic function returning
+        // a builtin `خيار<…>` / `نتيجه<…>` produces the canonical aggregate.
+        // The ladder below only knows named struct instances, so without this
+        // the destination was typed `Number` against an aggregate definition.
+        let generic_builtin_return = if concrete_types.is_empty() {
+            None
+        } else {
+            self.generic_functions
+                .get(&original_name)
+                .or_else(|| self.generic_functions.get(&sanitized_name))
+                .and_then(|gen_func| {
+                    let ret_id = gen_func.return_type.as_ref()?;
+                    let type_param_names: Vec<String> = gen_func
+                        .type_params
+                        .iter()
+                        .map(|tp| tp.name.value.clone())
+                        .collect();
+                    self.specialized_builtin_enum_return(
+                        &ret_id.value,
+                        &type_param_names,
+                        &concrete_types,
+                    )
+                })
+        };
+
+        let inferred_return_type = if let Some(builtin_ret) = generic_builtin_return {
+            builtin_ret
+        } else if let Some(rt) = self.function_return_types.get(&func_name) {
             // Now specialize the return type to resolve any generic parameters
             self.specialize_type(rt.clone(), &std::collections::HashMap::new())
         } else {
@@ -9329,6 +10777,19 @@ impl<'a> AstToMir<'a> {
                         }
                     }
                 }
+            }
+        }
+
+        if matches!(func_name.as_str(), "shahin_array_push" | "shahin_array_free") {
+            if let Some(Operand::Copy(_, array_place) | Operand::Move(_, array_place)) =
+                args.first()
+            {
+                mir.element_store_facts
+                    .push(crate::mir::MirElementStoreFact {
+                        array_place: Some(array_place.clone()),
+                        mutation: crate::mir::MirElementMutation::Structural,
+                        block: current_block,
+                    });
             }
         }
 

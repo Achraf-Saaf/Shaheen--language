@@ -2,6 +2,8 @@
 
 > هذا المجلد يحتوي على التوثيق الرسمي لمعمارية مترجم شاهين.
 
+> **رؤية المنتج الكاملة (المظلّة العليا):** [`SHAHIN — MASTER PRODUCT & ARCHITECTURE ROADMAP`](../SHAHIN-MASTER-PRODUCT-ARCHITECTURE-ROADMAP.md) — تربط الرؤية (Full-Stack، Native UI/AI، Web/Desktop/Mobile، التكامل العالمي) بالقرارات الهندسية المقاسة وتتبع المهام؛ ليست تصريح تنفيذ.
+
 ## الهيكل
 
 ```

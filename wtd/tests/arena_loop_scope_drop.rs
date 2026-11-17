@@ -216,8 +216,13 @@ fn projected_owner_return_is_gate_clean() {
         .and_then(|tail| tail.split_whitespace().next())
         .and_then(|value| value.parse::<usize>().ok())
         .expect("gate report must expose the checked drop-site count");
+    // #29-A builds a struct literal directly in the binding's slot, so the
+    // whole-struct temporary (and its redundant drop site) no longer exists;
+    // the sibling field's own drop site is still scheduled — verified in the
+    // dumped MIR as `Drop(local, projection=[Field(1)])`. Four sites is the
+    // same ownership evidence with one fewer redundant temp.
     assert!(
-        drop_sites >= 5,
+        drop_sites >= 4,
         "the two-field escape case must retain the sibling field's drop site: {diagnostics}"
     );
 

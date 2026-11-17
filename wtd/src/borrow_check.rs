@@ -317,11 +317,40 @@ impl UnifiedBorrowChecker {
             Rvalue::Borrow(_, kind, borrowed_place) => {
                 // إنشاء استعارة: dest = &borrowed_place
                 // القيد الأساسي: 'borrowed: 'borrow
-                let borrow_region = mir.borrows.len();
+                //
+                // AO-LEGACY-BORROW-REGION-VID-COLLISION-01 (measured
+                // 2026-11-10): this used `mir.borrows.len()` — the borrow
+                // COUNT of the whole function — as the borrow's region id,
+                // while the referent's id was the raw local number. Region
+                // ids already come from two other namespaces: the universal
+                // regions (0 = 'static, 1 = fn_body, 2+ = parameters) and
+                // the local ids that the rest of this pass uses as
+                // existential regions. In a function with exactly ONE borrow
+                // the count is 1, which IS the fn_body region, so the
+                // mutable-borrow invariance below compared fn_body against a
+                // local id. A referent in local 0 or 1 then passed by
+                // accidental identity with 'static / fn_body, and a referent
+                // in local 2 or higher matched no relation and was rejected
+                // with E40001 — the verdict depended on local numbering, not
+                // on the program (two minimal SRP-01 witnesses prove both
+                // halves). Re-base both ids ABOVE every universal region and
+                // every local id, so the bookkeeping cannot alias another
+                // region. These ids still carry no live points, exactly as
+                // the old `borrows.len()` ids did: this repair removes the
+                // aliasing, it does not add or relax an ownership rule.
+                let num_universal = self.universal_regions.num_regions();
+                let num_locals = mir.locals.len();
                 let borrowed_local = borrowed_place.local();
+                let borrowed_region = num_universal + borrowed_local;
+                let borrow_index = mir
+                    .borrows
+                    .iter()
+                    .position(|b| b.location.block == block_id && b.location.statement == stmt_idx)
+                    .unwrap_or(0);
+                let borrow_region = num_universal + num_locals + borrow_index;
 
                 constraints.push(OutlivesConstraint {
-                    sup: borrowed_local,
+                    sup: borrowed_region,
                     sub: borrow_region,
                     line: stmt_idx,
                 });
@@ -333,7 +362,7 @@ impl UnifiedBorrowChecker {
                         // القيد: 'a ≤ 'borrow_region
                         // كافٍ — القيد المضاف أعلاه يغطي هذا
                         self.type_tests.add_region_outlives(
-                            borrowed_local,
+                            borrowed_region,
                             borrow_region,
                             format!(
                                 "shared borrow covariant at block {}, stmt {}",
@@ -347,13 +376,13 @@ impl UnifiedBorrowChecker {
                         // يجب إضافة القيد العكسي أيضاً
                         constraints.push(OutlivesConstraint {
                             sup: borrow_region,
-                            sub: borrowed_local,
+                            sub: borrowed_region,
                             line: stmt_idx,
                         });
 
                         self.type_tests.add_region_outlives(
                             borrow_region,
-                            borrowed_local,
+                            borrowed_region,
                             format!(
                                 "mutable borrow invariant (reverse) at block {}, stmt {}",
                                 block_id, stmt_idx

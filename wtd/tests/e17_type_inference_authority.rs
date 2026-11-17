@@ -67,6 +67,15 @@ fn normalize_name(n: &str) -> String {
         .collect()
 }
 
+/// Plain (non-specialized) MIR symbol the production lowerer emits for a
+/// fully-annotated function. Contract: the lexer folds Arabic spellings
+/// (mirrored here by `normalize_name`), then `arena_to_mir::lower_function`
+/// sanitizes the symbol (AO-ARENA-FN-NAME-UNSANITIZED-01 / #18) so it equals
+/// every call-site symbol and the Legacy lowerer's emission.
+fn plain_symbol(raw: &str) -> String {
+    shahin::name_sanitizer::NameSanitizer::sanitize(&normalize_name(raw))
+}
+
 // ---------------------------------------------------------------------------
 // THE gate
 // ---------------------------------------------------------------------------
@@ -291,8 +300,8 @@ fn e17_08_annotated_functions_keep_legacy_emission() {
     );
     assert!(out.errors.is_empty(), "errors: {:?}", out.errors);
     assert!(
-        out.mir_names.iter().any(|n| normalize_name(n) == "جمع"),
-        "annotated fn must be emitted under its plain name: {:?}",
+        out.mir_names.iter().any(|n| n == &plain_symbol("جمع")),
+        "annotated fn must be emitted under its plain sanitized name: {:?}",
         out.mir_names
     );
     assert!(

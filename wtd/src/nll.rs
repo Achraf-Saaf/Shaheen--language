@@ -27,6 +27,8 @@ pub struct NllAnalyzer {
     /// Map from local ID to its storage live/dead locations
     storage_live: HashMap<LocalId, Location>,
     storage_dead: HashMap<LocalId, Location>,
+    /// CFG-aware liveness at each block exit.
+    live_out: Vec<HashSet<LocalId>>,
 }
 
 impl NllAnalyzer {
@@ -41,6 +43,7 @@ impl NllAnalyzer {
             borrow_kinds: HashMap::new(),
             storage_live: HashMap::new(),
             storage_dead: HashMap::new(),
+            live_out: Vec::new(),
         }
     }
 
@@ -55,9 +58,11 @@ impl NllAnalyzer {
         self.borrow_kinds.clear();
         self.storage_live.clear();
         self.storage_dead.clear();
+        self.live_out.clear();
 
         // Step 1: Compute liveness using dataflow analysis
         let (_live_in, live_out) = self.compute_liveness(mir, cfg);
+        self.live_out = live_out.clone();
 
         // Step 2: Find last uses based on liveness
         self.find_last_uses_from_liveness(mir, &live_out);
@@ -686,6 +691,12 @@ impl NllAnalyzer {
     /// Get the end location of a borrow
     pub fn get_borrow_end(&self, borrow_id: BorrowId) -> Option<Location> {
         self.borrow_ends.get(&borrow_id).copied()
+    }
+
+    /// Whether a local is live after a block's terminator according to the
+    /// CFG liveness fixpoint, or `None` when the block is outside this analysis.
+    pub fn is_live_out_at(&self, local: LocalId, block: BlockId) -> Option<bool> {
+        self.live_out.get(block).map(|live| live.contains(&local))
     }
 
     /// Check if a location is after a borrow ends (for mutation permission)
@@ -2021,9 +2032,26 @@ pub fn insert_automatic_drops(
                 // A Move in a call/return transfers ownership. A Copy call
                 // argument is only a borrow/use; an owning temporary remains
                 // ours and must be destroyed on the normal return edge.
+                //
+                // AO-ARENA-LOOP-FIELD-READ-DROP-01 (#31): bind the Call's own
+                // `target` field, NOT `destination: Some((_, target))`. The
+                // continuation block exists for BOTH destination variants, so
+                // the previous pattern silently skipped VOID calls
+                // (`destination: None`, e.g. `اطبع`). A loop- or branch-carried
+                // owning temporary consumed by such a call (a `نص` field-read
+                // result) is excluded from the Arena return sweep by
+                // AO-ARENA-SWEEP-MUST-INIT-01 (the zero-iteration / sibling path
+                // never initializes it) and is not a lexical `define_var` local,
+                // so `drop_scope_locals` never sees it either. With the void arm
+                // missing here, the temporary was dropped NOWHERE and the gate
+                // soundly refused `OGA-DROP-MISSING-DROP`. `target` equals the
+                // destination tuple's block at every construction site, so this
+                // is behavior-preserving for value-returning calls and adds the
+                // missing void case. The continuation is the path-correct site:
+                // it is reached only on iterations that created the temporary.
                 if let Terminator::Call {
                     args,
-                    destination: Some((_, target)),
+                    target,
                     ..
                 } = &block.terminator
                 {
@@ -2243,6 +2271,169 @@ pub fn insert_automatic_drops(
         })
         .collect();
     mir.apply_statement_remap(&remap);
+    complete_conditional_text_move_drops(mir, semantic);
+}
+
+/// The bounded bypass repair needs a fresh, single-definition text owner, not
+/// a borrowed view or a partially owned aggregate. In particular, do not infer
+/// ownership from a shallow Copy, a pointer cast, or an unknown call result.
+/// Reassignments are excluded: the existing local-level liveness does not
+/// distinguish successive values in one slot.
+fn is_conditional_text_move_owner(
+    mir: &MirFunction,
+    semantic: &crate::semantic_arena::SemanticArena,
+    local: LocalId,
+) -> bool {
+    if local < mir.param_count
+        || !matches!(semantic.type_id_to_shahin_type_opt(mir.locals[local].ty), Some(ShahinType::Str))
+        || transfers_owned_value_into_destination(mir, semantic, local)
+        || consumed_by_consuming_allocator(mir, local)
+        || call_result_aliases_array_argument(mir, local)
+        || call_result_is_borrowed_element_handle(mir, local)
+        || mir.borrows.iter().any(|borrow| borrow.place.local() == local)
+    {
+        return false;
+    }
+    let mut definitions = 0;
+    let mut has_move = false;
+    for block in &mir.blocks {
+        for instruction in &block.instructions {
+            match instruction {
+                Instruction::Assign(dest, value) => {
+                    if dest.local() == local {
+                        if !dest.is_simple()
+                            || !matches!(value, Rvalue::Use(_, Operand::Constant(_, Constant::String(_))))
+                        {
+                            return false;
+                        }
+                        definitions += 1;
+                    }
+                    if rvalue_reads(value, local) {
+                        // Only whole transfers into another text slot. Other
+                        // uses can create aliases not represented by liveness.
+                        if !matches!(value, Rvalue::Use(_, Operand::Move(_, place))
+                            if place.is_simple() && place.local() == local)
+                            || !dest.is_simple()
+                            || !matches!(semantic.type_id_to_shahin_type_opt(mir.locals[dest.local()].ty), Some(ShahinType::Str))
+                        {
+                            return false;
+                        }
+                        has_move = true;
+                    }
+                    if let Rvalue::VirtualCall { receiver, vtable, .. } = value {
+                        if receiver.local() == local || vtable.local() == local {
+                            return false;
+                        }
+                    }
+                }
+                Instruction::Drop(place, _) if place.local() == local && !place.is_simple() => {
+                    return false;
+                }
+                _ => {}
+            }
+        }
+        if let Terminator::Call { destination: Some((place, _)), .. } = &block.terminator {
+            if place.local() == local {
+                return false;
+            }
+        }
+        if matches!(&block.terminator, Terminator::Throw { catch_local_id, .. } if *catch_local_id == local) {
+            return false;
+        }
+        if terminator_reads_local(&block.terminator, local) {
+            match &block.terminator {
+                Terminator::Call { func, args, .. } | Terminator::TailCall { func, args } => {
+                    if matches!(func, Operand::Copy(_, p) | Operand::Move(_, p) if p.local() == local) {
+                        return false;
+                    }
+                    let print = matches!(func, Operand::Constant(_, Constant::String(name)) if name == "print_str");
+                    for arg in args {
+                        match arg {
+                            Operand::Move(_, place) if place.local() == local && place.is_simple() => {
+                                has_move = true;
+                            }
+                            Operand::Copy(_, place) if place.local() == local && place.is_simple() && print => {}
+                            Operand::Copy(_, place) | Operand::Move(_, place) if place.local() == local => {
+                                return false;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Terminator::Return { value: Some(Operand::Move(_, place)) } if place.is_simple() => {
+                    has_move = true;
+                }
+                _ => return false,
+            }
+        }
+    }
+    definitions == 1 && has_move
+}
+
+/// AO-CONDITIONAL-MOVE-FALSE-PATH-LEAK-01: a last-use Move in one arm
+/// leaves no destruction on an arm that bypasses it. Complete that missing
+/// edge, using the existing liveness and MUST-initialization analyses. Do not
+/// weaken the return sweep's must-init check or invent a conditional drop at
+/// the join (where the moved source is no longer definitely initialized).
+fn complete_conditional_text_move_drops(
+    mir: &mut MirFunction,
+    semantic: &crate::semantic_arena::SemanticArena,
+) {
+    let candidates: Vec<_> = (mir.param_count..mir.locals.len())
+        .filter(|&local| is_conditional_text_move_owner(mir, semantic, local))
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    let cfg = mir.build_cfg();
+    let (live_in, _) = NllAnalyzer::new().compute_liveness(mir, &cfg);
+    let mut edges = std::collections::BTreeMap::<(BlockId, BlockId), Vec<LocalId>>::new();
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        if !matches!(block.terminator, Terminator::SwitchInt { .. }) {
+            continue;
+        }
+        let successors = cfg.successors(block_id);
+        let mixed: Vec<_> = candidates.iter().copied().filter(|local| {
+            !terminator_reads_local(&block.terminator, *local)
+                && successors.iter().any(|&target| live_in[target].contains(local))
+                && successors.iter().any(|&target| !live_in[target].contains(local))
+        }).collect();
+        if mixed.is_empty() {
+            continue;
+        }
+        let initialized = crate::ast_to_mir::definitely_initialized_locals_at_block_end(mir, block_id);
+        for local in mixed {
+            if !initialized.contains(&local) {
+                continue;
+            }
+            for &target in successors {
+                if !live_in[target].contains(&local) {
+                    edges.entry((block_id, target)).or_default().push(local);
+                }
+            }
+        }
+    }
+    for ((source, target), mut locals) in edges {
+        locals.sort_unstable_by(|a, b| b.cmp(a));
+        locals.dedup();
+        // Append only: all old instruction/terminator fact coordinates remain
+        // intact, and a shared target is untouched on every other incoming edge.
+        let cleanup = mir.add_block();
+        mir.blocks[cleanup].instructions = locals.into_iter().map(|local| {
+            Instruction::Drop(Place::local_only(local), crate::mir::DROP_ID_UNASSIGNED)
+        }).collect();
+        mir.blocks[cleanup].terminator = Terminator::Goto(target);
+        if let Terminator::SwitchInt { targets, otherwise, .. } = &mut mir.blocks[source].terminator {
+            for (_, successor) in targets {
+                if *successor == target {
+                    *successor = cleanup;
+                }
+            }
+            if *otherwise == target {
+                *otherwise = cleanup;
+            }
+        }
+    }
 }
 
 /// Does `rvalue` transfer the whole value of `local` out (a move)?
@@ -2965,6 +3156,275 @@ mod tests {
             drop2,
             move2
         );
+    }
+
+    // AO-CONDITIONAL-MOVE-FALSE-PATH-LEAK-01: the last use is a Move in
+    // one arm. Its post-Move drop is dead, but that says nothing about the
+    // allocation still owned by the arm that bypasses the Move.
+    fn conditional_move_fixture() -> (crate::semantic_arena::SemanticArena, MirFunction) {
+        let sa = crate::semantic_arena::SemanticArena::new();
+        let text = sa.string_type();
+        let mut mir = MirFunction::new();
+        mir.param_count = 1;
+        mir.add_local(sa.boolean_type(), Mutability::Immutable, Some("condition".into()));
+        mir.add_local(text, Mutability::Immutable, Some("source".into()));
+        mir.add_local(text, Mutability::Immutable, Some("destination".into()));
+        for _ in 0..3 {
+            mir.add_block();
+        }
+        mir.blocks[0].instructions = vec![
+            Instruction::StorageLive(1),
+            Instruction::Assign(
+                Place::local_only(1),
+                Rvalue::Use(text, Operand::Constant(text, Constant::String("payload".into()))),
+            ),
+        ];
+        mir.blocks[0].terminator = Terminator::SwitchInt {
+            discr: Operand::Copy(sa.boolean_type(), Place::local_only(0)),
+            targets: vec![(1, 1)],
+            otherwise: 2,
+        };
+        mir.blocks[1].instructions = vec![
+            Instruction::StorageLive(2),
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Use(text, Operand::Move(text, Place::local_only(1))),
+            ),
+            Instruction::Drop(Place::local_only(2), crate::mir::DROP_ID_UNASSIGNED),
+            Instruction::StorageDead(2),
+        ];
+        mir.blocks[1].terminator = Terminator::Goto(2);
+        mir.blocks[2].instructions = vec![Instruction::StorageDead(1)];
+        mir.blocks[2].terminator = Terminator::Return { value: None };
+        (sa, mir)
+    }
+
+    fn conditional_move_path_drops(mir: &MirFunction, take_move: bool) -> Vec<LocalId> {
+        let mut block = mir.entry;
+        let mut drops = Vec::new();
+        let mut visited = HashSet::new();
+        loop {
+            assert!(visited.insert(block), "fixture path must terminate");
+            for instruction in &mir.blocks[block].instructions {
+                if let Instruction::Drop(place, _) = instruction {
+                    assert!(place.is_simple());
+                    drops.push(place.local());
+                }
+            }
+            block = match &mir.blocks[block].terminator {
+                Terminator::SwitchInt { targets, otherwise, .. } => {
+                    if take_move { targets[0].1 } else { *otherwise }
+                }
+                Terminator::Goto(target) => *target,
+                Terminator::Return { .. } => return drops,
+                other => panic!("unexpected fixture terminator: {other:?}"),
+            };
+        }
+    }
+
+    #[test]
+    fn conditional_move_bypass_destroys_the_original_only_on_the_false_path() {
+        let (sa, mut mir) = conditional_move_fixture();
+        insert_automatic_drops(&mut mir, &sa);
+        let (_, failed) = crate::drop_elaboration::elaborate_drops_reporting_failures(
+            &mut mir, &sa, sa.boolean_type(),
+        );
+        assert!(!failed);
+        assert_eq!(conditional_move_path_drops(&mir, false), vec![1],
+            "bypassing the Move must still release the original allocation");
+        assert_eq!(conditional_move_path_drops(&mir, true), vec![2],
+            "the Move arm destroys only the destination, never the moved source");
+    }
+
+    #[test]
+    fn conditional_move_bypass_preserves_shared_target_and_fact_anchors() {
+        let (sa, mut mir) = conditional_move_fixture();
+        mir.move_records.push(MirMoveRecord {
+            place: Place::local_only(1),
+            ty: sa.string_type(),
+            location: Location { block: 1, statement: 1 },
+            terminal: false,
+            fact: Some(crate::semantic_arena::FactId(17)),
+        });
+        let instructions: Vec<_> = mir.blocks.iter().map(|b| format!("{:?}", b.instructions)).collect();
+        complete_conditional_text_move_drops(&mut mir, &sa);
+        assert_eq!(mir.blocks.len(), 4);
+        assert!(matches!(mir.blocks[0].terminator, Terminator::SwitchInt { otherwise: 3, .. }));
+        assert!(matches!(mir.blocks[1].terminator, Terminator::Goto(2)));
+        assert!(matches!(mir.blocks[3].terminator, Terminator::Goto(2)));
+        for (block, before) in instructions.iter().enumerate() {
+            assert_eq!(&format!("{:?}", mir.blocks[block].instructions), before);
+        }
+        assert_eq!(mir.move_records[0].location, Location { block: 1, statement: 1 });
+        assert_eq!(mir.move_records[0].fact, Some(crate::semantic_arena::FactId(17)));
+        assert_eq!(conditional_move_path_drops(&mir, false), vec![1]);
+        assert_eq!(conditional_move_path_drops(&mir, true), vec![2]);
+    }
+
+    #[test]
+    fn conditional_move_bypass_is_idempotent_after_elaboration() {
+        let (sa, mut mir) = conditional_move_fixture();
+        for _ in 0..2 {
+            insert_automatic_drops(&mut mir, &sa);
+            let (_, failed) = crate::drop_elaboration::elaborate_drops_reporting_failures(
+                &mut mir, &sa, sa.boolean_type(),
+            );
+            assert!(!failed);
+            assert_eq!(mir.blocks.len(), 4);
+            assert_eq!(conditional_move_path_drops(&mir, false), vec![1]);
+            assert_eq!(conditional_move_path_drops(&mir, true), vec![2]);
+        }
+    }
+
+    #[test]
+    fn conditional_move_bypass_does_not_split_two_move_arms() {
+        let (sa, mut mir) = conditional_move_fixture();
+        let second = mir.add_block();
+        mir.blocks[second].instructions = mir.blocks[1].instructions.clone();
+        mir.blocks[second].terminator = Terminator::Goto(2);
+        if let Terminator::SwitchInt { otherwise, .. } = &mut mir.blocks[0].terminator {
+            *otherwise = second;
+        }
+        assert!(is_conditional_text_move_owner(&mir, &sa, 1));
+        complete_conditional_text_move_drops(&mut mir, &sa);
+        assert_eq!(mir.blocks.len(), 4);
+        assert_eq!(conditional_move_path_drops(&mir, false), vec![2]);
+        assert_eq!(conditional_move_path_drops(&mir, true), vec![2]);
+    }
+
+    #[test]
+    fn conditional_move_bypass_does_not_destroy_before_a_join_read() {
+        let (sa, mut mir) = conditional_move_fixture();
+        let exit = mir.add_block();
+        mir.blocks[exit].terminator = Terminator::Return { value: None };
+        mir.blocks[2].instructions.clear();
+        mir.blocks[2].terminator = Terminator::Call {
+            func: Operand::Constant(sa.string_type(), Constant::String("print_str".into())),
+            args: vec![Operand::Copy(sa.string_type(), Place::local_only(1))],
+            destination: None, target: exit, unwind: exit, return_type: Some(sa.void_type()),
+        };
+        assert!(is_conditional_text_move_owner(&mir, &sa, 1));
+        complete_conditional_text_move_drops(&mut mir, &sa);
+        assert_eq!(mir.blocks.len(), 4, "the illegal join read remains for the ownership checker");
+    }
+
+    #[test]
+    fn conditional_move_bypass_requires_must_initialization() {
+        // A forward diamond with the canonical entry block 0: the source text
+        // is assigned on ONE incoming path of the fork only, so it is MaybeInit
+        // (not MUST-init) at the fork. The bypass completion must refuse to
+        // release a slot that is not definitely initialized on every path.
+        // (Entry stays 0: MirCfg's dominator intersect uses raw block ids and
+        // loops on a non-minimal entry — a separate latent defect, not this one.)
+        let (sa, mut mir) = conditional_move_fixture();
+        let text = sa.string_type();
+        let fork = mir.add_block(); // 3
+        let move_arm = mir.add_block(); // 4
+        let join = mir.add_block(); // 5
+        mir.entry = 0;
+        mir.blocks[0].instructions = vec![];
+        mir.blocks[0].terminator = Terminator::SwitchInt {
+            discr: Operand::Copy(sa.boolean_type(), Place::local_only(0)),
+            targets: vec![(1, 1)], otherwise: 2,
+        };
+        mir.blocks[1].instructions = vec![
+            Instruction::StorageLive(1),
+            Instruction::Assign(
+                Place::local_only(1),
+                Rvalue::Use(text, Operand::Constant(text, Constant::String("payload".into()))),
+            ),
+        ];
+        mir.blocks[1].terminator = Terminator::Goto(fork);
+        mir.blocks[2].instructions = vec![];
+        mir.blocks[2].terminator = Terminator::Goto(fork);
+        mir.blocks[fork].terminator = Terminator::SwitchInt {
+            discr: Operand::Copy(sa.boolean_type(), Place::local_only(0)),
+            targets: vec![(1, move_arm)], otherwise: join,
+        };
+        mir.blocks[move_arm].instructions = vec![
+            Instruction::StorageLive(2),
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Use(text, Operand::Move(text, Place::local_only(1))),
+            ),
+            Instruction::Drop(Place::local_only(2), crate::mir::DROP_ID_UNASSIGNED),
+            Instruction::StorageDead(2),
+        ];
+        mir.blocks[move_arm].terminator = Terminator::Goto(join);
+        mir.blocks[join].instructions = vec![Instruction::StorageDead(1)];
+        mir.blocks[join].terminator = Terminator::Return { value: None };
+        assert!(is_conditional_text_move_owner(&mir, &sa, 1));
+        assert!(!crate::ast_to_mir::definitely_initialized_locals_at_block_end(&mir, fork).contains(&1));
+        complete_conditional_text_move_drops(&mut mir, &sa);
+        assert_eq!(mir.blocks.len(), 6, "MaybeInit is not permission to release a slot");
+    }
+
+    #[test]
+    fn conditional_move_bypass_excludes_borrowed_referents() {
+        let (mut sa, mut mir) = conditional_move_fixture();
+        let reference = sa.ref_type(sa.string_type(), false);
+        let holder = mir.add_local(reference, Mutability::Immutable, Some("holder".into()));
+        mir.blocks[0].instructions.push(Instruction::Assign(
+            Place::local_only(holder),
+            Rvalue::Borrow(reference, BorrowKind::Shared, Place::local_only(1)),
+        ));
+        complete_conditional_text_move_drops(&mut mir, &sa);
+        assert_eq!(mir.blocks.len(), 3);
+        // Also exclude a recorded borrow whose instruction has been transformed.
+        mir.blocks[0].instructions.pop();
+        mir.borrows.push(BorrowData {
+            place: Place::local_only(1), kind: BorrowKind::Shared, region: 2,
+            location: Location { block: 0, statement: 2 }, fact: None, origin: BorrowOrigin::Source,
+        });
+        complete_conditional_text_move_drops(&mut mir, &sa);
+        assert_eq!(mir.blocks.len(), 3);
+    }
+
+    #[test]
+    fn conditional_move_bypass_excludes_partial_aggregate_ownership() {
+        let (mut sa, mut mir) = conditional_move_fixture();
+        let text = sa.string_type();
+        let aggregate = sa.intern_shahin_type(&ShahinType::Struct(
+            "Pair".into(), vec![("first".into(), ShahinType::Str), ("second".into(), ShahinType::Str)],
+        ));
+        mir.locals[1].ty = aggregate;
+        mir.blocks[1].instructions[1] = Instruction::Assign(
+            Place::local_only(2), Rvalue::Use(text, Operand::Move(text, Place::Local {
+                local: 1, projection: vec![Projection::Field(0)],
+            })),
+        );
+        complete_conditional_text_move_drops(&mut mir, &sa);
+        assert_eq!(mir.blocks.len(), 3);
+    }
+
+    #[test]
+    fn conditional_move_bypass_excludes_redefinitions_aliases_and_parameters() {
+        let (sa, original) = conditional_move_fixture();
+        let mut rewritten = original.clone();
+        rewritten.blocks[2].instructions.insert(0, original.blocks[0].instructions[1].clone());
+        assert!(!is_conditional_text_move_owner(&rewritten, &sa, 1));
+        let mut alias = original.clone();
+        alias.blocks[1].instructions.insert(0, Instruction::Assign(
+            Place::local_only(2), Rvalue::Use(sa.string_type(), Operand::Copy(sa.string_type(), Place::local_only(1))),
+        ));
+        assert!(!is_conditional_text_move_owner(&alias, &sa, 1));
+        let mut parameter = original;
+        parameter.param_count = 2;
+        assert!(!is_conditional_text_move_owner(&parameter, &sa, 1));
+    }
+
+    #[test]
+    fn conditional_move_bypass_deduplicates_switch_targets() {
+        let (sa, mut mir) = conditional_move_fixture();
+        if let Terminator::SwitchInt { targets, .. } = &mut mir.blocks[0].terminator {
+            targets.push((2, 2));
+            targets.push((3, 2));
+        }
+        complete_conditional_text_move_drops(&mut mir, &sa);
+        assert_eq!(mir.blocks.len(), 4);
+        assert_eq!(mir.blocks[3].instructions.len(), 1);
+        assert!(matches!(&mir.blocks[0].terminator, Terminator::SwitchInt { targets, otherwise, .. }
+            if targets == &vec![(1, 1), (2, 3), (3, 3)] && *otherwise == 3));
     }
 
     #[test]

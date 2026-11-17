@@ -17,9 +17,9 @@ pub struct MirCfg {
     pub dom_children: HashMap<BlockId, Vec<BlockId>>,
     /// Dominance frontier: df[b] = blocks where b's dominance stops
     pub dom_frontier: HashMap<BlockId, HashSet<BlockId>>,
-    /// Natural loops: (header, Vec<blocks in loop>)
+    /// Natural loop bodies, unioned by header and sorted by header ID.
     pub loops: Vec<(BlockId, HashSet<BlockId>)>,
-    /// Loop nesting depth per block
+    /// Number of distinct natural-loop headers whose bodies contain each block
     pub loop_depth: HashMap<BlockId, usize>,
 }
 
@@ -46,6 +46,11 @@ impl MirCfg {
             }
         }
 
+        // HashMap iteration order must not choose predecessor order or tree shape.
+        for predecessors in preds.values_mut() {
+            predecessors.sort_unstable();
+        }
+
         // 3. Compute reachable blocks (BFS from entry)
         let reachable = Self::compute_reachable(entry, &succs, num_blocks);
 
@@ -59,7 +64,7 @@ impl MirCfg {
         let dom_frontier = Self::compute_dom_frontier(&idom, &preds, &block_ids, &reachable);
 
         // 7. Detect natural loops
-        let loops = Self::detect_loops(&succs, &idom, &reachable, num_blocks);
+        let loops = Self::detect_loops(&succs, &preds, &idom, &reachable, num_blocks);
 
         // 8. Compute loop nesting depth
         let loop_depth = Self::compute_loop_depth(&loops, num_blocks);
@@ -112,93 +117,101 @@ impl MirCfg {
         visited
     }
 
-    /// Compute immediate dominators using the iterative algorithm (Cooper, Harvey, Waterman)
+    /// Cooper–Harvey–Waterman dominators, ordered by DFS reverse postorder.
+    /// Block IDs are coordinates, not dominator ranks; entry need not be zero.
     fn compute_idoms(
         entry: BlockId,
-        block_ids: &[BlockId],
+        _block_ids: &[BlockId],
         preds: &HashMap<BlockId, Vec<BlockId>>,
-        _succs: &HashMap<BlockId, Vec<BlockId>>,
+        succs: &HashMap<BlockId, Vec<BlockId>>,
         reachable: &HashSet<BlockId>,
         _num_blocks: usize,
     ) -> HashMap<BlockId, BlockId> {
-        let mut idom: HashMap<BlockId, BlockId> = HashMap::new();
-        idom.insert(entry, entry);
+        if !reachable.contains(&entry) {
+            return HashMap::new();
+        }
 
-        // Only consider reachable blocks (post-order from entry)
         let mut post_order = Vec::new();
         let mut visited = HashSet::new();
         let mut stack = vec![(entry, false)];
-        while let Some((b, processed)) = stack.pop() {
-            if !processed {
-                if visited.contains(&b) {
-                    continue;
-                }
-                visited.insert(b);
-                stack.push((b, true));
-                for s in Self::succs_of(b, block_ids, _succs) {
-                    if reachable.contains(&s) && !visited.contains(&s) {
-                        stack.push((s, false));
+        while let Some((block, processed)) = stack.pop() {
+            if processed {
+                post_order.push(block);
+            } else if visited.insert(block) {
+                stack.push((block, true));
+                if let Some(targets) = succs.get(&block) {
+                    for &target in targets.iter().rev() {
+                        if reachable.contains(&target) && !visited.contains(&target) {
+                            stack.push((target, false));
+                        }
                     }
                 }
-            } else {
-                post_order.push(b);
             }
         }
-        // entry is last in post_order
-        post_order.pop(); // remove entry
+        post_order.reverse();
+        let rank: HashMap<BlockId, usize> = post_order
+            .iter()
+            .enumerate()
+            .map(|(index, &block)| (block, index))
+            .collect();
+        let mut idom = HashMap::from([(entry, entry)]);
 
-        // The actual algorithm
         let mut changed = true;
         while changed {
             changed = false;
-            for &b in &post_order {
-                if b == entry {
+            for &block in post_order.iter().skip(1) {
+                let mut known_predecessors = preds
+                    .get(&block)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|pred| reachable.contains(pred) && idom.contains_key(pred));
+                let Some(mut parent) = known_predecessors.next() else {
                     continue;
+                };
+                for pred in known_predecessors {
+                    parent = Self::intersect(pred, parent, &idom, &rank);
                 }
-                let pred_list = preds.get(&b).map(|v| v.as_slice()).unwrap_or(&[]);
-                let mut new_idom = None;
-                for &p in pred_list {
-                    if !reachable.contains(&p) {
-                        continue;
-                    }
-                    if !idom.contains_key(&p) {
-                        continue;
-                    }
-                    if new_idom.is_none() {
-                        new_idom = Some(p);
-                    } else {
-                        new_idom = Some(Self::intersect(p, new_idom.unwrap(), &idom));
-                    }
-                }
-                if let Some(n) = new_idom {
-                    if idom.get(&b) != Some(&n) {
-                        idom.insert(b, n);
-                        changed = true;
-                    }
+                assert!(
+                    rank[&parent] < rank[&block],
+                    "MirCfg: immediate dominator must precede its child in reverse postorder"
+                );
+                if idom.get(&block) != Some(&parent) {
+                    idom.insert(block, parent);
+                    changed = true;
                 }
             }
         }
-
+        assert_eq!(
+            idom.len(),
+            reachable.len(),
+            "MirCfg: incomplete dominator tree"
+        );
         idom
     }
 
-    fn succs_of(
-        b: BlockId,
-        _block_ids: &[BlockId],
-        succs: &HashMap<BlockId, Vec<BlockId>>,
-    ) -> Vec<BlockId> {
-        succs.get(&b).cloned().unwrap_or_default()
-    }
-
-    fn intersect(a: BlockId, b: BlockId, idom: &HashMap<BlockId, BlockId>) -> BlockId {
-        let mut a = a;
-        let mut b = b;
+    fn intersect(
+        mut a: BlockId,
+        mut b: BlockId,
+        idom: &HashMap<BlockId, BlockId>,
+        rank: &HashMap<BlockId, usize>,
+    ) -> BlockId {
         while a != b {
-            while a > b {
-                a = idom.get(&a).copied().unwrap_or(a);
+            while rank[&a] > rank[&b] {
+                let parent = idom[&a];
+                assert!(
+                    rank[&parent] < rank[&a],
+                    "MirCfg: non-progressing dominator chain"
+                );
+                a = parent;
             }
-            while b > a {
-                b = idom.get(&b).copied().unwrap_or(b);
+            while rank[&b] > rank[&a] {
+                let parent = idom[&b];
+                assert!(
+                    rank[&parent] < rank[&b],
+                    "MirCfg: non-progressing dominator chain"
+                );
+                b = parent;
             }
         }
         a
@@ -215,6 +228,9 @@ impl MirCfg {
             }
             children.entry(parent).or_default().push(child);
         }
+        for siblings in children.values_mut() {
+            siblings.sort_unstable();
+        }
         children
     }
 
@@ -225,73 +241,57 @@ impl MirCfg {
         reachable: &HashSet<BlockId>,
     ) -> HashMap<BlockId, HashSet<BlockId>> {
         let mut df: HashMap<BlockId, HashSet<BlockId>> = HashMap::new();
-        for &b in block_ids {
-            if !reachable.contains(&b) {
+        for &block in block_ids {
+            if !reachable.contains(&block) {
                 continue;
             }
-            let pred_list = preds.get(&b).map(|v| v.as_slice()).unwrap_or(&[]);
-            if pred_list.len() < 2 {
-                continue;
-            }
-            let b_idom = idom.get(&b).copied().unwrap_or(b);
-            for &p in pred_list {
-                if !reachable.contains(&p) {
+            let parent = idom[&block];
+            // Entry has no strict dominator. A backedge to it contributes to
+            // its frontier even with only one predecessor, including itself.
+            let stop = (parent != block).then_some(parent);
+            for &pred in preds.get(&block).into_iter().flatten() {
+                if !reachable.contains(&pred) {
                     continue;
                 }
-                let mut runner = p;
-                while runner != b_idom {
-                    df.entry(runner).or_default().insert(b);
-                    runner = idom.get(&runner).copied().unwrap_or(runner);
+                let mut runner = pred;
+                while Some(runner) != stop {
+                    df.entry(runner).or_default().insert(block);
+                    let next = idom[&runner];
+                    if next == runner {
+                        break;
+                    }
+                    runner = next;
                 }
             }
         }
         df
     }
 
-    /// Detect natural loops (header + backedge → loop body)
+    /// Natural loops, unioned by header across all dominance backedges.
+    /// Self-loops are natural loops; irreducible cycles without a dominating
+    /// header are not relabelled as natural loops.
     fn detect_loops(
         succs: &HashMap<BlockId, Vec<BlockId>>,
+        preds: &HashMap<BlockId, Vec<BlockId>>,
         idom: &HashMap<BlockId, BlockId>,
         reachable: &HashSet<BlockId>,
         num_blocks: usize,
     ) -> Vec<(BlockId, HashSet<BlockId>)> {
-        let mut loops = Vec::new();
-
-        // Find backedges: (header, tail) where tail → header and header dominates tail
+        let mut by_header: HashMap<BlockId, HashSet<BlockId>> = HashMap::new();
         for tail in 0..num_blocks {
             if !reachable.contains(&tail) {
                 continue;
             }
-            let Some(targets) = succs.get(&tail) else {
-                continue;
-            };
-            for &header in targets {
-                if !reachable.contains(&header) {
-                    continue;
-                }
-                if header == tail {
-                    continue;
-                }
-                // Check if header dominates tail
-                if idom.get(&tail) == Some(&header) || Self::dominates(header, tail, idom) {
-                    // Found natural loop: header → ... → tail → header
-                    let mut body = HashSet::new();
+            for &header in succs.get(&tail).into_iter().flatten() {
+                if reachable.contains(&header) && Self::dominates(header, tail, idom) {
+                    let body = by_header.entry(header).or_default();
                     body.insert(header);
-                    Self::collect_loop_body(tail, header, idom, &mut body);
-                    // Only add if not a duplicate
-                    let is_dup =
-                        loops
-                            .iter()
-                            .any(|(h, existing_body): &(BlockId, HashSet<BlockId>)| {
-                                *h == header && body.is_subset(existing_body)
-                            });
-                    if !is_dup {
-                        loops.push((header, body));
-                    }
+                    Self::collect_loop_body(tail, preds, reachable, body);
                 }
             }
         }
-
+        let mut loops: Vec<_> = by_header.into_iter().collect();
+        loops.sort_by_key(|(header, _)| *header);
         loops
     }
 
@@ -314,18 +314,19 @@ impl MirCfg {
 
     fn collect_loop_body(
         tail: BlockId,
-        header: BlockId,
-        idom: &HashMap<BlockId, BlockId>,
+        preds: &HashMap<BlockId, Vec<BlockId>>,
+        reachable: &HashSet<BlockId>,
         body: &mut HashSet<BlockId>,
     ) {
+        // The header is already in body, so traversal stops there. Walking
+        // predecessors (not idom) retains every branch that can reach the tail.
         let mut stack = vec![tail];
-        while let Some(b) = stack.pop() {
-            if b == header {
-                continue;
-            }
-            if body.insert(b) {
-                if let Some(&parent) = idom.get(&b) {
-                    stack.push(parent);
+        while let Some(block) = stack.pop() {
+            if body.insert(block) {
+                for &pred in preds.get(&block).into_iter().flatten() {
+                    if reachable.contains(&pred) && !body.contains(&pred) {
+                        stack.push(pred);
+                    }
                 }
             }
         }
@@ -349,18 +350,19 @@ impl MirCfg {
         self.loop_depth.get(&block).copied().unwrap_or(0) > 0
     }
 
-    /// Get the innermost loop header for a block
+    /// Return the unique inclusion-minimal natural loop containing the block.
+    /// Overlapping incomparable minimal loops have no unique innermost header.
     pub fn innermost_loop(&self, block: BlockId) -> Option<BlockId> {
-        let mut best: Option<(BlockId, usize)> = None;
-        for &(header, ref body) in &self.loops {
-            if body.contains(&block) {
-                let depth = self.loop_depth.get(&block).copied().unwrap_or(0);
-                if best.map(|(_, d)| depth > d).unwrap_or(true) {
-                    best = Some((header, depth));
-                }
-            }
+        let mut minimal = self.loops.iter().filter(|(_, body)| {
+            body.contains(&block)
+                && !self.loops.iter().any(|(_, other)| {
+                    other.contains(&block) && other.len() < body.len() && other.is_subset(body)
+                })
+        });
+        match (minimal.next(), minimal.next()) {
+            (Some((header, _)), None) => Some(*header),
+            _ => None,
         }
-        best.map(|(h, _)| h)
     }
 }
 
@@ -444,6 +446,8 @@ mod tests {
             move_records: vec![],
             drop_records: vec![],
             deref_store_facts: vec![],
+            element_store_facts: vec![],
+            projected_field_store_facts: vec![],
             returns_struct: false,
             return_type: None,
             is_entry: false,

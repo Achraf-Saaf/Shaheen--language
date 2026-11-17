@@ -37,6 +37,12 @@ pub enum MemoryNode {
         block: BlockId,
         incoming: Vec<(BlockId, MemoryVersion)>,
         new_version: MemoryVersion,
+        /// The live-on-entry initial version, present ONLY when this phi's
+        /// block is the CFG entry. The entry has a virtual start-path
+        /// predecessor that `incoming` (filled from real CFG edges during
+        /// renaming) cannot name; without it an entry phi silently drops
+        /// the function's initial memory (#24). No fake BlockId is minted.
+        live_on_entry: Option<MemoryVersion>,
     },
 }
 
@@ -109,6 +115,8 @@ impl MemorySsa {
                             block: frontier_block,
                             incoming: Vec::new(), // To be filled in renaming phase
                             new_version: new_ver,
+                            live_on_entry: (frontier_block == cfg.entry)
+                                .then_some(initial_version),
                         };
                         mssa.nodes.insert(phi_id, phi);
                         mssa.block_phis.insert(frontier_block, phi_id);

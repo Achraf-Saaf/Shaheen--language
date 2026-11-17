@@ -264,6 +264,12 @@ fn e19_03_generic_ctor_function_specializes() {
         "generic body must construct a خيار instance, got {}",
         out.mir_dump.len()
     );
+    // The instance must be CONCRETE: a template `enum_خيار<ت>` reaching MIR
+    // means the TypeVar was never interned as a real instance.
+    assert!(
+        !out.mir_dump.contains("enum_خيار<ت>"),
+        "a template Option instance leaked into MIR"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -339,6 +345,89 @@ fn e19_05b_wrong_payload_kind_is_rejected_by_return_check() {
         "payload type violation must be diagnosed"
     );
 }
+
+// ---------------------------------------------------------------------------
+// 7 — One template, TWO concrete instances (عدد and نص) in the same program.
+//     Regression pin for AO-ARENA-GENERIC-INSTANCE-NOT-INTERNED-01,
+//     AO-ARENA-GENERIC-CALL-RETURN-01 and
+//     AO-ARENA-PATTERN-PAYLOAD-TYPEVAR-01: the callee's signature, the call
+//     destination, the constructor aggregate and the pattern projection must
+//     all name the SAME concrete instance, and a text payload must be printed
+//     as text rather than as the address of its buffer.
+// ---------------------------------------------------------------------------
+
+const GENERIC_TWO_INSTANCES_PROGRAM: &str = r#"
+دالة غلاف<ت>(س: ت) -> خيار<ت> {
+    ارجع بعض(س)
+}
+
+دالة main() -> عدد {
+    طابق غلاف(42) {
+        بعض(ق) => { اطبع(ق) }
+        لا_شيء => { اطبع(0) }
+    }
+    طابق غلاف("مرحبا") {
+        بعض(ق) => { اطبع(ق) }
+        لا_شيء => { اطبع(0) }
+    }
+    ارجع 0
+}
+"#;
+
+#[test]
+fn e19_07_one_template_two_concrete_instances() {
+    let out = compile(GENERIC_TWO_INSTANCES_PROGRAM, true);
+    assert!(
+        out.errors.is_empty(),
+        "two-instantiation program must compile clean, got {:?}",
+        out.errors
+    );
+    assert!(
+        out.mir_dump.contains("enum_خيار<عدد>"),
+        "the numeric call must construct enum_خيار<عدد>"
+    );
+    assert!(
+        out.mir_dump.contains("enum_خيار<نص>"),
+        "the text call must construct enum_خيار<نص>"
+    );
+    let ir = out.ir.expect("IR requested");
+    assert!(
+        ir.contains("@print_str"),
+        "the text payload arm must dispatch to the string printer"
+    );
+}
+
+#[test]
+fn e19_07b_text_payload_prints_as_text() {
+    let out = compile(GENERIC_TWO_INSTANCES_PROGRAM, true);
+    let ir = out.ir.expect("capstone needs IR");
+    let dir = std::env::temp_dir().join("shahin_e19");
+    let _ = std::fs::create_dir_all(&dir);
+    let exe = dir.join("e19_two_instances.exe");
+    let exe_str = exe.to_string_lossy().to_string();
+    shahin::qamar::compile::compile_to_exe(&ir, &exe_str, false)
+        .expect("capstone: IR must link into an executable");
+    let stdout = shahin::qamar::compile::run_exe(&exe_str).expect("capstone: executable runs");
+    let lines: Vec<&str> = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    assert_eq!(
+        lines.first().copied(),
+        Some("42"),
+        "the عدد instance must print its number, got {:?}",
+        stdout
+    );
+    assert_eq!(
+        lines.get(1).copied(),
+        Some("مرحبا"),
+        "the نص instance must print its text (an integer here means the \
+         payload was typed as a template and printed as an address), got {:?}",
+        stdout
+    );
+}
+
 
 // ---------------------------------------------------------------------------
 // 6 — CAPSTONE: one real program using BOTH Option and Result, compiled all

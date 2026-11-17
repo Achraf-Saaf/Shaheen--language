@@ -404,6 +404,68 @@ pub struct MirDerefStoreFact {
     pub location: Location,
 }
 
+#[derive(Debug, Clone)]
+pub enum MirElementMutation {
+    Set(Operand),
+    Structural,
+}
+
+/// A direct array mutation. The array place is recorded by lowering; the
+/// ownership gate checks it against live element borrows.
+#[derive(Debug, Clone)]
+pub struct MirElementStoreFact {
+    pub array_place: Option<Place>,
+    pub mutation: MirElementMutation,
+    pub block: BlockId,
+}
+
+/// SRP-01 Option A (shadow): a store into a field of a runtime array element,
+/// `حسابات[i].رصيد = v`, preserved as a FACT by lowering.
+///
+/// `MirElementStoreFact` covers whole-element replacement (`Set`) and selected
+/// structural calls only. A projected field write goes through a runtime
+/// element handle (`shahin_array_element_box` / `shahin_array_element_handle`)
+/// and a later `Assign(handle[Field(..)], v)`; that path recorded nothing, so
+/// `OGA-ELEMENT-BORROW-CONFLICT` reported `0 indexed stores checked` for real
+/// writes (SRP-01-INDEXED-STORE-TRACE-01). This record carries the identity
+/// chain the evidence contract requires (SRP-01-INDEXED-STORE-EVIDENCE-CONTRACT-01
+/// §4): container, index, producer call, its result handle, the ordered field
+/// path, and the final store location.
+///
+/// It is an execution record (INV-OWN-A5), never an authority: the shadow
+/// reporter (`ownership_gate::projected_store_shadow_report`) independently
+/// re-validates every link against the shipping MIR, and the ownership verdict
+/// ignores this channel until a separate owner decision makes the gate consume
+/// it.
+#[derive(Debug, Clone)]
+pub struct ProjectedFieldStoreFact {
+    /// The producer runtime call symbol
+    /// (`shahin_array_element_box` or `shahin_array_element_handle`).
+    pub producer_symbol: String,
+    /// The owning container operand passed to the producer.
+    pub container: Operand,
+    /// True when `container` names an addressable place in the frame (a local
+    /// or a field of one) rather than a handle produced by another element
+    /// access.
+    pub container_is_addressable: bool,
+    /// The evaluated index operand passed to the producer.
+    pub index: Operand,
+    /// The local the producer writes its handle into.
+    pub handle_local: LocalId,
+    /// Lowering-time producer block (breadcrumb only). MIR passes may renumber
+    /// blocks; shadow validation resolves the unique call defining the handle.
+    pub producer_block: BlockId,
+    /// Lowering-time store location (breadcrumb only). The shipping store must
+    /// uniquely match `handle_local[field_path]` across the whole function.
+    pub location: Location,
+    /// The complete ordered projection applied to the handle by the store.
+    pub field_path: Vec<Projection>,
+    /// Why lowering already knows this chain is outside the supported slice
+    /// (e.g. a dereference was folded into the destination). `None` means no
+    /// such note; it never means "proven safe".
+    pub chain_note: Option<String>,
+}
+
 /// Information about a scheduled scope-exit drop event (OGA-DROP-I, E-2 /
 /// OAD-D-2, INV-D-I-1).
 /// Recorded by the Arena-to-MIR carrier (`drop_all_active_locals`) at the
@@ -853,6 +915,12 @@ pub struct MirFunction {
     /// CONTRACT-133 (#133): every store through a reference, as a FACT.
     /// Lowering collects; the ownership gate (`OwnershipForward`) decides.
     pub deref_store_facts: Vec<MirDerefStoreFact>,
+    /// D-8 M3: direct element stores, checked against live indexed borrows.
+    pub element_store_facts: Vec<MirElementStoreFact>,
+    /// SRP-01 Option A (shadow): projected field writes into an indexed
+    /// element (`م[i].حقل = v`), as recorded FACTs. Never consulted for the
+    /// verdict; the shadow reporter validates the links.
+    pub projected_field_store_facts: Vec<ProjectedFieldStoreFact>,
     /// OGA-DROP-I: all scheduled scope-exit drop events, carried 1:1 with the
     /// emitted `Instruction::Drop`s (MIR scheduling evidence for OGA-DROP only;
     /// never DBLFREE evidence — guardrail G2).
@@ -980,6 +1048,8 @@ impl MirFunction {
             move_records: Vec::new(),
             drop_records: Vec::new(),
             deref_store_facts: Vec::new(),
+            element_store_facts: Vec::new(),
+            projected_field_store_facts: Vec::new(),
             escape_drop_sites: std::collections::HashMap::new(),
             returns_struct: false,
             return_type: None,

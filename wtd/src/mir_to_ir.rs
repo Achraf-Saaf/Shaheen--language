@@ -14,6 +14,22 @@ fn is_integer_ir_type(ty: &str) -> bool {
     integer_ir_width(ty).is_some()
 }
 
+/// Is `name` the base name of the builtin Result type (`نتيجه` / `result`)?
+///
+/// `normalize_arabic_name` folds the final haa (U+0647) to taa-marbuta
+/// (U+0629), so the normalized spelling is the taa-marbuta form. The two
+/// spellings ARE different byte sequences: comparing a normalized name to a
+/// literal ending in haa can never succeed, which silently disabled the
+/// canonical `{ {ok,err}, i1 }` layout special cases (drop glue and entry
+/// null-init both fell through to the generic blanket).
+fn is_builtin_result_type_name(name: &str) -> bool {
+    let normalized = crate::trait_checker::normalize_arabic_name(name);
+    matches!(
+        normalized.as_str(),
+        "نتيجه" | "نتيجة" | "result" | "Result"
+    )
+}
+
 /// True when any function in the module calls `symbol` directly.
 fn module_calls_symbol(functions: &[MirFunction], symbol: &str) -> bool {
     functions.iter().any(|function| {
@@ -1701,7 +1717,7 @@ impl<'a> MirToIr<'a> {
     fn split_enum_instance(struct_type: &str) -> Option<(String, Vec<String>)> {
         let normalized = crate::trait_checker::normalize_arabic_name(struct_type);
 
-        let rest = normalized.strip_prefix("enum_")?;
+        let rest = normalized.strip_prefix("enum_").unwrap_or(&normalized);
 
         let open = rest.find('<')?;
 
@@ -1713,19 +1729,101 @@ impl<'a> MirToIr<'a> {
 
         let args_src = &rest[open + 1..rest.len() - 1];
 
+        // AO-NESTED-BUILTIN-ENUM-INSTANCE-01: a type argument may itself be a
+        // builtin instance (`خيار<خيار<عدد>>`). Split on TOP-LEVEL commas only:
+        // a naive split turned `خيار<نتيجه<عدد, نص>>` into two bogus arguments.
         let args: Vec<String> = if args_src.trim().is_empty() {
             Vec::new()
         } else {
-            // Generic args are recorded as `T0, T1`; nested generic arguments
-
-            // would need bracket counting, which the built-in Option/Result
-
-            // instances never require.
-
-            args_src.split(',').map(|a| a.trim().to_string()).collect()
+            Self::split_top_level_type_args(args_src)
         };
 
         Some((base, args))
+    }
+
+    /// Split a generic argument list on commas that appear outside any `<…>`
+    /// nesting. Whitespace around each argument is trimmed.
+    fn split_top_level_type_args(src: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+
+        let mut current = String::new();
+
+        let mut depth: usize = 0;
+
+        for ch in src.chars() {
+            match ch {
+                '<' => {
+                    depth += 1;
+                    current.push(ch);
+                }
+                '>' => {
+                    depth = depth.saturating_sub(1);
+                    current.push(ch);
+                }
+                ',' if depth == 0 => {
+                    out.push(current.trim().to_string());
+                    current.clear();
+                }
+                _ => current.push(ch),
+            }
+        }
+
+        if !current.trim().is_empty() {
+            out.push(current.trim().to_string());
+        }
+
+        out
+    }
+
+    /// Parse a recorded type-argument spelling into a `ShahinType`, recursively.
+    ///
+    /// AO-NESTED-BUILTIN-ENUM-INSTANCE-01: a nested builtin instance
+    /// (`خيار<عدد>`, `نتيجه<عدد, نص>`) names a canonical aggregate, not an i64
+    /// placeholder. Resolving it through the arena by name fails (instances are
+    /// not registered by their spelling), so parse the spelling here and hand
+    /// the resulting `ShahinType` to the canonical authority.
+    fn parse_spelled_type(&self, spelling: &str) -> ShahinType {
+        let normalized = spelling.trim().replace('\u{0647}', "\u{0629}");
+
+        if let Some(tid) = self.type_arena.lookup_type_id_by_name(&normalized) {
+            return self.type_arena.type_id_to_shahin_type(tid);
+        }
+
+        if let Some((base, args)) = Self::split_enum_instance(&normalized) {
+            let base_norm = crate::trait_checker::normalize_arabic_name(&base);
+
+            let is_optional = matches!(
+                base_norm.as_str(),
+                "خيار" | "اختياري" | "option" | "Optional"
+            );
+
+            let is_result =
+                matches!(base_norm.as_str(), "نتيجه" | "نتيجة" | "result" | "Result");
+
+            let parsed: Vec<ShahinType> = args
+                .iter()
+                .map(|a| self.parse_spelled_type(a))
+                .collect();
+
+            if is_optional && parsed.len() == 1 {
+                return ShahinType::Optional(Box::new(parsed.into_iter().next().unwrap()));
+            }
+
+            if is_result && parsed.len() == 2 {
+                return ShahinType::Generic("نتيجه".to_string(), parsed);
+            }
+        }
+
+        match crate::trait_checker::normalize_arabic_name(&normalized).as_str() {
+            "عدد" | "number" | "Int64" | "i64" => ShahinType::Int64,
+            "نص" | "String" | "str" => ShahinType::Str,
+            "منطقي" | "Bool" | "bool" => ShahinType::Boolean,
+            "عدد32" | "i32" | "Int32" => ShahinType::Int32,
+            "عشوائي" | "Float64" | "double" | "float" | "float64" | "Float32" => {
+                ShahinType::Float64
+            }
+            _ => ShahinType::Unknown,
+        }
     }
 
     /// True when `struct_type` names a built-in Option/Result instance.
@@ -1762,6 +1860,14 @@ impl<'a> MirToIr<'a> {
 
         if let Some(ir) = direct {
             return ir.to_string();
+        }
+
+        // AO-NESTED-BUILTIN-ENUM-INSTANCE-01: a nested builtin instance is a
+        // canonical tagged aggregate, never the i64 placeholder the old
+        // name-lookup fallback produced (which put the outer tag one byte off
+        // and made every nested match read the wrong discriminant).
+        if Self::split_enum_instance(&normalized).is_some() {
+            return self.shahin_type_to_ir(&self.parse_spelled_type(&normalized));
         }
 
         match self.type_arena.lookup_type_id_by_name(arg_name) {
@@ -1910,22 +2016,12 @@ impl<'a> MirToIr<'a> {
 
                 let mut params: Vec<ShahinType> = Vec::with_capacity(args.len());
                 for a in &args {
-                    let a_norm = a.replace('\u{0647}', "\u{0629}");
-                    if let Some(tid) = self.type_arena.lookup_type_id_by_name(&a_norm) {
-                        params.push(self.type_arena.type_id_to_shahin_type(tid));
-                    } else {
-                        match normalize_arabic_name(a).as_str() {
-                            "عدد" | "number" | "Int64" | "i64" => params.push(ShahinType::Int64),
-                            "نص" | "String" | "str" => params.push(ShahinType::Str),
-                            "منطقي" | "Bool" | "bool" => params.push(ShahinType::Boolean),
-                            "عدد32" | "i32" | "Int32" => params.push(ShahinType::Int32),
-                            "عشوائي" | "Float64" | "double" => {
-                                params.push(ShahinType::Float64)
-                            }
-                            "float" | "float64" | "Float32" => params.push(ShahinType::Float64),
-                            _ => params.push(ShahinType::Unknown),
-                        }
-                    }
+                    // AO-NESTED-BUILTIN-ENUM-INSTANCE-01: the argument itself may
+                    // be a builtin instance; parse the spelling recursively so a
+                    // nested `خيار<خيار<عدد>>` keeps its inner aggregate layout
+                    // instead of degrading the payload to `Unknown` (i64).
+                    let parsed = self.parse_spelled_type(a);
+                    params.push(parsed);
                 }
 
                 let shahin_ty = if is_optional && params.len() == 1 {
@@ -2803,13 +2899,11 @@ impl<'a> MirToIr<'a> {
                     self.emit_field_drops(dest, base_type, inner, local_id, &data_indices);
                 }
             }
-            // BLK-1: builtin Result encoded as Generic("نتيجة"/"result", [ok, err])
+            // BLK-1: builtin Result encoded as Generic "نتيجة" / "result"
             // canonical Result: field[0] = {ok,err} aggregate (two sub-slots),
             // field[1] = tag(i1). Recurse through [0,0]=ok and [0,1]=err.
             ShahinType::Generic(gname, gparams) if gparams.len() == 2 => {
-                use crate::trait_checker::normalize_arabic_name;
-                let norm = normalize_arabic_name(gname).to_lowercase();
-                if norm == "نتيجه" || norm == "result" {
+                if is_builtin_result_type_name(gname) {
                     let ok_ty = &gparams[0];
                     let err_ty = &gparams[1];
                     if self.type_needs_null(ok_ty) {
@@ -3705,9 +3799,7 @@ impl<'a> MirToIr<'a> {
             // Result first then fall through to the legacy blanket only for
             // true user-generics (OUT OF SCOPE / unaffected by BLK-1).
             ShahinType::Generic(gname, gparams) if gparams.len() == 2 => {
-                use crate::trait_checker::normalize_arabic_name;
-                let norm = normalize_arabic_name(gname).to_lowercase();
-                if norm == "نتيجه" || norm == "result" {
+                if is_builtin_result_type_name(gname) {
                     let ok_ty = &gparams[0];
                     let err_ty = &gparams[1];
                     // Null each inner data payload with the proper nested GEP chain
@@ -4230,7 +4322,15 @@ impl<'a> MirToIr<'a> {
             }
         }
         match shahin_ty {
-            ShahinType::Array(inner, _) => Some(*inner),
+            // AO-ARENA-BOXED-ELEMENT-BORROW-01 (measured 2026-11-10): only an
+            // inline element slot holds the element value itself. A boxed
+            // aggregate slot holds a pointer, and `shahin_array_element_ref`
+            // hands back the address of that POINTER — a referent of the wrong
+            // kind that corrupted the heap when the arena borrowed
+            // `&متحرك حسابات[0]` over `[حساب; 2]`. The carrier now refuses
+            // this place; this guard is the backend's own last line of defense,
+            // and it rejects before a single instruction is emitted.
+            ShahinType::Array(inner, _) if inner.is_inline_array_element() => Some(*inner),
             _ => None,
         }
     }
@@ -5306,7 +5406,18 @@ impl<'a> MirToIr<'a> {
                         | BinaryOp::Ge
                 );
 
+                // #53 (CODEGEN-LLC-OR-ARITY): for `and`/`or` the operand type is
+                // the COMMON domain of both sides, not the left side's. The MIR
+                // arrives with `(h == 32)` materialised in an `i64` slot and the
+                // second comparison in an `i1` temp, so using `lhs_type` emitted
+                // `or i64 %a, %b` with `%b: i1` (llc: `'%b' defined with type
+                // 'i1' but expected 'i64'`). `i1` wins only when BOTH sides are
+                // already boolean; otherwise the wide side decides and the `i1`
+                // operand is zero-extended below.
+                let is_boolean_logic = matches!(op, BinaryOp::And | BinaryOp::Or | BinaryOp::Xor);
                 let mut result_type = if is_comparison {
+                    "i1".to_string()
+                } else if is_boolean_logic && lhs_type == "i1" && rhs_type == "i1" {
                     "i1".to_string()
                 } else {
                     lhs_type.clone()
@@ -5355,6 +5466,29 @@ impl<'a> MirToIr<'a> {
                         ));
 
                         rhs_loaded = load_reg;
+                    }
+
+                    // #53: a boolean domain meeting a wide domain must be widened
+                    // on BOTH sides (`i1 -> i64`), for every operator that folds
+                    // them: comparisons already avoided the mix, `and`/`or`/`xor`
+                    // did not.
+                    if is_boolean_logic && lhs_type != rhs_type {
+                        let wide = if lhs_type == "i1" { rhs_type.clone() } else { lhs_type.clone() };
+                        if lhs_type == "i1" && wide == "i64" {
+                            let cast_reg = format!("%{}", self.next_reg);
+                            self.next_reg += 1;
+                            self.ir_lines
+                                .push(format!("  {} = zext i1 {} to i64", cast_reg, lhs_loaded));
+                            lhs_loaded = cast_reg;
+                            op_type = "i64".to_string();
+                        } else if rhs_type == "i1" && wide == "i64" {
+                            let cast_reg = format!("%{}", self.next_reg);
+                            self.next_reg += 1;
+                            self.ir_lines
+                                .push(format!("  {} = zext i1 {} to i64", cast_reg, rhs_loaded));
+                            rhs_loaded = cast_reg;
+                            op_type = "i64".to_string();
+                        }
                     }
 
                     // Promote mismatched types in comparisons
@@ -6418,6 +6552,22 @@ impl<'a> MirToIr<'a> {
                             self.ir_lines
                                 .push(format!("  %{} = zext i1 {} to i64", cast_reg, field_val));
                             (format!("%{}", cast_reg), "i64".to_string())
+                        } else if field_val_type == "i64" && field_type.ends_with('*') {
+                            // `AO-LEGACY-OPTION-CTOR-IFLET-01`: a slot that is not
+                            // carried by this constructor is zeroed with an integer
+                            // literal. When the slot's canonical type is an owning
+                            // pointer (e.g. the `فشل` payload inside `نجاح`), storing
+                            // the i64 straight into an `i8**` produced a
+                            // type-mismatched store that llc happens to lower. Emit
+                            // the conversion instead of relying on that leniency:
+                            // the zero becomes a real null pointer.
+                            let cast_reg = self.next_reg;
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  %{} = inttoptr i64 {} to {}",
+                                cast_reg, field_val, field_type
+                            ));
+                            (format!("%{}", cast_reg), field_type.clone())
                         } else {
                             (field_val.clone(), field_val_type.clone())
                         }
@@ -7328,7 +7478,33 @@ impl<'a> MirToIr<'a> {
                     } else {
                         None
                     };
-                    let ret_type = if boxed_read_target.is_some() {
+                    let boxed_handle_target = if func_str == "@shahin_array_element_box" {
+                        match destination {
+                            Some((Place::Local { local, projection }, _))
+                                if projection.is_empty() =>
+                            {
+                                match self.local_shahin_types.get(local).cloned() {
+                                    Some(ShahinType::Pointer(inner)) => Some(*inner),
+                                    _ => {
+                                        self.backend_error = Some(format!(
+                                            "shahin_array_element_box destination local {local} is not a typed element handle"
+                                        ));
+                                        return;
+                                    }
+                                }
+                            }
+                            _ => {
+                                self.backend_error = Some(
+                                    "shahin_array_element_box requires a simple typed-handle destination"
+                                        .to_string(),
+                                );
+                                return;
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    let ret_type = if boxed_read_target.is_some() || boxed_handle_target.is_some() {
                         "i8*".to_string()
                     } else {
                         ret_type
@@ -7353,6 +7529,30 @@ impl<'a> MirToIr<'a> {
                                 self.null_moved_place(place);
                             }
 
+                            self.ir_lines.push(format!("  br label %block_{}", block));
+                        } else if let Some(handle_ty) = &boxed_handle_target {
+                            let element_ir = self.shahin_type_to_ir(handle_ty);
+                            let temp_reg = format!("%tmp_{}", self.next_reg);
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  {} = call i8* @{}({})",
+                                temp_reg,
+                                func_str.trim_start_matches('@'),
+                                args_str.join(", ")
+                            ));
+                            let handle_reg = format!("%tmp_{}", self.next_reg);
+                            self.next_reg += 1;
+                            self.ir_lines.push(format!(
+                                "  {} = bitcast i8* {} to {}*",
+                                handle_reg, temp_reg, element_ir
+                            ));
+                            self.ir_lines.push(format!(
+                                "  store {}* {}, {}** {}",
+                                element_ir, handle_reg, element_ir, dest_str
+                            ));
+                            for place in &moved_args {
+                                self.null_moved_place(place);
+                            }
                             self.ir_lines.push(format!("  br label %block_{}", block));
                         } else if let Some(boxed_ty) = &boxed_read_target {
                             let element_ir = self.shahin_type_to_ir(boxed_ty);
@@ -7800,6 +8000,22 @@ impl<'a> MirToIr<'a> {
                                                 ));
 
                                                 format!("%{}", load_field)
+                                            } else if let (Some(from), Some(to)) = (
+                                                integer_ir_width(actual_load_type),
+                                                integer_ir_width(&func_return_type),
+                                            ) {
+                                                // #53: `ret i1 %x` where the local's
+                                                // slot is `i64` (a comparison
+                                                // chain's value returned as a
+                                                // boolean) — an integer width
+                                                // change is `trunc`/`zext`, never a
+                                                // raw `ret` of the loaded slot.
+                                                let op = if to < from { "trunc" } else { "zext" };
+                                                self.ir_lines.push(format!(
+                                                    "  %{} = {} {} {} to {}",
+                                                    cast_reg, op, actual_load_type, actual_load_reg, func_return_type
+                                                ));
+                                                format!("%{}", cast_reg)
                                             } else if ret_type != "void"
                                                 && func_return_type.starts_with('{')
                                             {
@@ -8844,6 +9060,111 @@ mod tests {
             .generate_ir(&[function])
             .expect("valid integer-to-pointer cast should generate IR");
         assert!(ir.contains("inttoptr i64 1 to i64*"), "{ir}");
+    }
+
+    /// #53 — a chain of `أو`/`و` over COMPARISONS.
+    ///
+    /// `compiler/combined.sha:239` is `ح == 32 أو ح == 9 أو ح == 10 أو ح == 13`.
+    /// Each comparison is stored in an `i64` slot, so the MIR chain is
+    /// `Or(i64_slot, i1_slot)`; the emitter printed `or i64 %a, %b` with `%b: i1`
+    /// and llc refused the module (`'%19' defined with type 'i1' but expected
+    /// 'i64'`), which is the G3 `CODEGEN-LLC` row. Every `or`/`and` this emitter
+    /// writes must have both operands of ONE type.
+    #[test]
+    fn boolean_chain_emits_single_typed_or_and() {
+        // Fixture parity note: this MIR reproduces the shape the emitter must
+        // handle (`Or` whose operands are comparison results / i1 slots). The
+        // shape it came from in the wild is compiled end-to-end by
+        // `check_combined.rs`, which is the real gate for #53.
+        let mut arena = SemanticArena::new();
+        let number = arena.intern_shahin_type(&ShahinType::Number);
+        let void = arena.intern_shahin_type(&ShahinType::Void);
+
+        let mut function = MirFunction::new();
+        function.name = Some("chain".to_string());
+        function.return_type = Some(void);
+        let h = function.add_local(number, Mutability::Immutable, Some("h".to_string()));
+        let a = function.add_local(number, Mutability::Immutable, Some("a".to_string()));
+        let b = function.add_local(number, Mutability::Immutable, Some("b".to_string()));
+        let block = function.add_block();
+        fn slot(local: LocalId) -> Place {
+            Place::Local {
+                local,
+                projection: vec![],
+            }
+        }
+        fn cmp(h: LocalId, number: TypeId, v: i64) -> Rvalue {
+            Rvalue::BinaryOp(
+                number,
+                BinaryOp::Eq,
+                Operand::Copy(number, slot(h)),
+                Operand::Constant(number, Constant::Int(v)),
+            )
+        }
+        fn push(function: &mut MirFunction, block: BlockId, place: LocalId, rvalue: Rvalue) {
+            function
+                .block_mut(block)
+                .push_instruction(Instruction::Assign(slot(place), rvalue));
+        }
+        // a = (h == 32); b = a || a
+        push(&mut function, block, a, cmp(h, number, 32));
+        push(
+            &mut function,
+            block,
+            b,
+            Rvalue::BinaryOp(
+                number,
+                BinaryOp::Or,
+                Operand::Copy(number, slot(a)),
+                Operand::Copy(number, slot(a)),
+            ),
+        );
+        // c = d || b where d = (h == 13): the corpus shape
+        // (`ح == 32 أو ح == 9 أو ح == 10 أو ح == 13`), whose RHS is a fresh
+        // comparison result — the mixed-domain operand llc rejected.
+        let third = function.add_local(number, Mutability::Immutable, Some("c".to_string()));
+        let d = function.add_local(number, Mutability::Immutable, Some("d".to_string()));
+        push(&mut function, block, d, cmp(h, number, 13));
+        push(
+            &mut function,
+            block,
+            third,
+            Rvalue::BinaryOp(
+                number,
+                BinaryOp::Or,
+                Operand::Copy(number, slot(d)),
+                Operand::Copy(number, slot(b)),
+            ),
+        );
+        function.block_mut(block).terminator = Terminator::Return { value: None };
+
+        let ir = MirToIr::new("chain", &arena)
+            .generate_ir(&[function])
+            .expect("a boolean chain must generate IR");
+
+        // Every `or`/`and` line must name ONE type, and no operand register of
+        // the module may be an `i1` feeding an integer-width `or`.
+        let mut checked = 0;
+        for line in ir.lines() {
+            let trimmed = line.trim_start();
+            let body = trimmed.split_once('=').map(|(_, b)| b.trim()).unwrap_or(trimmed);
+            let is_boolean = body.starts_with("or i1 ")
+                || body.starts_with("or i64 ")
+                || body.starts_with("and i1 ")
+                || body.starts_with("and i64 ");
+            if is_boolean {
+                checked += 1;
+            }
+            if body.starts_with("or i64 ") || body.starts_with("and i64 ") {
+                assert!(
+                    !line.contains("i1 %") && !line.contains("i1*"),
+                    "an i1 operand was fed to an i64 `or`/`and`: {line}"
+                );
+            }
+        }
+        assert!(checked > 0, "the chain emitted no or/and at all:\n{ir}");
+        // The result is stored in the local's own (i64) slot, never as i1.
+        assert!(!ir.contains("store i1"), "a boolean chain stored an i1 into an i64 slot:\n{ir}");
     }
 
     #[test]

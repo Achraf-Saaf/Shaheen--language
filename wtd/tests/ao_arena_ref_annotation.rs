@@ -28,8 +28,9 @@
 //! evidence rather than assumption: legacy reads a field through a reference
 //! parameter AND forwards it into a nested call (both parity; the `E20001` this
 //! file once recorded was the self-host struct table shadowing the witness's
-//! `محلل`, refuted 2026-11-05), and applies no store made through a `&متحرك`
-//! argument — one capability the unified core has and the retired route lacks.
+//! `محلل`, refuted 2026-11-05), and — re-measured 2026-11-09 — also applies a
+//! store made through a `&متحرك` argument (42, not the stale 41 pin; #98 is
+//! refuted by its own witness).
 //!
 //! Sources live in `tests/*.sha` (same fixture convention as
 //! `tests/ownership_gate_e2e_halt.rs`); this file itself stays ASCII-only.
@@ -220,19 +221,22 @@ fn arena_forwards_a_reference_parameter_to_a_nested_call() {
     );
 }
 
-/// Pins of the *legacy* route, kept out of the default run on purpose: they record
-/// what the route scheduled for deletion does today, so a legacy fix is noticed
-/// rather than silently absorbed. Run with `-- --ignored`.
+/// Legacy parity cells. Originally ignored pins: they recorded what the route
+/// scheduled for deletion did, so a legacy fix would be noticed rather than
+/// silently absorbed.
 ///
-/// Measured 2026-11-05 on the current tree: legacy reads a field through a
-/// reference parameter correctly (11/33/44) and also forwards it (8). The
-/// `E20001` this file used to record for the forwarded case was NOT a forwarding
-/// gap — the witness named its struct `محلل`, which the legacy front end
-/// hard-codes as a self-host struct (`src/semantic/mod.rs:1408-1510`,
-/// `src/ownership.rs:990`), so the user's declaration was shadowed. Filed as
-/// `AO-LEGACY-SELFHOST-STRUCT-SHADOW-01`; the forwarding cells are now parity
-/// cells that run by default.
-#[ignore]
+/// Measured 2026-11-05: legacy reads a field through a reference parameter
+/// correctly (11/33/44) and forwards it (8). The `E20001` this file used to
+/// record for the forwarded case was NOT a forwarding gap — the witness named
+/// its struct `محلل`, which the legacy front end hard-codes as a self-host
+/// struct (`src/semantic/mod.rs:1408-1510`, `src/ownership.rs:990`), so the
+/// user's declaration was shadowed. Filed as `AO-LEGACY-SELFHOST-STRUCT-SHADOW-01`.
+///
+/// Promoted to default cells 2026-11-09: the legacy route reads a field through
+/// a `&struct` parameter exactly like the unified core (11/33/44), and applies
+/// a store through a `&متحرك` argument (42). Both re-measured on the merged
+/// tree; `AO-LEGACY-REF-STORE-INVISIBLE-01` (#98) is refuted by its own
+/// witness — the old "prints 41" pin was stale.
 #[test]
 fn legacy_reads_fields_through_a_reference_parameter_too() {
     let dir = tempdir().expect("tempdir");
@@ -268,16 +272,17 @@ fn legacy_forwards_a_reference_parameter_to_a_nested_call_too() {
     );
 }
 
-#[ignore]
 #[test]
-fn legacy_store_through_a_mutable_borrow_argument_is_invisible() {
+fn legacy_store_through_a_mutable_borrow_argument_is_visible() {
     let dir = tempdir().expect("tempdir");
     let (out, code) = compile("tests/ao_ref_annot_mut_arg.sha", dir.path(), &[], None);
-    assert_eq!(code, Some(0), "legacy now refuses:\n{}", tail(&out));
+    assert_eq!(code, Some(0), "the default route refused the store:\n{}", tail(&out));
     assert!(
-        out.contains("\n41\n") && !out.contains("\n42\n"),
-        "legacy has started to apply the store through a mutable-borrow argument — \
-         promote this pin:\n{}",
+        out.contains("\n42\n"),
+        "the default route no longer applies the store through a mutable-borrow \
+         argument (41 means it wrote a copy). The 2026-11-05 pin asserted the \
+         opposite; it was stale. If this fails again, file a new defect rather \
+         than restoring the old pin:\n{}",
         tail(&out)
     );
 }

@@ -193,12 +193,12 @@ fn a_shared_argument_then_a_read_is_accepted() {
     );
 }
 
-/// Adjudication D (measured 2026-11-05): the unique borrow is bound to a holder
-/// that stays live across a read of the same place, so the read conflicts. The
-/// arena refuses here — the region repair narrowed liveness to holders, it did
-/// not erase it. The default route still accepts this program (exit 0, prints 4
-/// then 9); that divergence is filed as `AO-LEGACY-MUT-BORROW-LIVENESS-01` and
-/// the equality cell below stays ignored until the unified core closes it.
+/// Adjudication D: the unique borrow is bound to a holder that stays live
+/// across a read of the same place, so the read conflicts. The arena refuses
+/// here — the region repair narrowed liveness to holders, it did not erase it.
+/// The default route used to accept this program (exit 0, prints 4 then 9);
+/// since 2026-11-09 it refuses too (`AO-LEGACY-MUT-BORROW-LIVENESS-01`, option
+/// A: the semantic path asks `check_access(Read)` at identifier reads).
 #[test]
 fn a_live_unique_holder_blocks_a_read_of_the_same_place() {
     let dir = tempdir().expect("tempdir");
@@ -216,12 +216,13 @@ fn a_live_unique_holder_blocks_a_read_of_the_same_place() {
     );
 }
 
-/// The unification target for adjudications C/D: both routes must reach the same
-/// verdict. Today only the arena does for D, so this cell is the standing,
-/// executable record of the gap rather than a green badge over it.
+/// The unification target for adjudications C/D: both routes must reach the
+/// same verdict. Promoted from `#[ignore]` on 2026-11-09 when option A landed
+/// (`AO-LEGACY-MUT-BORROW-LIVENESS-01` closed): the default route now refuses
+/// a field read and a by-value use of a place under a live unique borrow, with
+/// the same source anchors the arena reports. G2 (146 programs) measured zero
+/// verdict changes, so no corpus program relied on the old acceptance.
 #[test]
-#[ignore = "AO-LEGACY-MUT-BORROW-LIVENESS-01: the default route still accepts \
-            tests/ao_mir_mut_holder_read.sha and tests/ao_mir_p5_move_while_borrowed.sha"]
 fn both_routes_refuse_a_use_while_a_unique_borrow_holder_is_live() {
     let dir = tempdir().expect("tempdir");
     let (out, code) = compile("tests/ao_mir_mut_holder_read.sha", dir.path(), &[]);
@@ -231,12 +232,22 @@ fn both_routes_refuse_a_use_while_a_unique_borrow_holder_is_live() {
         "the default route accepted a read under a live unique borrow:\n{}",
         tail(&out)
     );
+    assert!(
+        out.contains("لا يمكن قراءة المتغير 'ج'"),
+        "refused, but not by the read-while-mutably-borrowed rule:\n{}",
+        tail(&out)
+    );
     let move_fixture = tempdir().expect("tempdir");
     let (out2, code2) = compile("tests/ao_mir_p5_move_while_borrowed.sha", move_fixture.path(), &[]);
     assert_ne!(
         code2,
         Some(0),
-        "the default route accepted a by-value move under a live unique borrow:\n{}",
+        "the default route accepted a by-value use under a live unique borrow:\n{}",
+        tail(&out2)
+    );
+    assert!(
+        out2.contains("لا يمكن قراءة المتغير 'ج'"),
+        "refused, but not by the read-while-mutably-borrowed rule:\n{}",
         tail(&out2)
     );
 }

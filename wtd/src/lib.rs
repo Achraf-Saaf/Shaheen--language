@@ -55,6 +55,8 @@ pub mod trait_checker; // Shared trait-checking logic (I3.2)
 
 pub mod convert; // Converter: old AST ? new Arena<Node> (Phase 1 migration)
 
+pub mod arena_imports; // AO-ARENA-IMPORT-LOWERING-INCOMPLETE-01 (#19): Arena-side imported-module loading (mirrors legacy imported_programs)
+
 pub mod const_eval; // I7.2 -- Const Expression System (compile-time constants)
 
 pub mod const_diag; // C2 (D6) -- Const-evaluation diagnostic contract (E20013..E20017)
@@ -229,6 +231,8 @@ pub mod certification; // Cross-Pipeline Certification (E1)
 pub mod certification_engine; // Release-level certification framework (cargo xtask certify)
 
 pub mod parity; // Semantic Parity Report (Arena vs Legacy gap measurement)
+
+pub mod parity_observable; // SH-UNIFICATION-01 Stage 0b: production canonical observable contract (PARITY-V2 promoted), pure observability
 
 pub mod ir_diff; // IR Diff Tool (stage comparison)
 

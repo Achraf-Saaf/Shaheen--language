@@ -187,6 +187,11 @@ fn merge_linear_blocks(mir: &mut MirFunction) -> usize {
         for d in mir.drop_records.iter_mut() {
             reanchor(&mut d.location);
         }
+        for fact in mir.element_store_facts.iter_mut() {
+            if fact.block == from {
+                fact.block = to;
+            }
+        }
 
         removed_set.insert(*target_id);
         merged += 1;
@@ -647,6 +652,21 @@ pub fn renumber_blocks(mir: &mut MirFunction) {
     for d in mir.drop_records.iter_mut() {
         migrate(&mut d.location);
     }
+    // B4 (Option B / #21, AO-RENUMBER-ELEMENT-STORE-FACT-ORPHAN-01):
+    // `element_store_facts` carry a bare `block: BlockId` (not a `Location`),
+    // and were omitted from this migration. A `Set` fact recorded after a
+    // merged-away/removed block therefore kept its stale lowering-time block
+    // id and was orphaned at the gate — a false evidence gap ⇒ `Unavailable`
+    // on a valid program (exposed by literal-init facts for a second array).
+    // Migrate exactly like the location-keyed records: a surviving block maps
+    // to its new id; a removed block becomes the orphan sentinel (the gate
+    // skips it as unreachable, never silently re-points it to a neighbour).
+    for fact in mir.element_store_facts.iter_mut() {
+        match old_to_new.get(&fact.block) {
+            Some(&new) => fact.block = new,
+            None => fact.block = crate::mir::ORPHAN_BLOCK_SENTINEL,
+        }
+    }
 }
 
 /// Update all block references in a terminator using the mapping
@@ -794,6 +814,8 @@ mod tests {
             move_records: vec![],
             drop_records: vec![],
             deref_store_facts: vec![],
+            element_store_facts: vec![],
+            projected_field_store_facts: vec![],
             returns_struct: false,
             return_type: None,
             is_entry: false,
