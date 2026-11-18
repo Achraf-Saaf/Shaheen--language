@@ -232,10 +232,23 @@ fn banking_core_gate_accepts_the_serial_in_memory_slice() {
     // BOTH lowerers, so the gate now honestly checks all 4 literal stores
     // (const index within length, no live-borrow conflict). Accept preserved;
     // runtime output 70/80/150/30/30/1/2 verified; dblfree_violation=0.
-    // Form-2 projected field stores remain outside the count until B1.
+    //
+    // B1 (PREREGISTRATION_B1 §5 — restated WITH disclosure, empirical gate
+    // passed first on the B22-orphan-corrected debug 733d751d + release
+    // 37a8d76b): Form-2 projected field stores are NOW consumed by the single
+    // gate authority (evaluate_element_store), bounds+borrow-aware. This slice
+    // has 6 Form-2 stores, all const-index within length with no live-borrow
+    // conflict ⇒ all 6 validated, Accept preserved (measured on BOTH routes;
+    // run_positive here exercises Legacy). The Form-1 count ("4 indexed stores
+    // checked") is UNCHANGED — B1 adds a separate form2_* counter axis and does
+    // not merge the two forms.
     assert!(
         text.contains("4 indexed stores checked"),
         "B4: the four literal-init stores must now be checked by the gate:\n{text}"
+    );
+    assert!(
+        text.contains("form2 candidates=6 checked=6 validated=6"),
+        "B1: all six Form-2 projected field stores must be consumed and validated by the gate:\n{text}"
     );
 }
 
@@ -302,11 +315,18 @@ fn banking_core_transfer_and_ledger_invariants_execute() {
         );
         if route == "Arena" {
             // B4 restatement (disclosure in the gate cell above): the Arena
-            // route now checks the 4 literal-init Set facts. The projected
-            // Form-2 write-through still carries no gate authority until B1.
+            // route checks the 4 literal-init Set facts.
             assert!(
                 text.contains("4 indexed stores checked"),
-                "B4: literal-init stores are checked; Form-2 write-through is not yet evidence:\n{text}"
+                "B4: the four literal-init stores are checked:\n{text}"
+            );
+            // B1 restatement (disclosure in the gate cell above): the Form-2
+            // write-through is NOW gate evidence — all 6 projected stores are
+            // consumed and validated on the Arena route too (Accept preserved,
+            // output 70/80/150/30/30/1/2 unchanged, dblfree_violation=0).
+            assert!(
+                text.contains("form2 candidates=6 checked=6 validated=6"),
+                "B1: the six Form-2 projected field stores are validated at runtime:\n{text}"
             );
         }
 
@@ -1159,17 +1179,29 @@ fn banking_mutations_are_rejected_with_named_evidence() {
     }
 }
 
-/// P01 Option A + B4 (Option B / #21): restate the visibility pin without
-/// weakening it. Both shipping Form-2 stores (constant + loop index) must
-/// have validated shadow records, and the shadow STILL carries no gate
-/// authority (Form-2 consumption is B1). B4 restatement (disclosure): the
-/// probe's 3 literal-init `shahin_array_set` calls now carry Set facts, so
-/// the authoritative gate honestly reports 3 indexed stores checked (was 0
-/// — that pin froze the Form-1 literal evidence gap, now closed by B4).
-/// Empirical gate passed first: Accept both routes, output 47/35/0/2,
-/// dblfree_violation=0, unanchored identical to pre-B4 (legacy 0 / arena 2).
+/// P01 Option A + B4 + B1 (Option B / #21, PREREGISTRATION_B1 §5 — restated
+/// WITH disclosure after the empirical gate passed on the B22-orphan-corrected
+/// debug 733d751d + release 37a8d76b).
+///
+/// This is the LOOP-index probe (`لكل فهرس … حسابات[فهرس].رصيد = …`). B1 turns
+/// Form-2 consumption ON inside the single gate authority: the loop-carried
+/// index is NOT a proven constant, so the projected store is fail-closed
+/// Unavailable (OGA_ELEMENT_EVIDENCE_GAP, "element index is not proven"),
+/// verdict=Unavailable, rc=2 — the compiler HALTS before codegen. This is the
+/// INTENDED B1 outcome (D1=أ: static-only proof; the loop-bound proof is
+/// deferred to B1b), NOT a weakening: before B1 the same probe was Accept
+/// because Form-2 carried no gate authority at all (a hollow skip). The
+/// constant-index sibling `indexed_field_store_static.sha` is the positive
+/// witness (Accept, 47/35/0/2, form2 4/4) in its own cell below.
+///
+/// UNCHANGED by B1 (byte-identical to B4): the Form-1 literal-init count
+/// ("3 indexed stores checked"), the projected-store SHADOW census
+/// (facts=2 validated=2 unavailable=0 derived_sites=2 orphan_sites=0 — the
+/// shadow validator is shared but the shadow REPORTER still carries no gate
+/// authority), the shadow-off control's verdict/authority equality, and the
+/// MIR lowering (element_box handle + exactly 3 literal `mutation: Set(`).
 #[test]
-fn indexed_field_store_has_shadow_evidence_but_no_new_gate_authority() {
+fn indexed_field_store_loop_probe_is_fail_closed_unavailable_with_unchanged_shadow() {
     for (route, extra) in [("Legacy", Vec::new()), ("Arena", vec!["--arena"])] {
         let root = repo_root();
         let source = root
@@ -1195,21 +1227,36 @@ fn indexed_field_store_has_shadow_evidence_but_no_new_gate_authority() {
             .expect("run Shahin indexed-field-store probe");
         let text = combined(&output);
 
-        assert!(
-            output.status.success(),
-            "{route} indexed field store probe must pass through MIR:\n{text}"
+        // B1: the loop-index Form-2 store is not proven ⇒ fail-closed halt.
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{route} the unproven loop-index Form-2 store must halt the compiler (Unavailable ⇒ rc=2):\n{text}"
         );
         assert!(
-            text.contains("[GATE-REPORT] verdict=Accept"),
-            "{route} indexed field store probe must be accepted:\n{text}"
+            text.contains("[GATE-REPORT] verdict=Unavailable"),
+            "{route} the loop probe must be fail-closed Unavailable, not silently accepted:\n{text}"
         );
         assert!(
-            !text.contains("verdict=Reject") && !text.contains("verdict=Unavailable"),
-            "{route} acceptance must not hide a rejected or unavailable verdict:\n{text}"
+            !text.contains("verdict=Accept") && !text.contains("verdict=Reject"),
+            "{route} the verdict must be exactly Unavailable (no hidden Accept/Reject):\n{text}"
         );
+        assert!(
+            text.contains("code=OGA-ELEMENT-BORROW-CONFLICT") && text.contains("status=Unavailable"),
+            "{route} the element-access obligation must be the Unavailable carrier:\n{text}"
+        );
+        assert!(
+            text.contains("form2 candidates=2 checked=2 validated=1 unavailable=1"),
+            "{route} B1: the const-index store is validated, the loop-index store is Unavailable:\n{text}"
+        );
+        assert!(
+            text.contains("element index is not proven"),
+            "{route} the named evidence gap must identify the unproven loop index:\n{text}"
+        );
+        // Form-1 count UNCHANGED by B1 (separate counter axis, forms not merged).
         assert!(
             text.contains("3 indexed stores checked"),
-            "{route} B4: the 3 literal-init stores are checked; Form-2 shadow evidence must NOT enter the authoritative store count:\n{text}"
+            "{route} B4: the 3 literal-init Form-1 stores remain checked; B1 does not merge the forms:\n{text}"
         );
         let census = text.lines().find(|line| line.starts_with("[PROJECTED-STORE-SHADOW-CENSUS]"))
             .expect("shadow census must be emitted");
@@ -1235,21 +1282,28 @@ fn indexed_field_store_has_shadow_evidence_but_no_new_gate_authority() {
             mir.contains("shahin_array_element_box"),
             "{route} the write must be lowered through an element handle:\n{mir}"
         );
-        // B4 restatement (disclosure above): the literal-init Set facts now
-        // exist (3, one per literal element). The Form-2 projected stores
-        // still record NO element_store_facts entry — that gap persists
-        // until B1, and is pinned by the shadow census (facts=2) above.
+        // B4 + B1 (disclosure above): the 3 literal-init Form-1 Set facts live
+        // in `element_store_facts` and appear as `mutation: Set(`. The Form-2
+        // projected stores live in a SEPARATE vec (`projected_field_store_facts`,
+        // shadow census facts=2 above) and are NOW consumed by the B1 gate — they
+        // never appear as `mutation: Set(`, so this Form-1 count stays exactly 3.
         assert_eq!(
             mir.matches("mutation: Set(").count(),
             3,
-            "{route} B4: exactly the 3 literal-init Set facts must be recorded:\n{mir}"
+            "{route} B4: exactly the 3 literal-init Form-1 Set facts must be recorded:\n{mir}"
         );
     }
 }
 
 #[test]
 #[ignore = "requires bundled Windows LLVM/w64devkit; run explicitly on the local toolchain"]
-fn indexed_field_store_executes_on_both_routes() {
+fn indexed_field_store_loop_probe_halts_fail_closed_at_runtime() {
+    // B1 (PREREGISTRATION_B1 §5, disclosure in the gate cell above): the
+    // loop-index probe is Unavailable, so the compiler halts BEFORE codegen —
+    // no executable is produced and the program never runs. This replaces the
+    // pre-B1 "executes on both routes" pin, which only passed because Form-2
+    // carried no gate authority (hollow skip). The constant-index sibling
+    // below is the positive runtime witness.
     let _guard = RUNTIME_LOCK.lock().expect("runtime lock");
     for (route, args) in [
         ("Legacy", vec!["--dump-gate-report"]),
@@ -1257,11 +1311,50 @@ fn indexed_field_store_executes_on_both_routes() {
     ] {
         let output = run_local_runtime("probes/indexed_field_store.sha", &args);
         let text = combined(&output);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{route} the unproven loop-index Form-2 store must halt before codegen (rc=2):\n{text}"
+        );
+        assert!(text.contains("[GATE-REPORT] verdict=Unavailable"), "{text}");
+        assert!(
+            text.contains("element index is not proven"),
+            "{route} the named evidence gap must be reported:\n{text}"
+        );
+        // The program never ran: none of its semantic output may appear.
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !stdout.lines().any(|line| line.trim() == "47"),
+            "{route} a halted probe must not print program output:\n{text}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires bundled Windows LLVM/w64devkit; run explicitly on the local toolchain"]
+fn indexed_field_store_static_executes_on_both_routes() {
+    // B1 D2=أ positive runtime witness (PREREGISTRATION_B1 §5): the
+    // constant-index probe `indexed_field_store_static.sha` unrolls the same
+    // three stores with proven const indices, so all 4 Form-2 stores are
+    // validated ⇒ Accept, and the program compiles/links/runs with the SAME
+    // semantic output 47/35/0/2 as the loop version. dblfree_violation=0.
+    let _guard = RUNTIME_LOCK.lock().expect("runtime lock");
+    for (route, args) in [
+        ("Legacy", vec!["--dump-gate-report"]),
+        ("Arena", vec!["--arena", "--dump-gate-report"]),
+    ] {
+        let output = run_local_runtime("probes/indexed_field_store_static.sha", &args);
+        let text = combined(&output);
         assert!(
             output.status.success(),
-            "{route} indexed field store probe must compile, link, and run:\n{text}"
+            "{route} the static-index probe must compile, link, and run:\n{text}"
         );
         assert!(text.contains("[GATE-REPORT] verdict=Accept"), "{text}");
+        assert!(
+            text.contains("form2 candidates=4 checked=4 validated=4"),
+            "{route} all four const-index Form-2 stores must be validated:\n{text}"
+        );
+        assert!(text.contains("dblfree_violation=0"), "{text}");
 
         let lines: Vec<_> = String::from_utf8_lossy(&output.stdout)
             .lines()
@@ -1274,7 +1367,7 @@ fn indexed_field_store_executes_on_both_routes() {
             lines
                 .windows(expected.len())
                 .any(|window| window.iter().map(String::as_str).eq(expected.iter().copied())),
-            "{route} indexed field store must print {expected:?} in order:\n{text}"
+            "{route} static indexed field store must print {expected:?} in order:\n{text}"
         );
     }
 }

@@ -106,17 +106,90 @@ fn assert_clean_run(out: &str, code: Option<i32>) {
     );
 }
 
+// B1 (Option B / #21, PREREGISTRATION_B1 §13 — restated WITH disclosure after
+// the frozen STOP rule fired; empirical gate measured first on the
+// B22-orphan-corrected debug 733d751d + release 37a8d76b).
+//
+// A Form-2 indexed field store whose effect window contains an UNMODELED
+// release-on-overwrite `Drop` of the exact store destination (Str/aggregate
+// fields), or whose field path lies outside the frozen `[Field]`/`[Deref,Field]`
+// slice (nested `[Field,Field]`), is not certified by the bounded straight-line
+// validator. Per frozen decision D3 (fail-closed on unmodeled effects) the gate
+// returns Unavailable and the compiler halts (rc=2) with NO executable and NO
+// program output. This is a SOUND, intended fail-close, not a gate bug: the
+// byte-identical B4 validator already broke the identity window on ANY drop
+// (its frozen shadow controls only ever dropped ROOT places, never a projected
+// store destination); B1 merely stops hollow-skipping Form 2, closing the
+// "Accept with no evidence" hole (CompleteEvidence).
+//
+// The pre-B1 runtime-lowering witness for these shapes (the stored value reading
+// back correctly) is SUSPENDED pending Form-3 (task #68), which will model
+// overwrite-release of the exact destination + nested field paths with proven
+// evidence — never a fail-open weakening. `--force` does NOT bypass Unavailable
+// (measured rc=2 / no exe / no output), so no runtime witness survives on the
+// default route. The gate-level out-of-bounds rejection stays covered by the
+// B1.2 control `bounds_violation_const_index_out_of_range_is_failed`.
+fn assert_form2_fail_closed(out: &str, code: Option<i32>, dir: &Path, form2: &str) {
+    assert_eq!(
+        code,
+        Some(2),
+        "the gate must halt fail-closed (rc=2), not run uncertified:\n{out}"
+    );
+    assert!(
+        out.contains("[OWNERSHIP GATE] UNAVAILABLE"),
+        "the halt must be the gate's Unavailable, not a crash:\n{out}"
+    );
+    assert!(
+        out.contains("OGA-ELEMENT-BORROW-CONFLICT"),
+        "the named obligation must be element access safety:\n{out}"
+    );
+    assert!(
+        out.contains(form2),
+        "the honest form2 counters must match the measured verdict:\n{out}"
+    );
+    assert!(
+        !out.contains("0xc0000005") && !out.contains("0xc0000374"),
+        "a fail-close must not be a memory crash:\n{out}"
+    );
+    // The compiler echoes the source in its progress log, so a marker there
+    // proves nothing; only the program's own stdout does. A fail-close runs no
+    // program statement and emits no executable artifact.
+    let program_stdout =
+        std::fs::read_to_string(dir.join("output.stdout")).unwrap_or_default();
+    assert!(
+        program_stdout.trim().is_empty(),
+        "no program statement may run after a fail-close, got: {program_stdout:?}\n{out}"
+    );
+    let has_exe = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .any(|e| e.path().extension().map(|x| x == "exe").unwrap_or(false))
+        })
+        .unwrap_or(false);
+    assert!(
+        !has_exe,
+        "a fail-close must produce no executable artifact:\n{out}"
+    );
+}
+
 #[test]
-fn field_through_element_store_reaches_the_slot() {
+fn str_field_store_through_element_fails_closed_pending_form3() {
+    // B1 §13 restatement (was `field_through_element_store_reaches_the_slot`,
+    // green in B4 via the hollow Form-2 skip). The Str store `م[0].اسم = "ب"`
+    // emits `Drop(handle[Field0])` (release-on-overwrite of the exact destination)
+    // immediately before the assign ⇒ `drop-in-window:3:0` ⇒ Unavailable. The
+    // sibling Int store `م[0].عمر = 9` IS validated (no drop). Runtime witness
+    // (ب/7 reading back) SUSPENDED pending Form-3 (#68); see assert_form2_fail_closed.
     let _guard = CODEGEN_RUN_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     let dir = tempfile::tempdir().expect("tempdir");
     let (out, code) = run_program(dir.path(), "p0b_field_element.wtd", FIELD_THROUGH_ELEMENT);
-    assert_clean_run(&out, code);
-    assert!(
-        out.contains("\u{628}") && out.contains("7"),
-        "the stored field and the untouched sibling field must both be read back:\n{out}"
+    assert_form2_fail_closed(
+        &out,
+        code,
+        dir.path(),
+        "form2 candidates=2 checked=2 validated=1 unavailable=1 violations=0 orphans=0",
     );
 }
 
@@ -145,11 +218,20 @@ fn arena_scalar_field_store_updates_only_the_indexed_element() {
     // evidence gap. B4 records a Set fact per literal `shahin_array_set`,
     // so the gate now honestly checks the 2 literal stores. Accept and the
     // semantic output 42/7/2 (#22) are preserved; dblfree_violation=0.
-    // The indexed FIELD write itself (Form 2) still carries no gate
-    // authority until B1 — the runtime fix must not be mistaken for it.
+    //
+    // B1 (PREREGISTRATION_B1 §5 — restated WITH disclosure, empirical gate
+    // passed first on the B22-orphan-corrected debug 733d751d + release
+    // 37a8d76b): the indexed FIELD write (Form 2, `حسابات[0].رصيد = 42`) is
+    // NOW consumed by the gate — const index 0 within length 2, no live-borrow
+    // conflict ⇒ validated. Accept and 42/7/2 preserved; the Form-1 count
+    // ("2 indexed stores checked") is UNCHANGED (separate form2_* axis).
     assert!(
         out.contains("[GATE-REPORT] verdict=Accept") && out.contains("2 indexed stores checked"),
-        "B4: literal-init stores are checked; the Form-2 field write is not yet gate evidence:\n{out}"
+        "B4: the two literal-init Form-1 stores are checked:\n{out}"
+    );
+    assert!(
+        out.contains("form2 candidates=1 checked=1 validated=1"),
+        "B1: the indexed Form-2 field write is now gate evidence and validated:\n{out}"
     );
 }
 
@@ -192,7 +274,13 @@ fn nested_element_store_reaches_the_inner_array() {
 }
 
 #[test]
-fn field_overwrite_from_place_then_literal_stays_consistent() {
+fn str_field_overwrite_through_element_fails_closed_pending_form3() {
+    // B1 §13 restatement (was `field_overwrite_from_place_then_literal_stays_consistent`,
+    // green in B4 via the hollow Form-2 skip). Both Str stores (`م[0].اسم = س`
+    // then `= "د`) emit a release-on-overwrite `Drop` of the exact destination ⇒
+    // `drop-in-window:3:0` + `drop-in-window:4:0` ⇒ both Unavailable. Runtime
+    // witness (د winning over the binding, sibling 7 untouched) SUSPENDED pending
+    // Form-3 (#68); see assert_form2_fail_closed.
     let _guard = CODEGEN_RUN_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
@@ -202,15 +290,11 @@ fn field_overwrite_from_place_then_literal_stays_consistent() {
         "p0b_field_overwrite.wtd",
         FIELD_OVERWRITE_FROM_PLACE_THEN_LITERAL,
     );
-    assert_clean_run(&out, code);
-    let lines = printed_lines(&out);
-    assert!(
-        lines.contains(&"\u{62f}".to_string()),
-        "the literal store must win over the binding store:\n{out}"
-    );
-    assert!(
-        lines.contains(&"7".to_string()),
-        "a string field store must not disturb its sibling:\n{out}"
+    assert_form2_fail_closed(
+        &out,
+        code,
+        dir.path(),
+        "form2 candidates=2 checked=2 validated=0 unavailable=2 violations=0 orphans=0",
     );
 }
 
@@ -261,7 +345,15 @@ fn array_field_inside_element_store_reaches_the_nested_buffer() {
 }
 
 #[test]
-fn nested_field_through_element_store_reaches_the_deepest_slot() {
+fn nested_field_through_element_fails_closed_pending_form3() {
+    // B1 §13 restatement (was `nested_field_through_element_store_reaches_the_deepest_slot`,
+    // green in B4 via the hollow Form-2 skip). The deep path `م[0].موقع.مدينة = "ق"`
+    // is `[Field,Field]`, outside the frozen `[Field]`/`[Deref,Field]` slice ⇒
+    // `field-path-outside-slice` + two orphan derived sites (no identity record) ⇒
+    // Unavailable. Runtime witness (ق deep / أ enclosing) SUSPENDED pending Form-3
+    // (#68). Arena already rejects this shape at lowering
+    // (AO-ARENA-ELEMENT-FIELD-PATH-UNSUPPORTED, see the arena cell above);
+    // see assert_form2_fail_closed.
     let _guard = CODEGEN_RUN_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
@@ -271,16 +363,21 @@ fn nested_field_through_element_store_reaches_the_deepest_slot() {
         "p0b_nested_field_element.wtd",
         NESTED_FIELD_THROUGH_ELEMENT,
     );
-    assert_clean_run(&out, code);
-    let lines = printed_lines(&out);
-    assert!(
-        lines.contains(&"\u{642}".to_string()) && lines.contains(&"\u{623}".to_string()),
-        "the deep field must change while its enclosing field stays put:\n{out}"
+    assert_form2_fail_closed(
+        &out,
+        code,
+        dir.path(),
+        "form2 candidates=1 checked=1 validated=0 unavailable=1 violations=0 orphans=2",
     );
 }
 
 #[test]
-fn struct_field_through_element_store_replaces_the_aggregate() {
+fn aggregate_field_through_element_fails_closed_pending_form3() {
+    // B1 §13 restatement (was `struct_field_through_element_store_replaces_the_aggregate`,
+    // green in B4 via the hollow Form-2 skip). Storing a whole aggregate into
+    // `م[0].موقع` emits a release-on-overwrite `Drop` of the exact destination ⇒
+    // `drop-in-window:3:1` ⇒ Unavailable. Runtime witness (ق/2 replacement readable,
+    // sibling أ untouched) SUSPENDED pending Form-3 (#68); see assert_form2_fail_closed.
     let _guard = CODEGEN_RUN_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
@@ -290,42 +387,37 @@ fn struct_field_through_element_store_replaces_the_aggregate() {
         "p0b_struct_field_element.wtd",
         STRUCT_FIELD_THROUGH_ELEMENT,
     );
-    assert_clean_run(&out, code);
-    let lines = printed_lines(&out);
-    assert!(
-        lines.contains(&"\u{642}".to_string())
-            && lines.contains(&"2".to_string())
-            && lines.contains(&"\u{623}".to_string()),
-        "the replacement aggregate must be readable in full while its sibling stays put:\n{out}"
+    assert_form2_fail_closed(
+        &out,
+        code,
+        dir.path(),
+        "form2 candidates=1 checked=1 validated=0 unavailable=1 violations=0 orphans=0",
     );
 }
 
 #[test]
-fn out_of_bounds_element_store_aborts_instead_of_writing() {
+fn out_of_bounds_str_field_store_fails_closed_pending_form3() {
+    // B1 §13 restatement (was `out_of_bounds_element_store_aborts_instead_of_writing`,
+    // green in B4 via the hollow Form-2 skip). The Str store `م[5].اسم = "ب"` at a
+    // constant out-of-range index emits a release-on-overwrite `Drop` of the exact
+    // destination ⇒ `drop-in-window:3:0` ⇒ Unavailable, which MASKS the bounds check
+    // (the gate refuses to certify the store before reaching the bounds question).
+    // The program never runs, so MARKER_UNREACHABLE never prints and no unchecked
+    // write occurs. Gate-level out-of-bounds rejection stays covered by the B1.2
+    // control `bounds_violation_const_index_out_of_range_is_failed` (Failed/Reject);
+    // the runtime "out of bounds" abort for this shape is SUSPENDED pending Form-3
+    // (#68); see assert_form2_fail_closed.
     let _guard = CODEGEN_RUN_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     let dir = tempfile::tempdir().expect("tempdir");
     let (out, code) = run_program(dir.path(), "p0b_oob.wtd", OUT_OF_BOUNDS_ABORT);
-    assert!(
-        !out.contains("0xc0000005") && !out.contains("0xc0000374"),
-        "an out-of-bounds index must not become an unchecked access:\n{out}"
-    );
-    assert_ne!(
+    // assert_form2_fail_closed pins the program's own stdout empty, so the
+    // echoed-source MARKER_UNREACHABLE never counts as a printed program line.
+    assert_form2_fail_closed(
+        &out,
         code,
-        Some(0),
-        "the runtime must refuse an out-of-bounds element store:\n{out}"
-    );
-    assert!(
-        out.contains("out of bounds"),
-        "the abort must name the bounds violation:\n{out}"
-    );
-    // The compiler echoes the source in its progress log, so the marker's
-    // presence there proves nothing; only the program's own stdout does.
-    let program_stdout =
-        std::fs::read_to_string(dir.path().join("output.stdout")).unwrap_or_default();
-    assert!(
-        program_stdout.trim().is_empty(),
-        "no statement after the refused store may run, got: {program_stdout:?}\n{out}"
+        dir.path(),
+        "form2 candidates=1 checked=1 validated=0 unavailable=1 violations=0 orphans=0",
     );
 }

@@ -1,0 +1,40 @@
+// SRP-01 / Option B (#21) — B1 D2=أ STATIC positive witness (PREREGISTRATION_B1 §5/§8).
+//
+// This is the loop probe `indexed_field_store.sha` with the `لكل فهرس من 0 الى 2`
+// loop UNROLLED to constant indices. The computation is identical statement-for-
+// statement (set [0].رصيد=42, then +5 to each of [0],[1],[2]); only the dynamic
+// loop index is replaced by the constants 0/1/2 it actually took. Every Form-2
+// projected field store therefore has a PROVEN constant index within the known
+// array length, so the authoritative gate validates all of them (Accept) and the
+// program prints the SAME window 47/35/0/2.
+//
+// The loop version stays as the NEGATIVE witness: its dynamic loop index is not
+// proven, so B1 fails it CLOSED (Unavailable, Halt rc=2, no artifact). This static
+// witness preserves the positive runtime evidence D2=أ requires without weakening
+// the gate: no loop-bound proof is claimed (that is deferred to B1b).
+هيكل سجل_حساب {
+    معرف: عدد
+    رصيد: عدد
+    وكيل: عدد
+}
+
+دالة main() -> عدد {
+    متغير حسابات = [
+        سجل_حساب { معرف: 1، رصيد: 10، وكيل: 0 },
+        سجل_حساب { معرف: 2، رصيد: 20، وكيل: 0 },
+        سجل_حساب { معرف: 3، رصيد: 30، وكيل: 0 }
+    ]
+
+    حسابات[0].رصيد = 42
+
+    // unrolled `لكل فهرس من 0 الى 2 { حسابات[فهرس].رصيد = حسابات[فهرس].رصيد + 5 }`
+    حسابات[0].رصيد = حسابات[0].رصيد + 5
+    حسابات[1].رصيد = حسابات[1].رصيد + 5
+    حسابات[2].رصيد = حسابات[2].رصيد + 5
+
+    اطبع_عدد(حسابات[0].رصيد)
+    اطبع_عدد(حسابات[2].رصيد)
+    اطبع_عدد(حسابات[0].وكيل)
+    اطبع_عدد(حسابات[1].معرف)
+    ارجع 0
+}
