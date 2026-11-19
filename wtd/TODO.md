@@ -41,7 +41,7 @@
 
 ## Option B (#21) — أدلة الكتابة المفهرسة (مسار منفصل عن قائمة ownership_guard أعلاه)
 
-> القياسات الخام في `.temp/regress/w21_option_b/` (`chain_b1/` · `chain_b2/` · `freeze/b1/` · `freeze/b2/` · `RESULTS_B1.md` · `RESULTS_B2.md` · `MILESTONE_B1.md` · `MILESTONE_B2.md`)؛ الملخص في `.anchored_summary.md` قسم Option B.
+> القياسات الخام في `.temp/regress/w21_option_b/` (`chain_b1/` · `chain_b2/` · `chain_b3/` · `freeze/b1/` · `freeze/b2/` · `freeze/b3/` · `RESULTS_B1.md` · `RESULTS_B2.md` · `RESULTS_B3.md` · `MILESTONE_B1.md` · `MILESTONE_B2.md` · `MILESTONE_B3.md`)؛ الملخص في `.anchored_summary.md` قسم Option B.
 >
 > قاعدة التوقف: أي انجراف أو أحمر جديد أو Reject-on-Accept خارج المصنّف ⇒ STOP وتحقيق؛ **يُصلَح الكود لا العتبة**؛ لا تضعيف اختبار/بوابة/عتبة/مسمار لتحقيق تكافؤ.
 
@@ -66,11 +66,21 @@
 - [x] الالتزام فوق `aeaadcdc` **بعد CHAIN_OK فقط**
 - [ ] دفع `aeaadcdc` والالتزام الجديد إلى ريموت + إغلاق #67/#68 جزئيًا خارجيًا (لا `gh` CLI على هذه الآلة)
 
+### B3 (#68 الجزء العلائقي) — مغلق 2026-11-20، CHAIN_OK
+- [x] `PREREGISTRATION_B3.md` مجمّد **2026-11-19 23:54** (تحرير الحاوية نفسها في نافذة المنتِج→الكتابة = Proven Violation؛ D9–D13 · HB3-1..9 · 10 ضوابط · suite متوقع 263/4275/44/17)
+- [x] التنفيذ: نتيجة تحقق ثلاثية `Valid`/`Unavailable`/`Violation` (D9) · فحص `shahin_array_free` على **نفس Place** الحاوية فقط (D10) · تشخيص `OGA-ELEMENT-USE-AFTER-FREE` (D11) · لا توسيع قدرة (D12) · تقسيم مسمار srp01 بكشف (D13) — البصمات `98d618e6`/`1dc7bdbd`
+- [x] الضوابط العشرة `b3_form3_effect_controls` **10/10** على debug و**10/10** على release: موجب مرجعي · تحرير مطابق ⇒ Reject · مكان منسوخ ⇒ Unavailable · push · grow · insert/remove · reverse/rotate/sort · replace/take/remove_drop/copy_in/set_owned · `[Field,Field]` ⇒ Reject · العدّادات + حياد الظل
+- [x] الضوابط المجاورة: `b1_form2_negative_controls` **12/12** · `b2_form3_vacate_controls` **11/11** · `p0b_index_lvalue` **10/10** · srp01 44/0/14
+- [x] السلسلة **CHAIN_OK**: G2 137/9/0 بايت + ledger مطابق B2 · G3 146/0 بايت مطابق B2 (فرق تاريخي `combined.sha`/#53 فقط) · observable 16/107/23 · json 249/mir 247 `drift=[]` · suite 263/4275/44/17 بأسماء مطابقة · gate 211/211 · lib 2056/0/7
+- [x] `RESULTS_B3.md` (مولّد من الخام) + `MILESTONE_B3.md` (كشوف: لا توسيع قدرة، تحرير المكان المطابق فقط، تشخيص جديد، حياد الظل، تقسيم srp01، حد دليل MIR الصناعي لـB17، إحلال بصمات B2) + `freeze/b3/` (manifest + README + ثنائيات)
+- [x] الالتزام فوق `ea540d4e` **بعد CHAIN_OK فقط**
+- [ ] دفع `aeaadcdc`/`ea540d4e`/التزام B3 إلى ريموت + إغلاق #67/#68 جزئيًا خارجيًا (لا `gh` CLI على هذه الآلة)
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] B1b: إثبات حدود الحلقة للفهرس الديناميكي (مؤجّل من D1)
 - [ ] شكل 1 المتداخل `مصفوفة[ف][ك]` · `مصفوفة_عين` الصريحة · علاقة شكل 3 بالنمو/الإزاحة
 - [ ] #30 توحيد تشخيص سطح الاستهلاك بعد كتابة حقل مفهرس · #53-T7 استعادة شاهد CODEGEN-LLC من `.ll` ثابت · #22 عيب lvalue المصفوفة في Arena (42,7,2)
-- [ ] الإحصاء الشامل Honest لتغطية الملكية (لا يكتمل إلا بـ B1 + B2 + شكل 3 الكامل) — وCAUTION قائمة
+- [ ] الإحصاء الشامل Honest لتغطية الملكية (لا يكتمل إلا بـ B1 + B2 + B3 + شكل 3 الكامل) — وCAUTION قائمة
 
 ---
 

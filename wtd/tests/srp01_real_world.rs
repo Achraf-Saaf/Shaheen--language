@@ -1679,7 +1679,7 @@ mod shadow_review {
 
     #[test]
     fn unknown_calls_and_structural_mutators_are_not_assumed_pure() {
-        for symbol in ["unknown_external", "shahin_array_element_box", "shahin_array_set", "shahin_array_push", "shahin_array_free", "shahin_array_grow"] {
+        for symbol in ["unknown_external", "shahin_array_element_box", "shahin_array_set", "shahin_array_push", "shahin_array_grow"] {
             let mut mir = fixture();
             mir.blocks[1].terminator = producer(symbol, copy(0), int(0), 3, 2);
             let reason = if matches!(symbol, "unknown_external" | "shahin_array_element_box") {
@@ -1687,6 +1687,14 @@ mod shadow_review {
             } else { "container-mutated-in-window" };
             unavailable(mir, reason);
         }
+        // B3 (#68, D10): a free of the EXACT container place is no longer an
+        // anonymous structural effect. The shadow still has no verdict, so it
+        // records the item as unavailable — but with the proven-free reason.
+        // The Reject itself is asserted on the authority in
+        // tests/b3_form3_effect_controls.rs.
+        let mut mir = fixture();
+        mir.blocks[1].terminator = producer("shahin_array_free", copy(0), int(0), 3, 2);
+        unavailable(mir, "container-freed-before-store:1");
         let mut mir = fixture();
         mir.blocks[1].terminator = producer("shahin_array_get", copy(2), int(0), 3, 2);
         unavailable(mir, "unmodeled-call-in-window");

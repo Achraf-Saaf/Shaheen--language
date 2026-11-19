@@ -146,6 +146,12 @@ pub const OGA_ELEMENT_OUT_OF_BOUNDS: &str = "OGA-ELEMENT-OUT-OF-BOUNDS";
 /// missing/malformed/ambiguous evidence is never an assumed pass
 /// (CONTRACT-01 §4.3/§4.5.3).
 pub const OGA_ELEMENT_EVIDENCE_GAP: &str = "OGA-ELEMENT-EVIDENCE-GAP";
+/// B3 (#68, Form-3 relational): a projected field store whose handle was
+/// produced from a container that is **provably freed on the same place**
+/// inside the producer→store effect window. The write is a use-after-free, so
+/// this is a Proven Violation, not an evidence gap. A free of a different or
+/// copied place is not assumed to alias; it stays `OGA-ELEMENT-EVIDENCE-GAP`.
+pub const OGA_ELEMENT_USE_AFTER_FREE: &str = "OGA-ELEMENT-USE-AFTER-FREE";
 
 /// OGA-MOVE (Amendment B): an executed `Operand::Move` with NO class-legal
 /// semantic `MoveFact` — no event, invalid/un-anchored FactId, an event served
@@ -1066,16 +1072,38 @@ fn projected_window_between(cfg: &MirCfg, from: BlockId, to: BlockId) -> Result<
     Ok(blocks)
 }
 
+/// B3 (#68): the Form-2 identity validator distinguishes an evidence gap
+/// (fail closed, `Unavailable`) from a **proven** invalidation (Reject). Only
+/// the exact same-place container free inside the effect window reaches
+/// `Violation`; every other structural mutation stays `Unavailable`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProjectedCheckError {
+    Unavailable(String),
+    Violation(String),
+}
+
+impl From<String> for ProjectedCheckError {
+    fn from(reason: String) -> Self {
+        Self::Unavailable(reason)
+    }
+}
+
+impl From<&str> for ProjectedCheckError {
+    fn from(reason: &str) -> Self {
+        Self::Unavailable(reason.to_string())
+    }
+}
+
 fn projected_validate_fact(
     func: &MirFunction,
     cfg: &MirCfg,
     fact: &crate::mir::ProjectedFieldStoreFact,
     site: (BlockId, usize),
-) -> Result<bool, String> {
+) -> Result<bool, ProjectedCheckError> {
     // `Ok(true)` means the single legal vacate-on-write of this exact
     // destination was consumed inside the effect window.
     if let Some(note) = &fact.chain_note {
-        return Err(format!("chain-note:{note}"));
+        return Err(format!("chain-note:{note}").into());
     }
     if !cfg.reachable.contains(&site.0) {
         return Err("store-block-unreachable".into());
@@ -1193,25 +1221,25 @@ fn projected_validate_fact(
         for (statement, instruction) in block.instructions.iter().take(limit).enumerate() {
             let is_final_store = (block_id, statement) == site;
             if !is_final_store && projected_instruction_writes_local(instruction, fact.handle_local) {
-                return Err(format!("handle-written-in-window:{block_id}:{statement}"));
+                return Err(format!("handle-written-in-window:{block_id}:{statement}").into());
             }
             if projected_instruction_writes_local(instruction, container.local()) {
                 return Err(format!(
                     "container-written-in-window:{block_id}:{statement}"
-                ));
+                ).into());
             }
             if index_local.is_some_and(|local| projected_instruction_writes_local(instruction, local)) {
-                return Err(format!("index-written-in-window:{block_id}:{statement}"));
+                return Err(format!("index-written-in-window:{block_id}:{statement}").into());
             }
             if let Instruction::Drop(place, _) = instruction {
                 let legal_vacate = !vacate_consumed && vacate == Some((block_id, statement));
                 if legal_vacate {
                     vacate_consumed = true;
                 } else if [fact.handle_local, container.local()].contains(&place.local()) {
-                    return Err(format!("drop-in-window:{block_id}:{statement}"));
+                    return Err(format!("drop-in-window:{block_id}:{statement}").into());
                 }
                 if index_local == Some(place.local()) {
-                    return Err(format!("index-consumed-in-window:{block_id}:{statement}"));
+                    return Err(format!("index-consumed-in-window:{block_id}:{statement}").into());
                 }
             }
             if let Instruction::Assign(_, value) = instruction {
@@ -1219,10 +1247,10 @@ fn projected_validate_fact(
                     .iter()
                     .any(|place| index_local == Some(place.local()))
                 {
-                    return Err(format!("index-consumed-in-window:{block_id}:{statement}"));
+                    return Err(format!("index-consumed-in-window:{block_id}:{statement}").into());
                 }
                 if matches!(value, Rvalue::VirtualCall { .. }) {
-                    return Err(format!("unmodeled-call-in-window:{block_id}:{statement}"));
+                    return Err(format!("unmodeled-call-in-window:{block_id}:{statement}").into());
                 }
                 // Include FieldAccess's object even when layout lookup is
                 // unavailable; the projection-aware helper then omits it.
@@ -1231,12 +1259,12 @@ fn projected_validate_fact(
                     reads.extend(operand_place(object));
                 }
                 if reads.iter().any(|place| place.local() == fact.handle_local) {
-                    return Err(format!("handle-use-outside-slice:{block_id}:{statement}"));
+                    return Err(format!("handle-use-outside-slice:{block_id}:{statement}").into());
                 }
                 if reads.iter().any(|place| place.local() == container.local()) {
                     return Err(format!(
                         "container-alias-outside-slice:{block_id}:{statement}"
-                    ));
+                    ).into());
                 }
                 // Unknown alias writes need an alias/effect model, not an
                 // optimistic inference from different local numbers.
@@ -1244,7 +1272,7 @@ fn projected_validate_fact(
                     if !is_final_store && !place.is_simple() {
                         return Err(format!(
                             "projected-write-in-window:{block_id}:{statement}"
-                        ));
+                        ).into());
                     }
                 }
             }
@@ -1260,7 +1288,7 @@ fn projected_validate_fact(
                         [fact.handle_local, container.local()].contains(&place.local())
                     })
                 {
-                    return Err(format!("switch-use-outside-slice:{block_id}"));
+                    return Err(format!("switch-use-outside-slice:{block_id}").into());
                 }
             }
             Terminator::Call {
@@ -1274,11 +1302,23 @@ fn projected_validate_fact(
                         || index_local == Some(place.local())
                         || !place.is_simple()
                     {
-                        return Err(format!("identity-written-in-window:{block_id}:terminal"));
+                        return Err(format!("identity-written-in-window:{block_id}:terminal").into());
                     }
                 }
+                // B3 (#68, D10): a free of the EXACT container place inside the
+                // producer→store window is a proven use-after-free, not an
+                // unknown effect. A free of a different/copied local is NOT
+                // assumed to alias; it falls through to the fail-closed
+                // `container-mutated-in-window` arm below.
+                if symbol == "shahin_array_free"
+                    && args.first().and_then(operand_place).as_ref() == Some(&container)
+                {
+                    return Err(ProjectedCheckError::Violation(format!(
+                        "container-freed-before-store:{block_id}"
+                    )));
+                }
                 if projected_container_mutator(symbol) {
-                    return Err(format!("container-mutated-in-window:{block_id}"));
+                    return Err(format!("container-mutated-in-window:{block_id}").into());
                 }
                 // Only the observed non-mutating value read is modeled.
                 // Unknown calls (even with no explicit alias argument) may
@@ -1291,10 +1331,10 @@ fn projected_validate_fact(
                         .filter_map(operand_place)
                         .any(|place| place.local() == fact.handle_local)
                 {
-                    return Err(format!("unmodeled-call-in-window:{block_id}"));
+                    return Err(format!("unmodeled-call-in-window:{block_id}").into());
                 }
             }
-            _ => return Err(format!("control-flow-outside-slice:{block_id}")),
+            _ => return Err(format!("control-flow-outside-slice:{block_id}").into()),
         }
     }
     Ok(vacate_consumed)
@@ -1396,9 +1436,9 @@ pub fn projected_store_shadow_report(mir_functions: &[MirFunction]) -> String {
         }
         for (fact, resolution) in facts.iter().zip(&resolved) {
             let result = match resolution {
-                Ok(site) if recorded[site] != 1 => Err("duplicate-store-record".to_string()),
+                Ok(site) if recorded[site] != 1 => Err("duplicate-store-record".to_string().into()),
                 Ok(site) => projected_validate_fact(func, &cfg, fact, *site),
-                Err(reason) => Err(reason.clone()),
+                Err(reason) => Err(reason.clone().into()),
             };
             let (block, statement) = resolution
                 .as_ref()
@@ -1412,7 +1452,11 @@ pub fn projected_store_shadow_report(mir_functions: &[MirFunction]) -> String {
                         func.name, block, statement, fact.producer_symbol
                     ));
                 }
-                Err(reason) => {
+                // The shadow has no verdict authority: a proven invalidation is
+                // still recorded as `unavailable` evidence here. Only
+                // `OwnershipForward` may turn it into a Reject.
+                Err(ProjectedCheckError::Unavailable(reason))
+                | Err(ProjectedCheckError::Violation(reason)) => {
                     unavailable += 1;
                     output.push_str(&format!(
                         "[PROJECTED-STORE-SHADOW-RECORD] fn={:?} block={} statement={} producer={} status=unavailable reason={} anchor={}\n",
@@ -6393,10 +6437,28 @@ impl OwnershipForward {
                 };
                 let vacate_consumed = match projected_validate_fact(func, &mir_cfg, fact, site) {
                     Ok(consumed) => consumed,
-                    Err(reason) => {
+                    Err(ProjectedCheckError::Unavailable(reason)) => {
                         form2_unavailable += 1;
                         gaps += 1;
                         gap(&mut diagnostics, reason);
+                        continue;
+                    }
+                    Err(ProjectedCheckError::Violation(reason)) => {
+                        // B3 (#68, D10/D11): proven same-place container free
+                        // inside the window => the store is a use-after-free.
+                        // This is counter-evidence (Reject), not an evidence gap.
+                        violations += 1;
+                        form2_violations += 1;
+                        diagnostics.push(GateDiagnostic {
+                            code: OGA_ELEMENT_USE_AFTER_FREE.to_string(),
+                            message: format!(
+                                "projected field store at {} uses a container freed in the effect window: {}",
+                                fact.location.describe_ar(),
+                                reason
+                            ),
+                            location: None,
+                            provenance: None,
+                        });
                         continue;
                     }
                 };
