@@ -937,6 +937,48 @@ fn projected_dominates(cfg: &MirCfg, dominator: BlockId, block: BlockId) -> bool
     }
 }
 
+// B2 (Option B / #68): the frozen B1 slice was one field component with an
+// optional leading deref. Form 2 also encounters a two-component ordered path
+// (`handle.outer.inner = value`), which the identity chain can still validate
+// completely. Depth is capped at two fields; three or more stay outside the
+// slice (no unbounded path inference).
+fn projected_field_path_in_slice(path: &[Projection]) -> bool {
+    matches!(
+        path,
+        [Projection::Field(_)]
+            | [Projection::Deref, Projection::Field(_)]
+            | [Projection::Field(_), Projection::Field(_)]
+            | [Projection::Deref, Projection::Field(_), Projection::Field(_)]
+    )
+}
+
+// B2 (Option B / #68, frozen D5): vacate-on-write. A release-on-overwrite of
+// the EXACT store destination emits one `Drop(handle[field_path])` immediately
+// before the store (same block, `statement == site.1 - 1`). Exactly that single
+// instruction is exempted; the cell is re-initialised by the very next Assign,
+// so the drop never breaks identity. Any other drop of the handle, the
+// container, the index, a different field, a non-adjacent statement or another
+// block keeps the frozen fail-closed `drop-in-window` behaviour. Drop semantics
+// (exactly-once, no double free) stay owned by OGA-DROP/OGA-DBLFREE: this only
+// models the neutrality of the vacate on the identity chain.
+fn projected_vacate_site(
+    func: &MirFunction,
+    fact: &crate::mir::ProjectedFieldStoreFact,
+    site: (BlockId, usize),
+) -> Option<(BlockId, usize)> {
+    let statement = site.1.checked_sub(1)?;
+    let block = func.blocks.iter().find(|block| block.id == site.0)?;
+    match block.instructions.get(statement) {
+        Some(Instruction::Drop(place, _))
+            if place.local() == fact.handle_local
+                && place.projection() == fact.field_path.as_slice() =>
+        {
+            Some((site.0, statement))
+        }
+        _ => None,
+    }
+}
+
 // Passes move instructions AND renumber blocks. Lowering coordinates are
 // breadcrumbs, never identity. A unique handle/path match in the entire
 // shipping function is required; ambiguity is not resolved by proximity.
@@ -944,10 +986,7 @@ fn projected_resolve_store(
     func: &MirFunction,
     fact: &crate::mir::ProjectedFieldStoreFact,
 ) -> Result<(BlockId, usize), String> {
-    if !matches!(
-        fact.field_path.as_slice(),
-        [Projection::Field(_)] | [Projection::Deref, Projection::Field(_)]
-    ) {
+    if !projected_field_path_in_slice(&fact.field_path) {
         return Err("field-path-outside-slice".into());
     }
     let mut sites = func.blocks.iter().flat_map(|block| {
@@ -1032,7 +1071,9 @@ fn projected_validate_fact(
     cfg: &MirCfg,
     fact: &crate::mir::ProjectedFieldStoreFact,
     site: (BlockId, usize),
-) -> Result<(), String> {
+) -> Result<bool, String> {
+    // `Ok(true)` means the single legal vacate-on-write of this exact
+    // destination was consumed inside the effect window.
     if let Some(note) = &fact.chain_note {
         return Err(format!("chain-note:{note}"));
     }
@@ -1135,6 +1176,8 @@ fn projected_validate_fact(
         }
         queue.extend(cfg.succs.get(&block).into_iter().flatten().copied());
     }
+    let vacate = projected_vacate_site(func, fact, site);
+    let mut vacate_consumed = false;
     let index_local = operand_place(&fact.index).map(|place| place.local());
     for block_id in window {
         let block = func
@@ -1161,7 +1204,10 @@ fn projected_validate_fact(
                 return Err(format!("index-written-in-window:{block_id}:{statement}"));
             }
             if let Instruction::Drop(place, _) = instruction {
-                if [fact.handle_local, container.local()].contains(&place.local()) {
+                let legal_vacate = !vacate_consumed && vacate == Some((block_id, statement));
+                if legal_vacate {
+                    vacate_consumed = true;
+                } else if [fact.handle_local, container.local()].contains(&place.local()) {
                     return Err(format!("drop-in-window:{block_id}:{statement}"));
                 }
                 if index_local == Some(place.local()) {
@@ -1251,7 +1297,7 @@ fn projected_validate_fact(
             _ => return Err(format!("control-flow-outside-slice:{block_id}")),
         }
     }
-    Ok(())
+    Ok(vacate_consumed)
 }
 
 fn projected_accessor_results(func: &MirFunction) -> HashSet<LocalId> {
@@ -1359,7 +1405,7 @@ pub fn projected_store_shadow_report(mir_functions: &[MirFunction]) -> String {
                 .copied()
                 .unwrap_or((fact.location.block, fact.location.statement));
             match result {
-                Ok(()) => {
+                Ok(_) => {
                     validated += 1;
                     output.push_str(&format!(
                         "[PROJECTED-STORE-SHADOW-RECORD] fn={:?} block={} statement={} producer={} status=validated\n",
@@ -6044,6 +6090,10 @@ impl OwnershipForward {
         let mut form2_unavailable = 0usize;
         let mut form2_violations = 0usize;
         let mut form2_orphans = 0usize;
+        // D7 (B2): honest sub-counter. Incremented only for a VALIDATED fact
+        // whose single legal vacate-on-write was consumed, so `vacates <=
+        // validated` always holds and an unproven/failed fact never counts.
+        let mut form2_vacates = 0usize;
         let mut diagnostics = Vec::new();
 
         for func in mir_functions {
@@ -6341,12 +6391,15 @@ impl OwnershipForward {
                         continue;
                     }
                 };
-                if let Err(reason) = projected_validate_fact(func, &mir_cfg, fact, site) {
-                    form2_unavailable += 1;
-                    gaps += 1;
-                    gap(&mut diagnostics, reason);
-                    continue;
-                }
+                let vacate_consumed = match projected_validate_fact(func, &mir_cfg, fact, site) {
+                    Ok(consumed) => consumed,
+                    Err(reason) => {
+                        form2_unavailable += 1;
+                        gaps += 1;
+                        gap(&mut diagnostics, reason);
+                        continue;
+                    }
+                };
                 let Some(container) = operand_place(&fact.container) else {
                     // `projected_validate_fact` already proved addressability;
                     // a later disagreement is still an evidence gap, never a
@@ -6490,6 +6543,9 @@ impl OwnershipForward {
                     continue;
                 }
                 form2_validated += 1;
+                if vacate_consumed {
+                    form2_vacates += 1;
+                }
             }
             if orig_has_element_accessor {
                 // A field write whose base is an element-derived handle but
@@ -6537,9 +6593,10 @@ impl OwnershipForward {
         );
         if form2_candidates != 0 || form2_checked != 0 || form2_validated != 0
             || form2_unavailable != 0 || form2_violations != 0 || form2_orphans != 0
+            || form2_vacates != 0
         {
             reason.push_str(&format!(
-                ", form2 candidates={form2_candidates} checked={form2_checked} validated={form2_validated} unavailable={form2_unavailable} violations={form2_violations} orphans={form2_orphans}"
+                ", form2 candidates={form2_candidates} checked={form2_checked} validated={form2_validated} unavailable={form2_unavailable} violations={form2_violations} orphans={form2_orphans} vacates={form2_vacates}"
             ));
         }
         ElementStoreOutcome {

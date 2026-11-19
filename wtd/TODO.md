@@ -39,4 +39,39 @@
 
 ---
 
+## Option B (#21) — أدلة الكتابة المفهرسة (مسار منفصل عن قائمة ownership_guard أعلاه)
+
+> القياسات الخام في `.temp/regress/w21_option_b/` (`chain_b1/` · `chain_b2/` · `freeze/b1/` · `freeze/b2/` · `RESULTS_B1.md` · `RESULTS_B2.md` · `MILESTONE_B1.md` · `MILESTONE_B2.md`)؛ الملخص في `.anchored_summary.md` قسم Option B.
+>
+> قاعدة التوقف: أي انجراف أو أحمر جديد أو Reject-on-Accept خارج المصنّف ⇒ STOP وتحقيق؛ **يُصلَح الكود لا العتبة**؛ لا تضعيف اختبار/بوابة/عتبة/مسمار لتحقيق تكافؤ.
+
+### B1 (#67) — مغلق 2026-11-18، CHAIN_OK
+- [x] B1.0–B1.3: تسجيل مسبق مجمّد · عدّادات `form2_*` منفصلة (D4) · مدقق `projected_validate_fact` بايت-مطابق بين البوابة والظل · **12/12** ضابطًا سلبيًا · شهود 6/6 · 4/4 · 1/1 · 4/4 (خرج **47/35/0/2**) · probe ديناميكي fail-closed rc=2/Unavailable بلا artifact · `--force` لا يتجاوز Unavailable
+- [x] كشف §13 (STOP): خمسة مسامير p0b كانت خضراء عبر Accept الأجوف ⇒ أُعيدت شواهد fail-closed (drop-in-window + `[Field,Field]`)؛ **قدرة Str/aggregate/nested indexed stores معلّقة حتى شكل 3** — لا تضعيف بوابة ولا حذف خاصية
+- [x] كشف §14 (STOP): انجراف json فقط (247/247 لاحقة بصفر عدّادات) ⇒ **تصحيح الكود** (لاحقة شرطية) لا العتبة · إعادة بناء وإعادة قياس كاملين
+- [x] B1.4: السلسلة **CHAIN_OK** — G2 137/9/0 بايت + ledger · G3 146/0 بايت (فرق تاريخي `combined.sha`/#53 فقط) · observable 16/107/23 · json 249/mir 247 `drift=[]` · suite 261/4254/44/17 بأسماء مطابقة · ALL_DONE
+- [x] `cargo test --lib ownership_gate` = **211/211** · lib 2056/0/7
+- [x] تجميد الثنائي `4f9637cf`/`67bce8fd` في `freeze/b1/` (manifest + README) مع قيد «TREE MOVED ON TO B2»
+- [x] `RESULTS_B1.md` مولّد من الخام + `MILESTONE_B1.md` بالعربية بكشوف §13/§14 وخطآ القياس المصحّحين
+- [x] الالتزام المحلي `aeaadcdc` (فوق `6cefb0a8`، 7 ملفات +1515/−489)
+- [ ] دفع `aeaadcdc` إلى ريموت + إغلاق #67 خارجيًا (الالتزام محلي فقط حاليًا؛ لا `gh` CLI على هذه الآلة)
+
+### B2 (#68 جزئي) — مغلق 2026-11-18، CHAIN_OK
+- [x] `PREREGISTRATION_B2.md` مجمّد **20:29:48** (إفراغ-عند-الكتابة لوجهة الكتابة نفسها + `[Field,Field]`؛ D5–D8 · HB2-1..9 · 11 ضابطًا · suite متوقع 262/4265/44/17)
+- [x] أول تعديل كود **20:30:03**: `projected_field_path_in_slice` يوسّع المسار إلى حقلين؛ ثم `projected_vacate_site` (إعفاء واحد ملاصق مطابق) و`form2_vacates` (ذيل صادق) — البصمات `b2adc6a5`/`859a6d9a`
+- [x] الشهود الخمسة (Legacy × بناءين): FIELD `ب,9` 2/2 vacates=1 · OVERWRITE `د,7` 2/2 vacates=2 · NESTED `ق,أ` 1/1 vacates=1 · STRUCT `ق,2,أ` 1/1 vacates=1 · OOB **Reject** rc=1 violations=1 vacates=0 بلا exe/خرج · DEBUG==RELEASE صفًا-بصف
+- [x] الضوابط: `b2_form3_vacate_controls` **11/11** · `b1_form2_negative_controls` **12/12** (B9 أُعيد توجيهه إلى مسار ثلاثي بكشف) · `p0b_index_lvalue` **10/10** · srp01 44/0/14
+- [x] السلسلة **CHAIN_OK**: G2 137/9/0 بايت + ledger · G3 146/0 بايت (فرق تاريخي `combined.sha`/#53 فقط) · observable 16/107/23 · json 249/mir 247 `drift=[]` · suite 262/4265/44/17 بأسماء مطابقة · gate 211/211 · lib 2056/0/7
+- [x] `RESULTS_B2.md` (مولّد من الخام) + `MILESTONE_B2.md` (كشوف: توسيع المسار، B9، تقوية OOB، عدّاد vacates، إحلال بصمات B1، دلتا suite) + `freeze/b2/` (manifest + README + ثنائيات)
+- [x] الالتزام فوق `aeaadcdc` **بعد CHAIN_OK فقط**
+- [ ] دفع `aeaadcdc` والالتزام الجديد إلى ريموت + إغلاق #67/#68 جزئيًا خارجيًا (لا `gh` CLI على هذه الآلة)
+
+### مستقل (لا يُدمج في Option B)
+- [ ] B1b: إثبات حدود الحلقة للفهرس الديناميكي (مؤجّل من D1)
+- [ ] شكل 1 المتداخل `مصفوفة[ف][ك]` · `مصفوفة_عين` الصريحة · علاقة شكل 3 بالنمو/الإزاحة
+- [ ] #30 توحيد تشخيص سطح الاستهلاك بعد كتابة حقل مفهرس · #53-T7 استعادة شاهد CODEGEN-LLC من `.ll` ثابت · #22 عيب lvalue المصفوفة في Arena (42,7,2)
+- [ ] الإحصاء الشامل Honest لتغطية الملكية (لا يكتمل إلا بـ B1 + B2 + شكل 3 الكامل) — وCAUTION قائمة
+
+---
+
 *"المحرك موجود — المشكلة في الـ Pass الذي لا يستعمله بصورة صحيحة."*

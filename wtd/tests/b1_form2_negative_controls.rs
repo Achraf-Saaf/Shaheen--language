@@ -9,7 +9,7 @@
 //   B6        : disjoint const-element borrow => Satisfied; unknown index      => Unavailable
 //   B8        : dynamic store index, unproven                                  => Unavailable
 //   bounds    : const index >= known length                                    => Failed
-//   B9        : truncated / out-of-slice field path                            => Unavailable
+//   B9        : out-of-slice field path (B2: now a 3-component path)           => Unavailable
 //   B12       : forged container (producer args[0] mismatch)                   => Unavailable
 //   B10/B14   : handle alias/copy inside the producer->store window            => Unavailable
 //   B15       : unmodeled call inside the window                               => Unavailable
@@ -303,8 +303,12 @@ fn bounds_violation_const_index_out_of_range_is_failed() {
 #[test]
 fn b9_truncated_field_path_is_unavailable() {
     let mut mir = positive_fixture();
-    // [Field0, Field1] is outside the [Field] / [Deref,Field] slice.
-    mir.projected_field_store_facts[0].field_path = vec![Projection::Field(0), Projection::Field(1)];
+    // B2 (Option B / #68, frozen D6) widened the slice to at most TWO field
+    // components, so [Field0, Field1] is now INSIDE the slice. The challenge is
+    // preserved by moving it to a 3-component path: depth is capped, and the
+    // path must still be rejected as out-of-slice (never approximated).
+    mir.projected_field_store_facts[0].field_path =
+        vec![Projection::Field(0), Projection::Field(1), Projection::Field(0)];
     let report = evaluate(&mir);
     let e = elem(&report);
     assert_eq!(e.status, ObligationStatus::Unavailable, "B9 ({})", e.reason);
