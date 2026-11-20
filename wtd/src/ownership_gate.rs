@@ -6030,6 +6030,495 @@ impl OwnershipForward {
             Some(length)
         }
 
+        /// B1b (#21, D14-D17): prove that a Form-2 store index is a canonical
+        /// constant-bounded loop counter and return its inclusive range.
+        ///
+        /// The proof is narrow and fails closed:
+        ///  * the index is a simple local;
+        ///  * every assignment to it, anywhere in the function, is either a
+        ///    non-negative constant init or a unit step (`i + 1` / `1 + i`);
+        ///  * the loop guard is a canonical boolean switch on a temp defined
+        ///    exactly once, inside the same guard block, as `i <= K` / `i < K`
+        ///    (or the mirror `K >= i` / `K > i`) with constant `K >= 0`;
+        ///  * the single constant initialisation dominates that guard, so every
+        ///    entry to the guard has an established induction base;
+        ///  * every path from the entry to the store crosses the guard's true
+        ///    edge (checked by removing that edge: the store must become
+        ///    unreachable), so the guard held for the current counter value;
+        ///  * no counter write lies on a guard-free path from the body to the
+        ///    store, so the counter cannot change between guard and write.
+        ///
+        /// The counter only grows by one from a non-negative base and the guard
+        /// bounds it on entry to the body, hence `i in [low, K]` (`<=`) or
+        /// `[low, K - 1]` (`<`). Any missing link returns `None` (Unavailable).
+        fn proven_loop_index_range(
+            func: &MirFunction,
+            cfg: &MirCfg,
+            index: &Operand,
+            store_block: BlockId,
+            store_statement: usize,
+        ) -> Option<(i64, i64)> {
+            let Operand::Copy(_, index) = index else {
+                return None;
+            };
+            if !index.is_simple() {
+                return None;
+            }
+            let counter = index.local();
+
+            // A borrow of the counter could let its value change behind the
+            // assignments reasoned about here.
+            if func
+                .borrows
+                .iter()
+                .any(|borrow| borrow.place.local() == counter)
+            {
+                return None;
+            }
+
+            // B1b: the induction base is the single non-negative constant
+            // initialisation. It is only a base if it lies on every path to the
+            // guard, so the block is kept and dominance is checked against the
+            // chosen guard (D15: any doubt ⇒ Unavailable).
+            let mut low: Option<(BlockId, i64)> = None;
+            let mut steps = 0usize;
+            let mut counter_writes: HashMap<BlockId, BTreeSet<usize>> = HashMap::new();
+            for block in &func.blocks {
+                for (statement, instruction) in block.instructions.iter().enumerate() {
+                    match instruction {
+                        Instruction::Assign(destination, value)
+                            if destination.local() == counter =>
+                        {
+                            if !destination.is_simple() {
+                                return None;
+                            }
+                            counter_writes
+                                .entry(block.id)
+                                .or_default()
+                                .insert(statement);
+                            match value {
+                                Rvalue::Use(_, Operand::Constant(_, Constant::Int(value)))
+                                    if *value >= 0 && low.is_none() =>
+                                {
+                                    low = Some((block.id, *value));
+                                }
+                                // The shipping (optimized) MIR may express the
+                                // unit step through single-definition temps:
+                                //   t = 1; u = i + t; i = u
+                                // Resolving that chain is still exactly
+                                // `i = i + 1`; anything else is rejected.
+                                Rvalue::Use(_, Operand::Copy(_, place))
+                                    if place.is_simple()
+                                        && resolves_to_unit_step(
+                                            func,
+                                            cfg,
+                                            block.id,
+                                            statement,
+                                            counter,
+                                            place.local(),
+                                            &mut HashSet::new(),
+                                        ) =>
+                                {
+                                    steps += 1;
+                                }
+                                Rvalue::BinaryOp(_, crate::mir::BinaryOp::Add, left, right)
+                                    if unit_step(
+                                        func,
+                                        cfg,
+                                        block.id,
+                                        statement,
+                                        counter,
+                                        left,
+                                        right,
+                                    ) =>
+                                {
+                                    steps += 1;
+                                }
+                                _ => return None,
+                            }
+                        }
+                        Instruction::Drop(place, _) if place.local() == counter => return None,
+                        Instruction::Assign(_, value)
+                            if crate::mir::rvalue_move_places(value)
+                                .iter()
+                                .any(|place| place.local() == counter) =>
+                        {
+                            return None;
+                        }
+                        Instruction::Assign(_, Rvalue::Borrow(_, _, place))
+                            if place.local() == counter =>
+                        {
+                            return None;
+                        }
+                        _ => {}
+                    }
+                }
+                match &block.terminator {
+                    Terminator::Call {
+                        args,
+                        destination,
+                        ..
+                    } => {
+                        if args.iter().any(|arg| {
+                            matches!(arg, Operand::Move(_, place) if place.local() == counter)
+                        }) {
+                            return None;
+                        }
+                        if destination
+                            .as_ref()
+                            .is_some_and(|(place, _)| place.local() == counter)
+                        {
+                            return None;
+                        }
+                    }
+                    Terminator::SwitchInt {
+                        discr: Operand::Move(_, place),
+                        ..
+                    } if place.local() == counter => return None,
+                    _ => {}
+                }
+            }
+            let (init_block, low) = low?;
+            if steps == 0 {
+                return None;
+            }
+
+            let mut guards = Vec::new();
+            for header in &func.blocks {
+                let Terminator::SwitchInt {
+                    discr: Operand::Copy(_, discr),
+                    targets,
+                    otherwise,
+                } = &header.terminator
+                else {
+                    continue;
+                };
+                if !discr.is_simple() {
+                    continue;
+                }
+                let [(1, body)] = targets.as_slice() else {
+                    continue;
+                };
+                // The canonical guard only computes its boolean temp; a counter
+                // write in the guard block itself is outside the frozen shape.
+                if counter_writes.contains_key(&header.id) {
+                    continue;
+                }
+                let Some((define_block, _, Rvalue::BinaryOp(_, op, left, right))) =
+                    single_definition(func, discr.local())
+                else {
+                    continue;
+                };
+                if define_block != header.id {
+                    continue;
+                }
+                let Some((upper, inclusive)) = comparison_upper(counter, *op, left, right)
+                else {
+                    continue;
+                };
+                guards.push((header.id, *body, *otherwise, upper, inclusive));
+            }
+            guards.sort_by_key(|guard| guard.0);
+
+            for (header, body, exit, upper, inclusive) in guards {
+                if exit == body || !block_dominates(cfg, header, store_block) {
+                    continue;
+                }
+                // The constant base must be established on every path to the
+                // guard; otherwise the first iteration can read a value the
+                // induction never bounded (there is no base case).
+                if !block_dominates(cfg, init_block, header) {
+                    continue;
+                }
+                // Every path to the store must cross this guard's true edge;
+                // otherwise some entry reaches the store with an unchecked
+                // counter value.
+                if reaches_without_edge(cfg, cfg.entry, store_block, (header, body)) {
+                    continue;
+                }
+                if !cfg.reachable.contains(&body) {
+                    continue;
+                }
+                // A guard-free path from the body to the store must not write
+                // the counter; otherwise the value at the write can differ from
+                // the value the guard checked in the same iteration. A write
+                // after the store itself is harmless and does not invalidate the
+                // index (the optimizer merges the loop step into the store
+                // block).
+                if counter_written_between(
+                    cfg,
+                    body,
+                    store_block,
+                    store_statement,
+                    header,
+                    &counter_writes,
+                ) {
+                    continue;
+                }
+                let high = if inclusive { upper } else { upper - 1 };
+                if high < low {
+                    continue;
+                }
+                return Some((low, high));
+            }
+            None
+        }
+
+        /// B1b (#21, D14): the single assignment of `local` in the whole
+        /// function, if there is exactly one. A projected assignment
+        /// (`local.field = ..`) is not a definition of the local as a whole, so
+        /// it makes the local unusable for this proof (fail-closed).
+        fn single_definition(
+            func: &MirFunction,
+            local: LocalId,
+        ) -> Option<(BlockId, usize, &Rvalue)> {
+            let mut found = None;
+            for block in &func.blocks {
+                for (statement, instruction) in block.instructions.iter().enumerate() {
+                    if let Instruction::Assign(destination, value) = instruction {
+                        if destination.local() == local {
+                            if !destination.is_simple() || found.is_some() {
+                                return None;
+                            }
+                            found = Some((block.id, statement, value));
+                        }
+                    }
+                }
+            }
+            found
+        }
+
+        /// Whether the single definition at `definition` is guaranteed to have
+        /// executed before the use site: earlier in the same block, or in a
+        /// block that dominates the use block.
+        fn definition_precedes(
+            cfg: &MirCfg,
+            definition: (BlockId, usize),
+            use_site: (BlockId, usize),
+        ) -> bool {
+            if definition.0 == use_site.0 {
+                definition.1 < use_site.1
+            } else {
+                block_dominates(cfg, definition.0, use_site.0)
+            }
+        }
+
+        /// Whether `operand` is provably the constant `1` at the given site,
+        /// either directly or through a single-definition constant temp.
+        fn resolves_to_one(
+            func: &MirFunction,
+            cfg: &MirCfg,
+            use_block: BlockId,
+            use_statement: usize,
+            operand: &Operand,
+            visiting: &mut HashSet<LocalId>,
+        ) -> bool {
+            match operand {
+                Operand::Constant(_, Constant::Int(1)) => true,
+                Operand::Copy(_, place) if place.is_simple() => {
+                    let local = place.local();
+                    if !visiting.insert(local) {
+                        return false;
+                    }
+                    let result = match single_definition(func, local) {
+                        Some((block, statement, Rvalue::Use(_, operand))) => {
+                            definition_precedes(
+                                cfg,
+                                (block, statement),
+                                (use_block, use_statement),
+                            ) && resolves_to_one(
+                                func,
+                                cfg,
+                                block,
+                                statement,
+                                operand,
+                                visiting,
+                            )
+                        }
+                        _ => false,
+                    };
+                    visiting.remove(&local);
+                    result
+                }
+                _ => false,
+            }
+        }
+
+        /// Whether `temp` is provably the unit step `counter + 1` (or `1 +
+        /// counter`) at the given site, through single-definition temps only.
+        fn resolves_to_unit_step(
+            func: &MirFunction,
+            cfg: &MirCfg,
+            use_block: BlockId,
+            use_statement: usize,
+            counter: LocalId,
+            temp: LocalId,
+            visiting: &mut HashSet<LocalId>,
+        ) -> bool {
+            if temp == counter || !visiting.insert(temp) {
+                return false;
+            }
+            let result = match single_definition(func, temp) {
+                Some((block, statement, value))
+                    if definition_precedes(
+                        cfg,
+                        (block, statement),
+                        (use_block, use_statement),
+                    ) =>
+                {
+                    match value {
+                        Rvalue::BinaryOp(_, crate::mir::BinaryOp::Add, left, right) => {
+                            unit_step(func, cfg, block, statement, counter, left, right)
+                        }
+                        Rvalue::Use(_, Operand::Copy(_, place)) if place.is_simple() => {
+                            resolves_to_unit_step(
+                                func,
+                                cfg,
+                                block,
+                                statement,
+                                counter,
+                                place.local(),
+                                visiting,
+                            )
+                        }
+                        _ => false,
+                    }
+                }
+                _ => false,
+            };
+            visiting.remove(&temp);
+            result
+        }
+
+        /// Whether `left OP right` is exactly `counter + 1` / `1 + counter` at
+        /// the given site, resolving the constant side through temps.
+        fn unit_step(
+            func: &MirFunction,
+            cfg: &MirCfg,
+            use_block: BlockId,
+            use_statement: usize,
+            counter: LocalId,
+            left: &Operand,
+            right: &Operand,
+        ) -> bool {
+            let is_counter = |operand: &Operand| {
+                matches!(operand, Operand::Copy(_, place) if place.is_simple() && place.local() == counter)
+            };
+            (is_counter(left)
+                && resolves_to_one(
+                    func,
+                    cfg,
+                    use_block,
+                    use_statement,
+                    right,
+                    &mut HashSet::new(),
+                ))
+                || (is_counter(right)
+                    && resolves_to_one(
+                        func,
+                        cfg,
+                        use_block,
+                        use_statement,
+                        left,
+                        &mut HashSet::new(),
+                    ))
+        }
+
+        fn comparison_upper(
+            counter: LocalId,
+            op: crate::mir::BinaryOp,
+            left: &Operand,
+            right: &Operand,
+        ) -> Option<(i64, bool)> {
+            use crate::mir::BinaryOp;
+            let is_counter = |operand: &Operand| {
+                matches!(operand, Operand::Copy(_, place) if place.is_simple() && place.local() == counter)
+            };
+            let constant = |operand: &Operand| match operand {
+                Operand::Constant(_, Constant::Int(value)) => Some(*value),
+                _ => None,
+            };
+            let upper = match op {
+                BinaryOp::Le if is_counter(left) => (constant(right)?, true),
+                BinaryOp::Lt if is_counter(left) => (constant(right)?, false),
+                BinaryOp::Ge if is_counter(right) => (constant(left)?, true),
+                BinaryOp::Gt if is_counter(right) => (constant(left)?, false),
+                _ => return None,
+            };
+            (upper.0 >= 0).then_some(upper)
+        }
+
+        /// B1b (#21, D15): does any guard-free path from `from` (the guard's
+        /// true target) to `to` (the store block) write the counter?
+        ///
+        /// The search runs on the product state `(block, counter written since
+        /// the guard)`, skipping the guard block so the loop backedge cannot
+        /// re-enter through it. In the store's own block only writes *before*
+        /// the store statement count: the optimizer merges the loop step into
+        /// that block after the store, and a later write cannot change the
+        /// index value the store already used.
+        fn counter_written_between(
+            cfg: &MirCfg,
+            from: BlockId,
+            to: BlockId,
+            to_statement: usize,
+            skip: BlockId,
+            counter_writes: &HashMap<BlockId, BTreeSet<usize>>,
+        ) -> bool {
+            let writes_before_store = |block: BlockId| match counter_writes.get(&block) {
+                None => false,
+                Some(writes) if block == to => {
+                    writes.iter().any(|statement| *statement < to_statement)
+                }
+                Some(_) => true,
+            };
+            let mut seen = HashSet::new();
+            let mut queue = VecDeque::from([(from, false)]);
+            while let Some((block, wrote)) = queue.pop_front() {
+                if block == skip {
+                    continue;
+                }
+                let wrote = wrote || writes_before_store(block);
+                if block == to {
+                    if wrote {
+                        return true;
+                    }
+                    continue;
+                }
+                if !seen.insert((block, wrote)) {
+                    continue;
+                }
+                for successor in cfg.succs.get(&block).into_iter().flatten() {
+                    queue.push_back((*successor, wrote));
+                }
+            }
+            false
+        }
+
+        fn reaches_without_edge(
+            cfg: &MirCfg,
+            from: BlockId,
+            to: BlockId,
+            skipped: (BlockId, BlockId),
+        ) -> bool {
+            let mut seen = HashSet::new();
+            let mut queue = VecDeque::from([from]);
+            while let Some(block) = queue.pop_front() {
+                if block == to {
+                    return true;
+                }
+                if !seen.insert(block) {
+                    continue;
+                }
+                for successor in cfg.succs.get(&block).into_iter().flatten() {
+                    if (block, *successor) != skipped {
+                        queue.push_back(*successor);
+                    }
+                }
+            }
+            false
+        }
+
         #[derive(Clone, Copy, PartialEq, Eq)]
         enum ProjectedOverlap {
             Disjoint,
@@ -6043,6 +6532,15 @@ impl OwnershipForward {
             Downcast(usize),
             Index(i64),
             Other,
+        }
+
+        /// B1b (#21, D14): a Form-2 store index is either a proven constant
+        /// (B1's `known_integer`) or a proven loop-counter range (B1b). Any
+        /// other index is Unavailable before it reaches this point.
+        #[derive(Clone, Copy)]
+        enum ProjectedIndex {
+            Constant(i64),
+            Range(i64, i64),
         }
 
         fn projected_path_component(
@@ -6471,14 +6969,23 @@ impl OwnershipForward {
                     gap(&mut diagnostics, "container-not-addressable".to_string());
                     continue;
                 };
-                let Some(index) = known_integer(func, &fact.index, &mut HashSet::new()) else {
-                    form2_unavailable += 1;
-                    gaps += 1;
-                    gap(
-                        &mut diagnostics,
-                        format!("element index is not proven (operand {:?})", fact.index),
-                    );
-                    continue;
+                let index = match known_integer(func, &fact.index, &mut HashSet::new()) {
+                    Some(index) => ProjectedIndex::Constant(index),
+                    // B1b (#21, D14-D17): a loop counter with a constant bound
+                    // is proven by induction; every other dynamic index stays
+                    // fail-closed with the B1 reason text unchanged.
+                    None => match proven_loop_index_range(func, &mir_cfg, &fact.index, site.0, site.1) {
+                        Some((low, high)) => ProjectedIndex::Range(low, high),
+                        None => {
+                            form2_unavailable += 1;
+                            gaps += 1;
+                            gap(
+                                &mut diagnostics,
+                                format!("element index is not proven (operand {:?})", fact.index),
+                            );
+                            continue;
+                        }
+                    },
                 };
                 let Some(length) = known_array_length(func, container.local(), site.0, &mir_cfg)
                 else {
@@ -6490,22 +6997,48 @@ impl OwnershipForward {
                     );
                     continue;
                 };
-                if index < 0 || usize::try_from(index).map_or(true, |index| index >= length) {
-                    violations += 1;
-                    bounds_violations += 1;
-                    form2_violations += 1;
-                    diagnostics.push(GateDiagnostic {
-                        code: OGA_ELEMENT_OUT_OF_BOUNDS.to_string(),
-                        message: format!(
-                            "projected field store at {} uses index {} outside array length {}",
-                            fact.location.describe_ar(),
-                            index,
-                            length
-                        ),
-                        location: None,
-                        provenance: None,
-                    });
-                    continue;
+                match index {
+                    ProjectedIndex::Constant(index) => {
+                        if index < 0
+                            || usize::try_from(index).map_or(true, |index| index >= length)
+                        {
+                            violations += 1;
+                            bounds_violations += 1;
+                            form2_violations += 1;
+                            diagnostics.push(GateDiagnostic {
+                                code: OGA_ELEMENT_OUT_OF_BOUNDS.to_string(),
+                                message: format!(
+                                    "projected field store at {} uses index {} outside array length {}",
+                                    fact.location.describe_ar(),
+                                    index,
+                                    length
+                                ),
+                                location: None,
+                                provenance: None,
+                            });
+                            continue;
+                        }
+                    }
+                    ProjectedIndex::Range(low, high) => {
+                        // A proven range that leaves the array is NOT a proven
+                        // per-iteration violation (only some iterations may be
+                        // out of bounds), so it stays Unavailable (D16).
+                        if low < 0
+                            || high < low
+                            || usize::try_from(high).map_or(true, |high| high >= length)
+                        {
+                            form2_unavailable += 1;
+                            gaps += 1;
+                            gap(
+                                &mut diagnostics,
+                                format!(
+                                    "loop index range {}..={} is not proven within array length {}",
+                                    low, high, length
+                                ),
+                            );
+                            continue;
+                        }
+                    }
                 }
                 let mut conflicted = false;
                 let mut uncertain = None;
@@ -6513,13 +7046,26 @@ impl OwnershipForward {
                     if !reachable.contains(&borrow.location.block) {
                         continue;
                     }
-                    match projected_overlaps_borrow(
-                        func,
-                        &container,
-                        &fact.field_path,
-                        index,
-                        &borrow.place,
-                    ) {
+                    let overlap = match index {
+                        ProjectedIndex::Constant(index) => projected_overlaps_borrow(
+                            func,
+                            &container,
+                            &fact.field_path,
+                            index,
+                            &borrow.place,
+                        ),
+                        // D17: a range is not evidence of disjointness. A borrow
+                        // on the same container root stays fail-closed; another
+                        // root is disjoint (same rule as the constant path).
+                        ProjectedIndex::Range(..) => {
+                            if borrow.place.local() == container.local() {
+                                ProjectedOverlap::Unknown
+                            } else {
+                                ProjectedOverlap::Disjoint
+                            }
+                        }
+                    };
+                    match overlap {
                         ProjectedOverlap::Disjoint => continue,
                         ProjectedOverlap::Unknown => {
                             uncertain

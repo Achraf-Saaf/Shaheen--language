@@ -1179,29 +1179,26 @@ fn banking_mutations_are_rejected_with_named_evidence() {
     }
 }
 
-/// P01 Option A + B4 + B1 (Option B / #21, PREREGISTRATION_B1 §5 — restated
-/// WITH disclosure after the empirical gate passed on the B22-orphan-corrected
-/// debug 733d751d + release 37a8d76b).
+/// P01 Option A + B4 + B1 + B1b (Option B / #21, PREREGISTRATION_B1B §5 —
+/// restated WITH disclosure after the B1b gate/runtime evidence passed).
 ///
-/// This is the LOOP-index probe (`لكل فهرس … حسابات[فهرس].رصيد = …`). B1 turns
-/// Form-2 consumption ON inside the single gate authority: the loop-carried
-/// index is NOT a proven constant, so the projected store is fail-closed
-/// Unavailable (OGA_ELEMENT_EVIDENCE_GAP, "element index is not proven"),
-/// verdict=Unavailable, rc=2 — the compiler HALTS before codegen. This is the
-/// INTENDED B1 outcome (D1=أ: static-only proof; the loop-bound proof is
-/// deferred to B1b), NOT a weakening: before B1 the same probe was Accept
-/// because Form-2 carried no gate authority at all (a hollow skip). The
-/// constant-index sibling `indexed_field_store_static.sha` is the positive
-/// witness (Accept, 47/35/0/2, form2 4/4) in its own cell below.
+/// This is the LOOP-index probe (`لكل فهرس … حسابات[فهرس].رصيد = …`). B1 turned
+/// Form-2 consumption ON inside the single gate authority and made the
+/// loop-carried index fail-closed Unavailable; **B1b now proves the canonical
+/// loop counter** (`فهرس` initialised from a non-negative constant, stepped by
+/// +1, guarded by `فهرس <= 2`, every path to the store crossing that guard) so
+/// the projected store is Validated and the verdict is Accept. The constant-index
+/// sibling `indexed_field_store_static.sha` remains a separate positive witness
+/// (form2 4/4) in its own cell below.
 ///
-/// UNCHANGED by B1 (byte-identical to B4): the Form-1 literal-init count
+/// UNCHANGED by B1b (byte-identical to B1): the Form-1 literal-init count
 /// ("3 indexed stores checked"), the projected-store SHADOW census
 /// (facts=2 validated=2 unavailable=0 derived_sites=2 orphan_sites=0 — the
 /// shadow validator is shared but the shadow REPORTER still carries no gate
 /// authority), the shadow-off control's verdict/authority equality, and the
 /// MIR lowering (element_box handle + exactly 3 literal `mutation: Set(`).
 #[test]
-fn indexed_field_store_loop_probe_is_fail_closed_unavailable_with_unchanged_shadow() {
+fn indexed_field_store_loop_probe_is_accepted_with_proven_counter_bounds_and_unchanged_shadow() {
     for (route, extra) in [("Legacy", Vec::new()), ("Arena", vec!["--arena"])] {
         let root = repo_root();
         let source = root
@@ -1227,31 +1224,31 @@ fn indexed_field_store_loop_probe_is_fail_closed_unavailable_with_unchanged_shad
             .expect("run Shahin indexed-field-store probe");
         let text = combined(&output);
 
-        // B1: the loop-index Form-2 store is not proven ⇒ fail-closed halt.
+        // B1b: the canonical loop bound is proven by induction ⇒ Accept.
         assert_eq!(
             output.status.code(),
-            Some(2),
-            "{route} the unproven loop-index Form-2 store must halt the compiler (Unavailable ⇒ rc=2):\n{text}"
+            Some(0),
+            "{route} the proven loop-index Form-2 store must pass the gate and stop after MIR (rc=0):\n{text}"
         );
         assert!(
-            text.contains("[GATE-REPORT] verdict=Unavailable"),
-            "{route} the loop probe must be fail-closed Unavailable, not silently accepted:\n{text}"
+            text.contains("[GATE-REPORT] verdict=Accept"),
+            "{route} the loop probe must be accepted once the counter bounds are proven:\n{text}"
         );
         assert!(
-            !text.contains("verdict=Accept") && !text.contains("verdict=Reject"),
-            "{route} the verdict must be exactly Unavailable (no hidden Accept/Reject):\n{text}"
+            !text.contains("verdict=Unavailable") && !text.contains("verdict=Reject"),
+            "{route} the verdict must be exactly Accept (no hidden Unavailable/Reject):\n{text}"
         );
         assert!(
-            text.contains("code=OGA-ELEMENT-BORROW-CONFLICT") && text.contains("status=Unavailable"),
-            "{route} the element-access obligation must be the Unavailable carrier:\n{text}"
+            text.contains("code=OGA-ELEMENT-BORROW-CONFLICT") && text.contains("status=Satisfied"),
+            "{route} the element-access obligation must be Satisfied:\n{text}"
         );
         assert!(
-            text.contains("form2 candidates=2 checked=2 validated=1 unavailable=1"),
-            "{route} B1: the const-index store is validated, the loop-index store is Unavailable:\n{text}"
+            text.contains("form2 candidates=2 checked=2 validated=2 unavailable=0"),
+            "{route} B1b: both the const-index and the bound-proven loop-index store are validated:\n{text}"
         );
         assert!(
-            text.contains("element index is not proven"),
-            "{route} the named evidence gap must identify the unproven loop index:\n{text}"
+            !text.contains("element index is not proven"),
+            "{route} the loop index is now proven; the B1 gap must be gone:\n{text}"
         );
         // Form-1 count UNCHANGED by B1 (separate counter axis, forms not merged).
         assert!(
@@ -1297,13 +1294,12 @@ fn indexed_field_store_loop_probe_is_fail_closed_unavailable_with_unchanged_shad
 
 #[test]
 #[ignore = "requires bundled Windows LLVM/w64devkit; run explicitly on the local toolchain"]
-fn indexed_field_store_loop_probe_halts_fail_closed_at_runtime() {
-    // B1 (PREREGISTRATION_B1 §5, disclosure in the gate cell above): the
-    // loop-index probe is Unavailable, so the compiler halts BEFORE codegen —
-    // no executable is produced and the program never runs. This replaces the
-    // pre-B1 "executes on both routes" pin, which only passed because Form-2
-    // carried no gate authority (hollow skip). The constant-index sibling
-    // below is the positive runtime witness.
+fn indexed_field_store_loop_probe_executes_on_both_routes() {
+    // B1b (PREREGISTRATION_B1B §5): the canonical loop bound is proven, so the
+    // loop-index probe is Accept, compiles/links/runs, and produces the SAME
+    // semantic output 47/35/0/2 as the constant-index sibling. This restates
+    // the B1 fail-closed runtime pin in the positive direction with disclosure;
+    // the negative shapes live in `tests/b1b_loop_bounds_controls.rs`.
     let _guard = RUNTIME_LOCK.lock().expect("runtime lock");
     for (route, args) in [
         ("Legacy", vec!["--dump-gate-report"]),
@@ -1311,21 +1307,25 @@ fn indexed_field_store_loop_probe_halts_fail_closed_at_runtime() {
     ] {
         let output = run_local_runtime("probes/indexed_field_store.sha", &args);
         let text = combined(&output);
-        assert_eq!(
-            output.status.code(),
-            Some(2),
-            "{route} the unproven loop-index Form-2 store must halt before codegen (rc=2):\n{text}"
-        );
-        assert!(text.contains("[GATE-REPORT] verdict=Unavailable"), "{text}");
         assert!(
-            text.contains("element index is not proven"),
-            "{route} the named evidence gap must be reported:\n{text}"
+            output.status.success(),
+            "{route} the bound-proven loop-index probe must compile, link, and run:\n{text}"
         );
-        // The program never ran: none of its semantic output may appear.
+        assert!(text.contains("[GATE-REPORT] verdict=Accept"), "{text}");
+        assert!(
+            text.contains("form2 candidates=2 checked=2 validated=2"),
+            "{route} both Form-2 stores (const + proven loop index) must be validated:\n{text}"
+        );
+        assert!(text.contains("dblfree_violation=0"), "{text}");
         let stdout = String::from_utf8_lossy(&output.stdout);
+        let lines: Vec<_> = stdout.lines().map(str::trim).map(str::to_owned).collect();
+        // updated field, third element, sibling field, sibling element
+        let expected = ["47", "35", "0", "2"];
         assert!(
-            !stdout.lines().any(|line| line.trim() == "47"),
-            "{route} a halted probe must not print program output:\n{text}"
+            lines
+                .windows(expected.len())
+                .any(|window| window.iter().map(String::as_str).eq(expected.iter().copied())),
+            "{route} the loop indexed field store must print {expected:?} in order:\n{text}"
         );
     }
 }

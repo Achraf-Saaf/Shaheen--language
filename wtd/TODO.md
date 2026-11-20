@@ -41,7 +41,7 @@
 
 ## Option B (#21) — أدلة الكتابة المفهرسة (مسار منفصل عن قائمة ownership_guard أعلاه)
 
-> القياسات الخام في `.temp/regress/w21_option_b/` (`chain_b1/` · `chain_b2/` · `chain_b3/` · `freeze/b1/` · `freeze/b2/` · `freeze/b3/` · `RESULTS_B1.md` · `RESULTS_B2.md` · `RESULTS_B3.md` · `MILESTONE_B1.md` · `MILESTONE_B2.md` · `MILESTONE_B3.md`)؛ الملخص في `.anchored_summary.md` قسم Option B.
+> القياسات الخام في `.temp/regress/w21_option_b/` (`chain_b1/` · `chain_b2/` · `chain_b3/` · `chain_b1b/` · `freeze/b1/` · `freeze/b2/` · `freeze/b3/` · `freeze/b1b/` · `RESULTS_B1.md` · `RESULTS_B2.md` · `RESULTS_B3.md` · `RESULTS_B1B.md` · `MILESTONE_B1.md` · `MILESTONE_B2.md` · `MILESTONE_B3.md` · `MILESTONE_B1B.md`)؛ الملخص في `.anchored_summary.md` قسم Option B.
 >
 > قاعدة التوقف: أي انجراف أو أحمر جديد أو Reject-on-Accept خارج المصنّف ⇒ STOP وتحقيق؛ **يُصلَح الكود لا العتبة**؛ لا تضعيف اختبار/بوابة/عتبة/مسمار لتحقيق تكافؤ.
 
@@ -76,8 +76,16 @@
 - [x] الالتزام فوق `ea540d4e` **بعد CHAIN_OK فقط**
 - [ ] دفع `aeaadcdc`/`ea540d4e`/التزام B3 إلى ريموت + إغلاق #67/#68 جزئيًا خارجيًا (لا `gh` CLI على هذه الآلة)
 
+### B1b (#21، الشكل المؤجَّل من B1) — مغلق 2026-11-20، CHAIN_OK
+- [x] `PREREGISTRATION_B1B.md` مجمّد **01:53** قبل أي كود (نطاق استقرائي لعدّاد حلقة ثابت الحد؛ D14–D18 · HB1B-1..9 · 8 ضوابط · suite متوقع 264/4283/44/17)
+- [x] التنفيذ: `proven_loop_index_range` (تهيئة ثابتة وحيدة + خطوة +1 عبر قوالب تعريف-وحيد + حارس `SwitchInt` ثابت يهيمن + إزالة-الضلع لإثبات عدم التجاوز + منع إعادة كتابة العدّاد قبل الكتابة + **هيمنة الأساس**) · `ProjectedIndex::{Constant, Range}` · النطاق المتجاوز ⇒ Unavailable مسمّى لا Reject · استعارة نفس الجذر ⇒ Unavailable — البصمات `2f29fe80`/`e66f28c4`
+- [x] الضوابط الثمانية `b1b_loop_bounds_controls` **8/8** على debug و**8/8** على release · المجاورة 12/12 · 11/11 · 10/10 · 10/10 · srp01 44/0/14
+- [x] الشاهد المصدري end-to-end على المسارين والبناءين: Accept · form2 2/2 · خرج **47/35/0/2** · rc=0 · شكل 1 والظل بلا تغيير
+- [x] السلسلة **CHAIN_OK**: G2 137/9 بايت-مطابق لـB3 + ledger · G3 146/0 بايت-مطابق لـB3 (فرق تاريخي `combined.sha`/#53 فقط) · observable 16/107/23 · json 249/mir 247 `drift=[]` · suite 264/4283/44/17 بأسماء مطابقة · gate 211/211 · lib 2056/0/7
+- [x] `RESULTS_B1B.md` (مولّد من الخام) + `MILESTONE_B1B.md` (كشوف: استعادة قدرة معلنة، إعادة صياغة مسمارَي srp01، النطاق المتجاوز Unavailable لا Reject، لا alias متفائل، إضافات fail-closed، حد الدليل، إحلال بصمات B3) + `freeze/b1b/` (manifest + README + ثنائيات)
+- [ ] دفع التزام B1b إلى ريموت (لا `gh` CLI على هذه الآلة)
+
 ### مستقل (لا يُدمج في Option B)
-- [ ] B1b: إثبات حدود الحلقة للفهرس الديناميكي (مؤجّل من D1)
 - [ ] شكل 1 المتداخل `مصفوفة[ف][ك]` · `مصفوفة_عين` الصريحة · علاقة شكل 3 بالنمو/الإزاحة
 - [ ] #30 توحيد تشخيص سطح الاستهلاك بعد كتابة حقل مفهرس · #53-T7 استعادة شاهد CODEGEN-LLC من `.ll` ثابت · #22 عيب lvalue المصفوفة في Arena (42,7,2)
 - [ ] الإحصاء الشامل Honest لتغطية الملكية (لا يكتمل إلا بـ B1 + B2 + B3 + شكل 3 الكامل) — وCAUTION قائمة
