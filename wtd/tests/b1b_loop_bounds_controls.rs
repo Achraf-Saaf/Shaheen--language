@@ -9,8 +9,9 @@
 //   * a proven range that reaches the array length is NOT a proven violation
 //     and stays fail-closed `Unavailable` (D16);
 //   * every non-canonical shape (step != 1, bad/negative init, dynamic or
-//     bypassed guard, counter rewritten between guard and store) stays
-//     `Unavailable` with the existing B1 reason text;
+//     bypassed guard, counter rewritten between guard and store, counter
+//     written or moved behind an Assign-less terminator such as inline asm)
+//     stays `Unavailable` with the existing B1 reason text;
 //   * a borrow on the same container root is never assumed disjoint from a
 //     range index (D17);
 //   * counters stay honest (`checked == validated + unavailable + violations`,
@@ -24,8 +25,8 @@
 use std::collections::HashMap;
 
 use shahin::mir::{
-    BinaryOp, BorrowData, BorrowKind, BorrowOrigin, Constant, Instruction, Location, MirFunction,
-    Mutability, Operand, Place, ProjectedFieldStoreFact, Projection, Rvalue, Terminator,
+    BinaryOp, BorrowData, BorrowKind, BorrowOrigin, Constant, InlineAsmOperand, Instruction, Location,
+    MirFunction, Mutability, Operand, Place, ProjectedFieldStoreFact, Projection, Rvalue, Terminator,
 };
 use shahin::ownership_gate::{
     CanonicalBorrowTable, CanonicalMoveTable, GateReport, GateVerdict, ObligationStatus,
@@ -284,6 +285,21 @@ fn b1b_04_step_not_one_is_unavailable() {
         "element index is not proven",
         "4: step +2",
     );
+
+    // (b) the `+1` temp also has an Assign-less definition: a call before the
+    // loop writes its result into the same local. The step is then not
+    // provably `i + 1`, so the definition walk must see call destinations
+    // (fail-closed). The call stays outside the effect window so the reason
+    // under test is the induction, not the window.
+    let mut shadowed = loop_fixture();
+    let shadow = shadowed.add_block();
+    shadowed.blocks[1].terminator = call("shadow_step", vec![], place(6), shadow);
+    shadowed.blocks[shadow].terminator = goto(2);
+    assert_unavailable(
+        &evaluate(&shadowed),
+        "element index is not proven",
+        "4: +1 temp also written by a call destination",
+    );
 }
 
 // ---- 5. a non-constant, negative or undominated init has no base -----------
@@ -339,6 +355,29 @@ fn b1b_06_guard_bypass_or_dynamic_guard_is_unavailable() {
         &evaluate(&dynamic),
         "element index is not proven",
         "6: dynamic comparison",
+    );
+
+    // (c) inline assembly can write the counter through an Out place with no
+    // Assign to inspect, so it leaves the frozen shape even with a canonical
+    // guard and bound.
+    let mut asm_write = loop_fixture();
+    let after_asm = asm_write.add_block();
+    asm_write.blocks[1].terminator = Terminator::InlineAsm {
+        template: String::new(),
+        operands: vec![InlineAsmOperand::Out {
+            reg: "r".into(),
+            place: Some(place(COUNTER)),
+            is_rw: false,
+        }],
+        is_volatile: false,
+        target: after_asm,
+        unwind: None,
+    };
+    asm_write.blocks[after_asm].terminator = goto(2);
+    assert_unavailable(
+        &evaluate(&asm_write),
+        "element index is not proven",
+        "6: inline asm writes the counter",
     );
 }
 

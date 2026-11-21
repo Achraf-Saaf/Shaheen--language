@@ -80,9 +80,9 @@ use crate::dataflow::GateStateSnapshot;
 use crate::detector_nll;
 use crate::intern::{Arena, NodeId, SpanTable, SymbolId};
 use crate::mir::{
-    instruction_read_places, operand_place, terminator_read_places, BlockId, BorrowOrigin,
-    Constant, ControlFlowGraph, DropId, Instruction, LocalId, Location, MirDropRecord, MirFunction,
-    MirMoveRecord, Operand, Place, Projection, Rvalue, Terminator,
+    instruction_read_places, operand_place, terminator_read_places, BlockId, BorrowOrigin, Constant,
+    ControlFlowGraph, DropId, InlineAsmOperand, Instruction, LocalId, Location, MirDropRecord,
+    MirFunction, MirMoveRecord, Operand, Place, Projection, Rvalue, Terminator,
 };
 use crate::mir_cfg::MirCfg;
 use crate::pass_manager::{AnalysisManager, Pass, PassContext, PassKind, PassResult, PassStats};
@@ -6051,6 +6051,11 @@ impl OwnershipForward {
         /// The counter only grows by one from a non-negative base and the guard
         /// bounds it on entry to the body, hence `i in [low, K]` (`<=`) or
         /// `[low, K - 1]` (`<`). Any missing link returns `None` (Unavailable).
+        ///
+        /// The induction is over mathematical integers: a wrap-around would need
+        /// `2^63` unit steps without re-testing the guard, which is far outside
+        /// this slice's claim (the guard exits long before that for every `K` a
+        /// real program uses).
         fn proven_loop_index_range(
             func: &MirFunction,
             cfg: &MirCfg,
@@ -6081,8 +6086,10 @@ impl OwnershipForward {
             // guard, so the block is kept and dominance is checked against the
             // chosen guard (D15: any doubt ⇒ Unavailable).
             let mut low: Option<(BlockId, i64)> = None;
-            let mut steps = 0usize;
-            let mut counter_writes: HashMap<BlockId, BTreeSet<usize>> = HashMap::new();
+            let mut stepped = false;
+            // The earliest statement index that writes the counter per block:
+            // only "is there a write before the store statement" matters.
+            let mut counter_writes: HashMap<BlockId, usize> = HashMap::new();
             for block in &func.blocks {
                 for (statement, instruction) in block.instructions.iter().enumerate() {
                     match instruction {
@@ -6094,8 +6101,8 @@ impl OwnershipForward {
                             }
                             counter_writes
                                 .entry(block.id)
-                                .or_default()
-                                .insert(statement);
+                                .and_modify(|first| *first = (*first).min(statement))
+                                .or_insert(statement);
                             match value {
                                 Rvalue::Use(_, Operand::Constant(_, Constant::Int(value)))
                                     if *value >= 0 && low.is_none() =>
@@ -6119,7 +6126,7 @@ impl OwnershipForward {
                                             &mut HashSet::new(),
                                         ) =>
                                 {
-                                    steps += 1;
+                                    stepped = true;
                                 }
                                 Rvalue::BinaryOp(_, crate::mir::BinaryOp::Add, left, right)
                                     if unit_step(
@@ -6132,7 +6139,7 @@ impl OwnershipForward {
                                         right,
                                     ) =>
                                 {
-                                    steps += 1;
+                                    stepped = true;
                                 }
                                 _ => return None,
                             }
@@ -6153,23 +6160,19 @@ impl OwnershipForward {
                         _ => {}
                     }
                 }
+                // A move of the counter into a call or a switch discriminant
+                // would make a later read unproven. Moves after the loop
+                // (return, tail call) are irrelevant: a move does not change
+                // the value and no store follows it on that path, so they stay
+                // allowed (rejecting them narrowed real corpus loops that
+                // return the counter).
                 match &block.terminator {
-                    Terminator::Call {
-                        args,
-                        destination,
-                        ..
-                    } => {
+                    Terminator::Call { args, .. }
                         if args.iter().any(|arg| {
                             matches!(arg, Operand::Move(_, place) if place.local() == counter)
-                        }) {
-                            return None;
-                        }
-                        if destination
-                            .as_ref()
-                            .is_some_and(|(place, _)| place.local() == counter)
-                        {
-                            return None;
-                        }
+                        }) =>
+                    {
+                        return None;
                     }
                     Terminator::SwitchInt {
                         discr: Operand::Move(_, place),
@@ -6177,9 +6180,14 @@ impl OwnershipForward {
                     } if place.local() == counter => return None,
                     _ => {}
                 }
+                // Call results and inline-asm Out/InOut places write without
+                // an Assign to inspect.
+                if terminator_writes_local(&block.terminator, counter) {
+                    return None;
+                }
             }
             let (init_block, low) = low?;
-            if steps == 0 {
+            if !stepped {
                 return None;
             }
 
@@ -6218,8 +6226,6 @@ impl OwnershipForward {
                 };
                 guards.push((header.id, *body, *otherwise, upper, inclusive));
             }
-            guards.sort_by_key(|guard| guard.0);
-
             for (header, body, exit, upper, inclusive) in guards {
                 if exit == body || !block_dominates(cfg, header, store_block) {
                     continue;
@@ -6264,16 +6270,44 @@ impl OwnershipForward {
             None
         }
 
+        /// Whether a terminator writes `local` without an `Instruction::Assign`
+        /// to inspect: a call result is written into its destination, and an
+        /// inline-asm Out/InOut place is written by the assembly.
+        fn terminator_writes_local(terminator: &Terminator, local: LocalId) -> bool {
+            match terminator {
+                Terminator::Call { destination, .. } => destination
+                    .as_ref()
+                    .is_some_and(|(place, _)| place.local() == local),
+                Terminator::InlineAsm { operands, .. } => operands.iter().any(|operand| {
+                    match operand {
+                        InlineAsmOperand::Out { place, .. } => place
+                            .as_ref()
+                            .is_some_and(|place| place.local() == local),
+                        InlineAsmOperand::InOut { out_place, .. } => out_place
+                            .as_ref()
+                            .is_some_and(|place| place.local() == local),
+                        _ => false,
+                    }
+                }),
+                _ => false,
+            }
+        }
+
         /// B1b (#21, D14): the single assignment of `local` in the whole
         /// function, if there is exactly one. A projected assignment
-        /// (`local.field = ..`) is not a definition of the local as a whole, so
-        /// it makes the local unusable for this proof (fail-closed).
+        /// (`local.field = ..`) is not a definition of the local as a whole, and
+        /// a call result or inline-asm write is a definition the statement
+        /// walk cannot see; either one makes the local unusable for this proof
+        /// (fail-closed).
         fn single_definition(
             func: &MirFunction,
             local: LocalId,
         ) -> Option<(BlockId, usize, &Rvalue)> {
             let mut found = None;
             for block in &func.blocks {
+                if terminator_writes_local(&block.terminator, local) {
+                    return None;
+                }
                 for (statement, instruction) in block.instructions.iter().enumerate() {
                     if let Instruction::Assign(destination, value) = instruction {
                         if destination.local() == local {
@@ -6301,6 +6335,11 @@ impl OwnershipForward {
             } else {
                 block_dominates(cfg, definition.0, use_site.0)
             }
+        }
+
+        /// Whether `operand` is a direct read of the simple local `local`.
+        fn operand_is_simple_local(operand: &Operand, local: LocalId) -> bool {
+            matches!(operand, Operand::Copy(_, place) if place.is_simple() && place.local() == local)
         }
 
         /// Whether `operand` is provably the constant `1` at the given site,
@@ -6401,9 +6440,7 @@ impl OwnershipForward {
             left: &Operand,
             right: &Operand,
         ) -> bool {
-            let is_counter = |operand: &Operand| {
-                matches!(operand, Operand::Copy(_, place) if place.is_simple() && place.local() == counter)
-            };
+            let is_counter = |operand: &Operand| operand_is_simple_local(operand, counter);
             (is_counter(left)
                 && resolves_to_one(
                     func,
@@ -6431,9 +6468,7 @@ impl OwnershipForward {
             right: &Operand,
         ) -> Option<(i64, bool)> {
             use crate::mir::BinaryOp;
-            let is_counter = |operand: &Operand| {
-                matches!(operand, Operand::Copy(_, place) if place.is_simple() && place.local() == counter)
-            };
+            let is_counter = |operand: &Operand| operand_is_simple_local(operand, counter);
             let constant = |operand: &Operand| match operand {
                 Operand::Constant(_, Constant::Int(value)) => Some(*value),
                 _ => None,
@@ -6463,14 +6498,12 @@ impl OwnershipForward {
             to: BlockId,
             to_statement: usize,
             skip: BlockId,
-            counter_writes: &HashMap<BlockId, BTreeSet<usize>>,
+            counter_writes: &HashMap<BlockId, usize>,
         ) -> bool {
             let writes_before_store = |block: BlockId| match counter_writes.get(&block) {
                 None => false,
-                Some(writes) if block == to => {
-                    writes.iter().any(|statement| *statement < to_statement)
-                }
-                Some(_) => true,
+                // In the store's own block only writes before the store count.
+                Some(first) => block != to || *first < to_statement,
             };
             let mut seen = HashSet::new();
             let mut queue = VecDeque::from([(from, false)]);
