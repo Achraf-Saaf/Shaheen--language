@@ -152,6 +152,12 @@ pub const OGA_ELEMENT_EVIDENCE_GAP: &str = "OGA-ELEMENT-EVIDENCE-GAP";
 /// this is a Proven Violation, not an evidence gap. A free of a different or
 /// copied place is not assumed to alias; it stays `OGA-ELEMENT-EVIDENCE-GAP`.
 pub const OGA_ELEMENT_USE_AFTER_FREE: &str = "OGA-ELEMENT-USE-AFTER-FREE";
+/// B3F (#68 full, D22): a projected field store whose element handle is the
+/// box of an element **provably destroyed** by `remove_drop`/`replace_move`
+/// on the exact container at the handle's own index inside the
+/// producer->store window. The box is freed, so the write is a
+/// use-after-free of the element: a Proven Violation, not an evidence gap.
+pub const OGA_ELEMENT_HANDLE_INVALIDATED: &str = "OGA-ELEMENT-HANDLE-INVALIDATED";
 
 /// OGA-MOVE (Amendment B): an executed `Operand::Move` with NO class-legal
 /// semantic `MoveFact` — no event, invalid/un-anchored FactId, an event served
@@ -920,6 +926,73 @@ fn projected_container_mutator(symbol: &str) -> bool {
     )
 }
 
+/// B3F (#68 full, D20): the only growth primitives whose effect on the slot
+/// buffer is capacity/length growth (never element destruction).
+fn projected_growth_symbol(symbol: &str) -> bool {
+    matches!(symbol, "shahin_array_push" | "shahin_array_push_move" | "shahin_array_grow")
+}
+
+// B3F (#68 full, D19/D20): `shahin_array_element_box` returns the box stored
+// in the slot -- a separate `calloc` allocation, not an address inside the
+// array's slot buffer. Reallocating/relocating that buffer (`push`,
+// `push_move`, `grow`) can move or free the buffer but never the box, so the
+// handle stays valid. Only the canonical arity is recognised, and a call
+// that moves the handle, the container or the index is not a witness. A
+// different receiver place is never assumed non-aliasing.
+fn projected_handle_stable_growth(
+    symbol: &str,
+    args: &[Operand],
+    fact: &crate::mir::ProjectedFieldStoreFact,
+) -> bool {
+    let arity = match symbol {
+        "shahin_array_push" | "shahin_array_grow" => 2,
+        "shahin_array_push_move" => 3,
+        _ => return false,
+    };
+    let Some(container) = operand_place(&fact.container) else {
+        return false;
+    };
+    let index_local = operand_place(&fact.index).map(|place| place.local());
+    args.len() == arity
+        && matches!(args.first(), Some(Operand::Copy(_, place)) if *place == container)
+        && !args.iter().any(|arg| {
+            matches!(arg, Operand::Move(_, place)
+                if place.local() == fact.handle_local
+                    || place.local() == container.local()
+                    || index_local == Some(place.local()))
+        })
+}
+
+// B3F (#68 full, D22): `remove_drop`/`replace_move` on the exact container at
+// an index PROVEN equal to the handle's index destroy the very box the handle
+// names (`drop_element(destination)`), so the later store is a use-after-free.
+// A different or unprovable index is not assumed to alias.
+fn projected_element_destroying_call(
+    symbol: &str,
+    args: &[Operand],
+    container: &Place,
+    index: &Operand,
+) -> bool {
+    let arity = match symbol {
+        "shahin_array_remove_drop" => 4,
+        "shahin_array_replace_move" => 5,
+        _ => return false,
+    };
+    let same_index = match (args.get(1), index) {
+        (
+            Some(Operand::Constant(_, Constant::Int(actual))),
+            Operand::Constant(_, Constant::Int(expected)),
+        ) => actual == expected,
+        (Some(Operand::Copy(_, actual)), Operand::Copy(_, expected)) => {
+            actual.is_simple() && expected.is_simple() && actual.local() == expected.local()
+        }
+        _ => false,
+    };
+    args.len() == arity
+        && matches!(args.first(), Some(Operand::Copy(_, place)) if place == container)
+        && same_index
+}
+
 fn projected_instruction_writes_local(instruction: &Instruction, local: LocalId) -> bool {
     match instruction {
         Instruction::Assign(destination, _) => destination.local() == local,
@@ -1316,6 +1389,16 @@ fn projected_validate_fact(
                     return Err(ProjectedCheckError::Violation(format!(
                         "container-freed-before-store:{block_id}"
                     )));
+                }
+                if projected_element_destroying_call(symbol, args, &container, &fact.index) {
+                    return Err(ProjectedCheckError::Violation(format!(
+                        "element-destroyed-before-store:{block_id}"
+                    )));
+                }
+                if projected_handle_stable_growth(symbol, args, fact) {
+                    // D19/D20: the slot buffer may move or be reallocated; the
+                    // separately allocated element box does not.
+                    continue;
                 }
                 if projected_container_mutator(symbol) {
                     return Err(format!("container-mutated-in-window:{block_id}").into());
@@ -5940,6 +6023,7 @@ impl OwnershipForward {
             local: LocalId,
             use_block: BlockId,
             cfg: &MirCfg,
+            growth_tolerant: bool,
         ) -> Option<usize> {
             let allocations: Vec<_> = func
                 .blocks
@@ -6007,6 +6091,7 @@ impl OwnershipForward {
                 {
                     for argument in args {
                         if operand_place(argument).is_some_and(|place| place.local() == local)
+                            && !(growth_tolerant && projected_growth_symbol(symbol))
                             && !matches!(
                                 symbol.as_str(),
                                 "shahin_array_set"
@@ -6731,6 +6816,7 @@ impl OwnershipForward {
                     borrow.place.local(),
                     borrow.location.block,
                     &mir_cfg,
+                    false,
                 ) else {
                     continue;
                 };
@@ -6826,7 +6912,7 @@ impl OwnershipForward {
                 if let (crate::mir::MirElementMutation::Set(_), Some(index), Some(length)) = (
                     &fact.mutation,
                     store_index,
-                    known_array_length(func, array_place.local(), store.block, &mir_cfg),
+                    known_array_length(func, array_place.local(), store.block, &mir_cfg, false),
                 ) {
                     if index < 0
                         || usize::try_from(index).map_or(true, |index| index >= length)
@@ -6975,16 +7061,25 @@ impl OwnershipForward {
                         continue;
                     }
                     Err(ProjectedCheckError::Violation(reason)) => {
-                        // B3 (#68, D10/D11): proven same-place container free
-                        // inside the window => the store is a use-after-free.
-                        // This is counter-evidence (Reject), not an evidence gap.
+                        // B3 (#68, D10/D11) / B3F (D22): a proven invalidation in
+                        // the window is counter-evidence (Reject), never an
+                        // evidence gap -- either the container itself was freed
+                        // (B3) or the exact element box was destroyed (B3F).
                         violations += 1;
                         form2_violations += 1;
+                        let element_destroyed =
+                            reason.starts_with("element-destroyed-before-store");
+                        let (code, what) = if element_destroyed {
+                            (OGA_ELEMENT_HANDLE_INVALIDATED, "an element handle destroyed")
+                        } else {
+                            (OGA_ELEMENT_USE_AFTER_FREE, "a container freed")
+                        };
                         diagnostics.push(GateDiagnostic {
-                            code: OGA_ELEMENT_USE_AFTER_FREE.to_string(),
+                            code: code.to_string(),
                             message: format!(
-                                "projected field store at {} uses a container freed in the effect window: {}",
+                                "projected field store at {} uses {} in the effect window: {}",
                                 fact.location.describe_ar(),
+                                what,
                                 reason
                             ),
                             location: None,
@@ -7020,7 +7115,7 @@ impl OwnershipForward {
                         }
                     },
                 };
-                let Some(length) = known_array_length(func, container.local(), site.0, &mir_cfg)
+                let Some(length) = known_array_length(func, container.local(), site.0, &mir_cfg, true)
                 else {
                     form2_unavailable += 1;
                     gaps += 1;

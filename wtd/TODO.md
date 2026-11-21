@@ -85,10 +85,19 @@
 - [x] `RESULTS_B1B.md` (مولّد من الخام) + `MILESTONE_B1B.md` (كشوف: استعادة قدرة معلنة، إعادة صياغة مسمارَي srp01، النطاق المتجاوز Unavailable لا Reject، لا alias متفائل، إضافات fail-closed، حد الدليل، إحلال بصمات B3) + `freeze/b1b/` (manifest + README + ثنائيات)
 - [ ] دفع التزام B1b إلى ريموت (لا `gh` CLI على هذه الآلة)
 
+### B3F (#68، شكل 3 الكامل) — مغلق 2026-11-21، CHAIN_OK
+- [x] `PREREGISTRATION_B3F.md` مجمّد **02:37:41 UTC** قبل أي كود (D19–D23 · HB3F-1..9 · 10 ضوابط · suite متوقع 265/4293/44/17) + `PREREGISTRATION_B3F_ADDENDUM.md` (تغيير مسمار واحد معلن قبل تعديله)
+- [x] التنفيذ: `projected_handle_stable_growth` · `projected_element_destroying_call` · `projected_growth_symbol` · نافذة `projected_validate_fact` · `known_array_length(growth_tolerant)` لشكل 2 · `OGA-ELEMENT-HANDLE-INVALIDATED` — البصمات `1da1b4e5`/`feb3fb70`
+- [x] الضوابط العشرة `b3f_handle_stability_controls` **10/10** على debug و**10/10** على release · B3 **10/10 بلا تعديل** · B1b 8/8 · B1 12/12 · B2 11/11 · p0b 10/10 · srp01 44/0/14 على البناءين
+- [x] السلسلة **CHAIN_OK**: G2 137/9 بايت-مطابق لـB1b + ledger · G3 146/0 بايت-مطابق لـB1b (دلتا `combined.sha`/#53 فقط) · observable 16/107/23 · json 249/mir 247 `drift=[]` · suite 265/4293/44/17 بأسماء مطابقة · gate 211/211 · lib 2056/0/7
+- [x] `RESULTS_B3F.md` (مولّد من الخام) + `MILESTONE_B3F.md` + `freeze/b3f/` (manifest + README + ثنائيات)
+- [x] الالتزام بعد CHAIN_OK فقط
+- [ ] دفع التزام B3F إلى ريموت (لا `gh` CLI على هذه الآلة)
+
 ### مستقل (لا يُدمج في Option B)
-- [ ] شكل 1 المتداخل `مصفوفة[ف][ك]` · `مصفوفة_عين` الصريحة · علاقة شكل 3 بالنمو/الإزاحة
+- [ ] شكل 1 المتداخل `مصفوفة[ف][ك]` · `مصفوفة_عين` الصريحة · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`) · B17
 - [ ] #30 توحيد تشخيص سطح الاستهلاك بعد كتابة حقل مفهرس · #53-T7 استعادة شاهد CODEGEN-LLC من `.ll` ثابت · #22 عيب lvalue المصفوفة في Arena (42,7,2)
-- [ ] الإحصاء الشامل Honest لتغطية الملكية (لا يكتمل إلا بـ B1 + B2 + B3 + شكل 3 الكامل) — وCAUTION قائمة
+- [ ] الإحصاء الشامل Honest لتغطية الملكية (لا يكتمل إلا بـ B1 + B2 + B3 + B1b + B3F + B17 + 2D) — وCAUTION قائمة
 
 ---
 

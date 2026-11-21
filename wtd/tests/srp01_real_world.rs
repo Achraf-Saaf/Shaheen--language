@@ -1679,13 +1679,28 @@ mod shadow_review {
 
     #[test]
     fn unknown_calls_and_structural_mutators_are_not_assumed_pure() {
-        for symbol in ["unknown_external", "shahin_array_element_box", "shahin_array_set", "shahin_array_push", "shahin_array_grow"] {
+        for symbol in ["unknown_external", "shahin_array_element_box", "shahin_array_set"] {
             let mut mir = fixture();
             mir.blocks[1].terminator = producer(symbol, copy(0), int(0), 3, 2);
             let reason = if matches!(symbol, "unknown_external" | "shahin_array_element_box") {
                 "unmodeled-call-in-window"
             } else { "container-mutated-in-window" };
             unavailable(mir, reason);
+        }
+        // B3F (#68 full, D19/D20, restated pin declared in
+        // PREREGISTRATION_B3F_ADDENDUM): a canonical `push`/`grow` on the exact
+        // container place does not invalidate a boxed element handle, because
+        // the handle is the separately allocated box, not an address inside the
+        // slot buffer. The negative shapes stay covered by b3_04/b3_05
+        // (non-canonical arity) and b3f_06/b3f_07 (other place / move).
+        for symbol in ["shahin_array_push", "shahin_array_grow"] {
+            let mut mir = fixture();
+            mir.blocks[1].terminator = producer(symbol, copy(0), int(0), 3, 2);
+            let text = projected_store_shadow_report(&[mir]);
+            assert!(
+                text.contains("facts=1 validated=1 unavailable=0"),
+                "B3F {symbol}: a proven-stable growth must validate: {text}"
+            );
         }
         // B3 (#68, D10): a free of the EXACT container place is no longer an
         // anonymous structural effect. The shadow still has no verdict, so it
