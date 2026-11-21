@@ -8,8 +8,10 @@
 //     separate allocation -- so growing/relocating the slot buffer
 //     (`push`/`push_move`/`grow`, canonical arity, exact same container
 //     place) does NOT invalidate the handle => Accept;
-//   * `remove_drop`/`replace_move` on the exact container at the handle's own
-//     (proven) index destroy that box => proven use-after-free => Reject;
+//   * `remove_drop` on the exact container at the handle's own (proven) index
+//     with a function-constant destructor frees that box => proven
+//     use-after-free => Reject; `replace_move` is NOT assumed to destroy (its
+//     runtime no-ops when src == destination), so it stays Unavailable;
 //   * every other mutation, a different place, a non-canonical arity and an
 //     unprovable index stay fail-closed `Unavailable` (no assumption, no
 //     optimistic aliasing);
@@ -51,6 +53,10 @@ fn copy(local: usize) -> Operand {
 }
 fn int(value: i64) -> Operand {
     Operand::Constant(tid(), Constant::Int(value))
+}
+/// A function reference (the only MIR representation of a drop callback).
+fn drop_cb() -> Operand {
+    Operand::Constant(tid(), Constant::String("__drop_element".into()))
 }
 fn f0() -> Projection {
     Projection::Field(0)
@@ -297,29 +303,41 @@ fn b3f_07_noncanonical_growth_arity_stays_unavailable() {
 fn b3f_08_remove_drop_at_the_handle_index_is_rejected() {
     assert_invalidated(
         "shahin_array_remove_drop",
+        vec![copy(0), int(0), int(8), drop_cb()],
+    );
+    // A NULL or non-constant destructor may be a no-op: the box is not proven
+    // freed, so the store stays fail-closed.
+    assert_unavailable(
+        "shahin_array_remove_drop",
+        vec![copy(0), int(0), int(8), int(0)],
+    );
+    assert_unavailable(
+        "shahin_array_remove_drop",
         vec![copy(0), int(0), int(8), copy(4)],
     );
 }
 
 #[test]
-fn b3f_09_replace_move_at_the_handle_index_is_rejected_and_other_indices_are_not() {
-    assert_invalidated(
+fn b3f_09_replace_move_is_not_assumed_to_destroy_and_other_indices_stay_unavailable() {
+    // `shahin_array_replace_move` returns early when src == destination, so it
+    // never proves a freed box -- not even at the handle index.
+    assert_unavailable(
         "shahin_array_replace_move",
-        vec![copy(0), int(0), copy(3), int(8), copy(4)],
+        vec![copy(0), int(0), copy(3), int(8), drop_cb()],
     );
     // A different constant index, and an index that cannot be proven equal to
     // the fact index, are not invalidation evidence.
     assert_unavailable(
         "shahin_array_remove_drop",
-        vec![copy(0), int(1), int(8), copy(4)],
+        vec![copy(0), int(1), int(8), drop_cb()],
     );
     assert_unavailable(
         "shahin_array_remove_drop",
-        vec![copy(0), copy(3), int(8), copy(4)],
+        vec![copy(0), copy(3), int(8), drop_cb()],
     );
     assert_unavailable(
         "shahin_array_replace_move",
-        vec![copy(0), int(1), copy(3), int(8), copy(4)],
+        vec![copy(0), int(1), copy(3), int(8), drop_cb()],
     );
     // Movement/overwrite mutators stay fail-closed: no free is proven.
     for symbol in [
@@ -343,7 +361,7 @@ fn b3f_10_invalidation_is_not_a_vacate_and_the_shadow_stays_neutral() {
     let mir = with_effect(
         2,
         "shahin_array_remove_drop",
-        vec![copy(0), int(0), int(8), copy(4)],
+        vec![copy(0), int(0), int(8), drop_cb()],
     );
     let report = evaluate(&mir);
     let e = elem(&report);

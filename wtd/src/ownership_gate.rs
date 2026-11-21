@@ -932,26 +932,34 @@ fn projected_growth_symbol(symbol: &str) -> bool {
     matches!(symbol, "shahin_array_push" | "shahin_array_push_move" | "shahin_array_grow")
 }
 
-// B3F (#68 full, D19/D20): `shahin_array_element_box` returns the box stored
-// in the slot -- a separate `calloc` allocation, not an address inside the
-// array's slot buffer. Reallocating/relocating that buffer (`push`,
-// `push_move`, `grow`) can move or free the buffer but never the box, so the
-// handle stays valid. Only the canonical arity is recognised, and a call
-// that moves the handle, the container or the index is not a witness. A
-// different receiver place is never assumed non-aliasing.
+// B3F (#68 full, D19/D20; review R1): `shahin_array_element_box` returns the
+// box stored in the slot -- a separate `calloc` allocation, not an address
+// inside the array's slot buffer. Reallocating/relocating that buffer
+// (`push`, `push_move`, `grow`) can move or free the buffer but never the box,
+// so the handle stays valid. Only the canonical arity is recognised, a call
+// that moves the handle, the container or the index is not a witness, and any
+// element borrow of the same container disables the call: reallocation would
+// dangle that borrow, an effect this obligation does not model.
 fn projected_handle_stable_growth(
+    func: &MirFunction,
     symbol: &str,
     args: &[Operand],
     fact: &crate::mir::ProjectedFieldStoreFact,
 ) -> bool {
-    let arity = match symbol {
-        "shahin_array_push" | "shahin_array_grow" => 2,
-        "shahin_array_push_move" => 3,
-        _ => return false,
-    };
+    if !projected_growth_symbol(symbol) {
+        return false;
+    }
+    let arity = if symbol == "shahin_array_push_move" { 3 } else { 2 };
     let Some(container) = operand_place(&fact.container) else {
         return false;
     };
+    if func
+        .borrows
+        .iter()
+        .any(|borrow| borrow.place.local() == container.local())
+    {
+        return false;
+    }
     let index_local = operand_place(&fact.index).map(|place| place.local());
     args.len() == arity
         && matches!(args.first(), Some(Operand::Copy(_, place)) if *place == container)
@@ -963,21 +971,25 @@ fn projected_handle_stable_growth(
         })
 }
 
-// B3F (#68 full, D22): `remove_drop`/`replace_move` on the exact container at
-// an index PROVEN equal to the handle's index destroy the very box the handle
-// names (`drop_element(destination)`), so the later store is a use-after-free.
-// A different or unprovable index is not assumed to alias.
+// B3F (#68 full, D22; review R2): `remove_drop` on the exact container at an
+// index PROVEN equal to the handle's index frees that box
+// (`if (drop_element) drop_element(removed)`), so the later store is a
+// use-after-free. Two evidence links are required: the index argument matches
+// the fact index (same constant or same simple local), and the destructor
+// argument is a function constant so the callback is not the NULL no-op that
+// leaves the box allocated. `replace_move` is deliberately NOT accepted: its
+// runtime returns early when `src == destination` (an element
+// self-assignment), so the box is not necessarily freed and no destruction is
+// proven.
 fn projected_element_destroying_call(
     symbol: &str,
     args: &[Operand],
     container: &Place,
     index: &Operand,
 ) -> bool {
-    let arity = match symbol {
-        "shahin_array_remove_drop" => 4,
-        "shahin_array_replace_move" => 5,
-        _ => return false,
-    };
+    if symbol != "shahin_array_remove_drop" {
+        return false;
+    }
     let same_index = match (args.get(1), index) {
         (
             Some(Operand::Constant(_, Constant::Int(actual))),
@@ -988,9 +1000,10 @@ fn projected_element_destroying_call(
         }
         _ => false,
     };
-    args.len() == arity
+    args.len() == 4
         && matches!(args.first(), Some(Operand::Copy(_, place)) if place == container)
         && same_index
+        && matches!(args.get(3), Some(Operand::Constant(_, Constant::String(_))))
 }
 
 fn projected_instruction_writes_local(instruction: &Instruction, local: LocalId) -> bool {
@@ -1395,7 +1408,7 @@ fn projected_validate_fact(
                         "element-destroyed-before-store:{block_id}"
                     )));
                 }
-                if projected_handle_stable_growth(symbol, args, fact) {
+                if projected_handle_stable_growth(func, symbol, args, fact) {
                     // D19/D20: the slot buffer may move or be reallocated; the
                     // separately allocated element box does not.
                     continue;

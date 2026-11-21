@@ -87,11 +87,12 @@
 
 ### B3F (#68، شكل 3 الكامل) — مغلق 2026-11-21، CHAIN_OK
 - [x] `PREREGISTRATION_B3F.md` مجمّد **02:37:41 UTC** قبل أي كود (D19–D23 · HB3F-1..9 · 10 ضوابط · suite متوقع 265/4293/44/17) + `PREREGISTRATION_B3F_ADDENDUM.md` (تغيير مسمار واحد معلن قبل تعديله)
-- [x] التنفيذ: `projected_handle_stable_growth` · `projected_element_destroying_call` · `projected_growth_symbol` · نافذة `projected_validate_fact` · `known_array_length(growth_tolerant)` لشكل 2 · `OGA-ELEMENT-HANDLE-INVALIDATED` — البصمات `1da1b4e5`/`feb3fb70`
+- [x] التنفيذ: `projected_handle_stable_growth` · `projected_element_destroying_call` · `projected_growth_symbol` · نافذة `projected_validate_fact` · `known_array_length(growth_tolerant)` لشكل 2 · `OGA-ELEMENT-HANDLE-INVALIDATED` — البصمات النهائية `9717bfed`/`4f2d0046`
 - [x] الضوابط العشرة `b3f_handle_stability_controls` **10/10** على debug و**10/10** على release · B3 **10/10 بلا تعديل** · B1b 8/8 · B1 12/12 · B2 11/11 · p0b 10/10 · srp01 44/0/14 على البناءين
 - [x] السلسلة **CHAIN_OK**: G2 137/9 بايت-مطابق لـB1b + ledger · G3 146/0 بايت-مطابق لـB1b (دلتا `combined.sha`/#53 فقط) · observable 16/107/23 · json 249/mir 247 `drift=[]` · suite 265/4293/44/17 بأسماء مطابقة · gate 211/211 · lib 2056/0/7
 - [x] `RESULTS_B3F.md` (مولّد من الخام) + `MILESTONE_B3F.md` + `freeze/b3f/` (manifest + README + ثنائيات)
 - [x] الالتزام بعد CHAIN_OK فقط
+- [x] **مراجعة بعينين جديدتين** (`PREREGISTRATION_B3F_REVIEW_ADDENDUM.md` قبل التعديل): حارس استعارة على جذر الحاوية يمنع اعتماد النمو شاهدًا عند وجود `&م[i]`؛ `replace_move` مسحوبة (early return عند `src == destination`)؛ `remove_drop` تشترط ثابت دالة إتلاف (NULL قد يكون no-op)؛ `push` سعته 2 في MIR الفعلي و`grow`/`push_move` غير مولَّدين من المصدر؛ سلسلة كاملة أُعيدت ⇒ CHAIN_OK و9/9 HB3F
 - [ ] دفع التزام B3F إلى ريموت (لا `gh` CLI على هذه الآلة)
 
 ### مستقل (لا يُدمج في Option B)
