@@ -1265,12 +1265,19 @@ impl From<&str> for ProjectedCheckError {
     }
 }
 
+/// B3H: what a validated producer->store window proved.
+struct ProjectedWindowOutcome {
+    vacate_consumed: bool,
+    /// The handle's slot index after the accepted shifts, when it is constant.
+    tracked_index: Option<i64>,
+}
+
 fn projected_validate_fact(
     func: &MirFunction,
     cfg: &MirCfg,
     fact: &crate::mir::ProjectedFieldStoreFact,
     site: (BlockId, usize),
-) -> Result<bool, ProjectedCheckError> {
+) -> Result<ProjectedWindowOutcome, ProjectedCheckError> {
     // `Ok(true)` means the single legal vacate-on-write of this exact
     // destination was consumed inside the effect window.
     if let Some(note) = &fact.chain_note {
@@ -1537,7 +1544,15 @@ fn projected_validate_fact(
             _ => return Err(format!("control-flow-outside-slice:{block_id}").into()),
         }
     }
-    Ok(vacate_consumed)
+    Ok(ProjectedWindowOutcome {
+        vacate_consumed,
+        // B3H (D30): the shifted slot index of the handle's box, when it is a
+        // proven constant. A symbolic index is never carried across a shift.
+        tracked_index: match tracked_index {
+            Some(HandleIndex::Constant(value)) => Some(value),
+            _ => None,
+        },
+    })
 }
 
 fn projected_accessor_results(func: &MirFunction) -> HashSet<LocalId> {
@@ -6028,6 +6043,24 @@ impl OwnershipForward {
             true
         }
 
+        /// B3H (D29): is `to` reachable from `from` in the CFG? Used to
+        /// separate a shift that can only run after the store from one that
+        /// may run before it on a side path, and to reject loop back-edges.
+        fn block_reaches(cfg: &MirCfg, from: BlockId, to: BlockId) -> bool {
+            let mut seen = HashSet::new();
+            let mut stack = vec![from];
+            while let Some(block) = stack.pop() {
+                if block == to {
+                    return true;
+                }
+                if !seen.insert(block) {
+                    continue;
+                }
+                stack.extend(cfg.succs.get(&block).into_iter().flatten().copied());
+            }
+            false
+        }
+
         fn block_dominates(cfg: &MirCfg, dominator: BlockId, block: BlockId) -> bool {
             let mut current = block;
             loop {
@@ -6140,7 +6173,7 @@ impl OwnershipForward {
             local: LocalId,
             use_block: BlockId,
             cfg: &MirCfg,
-            growth_tolerant: bool,
+            shift_store: Option<BlockId>,
         ) -> Option<usize> {
             let allocations: Vec<_> = func
                 .blocks
@@ -6184,6 +6217,9 @@ impl OwnershipForward {
                 return None;
             }
 
+            // B3H (D29): left shifts that definitely execute exactly once
+            // between the allocation and the store shorten the length.
+            let mut removals = 0usize;
             for block in &func.blocks {
                 for instruction in &block.instructions {
                     if let Instruction::Assign(destination, _) = instruction {
@@ -6206,9 +6242,36 @@ impl OwnershipForward {
                     ..
                 } = &block.terminator
                 {
+                    if let Some(store) = shift_store {
+                        let removes_local = symbol == "shahin_array_remove_at"
+                            && args.iter().any(|argument| {
+                                operand_place(argument)
+                                    .is_some_and(|place| place.local() == local && place.is_simple())
+                            });
+                        if removes_local {
+                            // Counted only when the shift runs exactly once in
+                            // the allocation->store prefix: dominated by the
+                            // allocation, dominating the store, and with no path
+                            // back from the store. Anything else is unproven.
+                            if !block_dominates(cfg, *allocation_block, block.id) {
+                                return None;
+                            }
+                            if block_dominates(cfg, block.id, store) {
+                                if block_reaches(cfg, store, block.id) {
+                                    return None;
+                                }
+                                removals += 1;
+                            } else if !block_reaches(cfg, store, block.id)
+                                && cfg.reachable.contains(&block.id)
+                            {
+                                return None;
+                            }
+                        }
+                    }
                     for argument in args {
                         if operand_place(argument).is_some_and(|place| place.local() == local)
-                            && !(growth_tolerant && projected_length_tolerant_symbol(symbol))
+                            && !(shift_store.is_some() && projected_length_tolerant_symbol(symbol))
+                            && !(shift_store.is_some() && symbol == "shahin_array_remove_at")
                             && !matches!(
                                 symbol.as_str(),
                                 "shahin_array_set"
@@ -6229,7 +6292,7 @@ impl OwnershipForward {
                 }
             }
 
-            Some(length)
+            Some(length.checked_sub(removals)?)
         }
 
         /// B1b (#21, D14-D17): prove that a Form-2 store index is a canonical
@@ -6933,7 +6996,7 @@ impl OwnershipForward {
                     borrow.place.local(),
                     borrow.location.block,
                     &mir_cfg,
-                    false,
+                    None,
                 ) else {
                     continue;
                 };
@@ -7029,7 +7092,7 @@ impl OwnershipForward {
                 if let (crate::mir::MirElementMutation::Set(_), Some(index), Some(length)) = (
                     &fact.mutation,
                     store_index,
-                    known_array_length(func, array_place.local(), store.block, &mir_cfg, false),
+                    known_array_length(func, array_place.local(), store.block, &mir_cfg, None),
                 ) {
                     if index < 0
                         || usize::try_from(index).map_or(true, |index| index >= length)
@@ -7169,8 +7232,8 @@ impl OwnershipForward {
                         continue;
                     }
                 };
-                let vacate_consumed = match projected_validate_fact(func, &mir_cfg, fact, site) {
-                    Ok(consumed) => consumed,
+                let outcome = match projected_validate_fact(func, &mir_cfg, fact, site) {
+                    Ok(outcome) => outcome,
                     Err(ProjectedCheckError::Unavailable(reason)) => {
                         form2_unavailable += 1;
                         gaps += 1;
@@ -7205,6 +7268,7 @@ impl OwnershipForward {
                         continue;
                     }
                 };
+                let vacate_consumed = outcome.vacate_consumed;
                 let Some(container) = operand_place(&fact.container) else {
                     // `projected_validate_fact` already proved addressability;
                     // a later disagreement is still an evidence gap, never a
@@ -7214,7 +7278,9 @@ impl OwnershipForward {
                     gap(&mut diagnostics, "container-not-addressable".to_string());
                     continue;
                 };
-                let index = match known_integer(func, &fact.index, &mut HashSet::new()) {
+                let index = match outcome.tracked_index {
+                    Some(index) => ProjectedIndex::Constant(index),
+                    None => match known_integer(func, &fact.index, &mut HashSet::new()) {
                     Some(index) => ProjectedIndex::Constant(index),
                     // B1b (#21, D14-D17): a loop counter with a constant bound
                     // is proven by induction; every other dynamic index stays
@@ -7231,8 +7297,10 @@ impl OwnershipForward {
                             continue;
                         }
                     },
+                    },
                 };
-                let Some(length) = known_array_length(func, container.local(), site.0, &mir_cfg, true)
+                let Some(length) =
+                    known_array_length(func, container.local(), site.0, &mir_cfg, Some(site.0))
                 else {
                     form2_unavailable += 1;
                     gaps += 1;

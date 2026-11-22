@@ -101,7 +101,15 @@
 - [x] الضوابط `b3g_shift_handle_controls` **10/10** على البناءين · B3F 10/10 · B3 10/10 · B1 12/12 · B1b 8/8 · B2 11/11 · p0b 10/10 · srp01 44/0/14
 - [x] السلسلة **CHAIN_OK**: G2 137/9 بايت-مطابق · G3 146/0 · observable 16/107/23 · json/mir `drift=[]` · suite **266/4303/44/17** · gate 211/211 · lib 2056/0/7 · HB3G-1..10 HELD
 - [x] `RESULTS_B3G.md` + `MILESTONE_B3G.md` + `freeze/b3g/` · الزوج `e59769ac`/`38a305b1`
-- [ ] استقرار المقبض بعد إزاحة **يسارية** (remove_at) — يحتاج تتبّع طول مُزاح (مرشّحة B3H)
+- [x] استقرار المقبض بعد إزاحة **يسارية** (remove_at) — أُنجز في B3H (تتبّع طول مُزاح)
+
+### B3H (#68، الطول المُزاح) — مغلق 2026-11-22، CHAIN_OK
+- [x] `PREREGISTRATION_B3H.md` مجمّد قبل أي كود (D29–D32 · HB3H-1..10 · 10 ضوابط · suite متوقع 267/4313/44/17)
+- [x] التنفيذ: `known_array_length(..., shift_store)` يعدّ `remove_at` المهيمن ويطرحه · `block_reaches` · `ProjectedWindowOutcome.tracked_index` · فحص الحدود على `κ`
+- [x] الضوابط `b3h_shift_length_controls` **10/10** على البناءين · B3G 10/10 (`b3g_04` صار Satisfied) · B3F 10/10 · B3 10/10 · B1 12/12 · B1b 8/8 · B2 11/11 · p0b 10/10 · srp01 44/0/14
+- [x] السلسلة **CHAIN_OK**: G2 137/9 بايت-مطابق · G3 146/0 · observable 16/107/23 · json/mir `drift=[]` · suite **267/4313/44/17** · gate 211/211 · lib 2056/0/7 · HB3H-1..10 HELD
+- [x] `RESULTS_B3H.md` + `MILESTONE_B3H.md` + `freeze/b3h/` · الزوج `4b18db10`/`ded5beb2`
+- [ ] `remove_drop` قبل `κ` (إتلاف صندوق آخر) — يحتاج شريحة مستقلة
 
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل `مصفوفة[ف][ك]` · `مصفوفة_عين` الصريحة · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`) · B17

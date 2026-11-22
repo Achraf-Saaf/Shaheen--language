@@ -247,10 +247,10 @@ fn b3g_03_insert_after_the_index_is_stable() {
 
 // ---- 4/5. remove_at shifts left; removing the tracked slot is orphaned ----
 #[test]
-fn b3g_04_remove_before_the_index_stays_unavailable() {
-    // D24': a left shift shortens the array and this gate does not track the
-    // length per path, so the constant-index bound is no longer proven.
-    assert_unavailable(4, 2, &[("shahin_array_remove_at", vec![copy(0), int(0)])]);
+fn b3g_04_remove_before_the_index_is_stable() {
+    // B3H (declared before the edit): the definitely-executed left shift now
+    // shortens the proven length and the bound follows the tracked index.
+    assert_stable(4, 2, &[("shahin_array_remove_at", vec![copy(0), int(0)])]);
 }
 
 #[test]
