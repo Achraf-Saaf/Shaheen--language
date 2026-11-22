@@ -15,6 +15,11 @@
 // NOTE (declared evidence limit): source lowering emits neither the shifts nor
 // `remove_drop`, so these gate-level synthetic-MIR witnesses are the binding
 // evidence. No end-to-end source witness is claimed.
+//
+// Review addendum R1-R5 (PREREGISTRATION_B3H_REVIEW_ADDENDUM.md): controls 8 and
+// 9 are STRENGTHENED in place (no new control functions, no weakened assertion):
+// a re-entrant shift outside the window, a moved root and an i64-ceiling index
+// all stay fail-closed.
 
 use std::collections::HashMap;
 
@@ -145,13 +150,21 @@ fn diag_contains(report: &GateReport, code: &str, needle: &str) -> bool {
     report.diagnostics.iter().any(|d| d.code == code && d.message.contains(needle))
 }
 
-fn finish_store(mut mir: MirFunction, store_block: usize, index: i64) -> MirFunction {
+fn store_at(
+    mut mir: MirFunction,
+    store_block: usize,
+    record: ProjectedFieldStoreFact,
+) -> MirFunction {
     mir.blocks[store_block]
         .instructions
         .push(Instruction::Assign(proj(2, &[f0()]), Rvalue::Use(tid(), int(1))));
     mir.blocks[store_block].terminator = ret();
-    mir.projected_field_store_facts.push(fact(index, store_block));
+    mir.projected_field_store_facts.push(record);
     mir
+}
+
+fn finish_store(mir: MirFunction, store_block: usize, index: i64) -> MirFunction {
+    store_at(mir, store_block, fact(index, store_block))
 }
 
 // array_new(len) -> element_box(index) -> one call per effect -> store.
@@ -165,6 +178,24 @@ fn with_effects(length: i64, index: i64, effects: &[(&str, Vec<Operand>)]) -> Mi
         mir.blocks[block].terminator = call(symbol, args.clone(), place(5), block + 1);
     }
     finish_store(mir, 2 + n, index)
+}
+
+// array_new(len) -> one effect -> element_box(index) -> store. The effect runs
+// BEFORE the producer, so the identity window never inspects it.
+fn store_with_effect_before_producer(
+    length: i64,
+    index: i64,
+    symbol: &str,
+    args: Vec<Operand>,
+) -> MirFunction {
+    let mut mir = new_fn(6, 4);
+    mir.blocks[0].terminator = call("shahin_array_new", vec![int(length)], place(0), 1);
+    mir.blocks[1].terminator = call(symbol, args, place(5), 2);
+    mir.blocks[2].terminator =
+        call("shahin_array_element_box", vec![copy(0), int(index)], place(2), 3);
+    let mut record = fact(index, 3);
+    record.producer_block = 2;
+    store_at(mir, 3, record)
 }
 
 fn assert_stable(length: i64, index: i64, effects: &[(&str, Vec<Operand>)]) {
@@ -279,6 +310,22 @@ fn b3h_08_symbolic_or_foreign_shift_stays_unavailable() {
     assert_unavailable_effects(4, 2, &[("shahin_array_remove_at", vec![copy(1), int(0)])]);
     // A negative index is not the canonical runtime shape.
     assert_unavailable_effects(4, 2, &[("shahin_array_remove_at", vec![copy(0), int(-1)])]);
+    // Review R3: a MOVED root is consumed, not borrowed, so a growth call is not
+    // a length-preserving witness. Before the review it was tolerated, kept the
+    // stale length and turned a dangling root into Satisfied.
+    assert_unavailable(&store_with_effect_before_producer(
+        4,
+        3,
+        "shahin_array_push",
+        vec![Operand::Move(tid(), place(0)), int(5)],
+    ));
+    // Review R4: an index at the i64 ceiling cannot be shifted by one; the
+    // window must fail closed instead of panicking or wrapping.
+    assert_unavailable_effects(
+        i64::MAX,
+        i64::MAX,
+        &[("shahin_array_insert_at", vec![copy(0), int(0), int(9)])],
+    );
 }
 
 // ---- 9. side paths and loops cannot justify counting a shift once ---------
@@ -324,6 +371,24 @@ fn b3h_09_side_path_and_loop_shifts_stay_unavailable() {
         origin: BorrowOrigin::Source,
     });
     assert_unavailable(&borrowed);
+
+    // Review R1: a shift that re-enters itself BEFORE the producer sits on a
+    // cycle the producer->store window never sees. Counting it once would
+    // shorten the proven length for an unknown number of removals.
+    let mut reentrant = new_fn(6, 5);
+    reentrant.blocks[0].terminator = call("shahin_array_new", vec![int(4)], place(0), 1);
+    reentrant.blocks[1].terminator =
+        call("shahin_array_remove_at", vec![copy(0), int(0)], place(5), 2);
+    reentrant.blocks[2].terminator = Terminator::SwitchInt {
+        discr: copy(4),
+        targets: vec![(1, 1)],
+        otherwise: 3,
+    };
+    reentrant.blocks[3].terminator =
+        call("shahin_array_element_box", vec![copy(0), int(2)], place(2), 4);
+    let mut reentrant_fact = fact(2, 4);
+    reentrant_fact.producer_block = 3;
+    assert_unavailable(&store_at(reentrant, 4, reentrant_fact));
 }
 
 // ---- 10. honest counters, no vacate, neutral shadow -----------------------

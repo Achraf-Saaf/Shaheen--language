@@ -1018,7 +1018,7 @@ fn projected_shift_index_effect(
     container: &Place,
     fact: &crate::mir::ProjectedFieldStoreFact,
     index_local: Option<LocalId>,
-    tracked: &mut Option<HandleIndex>,
+    tracked: &mut HandleIndex,
 ) -> Option<ShiftIndexEffect> {
     let arity = match symbol {
         "shahin_array_insert_at" => 3,
@@ -1042,16 +1042,21 @@ fn projected_shift_index_effect(
         return Some(ShiftIndexEffect::Unknown);
     }
     let current = match tracked {
-        Some(HandleIndex::Constant(value)) => Some(*value),
-        _ => None,
+        HandleIndex::Constant(value) => Some(*value),
+        HandleIndex::Local(_) => None,
     };
     if let (Some(Operand::Constant(_, Constant::Int(k))), Some(t)) = (args.get(1), current) {
         if *k >= 0 {
             let (next, effect) = match symbol {
-                "shahin_array_insert_at" => (
-                    Some(if *k <= t { t + 1 } else { t }),
-                    ShiftIndexEffect::Accept,
-                ),
+                "shahin_array_insert_at" => match t.checked_add(1) {
+                    Some(next) => (
+                        Some(if *k <= t { next } else { t }),
+                        ShiftIndexEffect::Accept,
+                    ),
+                    // Review R4: an index at the i64 ceiling cannot be adjusted;
+                    // fail closed instead of panicking or wrapping.
+                    None => (None, ShiftIndexEffect::Unknown),
+                },
                 "shahin_array_remove_at" => {
                     if *k < t {
                         (Some(t - 1), ShiftIndexEffect::Accept)
@@ -1074,7 +1079,7 @@ fn projected_shift_index_effect(
                 }
             };
             if let Some(next) = next {
-                *tracked = Some(HandleIndex::Constant(next));
+                *tracked = HandleIndex::Constant(next);
             }
             return Some(effect);
         }
@@ -1082,7 +1087,7 @@ fn projected_shift_index_effect(
     // A simple-local index: equality with the fact index is provable, movement
     // of that symbolic index is not.
     if symbol == "shahin_array_remove_drop"
-        && matches!(tracked, Some(HandleIndex::Local(_)))
+        && matches!(tracked, HandleIndex::Local(_))
         && matches!(args.get(1), Some(Operand::Copy(_, place)) if place.is_simple() && Some(place.local()) == index_local)
         && projected_destructor_is_function(args.get(3))
     {
@@ -1344,14 +1349,6 @@ fn projected_validate_fact(
     if !projected_same_operand(&args[1], &fact.index) {
         return Err("producer-index-mismatch".into());
     }
-    let simple_index = match &fact.index {
-        Operand::Constant(_, Constant::Int(_)) => true,
-        Operand::Copy(_, place) => place.is_simple(),
-        _ => false,
-    };
-    if !simple_index {
-        return Err("index-outside-slice".into());
-    }
     if !projected_dominates(cfg, producer.id, site.0)
         || !projected_dominates(cfg, *target, site.0)
         || producer.id == site.0
@@ -1386,11 +1383,12 @@ fn projected_validate_fact(
     let mut vacate_consumed = false;
     let index_local = operand_place(&fact.index).map(|place| place.local());
     // B3G (D25): the slot index of the handle's box, adjusted by each shift in
-    // the window. `None` should be unreachable after `simple_index`.
+    // the window. The single classification of `fact.index` lives here (review
+    // R5); a constant or a simple local, nothing else is inside the slice.
     let mut tracked_index = match &fact.index {
-        Operand::Constant(_, Constant::Int(value)) => Some(HandleIndex::Constant(*value)),
-        Operand::Copy(_, place) if place.is_simple() => Some(HandleIndex::Local(place.local())),
-        _ => None,
+        Operand::Constant(_, Constant::Int(value)) => HandleIndex::Constant(*value),
+        Operand::Copy(_, place) if place.is_simple() => HandleIndex::Local(place.local()),
+        _ => return Err("index-outside-slice".into()),
     };
     for block_id in window {
         let block = func
@@ -1427,7 +1425,7 @@ fn projected_validate_fact(
                     return Err(format!("index-consumed-in-window:{block_id}:{statement}").into());
                 }
             }
-            if let Instruction::Assign(_, value) = instruction {
+            if let Instruction::Assign(place, value) = instruction {
                 if crate::mir::rvalue_move_places(value)
                     .iter()
                     .any(|place| index_local == Some(place.local()))
@@ -1453,12 +1451,10 @@ fn projected_validate_fact(
                 }
                 // Unknown alias writes need an alias/effect model, not an
                 // optimistic inference from different local numbers.
-                if let Instruction::Assign(place, _) = instruction {
-                    if !is_final_store && !place.is_simple() {
-                        return Err(format!(
-                            "projected-write-in-window:{block_id}:{statement}"
-                        ).into());
-                    }
+                if !is_final_store && !place.is_simple() {
+                    return Err(format!(
+                        "projected-write-in-window:{block_id}:{statement}"
+                    ).into());
                 }
             }
         }
@@ -1549,8 +1545,8 @@ fn projected_validate_fact(
         // B3H (D30): the shifted slot index of the handle's box, when it is a
         // proven constant. A symbolic index is never carried across a shift.
         tracked_index: match tracked_index {
-            Some(HandleIndex::Constant(value)) => Some(value),
-            _ => None,
+            HandleIndex::Constant(value) => Some(value),
+            HandleIndex::Local(_) => None,
         },
     })
 }
@@ -6061,6 +6057,17 @@ impl OwnershipForward {
             false
         }
 
+        /// B3H review (R1): does a successor of `block` lead back to it? A shift
+        /// on such a cycle runs an unknown number of times, so it can never
+        /// justify shortening the proven length by exactly one.
+        fn block_reenters(cfg: &MirCfg, block: BlockId) -> bool {
+            cfg.succs
+                .get(&block)
+                .into_iter()
+                .flatten()
+                .any(|next| block_reaches(cfg, *next, block))
+        }
+
         fn block_dominates(cfg: &MirCfg, dominator: BlockId, block: BlockId) -> bool {
             let mut current = block;
             loop {
@@ -6242,22 +6249,40 @@ impl OwnershipForward {
                     ..
                 } = &block.terminator
                 {
+                    // Review R2: only the canonical `remove_at(copy root, simple
+                    // index)` on this exact root is a proven single-slot removal.
+                    // Review R3: a `Move` of the root consumes it, so it is never
+                    // a borrowed-root witness for the length either.
+                    let canonical_removal = symbol == "shahin_array_remove_at"
+                        && args.len() == 2
+                        && matches!(
+                            args.first(),
+                            Some(Operand::Copy(_, array))
+                                if array.is_simple() && array.local() == local
+                        )
+                        && match args.get(1) {
+                            Some(Operand::Constant(_, Constant::Int(_))) => true,
+                            Some(Operand::Copy(_, index)) => index.is_simple(),
+                            _ => false,
+                        };
+                    let tolerant = match shift_store {
+                        Some(_) if symbol == "shahin_array_remove_at" => canonical_removal,
+                        Some(_) => projected_length_tolerant_symbol(symbol),
+                        None => false,
+                    };
                     if let Some(store) = shift_store {
-                        let removes_local = symbol == "shahin_array_remove_at"
-                            && args.iter().any(|argument| {
-                                operand_place(argument)
-                                    .is_some_and(|place| place.local() == local && place.is_simple())
-                            });
-                        if removes_local {
+                        if canonical_removal {
                             // Counted only when the shift runs exactly once in
                             // the allocation->store prefix: dominated by the
-                            // allocation, dominating the store, and with no path
-                            // back from the store. Anything else is unproven.
+                            // allocation, dominating the store, with no path back
+                            // from the store and no cycle re-entering it (R1).
                             if !block_dominates(cfg, *allocation_block, block.id) {
                                 return None;
                             }
                             if block_dominates(cfg, block.id, store) {
-                                if block_reaches(cfg, store, block.id) {
+                                if block_reaches(cfg, store, block.id)
+                                    || block_reenters(cfg, block.id)
+                                {
                                     return None;
                                 }
                                 removals += 1;
@@ -6269,9 +6294,11 @@ impl OwnershipForward {
                         }
                     }
                     for argument in args {
-                        if operand_place(argument).is_some_and(|place| place.local() == local)
-                            && !(shift_store.is_some() && projected_length_tolerant_symbol(symbol))
-                            && !(shift_store.is_some() && symbol == "shahin_array_remove_at")
+                        let Some(place) = operand_place(argument) else {
+                            continue;
+                        };
+                        if place.local() == local
+                            && !(tolerant && matches!(argument, Operand::Copy(..)))
                             && !matches!(
                                 symbol.as_str(),
                                 "shahin_array_set"
