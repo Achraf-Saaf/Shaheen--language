@@ -932,6 +932,14 @@ fn projected_growth_symbol(symbol: &str) -> bool {
     matches!(symbol, "shahin_array_push" | "shahin_array_push_move" | "shahin_array_grow")
 }
 
+/// B3G (D24'): `insert_at` appends one slot, so the allocation length of
+/// `shahin_array_new(L)` stays a valid conservative lower bound for the
+/// constant-index bound check. `remove_at`/`remove_drop` shrink the array and
+/// are deliberately excluded: the length is not tracked per path.
+fn projected_length_tolerant_symbol(symbol: &str) -> bool {
+    projected_growth_symbol(symbol) || symbol == "shahin_array_insert_at"
+}
+
 // B3F (#68 full, D19/D20; review R1): `shahin_array_element_box` returns the
 // box stored in the slot -- a separate `calloc` allocation, not an address
 // inside the array's slot buffer. Reallocating/relocating that buffer
@@ -971,39 +979,116 @@ fn projected_handle_stable_growth(
         })
 }
 
-// B3F (#68 full, D22; review R2): `remove_drop` on the exact container at an
-// index PROVEN equal to the handle's index frees that box
-// (`if (drop_element) drop_element(removed)`), so the later store is a
-// use-after-free. Two evidence links are required: the index argument matches
-// the fact index (same constant or same simple local), and the destructor
-// argument is a function constant so the callback is not the NULL no-op that
-// leaves the box allocated. `replace_move` is deliberately NOT accepted: its
-// runtime returns early when `src == destination` (an element
-// self-assignment), so the box is not necessarily freed and no destruction is
-// proven.
-fn projected_element_destroying_call(
+// B3G (#68 full, D25): the index of the slot holding the handle's box. Shifts
+// (`insert_at`/`remove_at`/`remove_drop`) move that box between slots without
+// reallocating or freeing it, so the index must be tracked for the store
+// window; a constant can be adjusted arithmetically, a simple local can only
+// ever be proven equal.
+enum HandleIndex {
+    Constant(i64),
+    Local(LocalId),
+}
+
+enum ShiftIndexEffect {
+    Accept,
+    Destroy,
+    Unknown,
+}
+
+/// The destructor argument is the only proof that a removed box is freed:
+/// `remove_drop` calls it only when it is non-null, so a NULL/unknown callback
+/// may leave the box allocated.
+fn projected_destructor_is_function(operand: Option<&Operand>) -> bool {
+    matches!(operand, Some(Operand::Constant(_, Constant::String(_))))
+}
+
+// B3G (D24/D25/D26): `insert_at`/`remove_at` shift slot descriptors and never
+// free a box, so the handle stays valid and the tracked index moves by one;
+// `remove_drop` at the TRACKED index frees the handle's own box (proven
+// use-after-free), at a lower index it only shrinks the tracked index, and
+// `remove_at` at the tracked index discards the descriptor without destroying
+// it (orphaned, so no claim). Only canonical arity, the exact container place,
+// no moved identity operand, no element borrow of the container and a
+// non-negative constant shift index are modelled; anything else is Unknown,
+// which falls through to the fail-closed container-mutator arm.
+fn projected_shift_index_effect(
+    func: &MirFunction,
     symbol: &str,
     args: &[Operand],
     container: &Place,
-    index: &Operand,
-) -> bool {
-    if symbol != "shahin_array_remove_drop" {
-        return false;
-    }
-    let same_index = match (args.get(1), index) {
-        (
-            Some(Operand::Constant(_, Constant::Int(actual))),
-            Operand::Constant(_, Constant::Int(expected)),
-        ) => actual == expected,
-        (Some(Operand::Copy(_, actual)), Operand::Copy(_, expected)) => {
-            actual.is_simple() && expected.is_simple() && actual.local() == expected.local()
-        }
-        _ => false,
+    fact: &crate::mir::ProjectedFieldStoreFact,
+    index_local: Option<LocalId>,
+    tracked: &mut Option<HandleIndex>,
+) -> Option<ShiftIndexEffect> {
+    let arity = match symbol {
+        "shahin_array_insert_at" => 3,
+        "shahin_array_remove_at" => 2,
+        "shahin_array_remove_drop" => 4,
+        _ => return None,
     };
-    args.len() == 4
-        && matches!(args.first(), Some(Operand::Copy(_, place)) if place == container)
-        && same_index
-        && matches!(args.get(3), Some(Operand::Constant(_, Constant::String(_))))
+    let canonical_container =
+        matches!(args.first(), Some(Operand::Copy(_, place)) if place == container);
+    let moves_identity = args.iter().any(|arg| {
+        matches!(arg, Operand::Move(_, place)
+            if place.local() == fact.handle_local
+                || place.local() == container.local()
+                || index_local == Some(place.local()))
+    });
+    let borrowed = func
+        .borrows
+        .iter()
+        .any(|borrow| borrow.place.local() == container.local());
+    if args.len() != arity || !canonical_container || moves_identity || borrowed {
+        return Some(ShiftIndexEffect::Unknown);
+    }
+    let current = match tracked {
+        Some(HandleIndex::Constant(value)) => Some(*value),
+        _ => None,
+    };
+    if let (Some(Operand::Constant(_, Constant::Int(k))), Some(t)) = (args.get(1), current) {
+        if *k >= 0 {
+            let (next, effect) = match symbol {
+                "shahin_array_insert_at" => (
+                    Some(if *k <= t { t + 1 } else { t }),
+                    ShiftIndexEffect::Accept,
+                ),
+                "shahin_array_remove_at" => {
+                    if *k < t {
+                        (Some(t - 1), ShiftIndexEffect::Accept)
+                    } else if *k == t {
+                        (None, ShiftIndexEffect::Unknown)
+                    } else {
+                        (Some(t), ShiftIndexEffect::Accept)
+                    }
+                }
+                // `remove_drop` shrinks the array, so it is never an
+                // Accept-level window effect (D25'): only the destruction at
+                // the tracked index is a proven fact; anything else stays
+                // fail-closed.
+                _ => {
+                    if *k == t && projected_destructor_is_function(args.get(3)) {
+                        (None, ShiftIndexEffect::Destroy)
+                    } else {
+                        (None, ShiftIndexEffect::Unknown)
+                    }
+                }
+            };
+            if let Some(next) = next {
+                *tracked = Some(HandleIndex::Constant(next));
+            }
+            return Some(effect);
+        }
+    }
+    // A simple-local index: equality with the fact index is provable, movement
+    // of that symbolic index is not.
+    if symbol == "shahin_array_remove_drop"
+        && matches!(tracked, Some(HandleIndex::Local(_)))
+        && matches!(args.get(1), Some(Operand::Copy(_, place)) if place.is_simple() && Some(place.local()) == index_local)
+        && projected_destructor_is_function(args.get(3))
+    {
+        return Some(ShiftIndexEffect::Destroy);
+    }
+    Some(ShiftIndexEffect::Unknown)
 }
 
 fn projected_instruction_writes_local(instruction: &Instruction, local: LocalId) -> bool {
@@ -1293,6 +1378,13 @@ fn projected_validate_fact(
     let vacate = projected_vacate_site(func, fact, site);
     let mut vacate_consumed = false;
     let index_local = operand_place(&fact.index).map(|place| place.local());
+    // B3G (D25): the slot index of the handle's box, adjusted by each shift in
+    // the window. `None` should be unreachable after `simple_index`.
+    let mut tracked_index = match &fact.index {
+        Operand::Constant(_, Constant::Int(value)) => Some(HandleIndex::Constant(*value)),
+        Operand::Copy(_, place) if place.is_simple() => Some(HandleIndex::Local(place.local())),
+        _ => None,
+    };
     for block_id in window {
         let block = func
             .blocks
@@ -1403,10 +1495,22 @@ fn projected_validate_fact(
                         "container-freed-before-store:{block_id}"
                     )));
                 }
-                if projected_element_destroying_call(symbol, args, &container, &fact.index) {
-                    return Err(ProjectedCheckError::Violation(format!(
-                        "element-destroyed-before-store:{block_id}"
-                    )));
+                match projected_shift_index_effect(
+                    func,
+                    symbol,
+                    args,
+                    &container,
+                    fact,
+                    index_local,
+                    &mut tracked_index,
+                ) {
+                    Some(ShiftIndexEffect::Destroy) => {
+                        return Err(ProjectedCheckError::Violation(format!(
+                            "element-destroyed-before-store:{block_id}"
+                        )));
+                    }
+                    Some(ShiftIndexEffect::Accept) => continue,
+                    Some(ShiftIndexEffect::Unknown) | None => {}
                 }
                 if projected_handle_stable_growth(func, symbol, args, fact) {
                     // D19/D20: the slot buffer may move or be reallocated; the
@@ -6104,7 +6208,7 @@ impl OwnershipForward {
                 {
                     for argument in args {
                         if operand_place(argument).is_some_and(|place| place.local() == local)
-                            && !(growth_tolerant && projected_growth_symbol(symbol))
+                            && !(growth_tolerant && projected_length_tolerant_symbol(symbol))
                             && !matches!(
                                 symbol.as_str(),
                                 "shahin_array_set"

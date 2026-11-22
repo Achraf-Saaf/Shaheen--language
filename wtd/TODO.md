@@ -95,6 +95,14 @@
 - [x] **مراجعة بعينين جديدتين** (`PREREGISTRATION_B3F_REVIEW_ADDENDUM.md` قبل التعديل): حارس استعارة على جذر الحاوية يمنع اعتماد النمو شاهدًا عند وجود `&م[i]`؛ `replace_move` مسحوبة (early return عند `src == destination`)؛ `remove_drop` تشترط ثابت دالة إتلاف (NULL قد يكون no-op)؛ `push` سعته 2 في MIR الفعلي و`grow`/`push_move` غير مولَّدين من المصدر؛ سلسلة كاملة أُعيدت ⇒ CHAIN_OK و9/9 HB3F
 - [ ] دفع التزام B3F إلى ريموت (لا `gh` CLI على هذه الآلة)
 
+### B3G (#68، إزاحة الخانات) — مغلق 2026-11-21، CHAIN_OK
+- [x] `PREREGISTRATION_B3G.md` مجمّد قبل أي كود + `PREREGISTRATION_B3G_ADDENDUM.md` (تضييق D24′/D25′ معلن قبل تعديل سماحية الطول)
+- [x] التنفيذ: `HandleIndex` · `ShiftIndexEffect` · `projected_shift_index_effect` (Accept/Destroy/Unknown) · `projected_length_tolerant_symbol` (insert_at فقط)
+- [x] الضوابط `b3g_shift_handle_controls` **10/10** على البناءين · B3F 10/10 · B3 10/10 · B1 12/12 · B1b 8/8 · B2 11/11 · p0b 10/10 · srp01 44/0/14
+- [x] السلسلة **CHAIN_OK**: G2 137/9 بايت-مطابق · G3 146/0 · observable 16/107/23 · json/mir `drift=[]` · suite **266/4303/44/17** · gate 211/211 · lib 2056/0/7 · HB3G-1..10 HELD
+- [x] `RESULTS_B3G.md` + `MILESTONE_B3G.md` + `freeze/b3g/` · الزوج `e59769ac`/`38a305b1`
+- [ ] استقرار المقبض بعد إزاحة **يسارية** (remove_at) — يحتاج تتبّع طول مُزاح (مرشّحة B3H)
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل `مصفوفة[ف][ك]` · `مصفوفة_عين` الصريحة · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`) · B17
 - [ ] #30 توحيد تشخيص سطح الاستهلاك بعد كتابة حقل مفهرس · #53-T7 استعادة شاهد CODEGEN-LLC من `.ll` ثابت · #22 عيب lvalue المصفوفة في Arena (42,7,2)
