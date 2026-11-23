@@ -3700,7 +3700,16 @@ impl<'a> AstToMir<'a> {
         let is_string = self
             .type_of(*ty)
             .is_some_and(|ty| matches!(ty, ShahinType::Str));
-        if !is_string {
+        // B17 (#68, D41-D43): `مصفوفة_حرر` is a public release that CONSUMES the
+        // container. The operand stays a `Copy` (the backend passes the local's
+        // own pointer), and the consumption is retired here so the scope sweep
+        // cannot free the same allocation a second time.
+        let is_array_release = crate::ownership_gate::ARRAY_RELEASE_SYMBOLS
+            .contains(&callee)
+            && self
+                .type_of(*ty)
+                .is_some_and(|ty| matches!(ty, ShahinType::Array(_, _)));
+        if !is_string && !is_array_release {
             return;
         }
         self.moved_locals.insert(place.local());

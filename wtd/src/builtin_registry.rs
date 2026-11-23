@@ -116,6 +116,13 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
                 ParamOwnership::Copy,
             ],
         ),
+        // B17 (#68, D41): the public array release. `Move` states what the call
+        // does — it consumes the container — and the return type is `void`. The
+        // front-end axis only records the declaration; the consumption itself is
+        // retired in drop elaboration and judged by the ownership gate
+        // (D42-D44). This is what moves the name off the E20024 side.
+        ("مصفوفة_حرر", vec![ParamOwnership::Move]),
+        ("مصفوفه_حرر", vec![ParamOwnership::Move]),
         ("حجم", vec![ParamOwnership::Borrow]),
         // Allocator entry points. The result is a raw `مؤشر` address (spec
         // 04_ownership.md §3.6): Copy, aliases freely, and is never destroyed
@@ -295,10 +302,10 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         // builtin call is a false move; these callees only read their inputs.
         //
         // Deliberately NOT registered here:
-        //   * `نص_حرر` / `مصفوفة_حرر` — release entry points. The front-end
-        //     ownership axis has no release model for them, so authorizing
-        //     them would turn E30010 into a potential silent use-after-free if
-        //     the MIR release axis stopped recognising the symbol.
+        //   * `نص_حرر` — a release entry point with no front-end release model.
+        //     (`مصفوفة_حرر` is registered ABOVE since B17 / #68: it consumes a
+        //     whole array place, drop elaboration retires that place, and the
+        //     ownership gate diagnoses every later use of it.)
         //   * `قاموس_*` — the dictionary API has no lowering for `قاموس_حرر`;
         //     registering it would leak by construction until Task #28 models
         //     the container and its release.
@@ -347,6 +354,9 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
 pub fn builtin_return_type_name(func_name: &str) -> &'static str {
     match func_name {
         "اطبع" | "ادخل" | "اضف" | "احذف" => "void",
+        // B17 (#68, D41): an explicit array release returns nothing. Without
+        // this entry the call result would type as `unknown`.
+        "مصفوفة_حرر" | "مصفوفه_حرر" => "void",
         "اطبع_عشري" => "void",
         "انشئ_قائمه" => "array<number>",
         "حجم" | "طول_النص" | "مصفوفه_طول" => "number",

@@ -152,6 +152,11 @@ pub const OGA_ELEMENT_EVIDENCE_GAP: &str = "OGA-ELEMENT-EVIDENCE-GAP";
 /// this is a Proven Violation, not an evidence gap. A free of a different or
 /// copied place is not assumed to alias; it stays `OGA-ELEMENT-EVIDENCE-GAP`.
 pub const OGA_ELEMENT_USE_AFTER_FREE: &str = "OGA-ELEMENT-USE-AFTER-FREE";
+/// B17 (#68, D42): an explicit `shahin_array_free` whose shape this obligation
+/// cannot model — not exactly one `Copy` of an owned simple local. It is an
+/// evidence gap (Unavailable), never a pass: a release this analysis does not
+/// understand must not reach the backend as if it were understood.
+pub const OGA_RELEASE_UNMODELED: &str = "OGA-RELEASE-UNMODELED";
 /// B3F (#68 full, D22): a projected field store whose element handle is the
 /// box of an element **provably destroyed** by `remove_drop`/`replace_move`
 /// on the exact container at the handle's own index inside the
@@ -1564,6 +1569,73 @@ fn projected_validate_fact(
             HandleIndex::Local(_) => None,
         },
     })
+}
+
+/// B17 (#68, D43): follow a canonical release's successor edges and report the
+/// first use, second explicit release or second destruction of the released
+/// place. The walk STOPS at a block that re-initialises the whole place: the
+/// new value is a different allocation and owes its own release at scope exit.
+fn array_release_later_use(
+    func: &MirFunction,
+    start: BlockId,
+    released: LocalId,
+) -> Option<String> {
+    let mut seen = HashSet::new();
+    let mut work = vec![start];
+    while let Some(id) = work.pop() {
+        if id >= func.blocks.len() || !seen.insert(id) {
+            continue;
+        }
+        let block = &func.blocks[id];
+        let mut reinitialised = false;
+        for instruction in &block.instructions {
+            match instruction {
+                Instruction::Assign(destination, rvalue) => {
+                    if destination.local() == released && destination.is_simple() {
+                        reinitialised = true;
+                        break;
+                    }
+                    if crate::mir::rvalue_read_places(func, rvalue)
+                        .iter()
+                        .any(|place| place.local() == released)
+                    {
+                        return Some(format!("a read of the released place in block {id}"));
+                    }
+                }
+                Instruction::Drop(place, _) if place.local() == released => {
+                    return Some(format!(
+                        "a second destruction of the released place in block {id}"
+                    ));
+                }
+                _ => {}
+            }
+        }
+        if reinitialised {
+            continue;
+        }
+        if let Terminator::Call {
+            func: Operand::Constant(_, Constant::String(symbol)),
+            args,
+            ..
+        } = &block.terminator
+        {
+            if ARRAY_RELEASE_SYMBOLS.contains(&symbol.as_str())
+                && matches!(
+                    args.as_slice(),
+                    [Operand::Copy(_, place)] if place.is_simple() && place.local() == released
+                )
+            {
+                return Some(format!("a second explicit release in block {id}"));
+            }
+        }
+        if terminator_mentions_local(&block.terminator, released) {
+            return Some(format!("a use of the released place in block {id}"));
+        }
+        for target in crate::mir_cfg::terminator_targets(&block.terminator) {
+            work.push(target);
+        }
+    }
+    None
 }
 
 fn projected_accessor_results(func: &MirFunction) -> HashSet<LocalId> {
@@ -3360,6 +3432,12 @@ pub const DBLFREE_STRING_ALLOC_SYMBOLS: &[&str] = &[
 /// mint a new one at the destination): `shahin_realloc(ptr, n)`,
 /// `shahin_str_merge(a, b)` (which frees `a` after copying it).
 pub const DBLFREE_CONSUMING_ALLOC_SYMBOLS: &[&str] = &["shahin_realloc", "shahin_str_merge"];
+/// B17 (#68, D41-D43): runtime symbols that release the CONTAINER their first
+/// argument names. `shahin_array_free` frees the slot buffer AND the
+/// `ShahinArray` header, so the place is dead after the call: drop elaboration
+/// must not schedule a second release, and the gate judges every later use of
+/// that place.
+pub const ARRAY_RELEASE_SYMBOLS: &[&str] = &["shahin_array_free"];
 
 /// Which arguments of a string-producing symbol are READ as string handles.
 /// Index-gated (not all args): `shahin_string_substring(s, start, end)` has two
@@ -6993,12 +7071,33 @@ impl OwnershipForward {
         // whose single legal vacate-on-write was consumed, so `vacates <=
         // validated` always holds and an unproven/failed fact never counts.
         let mut form2_vacates = 0usize;
+        // B17 (#68, D41-D44): public array-release counters. They are printed
+        // ONLY when a release exists, so a program that never releases a
+        // container keeps the byte-identical reason string.
+        let mut release_candidates = 0usize;
+        let mut release_validated = 0usize;
+        let mut release_unavailable = 0usize;
+        let mut release_violations = 0usize;
         let mut diagnostics = Vec::new();
 
         for func in mir_functions {
+            // B17 (#68, D42): a function whose ONLY relevant event is an
+            // explicit array release must still be visited — otherwise the
+            // release is never judged and a non-canonical or use-after-release
+            // shape would pass silently.
+            let has_array_release = func.blocks.iter().any(|block| {
+                matches!(
+                    &block.terminator,
+                    Terminator::Call {
+                        func: Operand::Constant(_, Constant::String(symbol)),
+                        ..
+                    } if ARRAY_RELEASE_SYMBOLS.contains(&symbol.as_str())
+                )
+            });
             if func.element_store_facts.is_empty()
                 && func.borrows.is_empty()
                 && func.projected_field_store_facts.is_empty()
+                && !has_array_release
             {
                 // B22 (CompleteEvidence): a function with NO recorded facts can
                 // still carry an applicable Form-2 candidate — an element-derived
@@ -7551,6 +7650,170 @@ impl OwnershipForward {
                     });
                 }
             }
+
+            // ---- B17 (#68 / D41-D44): public array release ----
+            // `مصفوفة_حرر` carries a public ownership signature now, so its call
+            // reaches this gate instead of failing closed as an unsupported
+            // stdlib name. A canonical release (exactly one `Copy` of an owned
+            // simple local) retires that place: a later use of it on a path the
+            // release reaches is a proven use-after-free, a second release is a
+            // double release, and an element borrow still live at the release is
+            // a dangling element view. Every other shape is an evidence gap.
+            for release_block in &func.blocks {
+                if !reachable.contains(&release_block.id) {
+                    continue;
+                }
+                let Terminator::Call {
+                    func: Operand::Constant(_, Constant::String(symbol)),
+                    args,
+                    target,
+                    ..
+                } = &release_block.terminator
+                else {
+                    continue;
+                };
+                if !ARRAY_RELEASE_SYMBOLS.contains(&symbol.as_str()) {
+                    continue;
+                }
+                release_candidates += 1;
+                let released = match args.as_slice() {
+                    [Operand::Copy(_, place)] if place.is_simple() => Some(place.local()),
+                    _ => None,
+                };
+                let Some(released) = released else {
+                    release_unavailable += 1;
+                    gaps += 1;
+                    diagnostics.push(GateDiagnostic {
+                        code: OGA_RELEASE_UNMODELED.to_string(),
+                        message: format!(
+                            "array release at block {} is not exactly one whole-local release",
+                            release_block.id
+                        ),
+                        location: None,
+                        provenance: None,
+                    });
+                    continue;
+                };
+                if released < func.param_count {
+                    release_unavailable += 1;
+                    gaps += 1;
+                    diagnostics.push(GateDiagnostic {
+                        code: OGA_RELEASE_UNMODELED.to_string(),
+                        message: format!(
+                            "array release at block {} releases a borrowed parameter (local {}), not an owned place",
+                            release_block.id, released
+                        ),
+                        location: None,
+                        provenance: None,
+                    });
+                    continue;
+                }
+                release_validated += 1;
+                let mut dangling_borrow = false;
+                let mut unresolved_borrow = false;
+                for borrow in &func.borrows {
+                    if borrow.place.local() != released {
+                        continue;
+                    }
+                    let holder = func
+                        .blocks
+                        .iter()
+                        .find(|candidate| candidate.id == borrow.location.block)
+                        .and_then(|candidate| {
+                            candidate.instructions.get(borrow.location.statement)
+                        })
+                        .and_then(|instruction| match instruction {
+                            Instruction::Assign(destination, Rvalue::Borrow(_, kind, place))
+                                if *place == borrow.place && *kind == borrow.kind =>
+                            {
+                                Some(destination.local())
+                            }
+                            _ => None,
+                        });
+                    let Some(holder) = holder else {
+                        // B17/A3: a borrow whose holder cannot be resolved is
+                        // not assumed dead — it is an evidence gap.
+                        dangling_borrow = true;
+                        unresolved_borrow = true;
+                        break;
+                    };
+                    // B17/A3: the Arena route writes the borrow into a temp and
+                    // then copies it into the user's binding, so the holder is
+                    // the copy CLOSURE of that temp. Any live member means the
+                    // element view outlives the container.
+                    let mut holders: HashSet<LocalId> = HashSet::new();
+                    holders.insert(holder);
+                    loop {
+                        let before = holders.len();
+                        for candidate in &func.blocks {
+                            for instruction in &candidate.instructions {
+                                if let Instruction::Assign(
+                                    destination,
+                                    Rvalue::Use(_, Operand::Copy(_, source)),
+                                ) = instruction
+                                {
+                                    if destination.is_simple()
+                                        && source.is_simple()
+                                        && holders.contains(&source.local())
+                                    {
+                                        holders.insert(destination.local());
+                                    }
+                                }
+                            }
+                        }
+                        if holders.len() == before {
+                            break;
+                        }
+                    }
+                    if holders.iter().any(|candidate| {
+                        nll.is_live_out_at(*candidate, release_block.id) == Some(true)
+                    }) {
+                        dangling_borrow = true;
+                        break;
+                    }
+                }
+                if unresolved_borrow {
+                    release_unavailable += 1;
+                    gaps += 1;
+                    diagnostics.push(GateDiagnostic {
+                        code: OGA_RELEASE_UNMODELED.to_string(),
+                        message: format!(
+                            "array release at block {} cannot resolve the holder of an element borrow of local {}",
+                            release_block.id, released
+                        ),
+                        location: None,
+                        provenance: None,
+                    });
+                    continue;
+                }
+                if dangling_borrow {
+                    release_violations += 1;
+                    violations += 1;
+                    diagnostics.push(GateDiagnostic {
+                        code: OGA_ELEMENT_USE_AFTER_FREE.to_string(),
+                        message: format!(
+                            "array release at block {} frees the container while an element borrow of local {} is live",
+                            release_block.id, released
+                        ),
+                        location: None,
+                        provenance: None,
+                    });
+                    continue;
+                }
+                if let Some(reason) = array_release_later_use(func, *target, released) {
+                    release_violations += 1;
+                    violations += 1;
+                    diagnostics.push(GateDiagnostic {
+                        code: OGA_UAM_USE.to_string(),
+                        message: format!(
+                            "array release at block {} is followed by {}",
+                            release_block.id, reason
+                        ),
+                        location: None,
+                        provenance: None,
+                    });
+                }
+            }
         }
 
         let status = if violations > 0 {
@@ -7571,6 +7834,17 @@ impl OwnershipForward {
         let mut reason = format!(
             "{checked} indexed stores checked, {borrow_conflicts} live-borrow conflict(s), {bounds_violations} out-of-bounds access(es), {gaps} evidence gap(s)"
         );
+        // B17 (#68, D46): the release suffix is emitted BEFORE the Form-2 one so
+        // the Form-2 section stays the tail of the reason. That tail is a
+        // published contract the B3/B3F/B3G/B3H/B3I controls parse; appending
+        // after it would change their parse without changing any decision.
+        if release_candidates != 0 || release_validated != 0 || release_unavailable != 0
+            || release_violations != 0
+        {
+            reason.push_str(&format!(
+                ", release candidates={release_candidates} validated={release_validated} unavailable={release_unavailable} violations={release_violations}"
+            ));
+        }
         if form2_candidates != 0 || form2_checked != 0 || form2_validated != 0
             || form2_unavailable != 0 || form2_violations != 0 || form2_orphans != 0
             || form2_vacates != 0
@@ -9202,6 +9476,12 @@ impl OwnershipForward {
             // not leaking: this is the call-site analogue of the `has_move`
             // exemption. Only reachable calls count; the release axis still
             // judges the consumption itself, so a second release stays R1.
+            //
+            // B17 (#68, D43 / addendum A1): `مصفوفة_حرر` releases the CONTAINER
+            // its first argument names, so drop elaboration schedules no drop
+            // for that place. The explicit release IS its destruction — the same
+            // call-site exemption, not a missing drop. A non-canonical or
+            // parameter release is still fail-closed in the release section.
             let consumed_by_allocator_call: std::collections::HashSet<usize> = func
                 .blocks
                 .iter()
@@ -9218,7 +9498,9 @@ impl OwnershipForward {
                     let Operand::Constant(_, Constant::String(sym)) = func_op else {
                         return None;
                     };
-                    if !DBLFREE_CONSUMING_ALLOC_SYMBOLS.contains(&sym.as_str()) {
+                    if !DBLFREE_CONSUMING_ALLOC_SYMBOLS.contains(&sym.as_str())
+                        && !ARRAY_RELEASE_SYMBOLS.contains(&sym.as_str())
+                    {
                         return None;
                     }
                     match args.first() {

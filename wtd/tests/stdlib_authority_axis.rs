@@ -222,15 +222,17 @@ fn string_readers_and_transforms_do_not_move_their_argument() {
 }
 
 #[test]
-fn release_entry_points_remain_fail_closed() {
-    // `نص_حرر` lowers to `shahin_free` and `مصفوفة_حرر` to
-    // `shahin_array_free`, but the front-end ownership axis has no release
-    // model for either. Registering them as ordinary Copy calls would turn a
-    // "not authorized" error into a silent use-after-free if the MIR release
-    // axis ever stopped recognising the symbol, so they stay unregistered and
-    // fail closed (E30010 / undefined) until that model exists.
+fn string_release_stays_fail_closed_and_array_release_is_authorized() {
+    // `نص_حرر` lowers to `shahin_free` with no front-end release model, so it
+    // stays unregistered and fails closed (E30010 / undefined). Registering it
+    // as an ordinary Copy call would turn a "not authorized" error into a
+    // silent use-after-free if the MIR release axis ever stopped recognising
+    // the symbol.
     assert!(!builtin_registry::is_builtin("نص_حرر"));
-    assert!(!builtin_registry::is_builtin("مصفوفة_حرر"));
+    // B17 (#68, D41): `مصفوفة_حرر` now HAS that model — a `Move` signature, a
+    // retired whole place and a gate that judges every later use — so it is
+    // registered on purpose. Restated per PREREGISTRATION_B17_PIN_ADDENDUM.
+    assert!(builtin_registry::is_builtin("مصفوفة_حرر"));
 }
 
 #[test]

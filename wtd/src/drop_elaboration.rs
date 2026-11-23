@@ -744,11 +744,19 @@ impl<'tcx> DropElaboration<'tcx> {
                         // must be marked moved here; otherwise drop elaboration
                         // schedules a release of the allocation the callee
                         // already destroyed.
+                        // B17 (#68, D43): `مصفوفة_حرر` is a public release of
+                        // the CONTAINER its first argument names, so the place
+                        // is dead on every edge exactly like a consume-plus-mint
+                        // allocator's first argument. Retiring it here (the one
+                        // CFG point both routes share) is what keeps the scope
+                        // sweep from scheduling a second release.
                         let consumes_first_arg = matches!(
                             func,
                             Operand::Constant(_, Constant::String(sym))
                                 if crate::ownership_gate::DBLFREE_CONSUMING_ALLOC_SYMBOLS
                                     .contains(&sym.as_str())
+                                    || crate::ownership_gate::ARRAY_RELEASE_SYMBOLS
+                                        .contains(&sym.as_str())
                         );
                         for (index, arg) in args.iter().enumerate() {
                             match arg {

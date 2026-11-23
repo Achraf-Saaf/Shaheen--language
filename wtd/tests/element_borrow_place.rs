@@ -1189,8 +1189,13 @@ fn force_does_not_bypass_nested_arena_index_barriers() {
     }
 }
 
+// B17 (#68, D41-D44): the canonical whole-local release carries a public
+// ownership signature now, so BOTH routes build it and the program runs. The
+// fail-closed property this pin has always guarded moved to the two shapes
+// below: a release the analysis cannot model, and a use of the released place.
+// (Restated per PREREGISTRATION_B17_PIN_ADDENDUM; nothing was deleted.)
 #[test]
-fn array_release_remains_unavailable_on_both_routes() {
+fn array_release_reaches_the_gate_on_both_routes() {
     let source = r#"دالة رئيسية() -> عدد {
     متغير أرقام = [1, 2]
     مصفوفة_حرر(أرقام)
@@ -1205,8 +1210,69 @@ fn array_release_remains_unavailable_on_both_routes() {
         let (report, artifact) = compile(exe, &src, dir.path(), flags);
 
         assert!(
+            artifact.exists(),
+            "{name} must accept a canonical whole-local array release: {report}"
+        );
+        assert_eq!(
+            run_code(&artifact, dir.path()),
+            Some(0),
+            "{name}: the released program must run: {report}"
+        );
+    }
+}
+
+#[test]
+fn an_unmodelled_array_release_still_produces_no_artifact() {
+    let source = r#"دالة حرر_مصفوفة(أ: مصفوفة) {
+    مصفوفة_حرر(أ)
+}
+دالة رئيسية() -> عدد {
+    متغير أرقام = [1, 2]
+    حرر_مصفوفة(أرقام)
+    أرجع 0
+}
+"#;
+
+    for (name, flags) in [("legacy", &[][..]), ("arena", &["--arena"][..])] {
+        let dir = tempfile::tempdir().expect("parameter release workspace");
+        let exe = env!("CARGO_BIN_EXE_shahin");
+        let src = workspace(dir.path(), &format!("{name}_param_release.sha"), source);
+        let (report, artifact) = compile(exe, &src, dir.path(), flags);
+
+        assert!(
             !artifact.exists(),
-            "{name} must keep unmodelled array release fail-closed: {report}"
+            "{name} must keep a borrowed-parameter release fail-closed: {report}"
+        );
+        assert!(
+            report.contains("OGA-RELEASE-UNMODELED"),
+            "{name}: the refusal must name the unmodelled shape: {report}"
+        );
+    }
+}
+
+#[test]
+fn a_release_followed_by_a_use_still_produces_no_artifact() {
+    let source = r#"دالة رئيسية() -> عدد {
+    متغير أرقام = [1, 2]
+    مصفوفة_حرر(أرقام)
+    متغير ن = مصفوفة_طول(أرقام)
+    أرجع ن
+}
+"#;
+
+    for (name, flags) in [("legacy", &[][..]), ("arena", &["--arena"][..])] {
+        let dir = tempfile::tempdir().expect("use after release workspace");
+        let exe = env!("CARGO_BIN_EXE_shahin");
+        let src = workspace(dir.path(), &format!("{name}_use_after_release.sha"), source);
+        let (report, artifact) = compile(exe, &src, dir.path(), flags);
+
+        assert!(
+            !artifact.exists(),
+            "{name} must keep use-after-release fail-closed: {report}"
+        );
+        assert!(
+            report.contains("OGA-UAM-USE"),
+            "{name}: the refusal must name the released place: {report}"
         );
     }
 }
