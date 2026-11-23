@@ -289,9 +289,10 @@ fn b3g_07_remove_then_destroy_at_the_tracked_index_is_rejected() {
         ],
         3,
     );
-    // Destroying the OTHER box leaves our box alive, but the left shift also
-    // shortened the array, so the bound stays unproven (D24').
-    assert_unavailable(
+    // B3I (pin addendum): destroying the OTHER box leaves our box alive; the
+    // left shift moves it to slot 0 and the proven length becomes 2, so the
+    // window is stable instead of the old blanket Unavailable.
+    assert_stable(
         4,
         2,
         &[

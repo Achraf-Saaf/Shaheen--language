@@ -325,10 +325,12 @@ fn b3f_09_replace_move_is_not_assumed_to_destroy_and_other_indices_stay_unavaila
         "shahin_array_replace_move",
         vec![copy(0), int(0), copy(3), int(8), drop_cb()],
     );
-    // A different constant index, and an index that cannot be proven equal to
-    // the fact index, are not invalidation evidence.
-    assert_unavailable(
+    // B3I (pin addendum): a constant index ABOVE the handle's slot destroys a
+    // different box and leaves the handle where it is -- proven stable, still
+    // not invalidation evidence.
+    assert_stable(
         "shahin_array_remove_drop",
+        2,
         vec![copy(0), int(1), int(8), drop_cb()],
     );
     assert_unavailable(

@@ -934,8 +934,8 @@ fn projected_growth_symbol(symbol: &str) -> bool {
 
 /// B3G (D24'): `insert_at` appends one slot, so the allocation length of
 /// `shahin_array_new(L)` stays a valid conservative lower bound for the
-/// constant-index bound check. `remove_at`/`remove_drop` shrink the array and
-/// are deliberately excluded: the length is not tracked per path.
+/// constant-index bound check. `remove_at` (B3H) and `remove_drop` (B3I) shrink
+/// the array and are counted separately in `known_array_length`, never here.
 fn projected_length_tolerant_symbol(symbol: &str) -> bool {
     projected_growth_symbol(symbol) || symbol == "shahin_array_insert_at"
 }
@@ -1004,13 +1004,15 @@ fn projected_destructor_is_function(operand: Option<&Operand>) -> bool {
 
 // B3G (D24/D25/D26): `insert_at`/`remove_at` shift slot descriptors and never
 // free a box, so the handle stays valid and the tracked index moves by one;
-// `remove_drop` at the TRACKED index frees the handle's own box (proven
-// use-after-free), at a lower index it only shrinks the tracked index, and
 // `remove_at` at the tracked index discards the descriptor without destroying
-// it (orphaned, so no claim). Only canonical arity, the exact container place,
-// no moved identity operand, no element borrow of the container and a
-// non-negative constant shift index are modelled; anything else is Unknown,
-// which falls through to the fail-closed container-mutator arm.
+// it (orphaned, so no claim). B3I (D35/D36) adds the non-destructive
+// `remove_drop`: at the TRACKED index the handle's own box dies (proven
+// use-after-free), BELOW it a different box dies and the handle's slot shifts
+// down by one, ABOVE it nothing moves. Only canonical arity, the exact
+// container place, no moved identity operand, no element borrow of the
+// container, a non-negative constant shift index and (for `remove_drop`) a
+// constant element size plus a constant destructor are modelled; anything else
+// is Unknown, which falls through to the fail-closed container-mutator arm.
 fn projected_shift_index_effect(
     func: &MirFunction,
     symbol: &str,
@@ -1041,6 +1043,16 @@ fn projected_shift_index_effect(
     if args.len() != arity || !canonical_container || moves_identity || borrowed {
         return Some(ShiftIndexEffect::Unknown);
     }
+    // B3I (D35/D38): a `remove_drop` effect is only trusted when the element
+    // size is a constant and the destructor is a named function. A NULL or
+    // unknown callback may free storage through an escaped alias, so neither
+    // the shift nor the length may be assumed.
+    let canonical_drop = symbol == "shahin_array_remove_drop"
+        && projected_destructor_is_function(args.get(3))
+        && matches!(
+            args.get(2),
+            Some(Operand::Constant(_, Constant::Int(size))) if *size >= 0
+        );
     let current = match tracked {
         HandleIndex::Constant(value) => Some(*value),
         HandleIndex::Local(_) => None,
@@ -1066,15 +1078,18 @@ fn projected_shift_index_effect(
                         (Some(t), ShiftIndexEffect::Accept)
                     }
                 }
-                // `remove_drop` shrinks the array, so it is never an
-                // Accept-level window effect (D25'): only the destruction at
-                // the tracked index is a proven fact; anything else stays
-                // fail-closed.
+                // B3I (D36): the tracked-index destruction is unchanged;
+                // a drop below the tracked slot kills a different box and
+                // shifts the handle down by one, a drop above it moves nothing.
                 _ => {
-                    if *k == t && projected_destructor_is_function(args.get(3)) {
-                        (None, ShiftIndexEffect::Destroy)
-                    } else {
+                    if !canonical_drop {
                         (None, ShiftIndexEffect::Unknown)
+                    } else if *k == t {
+                        (None, ShiftIndexEffect::Destroy)
+                    } else if *k < t {
+                        (Some(t - 1), ShiftIndexEffect::Accept)
+                    } else {
+                        (Some(t), ShiftIndexEffect::Accept)
                     }
                 }
             };
@@ -6253,20 +6268,37 @@ impl OwnershipForward {
                     // index)` on this exact root is a proven single-slot removal.
                     // Review R3: a `Move` of the root consumes it, so it is never
                     // a borrowed-root witness for the length either.
-                    let canonical_removal = symbol == "shahin_array_remove_at"
-                        && args.len() == 2
+                    let canonical_root = args.len() >= 2
                         && matches!(
                             args.first(),
                             Some(Operand::Copy(_, array))
                                 if array.is_simple() && array.local() == local
+                        );
+                    let canonical_index = match args.get(1) {
+                        Some(Operand::Constant(_, Constant::Int(_))) => true,
+                        Some(Operand::Copy(_, index)) => index.is_simple(),
+                        _ => false,
+                    };
+                    let canonical_removal = symbol == "shahin_array_remove_at"
+                        && args.len() == 2
+                        && canonical_root
+                        && canonical_index;
+                    // B3I (D37/D38): a `remove_drop` also shrinks the length by
+                    // exactly one, but only in its constant-destructor shape: a
+                    // NULL/unknown callback may not even reach the shift and can
+                    // free storage through an alias.
+                    let canonical_drop_removal = symbol == "shahin_array_remove_drop"
+                        && args.len() == 4
+                        && canonical_root
+                        && canonical_index
+                        && matches!(
+                            args.get(2),
+                            Some(Operand::Constant(_, Constant::Int(size))) if *size >= 0
                         )
-                        && match args.get(1) {
-                            Some(Operand::Constant(_, Constant::Int(_))) => true,
-                            Some(Operand::Copy(_, index)) => index.is_simple(),
-                            _ => false,
-                        };
+                        && projected_destructor_is_function(args.get(3));
+                    let canonical_removal = canonical_removal || canonical_drop_removal;
                     let tolerant = match shift_store {
-                        Some(_) if symbol == "shahin_array_remove_at" => canonical_removal,
+                        Some(_) if canonical_removal => true,
                         Some(_) => projected_length_tolerant_symbol(symbol),
                         None => false,
                     };

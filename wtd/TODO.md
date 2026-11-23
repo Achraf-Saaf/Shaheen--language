@@ -110,7 +110,16 @@
 - [x] السلسلة **CHAIN_OK**: G2 137/9 بايت-مطابق · G3 146/0 · observable 16/107/23 · json/mir `drift=[]` · suite **267/4313/44/17** · gate 211/211 · lib 2056/0/7 · HB3H-1..10 HELD
 - [x] `RESULTS_B3H.md` + `MILESTONE_B3H.md` + `freeze/b3h/` · الزوج `4b18db10`/`ded5beb2`
 - [x] مراجعة بعينين جديدتين (R1–R5): التسجيل `PREREGISTRATION_B3H_REVIEW_ADDENDUM.md` مجمّد قبل الكود · إصلاح دورة `remove_at` التي تعيد الدخول قبل المُنتِج (كانت Accept غير مُثبت) · شكل قانوني للعدّ · تسامح `Copy` فقط · `checked_add` على `κ` · تبسيط بلا تغيير حكم · الضوابط 10/10 على البناءين بأدلة طفرة · CHAIN_OK 4313/44/17 · الزوج `cf0414ff`/`a8358531`
-- [ ] `remove_drop` قبل `κ` (إتلاف صندوق آخر) — يحتاج شريحة مستقلة
+- [x] `remove_drop` قبل `κ` (إتلاف صندوق آخر) — أُنجز في B3I
+
+### B3I (#68، `remove_drop` بعيدًا عن `κ`) — مغلق 2026-11-22، CHAIN_OK
+- [x] `PREREGISTRATION_B3I.md` (`2b675692…`) + `PREREGISTRATION_B3I_ADDENDUM.md` (`60d99368…`) + `PREREGISTRATION_B3I_PIN_ADDENDUM.md` (`13b93c07…`) — كلها مجمّدة قبل الكود/التعديل
+- [x] التنفيذ: شكل قانوني لـ`remove_drop` (D35/D38) · أثر `k<κ ⇒ κ-1` و`k>κ ⇒ κ` و`k==κ ⇒ Destroy` (D36) · عدّ الطول المشترك مع `remove_at` بشروط B3H الثلاثة (D37) · `remove_at` والعدّادات والظل بلا تغيير (D39/D40)
+- [x] الضوابط `b3i_remove_drop_shift_controls` **10/10** على البناءين · B3H 10/10 · B3G 10/10 · B3F 10/10 · B3 10/10 · B1 12/12 · B1b 8/8 · B2 11/11 · p0b 10/10 · srp01 44/0/14
+- [x] أدلة طفرة: تعطيل الشكل ⇒ 6 إخفاقات؛ تعطيل العدّ ⇒ 5؛ تجاهل الطرح ⇒ الضابط 03 وحده
+- [x] السلسلة **CHAIN_OK**: G2 137/9 بايت-مطابق · G3 146/0 بايت-مطابق (دلتا `combined.sha`/#53 فقط) · observable 16/107/23 · json/mir 249/247 `drift=[]` · suite **268/4323/44/17** `red_set_identical` · gate 211/211 · lib 2056/0/7
+- [x] `RESULTS_B3I.md` + `MILESTONE_B3I.md` + `freeze/b3i/` · الزوج `f0fede5a`/`45754397`
+- [x] إعادة صياغة مسمارَي `b3g_07`/`b3f_09` (Unavailable ⇒ Satisfied) بملحق مجمّد، بلا حذف أي شكل سلبي
 
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل `مصفوفة[ف][ك]` · `مصفوفة_عين` الصريحة · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`) · B17
