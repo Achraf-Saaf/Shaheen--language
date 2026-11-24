@@ -10801,6 +10801,29 @@ impl<'a> AstToMir<'a> {
                     });
             }
         }
+        // B19 (#68/#21, D57/D58, PREREGISTRATION_B19): the EXPLICIT indexed
+        // setter `مصفوفة_عين(م, i, v)` is a direct caller of the runtime
+        // indexed write, but lowering recorded no `Set` fact for it — so the
+        // gate had no candidate and the write was invisible (`مصفوفة_عين(م, 9,
+        // 7)` on a length-2 array was accepted with "0 out-of-bounds"). Record
+        // the candidate here, in the same generic builtin-call path that
+        // records `push`/`free`. Canonical shape only (D57): three arguments,
+        // first one a `Copy` of a whole local. A projected base (`م.حقل`) stays
+        // outside this slice and records nothing (disclosed, pinned by b19_08).
+        // The `م[i] = v`, array-literal and Arena direct-store arms build their
+        // own call and their own fact, and never pass through here (D58).
+        else if func_name == "shahin_array_set" && args.len() == 3 {
+            if let Some(Operand::Copy(_, array_place)) = args.first() {
+                if array_place.is_simple() {
+                    mir.element_store_facts
+                        .push(crate::mir::MirElementStoreFact {
+                            array_place: Some(array_place.clone()),
+                            mutation: crate::mir::MirElementMutation::Set(args[1].clone()),
+                            block: current_block,
+                        });
+                }
+            }
+        }
 
         self.mark_consumed_allocator_args(&func_name, &args);
 

@@ -7921,27 +7921,51 @@ impl ArenaToMir {
 
                 let structural_array_mutation = match &func_op {
                     Operand::Constant(_, Constant::String(symbol))
-                        if matches!(symbol.as_str(), "shahin_array_push" | "shahin_array_free") =>
+                        if matches!(
+                            symbol.as_str(),
+                            "shahin_array_push" | "shahin_array_free" | "shahin_array_set"
+                        ) =>
                     {
                         Some(symbol.as_str())
                     }
                     _ => None,
                 };
                 if let Some(symbol) = structural_array_mutation {
-                    match args.first() {
-                        Some(Operand::Copy(_, array_place) | Operand::Move(_, array_place)) => {
-                            mir.element_store_facts
-                                .push(crate::mir::MirElementStoreFact {
-                                    array_place: Some(array_place.clone()),
-                                    mutation: crate::mir::MirElementMutation::Structural,
-                                    block: block_current,
-                                });
+                    // B19 (D57/D61, PREREGISTRATION_B19): the explicit setter
+                    // `مصفوفة_عين(م, i, v)` is a canonical `Set` candidate when
+                    // its base is a whole local, mirroring ast_to_mir. Anything
+                    // else keeps the pre-B19 behaviour (no fact).
+                    if symbol == "shahin_array_set" {
+                        if args.len() == 3 {
+                            if let Some(Operand::Copy(_, array_place)) = args.first() {
+                                if array_place.is_simple() {
+                                    mir.element_store_facts
+                                        .push(crate::mir::MirElementStoreFact {
+                                            array_place: Some(array_place.clone()),
+                                            mutation: crate::mir::MirElementMutation::Set(
+                                                args[1].clone(),
+                                            ),
+                                            block: block_current,
+                                        });
+                                }
+                            }
                         }
-                        _ => self.lower_errors.push(format!(
-                            "AO-ARENA-ELEMENT-MUTATION-PLACE: {} requires an addressable array operand at node {}",
-                            symbol,
-                            expr_id.0
-                        )),
+                    } else {
+                        match args.first() {
+                            Some(Operand::Copy(_, array_place) | Operand::Move(_, array_place)) => {
+                                mir.element_store_facts
+                                    .push(crate::mir::MirElementStoreFact {
+                                        array_place: Some(array_place.clone()),
+                                        mutation: crate::mir::MirElementMutation::Structural,
+                                        block: block_current,
+                                    });
+                            }
+                            _ => self.lower_errors.push(format!(
+                                "AO-ARENA-ELEMENT-MUTATION-PLACE: {} requires an addressable array operand at node {}",
+                                symbol,
+                                expr_id.0
+                            )),
+                        }
                     }
                 }
 

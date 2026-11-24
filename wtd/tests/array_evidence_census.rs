@@ -84,7 +84,7 @@ fn census_is_opt_in_non_authoritative_and_reports_unmatched_array_writes() {
             "{name} must match the directly-lowered indexed assignment:\n{measured_text}"
         );
         assert!(
-            measured_text.contains("kind=direct_set")
+            measured_text.contains("kind=box_materialization")
                 && measured_text.contains("evidence=unmatched"),
             "{name} must expose set calls not linked to facts:\n{measured_text}"
         );
@@ -100,10 +100,13 @@ fn census_is_opt_in_non_authoritative_and_reports_unmatched_array_writes() {
         // Set facts, plus the inspected `عناصر[0]=3` ⇒ matched_facts=4 (was 1).
         // The census PURPOSE is unchanged and NOT weakened: it is still opt-in,
         // verdict-neutral (Accept both routes, elem Satisfied checked=4 gaps=0),
-        // and still exposes an unmatched direct_set (`مصفوفة_عين`, the deferred
+        // and still exposes an unmatched candidate (the boxed element accessor; B19
+        // made the explicit setter itself a matched `Set` fact — see
+        // PREREGISTRATION_B19_PIN_ADDENDUM, which moved this negative, not
+        // deleted it) (`مصفوفة_عين`, the deferred
         // §4.2 sub-shape) and the unlinked projected_field_store (Form 2, B1).
         assert!(
-            measured_text.contains("matched_facts=4") && measured_text.contains("unmatched_calls="),
+            measured_text.contains("matched_facts=5") && measured_text.contains("unmatched_calls=1"),
             "{name} must report matched and unmatched counts:\n{measured_text}"
         );
     }
