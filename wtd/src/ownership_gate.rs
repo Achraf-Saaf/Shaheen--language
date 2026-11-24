@@ -6672,6 +6672,157 @@ impl OwnershipForward {
             None
         }
 
+        /// B18 (#68, Form 1 nested, D48-D51): the lineage of a Form-1 store
+        /// whose container is a descriptor borrowed from an outer array
+        /// (`م[ف][ك] = قيمة`, legacy lowering: `shahin_array_element_handle`
+        /// then `shahin_array_set` on the descriptor temporary).
+        ///
+        /// The record names the descriptor only; the outer container and outer
+        /// index live in the producer call. This resolver re-derives them from
+        /// the shipping MIR (never from a lowering hint) and fails closed with a
+        /// named reason for every missing link:
+        ///
+        /// `Ok(None)` = a direct whole-container store (unchanged path);
+        /// `Ok(Some(_))` = the outer face is proven; `Err(reason)` = nested but
+        /// unproven, which costs the fact its direct-store credit.
+        struct NestedLineage {
+            outer: Place,
+            outer_index: Operand,
+        }
+
+        fn nested_value_writes_local(instruction: &Instruction, local: LocalId) -> bool {
+            matches!(
+                instruction,
+                Instruction::Assign(destination, _) if destination.local() == local
+            )
+        }
+
+        fn nested_store_lineage(
+            func: &MirFunction,
+            cfg: &MirCfg,
+            store_block: BlockId,
+            array_place: &Place,
+            accessors: &HashSet<LocalId>,
+        ) -> Result<Option<NestedLineage>, &'static str> {
+            if !array_place.is_simple() || !accessors.contains(&array_place.local()) {
+                return Ok(None);
+            }
+            let base = array_place.local();
+            let mut handles: Vec<(BlockId, Vec<Operand>)> = Vec::new();
+            let mut other_definitions = 0usize;
+            for block in &func.blocks {
+                if let Terminator::Call {
+                    func: Operand::Constant(_, Constant::String(symbol)),
+                    args,
+                    destination: Some((place, _)),
+                    ..
+                } = &block.terminator
+                {
+                    if place.is_simple() && place.local() == base {
+                        match symbol.as_str() {
+                            "shahin_array_element_handle" => {
+                                handles.push((block.id, args.clone()))
+                            }
+                            "shahin_array_element_box" | "shahin_array_get" => {
+                                other_definitions += 1
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                for instruction in &block.instructions {
+                    if let Instruction::Assign(destination, _) = instruction {
+                        if destination.is_simple() && destination.local() == base {
+                            other_definitions += 1;
+                        }
+                    }
+                }
+            }
+            if handles.is_empty() {
+                return Err(if other_definitions == 0 {
+                    "nested-lineage-missing"
+                } else {
+                    "nested-base-not-handle"
+                });
+            }
+            if handles.len() > 1 || other_definitions > 0 {
+                return Err("nested-producer-ambiguous");
+            }
+            let (producer_block, args) = &handles[0];
+            if *producer_block == store_block || !block_dominates(cfg, *producer_block, store_block) {
+                return Err("nested-producer-not-dominating");
+            }
+            if args.len() != 2 {
+                return Err("nested-lineage-malformed");
+            }
+            let Some(Operand::Copy(_, outer)) = args.first() else {
+                return Err("nested-outer-not-simple");
+            };
+            if !outer.is_simple() {
+                return Err("nested-outer-not-simple");
+            }
+            if accessors.contains(&outer.local()) {
+                return Err("nested-depth-outside-slice");
+            }
+            let window = match projected_window_between(cfg, *producer_block, store_block) {
+                Ok(window) => window,
+                Err(_) => return Err("nested-window-outside-slice"),
+            };
+            let index_local = match args.get(1) {
+                Some(Operand::Copy(_, place)) if place.is_simple() => Some(place.local()),
+                _ => None,
+            };
+            for block_id in window {
+                let Some(block) = func.blocks.iter().find(|block| block.id == block_id) else {
+                    return Err("nested-window-outside-slice");
+                };
+                for instruction in &block.instructions {
+                    // Only a VALUE write matters here: StorageLive/StorageDead
+                    // are lifetime markers of the same binding, not a new value
+                    // (the descriptor's StorageDead sits in the store block).
+                    if nested_value_writes_local(instruction, base) {
+                        return Err("nested-descriptor-written");
+                    }
+                    if nested_value_writes_local(instruction, outer.local()) {
+                        return Err("nested-outer-written");
+                    }
+                    if index_local.is_some_and(|local| nested_value_writes_local(instruction, local)) {
+                        return Err("nested-index-written");
+                    }
+                }
+            }
+            Ok(Some(NestedLineage { outer: outer.clone(), outer_index: args[1].clone() }))
+        }
+
+        /// B18 (D52): borrow overlap on the nested store's REAL face. The store
+        /// writes `outer[outer_index][inner]`, so a borrow rooted at the outer
+        /// place overlaps only through its first index: known-equal ⇒ overlap,
+        /// known-different ⇒ disjoint, unknown ⇒ overlap (conservative).
+        fn nested_borrow_overlaps(
+            func: &MirFunction,
+            lineage: &NestedLineage,
+            outer_index: Option<i64>,
+            borrow_place: &Place,
+        ) -> bool {
+            if borrow_place.local() != lineage.outer.local() {
+                return false;
+            }
+            let borrow_index = match borrow_place.projection().first() {
+                Some(Projection::Index(local)) => {
+                    known_local_integer(func, *local, &mut HashSet::new())
+                }
+                Some(Projection::ConstantIndex { offset, from_end: false, .. }) => {
+                    i64::try_from(*offset).ok()
+                }
+                Some(_) => return true,
+                None => return true,
+            };
+            match (outer_index, borrow_index) {
+                (Some(store_index), Some(borrow_index)) => store_index == borrow_index,
+                _ => true,
+            }
+        }
+
         /// Whether a terminator writes `local` without an `Instruction::Assign`
         /// to inspect: a call result is written into its destination, and an
         /// inline-asm Out/InOut place is written by the assembly.
@@ -7078,6 +7229,16 @@ impl OwnershipForward {
         let mut release_validated = 0usize;
         let mut release_unavailable = 0usize;
         let mut release_violations = 0usize;
+        // B18 (#68, Form 1 nested): one partition per fact
+        // (candidates == proven + unavailable + violations) plus two honest
+        // "no claim was made" counters. Printed only when a nested candidate
+        // exists, so every non-nested program keeps the byte-identical reason.
+        let mut nested_candidates = 0usize;
+        let mut nested_proven = 0usize;
+        let mut nested_unavailable = 0usize;
+        let mut nested_violations = 0usize;
+        let mut nested_outer_unknown = 0usize;
+        let mut nested_inner_unknown = 0usize;
         let mut diagnostics = Vec::new();
 
         for func in mir_functions {
@@ -7134,6 +7295,10 @@ impl OwnershipForward {
             nll.analyze(func, &cfg);
             let mir_cfg = MirCfg::build(func);
             let reachable = &mir_cfg.reachable;
+            // B18 (D48): the transitive accessor closure is computed ONCE per
+            // function; the nested lineage resolver consumes it. A laundered
+            // descriptor (copy/cast/field/deref) therefore stays nested.
+            let accessor_results = projected_accessor_results(func);
 
             for borrow in &func.borrows {
                 if !reachable.contains(&borrow.location.block)
@@ -7241,16 +7406,129 @@ impl OwnershipForward {
                     block: fact.block,
                     statement: block.instructions.len(),
                 };
+                // B18 (D48-D52): resolve the outer face of a nested store and
+                // adjudicate the outer bound. An unresolved lineage is an
+                // evidence gap with a named reason, never a pass, and it does
+                // not earn the direct-store credit (D54).
+                let nested_lineage = match nested_store_lineage(
+                    func,
+                    &mir_cfg,
+                    fact.block,
+                    array_place,
+                    &accessor_results,
+                ) {
+                    Ok(lineage) => lineage,
+                    Err(reason) => {
+                        nested_candidates += 1;
+                        nested_unavailable += 1;
+                        checked -= 1;
+                        gaps += 1;
+                        diagnostics.push(GateDiagnostic {
+                            code: OGA_ELEMENT_EVIDENCE_GAP.to_string(),
+                            message: format!(
+                                "nested element store at {} cannot establish its outer lineage: {reason}",
+                                store.describe_ar()
+                            ),
+                            location: None,
+                            provenance: None,
+                        });
+                        continue;
+                    }
+                };
+                let mut nested_fact_conflict = false;
+                let mut nested_fact_borrow_conflict = false;
+                let mut nested_fact_gap = false;
+                let mut nested_outer_index = None;
+                if let Some(lineage) = &nested_lineage {
+                    nested_candidates += 1;
+                    let outer_index = known_integer(func, &lineage.outer_index, &mut HashSet::new());
+                    let outer_length =
+                        known_array_length(func, lineage.outer.local(), store.block, &mir_cfg, None);
+                    match (outer_index, outer_length) {
+                        (Some(index), Some(length))
+                            if index < 0
+                                || usize::try_from(index).map_or(true, |index| index >= length) =>
+                        {
+                            nested_fact_conflict = true;
+                            violations += 1;
+                            bounds_violations += 1;
+                            diagnostics.push(GateDiagnostic {
+                                code: OGA_ELEMENT_OUT_OF_BOUNDS.to_string(),
+                                message: format!(
+                                    "nested element store at {} uses outer index {} outside outer array length {}",
+                                    store.describe_ar(),
+                                    index,
+                                    length
+                                ),
+                                location: None,
+                                provenance: None,
+                            });
+                        }
+                        (Some(index), Some(_)) => nested_outer_index = Some(index),
+                        (Some(_), None) => nested_outer_unknown += 1,
+                        (None, _) => {
+                            if let Some((low, high)) = proven_loop_index_range(
+                                func,
+                                &mir_cfg,
+                                &lineage.outer_index,
+                                store.block,
+                                block.instructions.len(),
+                            ) {
+                                match outer_length {
+                                    Some(length)
+                                        if low < 0
+                                            || usize::try_from(high).map_or(true, |high| high >= length) =>
+                                    {
+                                        nested_unavailable += 1;
+                                        checked -= 1;
+                                        gaps += 1;
+                                        diagnostics.push(GateDiagnostic {
+                                            code: OGA_ELEMENT_EVIDENCE_GAP.to_string(),
+                                            message: format!(
+                                                "nested element store at {}: proven outer index range {}..={} is not proven within outer array length {}",
+                                                store.describe_ar(),
+                                                low,
+                                                high,
+                                                length
+                                            ),
+                                            location: None,
+                                            provenance: None,
+                                        });
+                                        continue;
+                                    }
+                                    Some(_) => {}
+                                    None => nested_outer_unknown += 1,
+                                }
+                            } else {
+                                nested_outer_unknown += 1;
+                            }
+                        }
+                    }
+                }
                 let store_index = match &fact.mutation {
                     crate::mir::MirElementMutation::Set(index) => {
                         known_integer(func, index, &mut HashSet::new())
                     }
                     crate::mir::MirElementMutation::Structural => None,
                 };
+                let inner_length = match &fact.mutation {
+                    crate::mir::MirElementMutation::Set(_) => {
+                        known_array_length(func, array_place.local(), store.block, &mir_cfg, None)
+                    }
+                    _ => None,
+                };
+                if nested_lineage.is_some()
+                    && matches!(&fact.mutation, crate::mir::MirElementMutation::Set(_))
+                    && inner_length.is_none()
+                {
+                    // B18 (D53): the descriptor's length is not derivable in this
+                    // slice. It is REPORTED as unknown, never guessed.
+                    nested_inner_unknown += 1;
+                }
                 if let (crate::mir::MirElementMutation::Set(_), Some(index), Some(length)) = (
                     &fact.mutation,
                     store_index,
-                    known_array_length(func, array_place.local(), store.block, &mir_cfg, None),
+                    inner_length,
                 ) {
                     if index < 0
                         || usize::try_from(index).map_or(true, |index| index >= length)
@@ -7271,9 +7549,11 @@ impl OwnershipForward {
                     }
                 }
                 for (borrow_id, borrow) in func.borrows.iter().enumerate() {
-                    if !reachable.contains(&borrow.location.block)
-                        || !store_overlaps_borrow(func, array_place, store_index, &borrow.place)
-                    {
+                    let overlaps = store_overlaps_borrow(func, array_place, store_index, &borrow.place)
+                        || nested_lineage.as_ref().is_some_and(|lineage| {
+                            nested_borrow_overlaps(func, lineage, nested_outer_index, &borrow.place)
+                        });
+                    if !reachable.contains(&borrow.location.block) || !overlaps {
                         continue;
                     }
                     let borrow_holder = func
@@ -7291,6 +7571,9 @@ impl OwnershipForward {
                             _ => None,
                         });
                     let Some(borrow_holder) = borrow_holder else {
+                        if nested_lineage.is_some() {
+                            nested_fact_gap = true;
+                        }
                         gaps += 1;
                         continue;
                     };
@@ -7303,6 +7586,9 @@ impl OwnershipForward {
                     ) {
                         Some(reaches) => reaches,
                         None => {
+                            if nested_lineage.is_some() {
+                                nested_fact_gap = true;
+                            }
                             gaps += 1;
                             continue;
                         }
@@ -7313,11 +7599,17 @@ impl OwnershipForward {
                     let live_at_store = match nll.is_live_out_at(borrow_holder, store.block) {
                         Some(live) => live,
                         None => {
+                            if nested_lineage.is_some() {
+                                nested_fact_gap = true;
+                            }
                             gaps += 1;
                             continue;
                         }
                     };
                     if live_at_store {
+                        if nested_lineage.is_some() {
+                            nested_fact_borrow_conflict = true;
+                        }
                         violations += 1;
                         borrow_conflicts += 1;
                         diagnostics.push(GateDiagnostic {
@@ -7331,6 +7623,15 @@ impl OwnershipForward {
                             provenance: None,
                         });
                         break;
+                    }
+                }
+                if nested_lineage.is_some() {
+                    if nested_fact_conflict || nested_fact_borrow_conflict {
+                        nested_violations += 1;
+                    } else if nested_fact_gap {
+                        nested_unavailable += 1;
+                    } else {
+                        nested_proven += 1;
                     }
                 }
             }
@@ -7843,6 +8144,20 @@ impl OwnershipForward {
         {
             reason.push_str(&format!(
                 ", release candidates={release_candidates} validated={release_validated} unavailable={release_unavailable} violations={release_violations}"
+            ));
+        }
+        // B18 (D55, addendum A3): emitted only when a nested candidate exists,
+        // after the B17 release suffix and before the Form-2 tail.
+        if nested_candidates != 0 || nested_proven != 0 || nested_unavailable != 0
+            || nested_violations != 0 || nested_outer_unknown != 0 || nested_inner_unknown != 0
+        {
+            debug_assert_eq!(
+                nested_candidates,
+                nested_proven + nested_unavailable + nested_violations,
+                "B18 nested counters must form a partition"
+            );
+            reason.push_str(&format!(
+                ", nested candidates={nested_candidates} proven={nested_proven} unavailable={nested_unavailable} violations={nested_violations} outer-bound=unknown-seen={nested_outer_unknown} inner-bound=unknown-seen={nested_inner_unknown}"
             ));
         }
         if form2_candidates != 0 || form2_checked != 0 || form2_validated != 0
