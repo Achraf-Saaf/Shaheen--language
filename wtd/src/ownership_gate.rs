@@ -1639,6 +1639,54 @@ fn projected_validate_fact(
     })
 }
 
+// B21 (#68, D70): the copy-alias class of a whole local.
+//
+// The 2D handle is Copy, so `ن = م` names the same allocation. The class is the
+// undirected closure over whole-local `Assign(dst, Copy(src))` edges, restricted
+// to locals assigned at most once in the function: a multiply-assigned local is
+// not an edge, so two independent allocations are never merged. This is an
+// inventory for the release walk, not an alias proof; a member that is not in the
+// class is simply not judged (the shipped release rule keeps its literal reach).
+fn copy_alias_class(func: &MirFunction, seed: LocalId) -> HashSet<LocalId> {
+    let mut assignments: HashMap<LocalId, usize> = HashMap::new();
+    let mut edges: Vec<(LocalId, LocalId)> = Vec::new();
+    for block in &func.blocks {
+        for instruction in &block.instructions {
+            let Instruction::Assign(destination, Rvalue::Use(_, operand)) = instruction else {
+                continue;
+            };
+            if !destination.is_simple() {
+                continue;
+            }
+            *assignments.entry(destination.local()).or_insert(0) += 1;
+            if let Operand::Copy(_, source) = operand {
+                if source.is_simple() {
+                    edges.push((destination.local(), source.local()));
+                }
+            }
+        }
+    }
+    let single = |local: LocalId| assignments.get(&local).copied().unwrap_or(0) <= 1;
+    let mut class: HashSet<LocalId> = HashSet::new();
+    class.insert(seed);
+    loop {
+        let before = class.len();
+        for (destination, source) in &edges {
+            if !single(*destination) || !single(*source) {
+                continue;
+            }
+            if class.contains(destination) || class.contains(source) {
+                class.insert(*destination);
+                class.insert(*source);
+            }
+        }
+        if class.len() == before {
+            break;
+        }
+    }
+    class
+}
+
 /// B17 (#68, D43): follow a canonical release's successor edges and report the
 /// first use, second explicit release or second destruction of the released
 /// place. The walk STOPS at a block that re-initialises the whole place: the
@@ -1647,6 +1695,7 @@ fn array_release_later_use(
     func: &MirFunction,
     start: BlockId,
     released: LocalId,
+    invalid: &HashSet<LocalId>,
 ) -> Option<String> {
     let mut seen = HashSet::new();
     let mut work = vec![start];
@@ -1665,12 +1714,12 @@ fn array_release_later_use(
                     }
                     if crate::mir::rvalue_read_places(func, rvalue)
                         .iter()
-                        .any(|place| place.local() == released)
+                        .any(|place| invalid.contains(&place.local()))
                     {
                         return Some(format!("a read of the released place in block {id}"));
                     }
                 }
-                Instruction::Drop(place, _) if place.local() == released => {
+                Instruction::Drop(place, _) if invalid.contains(&place.local()) => {
                     return Some(format!(
                         "a second destruction of the released place in block {id}"
                     ));
@@ -1690,13 +1739,31 @@ fn array_release_later_use(
             if ARRAY_RELEASE_SYMBOLS.contains(&symbol.as_str())
                 && matches!(
                     args.as_slice(),
-                    [Operand::Copy(_, place)] if place.is_simple() && place.local() == released
+                    [Operand::Copy(_, place)] if place.is_simple() && invalid.contains(&place.local())
                 )
             {
                 return Some(format!("a second explicit release in block {id}"));
             }
         }
-        if terminator_mentions_local(&block.terminator, released) {
+        let mentions_released = match &block.terminator {
+            Terminator::SwitchInt { discr, .. } => operand_place(discr)
+                .is_some_and(|place| invalid.contains(&place.local())),
+            Terminator::Call { func, args, .. } | Terminator::TailCall { func, args } => {
+                operand_place(func).is_some_and(|place| invalid.contains(&place.local()))
+                    || args.iter().filter_map(operand_place).any(|place| {
+                        invalid.contains(&place.local())
+                    })
+            }
+            Terminator::Return { value } => value
+                .as_ref()
+                .and_then(operand_place)
+                .is_some_and(|place| invalid.contains(&place.local())),
+            Terminator::Throw { value, .. } | Terminator::Yield { value, .. } => {
+                operand_place(value).is_some_and(|place| invalid.contains(&place.local()))
+            }
+            _ => false,
+        };
+        if mentions_released {
             return Some(format!("a use of the released place in block {id}"));
         }
         for target in crate::mir_cfg::terminator_targets(&block.terminator) {
@@ -3505,7 +3572,10 @@ pub const DBLFREE_CONSUMING_ALLOC_SYMBOLS: &[&str] = &["shahin_realloc", "shahin
 /// `ShahinArray` header, so the place is dead after the call: drop elaboration
 /// must not schedule a second release, and the gate judges every later use of
 /// that place.
-pub const ARRAY_RELEASE_SYMBOLS: &[&str] = &["shahin_array_free"];
+pub const ARRAY_RELEASE_SYMBOLS: &[&str] = &["shahin_array_free", "shahin_array2d_free"];
+/// B21 (#68, D72): the 2D reader. Not a store and not a release: it names an
+/// allocation anchor, so it is a use after release and a bounds candidate.
+pub const ARRAY2D_READ_SYMBOLS: &[&str] = &["shahin_array2d_get"];
 
 /// Which arguments of a string-producing symbol are READ as string handles.
 /// Index-gated (not all args): `shahin_string_substring(s, start, end)` has two
@@ -7279,6 +7349,10 @@ impl OwnershipForward {
         let mut violations = 0usize;
         let mut borrow_conflicts = 0usize;
         let mut bounds_violations = 0usize;
+        // B21 (D73): reads are not stores, so they are counted apart and reported
+        // in their own clause only when they exist.
+        let mut reads_checked = 0usize;
+        let mut reads_violations = 0usize;
         let mut gaps = 0usize;
         let mut form2_candidates = 0usize;
         let mut form2_checked = 0usize;
@@ -7325,6 +7399,9 @@ impl OwnershipForward {
             });
             if func.element_store_facts.is_empty()
                 && func.element2d_store_facts.is_empty()
+                // B21 (D72): a function that only READS a 2D array still has an
+                // obligation; it must not be skipped as "no facts".
+                && func.element2d_read_facts.is_empty()
                 && func.borrows.is_empty()
                 && func.projected_field_store_facts.is_empty()
                 && !has_array_release
@@ -7406,6 +7483,67 @@ impl OwnershipForward {
                         location: None,
                         provenance: None,
                     });
+                }
+            }
+
+            // ── B21 (#68, D72/D73): 2D element READS ──
+            //
+            // A read names the same anchor as a store and is bounded by the same
+            // declared shape, but it earns no store credit: `checked` stays the
+            // store counter and the reads are reported in their own clause.
+            for fact in &func.element2d_read_facts {
+                if !reachable.contains(&fact.block) {
+                    continue;
+                }
+                reads_checked += 1;
+                let Some(array_place) = fact.array_place.as_ref() else {
+                    continue;
+                };
+                let Some(block) = func.blocks.iter().find(|block| block.id == fact.block) else {
+                    continue;
+                };
+                let Terminator::Call {
+                    func: Operand::Constant(_, Constant::String(symbol)),
+                    args,
+                    ..
+                } = &block.terminator
+                else {
+                    continue;
+                };
+                let observed = ARRAY2D_READ_SYMBOLS.contains(&symbol.as_str())
+                    && args.len() == 3
+                    && args.first().and_then(operand_place).as_ref() == Some(array_place);
+                if !observed {
+                    continue;
+                }
+                let Some((rows, cols)) = array2d_declared_shape(func, array_place.local()) else {
+                    continue;
+                };
+                let read = Location {
+                    block: fact.block,
+                    statement: block.instructions.len(),
+                };
+                for (axis, operand, dimension) in
+                    [("row", &args[1], rows), ("column", &args[2], cols)]
+                {
+                    let Operand::Constant(_, Constant::Int(index)) = operand else {
+                        continue;
+                    };
+                    if *index < 0 || *index >= dimension {
+                        violations += 1;
+                        bounds_violations += 1;
+                        reads_violations += 1;
+                        diagnostics.push(GateDiagnostic {
+                            code: OGA_ELEMENT_OUT_OF_BOUNDS.to_string(),
+                            message: format!(
+                                "2D element read at {} uses {axis} index {} outside the allocated {rows}x{cols} shape (that axis has {dimension})",
+                                read.describe_ar(),
+                                index
+                            ),
+                            location: None,
+                            provenance: None,
+                        });
+                    }
                 }
             }
 
@@ -8242,7 +8380,8 @@ impl OwnershipForward {
                     });
                     continue;
                 }
-                if let Some(reason) = array_release_later_use(func, *target, released) {
+                let invalid = copy_alias_class(func, released);
+                if let Some(reason) = array_release_later_use(func, *target, released, &invalid) {
                     release_violations += 1;
                     violations += 1;
                     diagnostics.push(GateDiagnostic {
@@ -8285,6 +8424,13 @@ impl OwnershipForward {
         {
             reason.push_str(&format!(
                 ", release candidates={release_candidates} validated={release_validated} unavailable={release_unavailable} violations={release_violations}"
+            ));
+        }
+        // B21 (D73): its own clause, emitted only when a 2D read exists. Every
+        // program without one keeps a byte-identical reason.
+        if reads_checked != 0 || reads_violations != 0 {
+            reason.push_str(&format!(
+                ", 2d reads checked={reads_checked} out-of-bounds={reads_violations}"
             ));
         }
         // B18 (D55, addendum A3): emitted only when a nested candidate exists,
@@ -18539,6 +18685,7 @@ mod tests {
             deref_store_facts: Vec::new(),
             element_store_facts: Vec::new(),
             element2d_store_facts: Vec::new(),
+            element2d_read_facts: Vec::new(),
             projected_field_store_facts: Vec::new(),
             returns_struct: false,
             return_type: None,

@@ -7927,6 +7927,7 @@ impl ArenaToMir {
                                 | "shahin_array_free"
                                 | "shahin_array_set"
                                 | "shahin_array2d_set"
+                                | "shahin_array2d_get"
                         ) =>
                     {
                         Some(symbol.as_str())
@@ -7938,8 +7939,23 @@ impl ArenaToMir {
                     // `مصفوفة_عين(م, i, v)` is a canonical `Set` candidate when
                     // its base is a whole local, mirroring ast_to_mir. Anything
                     // else keeps the pre-B19 behaviour (no fact).
-                    // B20 (D61/D63): the 2D setter mirrors ast_to_mir exactly.
-                    if symbol == "shahin_array2d_set" {
+                    // B21 (D72): the 2D reader mirrors ast_to_mir.
+                    if symbol == "shahin_array2d_get" {
+                        // The reader takes the handle and two indices.
+                        if args.len() == 3 {
+                            if let Some(Operand::Copy(_, array_place)) = args.first() {
+                                if array_place.is_simple() {
+                                    mir.element2d_read_facts
+                                        .push(crate::mir::MirElement2dReadFact {
+                                            array_place: Some(array_place.clone()),
+                                            row: args[1].clone(),
+                                            col: args[2].clone(),
+                                            block: block_current,
+                                        });
+                                }
+                            }
+                        }
+                    } else if symbol == "shahin_array2d_set" {
                         if args.len() == 4 {
                             if let Some(Operand::Copy(_, array_place)) = args.first() {
                                 if array_place.is_simple() {

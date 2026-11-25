@@ -10829,6 +10829,21 @@ impl<'a> AstToMir<'a> {
         // the handle. The fact carries both indices; the gate decides them
         // against the allocation site's declared shape (D62/D64), never against
         // a runtime dimension read.
+        // B21 (#68, D72): the 2D reader. Same generic path, same canonical-shape
+        // rule; a distinct fact, because a read is not a store.
+        else if func_name == "shahin_array2d_get" && args.len() == 3 {
+            if let Some(Operand::Copy(_, array_place)) = args.first() {
+                if array_place.is_simple() {
+                    mir.element2d_read_facts
+                        .push(crate::mir::MirElement2dReadFact {
+                            array_place: Some(array_place.clone()),
+                            row: args[1].clone(),
+                            col: args[2].clone(),
+                            block: current_block,
+                        });
+                }
+            }
+        }
         else if func_name == "shahin_array2d_set" && args.len() == 4 {
             if let Some(Operand::Copy(_, array_place)) = args.first() {
                 if array_place.is_simple() {

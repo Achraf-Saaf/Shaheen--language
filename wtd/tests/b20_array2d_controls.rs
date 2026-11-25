@@ -293,16 +293,23 @@ fn b20_06_non_constant_dimensions_give_no_authority() {
 }
 
 #[test]
-fn b20_07_a_store_after_the_release_is_pinned_at_the_measured_behaviour() {
-    // Addendum A1.2: the B17 release obligations are stated over
-    // `shahin_array_free`; a 2D release is a Move of a Copy handle with no
-    // modelled allocator anchor, so this slice PINS the measured verdict instead
-    // of claiming use-after-free coverage.
+fn b20_07_a_store_after_the_release_is_pinned_at_the_measured_behaviour_of_b21() {
+    // B20 addendum A1.2 pinned `Accept` because the release obligations were
+    // stated over `shahin_array_free` only. B21 (`PREREGISTRATION_B21.md` D69,
+    // addendum A1) puts `shahin_array2d_free` into the same list, so the same
+    // program is a use after free now. The control keeps its two routes and its
+    // fixture; only the pinned verdict moves, and `b21_09` re-states it inside
+    // B21. Nothing here is weakened: the shape is still compiled and judged.
     for arena in [false, true] {
         let (_dir, compiled) = compile(SET_AFTER_FREE, "b20_07.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Accept"), "{route}");
-        assert!(!compiled.text.contains("OGA-ELEMENT-USE-AFTER-FREE"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Reject"),
+            "{route}: a store after the release is a use after free:
+{}",
+            compiled.text
+        );
+        assert!(compiled.text.contains("OGA-UAM-USE"), "{route}");
     }
 }
 

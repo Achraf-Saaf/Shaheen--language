@@ -428,6 +428,20 @@ pub struct MirElementStoreFact {
 /// `shahin_array2d_new`), so the allocation site is the authority for both
 /// bounds — the element-length authority B18 refused to invent for a nested 1D
 /// row, where no such site exists.
+/// B21 (#68, D72): a READ from a true 2D array,
+/// `مصفوفة_ثنائية_احصل(م, صف, عمود)`.
+///
+/// A read is not a store: it never earns the direct-store credit and never
+/// increments `checked`. It has its own fact so the same declared-shape authority
+/// (D62) can bound it, and it is reported in its own clause (D73).
+#[derive(Debug, Clone)]
+pub struct MirElement2dReadFact {
+    pub array_place: Option<Place>,
+    pub row: Operand,
+    pub col: Operand,
+    pub block: BlockId,
+}
+
 #[derive(Debug, Clone)]
 pub struct MirElement2dStoreFact {
     /// The 2D handle, when the base was a whole local (D63). `None` states that
@@ -939,6 +953,9 @@ pub struct MirFunction {
     /// B20 (#68/#21): 2D element stores (`مصفوفة_ثنائية_عيّن`), checked
     /// against the declared shape of their allocation site (D62-D64).
     pub element2d_store_facts: Vec<MirElement2dStoreFact>,
+    /// B21 (#68, D72): 2D element reads, bounded by the same authority and
+    /// reported without touching the store counters.
+    pub element2d_read_facts: Vec<MirElement2dReadFact>,
     /// SRP-01 Option A (shadow): projected field writes into an indexed
     /// element (`م[i].حقل = v`), as recorded FACTs. Never consulted for the
     /// verdict; the shadow reporter validates the links.
@@ -1072,6 +1089,7 @@ impl MirFunction {
             deref_store_facts: Vec::new(),
             element_store_facts: Vec::new(),
             element2d_store_facts: Vec::new(),
+            element2d_read_facts: Vec::new(),
             projected_field_store_facts: Vec::new(),
             escape_drop_sites: std::collections::HashMap::new(),
             returns_struct: false,
