@@ -933,6 +933,10 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             "shahin_array2d_new",
             "declare i8* @shahin_array2d_new(i64, i64)",
         )
+        .with_arabic_names(vec![
+            "مصفوفة_ثنائية_جديدة",
+            "مصفوفه_ثنائيه_جديده",
+        ])
         .with_param_types(vec![LlvmType::I64, LlvmType::I64])
         .with_return_type(LlvmType::Ptr)
         .with_ownership(vec![ParamOwnership::Copy, ParamOwnership::Copy])
@@ -943,6 +947,10 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             "shahin_array2d_get",
             "declare i64 @shahin_array2d_get(i8*, i64, i64)",
         )
+        .with_arabic_names(vec![
+            "مصفوفة_ثنائية_احصل",
+            "مصفوفه_ثنائيه_احصل",
+        ])
         .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::I64])
         .with_return_type(LlvmType::I64)
         .with_ownership(vec![
@@ -955,15 +963,21 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
     registry.register(
         RuntimeAbiFunction::new(
             "shahin_array2d_set",
-            "declare i64 @shahin_array2d_set(i8*, i64, i64, i64)",
+            "declare void @shahin_array2d_set(i8*, i64, i64, i64)",
         )
+        .with_arabic_names(vec![
+            "مصفوفة_ثنائية_عيّن",
+            "مصفوفه_ثنائيه_عيّن",
+        ])
         .with_param_types(vec![
             LlvmType::Ptr,
             LlvmType::I64,
             LlvmType::I64,
             LlvmType::I64,
         ])
-        .with_return_type(LlvmType::I64)
+        // B20 (D67): `runtime.c` defines `void shahin_array2d_set(...)`. The
+        // declaration said `i64`, so a call would read an undefined register.
+        .with_return_type(LlvmType::Void)
         .with_ownership(vec![
             ParamOwnership::MutBorrow,
             ParamOwnership::Copy,
@@ -978,6 +992,10 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             "shahin_array2d_rows",
             "declare i64 @shahin_array2d_rows(i8*)",
         )
+        .with_arabic_names(vec![
+            "مصفوفة_ثنائية_صفوف",
+            "مصفوفه_ثنائيه_صفوف",
+        ])
         .with_param_types(vec![LlvmType::Ptr])
         .with_return_type(LlvmType::I64)
         .with_ownership(vec![ParamOwnership::Borrow])
@@ -988,6 +1006,10 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             "shahin_array2d_cols",
             "declare i64 @shahin_array2d_cols(i8*)",
         )
+        .with_arabic_names(vec![
+            "مصفوفة_ثنائية_أعمدة",
+            "مصفوفه_ثنائيه_اعمده",
+        ])
         .with_param_types(vec![LlvmType::Ptr])
         .with_return_type(LlvmType::I64)
         .with_ownership(vec![ParamOwnership::Borrow])
@@ -998,6 +1020,10 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
             "shahin_array2d_free",
             "declare void @shahin_array2d_free(i8*)",
         )
+        .with_arabic_names(vec![
+            "مصفوفة_ثنائية_حرر",
+            "مصفوفه_ثنائيه_حرر",
+        ])
         .with_param_types(vec![LlvmType::Ptr])
         .with_return_type(LlvmType::Void)
         .with_ownership(vec![ParamOwnership::Move])

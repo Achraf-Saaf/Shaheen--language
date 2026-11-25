@@ -447,6 +447,7 @@ mod tests {
             drop_records: vec![],
             deref_store_facts: vec![],
             element_store_facts: vec![],
+            element2d_store_facts: vec![],
             projected_field_store_facts: vec![],
             returns_struct: false,
             return_type: None,

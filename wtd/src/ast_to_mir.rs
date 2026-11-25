@@ -10824,6 +10824,24 @@ impl<'a> AstToMir<'a> {
                 }
             }
         }
+        // B20 (#68/#21, D63): the TRUE 2D setter. Same generic path, same
+        // canonical-shape rule: four arguments and a `Copy` of a whole local as
+        // the handle. The fact carries both indices; the gate decides them
+        // against the allocation site's declared shape (D62/D64), never against
+        // a runtime dimension read.
+        else if func_name == "shahin_array2d_set" && args.len() == 4 {
+            if let Some(Operand::Copy(_, array_place)) = args.first() {
+                if array_place.is_simple() {
+                    mir.element2d_store_facts
+                        .push(crate::mir::MirElement2dStoreFact {
+                            array_place: Some(array_place.clone()),
+                            row: args[1].clone(),
+                            col: args[2].clone(),
+                            block: current_block,
+                        });
+                }
+            }
+        }
 
         self.mark_consumed_allocator_args(&func_name, &args);
 
@@ -12557,6 +12575,15 @@ fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         "مصفوفة_طول" | "مصفوفه_طول" => Some("shahin_array_length"),
         "مصفوفة_أضف" | "مصفوفه_اضف" => Some("shahin_array_push"),
         "مصفوفة_حرر" | "مصفوفه_حرر" => Some("shahin_array_free"),
+        // B20 (D67): the 2D entry points. Without these aliases a 2D call
+        // sanitised to a mangled USER symbol and never reached the runtime
+        // declaration, exactly the drift the 1D table was repaired for.
+        "مصفوفة_ثنائية_جديدة" | "مصفوفه_ثنائيه_جديده" => Some("shahin_array2d_new"),
+        "مصفوفة_ثنائية_عيّن" | "مصفوفه_ثنائيه_عيّن" => Some("shahin_array2d_set"),
+        "مصفوفة_ثنائية_احصل" | "مصفوفه_ثنائيه_احصل" => Some("shahin_array2d_get"),
+        "مصفوفة_ثنائية_صفوف" | "مصفوفه_ثنائيه_صفوف" => Some("shahin_array2d_rows"),
+        "مصفوفة_ثنائية_أعمدة" | "مصفوفه_ثنائيه_اعمده" => Some("shahin_array2d_cols"),
+        "مصفوفة_ثنائية_حرر" | "مصفوفه_ثنائيه_حرر" => Some("shahin_array2d_free"),
         "أظهر_خطأ" => Some("shahin_show_error"),
         // Dictionary functions
         "قاموس_جديد" => Some("shahin_dict_new"),

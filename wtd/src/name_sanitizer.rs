@@ -58,6 +58,12 @@ impl NameSanitizer {
             | "shahin_type_size"
             | "shahin_array_push"
             | "shahin_array_free"
+            | "shahin_array2d_new"
+            | "shahin_array2d_get"
+            | "shahin_array2d_set"
+            | "shahin_array2d_rows"
+            | "shahin_array2d_cols"
+            | "shahin_array2d_free"
             | "shahin_str_merge"
             | "shahin_show_error" => return name.to_string(),
             _ => {}

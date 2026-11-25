@@ -419,6 +419,25 @@ pub struct MirElementStoreFact {
     pub block: BlockId,
 }
 
+/// B20 (#68/#21, D62-D64): a store into a TRUE 2D array,
+/// `مصفوفة_ثنائية_عيّن(م, صف, عمود, قيمة)`.
+///
+/// A 1D `MirElementStoreFact` cannot carry this shape: the write has two
+/// indices and its bound is a pair. The pair is not invented: a 2D array is one
+/// allocation whose header stores `rows` and `cols` (`runtime.c`
+/// `shahin_array2d_new`), so the allocation site is the authority for both
+/// bounds — the element-length authority B18 refused to invent for a nested 1D
+/// row, where no such site exists.
+#[derive(Debug, Clone)]
+pub struct MirElement2dStoreFact {
+    /// The 2D handle, when the base was a whole local (D63). `None` states that
+    /// the candidate was seen but its place is not nameable.
+    pub array_place: Option<Place>,
+    pub row: Operand,
+    pub col: Operand,
+    pub block: BlockId,
+}
+
 /// SRP-01 Option A (shadow): a store into a field of a runtime array element,
 /// `حسابات[i].رصيد = v`, preserved as a FACT by lowering.
 ///
@@ -917,6 +936,9 @@ pub struct MirFunction {
     pub deref_store_facts: Vec<MirDerefStoreFact>,
     /// D-8 M3: direct element stores, checked against live indexed borrows.
     pub element_store_facts: Vec<MirElementStoreFact>,
+    /// B20 (#68/#21): 2D element stores (`مصفوفة_ثنائية_عيّن`), checked
+    /// against the declared shape of their allocation site (D62-D64).
+    pub element2d_store_facts: Vec<MirElement2dStoreFact>,
     /// SRP-01 Option A (shadow): projected field writes into an indexed
     /// element (`م[i].حقل = v`), as recorded FACTs. Never consulted for the
     /// verdict; the shadow reporter validates the links.
@@ -1049,6 +1071,7 @@ impl MirFunction {
             drop_records: Vec::new(),
             deref_store_facts: Vec::new(),
             element_store_facts: Vec::new(),
+            element2d_store_facts: Vec::new(),
             projected_field_store_facts: Vec::new(),
             escape_drop_sites: std::collections::HashMap::new(),
             returns_struct: false,

@@ -116,6 +116,63 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
                 ParamOwnership::Copy,
             ],
         ),
+        // B20 (#68/#21, D67): the 2D array surface. Every one of these names is
+        // lowered to a `shahin_array2d_*` symbol and defined in
+        // `src/qamar/runtime.c`, but none was registered, so both front ends
+        // rejected every 2D program (legacy: E30010; arena: undefined name) --
+        // the surface was dead. `جديدة` allocates (Copy dimensions in, owning
+        // handle out), `عيّن` mutates through a fresh borrow of the handle
+        // B20 measured: typing the handle as `array<number>` made drop
+        // elaboration free the 2D block with the 1D release (heap corruption at
+        // exit, 0xc0000374). The documented allocator boundary (spec 04 §3.6)
+        // is the honest model: the handle is a raw address -- Copy, never
+        // dropped implicitly -- and `حرر` is an explicit release, exactly like
+        // `تحرير`. Ownership of a 2D handle is therefore OUT of this slice
+        // (declared, A1.2); the element bounds are what B20 proves.
+        // Spellings are listed in both the canonical (ة/أ) and lexer-folded
+        // (ه/ا) forms because the signature lookup uses the folded name.
+        ("مصفوفة_ثنائية_جديدة", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        ("مصفوفه_ثنائيه_جديده", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        (
+            "مصفوفة_ثنائية_عيّن",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        (
+            "مصفوفه_ثنائيه_عيّن",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        (
+            "مصفوفة_ثنائية_احصل",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        (
+            "مصفوفه_ثنائيه_احصل",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        ("مصفوفة_ثنائية_صفوف", vec![ParamOwnership::Copy]),
+        ("مصفوفه_ثنائيه_صفوف", vec![ParamOwnership::Copy]),
+        ("مصفوفة_ثنائية_أعمدة", vec![ParamOwnership::Copy]),
+        ("مصفوفه_ثنائيه_اعمده", vec![ParamOwnership::Copy]),
+        ("مصفوفة_ثنائية_حرر", vec![ParamOwnership::Copy]),
+        ("مصفوفه_ثنائيه_حرر", vec![ParamOwnership::Copy]),
         // B17 (#68, D41): the public array release. `Move` states what the call
         // does — it consumes the container — and the return type is `void`. The
         // front-end axis only records the declaration; the consumption itself is
@@ -388,6 +445,19 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         "مصفوفه_اضف" | "مصفوفة_اضف" | "مصفوفة_أضف" => "array<number>",
         "مصفوفه_احصل" | "مصفوفة_احصل" => "unknown",
         "مصفوفه_عين" | "مصفوفة_عين" => "void",
+        // B20 (D67): the 2D surface's return types. The allocating entry point
+        // yields the same opaque array handle spelling the 1D allocation uses,
+        // so a 2D handle is typed like any other raw array handle; the readers
+        // yield `number` and the mutators `void`.
+        "مصفوفة_ثنائية_جديدة" | "مصفوفه_ثنائيه_جديده" => "pointer",
+        "مصفوفة_ثنائية_صفوف"
+        | "مصفوفه_ثنائيه_صفوف"
+        | "مصفوفة_ثنائية_أعمدة"
+        | "مصفوفه_ثنائيه_اعمده"
+        | "مصفوفة_ثنائية_احصل"
+        | "مصفوفه_ثنائيه_احصل" => "number",
+        "مصفوفة_ثنائية_عيّن" | "مصفوفه_ثنائيه_عيّن" => "void",
+        "مصفوفة_ثنائية_حرر" | "مصفوفه_ثنائيه_حرر" => "void",
         "قيمه_نص_المفرده" => "string",
         "مقارنه_نصوص" => "boolean",
         "نص_فرعي" => "string",

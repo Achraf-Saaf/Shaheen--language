@@ -688,6 +688,74 @@ pub struct GateReport {
     pub snapshot_borrow_rows: usize,
 }
 
+// B20 (#68/#21, D62): the declared shape of the 2D allocation a store writes
+// into. The authority is the single `shahin_array2d_new(rows, cols)` call whose
+// result the base local holds (following whole-local copies), and only when both
+// dimensions are compile-time constants. `مصفوفة_ثنائية_صفوف/أعمدة` are runtime
+// reads and never reach this function; two allocations landing in the same local
+// make the shape ambiguous and yield no authority instead of a guess.
+fn array2d_declared_shape(func: &MirFunction, base: LocalId) -> Option<(i64, i64)> {
+    let mut shapes: Vec<(LocalId, i64, i64)> = Vec::new();
+    for block in &func.blocks {
+        let Terminator::Call {
+            func: Operand::Constant(_, Constant::String(symbol)),
+            args,
+            destination: Some(destination),
+            ..
+        } = &block.terminator
+        else {
+            continue;
+        };
+        if symbol != "shahin_array2d_new" || args.len() != 2 || !destination.0.is_simple() {
+            continue;
+        }
+        if let (
+            Operand::Constant(_, Constant::Int(rows)),
+            Operand::Constant(_, Constant::Int(cols)),
+        ) = (&args[0], &args[1])
+        {
+            shapes.push((destination.0.local(), *rows, *cols));
+        }
+    }
+    let mut current = base;
+    for _ in 0..32 {
+        let mut found: Option<(i64, i64)> = None;
+        let mut sites = 0usize;
+        for (local, rows, cols) in &shapes {
+            if *local == current {
+                sites += 1;
+                found = Some((*rows, *cols));
+            }
+        }
+        if sites > 1 {
+            return None;
+        }
+        if let Some(shape) = found {
+            return Some(shape);
+        }
+        let mut next = None;
+        for block in &func.blocks {
+            for instruction in &block.instructions {
+                if let Instruction::Assign(destination, Rvalue::Use(_, Operand::Copy(_, source))) =
+                    instruction
+                {
+                    if destination.is_simple()
+                        && source.is_simple()
+                        && destination.local() == current
+                    {
+                        next = Some(source.local());
+                    }
+                }
+            }
+        }
+        match next {
+            Some(next) if next != current => current = next,
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// Produce an opt-in, non-authoritative census of array-related mutation
 /// candidates and their correspondence to existing element-store facts.
 /// This diagnostic does not contribute to or modify the ownership verdict.
@@ -7256,6 +7324,7 @@ impl OwnershipForward {
                 )
             });
             if func.element_store_facts.is_empty()
+                && func.element2d_store_facts.is_empty()
                 && func.borrows.is_empty()
                 && func.projected_field_store_facts.is_empty()
                 && !has_array_release
@@ -7337,6 +7406,78 @@ impl OwnershipForward {
                         location: None,
                         provenance: None,
                     });
+                }
+            }
+
+            // ── B20 (#68/#21, D62-D64): 2D element stores ──
+            //
+            // A store is `checked` whenever it is inspected. Only a constant
+            // index with a declared shape can be *rejected*: without an
+            // authority (D62) or with a non-constant index the store is accepted
+            // with no bounds claim, which is the Form-1 policy this gate already
+            // applies to 1D writes.
+            for fact in &func.element2d_store_facts {
+                if !reachable.contains(&fact.block) {
+                    continue;
+                }
+                checked += 1;
+                let Some(array_place) = fact.array_place.as_ref() else {
+                    gaps += 1;
+                    continue;
+                };
+                let Some(block) = func.blocks.iter().find(|block| block.id == fact.block) else {
+                    gaps += 1;
+                    continue;
+                };
+                let Terminator::Call {
+                    func: Operand::Constant(_, Constant::String(symbol)),
+                    args,
+                    ..
+                } = &block.terminator
+                else {
+                    gaps += 1;
+                    continue;
+                };
+                // Identity is the call's own coordinates: the fact was pushed
+                // from THIS terminator and a block has exactly one, so
+                // (block, symbol, arity, base) names the store. The indices are
+                // evidence, not identity: later passes rewrite them (measured —
+                // a `متغير` index is folded to a constant), and the bounds below
+                // are read from the operands the pipeline actually emits.
+                let observed = symbol == "shahin_array2d_set"
+                    && args.len() == 4
+                    && args.first().and_then(operand_place).as_ref() == Some(array_place);
+                if !observed {
+                    gaps += 1;
+                    continue;
+                }
+                let Some((rows, cols)) = array2d_declared_shape(func, array_place.local()) else {
+                    continue;
+                };
+                let store = Location {
+                    block: fact.block,
+                    statement: block.instructions.len(),
+                };
+                for (axis, operand, dimension) in
+                    [("row", &args[1], rows), ("column", &args[2], cols)]
+                {
+                    let Operand::Constant(_, Constant::Int(index)) = operand else {
+                        continue;
+                    };
+                    if *index < 0 || *index >= dimension {
+                        violations += 1;
+                        bounds_violations += 1;
+                        diagnostics.push(GateDiagnostic {
+                            code: OGA_ELEMENT_OUT_OF_BOUNDS.to_string(),
+                            message: format!(
+                                "2D element store at {} uses {axis} index {} outside the allocated {rows}x{cols} shape (that axis has {dimension})",
+                                store.describe_ar(),
+                                index
+                            ),
+                            location: None,
+                            provenance: None,
+                        });
+                    }
                 }
             }
 
@@ -18397,6 +18538,7 @@ mod tests {
             drop_records: Vec::new(),
             deref_store_facts: Vec::new(),
             element_store_facts: Vec::new(),
+            element2d_store_facts: Vec::new(),
             projected_field_store_facts: Vec::new(),
             returns_struct: false,
             return_type: None,

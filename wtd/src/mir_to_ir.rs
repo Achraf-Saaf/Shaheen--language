@@ -609,7 +609,7 @@ impl<'a> MirToIr<'a> {
             .push("declare i64 @shahin_array2d_get(i8*, i64, i64)".to_string());
 
         self.ir_lines
-            .push("declare i64 @shahin_array2d_set(i8*, i64, i64, i64)".to_string());
+            .push("declare void @shahin_array2d_set(i8*, i64, i64, i64)".to_string());
 
         self.ir_lines
             .push("declare i64 @shahin_array2d_rows(i8*)".to_string());
