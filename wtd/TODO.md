@@ -227,8 +227,8 @@
 - [x] وثيقة الحدود `BOUNDARIES_E1_E2_B29.md` (E1 سبعة ضمانات بمصادر قياس، E2 تسعة حدود صريحة)
 - [x] `SECURITY_MODEL.md`: قسم «Diagnostic Code Ownership (B28)» — ملكية `E30013`/`E40012`/`E40001` وحدّ #30
 - [x] `MEMORY_MODEL.md §5`: حالة تنفيذ `Pointer(Byte)` (Copy، بلا Drop، بلا provenance) وحدم التفريغ `unsafe`
-- [x] دفع `milestone/i9.3` إلى `central`، ولقطة شجرة (45.5 MB) إلى `origin` في `backup/i9.3-snapshot-20261129`؛ تاريخ `milestone` نفسه غير قابل للدفع إلى GitHub (ISO بـ1.15 GB في تاريخه)
-- [ ] إنقاص تاريخ GitHub: `git filter-repo` لإزالة الثنائيات الكبيرة أو بدء تاريخ نظيف (قرار مالك؛ يعيد كتابة الهاشات)
+- [x] دفع `milestone/i9.3` إلى `central`، ولقطة شجرة (45.5 MB) إلى `origin` في `backup/i9.3-snapshot-20261129`
+- [x] تاريخ GitHub: صُدِّر تاريخ `milestone/i9.3` عبر `git filter-repo` في نسخة معزولة (`--invert-paths` لـ`clang+llvm`/`WindowsSDK`/`w64devkit`/`.vsix`/`shaheen-agent.zip` + `--strip-blobs-bigger-than 60M`): 147 commitًا، حزمة **14.2 MiB** بدل 2.95 GiB، وشجرة الرأس **مطابقة بايتًا** (`c32dd1af…`)، ومدفوعة إلى `origin` في `milestone/i9.3`. هاشات هذا الفرع على GitHub **مختلفة** (إعادة كتابة مقصودة)؛ المرجع الكامل بلا إنقاص يبقى `central` ولقطة `backup/i9.3-snapshot-20261129`
 - [ ] B30: بدء P1 (الأنواع والتعميم) — التزام مسبق مستقل وعتباته
 
 ### مستقل (لا يُدمج في Option B)
