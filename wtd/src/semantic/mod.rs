@@ -1667,13 +1667,17 @@ impl SemanticAnalyzer {
             E::DropWhileBorrowed { drop_location, .. } => *drop_location,
             E::DropWhileMoved { drop_location, .. } => *drop_location,
             E::UseAfterLifetime { use_location, .. } => *use_location,
-            E::BorrowAfterLifetime { borrow_location, .. } => *borrow_location,
+            E::BorrowAfterLifetime {
+                borrow_location, ..
+            } => *borrow_location,
             E::DanglingReference {
                 reference_location, ..
             } => *reference_location,
             E::ReturnReferenceToLocal { location, .. } => *location,
             E::MoveWhileBorrowed { move_location, .. } => *move_location,
-            E::MutateWhileBorrowed { mutate_location, .. } => *mutate_location,
+            E::MutateWhileBorrowed {
+                mutate_location, ..
+            } => *mutate_location,
             E::UseWhileBorrowed { use_location, .. } => *use_location,
             E::BorrowMutOfImmutable { location, .. } => *location,
             E::LifetimeMismatch { .. } => return None,
@@ -2855,7 +2859,7 @@ impl SemanticAnalyzer {
     ) -> Result<(), String> {
         // استخدام نظام الملكية الرسمي — ميت: لا مستدعٍ في src/ أو tests/ (grep شامل)
         let _dead_span = Span::new(0, 0); // ← sentinel صادق: كتابات دفاتر لا عرض
-        
+
         // Get or create LocalId for the owner
         let local_id = self.local_id_for(owner_name).unwrap_or(self.next_local_id);
 
@@ -3016,7 +3020,7 @@ impl SemanticAnalyzer {
     pub fn move_variable(&mut self, name: &str) {
         // AO-SEMANTIC-BOOKKEEPING-SPAN-01 (#152): dead method — no callers anywhere.
         let _dead_span = Span::new(0, 0); // ← sentinel صادق: كتابات دفاتر لا عرض
-        
+
         let local_id = self.get_or_create_local_id(name);
 
         // Mark as moved directly — the destination tracking is handled by
@@ -4488,10 +4492,9 @@ impl SemanticAnalyzer {
                         .unwrap_or(ShahinType::Void);
 
                     self.add_function_return_type(name.clone(), ret.clone());
-                    let _ = self.current_scope().redefine(
-                        name,
-                        ShahinType::UnsafeFunction(params, Box::new(ret)),
-                    );
+                    let _ = self
+                        .current_scope()
+                        .redefine(name, ShahinType::UnsafeFunction(params, Box::new(ret)));
                 }
 
                 // Copy function ownership signatures from imported module.
@@ -5637,7 +5640,11 @@ impl SemanticAnalyzer {
         }
 
         if let Err(e) = self.current_scope().define(var_name, var_type.clone()) {
-            self.add_error(e, self.span_of(&stmt.span), SemanticErrorType::AlreadyDefined);
+            self.add_error(
+                e,
+                self.span_of(&stmt.span),
+                SemanticErrorType::AlreadyDefined,
+            );
         }
     }
 
@@ -6073,7 +6080,11 @@ impl SemanticAnalyzer {
                 if let Err(e) =
                     self.scopes[scope_depth - 2].define(func_name.clone(), func_type.clone())
                 {
-                    self.add_error(e, self.span_of(&stmt.name.span), SemanticErrorType::AlreadyDefined);
+                    self.add_error(
+                        e,
+                        self.span_of(&stmt.name.span),
+                        SemanticErrorType::AlreadyDefined,
+                    );
                     self.pop_scope();
                     return;
                 }
@@ -6096,8 +6107,8 @@ impl SemanticAnalyzer {
         // UNANNOTATED free function that returns a value. `-> عدد` stays strict
         // and a Void body stays strict, so the G5 terminal-return suppression
         // can never hide a real type conflict behind a declared return type.
-        self.current_return_is_inferred = stmt.return_type.is_none()
-            && matches!(ret_type, ShahinType::TypeVar(_));
+        self.current_return_is_inferred =
+            stmt.return_type.is_none() && matches!(ret_type, ShahinType::TypeVar(_));
         self.current_function_return = Some(ret_type);
         self.in_async = stmt.is_async;
 
@@ -6185,7 +6196,12 @@ impl SemanticAnalyzer {
             ShahinType::Void
         };
 
-        self.verify_extern_runtime_abi(&stmt.name.value, &param_types, &ret_type, self.span_of(&stmt.span));
+        self.verify_extern_runtime_abi(
+            &stmt.name.value,
+            &param_types,
+            &ret_type,
+            self.span_of(&stmt.span),
+        );
 
         // Store the function return type for MIR-to-IR conversion
         self.add_function_return_type(func_name.clone(), ret_type.clone());
@@ -6233,7 +6249,13 @@ impl SemanticAnalyzer {
     /// declaration like `خارجي دالة ذاكرة_احصل(حجم: عدد) -> عدد` retypes the
     /// allocator's `i8*` return as an integer and silently turns raw pointer
     /// bits into a number (spec/04_ownership.md §3.6, INV-FFI-12).
-    fn verify_extern_runtime_abi(&mut self, name: &str, params: &[ShahinType], ret: &ShahinType, span: Option<Span>) {
+    fn verify_extern_runtime_abi(
+        &mut self,
+        name: &str,
+        params: &[ShahinType],
+        ret: &ShahinType,
+        span: Option<Span>,
+    ) {
         use crate::runtime_abi::{RuntimeAbiSection, RuntimeAbiVerifier};
 
         let Some(registry) = self.runtime_abi_registry.as_ref() else {
@@ -6863,7 +6885,11 @@ impl SemanticAnalyzer {
                             other => {
                                 // `اذا دع بعض(ص) = خ` and friends: the payload names
                                 // come from the pattern, typed by the narrowed value.
-                                self.analyze_pattern(other, &ShahinType::Optional(Box::new(bind_type)), self.span_of(&expr.span));
+                                self.analyze_pattern(
+                                    other,
+                                    &ShahinType::Optional(Box::new(bind_type)),
+                                    self.span_of(&expr.span),
+                                );
                             }
                         }
                     }
@@ -7659,8 +7685,7 @@ impl SemanticAnalyzer {
         // the auto-borrows below, at the same call-duration end point.
         let mut explicit_arg_borrows: Vec<usize> = Vec::new();
         for arg in &expr.arguments {
-            let was_reference =
-                arg.as_any().downcast_ref::<ReferenceExpression>().is_some();
+            let was_reference = arg.as_any().downcast_ref::<ReferenceExpression>().is_some();
             let arg_type = self.analyze_expression(arg.as_ref());
             if was_reference {
                 if let Some(borrow_id) = self.last_reference_borrow.take() {
@@ -7745,15 +7770,80 @@ impl SemanticAnalyzer {
         let normalized_func_name =
             crate::trait_checker::normalize_arabic_name(&func_name).to_lowercase();
 
+        if matches!(
+            normalized_func_name.as_str(),
+            "مصفوفة_أزل"
+                | "مصفوفة_ازل"
+                | "مصفوفه_ازل"
+                | "مصفوفة_أدرج"
+                | "مصفوفة_ادرج"
+                | "مصفوفه_ادرج"
+        ) {
+            let expected_args = if matches!(
+                normalized_func_name.as_str(),
+                "مصفوفة_أزل" | "مصفوفة_ازل" | "مصفوفه_ازل"
+            ) {
+                2
+            } else {
+                3
+            };
+            let numeric_array = match arg_types.first().map(|ty| self.resolve_type(ty.clone())) {
+                Some(ShahinType::Array(element, _)) => {
+                    matches!(element.as_ref(), ShahinType::Number)
+                }
+                _ => false,
+            };
+            let numeric_arguments = arg_types
+                .iter()
+                .skip(1)
+                .all(|ty| matches!(self.resolve_type(ty.clone()), ShahinType::Number));
+            if arg_types.len() != expected_args || !numeric_array || !numeric_arguments {
+                self.add_error(
+                    format!(
+                        "الدالة '{}' تتطلب مصفوفة<عدد> أحادية البعد، وفهرساً وقيمة من النوع عدد؛ النوع أو عدد المعاملات الممرر غير صالح",
+                        func_name
+                    ),
+                    self.span_of(&expr.span),
+                    SemanticErrorType::InvalidOperation,
+                );
+            }
+        }
+
+        if crate::builtin_registry::is_numeric_move_append(&func_name) {
+            let direct_arguments = expr.arguments.len() == 2
+                && expr
+                    .arguments
+                    .iter()
+                    .all(|arg| arg.as_any().is::<Identifier>());
+            let numeric_array = matches!(
+                arg_types.first().map(|ty| self.resolve_type(ty.clone())),
+                Some(ShahinType::Array(element, _)) if matches!(element.as_ref(), ShahinType::Number)
+            );
+            let numeric_source = arg_types
+                .get(1)
+                .map(|ty| matches!(self.resolve_type(ty.clone()), ShahinType::Number))
+                .unwrap_or(false);
+            if !direct_arguments || !numeric_array || !numeric_source {
+                self.add_error(
+                    format!(
+                        "الدالة '{}' تتطلب معرفين محليين مباشرين: مصفوفة<عدد> ثم قيمة عدد",
+                        func_name
+                    ),
+                    self.span_of(&expr.span),
+                    SemanticErrorType::InvalidOperation,
+                );
+            }
+        }
+
         // A normalized generic display call on a struct requires an explicit
         // printable-trait implementation; do not silently route aggregates to
         // the primitive print_i64 runtime entry point.
-        if matches!(normalized_func_name.as_str(), "اطبع" | "اطبع_عدد" | "print_i64")
-            && arg_types.len() == 1
+        if matches!(
+            normalized_func_name.as_str(),
+            "اطبع" | "اطبع_عدد" | "print_i64"
+        ) && arg_types.len() == 1
         {
-            if let ShahinType::Struct(struct_name, _) =
-                self.resolve_type(arg_types[0].clone())
-            {
+            if let ShahinType::Struct(struct_name, _) = self.resolve_type(arg_types[0].clone()) {
                 let normalized_struct = Self::normalize_arabic_name(&struct_name);
                 if !self.has_trait_impl("قابل_للطباعة", &normalized_struct) {
                     self.add_error(
@@ -7841,7 +7931,11 @@ impl SemanticAnalyzer {
                         func_name
                     )
                 };
-                self.add_error(message, self.span_of(&expr.span), SemanticErrorType::InvalidOperation);
+                self.add_error(
+                    message,
+                    self.span_of(&expr.span),
+                    SemanticErrorType::InvalidOperation,
+                );
             }
         }
 
@@ -8515,7 +8609,11 @@ impl SemanticAnalyzer {
             // Add the binding to scope with the inner type of Optional
             let resolved_type = self.resolve_type(inner_type.clone());
             if let Err(e) = self.current_scope().define(name.clone(), resolved_type) {
-                self.add_error(e, self.span_of(&expr.span), SemanticErrorType::AlreadyDefined);
+                self.add_error(
+                    e,
+                    self.span_of(&expr.span),
+                    SemanticErrorType::AlreadyDefined,
+                );
             }
             self.analyze_block_statement(&expr.consequence);
             let then_snap = self.ownership.take_snapshot();
@@ -8570,7 +8668,11 @@ impl SemanticAnalyzer {
             // Add the binding to scope with the inner type of Optional
             let resolved_type = self.resolve_type(inner_type.clone());
             if let Err(e) = self.current_scope().define(name.clone(), resolved_type) {
-                self.add_error(e, self.span_of(&expr.span), SemanticErrorType::AlreadyDefined);
+                self.add_error(
+                    e,
+                    self.span_of(&expr.span),
+                    SemanticErrorType::AlreadyDefined,
+                );
             }
             // AO-LOOP-MOVE-01: see `analyze_while_expression`.
             let body_entry = self.ownership.take_snapshot();
@@ -9355,7 +9457,12 @@ impl SemanticAnalyzer {
         result_type.unwrap_or(ShahinType::Unknown)
     }
 
-    fn analyze_pattern(&mut self, pattern: &Pattern, matched_type: &ShahinType, span: Option<Span>) {
+    fn analyze_pattern(
+        &mut self,
+        pattern: &Pattern,
+        matched_type: &ShahinType,
+        span: Option<Span>,
+    ) {
         // AO-LEGACY-PATTERN-BINDING-LOST-01 — the builtins `خيار`/`نتيجه` are
         // spelled as enum patterns by the parser (`parser.rs`: `بعض(ص)` and
         // `لا_شئ` carry `enum_name:"خيار"`, `نجاح(ق)`/`فشل(خ)` carry `نتيجه`),
@@ -9470,10 +9577,7 @@ impl SemanticAnalyzer {
                     );
                 }
             }
-            Pattern::EnumUnit {
-                enum_name,
-                variant,
-            } => {
+            Pattern::EnumUnit { enum_name, variant } => {
                 // AO-LEGACY-PATTERN-BINDING-LOST-01: a builtin none-arm on an
                 // `Optional`/`Generic` scrutinee is valid source that lowers and
                 // runs; it must not fall into the "requires an enum" reject, which
@@ -9504,9 +9608,7 @@ impl SemanticAnalyzer {
                 variant,
                 bindings,
             } => {
-                if let Some(payloads) =
-                    builtin_variant_payloads(matched_type, enum_name, variant)
-                {
+                if let Some(payloads) = builtin_variant_payloads(matched_type, enum_name, variant) {
                     if payloads.len() != bindings.len() {
                         self.add_error(
                             format!(
@@ -9601,7 +9703,11 @@ impl SemanticAnalyzer {
             .current_scope()
             .define(catch_var_name.clone(), ShahinType::Str)
         {
-            self.add_error(e, self.span_of(&expr.catch_var.span), SemanticErrorType::AlreadyDefined);
+            self.add_error(
+                e,
+                self.span_of(&expr.catch_var.span),
+                SemanticErrorType::AlreadyDefined,
+            );
         }
 
         // Analyze the catch block
@@ -10316,7 +10422,11 @@ mod tests {
     fn analyze_source_with_span_source(source: &str) -> SemanticAnalyzer {
         let file_id = FileId::new();
         let mut sm = crate::source_manager::SourceManager::new();
-        sm.add_file_with_id(file_id, std::path::PathBuf::from("probe.sha"), source.to_string());
+        sm.add_file_with_id(
+            file_id,
+            std::path::PathBuf::from("probe.sha"),
+            source.to_string(),
+        );
         let mut session = CompilerSession::default();
         let mut parser = Parser::new(Lexer::new(source), &mut session, file_id);
         let program = parser.parse_program();
@@ -10593,9 +10703,7 @@ mod tests {
     // those spans; the position is real when a source is injected and
     // honestly absent when it is not.
 
-    fn enum_discriminant_diags(
-        analyzer: &SemanticAnalyzer,
-    ) -> Vec<crate::diagnostic::Diagnostic> {
+    fn enum_discriminant_diags(analyzer: &SemanticAnalyzer) -> Vec<crate::diagnostic::Diagnostic> {
         analyzer
             .diagnostics()
             .diagnostics()
@@ -12136,34 +12244,42 @@ mod tests {
     #[test]
     fn legacy_pipeline_rejects_await_with_canonical_code() {
         let analyzer = analyze_source_for_async_gate("انتظر جلب_بيانات()");
-        assert!(analyzer.diagnostics().diagnostics().iter().any(|d| {
-            d.code == error_codes::SEM_UNSUPPORTED_ASYNC
-        }));
+        assert!(analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|d| { d.code == error_codes::SEM_UNSUPPORTED_ASYNC }));
     }
 
     #[test]
     fn legacy_pipeline_rejects_async_function_with_canonical_code() {
         let analyzer = analyze_source_for_async_gate("تزامني دالة جلب_بيانات() { }");
-        assert!(analyzer.diagnostics().diagnostics().iter().any(|d| {
-            d.code == error_codes::SEM_UNSUPPORTED_ASYNC
-        }));
+        assert!(analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|d| { d.code == error_codes::SEM_UNSUPPORTED_ASYNC }));
     }
 
     #[test]
     fn legacy_pipeline_rejects_async_trait_method_with_canonical_code() {
         let source = "عام تزامني صفة شبكة { تزامني دالة جلب() كـ نص }";
         let analyzer = analyze_source_for_async_gate(source);
-        assert!(analyzer.diagnostics().diagnostics().iter().any(|d| {
-            d.code == error_codes::SEM_UNSUPPORTED_ASYNC
-        }));
+        assert!(analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|d| { d.code == error_codes::SEM_UNSUPPORTED_ASYNC }));
     }
 
     #[test]
     fn legacy_pipeline_rejects_async_struct_method_with_canonical_code() {
         let analyzer = analyze_source_for_async_gate("هيكل بيانات { تزامني دالة جلب(ذات) { } }");
-        assert!(analyzer.diagnostics().diagnostics().iter().any(|d| {
-            d.code == error_codes::SEM_UNSUPPORTED_ASYNC
-        }));
+        assert!(analyzer
+            .diagnostics()
+            .diagnostics()
+            .iter()
+            .any(|d| { d.code == error_codes::SEM_UNSUPPORTED_ASYNC }));
     }
 
     // AO-LEGACY-READ-CHECK-NULL-SPAN-01 (measured 2026-11-09): the #104 read
@@ -12191,8 +12307,7 @@ mod tests {
 
     fn has_read_while_borrowed(analyzer: &SemanticAnalyzer) -> bool {
         analyzer.diagnostics().diagnostics().iter().any(|d| {
-            d.code == error_codes::OWN_CANNOT_BORROW
-                && d.message.contains("لا يمكن قراءة المتغير")
+            d.code == error_codes::OWN_CANNOT_BORROW && d.message.contains("لا يمكن قراءة المتغير")
         })
     }
 

@@ -540,7 +540,21 @@ pub fn constant_propagation(blocks: &mut Vec<BasicBlock>) -> usize {
                     // orphaned the aggregate temporary. A projected store therefore
                     // invalidates the entry instead.
                     if !place.is_simple() {
-                        const_map.remove(&dest_local);
+                        // A write through a reference may mutate ANY local this
+                        // block still believes is a constant: the pointer's
+                        // referent is not tracked here, and `*ر = 7` must not
+                        // leave a later read of `س` folded to its old `5`.
+                        // Discard every fact, exactly as `copy_propagation`
+                        // does for the same aliasing reason.
+                        if place
+                            .projection()
+                            .iter()
+                            .any(|projection| matches!(projection, crate::mir::Projection::Deref))
+                        {
+                            const_map.clear();
+                        } else {
+                            const_map.remove(&dest_local);
+                        }
                         if let Some(folded) = fold_constant_with_map(rvalue, &const_map) {
                             *rvalue = folded;
                             changes += 1;
@@ -1912,8 +1926,18 @@ pub fn simplification_reporting_indexed(
                     // D4: a projected store defines one FIELD, never the whole local
                     // (see `constant_propagation`). Recording it as the local's constant
                     // folds a later `Copy` of the aggregate into that field's constant.
+                    // A `Deref` store is not a field write: it may mutate ANY local,
+                    // so no fact in this block survives it (F1).
                     if !place.is_simple() {
-                        const_map.remove(&dest);
+                        if place
+                            .projection()
+                            .iter()
+                            .any(|projection| matches!(projection, crate::mir::Projection::Deref))
+                        {
+                            const_map.clear();
+                        } else {
+                            const_map.remove(&dest);
+                        }
                     } else if let Rvalue::Use(_, Operand::Constant(_, c)) = rvalue {
                         // Record constant assignments
                         const_map.insert(dest, c.clone());

@@ -1761,35 +1761,6 @@ fn consumed_by_consuming_allocator(mir: &MirFunction, local_id: LocalId) -> bool
     })
 }
 
-/// True when `local_id` is the destination temporary of a `شاهين_array_push`
-/// call whose array argument is a DIFFERENT place. The runtime returns the same
-/// descriptor, so the temporary is a borrowed view of the argument's allocation:
-/// a drop scheduled for it frees the array the argument still owns (double free
-/// at scope exit). When the call writes into the argument's own local
-/// (`س = مصفوفة_اضف(س, x)`), that local's drop is the single release and no
-/// exemption applies.
-fn call_result_aliases_array_argument(mir: &MirFunction, local_id: LocalId) -> bool {
-    mir.blocks.iter().any(|block| {
-        let Terminator::Call {
-            func: Operand::Constant(_, Constant::String(symbol)),
-            args,
-            destination: Some((place, _)),
-            ..
-        } = &block.terminator
-        else {
-            return false;
-        };
-        if symbol != "shahin_array_push" || !place.is_simple() || place.local() != local_id {
-            return false;
-        }
-        matches!(
-            args.first(),
-            Some(Operand::Copy(_, source) | Operand::Move(_, source))
-                if source.local() != local_id
-        )
-    })
-}
-
 /// True when `local_id` is the destination of a runtime element-lvalue
 /// primitive (`shahin_array_element_handle` / `shahin_array_element_box`).
 /// Both return memory the CONTAINER owns (a nested descriptor or an aggregate
@@ -1963,6 +1934,7 @@ pub fn insert_automatic_drops(
     let mut analyzer = NllAnalyzer::new();
     let cfg = mir.build_cfg();
     analyzer.analyze(mir, &cfg);
+    let array_push_aliases = crate::ast_to_mir::array_push_alias_locals(mir);
 
     // (1B/D2) Track the live statement index of every pre-existing instruction
     // so records anchored at lowering time can be re-anchored after the inserts
@@ -2009,8 +1981,8 @@ pub fn insert_automatic_drops(
             continue;
         }
         // `مصفوفة_اضف` returns (an alias of) the array it appended to; the
-        // call-result temporary owns nothing.
-        if call_result_aliases_array_argument(mir, local_id) {
+        // call-result temporary and its unread Copy chain own nothing.
+        if array_push_aliases.contains(&local_id) {
             continue;
         }
         // A `shahin_array_element_handle` result is a word borrowed from the
@@ -2288,7 +2260,7 @@ fn is_conditional_text_move_owner(
         || !matches!(semantic.type_id_to_shahin_type_opt(mir.locals[local].ty), Some(ShahinType::Str))
         || transfers_owned_value_into_destination(mir, semantic, local)
         || consumed_by_consuming_allocator(mir, local)
-        || call_result_aliases_array_argument(mir, local)
+        || crate::ast_to_mir::array_push_alias_locals(mir).contains(&local)
         || call_result_is_borrowed_element_handle(mir, local)
         || mir.borrows.iter().any(|borrow| borrow.place.local() == local)
     {
@@ -3873,6 +3845,7 @@ pub fn insert_escape_drops(mir: &mut MirFunction, semantic: &crate::semantic_are
     // Only a drop STATEMENT placed by the last-use walk counts as a schedule;
     // `drop_records` are the consumer's committed view and do not exist yet.
     let mut scheduled: std::collections::HashSet<LocalId> = std::collections::HashSet::new();
+    let array_push_aliases = crate::ast_to_mir::array_push_alias_locals(mir);
     for block in &mir.blocks {
         for instruction in &block.instructions {
             if let Instruction::Drop(place, _) = instruction {
@@ -3900,9 +3873,10 @@ pub fn insert_escape_drops(mir: &mut MirFunction, semantic: &crate::semantic_are
         if transfers_owned_value_into_destination(mir, semantic, local) {
             continue;
         }
-        // A `مصفوفة_اضف` result temporary aliases the array argument; it is a
-        // view, not an owner, so the scope sweep must not destroy it.
-        if call_result_aliases_array_argument(mir, local) {
+        // A `مصفوفة_اضف` result temporary and its unread Copy chain alias the
+        // array argument; they are views, not owners, so the scope sweep must
+        // not destroy them.
+        if array_push_aliases.contains(&local) {
             continue;
         }
         let written = mir.blocks.iter().any(|block| {

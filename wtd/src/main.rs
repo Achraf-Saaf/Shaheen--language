@@ -1823,7 +1823,14 @@ fn real_main() {
                 // `validate_nll` no longer carries use-after-move (it has its own
                 // typed detector for the E30003 channel); the arena probe prints
                 // strings, so take the message adapter here.
-                nll_errors.extend(nll::validate_moves(func));
+                // AO-ARENA-NLL-CODE-01 (B28-C): the arena probe prints strings,
+                // but a refusal without a code is a silent refusal. Attribute the
+                // engine's own stable identity to each use-after-move instead of
+                // inventing wording here.
+                nll_errors.extend(nll::validate_moves(func).into_iter().map(|message| {
+                    let code = crate::ownership_context::OwnershipDiagKind::classify(&message).code();
+                    format!("[{}] {}", code, message)
+                }));
             }
             if !nll_errors.is_empty() {
                 eprintln!("NLL validation failed on Arena MIR:");

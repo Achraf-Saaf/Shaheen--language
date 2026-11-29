@@ -512,6 +512,12 @@ pub mod error_codes {
     /// store is silently lost; such shapes are rejected until the runtime-
     /// mediated element-lvalue path (P0-b) lands.
     pub const OWN_UNSUPPORTED_ASSIGNMENT_TARGET: ErrorCode = ErrorCode::ownership(12);
+    /// `AO-DIAG-CODE-OWNERSHIP-01` (B28-D): a reference to a function-local
+    /// value escapes through `return`. This is an ownership condition, not a
+    /// malformed MIR block; before this number it was rendered as
+    /// `MIR_INVALID_BLOCK` (`E40001`), which also carried structural MIR
+    /// errors and made one code mean unrelated things.
+    pub const OWN_DANGLING_REFERENCE: ErrorCode = ErrorCode::ownership(13);
 
     // MIR errors (E4000-E4999)
     pub const MIR_INVALID_BLOCK: ErrorCode = ErrorCode::mir(1);
@@ -565,6 +571,11 @@ pub mod error_codes {
     /// code the pattern was ignored and the body ran with the whole aggregate
     /// bound to the name (or with no binding at all).
     pub const MIR_UNSUPPORTED_IF_LET_PATTERN: ErrorCode = ErrorCode::mir(11);
+    /// `AO-DIAG-CODE-OWNERSHIP-01` (B28-D): the runtime array-append result
+    /// aliases its target, so using that result as a later append destination
+    /// is rejected. The condition used to be reported under the structural
+    /// `MIR_INVALID_BLOCK` (`E40001`) in both pipelines.
+    pub const MIR_ARRAY_PUSH_ALIAS: ErrorCode = ErrorCode::mir(12);
 
     // Backend errors (E5000-E5999)
     pub const BACKEND_LLVM_ERROR: ErrorCode = ErrorCode::backend(1);

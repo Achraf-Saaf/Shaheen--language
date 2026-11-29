@@ -511,6 +511,7 @@ pub struct SemanticArena {
     pub borrow_fact_source_spans: HashMap<FactId, crate::source_manager::SourceSpan>,
     /// Same byte anchor for **move** facts materialized from the AST.
     pub move_fact_source_spans: HashMap<FactId, crate::source_manager::SourceSpan>,
+    pub operation_scoped_copy_move_facts: std::collections::HashSet<FactId>,
     /// UAM (Blocker C): whether `materialize_move_facts` actually RAN on this
     /// arena. `analyze()` (arena/shipping path) materializes the carrier; the
     /// legacy `analyze_with_arena` path (`ast_to_mir`) does NOT — it has no
@@ -778,6 +779,7 @@ impl SemanticArena {
             source_spans: crate::intern::SpanTable::new(),
             borrow_fact_source_spans: HashMap::new(),
             move_fact_source_spans: HashMap::new(),
+            operation_scoped_copy_move_facts: std::collections::HashSet::new(),
             move_facts_materialized: false,
             types: Vec::new(),
             registration_states: Vec::new(),
@@ -885,8 +887,7 @@ impl SemanticArena {
     /// derived from that text plus `builtin_registry`, so both pipelines state
     /// the same fact about the same name.
     pub fn set_stdlib_prelude(&mut self, header: &str) {
-        self.unsupported_stdlib_names =
-            crate::stdlib_authority::unsupported_declarations(header);
+        self.unsupported_stdlib_names = crate::stdlib_authority::unsupported_declarations(header);
         // AO-EXTERN-RETURN-TYPE-UNKNOWN-01 (SH-UNIFICATION-01 stage 3): keep the
         // prelude's own `خارجي` declarations so `analyze` can fill the return
         // types the builtin table leaves undecided. They cannot be applied here:
@@ -1115,10 +1116,7 @@ impl SemanticArena {
                         // no single identity to freeze here.
                         continue;
                     }
-                    (
-                        *name,
-                        ArenaTypeKind::Struct(*name, Vec::new()),
-                    )
+                    (*name, ArenaTypeKind::Struct(*name, Vec::new()))
                 }
                 Node::EnumDeclaration { name, generics, .. } => {
                     if !generics.is_empty() {
@@ -1348,6 +1346,7 @@ impl SemanticArena {
                         // free path rather than const-evaluate a size too early.
                         let name_str = self.pool_str(*tn).to_string();
                         self.resolve_reference_annotation(&name_str, None)
+                            .or_else(|| self.resolve_pointer_annotation(&name_str))
                             .unwrap_or_else(|| self.resolve_named_type(*tn, Some(&self.pool)))
                     } else {
                         ArenaTypeKind::Unknown
@@ -1361,7 +1360,11 @@ impl SemanticArena {
         let ret_tid = match return_type {
             Some(rt) => {
                 if let Node::TypeAnnotation { name: tn, .. } = arena.get(rt) {
-                    let k = self.resolve_named_type(*tn, Some(&self.pool));
+                    let name_str = self.pool_str(*tn).to_string();
+                    let k = self
+                        .resolve_reference_annotation(&name_str, None)
+                        .or_else(|| self.resolve_pointer_annotation(&name_str))
+                        .unwrap_or_else(|| self.resolve_named_type(*tn, Some(&self.pool)));
                     self.intern_type(k)
                 } else {
                     self.intern_type(ArenaTypeKind::Void)
@@ -3847,10 +3850,18 @@ impl SemanticArena {
                 self.types
                     .get(expected_ok.0)
                     .zip(self.types.get(actual_ok.0))
-                    .zip(self.types.get(expected_err.0).zip(self.types.get(actual_err.0)))
+                    .zip(
+                        self.types
+                            .get(expected_err.0)
+                            .zip(self.types.get(actual_err.0)),
+                    )
                     .map(|((left_ok, right_ok), (left_err, right_err))| {
                         self.explicit_type_substitution_compatible(left_ok, right_ok, substitutions)
-                            && self.explicit_type_substitution_compatible(left_err, right_err, substitutions)
+                            && self.explicit_type_substitution_compatible(
+                                left_err,
+                                right_err,
+                                substitutions,
+                            )
                     })
                     .unwrap_or(false)
             }
@@ -4162,6 +4173,28 @@ impl SemanticArena {
         Some(ArenaTypeKind::Ref(self.intern_type(inner), is_mutable))
     }
 
+    /// Resolve a bare pointer annotation (`مؤشر`, `رمز`, `Pointer`, `pointer`)
+    /// to the canonical `Pointer(Byte)` representation.
+    ///
+    /// Spec 04_ownership.md §3.6 makes a raw pointer Copy with no Drop. Before
+    /// this arm the annotation resolved to `Unknown`, which is conservatively
+    /// `is_drop`, so a legal raw-pointer local was reported as
+    /// `OGA-DROP-MISSING-DROP ... type id 11, registered is_drop` on Arena
+    /// (F2). `Pointer(Byte)` is the identity the cast path already freezes.
+    fn resolve_pointer_annotation(&mut self, name: &str) -> Option<ArenaTypeKind> {
+        let trimmed = name.trim();
+        let is_pointer = trimmed == POINTER_KEYWORD
+            || trimmed == RAW_POINTER_KEYWORD
+            || trimmed.eq_ignore_ascii_case("pointer");
+        if !is_pointer {
+            return None;
+        }
+        let byte = self
+            .primitive_type_id(ArenaTypeKind::Byte)
+            .unwrap_or_else(|| self.intern_type(ArenaTypeKind::Byte));
+        Some(ArenaTypeKind::Pointer(byte))
+    }
+
     /// C2 (D3): resolve a type annotation to an ArenaTypeKind. `مصفوفة<..>`
     /// annotations evaluate their const size through the ONE engine
     /// (`const_eval::evaluate`) with the const environment of previously
@@ -4182,6 +4215,9 @@ impl SemanticArena {
         // — is the migration of a legacy capability into the unified core, not a
         // second type system.
         if let Some(kind) = self.resolve_reference_annotation(&name_str, node) {
+            return kind;
+        }
+        if let Some(kind) = self.resolve_pointer_annotation(&name_str) {
             return kind;
         }
         if let Some((base, parts)) = Self::split_generic_annotation(&name_str) {
@@ -4627,9 +4663,9 @@ impl SemanticArena {
                 ..
             } => {
                 !branches.is_empty()
-                    && branches.iter().all(|branch| {
-                        self.statement_guarantees_value(arena, branch.consequence)
-                    })
+                    && branches
+                        .iter()
+                        .all(|branch| self.statement_guarantees_value(arena, branch.consequence))
                     && self.statement_guarantees_value(arena, *default)
             }
             _ => false,
@@ -4872,7 +4908,11 @@ impl SemanticArena {
         let Some(infos) = self.generic_functions.get(&fn_name).cloned() else {
             return;
         };
-        let declaration_ids = self.symbol_decls.get(&fn_name_sym).cloned().unwrap_or_default();
+        let declaration_ids = self
+            .symbol_decls
+            .get(&fn_name_sym)
+            .cloned()
+            .unwrap_or_default();
 
         for declaration_id in declaration_ids {
             let declaration = &self.declarations[declaration_id.0];
@@ -4894,8 +4934,9 @@ impl SemanticArena {
             let Some(return_param) = infos.iter().find(|info| info.type_var == return_var) else {
                 continue;
             };
-            let Some((_, concrete_name)) =
-                param_map.iter().find(|(name, _)| name == &return_param.name)
+            let Some((_, concrete_name)) = param_map
+                .iter()
+                .find(|(name, _)| name == &return_param.name)
             else {
                 continue;
             };
@@ -4910,7 +4951,10 @@ impl SemanticArena {
                     .cloned()
                     .unwrap_or(ArenaTypeKind::Unknown);
             }
-            if !matches!(return_kind, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
+            if !matches!(
+                return_kind,
+                ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)
+            ) {
                 self.set_node_type(call_id, return_kind);
             }
             return;
@@ -6070,6 +6114,17 @@ impl SemanticArena {
         source: NodeId,
         host: NodeId,
     ) {
+        self.maybe_record_move_fact_inner(arena, kind, source, host, false);
+    }
+
+    fn maybe_record_move_fact_inner(
+        &mut self,
+        arena: &Arena<Node>,
+        kind: crate::ownership_gate::MoveTransferClass,
+        source: NodeId,
+        host: NodeId,
+        operation_scoped_copy: bool,
+    ) {
         if self.move_fact_ids.contains_key(&source) {
             return;
         }
@@ -6117,8 +6172,8 @@ impl SemanticArena {
         // `PropertyClass::Unresolved` and report an evidence gap (`Unavailable`)
         // instead of the event silently disappearing and defaulting to Copy.
         match self.type_prop_map.classify(tid.0) {
-            PropertyClass::Copy => return,
-            PropertyClass::Move | PropertyClass::Unresolved => {}
+            PropertyClass::Copy if !operation_scoped_copy => return,
+            PropertyClass::Copy | PropertyClass::Move | PropertyClass::Unresolved => {}
         }
         self.record_move_fact(kind, source, host, tid, root_span, root_name);
     }
@@ -6220,6 +6275,45 @@ impl SemanticArena {
                     }
                 }
             }
+            Node::CallExpression {
+                function,
+                arguments,
+                ..
+            } if arguments.len() == 2
+                && matches!(arena.get(*function), Node::Identifier { name, .. }
+                        if crate::builtin_registry::is_numeric_move_append(self.pool.get(*name))) =>
+            {
+                if !matches!(arena.get(arguments[1]), Node::Identifier { .. }) {
+                    return;
+                }
+                let numeric_destination =
+                    matches!(arena.get(arguments[0]), Node::Identifier { .. })
+                        && self
+                            .type_of(arguments[0])
+                            .and_then(|tid| self.types.get(tid.0))
+                            .map(|kind| {
+                                matches!(kind, ArenaTypeKind::Array(element, _)
+                                if matches!(self.types.get(element.0), Some(ArenaTypeKind::Number)))
+                            })
+                            .unwrap_or(false);
+                let numeric_source = self
+                    .type_of(arguments[1])
+                    .and_then(|tid| self.types.get(tid.0))
+                    .map(|kind| matches!(kind, ArenaTypeKind::Number))
+                    .unwrap_or(false);
+                if numeric_destination && numeric_source {
+                    self.maybe_record_move_fact_inner(
+                        arena,
+                        crate::ownership_gate::MoveTransferClass::CallArgument,
+                        arguments[1],
+                        node,
+                        true,
+                    );
+                    if let Some(fact) = self.move_fact_for_node(arguments[1]) {
+                        self.operation_scoped_copy_move_facts.insert(fact);
+                    }
+                }
+            }
             _ => {}
         }
         for child in self.arena_node_children(arena, node) {
@@ -6289,7 +6383,9 @@ impl SemanticArena {
         let anchored: HashSet<usize> = self.move_fact_ids.values().map(|f| f.0).collect();
         let mut ok = true;
         for (i, fact) in self.move_facts.iter().enumerate() {
-            if self.type_prop_map.classify(fact.ty.0) == PropertyClass::Copy {
+            if self.type_prop_map.classify(fact.ty.0) == PropertyClass::Copy
+                && !self.operation_scoped_copy_move_facts.contains(&FactId(i))
+            {
                 ok = false;
             }
             if !anchored.contains(&i) {
@@ -6941,6 +7037,46 @@ impl SemanticArena {
             return;
         }
         if let Some(ce) = any.downcast_ref::<crate::ast::CallExpression>() {
+            if ce.arguments.len() == 2
+                && ce
+                    .function
+                    .as_any()
+                    .downcast_ref::<crate::ast::Identifier>()
+                    .map(|id| crate::builtin_registry::is_numeric_move_append(&id.value))
+                    .unwrap_or(false)
+                && ce
+                    .arguments
+                    .iter()
+                    .all(|arg| arg.as_any().is::<crate::ast::Identifier>())
+            {
+                let numeric_destination = self
+                    .resolve_place_type_id_ast(ce.arguments[0].as_ref(), scopes)
+                    .and_then(|tid| self.types.get(tid.0))
+                    .map(|kind| {
+                        matches!(kind, ArenaTypeKind::Array(element, _)
+                            if matches!(self.types.get(element.0), Some(ArenaTypeKind::Number)))
+                    })
+                    .unwrap_or(false);
+                let numeric_source = self
+                    .resolve_place_type_id_ast(ce.arguments[1].as_ref(), scopes)
+                    .and_then(|tid| self.types.get(tid.0))
+                    .map(|kind| matches!(kind, ArenaTypeKind::Number))
+                    .unwrap_or(false);
+                if numeric_destination && numeric_source {
+                    self.maybe_record_move_fact_ast_inner(
+                        crate::ownership_gate::MoveTransferClass::CallArgument,
+                        ce.arguments[1].as_ref(),
+                        scopes,
+                        next_id,
+                        true,
+                    );
+                    if let Some(source_span) = Self::place_ast_span(ce.arguments[1].as_ref()) {
+                        if let Some(fact) = self.move_fact_for_span(&source_span) {
+                            self.operation_scoped_copy_move_facts.insert(fact);
+                        }
+                    }
+                }
+            }
             self.walk_ast_expression(ce.function.as_ref(), scopes, next_id);
             for a in &ce.arguments {
                 self.walk_ast_expression(a.as_ref(), scopes, next_id);
@@ -7137,6 +7273,17 @@ impl SemanticArena {
         scopes: &[HashMap<String, TypeId>],
         next_id: &mut usize,
     ) {
+        self.maybe_record_move_fact_ast_inner(kind, source, scopes, next_id, false);
+    }
+
+    fn maybe_record_move_fact_ast_inner(
+        &mut self,
+        kind: crate::ownership_gate::MoveTransferClass,
+        source: &dyn crate::ast::Expression,
+        scopes: &[HashMap<String, TypeId>],
+        next_id: &mut usize,
+        operation_scoped_copy: bool,
+    ) {
         // A source expression that only READS a value is never a transfer:
         // `&x` binds a non-owning pointer, and an indexed / array-field read
         // that the backend deep-duplicates leaves the owner alive. The rule is
@@ -7280,12 +7427,15 @@ impl SemanticArena {
         // scope-exit drop then freed an allocation the caller still owns
         // (measured: DBLFREE-RELEASE-R1 on `أرجع ن.الحالة`; the same shape on
         // a bound whole parameter mislabelled caller memory as moved).
-        if self.root_is_by_value_parameter(&root_name) && self.arena_type_deep_duplicable(tid) {
+        if !operation_scoped_copy
+            && self.root_is_by_value_parameter(&root_name)
+            && self.arena_type_deep_duplicable(tid)
+        {
             return;
         }
         match self.type_prop_map.classify(tid.0) {
-            PropertyClass::Copy => return,
-            PropertyClass::Move | PropertyClass::Unresolved => {}
+            PropertyClass::Copy if !operation_scoped_copy => return,
+            PropertyClass::Copy | PropertyClass::Move | PropertyClass::Unresolved => {}
         }
         let source_id = NodeId(*next_id);
         *next_id += 1;
@@ -7410,10 +7560,7 @@ impl SemanticArena {
     /// and `MirToIr` clones the array into the destination; the walk used to
     /// mark the field moved regardless, so it refused a later read of a field
     /// that still owned its original array.
-    pub fn deep_duplicated_field_read_nodes(
-        &self,
-        arena: &Arena<Node>,
-    ) -> HashSet<NodeId> {
+    pub fn deep_duplicated_field_read_nodes(&self, arena: &Arena<Node>) -> HashSet<NodeId> {
         self.node_type_ids
             .iter()
             .filter_map(|(&node, &tid)| {
@@ -7860,6 +8007,19 @@ impl SemanticArena {
                 .unwrap_or(ArenaTypeKind::Unknown);
             return self.check_type_compatible(&a_inner, &b_inner, node);
         }
+        // B28-E: a raw pointer annotation is the erased data pointer of an
+        // array (spec/04_ownership.md §3.6: `مؤشر` is Copy, no Drop). Before F2
+        // resolved `مؤشر` to `Unknown`, a pointer-annotated field accepted any
+        // array value — `src/stdlib/متجهات.sha` stores `مصفوفة_جديدة(سعة)` in
+        // `بيانات: مؤشر` and reads it back as an array. F2 changes drop
+        // classification, not assignability, so keep that one-way handle
+        // convention: an array may initialize a pointer, never the reverse
+        // (a pointer carries no element type or size to un-erase).
+        if matches!(expected, ArenaTypeKind::Pointer(_))
+            && matches!(actual, ArenaTypeKind::Array(_, _))
+        {
+            return true;
+        }
         // G9 (F04): Array structural compatibility (recursive element matching & size semantics)
         if let (ArenaTypeKind::Array(a_elem, a_size), ArenaTypeKind::Array(b_elem, b_size)) =
             (expected, actual)
@@ -7966,11 +8126,9 @@ impl SemanticArena {
                 Some(Node::Identifier { .. }) => return true,
                 Some(Node::FieldAccess { object, .. }) => current = *object,
                 Some(Node::DereferenceExpression { target, .. }) => current = *target,
-                Some(Node::PrefixExpression { operator, right, .. })
-                    if self.pool_str(*operator) == "*" =>
-                {
-                    current = *right
-                }
+                Some(Node::PrefixExpression {
+                    operator, right, ..
+                }) if self.pool_str(*operator) == "*" => current = *right,
                 Some(Node::IndexExpression { left, .. }) => current = *left,
                 _ => return false,
             }
@@ -8021,9 +8179,7 @@ impl SemanticArena {
             // recursion above). Measured: applying the unwrap there compared the
             // pointee with a reference and turned 12 real mismatches into 41
             // invented ones.
-            if !matches!(actual, ArenaTypeKind::Ref(..))
-                && self.is_autoref_place(arena, arg)
-            {
+            if !matches!(actual, ArenaTypeKind::Ref(..)) && self.is_autoref_place(arena, arg) {
                 let inner = self
                     .types
                     .get(inner_tid.0)
@@ -8099,11 +8255,9 @@ impl SemanticArena {
                 Some(Node::Identifier { .. }) => return Some(current),
                 Some(Node::FieldAccess { object, .. }) => current = *object,
                 Some(Node::DereferenceExpression { target, .. }) => current = *target,
-                Some(Node::PrefixExpression { operator, right, .. })
-                    if self.pool_str(*operator) == "*" =>
-                {
-                    current = *right
-                }
+                Some(Node::PrefixExpression {
+                    operator, right, ..
+                }) if self.pool_str(*operator) == "*" => current = *right,
                 Some(Node::IndexExpression { left, .. }) => current = *left,
                 _ => return None,
             }
@@ -8610,7 +8764,8 @@ impl ArenaVisitor for SemanticArena {
                             // axis above cannot express this because the concrete
                             // side has no typevar to equate.
                             for (param_node, other_node) in [(*left, *right), (*right, *left)] {
-                                let Node::Identifier { name: pn, .. } = arena.get(param_node) else {
+                                let Node::Identifier { name: pn, .. } = arena.get(param_node)
+                                else {
                                     continue;
                                 };
                                 let Some(&vid) = param_map.get(pn) else {
@@ -8624,12 +8779,8 @@ impl ArenaVisitor for SemanticArena {
                                     // `+` is the only concat-capable operator in
                                     // the operator set here (mirrors the arena
                                     // walk's Str+Str exemption).
-                                    ArenaTypeKind::Str if op == "+" => {
-                                        Some(InferredBinding::Str)
-                                    }
-                                    kind if kind.is_numeric() => {
-                                        Some(InferredBinding::Numeric)
-                                    }
+                                    ArenaTypeKind::Str if op == "+" => Some(InferredBinding::Str),
+                                    kind if kind.is_numeric() => Some(InferredBinding::Numeric),
                                     _ => None,
                                 };
                                 if let Some(shape) = shape {
@@ -10480,6 +10631,69 @@ impl ArenaVisitor for SemanticArena {
             })
             .collect();
 
+        if let Node::Identifier { name, .. } = arena.get(function) {
+            let callee = self.pool_str(*name).to_string();
+            let normalized = crate::trait_checker::normalize_arabic_name(&callee).to_lowercase();
+            if matches!(
+                normalized.as_str(),
+                "مصفوفة_أزل"
+                    | "مصفوفة_ازل"
+                    | "مصفوفه_ازل"
+                    | "مصفوفة_أدرج"
+                    | "مصفوفة_ادرج"
+                    | "مصفوفه_ادرج"
+            ) {
+                let expected_args = if matches!(
+                    normalized.as_str(),
+                    "مصفوفة_أزل" | "مصفوفة_ازل" | "مصفوفه_ازل"
+                ) {
+                    2
+                } else {
+                    3
+                };
+                let numeric_array = match arg_types.first() {
+                    Some(ArenaTypeKind::Array(element, _)) => {
+                        matches!(self.types.get(element.0), Some(ArenaTypeKind::Number))
+                    }
+                    _ => false,
+                };
+                let numeric_arguments = arg_types
+                    .iter()
+                    .skip(1)
+                    .all(|ty| matches!(ty, ArenaTypeKind::Number));
+                if arg_types.len() != expected_args || !numeric_array || !numeric_arguments {
+                    self.error(
+                        format!(
+                            "الدالة '{}' تتطلب مصفوفة<عدد> أحادية البعد، وفهرساً وقيمة من النوع عدد؛ النوع أو عدد المعاملات الممرر غير صالح",
+                            callee
+                        ),
+                        Some(id),
+                    );
+                }
+            }
+            if crate::builtin_registry::is_numeric_move_append(&callee) {
+                let direct_arguments = arguments.len() == 2
+                    && arguments
+                        .iter()
+                        .all(|arg| matches!(arena.get(*arg), Node::Identifier { .. }));
+                let numeric_array = matches!(
+                    arg_types.first(),
+                    Some(ArenaTypeKind::Array(element, _))
+                        if matches!(self.types.get(element.0), Some(ArenaTypeKind::Number))
+                );
+                let numeric_source = matches!(arg_types.get(1), Some(ArenaTypeKind::Number));
+                if !direct_arguments || !numeric_array || !numeric_source {
+                    self.error(
+                        format!(
+                            "الدالة '{}' تتطلب معرفين محليين مباشرين: مصفوفة<عدد> ثم قيمة عدد",
+                            callee
+                        ),
+                        Some(id),
+                    );
+                }
+            }
+        }
+
         // Debt-002 raw element access. Runs here — before the callee's declared
         // type is consulted — because the access is decided by the name, and an
         // unregistered callee kind must not exempt it. See
@@ -10625,9 +10839,9 @@ impl ArenaVisitor for SemanticArena {
                             .collect();
 
                         let mut invalid_explicit_type = explicit_kinds.len() != expected
-                            || explicit_kinds
-                                .iter()
-                                .any(|kind| matches!(kind, ArenaTypeKind::Unknown | ArenaTypeKind::Void));
+                            || explicit_kinds.iter().any(|kind| {
+                                matches!(kind, ArenaTypeKind::Unknown | ArenaTypeKind::Void)
+                            });
 
                         if invalid_explicit_type {
                             self.error(
@@ -10639,11 +10853,8 @@ impl ArenaVisitor for SemanticArena {
                             );
                         }
 
-                        let declaration_ids = self
-                            .symbol_decls
-                            .get(fn_name)
-                            .cloned()
-                            .unwrap_or_default();
+                        let declaration_ids =
+                            self.symbol_decls.get(fn_name).cloned().unwrap_or_default();
                         for declaration_id in declaration_ids {
                             let declaration = &self.declarations[declaration_id.0];
                             if declaration.kind != DeclarationKind::Function {
@@ -10722,27 +10933,20 @@ impl ArenaVisitor for SemanticArena {
                             // expression. Nested generic calls depend on this
                             // fact: without it, an outer inferred call sees
                             // Unknown instead of the inner call's concrete T.
-                            let declaration_ids = self
-                                .symbol_decls
-                                .get(fn_name)
-                                .cloned()
-                                .unwrap_or_default();
+                            let declaration_ids =
+                                self.symbol_decls.get(fn_name).cloned().unwrap_or_default();
                             for declaration_id in declaration_ids {
                                 let declaration = &self.declarations[declaration_id.0];
                                 if declaration.kind != DeclarationKind::Function {
                                     continue;
                                 }
                                 if let Node::FunctionDeclaration {
-                                    return_type,
-                                    body,
-                                    ..
+                                    return_type, body, ..
                                 } = arena.get(declaration.node)
                                 {
                                     let return_kind = if let Some(return_node) = return_type {
-                                        self.node_types
-                                            .get(return_node)
-                                            .cloned()
-                                            .and_then(|kind| match kind {
+                                        self.node_types.get(return_node).cloned().and_then(|kind| {
+                                            match kind {
                                                 ArenaTypeKind::TypeVar(var_id) => {
                                                     substitutions.get(&var_id).cloned()
                                                 }
@@ -10752,7 +10956,8 @@ impl ArenaVisitor for SemanticArena {
                                                     Some(other)
                                                 }
                                                 _ => None,
-                                            })
+                                            }
+                                        })
                                     } else if self.node_scopes.contains_key(body) {
                                         // An omitted return annotation is inferred from the
                                         // already-visited body. A body with no value result is
@@ -10833,17 +11038,11 @@ impl ArenaVisitor for SemanticArena {
                         // is meaningless, so no instance may be produced.
                         let mut annotated_param_mismatch: Option<(String, String, String)> = None;
                         if value_arity_overflow {
-                            annotated_param_mismatch = Some((
-                                String::new(),
-                                String::new(),
-                                String::new(),
-                            ));
+                            annotated_param_mismatch =
+                                Some((String::new(), String::new(), String::new()));
                         } else {
-                            let declaration_ids = self
-                                .symbol_decls
-                                .get(fn_name)
-                                .cloned()
-                                .unwrap_or_default();
+                            let declaration_ids =
+                                self.symbol_decls.get(fn_name).cloned().unwrap_or_default();
                             for declaration_id in declaration_ids {
                                 let declaration = &self.declarations[declaration_id.0];
                                 if declaration.kind != DeclarationKind::Function {
@@ -10915,7 +11114,8 @@ impl ArenaVisitor for SemanticArena {
                                     Some(id),
                                 );
                             }
-                        } else if param_map.len() + deferred < expected || has_invalid_mapping_value {
+                        } else if param_map.len() + deferred < expected || has_invalid_mapping_value
+                        {
                             self.generic_soundness_failed = true;
                             let msg = format!(
                                 "لا يمكن استنتاج جميع المعاملات العامة للدالة '{}' — مطلوب {} لكن تم استنتاج {}",
@@ -10974,17 +11174,15 @@ impl ArenaVisitor for SemanticArena {
                             // diagnosed as تعارض, never instantiated.
                             if !violates_constraint {
                                 if let Some(bindings) = self.inferred_bindings.get(&fn_name_str) {
-                                    if let Some(infos) = self.generic_functions.get(&fn_name_str)
-                                    {
+                                    if let Some(infos) = self.generic_functions.get(&fn_name_str) {
                                         for (vid, shape) in bindings {
                                             let Some(info) =
                                                 infos.iter().find(|i| &i.type_var == vid)
                                             else {
                                                 continue;
                                             };
-                                            let Some((_, at)) = param_map
-                                                .iter()
-                                                .find(|(n, _)| n == &info.name)
+                                            let Some((_, at)) =
+                                                param_map.iter().find(|(n, _)| n == &info.name)
                                             else {
                                                 continue;
                                             };
@@ -10998,10 +11196,9 @@ impl ArenaVisitor for SemanticArena {
                                                         | "عائم32"
                                                         | "عائم64"
                                                 ),
-                                                InferredBinding::Str => matches!(
-                                                    at.as_str(),
-                                                    "نص" | "Str" | "String"
-                                                ),
+                                                InferredBinding::Str => {
+                                                    matches!(at.as_str(), "نص" | "Str" | "String")
+                                                }
                                             };
                                             if !accepts {
                                                 let expected = match shape {
@@ -11029,10 +11226,7 @@ impl ArenaVisitor for SemanticArena {
                                     id,
                                 );
                                 self.propagate_generic_call_return_type(
-                                    arena,
-                                    *fn_name,
-                                    id,
-                                    &param_map,
+                                    arena, *fn_name, id, &param_map,
                                 );
                                 // E17 P5/AC-5: propagate solved return type to the call node
                                 // so `متغير ن: نص = جمع(10,20)` can be diagnosed.
@@ -11116,7 +11310,11 @@ impl ArenaVisitor for SemanticArena {
                         (self.types.get(expected_tid.0).cloned(), arg_types.get(i))
                     {
                         self.check_call_argument_compatible(
-                            arena, &expected, actual, arguments[i], true,
+                            arena,
+                            &expected,
+                            actual,
+                            arguments[i],
+                            true,
                         );
                     }
                 }
@@ -11921,10 +12119,9 @@ impl ArenaVisitor for SemanticArena {
                 // `Ready` type may answer a component query (INV-17). Failing to accept
                 // the literal's fields here would invent a false reject.
                 let unfilled_placeholder = expected_fields.is_empty()
-                    && self
-                        .named_types
-                        .get(&name)
-                        .map_or(false, |tid| self.registration_state(*tid) != RegistrationState::Ready);
+                    && self.named_types.get(&name).map_or(false, |tid| {
+                        self.registration_state(*tid) != RegistrationState::Ready
+                    });
                 // The lenient path: an unfilled placeholder knows nothing about the
                 // program, so it may neither reject a field nor demand one. Type the
                 // literal from the only evidence available — the literal itself — and
@@ -12472,10 +12669,7 @@ mod tests {
 
         let resolver = TestResolver(&sm);
         let (arena, root) = crate::convert::convert_program_with_resolver(
-            &program,
-            &mut pool,
-            &mut spans,
-            &resolver,
+            &program, &mut pool, &mut spans, &resolver,
         );
         let mut sa = SemanticArena::new();
         sa.set_pool(pool);
@@ -12595,9 +12789,7 @@ mod tests {
                 .diagnostics
                 .iter()
                 .find(|d| d.message.contains(needle))
-                .unwrap_or_else(|| {
-                    panic!("no `{needle}` diagnostic: {:#?}", sa.diagnostics)
-                });
+                .unwrap_or_else(|| panic!("no `{needle}` diagnostic: {:#?}", sa.diagnostics));
             let node = d.node.expect("the diagnostic must carry a node");
             let sp = spans.get(crate::ast_arena::get_node_span(arena.get(node)));
             assert_eq!(

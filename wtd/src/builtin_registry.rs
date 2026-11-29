@@ -101,6 +101,18 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
             vec![ParamOwnership::MutBorrow, ParamOwnership::Move],
         ),
         (
+            "مصفوفه_اضف_نقل",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Move],
+        ),
+        (
+            "مصفوفة_اضف_نقل",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Move],
+        ),
+        (
+            "مصفوفة_أضف_نقل",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Move],
+        ),
+        (
             "مصفوفه_عين",
             vec![
                 ParamOwnership::MutBorrow,
@@ -110,6 +122,30 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         ),
         (
             "مصفوفة_عين",
+            vec![
+                ParamOwnership::MutBorrow,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        (
+            "مصفوفة_أزل",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Copy],
+        ),
+        (
+            "مصفوفه_ازل",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Copy],
+        ),
+        (
+            "مصفوفة_أدرج",
+            vec![
+                ParamOwnership::MutBorrow,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        (
+            "مصفوفه_ادرج",
             vec![
                 ParamOwnership::MutBorrow,
                 ParamOwnership::Copy,
@@ -131,8 +167,14 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         // (declared, A1.2); the element bounds are what B20 proves.
         // Spellings are listed in both the canonical (ة/أ) and lexer-folded
         // (ه/ا) forms because the signature lookup uses the folded name.
-        ("مصفوفة_ثنائية_جديدة", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
-        ("مصفوفه_ثنائيه_جديده", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        (
+            "مصفوفة_ثنائية_جديدة",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "مصفوفه_ثنائيه_جديده",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
         (
             "مصفوفة_ثنائية_عيّن",
             vec![
@@ -386,8 +428,14 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         ("رياضيات_ظل", vec![ParamOwnership::Copy]),
         ("رياضيات_جذر", vec![ParamOwnership::Copy]),
         ("رياضيات_مطلق", vec![ParamOwnership::Copy]),
-        ("رياضيات_اس", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
-        ("رياضيات_أس", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        (
+            "رياضيات_اس",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "رياضيات_أس",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
         ("رياضيات_ادني", vec![ParamOwnership::Copy]),
         ("رياضيات_أدنى", vec![ParamOwnership::Copy]),
         ("رياضيات_اقصي", vec![ParamOwnership::Copy]),
@@ -443,13 +491,21 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         "ذاكرة_امحح" | "ذاكره_امحح" => "void",
         "ذاكرة_قارن" | "ذاكره_قارن" => "boolean",
         "مصفوفه_اضف" | "مصفوفة_اضف" | "مصفوفة_أضف" => "array<number>",
+        "مصفوفه_اضف_نقل" | "مصفوفة_اضف_نقل" | "مصفوفة_أضف_نقل" => {
+            "void"
+        }
         "مصفوفه_احصل" | "مصفوفة_احصل" => "unknown",
         "مصفوفه_عين" | "مصفوفة_عين" => "void",
+        "مصفوفة_أزل" | "مصفوفه_ازل" | "مصفوفة_أدرج" | "مصفوفه_ادرج" => {
+            "void"
+        }
         // B20 (D67): the 2D surface's return types. The allocating entry point
         // yields the same opaque array handle spelling the 1D allocation uses,
         // so a 2D handle is typed like any other raw array handle; the readers
         // yield `number` and the mutators `void`.
-        "مصفوفة_ثنائية_جديدة" | "مصفوفه_ثنائيه_جديده" => "pointer",
+        "مصفوفة_ثنائية_جديدة" | "مصفوفه_ثنائيه_جديده" => {
+            "pointer"
+        }
         "مصفوفة_ثنائية_صفوف"
         | "مصفوفه_ثنائيه_صفوف"
         | "مصفوفة_ثنائية_أعمدة"
@@ -534,6 +590,10 @@ pub fn is_builtin(name: &str) -> bool {
     builtin_ownership_signatures()
         .iter()
         .any(|(n, _)| *n == name)
+}
+
+pub fn is_numeric_move_append(name: &str) -> bool {
+    crate::trait_checker::normalize_arabic_name(name).replace('أ', "ا") == "مصفوفة_اضف_نقل"
 }
 
 /// Parameter count for a builtin, if it is one.

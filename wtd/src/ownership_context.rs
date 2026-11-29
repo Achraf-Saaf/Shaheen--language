@@ -78,10 +78,14 @@ impl OwnershipDiagKind {
         {
             Self::BorrowConflict
         } else if message.contains("DanglingReference")
+            || message.contains("Dangling Reference")
             || message.contains("ReturnReferenceToLocal")
             || message.contains("UseOfDanglingReference")
             || message.contains("مرجع متدلي")
             || message.contains("مرجع معلّق")
+            || message.contains("مرجع معلق")
+            || message.contains("مرجع لمتغير محلي")
+            || message.contains("مؤشر معلق")
         {
             Self::DanglingReference
         } else if message.contains("UseOfUndeclaredVariable")

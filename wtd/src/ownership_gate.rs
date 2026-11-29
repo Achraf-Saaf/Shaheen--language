@@ -80,9 +80,9 @@ use crate::dataflow::GateStateSnapshot;
 use crate::detector_nll;
 use crate::intern::{Arena, NodeId, SpanTable, SymbolId};
 use crate::mir::{
-    instruction_read_places, operand_place, terminator_read_places, BlockId, BorrowOrigin, Constant,
-    ControlFlowGraph, DropId, InlineAsmOperand, Instruction, LocalId, Location, MirDropRecord,
-    MirFunction, MirMoveRecord, Operand, Place, Projection, Rvalue, Terminator,
+    instruction_read_places, operand_place, terminator_read_places, BlockId, BorrowOrigin,
+    Constant, ControlFlowGraph, DropId, InlineAsmOperand, Instruction, LocalId, Location,
+    MirDropRecord, MirFunction, MirMoveRecord, Operand, Place, Projection, Rvalue, Terminator,
 };
 use crate::mir_cfg::MirCfg;
 use crate::pass_manager::{AnalysisManager, Pass, PassContext, PassKind, PassResult, PassStats};
@@ -1002,7 +1002,10 @@ fn projected_container_mutator(symbol: &str) -> bool {
 /// B3F (#68 full, D20): the only growth primitives whose effect on the slot
 /// buffer is capacity/length growth (never element destruction).
 fn projected_growth_symbol(symbol: &str) -> bool {
-    matches!(symbol, "shahin_array_push" | "shahin_array_push_move" | "shahin_array_grow")
+    matches!(
+        symbol,
+        "shahin_array_push" | "shahin_array_push_move" | "shahin_array_grow"
+    )
 }
 
 /// B3G (D24'): `insert_at` appends one slot, so the allocation length of
@@ -1030,7 +1033,11 @@ fn projected_handle_stable_growth(
     if !projected_growth_symbol(symbol) {
         return false;
     }
-    let arity = if symbol == "shahin_array_push_move" { 3 } else { 2 };
+    let arity = if symbol == "shahin_array_push_move" {
+        3
+    } else {
+        2
+    };
     let Some(container) = operand_place(&fact.container) else {
         return false;
     };
@@ -1218,7 +1225,11 @@ fn projected_field_path_in_slice(path: &[Projection]) -> bool {
         [Projection::Field(_)]
             | [Projection::Deref, Projection::Field(_)]
             | [Projection::Field(_), Projection::Field(_)]
-            | [Projection::Deref, Projection::Field(_), Projection::Field(_)]
+            | [
+                Projection::Deref,
+                Projection::Field(_),
+                Projection::Field(_)
+            ]
     )
 }
 
@@ -1283,7 +1294,11 @@ fn projected_resolve_store(
 
 /// All forward blocks after the producer, stopping at the first store.
 /// This bounded shadow slice does not prove loop-carried provenance.
-fn projected_window_between(cfg: &MirCfg, from: BlockId, to: BlockId) -> Result<Vec<BlockId>, String> {
+fn projected_window_between(
+    cfg: &MirCfg,
+    from: BlockId,
+    to: BlockId,
+) -> Result<Vec<BlockId>, String> {
     let mut visited = HashSet::new();
     let mut queue = VecDeque::from([from]);
     while let Some(block) = queue.pop_front() {
@@ -1491,15 +1506,16 @@ fn projected_validate_fact(
         };
         for (statement, instruction) in block.instructions.iter().take(limit).enumerate() {
             let is_final_store = (block_id, statement) == site;
-            if !is_final_store && projected_instruction_writes_local(instruction, fact.handle_local) {
+            if !is_final_store && projected_instruction_writes_local(instruction, fact.handle_local)
+            {
                 return Err(format!("handle-written-in-window:{block_id}:{statement}").into());
             }
             if projected_instruction_writes_local(instruction, container.local()) {
-                return Err(format!(
-                    "container-written-in-window:{block_id}:{statement}"
-                ).into());
+                return Err(format!("container-written-in-window:{block_id}:{statement}").into());
             }
-            if index_local.is_some_and(|local| projected_instruction_writes_local(instruction, local)) {
+            if index_local
+                .is_some_and(|local| projected_instruction_writes_local(instruction, local))
+            {
                 return Err(format!("index-written-in-window:{block_id}:{statement}").into());
             }
             if let Instruction::Drop(place, _) = instruction {
@@ -1533,16 +1549,14 @@ fn projected_validate_fact(
                     return Err(format!("handle-use-outside-slice:{block_id}:{statement}").into());
                 }
                 if reads.iter().any(|place| place.local() == container.local()) {
-                    return Err(format!(
-                        "container-alias-outside-slice:{block_id}:{statement}"
-                    ).into());
+                    return Err(
+                        format!("container-alias-outside-slice:{block_id}:{statement}").into(),
+                    );
                 }
                 // Unknown alias writes need an alias/effect model, not an
                 // optimistic inference from different local numbers.
                 if !is_final_store && !place.is_simple() {
-                    return Err(format!(
-                        "projected-write-in-window:{block_id}:{statement}"
-                    ).into());
+                    return Err(format!("projected-write-in-window:{block_id}:{statement}").into());
                 }
             }
         }
@@ -1571,7 +1585,9 @@ fn projected_validate_fact(
                         || index_local == Some(place.local())
                         || !place.is_simple()
                     {
-                        return Err(format!("identity-written-in-window:{block_id}:terminal").into());
+                        return Err(
+                            format!("identity-written-in-window:{block_id}:terminal").into()
+                        );
                     }
                 }
                 // B3 (#68, D10): a free of the EXACT container place inside the
@@ -1746,13 +1762,15 @@ fn array_release_later_use(
             }
         }
         let mentions_released = match &block.terminator {
-            Terminator::SwitchInt { discr, .. } => operand_place(discr)
-                .is_some_and(|place| invalid.contains(&place.local())),
+            Terminator::SwitchInt { discr, .. } => {
+                operand_place(discr).is_some_and(|place| invalid.contains(&place.local()))
+            }
             Terminator::Call { func, args, .. } | Terminator::TailCall { func, args } => {
                 operand_place(func).is_some_and(|place| invalid.contains(&place.local()))
-                    || args.iter().filter_map(operand_place).any(|place| {
-                        invalid.contains(&place.local())
-                    })
+                    || args
+                        .iter()
+                        .filter_map(operand_place)
+                        .any(|place| invalid.contains(&place.local()))
             }
             Terminator::Return { value } => value
                 .as_ref()
@@ -1842,7 +1860,6 @@ fn projected_derived_sites(func: &MirFunction) -> Vec<(BlockId, usize)> {
     sites
 }
 
-
 pub fn projected_store_shadow_report(mir_functions: &[MirFunction]) -> String {
     let mut output = String::new();
     let mut total_facts = 0usize;
@@ -1862,7 +1879,10 @@ pub fn projected_store_shadow_report(mir_functions: &[MirFunction]) -> String {
         let mut validated = 0usize;
         let mut unavailable = 0usize;
         let mut recorded = HashMap::new();
-        let resolved: Vec<_> = facts.iter().map(|fact| projected_resolve_store(func, fact)).collect();
+        let resolved: Vec<_> = facts
+            .iter()
+            .map(|fact| projected_resolve_store(func, fact))
+            .collect();
         let orphan_facts = resolved.iter().filter(|result| result.is_err()).count();
         for site in resolved.iter().filter_map(|result| result.as_ref().ok()) {
             *recorded.entry(*site).or_insert(0usize) += 1;
@@ -2398,6 +2418,1002 @@ fn anchor_reachability(
     } else {
         AnchorReach::Unreachable
     }
+}
+
+fn numeric_move_operand_is_alias(op: &Operand, aliases: &HashSet<LocalId>) -> bool {
+    match op {
+        Operand::Copy(_, place) | Operand::Move(_, place) => aliases.contains(&place.local()),
+        Operand::Constant(_, _) => false,
+    }
+}
+
+fn numeric_move_type_carries_alias(
+    ty: TypeId,
+    reference_types: &HashSet<usize>,
+    aggregate_types: &HashSet<usize>,
+    pointer_types: &HashSet<usize>,
+) -> bool {
+    reference_types.contains(&ty.0)
+        || aggregate_types.contains(&ty.0)
+        || pointer_types.contains(&ty.0)
+}
+
+fn numeric_move_operand_type(op: &Operand) -> Option<TypeId> {
+    match op {
+        Operand::Copy(ty, _) | Operand::Move(ty, _) => Some(*ty),
+        Operand::Constant(_, _) => None,
+    }
+}
+
+fn numeric_move_place_type(func: &MirFunction, place: &Place) -> Option<usize> {
+    let mut ty = func.locals.get(place.local()).map(|decl| decl.ty.0);
+    for projection in place.projection() {
+        match projection {
+            Projection::Field(field) => {
+                ty = Some(func.struct_layouts.get(&ty?)?.get(*field as usize)?.1);
+            }
+            Projection::Deref => return ty,
+            _ => return None,
+        }
+    }
+    ty
+}
+
+fn numeric_move_struct_construct_layout<'a>(
+    func: &'a MirFunction,
+    destination: &Place,
+    result_ty: TypeId,
+    fields: &[(String, Operand)],
+) -> Option<(usize, &'a [(String, usize)])> {
+    if let Some(layout) = func.struct_layouts.get(&result_ty.0) {
+        return Some((result_ty.0, layout));
+    }
+    if let Some(ty) = numeric_move_place_type(func, destination) {
+        if let Some(layout) = func.struct_layouts.get(&ty) {
+            return Some((ty, layout));
+        }
+    }
+
+    // Shipping StructConstruct temporaries may carry TypeId(0), so resolve only an unambiguous field layout.
+
+    let mut candidates = func.struct_layouts.iter().filter_map(|(ty, layout)| {
+        if layout.len() != fields.len() {
+            return None;
+        }
+        let indices: Option<Vec<u32>> = fields
+            .iter()
+            .map(|(name, _)| {
+                layout
+                    .iter()
+                    .position(|(field_name, _)| field_name == name)
+                    .map(|index| index as u32)
+            })
+            .collect();
+        indices.map(|indices| (ty, layout, indices))
+    });
+    let (ty, layout, indices) = candidates.next()?;
+    if candidates.any(|(_, candidate, candidate_indices)| {
+        candidate != layout || candidate_indices != indices
+    }) {
+        return None;
+    }
+    Some((*ty, layout))
+}
+
+// Raw pointer kinds are absent from MIR; borrow coercions and dereference places
+// supply the operation-scoped evidence without reclassifying numeric values.
+fn numeric_move_pointer_types(
+    func: &MirFunction,
+    reference_types: &HashSet<usize>,
+) -> HashSet<usize> {
+    let mut pointer_types = HashSet::new();
+    for local in &func.pointer_params {
+        if let Some(decl) = func.locals.get(*local) {
+            pointer_types.insert(decl.ty.0);
+        }
+    }
+    for block in &func.blocks {
+        for instr in &block.instructions {
+            match instr {
+                Instruction::Assign(_, Rvalue::Dereference(_, place)) => {
+                    if let Some(ty) = numeric_move_place_type(func, place) {
+                        pointer_types.insert(ty);
+                    }
+                }
+                Instruction::Assign(destination, Rvalue::Borrow(_, _, _)) => {
+                    if let Some(ty) = numeric_move_place_type(func, destination) {
+                        pointer_types.insert(ty);
+                    }
+                }
+                Instruction::Assign(destination, Rvalue::Use(_, op) | Rvalue::Cast(_, op, _)) => {
+                    if numeric_move_operand_type(op)
+                        .is_some_and(|ty| reference_types.contains(&ty.0))
+                    {
+                        if let Some(ty) = numeric_move_place_type(func, destination) {
+                            pointer_types.insert(ty);
+                        }
+                    }
+                }
+                Instruction::Assign(
+                    destination,
+                    Rvalue::StructConstruct {
+                        result_ty, fields, ..
+                    },
+                ) => {
+                    let Some((_, layout)) =
+                        numeric_move_struct_construct_layout(func, destination, *result_ty, fields)
+                    else {
+                        continue;
+                    };
+                    for (name, op) in fields {
+                        if numeric_move_operand_type(op)
+                            .is_some_and(|ty| reference_types.contains(&ty.0))
+                        {
+                            if let Some((_, field_ty)) =
+                                layout.iter().find(|(field_name, _)| field_name == name)
+                            {
+                                pointer_types.insert(*field_ty);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    pointer_types
+}
+
+type NumericMoveFieldPath = (LocalId, Vec<u32>);
+
+#[derive(Clone, Default)]
+struct NumericMoveAliasState {
+    aliases: HashSet<LocalId>,
+    tainted_fields: HashSet<NumericMoveFieldPath>,
+    /// Exact targets for whole-local references/pointers and aggregate fields.
+    /// A target that two paths disagree on is dropped and the walk fails closed.
+    reference_targets: HashMap<LocalId, Place>,
+    field_reference_targets: HashMap<NumericMoveFieldPath, Place>,
+}
+
+fn numeric_move_reference_target<'a>(
+    state: &'a NumericMoveAliasState,
+    place: &Place,
+) -> Option<&'a Place> {
+    if place.is_simple() {
+        state.reference_targets.get(&place.local())
+    } else {
+        numeric_move_field_path(place).and_then(|path| state.field_reference_targets.get(&path))
+    }
+}
+
+fn numeric_move_field_path(place: &Place) -> Option<NumericMoveFieldPath> {
+    let mut fields = Vec::new();
+    for projection in place.projection() {
+        match projection {
+            Projection::Field(field) => fields.push(*field),
+            _ => return None,
+        }
+    }
+    Some((place.local(), fields))
+}
+
+fn numeric_move_places_overlap(left: &Place, right: &Place) -> bool {
+    let (Some((left_root, left_fields)), Some((right_root, right_fields))) = (
+        numeric_move_field_path(left),
+        numeric_move_field_path(right),
+    ) else {
+        return false;
+    };
+    left_root == right_root
+        && (left_fields.starts_with(&right_fields) || right_fields.starts_with(&left_fields))
+}
+
+fn numeric_move_assignment_clears(destination: &Place, target: &Place) -> bool {
+    let (Some((destination_root, destination_fields)), Some((target_root, target_fields))) = (
+        numeric_move_field_path(destination),
+        numeric_move_field_path(target),
+    ) else {
+        return false;
+    };
+    destination_root == target_root && target_fields.starts_with(&destination_fields)
+}
+
+fn numeric_move_target_used_after(func: &MirFunction, start: BlockId, target: &Place) -> bool {
+    let mut worklist = vec![start];
+    let mut visited = HashSet::new();
+    while let Some(block_id) = worklist.pop() {
+        if !visited.insert(block_id) {
+            continue;
+        }
+        let Some(block) = func.blocks.get(block_id) else {
+            continue;
+        };
+        let mut identity_cleared = false;
+        for instr in &block.instructions {
+            if instruction_read_places(func, instr)
+                .iter()
+                .any(|read| numeric_move_places_overlap(read, target))
+            {
+                return true;
+            }
+            let cleared = match instr {
+                Instruction::Assign(destination, _) => {
+                    numeric_move_assignment_clears(destination, target)
+                }
+                Instruction::StorageDead(local) => *local == target.local(),
+                Instruction::Drop(place, _) => place.is_simple() && place.local() == target.local(),
+                _ => false,
+            };
+            if cleared {
+                identity_cleared = true;
+                break;
+            }
+        }
+        if identity_cleared {
+            continue;
+        }
+        if terminator_read_places(&block.terminator)
+            .iter()
+            .any(|read| numeric_move_places_overlap(read, target))
+        {
+            return true;
+        }
+        if let Terminator::InlineAsm { operands, .. } = &block.terminator {
+            if operands.iter().any(|operand| match operand {
+                InlineAsmOperand::In { value, .. }
+                | InlineAsmOperand::InOut {
+                    in_value: value, ..
+                } => numeric_move_operand_place(value)
+                    .is_some_and(|read| numeric_move_places_overlap(read, target)),
+                _ => false,
+            }) {
+                return true;
+            }
+        }
+        for successor in crate::mir_cfg::terminator_targets(&block.terminator) {
+            let cleared = match &block.terminator {
+                Terminator::Call {
+                    destination: Some((destination, destination_block)),
+                    unwind,
+                    ..
+                } => {
+                    successor == *destination_block
+                        && *destination_block != *unwind
+                        && numeric_move_assignment_clears(destination, target)
+                }
+                Terminator::InlineAsm {
+                    operands,
+                    target: normal_target,
+                    unwind,
+                    ..
+                } => {
+                    successor == *normal_target
+                        && unwind != &Some(*normal_target)
+                        && operands.iter().any(|operand| match operand {
+                            InlineAsmOperand::Out {
+                                place: Some(destination),
+                                ..
+                            }
+                            | InlineAsmOperand::InOut {
+                                out_place: Some(destination),
+                                ..
+                            } => numeric_move_assignment_clears(destination, target),
+                            _ => false,
+                        })
+                }
+                _ => false,
+            };
+            if !cleared {
+                worklist.push(successor);
+            }
+        }
+    }
+    false
+}
+
+fn numeric_move_operand_place(op: &Operand) -> Option<&Place> {
+    match op {
+        Operand::Copy(_, place) | Operand::Move(_, place) => Some(place),
+        Operand::Constant(_, _) => None,
+    }
+}
+
+fn numeric_move_relative_tainted_fields(
+    path: &NumericMoveFieldPath,
+    tainted_fields: &HashSet<NumericMoveFieldPath>,
+) -> HashSet<Vec<u32>> {
+    let (root, prefix) = path;
+    tainted_fields
+        .iter()
+        .filter(|(field_root, field_path)| field_root == root && field_path.starts_with(prefix))
+        .map(|(_, field_path)| field_path[prefix.len()..].to_vec())
+        .collect()
+}
+
+fn numeric_move_operand_tainted_fields(
+    op: &Operand,
+    aliases: &HashSet<LocalId>,
+    tainted_fields: &HashSet<NumericMoveFieldPath>,
+) -> HashSet<Vec<u32>> {
+    let mut paths = numeric_move_operand_place(op)
+        .and_then(numeric_move_field_path)
+        .map(|path| numeric_move_relative_tainted_fields(&path, tainted_fields))
+        .unwrap_or_default();
+    if paths.is_empty() && numeric_move_operand_is_alias(op, aliases) {
+        paths.insert(Vec::new());
+    }
+    paths
+}
+
+fn numeric_move_operand_has_tainted_field(
+    op: &Operand,
+    tainted_fields: &HashSet<NumericMoveFieldPath>,
+) -> bool {
+    numeric_move_operand_place(op)
+        .and_then(numeric_move_field_path)
+        .is_some_and(|path| tainted_fields.contains(&path))
+}
+
+fn numeric_move_field_access_path(
+    func: &MirFunction,
+    object: &Operand,
+    field: &str,
+) -> Option<NumericMoveFieldPath> {
+    let place = numeric_move_operand_place(object)?;
+    let (root, mut fields) = numeric_move_field_path(place)?;
+    let object_ty = numeric_move_place_type(func, place)?;
+    let layout = func.struct_layouts.get(&object_ty)?;
+    let field_index = layout.iter().position(|(name, _)| name == field)? as u32;
+    fields.push(field_index);
+    Some((root, fields))
+}
+
+fn numeric_move_clear_assignment(state: &mut NumericMoveAliasState, place: &Place) {
+    let Some((root, fields)) = numeric_move_field_path(place) else {
+        return;
+    };
+    if fields.is_empty() {
+        state.aliases.remove(&root);
+        state.reference_targets.remove(&root);
+        state
+            .field_reference_targets
+            .retain(|(field_root, _), _| *field_root != root);
+        state
+            .tainted_fields
+            .retain(|(field_root, _)| *field_root != root);
+    } else {
+        state
+            .field_reference_targets
+            .retain(|(field_root, path), _| !(*field_root == root && path.starts_with(&fields)));
+        state
+            .tainted_fields
+            .retain(|(field_root, path)| !(*field_root == root && path.starts_with(&fields)));
+    }
+}
+
+fn numeric_move_insert_tainted_fields(
+    state: &mut NumericMoveAliasState,
+    place: &Place,
+    relative_paths: HashSet<Vec<u32>>,
+) {
+    let Some((root, destination)) = numeric_move_field_path(place) else {
+        return;
+    };
+    for relative in relative_paths {
+        if destination.is_empty() && relative.is_empty() {
+            state.aliases.insert(root);
+        } else {
+            let mut path = destination.clone();
+            path.extend(relative);
+            state.tainted_fields.insert((root, path));
+        }
+    }
+}
+
+fn propagate_numeric_move_alias_assignment(
+    state: &mut NumericMoveAliasState,
+    source: LocalId,
+    func: &MirFunction,
+    instr: &Instruction,
+    reference_types: &HashSet<usize>,
+    aggregate_types: &HashSet<usize>,
+    pointer_types: &HashSet<usize>,
+) -> bool {
+    let mut escaped_through_call = false;
+    match instr {
+        Instruction::StorageDead(local) => {
+            state.aliases.remove(local);
+            state.reference_targets.remove(local);
+            state.reference_targets.retain(|_, target| {
+                target.local() != *local
+                    && numeric_move_field_path(target)
+                        .map_or(true, |(target_root, _)| target_root != *local)
+            });
+            state.field_reference_targets.retain(|(root, _), target| {
+                *root != *local
+                    && target.local() != *local
+                    && numeric_move_field_path(target)
+                        .map_or(true, |(target_root, _)| target_root != *local)
+            });
+            state.tainted_fields.retain(|(root, _)| *root != *local);
+        }
+        Instruction::Drop(place, _) if place.is_simple() => {
+            let local = place.local();
+            state.aliases.remove(&local);
+            state.reference_targets.remove(&local);
+            state.reference_targets.retain(|_, target| {
+                target.local() != local
+                    && numeric_move_field_path(target)
+                        .map_or(true, |(target_root, _)| target_root != local)
+            });
+            state.field_reference_targets.retain(|(root, _), target| {
+                *root != local
+                    && target.local() != local
+                    && numeric_move_field_path(target)
+                        .map_or(true, |(target_root, _)| target_root != local)
+            });
+            state.tainted_fields.retain(|(root, _)| *root != local);
+        }
+        Instruction::Assign(place, rvalue) => {
+            let copied_reference_target = match rvalue {
+                Rvalue::Use(result_ty, op) | Rvalue::Cast(result_ty, op, _) => {
+                    numeric_move_type_carries_alias(
+                        *result_ty,
+                        reference_types,
+                        aggregate_types,
+                        pointer_types,
+                    )
+                    .then(|| {
+                        numeric_move_operand_place(op)
+                            .and_then(|source| numeric_move_reference_target(state, source))
+                            .cloned()
+                    })
+                    .flatten()
+                }
+                Rvalue::FieldAccess {
+                    result_ty,
+                    object,
+                    field,
+                    ..
+                } => numeric_move_type_carries_alias(
+                    *result_ty,
+                    reference_types,
+                    aggregate_types,
+                    pointer_types,
+                )
+                .then(|| {
+                    numeric_move_field_access_path(func, object, field)
+                        .and_then(|path| state.field_reference_targets.get(&path).cloned())
+                })
+                .flatten(),
+                _ => None,
+            };
+            let mut copied_field_targets = Vec::new();
+            if !place.is_simple() {
+                if let (Some(target), Some(path)) = (
+                    copied_reference_target.as_ref(),
+                    numeric_move_field_path(place),
+                ) {
+                    copied_field_targets.push((path, target.clone()));
+                }
+            }
+            if let Rvalue::StructConstruct {
+                result_ty,
+                fields: construct_fields,
+                ..
+            } = rvalue
+            {
+                if let (Some((_, layout)), Some((root, mut destination))) = (
+                    numeric_move_struct_construct_layout(func, place, *result_ty, construct_fields),
+                    numeric_move_field_path(place),
+                ) {
+                    for (name, op) in construct_fields {
+                        let Some(field_index) =
+                            layout.iter().position(|(field_name, _)| field_name == name)
+                        else {
+                            continue;
+                        };
+                        if let Some(target) = numeric_move_operand_place(op)
+                            .and_then(|source| numeric_move_reference_target(state, source))
+                        {
+                            destination.push(field_index as u32);
+                            copied_field_targets
+                                .push(((root, destination.clone()), target.clone()));
+                            destination.pop();
+                        }
+                    }
+                }
+            }
+            let mut tainted_paths = HashSet::new();
+            let carries_alias = match rvalue {
+                Rvalue::Borrow(_, _, borrowed) => {
+                    borrowed.local() == source || state.aliases.contains(&borrowed.local())
+                }
+                Rvalue::Use(_, op) | Rvalue::UnaryOp(_, _, op) | Rvalue::Cast(_, op, _) => {
+                    tainted_paths.extend(numeric_move_operand_tainted_fields(
+                        op,
+                        &state.aliases,
+                        &state.tainted_fields,
+                    ));
+                    numeric_move_operand_is_alias(op, &state.aliases)
+                }
+                Rvalue::BinaryOp(_, _, lhs, rhs) => {
+                    for op in [lhs, rhs] {
+                        tainted_paths.extend(numeric_move_operand_tainted_fields(
+                            op,
+                            &state.aliases,
+                            &state.tainted_fields,
+                        ));
+                    }
+                    numeric_move_operand_is_alias(lhs, &state.aliases)
+                        || numeric_move_operand_is_alias(rhs, &state.aliases)
+                }
+                Rvalue::FieldAccess {
+                    result_ty,
+                    object,
+                    field,
+                    ..
+                } => {
+                    if let Some(path) = numeric_move_field_access_path(func, object, field) {
+                        tainted_paths.extend(numeric_move_relative_tainted_fields(
+                            &path,
+                            &state.tainted_fields,
+                        ));
+                    }
+                    numeric_move_type_carries_alias(
+                        *result_ty,
+                        reference_types,
+                        aggregate_types,
+                        pointer_types,
+                    ) && numeric_move_operand_is_alias(object, &state.aliases)
+                }
+                Rvalue::StructConstruct {
+                    result_ty, fields, ..
+                } => {
+                    let mut carries_alias = false;
+                    if let Some((_, layout)) =
+                        numeric_move_struct_construct_layout(func, place, *result_ty, fields)
+                    {
+                        for (name, op) in fields {
+                            let relative_paths = numeric_move_operand_tainted_fields(
+                                op,
+                                &state.aliases,
+                                &state.tainted_fields,
+                            );
+                            if let Some(field_index) =
+                                layout.iter().position(|(field_name, _)| field_name == name)
+                            {
+                                for relative in relative_paths {
+                                    let mut path = vec![field_index as u32];
+                                    path.extend(relative);
+                                    tainted_paths.insert(path);
+                                }
+                            }
+                            carries_alias |= numeric_move_operand_is_alias(op, &state.aliases);
+                        }
+                    }
+                    carries_alias
+                }
+                Rvalue::Dereference(result_ty, place) => {
+                    // A read through a reference to a tainted target yields the
+                    // tainted bits again: the target's alias/field taint is
+                    // re-materialised into the destination local.
+                    let target = numeric_move_reference_target(state, place);
+                    let target_tainted = target.is_some_and(|target| {
+                        state.aliases.contains(&target.local())
+                            || numeric_move_field_path(target)
+                                .is_some_and(|path| state.tainted_fields.contains(&path))
+                    });
+                    let place_tainted = state.aliases.contains(&place.local())
+                        || numeric_move_field_path(place)
+                            .is_some_and(|path| state.tainted_fields.contains(&path));
+                    let unresolved_alias = target.is_none()
+                        && place_tainted
+                        && numeric_move_place_type(func, place).is_some_and(|ty| {
+                            reference_types.contains(&ty) || pointer_types.contains(&ty)
+                        });
+                    if target_tainted || unresolved_alias {
+                        tainted_paths.insert(Vec::new());
+                    }
+                    target_tainted
+                        || unresolved_alias
+                        || (numeric_move_type_carries_alias(
+                            *result_ty,
+                            reference_types,
+                            aggregate_types,
+                            pointer_types,
+                        ) && state.aliases.contains(&place.local()))
+                }
+                Rvalue::VirtualCall {
+                    receiver,
+                    vtable,
+                    args,
+                    ..
+                } => {
+                    for place in [receiver, vtable] {
+                        if let Some(path) = numeric_move_field_path(place) {
+                            if state.tainted_fields.contains(&path) {
+                                tainted_paths.insert(Vec::new());
+                            }
+                        }
+                    }
+                    for op in args {
+                        tainted_paths.extend(numeric_move_operand_tainted_fields(
+                            op,
+                            &state.aliases,
+                            &state.tainted_fields,
+                        ));
+                    }
+                    state.aliases.contains(&receiver.local())
+                        || state.aliases.contains(&vtable.local())
+                        || args
+                            .iter()
+                            .any(|op| numeric_move_operand_is_alias(op, &state.aliases))
+                }
+            };
+            // A store whose destination is not a pure field path writes through
+            // a reference/index into memory the alias walk cannot name. Tainted
+            // bits entering that memory are opaque, so the walk fails closed
+            // instead of pretending the value is still tracked.
+            let opaque_destination = place
+                .projection()
+                .iter()
+                .any(|projection| !matches!(projection, Projection::Field(_)));
+            if opaque_destination && (carries_alias || !tainted_paths.is_empty()) {
+                escaped_through_call = true;
+            }
+            numeric_move_clear_assignment(state, place);
+            if carries_alias {
+                state.aliases.insert(place.local());
+            }
+            numeric_move_insert_tainted_fields(state, place, tainted_paths);
+            if place.is_simple() {
+                if let Some(target) = copied_reference_target {
+                    state.reference_targets.insert(place.local(), target);
+                } else {
+                    match rvalue {
+                        Rvalue::Borrow(_, _, borrowed) => {
+                            state
+                                .reference_targets
+                                .insert(place.local(), borrowed.clone());
+                        }
+                        _ => {
+                            state.reference_targets.remove(&place.local());
+                        }
+                    }
+                }
+            }
+            for (path, target) in copied_field_targets {
+                state.field_reference_targets.insert(path, target);
+            }
+            escaped_through_call |= carries_alias && matches!(rvalue, Rvalue::VirtualCall { .. });
+        }
+        _ => {}
+    }
+    escaped_through_call
+}
+
+fn numeric_move_aliases_at(
+    func: &MirFunction,
+    source: LocalId,
+    loc: Location,
+) -> Option<(NumericMoveAliasState, bool)> {
+    let mut reference_types = HashSet::new();
+    let mut aggregate_types = HashSet::new();
+    for block in &func.blocks {
+        for instr in &block.instructions {
+            match instr {
+                Instruction::Assign(_, Rvalue::Borrow(ty, _, _)) => {
+                    reference_types.insert(ty.0);
+                }
+                Instruction::Assign(
+                    destination,
+                    Rvalue::StructConstruct {
+                        result_ty, fields, ..
+                    },
+                ) => {
+                    if let Some((ty, _)) =
+                        numeric_move_struct_construct_layout(func, destination, *result_ty, fields)
+                    {
+                        aggregate_types.insert(ty);
+                    }
+                }
+                Instruction::Assign(
+                    _,
+                    Rvalue::FieldAccess {
+                        object: Operand::Copy(ty, _) | Operand::Move(ty, _),
+                        ..
+                    },
+                ) => {
+                    aggregate_types.insert(ty.0);
+                }
+                _ => {}
+            }
+        }
+    }
+    let pointer_types = numeric_move_pointer_types(func, &reference_types);
+    let mut states = vec![NumericMoveAliasState::default(); func.blocks.len()];
+    let mut escaped = vec![false; func.blocks.len()];
+    let mut worklist = VecDeque::from([func.entry]);
+    let mut queued = HashSet::from([func.entry]);
+    let mut processed = HashSet::new();
+    while let Some(block_id) = worklist.pop_front() {
+        queued.remove(&block_id);
+        processed.insert(block_id);
+        let Some(block) = func.blocks.get(block_id) else {
+            continue;
+        };
+        let mut state = states[block_id].clone();
+        let mut escaped_through_call = escaped[block_id];
+        for instr in &block.instructions {
+            escaped_through_call |= propagate_numeric_move_alias_assignment(
+                &mut state,
+                source,
+                func,
+                instr,
+                &reference_types,
+                &aggregate_types,
+                &pointer_types,
+            );
+        }
+        if block_id != loc.block {
+            if let Terminator::Call { args, .. } = &block.terminator {
+                if args.iter().any(|op| {
+                    numeric_move_operand_is_alias(op, &state.aliases)
+                        || numeric_move_operand_has_tainted_field(op, &state.tainted_fields)
+                }) {
+                    // No callee summary proves where an escaping reference was stored.
+                    escaped_through_call = true;
+                }
+            }
+        }
+        if let Terminator::InlineAsm { operands, .. } = &block.terminator {
+            escaped_through_call |= operands.iter().any(|operand| match operand {
+                InlineAsmOperand::In { value, .. }
+                | InlineAsmOperand::InOut {
+                    in_value: value, ..
+                } => {
+                    numeric_move_operand_is_alias(value, &state.aliases)
+                        || numeric_move_operand_has_tainted_field(value, &state.tainted_fields)
+                }
+                _ => false,
+            });
+        }
+        for target in crate::mir_cfg::terminator_targets(&block.terminator) {
+            if target >= states.len() {
+                continue;
+            }
+            let mut state = state.clone();
+            if block_id != loc.block {
+                match &block.terminator {
+                    Terminator::Call {
+                        destination: Some((destination, destination_block)),
+                        unwind,
+                        ..
+                    } if *destination_block == target && *destination_block != *unwind => {
+                        numeric_move_clear_assignment(&mut state, destination);
+                    }
+                    Terminator::InlineAsm {
+                        operands,
+                        target: normal_target,
+                        unwind,
+                        ..
+                    } if *normal_target == target && unwind != &Some(*normal_target) => {
+                        for operand in operands {
+                            match operand {
+                                InlineAsmOperand::Out {
+                                    place: Some(destination),
+                                    ..
+                                }
+                                | InlineAsmOperand::InOut {
+                                    out_place: Some(destination),
+                                    ..
+                                } => {
+                                    numeric_move_clear_assignment(&mut state, destination);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let successor = &mut states[target];
+            let old_aliases_len = successor.aliases.len();
+            let old_fields_len = successor.tainted_fields.len();
+            let old_targets_len = successor.reference_targets.len();
+            let old_field_targets_len = successor.field_reference_targets.len();
+            successor.aliases.extend(state.aliases.iter().copied());
+            successor
+                .tainted_fields
+                .extend(state.tainted_fields.iter().cloned());
+            let mut divergent_reference = false;
+            for (local, reference_target) in &state.reference_targets {
+                match successor.reference_targets.get(local) {
+                    None => {
+                        successor
+                            .reference_targets
+                            .insert(*local, reference_target.clone());
+                    }
+                    Some(existing) if existing != reference_target => {
+                        // Two incoming paths disagree on the target: the walk
+                        // cannot name the pointee, so the exact-call exception
+                        // must fail closed rather than pick one.
+                        divergent_reference = true;
+                    }
+                    _ => {}
+                }
+            }
+            let missing_locals: Vec<LocalId> = successor
+                .reference_targets
+                .keys()
+                .copied()
+                .filter(|local| !state.reference_targets.contains_key(local))
+                .collect();
+            for local in missing_locals {
+                let target_place = Place::Local {
+                    local,
+                    projection: Vec::new(),
+                };
+                if numeric_move_target_used_after(func, target, &target_place) {
+                    divergent_reference = true;
+                } else {
+                    successor.reference_targets.remove(&local);
+                }
+            }
+            for (path, reference_target) in &state.field_reference_targets {
+                match successor.field_reference_targets.get(path) {
+                    None => {
+                        successor
+                            .field_reference_targets
+                            .insert(path.clone(), reference_target.clone());
+                    }
+                    Some(existing) if existing != reference_target => {
+                        divergent_reference = true;
+                    }
+                    _ => {}
+                }
+            }
+            let missing_fields: Vec<NumericMoveFieldPath> = successor
+                .field_reference_targets
+                .keys()
+                .cloned()
+                .filter(|path| !state.field_reference_targets.contains_key(path))
+                .collect();
+            for path in missing_fields {
+                let target_place = Place::Local {
+                    local: path.0,
+                    projection: path.1.iter().copied().map(Projection::Field).collect(),
+                };
+                if numeric_move_target_used_after(func, target, &target_place) {
+                    divergent_reference = true;
+                } else {
+                    successor.field_reference_targets.remove(&path);
+                }
+            }
+            let escape_changed = (escaped_through_call || divergent_reference) && !escaped[target];
+            escaped[target] |= escaped_through_call || divergent_reference;
+            if (successor.aliases.len() != old_aliases_len
+                || successor.tainted_fields.len() != old_fields_len
+                || successor.reference_targets.len() != old_targets_len
+                || successor.field_reference_targets.len() != old_field_targets_len
+                || escape_changed
+                || !processed.contains(&target))
+                && queued.insert(target)
+            {
+                worklist.push_back(target);
+            }
+        }
+    }
+    let block = func.blocks.get(loc.block)?;
+    let mut state = states[loc.block].clone();
+    let mut escaped_through_call = escaped[loc.block];
+    for instr in block.instructions.iter().take(loc.statement) {
+        escaped_through_call |= propagate_numeric_move_alias_assignment(
+            &mut state,
+            source,
+            func,
+            instr,
+            &reference_types,
+            &aggregate_types,
+            &pointer_types,
+        );
+    }
+    Some((state, escaped_through_call))
+}
+
+fn numeric_move_has_live_borrow_alias(func: &MirFunction, source: LocalId, loc: Location) -> bool {
+    let mut cfg = ControlFlowGraph::new(func.blocks.len());
+    for block in &func.blocks {
+        for target in crate::mir_cfg::terminator_targets(&block.terminator) {
+            if block.id < func.blocks.len() && target < func.blocks.len() {
+                cfg.add_edge(block.id, target);
+            }
+        }
+    }
+    let mut nll = crate::nll::NllAnalyzer::new();
+    nll.analyze(func, &cfg);
+    if nll.has_active_borrows_at(source, loc) {
+        return true;
+    }
+    let Some((state, escaped_through_call)) = numeric_move_aliases_at(func, source, loc) else {
+        return true;
+    };
+    if escaped_through_call {
+        return true;
+    }
+    // A Number can carry pointer bits, so source-local taint survives dead alias holders.
+    if state.aliases.contains(&source) {
+        return true;
+    }
+    state
+        .aliases
+        .iter()
+        .any(|alias| nll.is_live_out_at(*alias, loc.block).unwrap_or(true))
+        || state
+            .tainted_fields
+            .iter()
+            .any(|(root, _)| nll.is_live_out_at(*root, loc.block).unwrap_or(true))
+}
+
+fn is_exact_numeric_move_append_call(
+    func: &MirFunction,
+    loc: Location,
+    place: &Place,
+    record: &crate::mir::MirMoveRecord,
+    fact: &crate::semantic_arena::MoveFact,
+) -> bool {
+    if fact.kind != MoveTransferClass::CallArgument
+        || record.ty != fact.ty
+        || !place.is_simple()
+        || record.place != *place
+    {
+        return false;
+    }
+    let Some(block) = func.blocks.get(loc.block) else {
+        return false;
+    };
+    if loc.statement != block.instructions.len() {
+        return false;
+    }
+    let Terminator::Call {
+        func: callee,
+        args,
+        destination,
+        return_type,
+        ..
+    } = &block.terminator
+    else {
+        return false;
+    };
+    if !destination.is_none() || !return_type.is_some() || args.len() != 3 {
+        return false;
+    }
+    let Operand::Constant(_, Constant::String(symbol)) = callee else {
+        return false;
+    };
+    if symbol != "shahin_array_push_move" {
+        return false;
+    }
+    let Operand::Copy(_, array_place) = &args[0] else {
+        return false;
+    };
+    let Operand::Move(source_ty, source_place) = &args[1] else {
+        return false;
+    };
+    let Operand::Constant(_, Constant::Int(8)) = &args[2] else {
+        return false;
+    };
+    if !array_place.is_simple()
+        || !source_place.is_simple()
+        || source_place != place
+        || *source_ty != fact.ty
+        || array_place.local() == source_place.local()
+    {
+        return false;
+    }
+    !numeric_move_has_live_borrow_alias(func, source_place.local(), loc)
 }
 
 fn collect_emitted_moves(func: &MirFunction) -> Vec<(Location, Place)> {
@@ -6219,9 +7235,7 @@ impl OwnershipForward {
             borrow_place: &Place,
         ) -> bool {
             let known_projection_index = |projection: &Projection| match projection {
-                Projection::Index(local) => {
-                    known_local_integer(func, *local, &mut HashSet::new())
-                }
+                Projection::Index(local) => known_local_integer(func, *local, &mut HashSet::new()),
                 Projection::ConstantIndex {
                     offset,
                     from_end: false,
@@ -6237,15 +7251,14 @@ impl OwnershipForward {
             for (array, borrowed) in array_projection.iter().zip(borrow_projection) {
                 match (array, borrowed) {
                     (Projection::Field(a), Projection::Field(b)) if a != b => return false,
-                    (Projection::Downcast(a), Projection::Downcast(b)) if a != b => {
-                        return false
-                    }
-                    (Projection::Index(_) | Projection::ConstantIndex { .. },
-                     Projection::Index(_) | Projection::ConstantIndex { .. }) => {
+                    (Projection::Downcast(a), Projection::Downcast(b)) if a != b => return false,
+                    (
+                        Projection::Index(_) | Projection::ConstantIndex { .. },
+                        Projection::Index(_) | Projection::ConstantIndex { .. },
+                    ) => {
                         let array_index = known_projection_index(array);
                         let borrow_index = known_projection_index(borrowed);
-                        if let (Some(array_index), Some(borrow_index)) =
-                            (array_index, borrow_index)
+                        if let (Some(array_index), Some(borrow_index)) = (array_index, borrow_index)
                         {
                             if array_index != borrow_index {
                                 return false;
@@ -6260,7 +7273,10 @@ impl OwnershipForward {
 
             if borrow_projection.len() > array_projection.len() {
                 let borrowed = &borrow_projection[array_projection.len()];
-                if matches!(borrowed, Projection::Index(_) | Projection::ConstantIndex { .. }) {
+                if matches!(
+                    borrowed,
+                    Projection::Index(_) | Projection::ConstantIndex { .. }
+                ) {
                     let borrow_index = known_projection_index(borrowed);
                     if let (Some(store_index), Some(borrow_index)) = (store_index, borrow_index) {
                         return store_index == borrow_index;
@@ -6321,13 +7337,11 @@ impl OwnershipForward {
         ) -> Option<bool> {
             fn instruction_writes_holder(instruction: &Instruction, holder: LocalId) -> bool {
                 match instruction {
-                    Instruction::Assign(
-                        destination,
-                        Rvalue::Use(_, Operand::Copy(_, source)),
-                    ) if destination.is_simple()
-                        && destination.local() == holder
-                        && source.is_simple()
-                        && source.local() == holder =>
+                    Instruction::Assign(destination, Rvalue::Use(_, Operand::Copy(_, source)))
+                        if destination.is_simple()
+                            && destination.local() == holder
+                            && source.is_simple()
+                            && source.local() == holder =>
                     {
                         false
                     }
@@ -6670,13 +7684,7 @@ impl OwnershipForward {
                                 }
                                 Rvalue::BinaryOp(_, crate::mir::BinaryOp::Add, left, right)
                                     if unit_step(
-                                        func,
-                                        cfg,
-                                        block.id,
-                                        statement,
-                                        counter,
-                                        left,
-                                        right,
+                                        func, cfg, block.id, statement, counter, left, right,
                                     ) =>
                                 {
                                     stepped = true;
@@ -6760,8 +7768,7 @@ impl OwnershipForward {
                 if define_block != header.id {
                     continue;
                 }
-                let Some((upper, inclusive)) = comparison_upper(counter, *op, left, right)
-                else {
+                let Some((upper, inclusive)) = comparison_upper(counter, *op, left, right) else {
                     continue;
                 };
                 guards.push((header.id, *body, *otherwise, upper, inclusive));
@@ -6810,19 +7817,9 @@ impl OwnershipForward {
             None
         }
 
-        /// B18 (#68, Form 1 nested, D48-D51): the lineage of a Form-1 store
-        /// whose container is a descriptor borrowed from an outer array
-        /// (`م[ف][ك] = قيمة`, legacy lowering: `shahin_array_element_handle`
-        /// then `shahin_array_set` on the descriptor temporary).
-        ///
-        /// The record names the descriptor only; the outer container and outer
-        /// index live in the producer call. This resolver re-derives them from
-        /// the shipping MIR (never from a lowering hint) and fails closed with a
-        /// named reason for every missing link:
-        ///
-        /// `Ok(None)` = a direct whole-container store (unchanged path);
-        /// `Ok(Some(_))` = the outer face is proven; `Err(reason)` = nested but
-        /// unproven, which costs the fact its direct-store credit.
+        /// B18/B23 (#68, Form 1 nested): the lineage of a store whose container
+        /// is a descriptor borrowed from an outer array. One link is depth 2;
+        /// two links are depth 3. The vector is immediate-parent first.
         struct NestedLineage {
             outer: Place,
             outer_index: Operand,
@@ -6841,95 +7838,120 @@ impl OwnershipForward {
             store_block: BlockId,
             array_place: &Place,
             accessors: &HashSet<LocalId>,
-        ) -> Result<Option<NestedLineage>, &'static str> {
+        ) -> Result<Option<Vec<NestedLineage>>, &'static str> {
             if !array_place.is_simple() || !accessors.contains(&array_place.local()) {
                 return Ok(None);
             }
-            let base = array_place.local();
-            let mut handles: Vec<(BlockId, Vec<Operand>)> = Vec::new();
-            let mut other_definitions = 0usize;
-            for block in &func.blocks {
-                if let Terminator::Call {
-                    func: Operand::Constant(_, Constant::String(symbol)),
-                    args,
-                    destination: Some((place, _)),
-                    ..
-                } = &block.terminator
+            let mut current = array_place.clone();
+            let mut lineages = Vec::new();
+            let mut seen = HashSet::new();
+            loop {
+                let base = current.local();
+                if !seen.insert(base) {
+                    return Err("nested-lineage-cycle");
+                }
+                let mut handles: Vec<(BlockId, Vec<Operand>)> = Vec::new();
+                let mut other_definitions = 0usize;
+                for block in &func.blocks {
+                    if let Terminator::Call {
+                        func: Operand::Constant(_, Constant::String(symbol)),
+                        args,
+                        destination: Some((place, _)),
+                        ..
+                    } = &block.terminator
+                    {
+                        if place.is_simple() && place.local() == base {
+                            match symbol.as_str() {
+                                "shahin_array_element_handle" => {
+                                    handles.push((block.id, args.clone()))
+                                }
+                                "shahin_array_element_box" | "shahin_array_get" => {
+                                    other_definitions += 1
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    for instruction in &block.instructions {
+                        if let Instruction::Assign(destination, _) = instruction {
+                            if destination.is_simple() && destination.local() == base {
+                                other_definitions += 1;
+                            }
+                        }
+                    }
+                }
+                if handles.is_empty() {
+                    return Err(if other_definitions == 0 {
+                        "nested-lineage-missing"
+                    } else {
+                        "nested-base-not-handle"
+                    });
+                }
+                if handles.len() > 1 || other_definitions > 0 {
+                    return Err("nested-producer-ambiguous");
+                }
+                let (producer_block, args) = &handles[0];
+                if *producer_block == store_block
+                    || !block_dominates(cfg, *producer_block, store_block)
                 {
-                    if place.is_simple() && place.local() == base {
-                        match symbol.as_str() {
-                            "shahin_array_element_handle" => {
-                                handles.push((block.id, args.clone()))
-                            }
-                            "shahin_array_element_box" | "shahin_array_get" => {
-                                other_definitions += 1
-                            }
-                            _ => {}
-                        }
-                    }
+                    return Err("nested-producer-not-dominating");
                 }
-                for instruction in &block.instructions {
-                    if let Instruction::Assign(destination, _) = instruction {
-                        if destination.is_simple() && destination.local() == base {
-                            other_definitions += 1;
-                        }
-                    }
+                if args.len() != 2 {
+                    return Err("nested-lineage-malformed");
                 }
-            }
-            if handles.is_empty() {
-                return Err(if other_definitions == 0 {
-                    "nested-lineage-missing"
-                } else {
-                    "nested-base-not-handle"
-                });
-            }
-            if handles.len() > 1 || other_definitions > 0 {
-                return Err("nested-producer-ambiguous");
-            }
-            let (producer_block, args) = &handles[0];
-            if *producer_block == store_block || !block_dominates(cfg, *producer_block, store_block) {
-                return Err("nested-producer-not-dominating");
-            }
-            if args.len() != 2 {
-                return Err("nested-lineage-malformed");
-            }
-            let Some(Operand::Copy(_, outer)) = args.first() else {
-                return Err("nested-outer-not-simple");
-            };
-            if !outer.is_simple() {
-                return Err("nested-outer-not-simple");
-            }
-            if accessors.contains(&outer.local()) {
-                return Err("nested-depth-outside-slice");
-            }
-            let window = match projected_window_between(cfg, *producer_block, store_block) {
-                Ok(window) => window,
-                Err(_) => return Err("nested-window-outside-slice"),
-            };
-            let index_local = match args.get(1) {
-                Some(Operand::Copy(_, place)) if place.is_simple() => Some(place.local()),
-                _ => None,
-            };
-            for block_id in window {
-                let Some(block) = func.blocks.iter().find(|block| block.id == block_id) else {
-                    return Err("nested-window-outside-slice");
+                let Some(Operand::Copy(_, outer)) = args.first() else {
+                    return Err("nested-outer-not-simple");
                 };
-                for instruction in &block.instructions {
-                    // Only a VALUE write matters here: StorageLive/StorageDead
-                    // are lifetime markers of the same binding, not a new value
-                    // (the descriptor's StorageDead sits in the store block).
-                    if nested_value_writes_local(instruction, base) {
-                        return Err("nested-descriptor-written");
+                if !outer.is_simple() {
+                    return Err("nested-outer-not-simple");
+                }
+                let parent_is_accessor = accessors.contains(&outer.local());
+                if lineages.len() == 1 && parent_is_accessor {
+                    return Err("nested-depth-outside-slice");
+                }
+                let window = match projected_window_between(cfg, *producer_block, store_block) {
+                    Ok(window) => window,
+                    Err(_) => return Err("nested-window-outside-slice"),
+                };
+                let index_local = match args.get(1) {
+                    Some(Operand::Copy(_, place) | Operand::Move(_, place))
+                        if place.is_simple() =>
+                    {
+                        Some(place.local())
                     }
-                    if nested_value_writes_local(instruction, outer.local()) {
-                        return Err("nested-outer-written");
-                    }
-                    if index_local.is_some_and(|local| nested_value_writes_local(instruction, local)) {
-                        return Err("nested-index-written");
+                    _ => None,
+                };
+                for block_id in window {
+                    let Some(block) = func.blocks.iter().find(|block| block.id == block_id) else {
+                        return Err("nested-window-outside-slice");
+                    };
+                    for instruction in &block.instructions {
+                        // Only a VALUE write matters here: StorageLive/StorageDead
+                        // are lifetime markers of the same binding, not a new value
+                        // (the descriptor's StorageDead sits in the store block).
+                        if nested_value_writes_local(instruction, base) {
+                            return Err("nested-descriptor-written");
+                        }
+                        if nested_value_writes_local(instruction, outer.local()) {
+                            return Err("nested-outer-written");
+                        }
+                        if index_local
+                            .is_some_and(|local| nested_value_writes_local(instruction, local))
+                        {
+                            return Err("nested-index-written");
+                        }
                     }
                 }
+                lineages.push(NestedLineage {
+                    outer: outer.clone(),
+                    outer_index: args[1].clone(),
+                });
+                if !parent_is_accessor {
+                    break;
+                }
+                current = outer.clone();
             }
-            Ok(Some(NestedLineage { outer: outer.clone(), outer_index: args[1].clone() }))
+            Ok(Some(lineages))
         }
 
         /// B18 (D52): borrow overlap on the nested store's REAL face. The store
@@ -6949,9 +7971,11 @@ impl OwnershipForward {
                 Some(Projection::Index(local)) => {
                     known_local_integer(func, *local, &mut HashSet::new())
                 }
-                Some(Projection::ConstantIndex { offset, from_end: false, .. }) => {
-                    i64::try_from(*offset).ok()
-                }
+                Some(Projection::ConstantIndex {
+                    offset,
+                    from_end: false,
+                    ..
+                }) => i64::try_from(*offset).ok(),
                 Some(_) => return true,
                 None => return true,
             };
@@ -6959,6 +7983,46 @@ impl OwnershipForward {
                 (Some(store_index), Some(borrow_index)) => store_index == borrow_index,
                 _ => true,
             }
+        }
+
+        /// B23: compare every known index on the path from a matching ancestor
+        /// to the stored element; any known difference proves disjointness.
+        fn nested_path_borrow_overlaps(
+            func: &MirFunction,
+            lineages: &[NestedLineage],
+            store_index: Option<i64>,
+            borrow_place: &Place,
+        ) -> bool {
+            for (position, lineage) in lineages.iter().enumerate() {
+                if borrow_place.local() != lineage.outer.local() {
+                    continue;
+                }
+                let mut path = Vec::with_capacity(position + 2);
+                for face in lineages[..=position].iter().rev() {
+                    path.push(known_integer(func, &face.outer_index, &mut HashSet::new()));
+                }
+                path.push(store_index);
+                for (expected, borrowed) in path.iter().zip(borrow_place.projection()) {
+                    let actual = match borrowed {
+                        Projection::Index(local) => {
+                            known_local_integer(func, *local, &mut HashSet::new())
+                        }
+                        Projection::ConstantIndex {
+                            offset,
+                            from_end: false,
+                            ..
+                        } => i64::try_from(*offset).ok(),
+                        _ => return true,
+                    };
+                    if let (Some(expected), Some(actual)) = (*expected, actual) {
+                        if expected != actual {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+            false
         }
 
         /// Whether a terminator writes `local` without an `Instruction::Assign`
@@ -6969,17 +8033,17 @@ impl OwnershipForward {
                 Terminator::Call { destination, .. } => destination
                     .as_ref()
                     .is_some_and(|(place, _)| place.local() == local),
-                Terminator::InlineAsm { operands, .. } => operands.iter().any(|operand| {
-                    match operand {
-                        InlineAsmOperand::Out { place, .. } => place
-                            .as_ref()
-                            .is_some_and(|place| place.local() == local),
+                Terminator::InlineAsm { operands, .. } => {
+                    operands.iter().any(|operand| match operand {
+                        InlineAsmOperand::Out { place, .. } => {
+                            place.as_ref().is_some_and(|place| place.local() == local)
+                        }
                         InlineAsmOperand::InOut { out_place, .. } => out_place
                             .as_ref()
                             .is_some_and(|place| place.local() == local),
                         _ => false,
-                    }
-                }),
+                    })
+                }
                 _ => false,
             }
         }
@@ -7052,18 +8116,8 @@ impl OwnershipForward {
                     }
                     let result = match single_definition(func, local) {
                         Some((block, statement, Rvalue::Use(_, operand))) => {
-                            definition_precedes(
-                                cfg,
-                                (block, statement),
-                                (use_block, use_statement),
-                            ) && resolves_to_one(
-                                func,
-                                cfg,
-                                block,
-                                statement,
-                                operand,
-                                visiting,
-                            )
+                            definition_precedes(cfg, (block, statement), (use_block, use_statement))
+                                && resolves_to_one(func, cfg, block, statement, operand, visiting)
                         }
                         _ => false,
                     };
@@ -7090,11 +8144,7 @@ impl OwnershipForward {
             }
             let result = match single_definition(func, temp) {
                 Some((block, statement, value))
-                    if definition_precedes(
-                        cfg,
-                        (block, statement),
-                        (use_block, use_statement),
-                    ) =>
+                    if definition_precedes(cfg, (block, statement), (use_block, use_statement)) =>
                 {
                     match value {
                         Rvalue::BinaryOp(_, crate::mir::BinaryOp::Add, left, right) => {
@@ -7281,11 +8331,9 @@ impl OwnershipForward {
                 } => i64::try_from(*offset)
                     .map(ProjectedPathComponent::Index)
                     .unwrap_or(ProjectedPathComponent::Other),
-                Projection::Index(local) => {
-                    known_local_integer(func, *local, &mut HashSet::new())
-                        .map(ProjectedPathComponent::Index)
-                        .unwrap_or(ProjectedPathComponent::Other)
-                }
+                Projection::Index(local) => known_local_integer(func, *local, &mut HashSet::new())
+                    .map(ProjectedPathComponent::Index)
+                    .unwrap_or(ProjectedPathComponent::Other),
                 _ => ProjectedPathComponent::Other,
             }
         }
@@ -7380,6 +8428,7 @@ impl OwnershipForward {
         let mut nested_unavailable = 0usize;
         let mut nested_violations = 0usize;
         let mut nested_outer_unknown = 0usize;
+        let mut nested_middle_unknown = 0usize;
         let mut nested_inner_unknown = 0usize;
         let mut diagnostics = Vec::new();
 
@@ -7455,8 +8504,7 @@ impl OwnershipForward {
                 let Projection::Index(index_local) = &borrow.place.projection()[0] else {
                     continue;
                 };
-                let Some(index) =
-                    known_local_integer(func, *index_local, &mut HashSet::new())
+                let Some(index) = known_local_integer(func, *index_local, &mut HashSet::new())
                 else {
                     continue;
                 };
@@ -7634,9 +8682,11 @@ impl OwnershipForward {
                 };
                 let expected_symbols: &[&str] = match &fact.mutation {
                     crate::mir::MirElementMutation::Set(_) => &["shahin_array_set"],
-                    crate::mir::MirElementMutation::Structural => {
-                        &["shahin_array_push", "shahin_array_free"]
-                    }
+                    crate::mir::MirElementMutation::Structural => &[
+                        "shahin_array_push",
+                        "shahin_array_push_move",
+                        "shahin_array_free",
+                    ],
                 };
                 let actual_symbol = match &block.terminator {
                     Terminator::Call {
@@ -7650,31 +8700,32 @@ impl OwnershipForward {
                     continue;
                 }
                 let call_matches_fact = match (&fact.mutation, &block.terminator) {
-                    (
-                        crate::mir::MirElementMutation::Set(index),
-                        Terminator::Call { args, .. },
-                    ) => args.get(0).and_then(operand_place).as_ref() == Some(array_place)
-                        && args.get(1).is_some_and(|actual_index| {
-                            match (actual_index, index) {
-                                (
-                                    Operand::Copy(actual_ty, actual_place),
-                                    Operand::Copy(expected_ty, expected_place),
-                                )
-                                | (
-                                    Operand::Move(actual_ty, actual_place),
-                                    Operand::Move(expected_ty, expected_place),
-                                ) => actual_ty == expected_ty && actual_place == expected_place,
-                                (
-                                    Operand::Constant(actual_ty, Constant::Int(actual_value)),
-                                    Operand::Constant(expected_ty, Constant::Int(expected_value)),
-                                ) => actual_ty == expected_ty && actual_value == expected_value,
-                                _ => false,
-                            }
-                        }),
-                    (
-                        crate::mir::MirElementMutation::Structural,
-                        Terminator::Call { args, .. },
-                    ) => args.first().and_then(operand_place).as_ref() == Some(array_place),
+                    (crate::mir::MirElementMutation::Set(index), Terminator::Call { args, .. }) => {
+                        args.get(0).and_then(operand_place).as_ref() == Some(array_place)
+                            && args
+                                .get(1)
+                                .is_some_and(|actual_index| match (actual_index, index) {
+                                    (
+                                        Operand::Copy(actual_ty, actual_place),
+                                        Operand::Copy(expected_ty, expected_place),
+                                    )
+                                    | (
+                                        Operand::Move(actual_ty, actual_place),
+                                        Operand::Move(expected_ty, expected_place),
+                                    ) => actual_ty == expected_ty && actual_place == expected_place,
+                                    (
+                                        Operand::Constant(actual_ty, Constant::Int(actual_value)),
+                                        Operand::Constant(
+                                            expected_ty,
+                                            Constant::Int(expected_value),
+                                        ),
+                                    ) => actual_ty == expected_ty && actual_value == expected_value,
+                                    _ => false,
+                                })
+                    }
+                    (crate::mir::MirElementMutation::Structural, Terminator::Call { args, .. }) => {
+                        args.first().and_then(operand_place).as_ref() == Some(array_place)
+                    }
                     _ => false,
                 };
                 if !call_matches_fact {
@@ -7718,11 +8769,18 @@ impl OwnershipForward {
                 let mut nested_fact_borrow_conflict = false;
                 let mut nested_fact_gap = false;
                 let mut nested_outer_index = None;
-                if let Some(lineage) = &nested_lineage {
+                if let Some(lineages) = &nested_lineage {
                     nested_candidates += 1;
-                    let outer_index = known_integer(func, &lineage.outer_index, &mut HashSet::new());
-                    let outer_length =
-                        known_array_length(func, lineage.outer.local(), store.block, &mir_cfg, None);
+                    let lineage = lineages.last().expect("nested lineage is non-empty");
+                    let outer_index =
+                        known_integer(func, &lineage.outer_index, &mut HashSet::new());
+                    let outer_length = known_array_length(
+                        func,
+                        lineage.outer.local(),
+                        store.block,
+                        &mir_cfg,
+                        None,
+                    );
                     match (outer_index, outer_length) {
                         (Some(index), Some(length))
                             if index < 0
@@ -7756,7 +8814,8 @@ impl OwnershipForward {
                                 match outer_length {
                                     Some(length)
                                         if low < 0
-                                            || usize::try_from(high).map_or(true, |high| high >= length) =>
+                                            || usize::try_from(high)
+                                                .map_or(true, |high| high >= length) =>
                                     {
                                         nested_unavailable += 1;
                                         checked -= 1;
@@ -7784,6 +8843,82 @@ impl OwnershipForward {
                         }
                     }
                 }
+                if let Some(lineages) = &nested_lineage {
+                    if lineages.len() == 2 {
+                        let lineage = &lineages[0];
+                        let middle_index =
+                            known_integer(func, &lineage.outer_index, &mut HashSet::new());
+                        let middle_length = known_array_length(
+                            func,
+                            lineage.outer.local(),
+                            store.block,
+                            &mir_cfg,
+                            None,
+                        );
+                        match (middle_index, middle_length) {
+                            (Some(index), Some(length))
+                                if index < 0
+                                    || usize::try_from(index)
+                                        .map_or(true, |index| index >= length) =>
+                            {
+                                nested_fact_conflict = true;
+                                violations += 1;
+                                bounds_violations += 1;
+                                diagnostics.push(GateDiagnostic {
+                                    code: OGA_ELEMENT_OUT_OF_BOUNDS.to_string(),
+                                    message: format!(
+                                        "nested element store at {} uses middle index {} outside middle array length {}",
+                                        store.describe_ar(),
+                                        index,
+                                        length
+                                    ),
+                                    location: None,
+                                    provenance: None,
+                                });
+                            }
+                            (Some(_), Some(_)) => {}
+                            (Some(_), None) => nested_middle_unknown += 1,
+                            (None, _) => {
+                                if let Some((low, high)) = proven_loop_index_range(
+                                    func,
+                                    &mir_cfg,
+                                    &lineage.outer_index,
+                                    store.block,
+                                    block.instructions.len(),
+                                ) {
+                                    match middle_length {
+                                        Some(length)
+                                            if low < 0
+                                                || usize::try_from(high)
+                                                    .map_or(true, |high| high >= length) =>
+                                        {
+                                            nested_unavailable += 1;
+                                            checked -= 1;
+                                            gaps += 1;
+                                            diagnostics.push(GateDiagnostic {
+                                                code: OGA_ELEMENT_EVIDENCE_GAP.to_string(),
+                                                message: format!(
+                                                    "nested element store at {}: proven middle index range {}..={} is not proven within middle array length {}",
+                                                    store.describe_ar(),
+                                                    low,
+                                                    high,
+                                                    length
+                                                ),
+                                                location: None,
+                                                provenance: None,
+                                            });
+                                            continue;
+                                        }
+                                        Some(_) => {}
+                                        None => nested_middle_unknown += 1,
+                                    }
+                                } else {
+                                    nested_middle_unknown += 1;
+                                }
+                            }
+                        }
+                    }
+                }
                 let store_index = match &fact.mutation {
                     crate::mir::MirElementMutation::Set(index) => {
                         known_integer(func, index, &mut HashSet::new())
@@ -7804,14 +8939,10 @@ impl OwnershipForward {
                     // slice. It is REPORTED as unknown, never guessed.
                     nested_inner_unknown += 1;
                 }
-                if let (crate::mir::MirElementMutation::Set(_), Some(index), Some(length)) = (
-                    &fact.mutation,
-                    store_index,
-                    inner_length,
-                ) {
-                    if index < 0
-                        || usize::try_from(index).map_or(true, |index| index >= length)
-                    {
+                if let (crate::mir::MirElementMutation::Set(_), Some(index), Some(length)) =
+                    (&fact.mutation, store_index, inner_length)
+                {
+                    if index < 0 || usize::try_from(index).map_or(true, |index| index >= length) {
                         violations += 1;
                         bounds_violations += 1;
                         diagnostics.push(GateDiagnostic {
@@ -7828,10 +8959,25 @@ impl OwnershipForward {
                     }
                 }
                 for (borrow_id, borrow) in func.borrows.iter().enumerate() {
-                    let overlaps = store_overlaps_borrow(func, array_place, store_index, &borrow.place)
-                        || nested_lineage.as_ref().is_some_and(|lineage| {
-                            nested_borrow_overlaps(func, lineage, nested_outer_index, &borrow.place)
-                        });
+                    let overlaps =
+                        store_overlaps_borrow(func, array_place, store_index, &borrow.place)
+                            || nested_lineage.as_ref().is_some_and(|lineages| {
+                                if lineages.len() == 1 {
+                                    nested_borrow_overlaps(
+                                        func,
+                                        &lineages[0],
+                                        nested_outer_index,
+                                        &borrow.place,
+                                    )
+                                } else {
+                                    nested_path_borrow_overlaps(
+                                        func,
+                                        lineages,
+                                        store_index,
+                                        &borrow.place,
+                                    )
+                                }
+                            });
                     if !reachable.contains(&borrow.location.block) || !overlaps {
                         continue;
                     }
@@ -7841,10 +8987,9 @@ impl OwnershipForward {
                         .find(|candidate| candidate.id == borrow.location.block)
                         .and_then(|block| block.instructions.get(borrow.location.statement))
                         .and_then(|instruction| match instruction {
-                            Instruction::Assign(
-                                destination,
-                                Rvalue::Borrow(_, kind, place),
-                            ) if *place == borrow.place && *kind == borrow.kind => {
+                            Instruction::Assign(destination, Rvalue::Borrow(_, kind, place))
+                                if *place == borrow.place && *kind == borrow.kind =>
+                            {
                                 Some(destination.local())
                             }
                             _ => None,
@@ -7988,7 +9133,10 @@ impl OwnershipForward {
                         let element_destroyed =
                             reason.starts_with("element-destroyed-before-store");
                         let (code, what) = if element_destroyed {
-                            (OGA_ELEMENT_HANDLE_INVALIDATED, "an element handle destroyed")
+                            (
+                                OGA_ELEMENT_HANDLE_INVALIDATED,
+                                "an element handle destroyed",
+                            )
                         } else {
                             (OGA_ELEMENT_USE_AFTER_FREE, "a container freed")
                         };
@@ -8019,22 +9167,31 @@ impl OwnershipForward {
                 let index = match outcome.tracked_index {
                     Some(index) => ProjectedIndex::Constant(index),
                     None => match known_integer(func, &fact.index, &mut HashSet::new()) {
-                    Some(index) => ProjectedIndex::Constant(index),
-                    // B1b (#21, D14-D17): a loop counter with a constant bound
-                    // is proven by induction; every other dynamic index stays
-                    // fail-closed with the B1 reason text unchanged.
-                    None => match proven_loop_index_range(func, &mir_cfg, &fact.index, site.0, site.1) {
-                        Some((low, high)) => ProjectedIndex::Range(low, high),
-                        None => {
-                            form2_unavailable += 1;
-                            gaps += 1;
-                            gap(
-                                &mut diagnostics,
-                                format!("element index is not proven (operand {:?})", fact.index),
-                            );
-                            continue;
-                        }
-                    },
+                        Some(index) => ProjectedIndex::Constant(index),
+                        // B1b (#21, D14-D17): a loop counter with a constant bound
+                        // is proven by induction; every other dynamic index stays
+                        // fail-closed with the B1 reason text unchanged.
+                        None => match proven_loop_index_range(
+                            func,
+                            &mir_cfg,
+                            &fact.index,
+                            site.0,
+                            site.1,
+                        ) {
+                            Some((low, high)) => ProjectedIndex::Range(low, high),
+                            None => {
+                                form2_unavailable += 1;
+                                gaps += 1;
+                                gap(
+                                    &mut diagnostics,
+                                    format!(
+                                        "element index is not proven (operand {:?})",
+                                        fact.index
+                                    ),
+                                );
+                                continue;
+                            }
+                        },
                     },
                 };
                 let Some(length) =
@@ -8050,8 +9207,7 @@ impl OwnershipForward {
                 };
                 match index {
                     ProjectedIndex::Constant(index) => {
-                        if index < 0
-                            || usize::try_from(index).map_or(true, |index| index >= length)
+                        if index < 0 || usize::try_from(index).map_or(true, |index| index >= length)
                         {
                             violations += 1;
                             bounds_violations += 1;
@@ -8131,17 +9287,15 @@ impl OwnershipForward {
                         .find(|candidate| candidate.id == borrow.location.block)
                         .and_then(|block| block.instructions.get(borrow.location.statement))
                         .and_then(|instruction| match instruction {
-                            Instruction::Assign(
-                                destination,
-                                Rvalue::Borrow(_, kind, place),
-                            ) if *place == borrow.place && *kind == borrow.kind => {
+                            Instruction::Assign(destination, Rvalue::Borrow(_, kind, place))
+                                if *place == borrow.place && *kind == borrow.kind =>
+                            {
                                 Some(destination.local())
                             }
                             _ => None,
                         });
                     let Some(borrow_holder) = borrow_holder else {
-                        uncertain
-                            .get_or_insert_with(|| format!("borrow of {:?}", borrow.place));
+                        uncertain.get_or_insert_with(|| format!("borrow of {:?}", borrow.place));
                         continue;
                     };
                     let store = Location {
@@ -8211,8 +9365,7 @@ impl OwnershipForward {
                 // which carries NO identity record is an applicable Form-2
                 // candidate with no evidence (B22 / §4.5.3): the lowering
                 // record itself is the missing link.
-                let covered: HashSet<(BlockId, usize)> =
-                    recorded.keys().copied().collect();
+                let covered: HashSet<(BlockId, usize)> = recorded.keys().copied().collect();
                 for derived in projected_derived_sites(func) {
                     if covered.contains(&derived) {
                         continue;
@@ -8299,9 +9452,7 @@ impl OwnershipForward {
                         .blocks
                         .iter()
                         .find(|candidate| candidate.id == borrow.location.block)
-                        .and_then(|candidate| {
-                            candidate.instructions.get(borrow.location.statement)
-                        })
+                        .and_then(|candidate| candidate.instructions.get(borrow.location.statement))
                         .and_then(|instruction| match instruction {
                             Instruction::Assign(destination, Rvalue::Borrow(_, kind, place))
                                 if *place == borrow.place && *kind == borrow.kind =>
@@ -8419,7 +9570,9 @@ impl OwnershipForward {
         // the Form-2 section stays the tail of the reason. That tail is a
         // published contract the B3/B3F/B3G/B3H/B3I controls parse; appending
         // after it would change their parse without changing any decision.
-        if release_candidates != 0 || release_validated != 0 || release_unavailable != 0
+        if release_candidates != 0
+            || release_validated != 0
+            || release_unavailable != 0
             || release_violations != 0
         {
             reason.push_str(&format!(
@@ -8435,20 +9588,34 @@ impl OwnershipForward {
         }
         // B18 (D55, addendum A3): emitted only when a nested candidate exists,
         // after the B17 release suffix and before the Form-2 tail.
-        if nested_candidates != 0 || nested_proven != 0 || nested_unavailable != 0
-            || nested_violations != 0 || nested_outer_unknown != 0 || nested_inner_unknown != 0
+        if nested_candidates != 0
+            || nested_proven != 0
+            || nested_unavailable != 0
+            || nested_violations != 0
+            || nested_outer_unknown != 0
+            || nested_middle_unknown != 0
+            || nested_inner_unknown != 0
         {
             debug_assert_eq!(
                 nested_candidates,
                 nested_proven + nested_unavailable + nested_violations,
                 "B18 nested counters must form a partition"
             );
+            let middle_suffix = if nested_middle_unknown == 0 {
+                String::new()
+            } else {
+                format!(" middle-bound=unknown-seen={nested_middle_unknown}")
+            };
             reason.push_str(&format!(
-                ", nested candidates={nested_candidates} proven={nested_proven} unavailable={nested_unavailable} violations={nested_violations} outer-bound=unknown-seen={nested_outer_unknown} inner-bound=unknown-seen={nested_inner_unknown}"
+                ", nested candidates={nested_candidates} proven={nested_proven} unavailable={nested_unavailable} violations={nested_violations} outer-bound=unknown-seen={nested_outer_unknown}{middle_suffix} inner-bound=unknown-seen={nested_inner_unknown}"
             ));
         }
-        if form2_candidates != 0 || form2_checked != 0 || form2_validated != 0
-            || form2_unavailable != 0 || form2_violations != 0 || form2_orphans != 0
+        if form2_candidates != 0
+            || form2_checked != 0
+            || form2_validated != 0
+            || form2_unavailable != 0
+            || form2_violations != 0
+            || form2_orphans != 0
             || form2_vacates != 0
         {
             reason.push_str(&format!(
@@ -8647,12 +9814,19 @@ impl OwnershipForward {
                 if start.statement == crate::mir::ORPHAN_SENTINEL {
                     continue;
                 }
-                // A by-value parameter is borrowed from the caller: the callee
-                // neither consumes nor invalidates it. A later read of the same
-                // (possibly projected) place is not a use-after-move — the
-                // caller still owns the value, and owns it exactly once.
+                // Ordinary by-value parameter moves leave caller ownership intact.
+                // Numeric move-append zeros the writable local slot, so only that
+                // exact call keeps parameter consumption in UAM scope.
                 if rec.place.local() < func.param_count {
-                    continue;
+                    let consumes_parameter = rec
+                        .fact
+                        .and_then(|fid| canonical_move.move_facts.get(fid.0))
+                        .map_or(false, |fact| {
+                            is_exact_numeric_move_append_call(func, start, &rec.place, rec, fact)
+                        });
+                    if !consumes_parameter {
+                        continue;
+                    }
                 }
                 if let Some(vloc) = scan_use_after_move_p(func, &rec.place, start) {
                     use_after_move_count += 1;
@@ -8961,6 +10135,13 @@ impl OwnershipForward {
                                 location: None,
                                 provenance: None,
                             });
+                        }
+                        PropertyClass::Copy
+                            if is_exact_numeric_move_append_call(func, loc, &place, mrec, fact) =>
+                        {
+                            moves_classified += 1;
+                            locations.push((loc.block, loc.statement));
+                            *executed_per_fact.entry(fid).or_insert(0) += 1;
                         }
                         PropertyClass::Copy => {
                             // The classification authority says this transfer is
@@ -10632,9 +11813,7 @@ impl OwnershipForward {
                 if !canonical_ok {
                     // Source location is resolved only when the span table is
                     // available; its absence NEVER changes the verdict.
-                    let source_loc = chain
-                        .as_ref()
-                        .and_then(|c| self.span_location(c.fact.span));
+                    let source_loc = chain.as_ref().and_then(|c| self.span_location(c.fact.span));
                     let m_loc = (bd.location.block, bd.location.statement);
                     oga_locations.push(m_loc);
                     let kind_desc = match bd.fact {
@@ -11037,7 +12216,10 @@ mod tests {
         golden_drive_core(source, true)
     }
 
-    fn golden_drive_core(source: &str, elaborate: bool) -> (OwnershipInput, Vec<MirFunction>, Vec<String>) {
+    fn golden_drive_core(
+        source: &str,
+        elaborate: bool,
+    ) -> (OwnershipInput, Vec<MirFunction>, Vec<String>) {
         let id = FileId::new();
         let mut sm = crate::source_manager::SourceManager::new();
         sm.add_file_with_id(id, std::path::PathBuf::from("m6.sha"), source.to_string());
@@ -14977,8 +16159,10 @@ mod tests {
         // `Accept` with the whole-root destroy of the moved local removed.
         const FIELD_MOVE: &str =
             "هيكل م { حقل: نص } دالة foo() { متغير ن = م { حقل: \"ق\" }; متغير ط = ن.حقل; }";
-        let (raw, elab) =
-            assert_partial_move_supported_after_elaboration(FIELD_MOVE, "move a field, drop the root");
+        let (raw, elab) = assert_partial_move_supported_after_elaboration(
+            FIELD_MOVE,
+            "move a field, drop the root",
+        );
         let moved_root = raw
             .iter()
             .flat_map(|f| f.move_records.iter())
@@ -15152,7 +16336,9 @@ mod tests {
             .map(|r| (r.place.clone(), r.fact))
             .collect();
         assert!(
-            moved.iter().any(|(p, fact)| p.projection().is_empty() && fact.is_some()),
+            moved
+                .iter()
+                .any(|(p, fact)| p.projection().is_empty() && fact.is_some()),
             "expected a fact-bearing record on an unprojected carrier temp, got {moved:?}"
         );
         assert!(
@@ -15453,7 +16639,10 @@ mod tests {
         assert!(
             f.drop_records.iter().all(|r| r.place != root),
             "no schedule record may name the moved-from root, got {:?}",
-            f.drop_records.iter().map(|r| r.place.clone()).collect::<Vec<_>>()
+            f.drop_records
+                .iter()
+                .map(|r| r.place.clone())
+                .collect::<Vec<_>>()
         );
         assert!(
             f.blocks
@@ -20988,11 +22177,8 @@ mod tests {
                     // the missing carrier, that rejects the un-elaborated schedule.
                     assert!(
                         report.dblfree_violation_count >= 1
-                            || report
-                                .diagnostics
-                                .iter()
-                                .any(|d| d.code == OGA_DB_FREE_R2
-                                    || uam.reason.contains("use-after-move")),
+                            || report.diagnostics.iter().any(|d| d.code == OGA_DB_FREE_R2
+                                || uam.reason.contains("use-after-move")),
                         "[{label}/raw] the un-elaborated schedule must still be rejected on \
                          the ratified rows, got {:?}",
                         report.diagnostics

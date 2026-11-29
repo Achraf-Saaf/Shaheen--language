@@ -178,10 +178,58 @@
 - [x] `RESULTS_B21.md` + `MILESTONE_B21.md` + `freeze/b21/`
 - [ ] دفع الالتزامات (محلية) إلى ريموت وإغلاق #67/#68 خارجيًا (لا `gh` CLI)
 
+### B25B (شريحة `مصفوفة_أضف_نقل` الرقمية، إغلاق تلويث المرجع الآمن) — مغلق 2026-11-28، CHAIN_OK
+- [x] `PREREGISTRATION_B25B.md` مجمّد (`6976b115…`) + ملحق 01 + ملاحق إصلاح المراجعة 01/02، قبل أي كود
+- [x] الإصلاح محصور في `NumericMoveAliasState` داخل `src/ownership_gate.rs`: `reference_targets` للمراجع المحلية، نشر تلويث القراءة عبر `Rvalue::Dereference`، والمخزن ذو الإسقاط غير الحقلي قناة معتمة ⇒ call-escape fail-closed
+- [x] شواهد C14: `DEREF_LOAD_SOURCE_LAUNDERING` · `DEREF_STORE_SOURCE_LAUNDERING` · `DEREF_MUTABLE_SOURCE_LAUNDERING` (Reject + `OGA-MOVE-FALSE-MOVE` على المسارين) و`REFERENCE_READ_BEFORE_MOVE` (Accept 30/30)
+- [x] الضوابط **18/18** على المسارين · المجاور B18/B22/B23/B24/B25A 10/10 · gate 211/211 · lib 2058/0/7
+- [x] الطفرات M1–M25 كلها مكتشفة؛ M24 (حذف تلويث القراءة) وM25 (حذف escape المخزن المعتم) يُسقطان `c14_live_source_borrow_is_rejected`؛ المصدر يُستعاد بايت-مطابق
+- [x] تصحيح مكشوف: شاهد addendum-02 لم يكن يُحلَّل (نوع `&متحرك` وقوس حول `*ص`) ومجلد الاختبار في `D:/wtd/b22` كان نسخة قديمة ⇒ أعيد ضبطهما وأُعيد القياس (addendum 03)
+- [x] السلسلة **CHAIN_OK** (`chain_b25b`): suite **278/4436/45/17** `red_set_identical` · G2 137/9 · G3 146/0 · json/mir 249/247 `drift=[]` · observable 16/107/23 · gate 211/211 · lib 2058/0/7
+- [x] `RESULTS_B25B.md` + `MILESTONE_B25B.md` + `freeze/b25b/` (`VERIFY_OK`، 60 فحصًا)
+- [ ] دفع الالتزامات (محلية) إلى ريموت وإغلاق #67/#68 خارجيًا (لا `gh` CLI)
+
+### B26 (العوائق المتبقية #22 / #30 / #53-T7) — مغلق 2026-11-28، CHAIN_OK + VERIFY_OK
+- [x] `PREREGISTRATION_B26.md` مجمّد (`f19239c3…`) + `PREREGISTRATION_B26_IMPLEMENTATION_ADDENDUM_01.md` (`55049775…`)، قبل أي كود
+- [x] **#22 مغلق بدليل مقاس** على الزوج المجمّد: `حسابات[0].رصيد = 42` ⇒ `42/7/2` و`Accept` على Legacy وArena؛ الانحراف التاريخي `1,7,2` غير قابل لإعادة الإنتاج؛ الحدّ `م[0].موقع.مدينة` يبقى fail-closed على Arena (`AO-ARENA-ELEMENT-FIELD-PATH-UNSUPPORTED`)
+- [x] **#30 مُعلن بحدّه** (لا توحيد): Legacy `OGA-UAM-USE` vs Arena `E-USE-AFTER-MOVE`، نفس verdict/rc/لا أثر، مثبَّت بـC03/C04؛ التوحيد deferred كعقد مستقل
+- [x] **#53-T7 مغلق بشاهد مناعة**: فاحص أنواع IR ثابت (`ir_type_findings`، جزئي بتصريح: عددي/مؤشرات قياسية فقط) + شاهد `llc` مستقل (`or i64 %h, %c` مع `%c: i1` ⇒ `CODEGEN-LLC`)
+- [x] ملف واحد جديد فقط `tests/b26_remaining_obstacles_controls.rs` (SHA `9a3f5566…`)؛ لا `src/` ولا runtime C ولا عتبة ولا كوربوس؛ `Number` يبقى Copy
+- [x] الضوابط **14/14** (C01–C14) + تحقق مستقل؛ الطفرات **M1–M7 كلها كاسرة** (`MUTATIONS_ALL_BROKEN`) والمصدر يُستعاد بايت-مطابق
+- [x] إصلاحان في الفاحص (تسجيل معاملات الدالة كـlocals مصنّفة؛ مسح `locals` عند كل `define`) وتوسيع M7 (`br` نوع+معامل) — موثّقة في ملحق التنفيذ 01
+- [x] السلسلة **CHAIN_OK** (`chain_b26`): suite **279/4450/45/17** `red_set_identical` · G2 137/9 بايت-مطابق · G3 146/0 بايت-مطابق · json/mir 249/247 `drift=[]` · observable 16/107/23 · gate 211/211 · lib 2058/0/7 · allowlist فارغة
+- [x] `RESULTS_B26.md` + `MILESTONE_B26.md` + `freeze/b26/` (`VERIFY_OK`، 572 فحصًا)
+- [ ] دفع الالتزامات (محلية) إلى ريموت وإغلاق #67/#68 خارجيًا (لا `gh` CLI)
+
+### B27 (إحصاء أشكال الملكية: «غير مغطى بصمت = 0») — مغلق 2026-11-28، CHAIN_OK + VERIFY_OK
+- [x] `PREREGISTRATION_B27.md` مجمّد (`56fae79a…`) على زوج B26 المجمّد + `PREREGISTRATION_B27_IMPLEMENTATION_ADDENDUM_01.md` كملاحظة تنفيذ، قبل أي كود
+- [x] جرد كل شكل ملكية على مسارين (Legacy، `--arena`): **33 صفًا × 2 = 66 خلية** — 37 `Accepted` · 25 `Refused` · 2 `AcceptedWrong` · 1 `RefusedUnnamed` · 1 `RefusedLegal` · **silent = 0**
+- [x] تغطية رمزية كاملة: 41/41 `OGA-*` · 23/23 ثابت `ErrorCode` · 6/6 إسقاط `Place::Projection` بمالك أو شاهد
+- [x] ملف واحد جديد فقط `tests/b27_ownership_census_controls.rs` (8 ضوابط، 66 تشغيلًا مقابل الجدول المجمّد)؛ لا `src/` ولا runtime C ولا عتبة ولا كوربوس
+- [x] الضوابط **8/8** محليًا وداخل السلسلة؛ الطفرات **M1–M6 كلها كاسرة** على الاختبار المتوقع (`MUTATIONS_ALL_RED`)
+- [x] العيوب المعلنة: **F1** استعارة محلية لا تُعلي (B28-A) · **F2** arena يرفض مؤشرًا سليمًا (B28-B) · **F3** رفض arena بلا رمز (B28-C) · **F4** `errorE40001` متعدد الشروط (B28-D) — لا تُصلَح في B27
+- [x] السلسلة **CHAIN_OK** (`chain_b27`): suite **280/4458/45/17** `red_set_identical` · G2 137/9 بايت-مطابق · G3 146/0 بايت-مطابق · json/mir 249/247 `drift=[]` · observable 16/107/23 · gate 211/211 · lib 2058/0/7 · allowlist فارغة
+- [x] `RESULTS_B27.md` + `MILESTONE_B27.md` + `freeze/b27/` (`VERIFY_OK` وقت التجميد، 2212 فحصًا)
+- [x] انجراف ما بعد التجميد موثّق (`freeze/b27/post_freeze_drift.json`): ملفان مصدريان عُدِّلا من عمل B28 اللاحق (mtime > `frozen_at_utc`) ⇒ إعادة التحقق 2210/2212؛ الزوج المجمّد مرجع تاريخي وB28 يبدأ بتجميد جديد
+- [x] قرار بوابة P0 في B28: تُغلق P0 تقنيًا؛ `CAUTION` **لا تُرفع**؛ حدّ بلاغ F1/F2/F3/F4 مُغلق في `P0_GATE_DECISION_B28.md`
+
+### B28 (إغلاق F1–F4 + بوابة P0) — مغلق 2026-11-29، CHAIN_OK + VERIFY_OK
+- [x] `PREREGISTRATION_B28.md` مجمّد (`071476fc…`) على زوج مرجعي جديد من الشجرة المنحرفة، قبل أي كود
+- [x] **F1**: تفريغ خرائط الثوابت عند مخزن `Deref` (`mir_canonicalize`، `mir_optimize`)
+- [x] **F2**: `resolve_pointer_annotation` → `Pointer(Byte)` + ذراع توافق ضيق `expected Pointer(_)` ÷ `actual Array(_,_)` (اتجاه واحد)
+- [x] **F3**: كل رفض `nll::validate_moves` مُغلَّف برمز `OwnershipDiagKind::classify(..).code()`
+- [x] **F4**: `MIR_ARRAY_PUSH_ALIAS=E40012` و`OWN_DANGLING_REFERENCE=E30013`؛ `E40001` يبقى لقناة MIR/NLL البنيوية
+- [x] ضوابط `tests/b28_ownership_defects_controls.rs` **10/10** وطفرات **M1–M6 كلها كاسرة**؛ b27/b25a/b25b محدّثة
+- [x] G2 انجراف صف `متجهات.sha` بعد F2 ⇒ أُصلح الكود (ذراع التوافق) لا العتبة؛ الصف عاد مطابقًا
+- [x] السلسلة (`chain_b28`، تشغيل 3): suite **281/4468/45/17** `red_set_identical` · G2 137/9 بايت-مطابق · G3 146/0 بايت-مطابق · json/mir 249/247 `drift=[]` · observable 16/107/23 · gate 211/211 · lib 2058/0/7 · allowlist فارغة · `CHAIN_OK`
+- [x] `RESULTS_B28.md` + `freeze/b28/` (`VERIFY_OK`، 3367 فحصًا) + `P0_GATE_DECISION_B28.md` (إغلاق تقني، `CAUTION` مستمر)
+- [x] عيوب تجهيز موثّقة في `RESULTS_B28.md §6` (اختيار ثنائي `lib` قديم بـmtime؛ تجميد ملف مخرَج مولّد) — لا تغيير عتبة
+- [ ] وثيقة الحدود E1/E2 و`SECURITY_MODEL`/`MEMORY_MODEL` تنتقلان إلى B29 (بلا اعتماد كودي)
+
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)
 - [ ] خطة التنفيذ المرتَّبة إلى لغة مكتملة: [`docs/MASTER_EXECUTION_PLAN.md`](docs/MASTER_EXECUTION_PLAN.md) (P0 ملكية → P1 أنواع/تعميم → P2 نواة قياسية → P3 FFI/تزامن → P4 أدوات → P5 تصديق قبل رفع CAUTION)
-- [ ] #30 توحيد تشخيص سطح الاستهلاك بعد كتابة حقل مفهرس · #53-T7 استعادة شاهد CODEGEN-LLC من `.ll` ثابت · #22 عيب lvalue المصفوفة في Arena (42,7,2)
+- [ ] #30 توحيد تشخيص سطح الاستهلاك (Legacy `OGA-UAM-USE` vs Arena `E-USE-AFTER-MOVE`) — عقد مستقل بتسجيل مسبق مستقل؛ الانحراف مثبَّت في B26 ولا يجوز دفعه داخل شريحة عوائق أخرى
 - [ ] الإحصاء الشامل Honest لتغطية الملكية (لا يكتمل إلا بـ B1 + B2 + B3 + B1b + B3F + B17 + B18 + B19 + B20 + B21) — وCAUTION قائمة (B17–B21 مكتملة الآن)
 
 ---

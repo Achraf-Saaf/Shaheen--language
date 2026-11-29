@@ -272,16 +272,30 @@ fn normalize_terminators(mir: &mut MirFunction) -> usize {
         let mut const_map: HashMap<LocalId, Constant> = HashMap::new();
         for instr in &block.instructions {
             match instr {
-                Instruction::Assign(place, Rvalue::Use(_, Operand::Constant(_, c))) => {
-                    if place.is_simple() {
-                        const_map.insert(place.local(), c.clone());
+                Instruction::Assign(place, rvalue) => {
+                    // A write through a reference may mutate any local this block
+                    // still believes is a constant (`&متحرك س` followed by
+                    // `*ر = 7`). There is no alias map here, so every fact must
+                    // go; removing only the written root left the later
+                    // `اطبع(س)` folding to the stale `5` and printed a value the
+                    // program never wrote (F1).
+                    if !place.is_simple()
+                        && place
+                            .projection()
+                            .iter()
+                            .any(|p| matches!(p, Projection::Deref))
+                    {
+                        const_map.clear();
+                    } else if let Rvalue::Use(_, Operand::Constant(_, c)) = rvalue {
+                        if place.is_simple() {
+                            const_map.insert(place.local(), c.clone());
+                        } else {
+                            // A projected write invalidates the whole local's value
+                            const_map.remove(&place.local());
+                        }
                     } else {
-                        // A projected write invalidates the whole local's value
                         const_map.remove(&place.local());
                     }
-                }
-                Instruction::Assign(place, rvalue) => {
-                    const_map.remove(&place.local());
                     // C1-6 / I2: a `Move` consumes its source. Kill the moved-from
                     // local too, so a later read of it in this block's terminator is
                     // not folded to a stale constant — which would hide a genuine

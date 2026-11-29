@@ -584,6 +584,39 @@ impl<'a> AstToMir<'a> {
         self.diagnostics.emit(diagnostic);
     }
 
+    /// `AO-DIAG-CODE-OWNERSHIP-01` (B28-D): the NLL/borrow-check channel
+    /// reports ownership conditions as plain strings. A dangling reference is
+    /// an ownership condition with its own number; a structural MIR condition
+    /// keeps `MIR_INVALID_BLOCK`. Everything else on this channel keeps its
+    /// existing code (the frozen MIR/NLL contract pinned by
+    /// `ownsec_copy_move_authority` and `e1_dead_holder_terminal_rejection`).
+    fn emit_nll_diagnostic(&mut self, message: String) {
+        use crate::diagnostic::{error_codes, DiagnosticBuilder};
+        use crate::ownership_context::OwnershipDiagKind;
+
+        let code = match OwnershipDiagKind::classify(&message) {
+            OwnershipDiagKind::DanglingReference => error_codes::OWN_DANGLING_REFERENCE,
+            OwnershipDiagKind::UseAfterMove => error_codes::OWN_USE_AFTER_MOVE,
+            _ => error_codes::MIR_INVALID_BLOCK,
+        };
+        let diagnostic = DiagnosticBuilder::new(code, message)
+            .with_note("هذا التشخيص ناتج عن تحقق على MIR، وMIR لا يحمل مواضع مصدرية.")
+            .build();
+        self.diagnostics.emit(diagnostic);
+    }
+
+    /// `AO-DIAG-CODE-OWNERSHIP-01` (B28-D): the array-append result aliases
+    /// its target. That condition has its own code instead of borrowing the
+    /// structural `MIR_INVALID_BLOCK` (`E40001`) that also means malformed MIR.
+    fn emit_array_push_alias(&mut self, message: String) {
+        use crate::diagnostic::{error_codes, DiagnosticBuilder};
+
+        let diagnostic = DiagnosticBuilder::new(error_codes::MIR_ARRAY_PUSH_ALIAS, message)
+            .with_note("هذا التشخيص ناتج عن تحقق على MIR، وMIR لا يحمل مواضع مصدرية.")
+            .build();
+        self.diagnostics.emit(diagnostic);
+    }
+
     /// Report a non-Void function/method that can reach the end of its body
     /// without producing a value. MIR carries no source spans, so the
     /// diagnostic carries none rather than a fabricated position.
@@ -1107,10 +1140,7 @@ impl<'a> AstToMir<'a> {
             // the destructor of a discarded alias before any drop pass runs.
             let read_push_aliases = normalize_array_push_aliases(func);
             if !read_push_aliases.is_empty() {
-                self.emit_diagnostic(format!(
-                    "نتيجة 'مصفوفة_اضف' هي المصفوفة نفسها (مرجع)، ولا يمكن استعمالها كقيمة مستقلة في الدالة '{}': استخدم العبارة وحدها، مثال: مصفوفة_اضف(م, عنصر)",
-                    func.name.clone().unwrap_or_else(|| "<مجهولة>".to_string())
-                ));
+                self.emit_array_push_alias(array_push_alias_diagnostic(func));
             }
 
             // Insert automatic Drop instructions at the last use of each variable
@@ -1159,7 +1189,7 @@ impl<'a> AstToMir<'a> {
                 .map(|e| e.split("\n  اقتراحات:").next().unwrap_or(e.as_str()))
                 .collect();
             for error in &nll_errors {
-                self.emit_diagnostic(error.clone());
+                self.emit_nll_diagnostic(error.clone());
             }
 
             // Use-after-move: one detector, one code (E30003), one Arabic wording.
@@ -1182,7 +1212,7 @@ impl<'a> AstToMir<'a> {
                 if nll_reported.contains(error.message.as_str()) {
                     continue;
                 }
-                self.emit_diagnostic(error.message.clone());
+                self.emit_nll_diagnostic(error.message.clone());
             }
 
             // (P0) Authoritative schedule-commit point `S*`: immediately after
@@ -1226,7 +1256,7 @@ impl<'a> AstToMir<'a> {
                 .map(|e| e.split("\n  اقتراحات:").next().unwrap_or(e.as_str()))
                 .collect();
             for error in &nll_errors {
-                self.emit_diagnostic(error.clone());
+                self.emit_nll_diagnostic(error.clone());
             }
             for violation in nll::validate_move_violations(&closure_func) {
                 self.emit_move_violation(violation);
@@ -1243,7 +1273,7 @@ impl<'a> AstToMir<'a> {
                 if nll_reported.contains(error.message.as_str()) {
                     continue;
                 }
-                self.emit_diagnostic(error.message.clone());
+                self.emit_nll_diagnostic(error.message.clone());
             }
 
             // (P0) Same authoritative commit point `S*` for closure functions,
@@ -2154,7 +2184,8 @@ impl<'a> AstToMir<'a> {
                 if !base_registered {
                     let base = crate::trait_checker::normalize_arabic_name(base_name);
                     match base.as_str() {
-                        "خيار" | "اختياري" | "option" | "Optional" if params.len() == 1 => {
+                        "خيار" | "اختياري" | "option" | "Optional" if params.len() == 1 =>
+                        {
                             return ShahinType::Optional(Box::new(params.remove(0)));
                         }
                         "نتيجه" | "نتيجة" | "result" | "Result" if params.len() == 2 => {
@@ -2246,9 +2277,7 @@ impl<'a> AstToMir<'a> {
         // so the inner type failed to resolve and a MUTABLE borrow was
         // misclassified as shared, refusing every legal write through it.
         let mut_ref_prefix = format!("&{} ", "متحرك");
-        if type_str.starts_with(&mut_ref_prefix)
-            || type_str.starts_with("&mut ")
-        {
+        if type_str.starts_with(&mut_ref_prefix) || type_str.starts_with("&mut ") {
             let is_mut = true;
             let inner_str = if type_str.starts_with(&mut_ref_prefix) {
                 &type_str[mut_ref_prefix.len()..]
@@ -2388,9 +2417,10 @@ impl<'a> AstToMir<'a> {
             ShahinType::Generic(name, params) => {
                 let base = crate::trait_checker::normalize_arabic_name(name);
                 match (base.as_str(), params.len()) {
-                    ("خيار" | "اختياري" | "option" | "Optional", 1) => {
-                        Some(format!("خيار<{}>", self.concrete_type_spelling(&params[0])?))
-                    }
+                    ("خيار" | "اختياري" | "option" | "Optional", 1) => Some(format!(
+                        "خيار<{}>",
+                        self.concrete_type_spelling(&params[0])?
+                    )),
                     ("نتيجه" | "نتيجة" | "result" | "Result", 2) => Some(format!(
                         "نتيجه<{}, {}>",
                         self.concrete_type_spelling(&params[0])?,
@@ -2415,9 +2445,10 @@ impl<'a> AstToMir<'a> {
             ShahinType::Generic(name, params) => {
                 let base = crate::trait_checker::normalize_arabic_name(name);
                 match (base.as_str(), params.len()) {
-                    ("خيار" | "اختياري" | "option" | "Optional", 1) => {
-                        Some(format!("خيار<{}>", self.concrete_type_spelling(&params[0])?))
-                    }
+                    ("خيار" | "اختياري" | "option" | "Optional", 1) => Some(format!(
+                        "خيار<{}>",
+                        self.concrete_type_spelling(&params[0])?
+                    )),
                     ("نتيجه" | "نتيجة" | "result" | "Result", 2) => Some(format!(
                         "نتيجه<{}, {}>",
                         self.concrete_type_spelling(&params[0])?,
@@ -2989,10 +3020,7 @@ impl<'a> AstToMir<'a> {
             .return_type
             .as_ref()
             .map(|ret_id| {
-                self.prefer_resolved_return_type(
-                    self.resolve_type_identifier(ret_id),
-                    &func_name,
-                )
+                self.prefer_resolved_return_type(self.resolve_type_identifier(ret_id), &func_name)
             })
             .or_else(|| self.semantic.lookup_function_return_type_legacy(&func_name))
             .unwrap_or(ShahinType::Void);
@@ -3704,8 +3732,7 @@ impl<'a> AstToMir<'a> {
         // container. The operand stays a `Copy` (the backend passes the local's
         // own pointer), and the consumption is retired here so the scope sweep
         // cannot free the same allocation a second time.
-        let is_array_release = crate::ownership_gate::ARRAY_RELEASE_SYMBOLS
-            .contains(&callee)
+        let is_array_release = crate::ownership_gate::ARRAY_RELEASE_SYMBOLS.contains(&callee)
             && self
                 .type_of(*ty)
                 .is_some_and(|ty| matches!(ty, ShahinType::Array(_, _)));
@@ -4088,14 +4115,7 @@ impl<'a> AstToMir<'a> {
         if let Some(b) = mir.blocks.get_mut(block) {
             let stmt_idx = b.instructions.len();
             b.push_instruction(instruction);
-            self.register_borrow(
-                mir,
-                kind,
-                borrow_place.clone(),
-                block,
-                stmt_idx,
-                Some(span),
-            );
+            self.register_borrow(mir, kind, borrow_place.clone(), block, stmt_idx, Some(span));
 
             if ref_local >= mir.borrow_source.len() {
                 mir.borrow_source.resize(ref_local + 1, None);
@@ -4452,8 +4472,7 @@ impl<'a> AstToMir<'a> {
 
         // Primitive values retain the generic print sentinel. A concrete
         // aggregate instead calls its exact printable-trait implementation.
-        let mut print_func =
-            Operand::Constant(self.semantic.number_type(), Constant::Int(-1));
+        let mut print_func = Operand::Constant(self.semantic.number_type(), Constant::Int(-1));
         let argument_type_id = match &arg_op {
             Operand::Copy(type_id, place) | Operand::Move(type_id, place) => {
                 if place.is_simple() {
@@ -4470,10 +4489,8 @@ impl<'a> AstToMir<'a> {
         if let Some(ShahinType::Struct(type_name, _)) =
             argument_type_id.and_then(|type_id| self.type_of(type_id))
         {
-            let normalized_type_name =
-                crate::trait_checker::normalize_arabic_name(&type_name);
-            let printable_trait_name =
-                crate::trait_checker::normalize_arabic_name("قابل_للطباعة");
+            let normalized_type_name = crate::trait_checker::normalize_arabic_name(&type_name);
+            let printable_trait_name = crate::trait_checker::normalize_arabic_name("قابل_للطباعة");
             if let Some((params, _)) = self
                 .semantic
                 .lookup_trait_impl_legacy(&printable_trait_name, &normalized_type_name)
@@ -5315,10 +5332,7 @@ impl<'a> AstToMir<'a> {
                 block,
             ) {
                 let ref_type = mir.locals[ref_local].ty;
-                return (
-                    Operand::Copy(ref_type, Place::local_only(ref_local)),
-                    next,
-                );
+                return (Operand::Copy(ref_type, Place::local_only(ref_local)), next);
             }
 
             // D-8: no place this carrier can name. Returning the integer 0 here
@@ -7807,9 +7821,10 @@ impl<'a> AstToMir<'a> {
         let scrutinee_enum: Option<(String, Vec<String>)> = match &val_op {
             Operand::Copy(ty, _) | Operand::Move(ty, _) | Operand::Constant(ty, _) => {
                 self.type_of(*ty).and_then(|ty| match ty {
-                    ShahinType::Enum(name, variants) => {
-                        Some((name.clone(), variants.iter().map(|v| v.name.clone()).collect()))
-                    }
+                    ShahinType::Enum(name, variants) => Some((
+                        name.clone(),
+                        variants.iter().map(|v| v.name.clone()).collect(),
+                    )),
                     _ => None,
                 })
             }
@@ -7861,27 +7876,28 @@ impl<'a> AstToMir<'a> {
             })
             .collect();
 
-        let closed_variants: Option<Vec<String>> = match (&scrutinee_enum, &scrutinee_builtin_instance) {
-            (Some((_, variants)), _) => Some(variants.clone()),
-            (None, Some(instance)) => {
-                let base = instance.split('<').next().unwrap_or(instance.as_str());
-                let base_norm = crate::trait_checker::normalize_arabic_name(base);
-                let is_optional = ["خيار", "اختياري", "option", "Optional"]
-                    .iter()
-                    .any(|n| crate::trait_checker::normalize_arabic_name(n) == base_norm);
-                let is_result = ["نتيجه", "نتيجة", "result", "Result"]
-                    .iter()
-                    .any(|n| crate::trait_checker::normalize_arabic_name(n) == base_norm);
-                if is_optional {
-                    Some(vec!["بعض".to_string(), "لا_شيء".to_string()])
-                } else if is_result {
-                    Some(vec!["نجاح".to_string(), "فشل".to_string()])
-                } else {
-                    None
+        let closed_variants: Option<Vec<String>> =
+            match (&scrutinee_enum, &scrutinee_builtin_instance) {
+                (Some((_, variants)), _) => Some(variants.clone()),
+                (None, Some(instance)) => {
+                    let base = instance.split('<').next().unwrap_or(instance.as_str());
+                    let base_norm = crate::trait_checker::normalize_arabic_name(base);
+                    let is_optional = ["خيار", "اختياري", "option", "Optional"]
+                        .iter()
+                        .any(|n| crate::trait_checker::normalize_arabic_name(n) == base_norm);
+                    let is_result = ["نتيجه", "نتيجة", "result", "Result"]
+                        .iter()
+                        .any(|n| crate::trait_checker::normalize_arabic_name(n) == base_norm);
+                    if is_optional {
+                        Some(vec!["بعض".to_string(), "لا_شيء".to_string()])
+                    } else if is_result {
+                        Some(vec!["نجاح".to_string(), "فشل".to_string()])
+                    } else {
+                        None
+                    }
                 }
-            }
-            _ => None,
-        };
+                _ => None,
+            };
 
         let has_catch_all = resolved_patterns.iter().any(|p| {
             matches!(
@@ -8042,8 +8058,7 @@ impl<'a> AstToMir<'a> {
                     // has no user enum entry to read a discriminant from, and
                     // its tags are fixed by the constructors.
                     let mut variant_discriminant =
-                        Self::builtin_variant_discriminant(&actual_enum_name, variant)
-                            .unwrap_or(0);
+                        Self::builtin_variant_discriminant(&actual_enum_name, variant).unwrap_or(0);
                     if let Some(type_id) = self.lookup_by_name(&actual_enum_name) {
                         if let Some(ShahinType::Enum(_, variants)) = self.type_of(type_id) {
                             for v in variants.iter() {
@@ -8085,8 +8100,7 @@ impl<'a> AstToMir<'a> {
                     };
 
                     let mut variant_discriminant =
-                        Self::builtin_variant_discriminant(&actual_enum_name, variant)
-                            .unwrap_or(0);
+                        Self::builtin_variant_discriminant(&actual_enum_name, variant).unwrap_or(0);
                     if let Some(type_id) = self.lookup_by_name(&actual_enum_name) {
                         if let Some(ShahinType::Enum(_, variants)) = self.type_of(type_id) {
                             for v in variants.iter() {
@@ -8134,9 +8148,7 @@ impl<'a> AstToMir<'a> {
                         // `نص` payload was printed as an address.
                         let builtin_payload_ty = builtin_payload_slot.and_then(|slot| {
                             match (&scrutinee_value_ty, slot) {
-                                (Some(ShahinType::Optional(inner)), 0) => {
-                                    Some((**inner).clone())
-                                }
+                                (Some(ShahinType::Optional(inner)), 0) => Some((**inner).clone()),
                                 (Some(ShahinType::Generic(_, params)), slot) => {
                                     params.get(slot).cloned()
                                 }
@@ -8530,8 +8542,12 @@ impl<'a> AstToMir<'a> {
             ShahinType::Generic(name, params) => {
                 let base = crate::trait_checker::normalize_arabic_name(name);
                 match (base.as_str(), params.len()) {
-                    ("خيار" | "اختياري" | "option" | "Optional", 1) => Some(params[0].clone()),
-                    ("نتيجه" | "نتيجة" | "result" | "Result", 2) => Some(params[0].clone()),
+                    ("خيار" | "اختياري" | "option" | "Optional", 1) => {
+                        Some(params[0].clone())
+                    }
+                    ("نتيجه" | "نتيجة" | "result" | "Result", 2) => {
+                        Some(params[0].clone())
+                    }
                     _ => None,
                 }
             }
@@ -8666,9 +8682,7 @@ impl<'a> AstToMir<'a> {
             // The narrowed value dies with the arm when the body did not move it
             // on. `scope_dropped` keeps the enclosing block's sweep (and the
             // function cleanup) from destroying it a second time.
-            if self.needs_drop(payload_local, mir)
-                && !self.moved_locals.contains(&payload_local)
-            {
+            if self.needs_drop(payload_local, mir) && !self.moved_locals.contains(&payload_local) {
                 if let Some(b) = mir.blocks.get_mut(then_end) {
                     b.push_instruction(Instruction::Drop(
                         Place::local_only(payload_local),
@@ -9143,9 +9157,7 @@ impl<'a> AstToMir<'a> {
             let (index_op, next) = self.lower_expression(index.index.as_ref(), mir, block);
             block = next;
             let (array, base_ty, container_is_addressable) = match base {
-                StoreTarget::Place { place, ty, .. } => {
-                    (Operand::Copy(ty, place), ty, true)
-                }
+                StoreTarget::Place { place, ty, .. } => (Operand::Copy(ty, place), ty, true),
                 StoreTarget::Element {
                     array,
                     index: outer_index,
@@ -9284,8 +9296,7 @@ impl<'a> AstToMir<'a> {
                 // (the write must not be silently absent) with an explicit
                 // note the shadow reporter surfaces as unavailable.
                 if let Some(origin) = origin.as_mut() {
-                    origin.chain_note =
-                        Some("deref-folded-into-element-destination".to_string());
+                    origin.chain_note = Some("deref-folded-into-element-destination".to_string());
                 }
                 let pointee = self.pointee_type_of(ty)?;
                 Some((
@@ -9401,14 +9412,7 @@ impl<'a> AstToMir<'a> {
         // element, release the slot it replaces).
         if infix.operator == "=" && Self::store_target_contains_index(infix.left.as_ref()) {
             match self.resolve_store_target(infix.left.as_ref(), mir, block) {
-                Some((
-                    b1,
-                    StoreTarget::Place {
-                        place,
-                        ty,
-                        origin,
-                    },
-                )) => {
+                Some((b1, StoreTarget::Place { place, ty, origin })) => {
                     return self.lower_projected_field_store(
                         place,
                         ty,
@@ -10738,18 +10742,23 @@ impl<'a> AstToMir<'a> {
             args.push(arg_op);
             current_block = next_block;
         }
+        if func_name == "shahin_array_push_move" && args.len() == 2 {
+            args.push(Operand::Constant(
+                self.semantic.number_type(),
+                Constant::Int(8),
+            ));
+        }
 
         // Resolve generic free-form display only after lowering its argument.
         // The resulting MIR Operand carries the concrete TypeId even when the
         // legacy AST's variable lookup cannot recover it before lowering.
-        if matches!(original_name.as_str(), "اطبع" | "اطبع_عدد" | "print_i64") && args.len() == 1 {
+        if matches!(original_name.as_str(), "اطبع" | "اطبع_عدد" | "print_i64") && args.len() == 1
+        {
             let is_shadowed_by_user_function = self
                 .semantic
                 .pool()
                 .lookup(&original_name)
-                .map_or(false, |sym| {
-                    self.semantic.is_declared_function_symbol(sym)
-                });
+                .map_or(false, |sym| self.semantic.is_declared_function_symbol(sym));
             if !is_shadowed_by_user_function {
                 let argument_type_id = match &args[0] {
                     Operand::Copy(type_id, place) | Operand::Move(type_id, place) => {
@@ -10789,7 +10798,10 @@ impl<'a> AstToMir<'a> {
             }
         }
 
-        if matches!(func_name.as_str(), "shahin_array_push" | "shahin_array_free") {
+        if matches!(
+            func_name.as_str(),
+            "shahin_array_push" | "shahin_array_push_move" | "shahin_array_free"
+        ) {
             if let Some(Operand::Copy(_, array_place) | Operand::Move(_, array_place)) =
                 args.first()
             {
@@ -10843,8 +10855,7 @@ impl<'a> AstToMir<'a> {
                         });
                 }
             }
-        }
-        else if func_name == "shahin_array2d_set" && args.len() == 4 {
+        } else if func_name == "shahin_array2d_set" && args.len() == 4 {
             if let Some(Operand::Copy(_, array_place)) = args.first() {
                 if array_place.is_simple() {
                     mir.element2d_store_facts
@@ -11775,7 +11786,10 @@ impl<'a> AstToMir<'a> {
                 // before the root's storage dies, in reverse field order (LIFO,
                 // the same rule the whole-local sweep follows).
                 if let Some(places) = &escape_siblings {
-                    if places.first().map_or(false, |place| place.local() == local_id) {
+                    if places
+                        .first()
+                        .map_or(false, |place| place.local() == local_id)
+                    {
                         for place in places.iter().rev() {
                             b.push_instruction(Instruction::Drop(
                                 place.clone(),
@@ -11804,6 +11818,26 @@ fn rvalue_operand_reads(rvalue: &Rvalue) -> Vec<&Operand> {
     }
 }
 
+fn rvalue_place_reads(rvalue: &Rvalue) -> Vec<&Place> {
+    match rvalue {
+        Rvalue::Borrow(_, _, place) | Rvalue::Dereference(_, place) => vec![place],
+        Rvalue::VirtualCall {
+            receiver, vtable, ..
+        } => vec![receiver, vtable],
+        _ => Vec::new(),
+    }
+}
+
+fn place_read_locals(place: &Place) -> Vec<LocalId> {
+    let mut locals = vec![place.local()];
+    for projection in place.projection() {
+        if let Projection::Index(index_local) = projection {
+            locals.push(*index_local);
+        }
+    }
+    locals
+}
+
 /// Operands a terminator reads.
 fn terminator_operand_reads(terminator: &Terminator) -> Vec<&Operand> {
     match terminator {
@@ -11816,8 +11850,196 @@ fn terminator_operand_reads(terminator: &Terminator) -> Vec<&Operand> {
         }
         Terminator::Return { value: Some(value) } => vec![value],
         Terminator::Throw { value, .. } | Terminator::Yield { value, .. } => vec![value],
+        Terminator::InlineAsm { operands, .. } => operands
+            .iter()
+            .filter_map(|operand| match operand {
+                InlineAsmOperand::In { value, .. }
+                | InlineAsmOperand::InOut {
+                    in_value: value, ..
+                } => Some(value),
+                _ => None,
+            })
+            .collect(),
         _ => Vec::new(),
     }
+}
+
+fn terminator_place_reads(terminator: &Terminator) -> Vec<&Place> {
+    match terminator {
+        Terminator::DropAndContinue(place, _) => vec![place],
+        Terminator::InlineAsm { operands, .. } => operands
+            .iter()
+            .filter_map(|operand| match operand {
+                InlineAsmOperand::Out { place, .. }
+                | InlineAsmOperand::InOut {
+                    out_place: place, ..
+                } => place.as_ref(),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn array_push_alias_candidates(func: &MirFunction) -> HashSet<LocalId> {
+    array_push_alias_candidates_impl(func, false)
+}
+
+fn array_push_alias_stable_candidates(func: &MirFunction) -> HashSet<LocalId> {
+    array_push_alias_candidates_impl(func, true)
+}
+
+fn array_push_alias_candidates_impl(func: &MirFunction, preserve_types: bool) -> HashSet<LocalId> {
+    let mut aliases = HashSet::new();
+    for block in &func.blocks {
+        let Terminator::Call {
+            func: Operand::Constant(_, Constant::String(symbol)),
+            args,
+            destination: Some((place, _)),
+            return_type,
+            ..
+        } = &block.terminator
+        else {
+            continue;
+        };
+        if symbol != "shahin_array_push" || !place.is_simple() {
+            continue;
+        }
+        let dest = place.local();
+        if preserve_types && return_type != &Some(func.locals[dest].ty) {
+            continue;
+        }
+        if matches!(
+            args.first(),
+            Some(Operand::Copy(_, source) | Operand::Move(_, source))
+                if source.local() != dest
+        ) {
+            aliases.insert(dest);
+        }
+    }
+
+    loop {
+        let mut changed = false;
+        for block in &func.blocks {
+            for instruction in &block.instructions {
+                if let Instruction::Assign(dest, Rvalue::Use(_, Operand::Copy(_, place))) =
+                    instruction
+                {
+                    if place.is_simple()
+                        && dest.is_simple()
+                        && (!preserve_types
+                            || func.locals[dest.local()].ty == func.locals[place.local()].ty)
+                        && aliases.contains(&place.local())
+                        && aliases.insert(dest.local())
+                    {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return aliases;
+        }
+    }
+}
+
+pub(crate) fn array_push_alias_locals(func: &MirFunction) -> HashSet<LocalId> {
+    let mut aliases = array_push_alias_stable_candidates(func);
+    let mut unstable = HashSet::new();
+    for local in 0..func.param_count {
+        if aliases.contains(&local) {
+            unstable.insert(local);
+        }
+    }
+    for block in &func.blocks {
+        for instruction in &block.instructions {
+            if let Instruction::Assign(dest, rvalue) = instruction {
+                if !dest.is_simple() || !aliases.contains(&dest.local()) {
+                    continue;
+                }
+                let alias_definition = matches!(
+                    rvalue,
+                    Rvalue::Use(_, Operand::Copy(_, source))
+                        if source.is_simple()
+                            && aliases.contains(&source.local())
+                            && func.locals[dest.local()].ty == func.locals[source.local()].ty
+                );
+                if !alias_definition {
+                    unstable.insert(dest.local());
+                }
+            }
+        }
+        match &block.terminator {
+            Terminator::Call {
+                func: callee,
+                args,
+                destination: Some((place, _)),
+                return_type,
+                ..
+            } if place.is_simple() && aliases.contains(&place.local()) => {
+                let alias_definition = return_type == &Some(func.locals[place.local()].ty)
+                    && matches!(
+                        callee,
+                        Operand::Constant(_, Constant::String(symbol))
+                            if symbol == "shahin_array_push"
+                    )
+                    && matches!(
+                        args.first(),
+                        Some(Operand::Copy(_, source) | Operand::Move(_, source))
+                            if source.local() != place.local()
+                    );
+                if !alias_definition {
+                    unstable.insert(place.local());
+                }
+            }
+            Terminator::Throw { catch_local_id, .. } if aliases.contains(catch_local_id) => {
+                unstable.insert(*catch_local_id);
+            }
+            Terminator::InlineAsm { operands, .. } => {
+                for operand in operands {
+                    let place = match operand {
+                        InlineAsmOperand::Out { place, .. }
+                        | InlineAsmOperand::InOut {
+                            out_place: place, ..
+                        } => place.as_ref(),
+                        _ => None,
+                    };
+                    if let Some(place) = place {
+                        if place.is_simple() && aliases.contains(&place.local()) {
+                            unstable.insert(place.local());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    loop {
+        let mut changed = false;
+        for block in &func.blocks {
+            for instruction in &block.instructions {
+                if let Instruction::Assign(dest, Rvalue::Use(_, Operand::Copy(_, source))) =
+                    instruction
+                {
+                    if dest.is_simple()
+                        && source.is_simple()
+                        && aliases.contains(&dest.local())
+                        && func.locals[dest.local()].ty == func.locals[source.local()].ty
+                        && unstable.contains(&source.local())
+                        && unstable.insert(dest.local())
+                    {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    aliases.retain(|local| !unstable.contains(local));
+    aliases
 }
 
 /// Normalize the result of `شاهين_array_push`.
@@ -11832,35 +12054,6 @@ fn terminator_operand_reads(terminator: &Terminator) -> Vec<&Operand> {
 /// discarded alias (`مصفوفة_اضف(م, عنصر)` as a statement) has its scope-exit
 /// `Drop` removed here.
 pub(crate) fn normalize_array_push_aliases(func: &mut MirFunction) -> Vec<LocalId> {
-    let mut aliases: HashSet<LocalId> = HashSet::new();
-    for block in &func.blocks {
-        let Terminator::Call {
-            func: Operand::Constant(_, Constant::String(symbol)),
-            args,
-            destination: Some((place, _)),
-            ..
-        } = &block.terminator
-        else {
-            continue;
-        };
-        if symbol != "shahin_array_push" || !place.is_simple() {
-            continue;
-        }
-        let dest = place.local();
-        // When the call itself binds the array's own local
-        // (`س = مصفوفة_اضف(س, x)`) that local keeps its single release.
-        if matches!(
-            args.first(),
-            Some(Operand::Copy(_, source) | Operand::Move(_, source))
-                if source.local() != dest
-        ) {
-            aliases.insert(dest);
-        }
-    }
-    if aliases.is_empty() {
-        return Vec::new();
-    }
-
     // The alias is observed unless every transfer of it is a compiler-generated
     // copy chain that dies unread. An `إذا`/`طالما` block yields its trailing
     // expression, so a discarded push inside a block is copied into an unnamed
@@ -11872,57 +12065,79 @@ pub(crate) fn normalize_array_push_aliases(func: &mut MirFunction) -> Vec<LocalI
         .enumerate()
         .filter_map(|(id, decl)| decl.name.as_ref().map(|_| id as LocalId))
         .collect();
+    let mut observed_direct: HashSet<LocalId> = HashSet::new();
+    for block in &func.blocks {
+        let Terminator::Call {
+            func: Operand::Constant(_, Constant::String(symbol)),
+            destination: Some((place, _)),
+            ..
+        } = &block.terminator
+        else {
+            continue;
+        };
+        if symbol != "shahin_array_push" {
+            continue;
+        }
+        if !place.is_simple() {
+            observed_direct.insert(place.local());
+        } else if named.contains(&place.local()) {
+            observed_direct.insert(place.local());
+        }
+    }
+    let carried = array_push_alias_candidates(func);
+    if carried.is_empty() {
+        return observed_direct.into_iter().collect();
+    }
 
-    // Transitively carry the alias through unnamed copies.
-    let mut carried = aliases.clone();
-    loop {
-        let mut changed = false;
-        for block in &func.blocks {
-            for instruction in &block.instructions {
-                if let Instruction::Assign(dest, Rvalue::Use(_, Operand::Copy(_, place))) =
-                    instruction
-                {
-                    if place.is_simple()
-                        && dest.is_simple()
-                        && carried.contains(&place.local())
-                        && carried.insert(dest.local())
-                    {
-                        changed = true;
+    let type_preserving = array_push_alias_stable_candidates(func);
+    let stable = array_push_alias_locals(func);
+    let mut read_aliases: HashSet<LocalId> = observed_direct;
+    read_aliases.extend(type_preserving.difference(&stable).copied());
+    for block in &func.blocks {
+        for instruction in &block.instructions {
+            if let Instruction::Drop(place, _) = instruction {
+                if !place.is_simple() {
+                    for local in place_read_locals(place) {
+                        if carried.contains(&local) {
+                            read_aliases.insert(local);
+                        }
                     }
                 }
             }
-        }
-        if !changed {
-            break;
-        }
-    }
-
-    let mut read_aliases: HashSet<LocalId> = HashSet::new();
-    for block in &func.blocks {
-        for instruction in &block.instructions {
             if let Instruction::Assign(dest, rvalue) = instruction {
-                // A plain `Copy` into an unnamed temporary merely carries the
-                // alias forward; every other read observes the value. A write
-                // INTO the alias slot (the implicit `else` of a discarded
-                // block result) is not a read of the alias.
+                if !dest.is_simple() {
+                    for local in place_read_locals(dest) {
+                        if carried.contains(&local) {
+                            read_aliases.insert(local);
+                        }
+                    }
+                }
                 if let Rvalue::Use(_, Operand::Copy(_, place)) = rvalue {
-                    if place.is_simple() && carried.contains(&place.local()) {
-                        if !dest.is_simple() || named.contains(&dest.local()) {
-                            read_aliases.insert(place.local());
+                    if carried.contains(&place.local()) {
+                        for local in place_read_locals(place) {
+                            if !place.is_simple()
+                                || !dest.is_simple()
+                                || named.contains(&dest.local())
+                            {
+                                read_aliases.insert(local);
+                            }
                         }
                         continue;
                     }
                 }
-                if let Rvalue::Borrow(_, _, place) = rvalue {
-                    if place.is_simple() && carried.contains(&place.local()) {
-                        read_aliases.insert(place.local());
+                for place in rvalue_place_reads(rvalue) {
+                    for local in place_read_locals(place) {
+                        if carried.contains(&local) {
+                            read_aliases.insert(local);
+                        }
                     }
-                    continue;
                 }
                 for op in rvalue_operand_reads(rvalue) {
                     if let Operand::Copy(_, place) | Operand::Move(_, place) = op {
-                        if place.is_simple() && carried.contains(&place.local()) {
-                            read_aliases.insert(place.local());
+                        for local in place_read_locals(place) {
+                            if carried.contains(&local) {
+                                read_aliases.insert(local);
+                            }
                         }
                     }
                 }
@@ -11930,8 +12145,30 @@ pub(crate) fn normalize_array_push_aliases(func: &mut MirFunction) -> Vec<LocalI
         }
         for op in terminator_operand_reads(&block.terminator) {
             if let Operand::Copy(_, place) | Operand::Move(_, place) = op {
-                if place.is_simple() && carried.contains(&place.local()) {
-                    read_aliases.insert(place.local());
+                for local in place_read_locals(place) {
+                    if carried.contains(&local) {
+                        read_aliases.insert(local);
+                    }
+                }
+            }
+        }
+        for place in terminator_place_reads(&block.terminator) {
+            for local in place_read_locals(place) {
+                if carried.contains(&local) {
+                    read_aliases.insert(local);
+                }
+            }
+        }
+        if let Terminator::Call {
+            destination: Some((place, _)),
+            ..
+        } = &block.terminator
+        {
+            if !place.is_simple() {
+                for local in place_read_locals(place) {
+                    if carried.contains(&local) {
+                        read_aliases.insert(local);
+                    }
                 }
             }
         }
@@ -11945,13 +12182,20 @@ pub(crate) fn normalize_array_push_aliases(func: &mut MirFunction) -> Vec<LocalI
                 instruction,
                 Instruction::Drop(place, _)
                     if place.is_simple()
-                        && carried.contains(&place.local())
+                        && stable.contains(&place.local())
                         && !read_aliases.contains(&place.local())
             )
         });
     }
 
     read_aliases.into_iter().collect()
+}
+
+pub(crate) fn array_push_alias_diagnostic(func: &MirFunction) -> String {
+    format!(
+        "نتيجة 'مصفوفة_اضف' هي المصفوفة نفسها (مرجع)، ولا يمكن استعمالها كقيمة مستقلة في الدالة '{}': استخدم العبارة وحدها، مثال: مصفوفة_اضف(م, عنصر)",
+        func.name.as_deref().unwrap_or("<مجهولة>")
+    )
 }
 
 /// Compute the locals definitely initialized at a block's instruction endpoint.
@@ -12477,6 +12721,531 @@ mod tests {
             "shahin_copy_memory"
         );
     }
+
+    fn push_call(destination: LocalId, source: LocalId, return_type: TypeId) -> Terminator {
+        Terminator::Call {
+            func: Operand::Constant(TypeId(0), Constant::String("shahin_array_push".to_string())),
+            args: vec![
+                Operand::Copy(return_type, Place::local_only(source)),
+                Operand::Constant(TypeId(0), Constant::Int(30)),
+            ],
+            destination: Some((Place::local_only(destination), 1)),
+            target: 1,
+            unwind: 1,
+            return_type: Some(return_type),
+        }
+    }
+
+    fn drop_locals(func: &MirFunction) -> Vec<LocalId> {
+        func.blocks
+            .iter()
+            .flat_map(|block| &block.instructions)
+            .filter_map(|instruction| match instruction {
+                Instruction::Drop(place, _) if place.is_simple() => Some(place.local()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn discarded_push_copy_chain_retires_only_alias_drops() {
+        let mut semantic = SemanticArena::new();
+        let array = semantic.array_type(semantic.number_type());
+        let mut func = MirFunction::new();
+        func.name = Some("shahin_main".to_string());
+        func.add_local(array, Mutability::Mutable, Some("م".to_string()));
+        func.add_local(array, Mutability::Immutable, None);
+        func.add_local(array, Mutability::Immutable, None);
+        let call = func.add_block();
+        func.block_mut(call).terminator = push_call(1, 0, array);
+        let exit = func.add_block();
+        func.block_mut(exit).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Use(TypeId(1), Operand::Copy(TypeId(1), Place::local_only(1))),
+            ),
+            Instruction::Drop(Place::local_only(2), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        func.block_mut(exit).terminator = Terminator::Return { value: None };
+
+        assert!(normalize_array_push_aliases(&mut func).is_empty());
+        assert_eq!(drop_locals(&func), vec![0]);
+        crate::nll::insert_automatic_drops(&mut func, &semantic);
+        crate::nll::insert_escape_drops(&mut func, &semantic);
+        let drops = drop_locals(&func);
+        assert!(!drops.contains(&1));
+        assert!(!drops.contains(&2));
+        assert!(drops.contains(&0));
+
+        let mut redefined = MirFunction::new();
+        redefined.add_local(array, Mutability::Mutable, Some("م".to_string()));
+        redefined.add_local(array, Mutability::Immutable, None);
+        redefined.add_local(array, Mutability::Immutable, None);
+        redefined.add_local(array, Mutability::Immutable, None);
+        let call = redefined.add_block();
+        redefined.block_mut(call).terminator = push_call(1, 0, array);
+        let exit = redefined.add_block();
+        redefined.block_mut(exit).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Use(TypeId(1), Operand::Copy(TypeId(1), Place::local_only(1))),
+            ),
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Use(TypeId(1), Operand::Constant(TypeId(0), Constant::Int(7))),
+            ),
+            Instruction::Assign(
+                Place::local_only(3),
+                Rvalue::Use(TypeId(1), Operand::Copy(TypeId(1), Place::local_only(2))),
+            ),
+            Instruction::Drop(Place::local_only(3), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(2), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        redefined.block_mut(exit).terminator = Terminator::Return { value: None };
+        let mut observed = normalize_array_push_aliases(&mut redefined);
+        observed.sort_unstable();
+        assert_eq!(observed, vec![2, 3]);
+        assert_eq!(drop_locals(&redefined), vec![3, 2, 0]);
+
+        let mut caught = MirFunction::new();
+        caught.add_local(array, Mutability::Mutable, Some("م".to_string()));
+        caught.add_local(array, Mutability::Immutable, None);
+        caught.add_local(array, Mutability::Immutable, None);
+        let call = caught.add_block();
+        caught.block_mut(call).terminator = push_call(1, 0, array);
+        let exit = caught.add_block();
+        caught.block_mut(exit).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Use(TypeId(1), Operand::Copy(TypeId(1), Place::local_only(1))),
+            ),
+            Instruction::Drop(Place::local_only(2), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        caught.block_mut(exit).terminator = Terminator::Throw {
+            value: Operand::Constant(TypeId(0), Constant::Int(7)),
+            catch_block: 1,
+            cleanup_block: 1,
+            catch_local_id: 2,
+        };
+        assert_eq!(normalize_array_push_aliases(&mut caught), vec![2]);
+        assert_eq!(drop_locals(&caught), vec![2, 0]);
+
+        let mut indirect = MirFunction::new();
+        indirect.add_local(array, Mutability::Mutable, Some("م".to_string()));
+        indirect.add_local(array, Mutability::Immutable, None);
+        indirect.add_local(array, Mutability::Immutable, None);
+        indirect.add_local(TypeId(2), Mutability::Immutable, None);
+        let call = indirect.add_block();
+        indirect.block_mut(call).terminator = push_call(1, 0, array);
+        let redefine = indirect.add_block();
+        indirect.block_mut(redefine).instructions = vec![Instruction::Assign(
+            Place::local_only(2),
+            Rvalue::Use(TypeId(1), Operand::Copy(TypeId(1), Place::local_only(1))),
+        )];
+        indirect.block_mut(redefine).terminator = Terminator::Call {
+            func: Operand::Copy(TypeId(2), Place::local_only(3)),
+            args: Vec::new(),
+            destination: Some((Place::local_only(2), 2)),
+            target: 2,
+            unwind: 2,
+            return_type: Some(TypeId(1)),
+        };
+        let exit = indirect.add_block();
+        indirect.block_mut(exit).instructions = vec![
+            Instruction::Drop(Place::local_only(2), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        indirect.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert_eq!(normalize_array_push_aliases(&mut indirect), vec![2]);
+        assert_eq!(drop_locals(&indirect), vec![2, 0]);
+
+        let mut branch_result = MirFunction::new();
+        branch_result.add_local(array, Mutability::Mutable, Some("م".to_string()));
+        branch_result.add_local(array, Mutability::Immutable, None);
+        branch_result.add_local(TypeId(0), Mutability::Mutable, None);
+        let call = branch_result.add_block();
+        branch_result.block_mut(call).terminator = push_call(1, 0, array);
+        let push_branch = branch_result.add_block();
+        branch_result.block_mut(push_branch).instructions = vec![Instruction::Assign(
+            Place::local_only(2),
+            Rvalue::Use(TypeId(0), Operand::Copy(TypeId(1), Place::local_only(1))),
+        )];
+        branch_result.block_mut(push_branch).terminator = Terminator::Goto(3);
+        let zero_branch = branch_result.add_block();
+        branch_result.block_mut(zero_branch).instructions = vec![Instruction::Assign(
+            Place::local_only(2),
+            Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(0))),
+        )];
+        branch_result.block_mut(zero_branch).terminator = Terminator::Goto(3);
+        let exit = branch_result.add_block();
+        branch_result.block_mut(exit).instructions = vec![
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        branch_result.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert!(normalize_array_push_aliases(&mut branch_result).is_empty());
+        assert_eq!(drop_locals(&branch_result), vec![0]);
+
+        let mut indexed_branch_result = branch_result.clone();
+        indexed_branch_result.add_local(array, Mutability::Immutable, Some("other".to_string()));
+        indexed_branch_result.add_local(TypeId(2), Mutability::Immutable, None);
+        indexed_branch_result.block_mut(3).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(4),
+                Rvalue::Borrow(TypeId(2), BorrowKind::Shared, Place::local_only(3).index(2)),
+            ),
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        assert_eq!(
+            normalize_array_push_aliases(&mut indexed_branch_result),
+            vec![2]
+        );
+        assert_eq!(drop_locals(&indexed_branch_result), vec![0]);
+
+        let mut read_branch_result = branch_result.clone();
+        read_branch_result.block_mut(3).terminator = Terminator::Call {
+            func: Operand::Constant(TypeId(0), Constant::Int(-1)),
+            args: vec![Operand::Copy(TypeId(0), Place::local_only(2))],
+            destination: None,
+            target: 4,
+            unwind: 4,
+            return_type: None,
+        };
+        let exit = read_branch_result.add_block();
+        read_branch_result.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert_eq!(
+            normalize_array_push_aliases(&mut read_branch_result),
+            vec![2]
+        );
+        assert_eq!(drop_locals(&read_branch_result), vec![0]);
+    }
+
+    #[test]
+    fn named_destination_borrow_and_unnamed_same_destination_are_distinct() {
+        let mut named = MirFunction::new();
+        named.add_local(TypeId(1), Mutability::Mutable, Some("م".to_string()));
+        named.add_local(TypeId(1), Mutability::Immutable, Some("ن".to_string()));
+        let call = named.add_block();
+        named.block_mut(call).terminator = push_call(1, 0, TypeId(1));
+        let exit = named.add_block();
+        named.block_mut(exit).instructions = vec![
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        named.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert_eq!(normalize_array_push_aliases(&mut named), vec![1]);
+        assert_eq!(drop_locals(&named), vec![1, 0]);
+
+        let mut borrowed = MirFunction::new();
+        borrowed.add_local(TypeId(1), Mutability::Mutable, Some("م".to_string()));
+        borrowed.add_local(TypeId(1), Mutability::Immutable, None);
+        borrowed.add_local(TypeId(2), Mutability::Immutable, None);
+        let call = borrowed.add_block();
+        borrowed.block_mut(call).terminator = push_call(1, 0, TypeId(1));
+        let exit = borrowed.add_block();
+        borrowed.block_mut(exit).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Borrow(TypeId(2), BorrowKind::Shared, Place::local_only(1)),
+            ),
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        borrowed.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert_eq!(normalize_array_push_aliases(&mut borrowed), vec![1]);
+        assert_eq!(drop_locals(&borrowed), vec![1, 0]);
+
+        let mut same_destination = MirFunction::new();
+        same_destination.add_local(TypeId(1), Mutability::Mutable, None);
+        let call = same_destination.add_block();
+        same_destination.block_mut(call).terminator = push_call(0, 0, TypeId(1));
+        let exit = same_destination.add_block();
+        same_destination.block_mut(exit).instructions =
+            vec![Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED)];
+        same_destination.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert!(normalize_array_push_aliases(&mut same_destination).is_empty());
+        assert_eq!(drop_locals(&same_destination), vec![0]);
+
+        let mut projected_destination = MirFunction::new();
+        projected_destination.add_local(TypeId(1), Mutability::Mutable, Some("م".to_string()));
+        projected_destination.add_local(TypeId(1), Mutability::Mutable, Some("حاملة".to_string()));
+        let call = projected_destination.add_block();
+        projected_destination.block_mut(call).terminator = Terminator::Call {
+            func: Operand::Constant(TypeId(0), Constant::String("shahin_array_push".to_string())),
+            args: vec![
+                Operand::Copy(TypeId(1), Place::local_only(0)),
+                Operand::Constant(TypeId(0), Constant::Int(30)),
+            ],
+            destination: Some((Place::local_only(1).with_field(0), 1)),
+            target: 1,
+            unwind: 1,
+            return_type: Some(TypeId(1)),
+        };
+        let exit = projected_destination.add_block();
+        projected_destination.block_mut(exit).instructions = vec![
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        projected_destination.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert_eq!(
+            normalize_array_push_aliases(&mut projected_destination),
+            vec![1]
+        );
+
+        let mut projected_borrow = MirFunction::new();
+        projected_borrow.add_local(TypeId(1), Mutability::Mutable, Some("م".to_string()));
+        projected_borrow.add_local(TypeId(1), Mutability::Immutable, None);
+        projected_borrow.add_local(TypeId(2), Mutability::Immutable, None);
+        let call = projected_borrow.add_block();
+        projected_borrow.block_mut(call).terminator = push_call(1, 0, TypeId(1));
+        let exit = projected_borrow.add_block();
+        projected_borrow.block_mut(exit).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Borrow(
+                    TypeId(2),
+                    BorrowKind::Shared,
+                    Place::local_only(1).with_field(0),
+                ),
+            ),
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        projected_borrow.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert_eq!(normalize_array_push_aliases(&mut projected_borrow), vec![1]);
+
+        let mut projected_dereference = MirFunction::new();
+        projected_dereference.add_local(TypeId(1), Mutability::Mutable, Some("م".to_string()));
+        projected_dereference.add_local(TypeId(1), Mutability::Immutable, None);
+        projected_dereference.add_local(TypeId(1), Mutability::Immutable, None);
+        let call = projected_dereference.add_block();
+        projected_dereference.block_mut(call).terminator = push_call(1, 0, TypeId(1));
+        let exit = projected_dereference.add_block();
+        projected_dereference.block_mut(exit).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Dereference(TypeId(1), Place::local_only(1).deref()),
+            ),
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        projected_dereference.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert_eq!(
+            normalize_array_push_aliases(&mut projected_dereference),
+            vec![1]
+        );
+
+        let mut projected_copy = MirFunction::new();
+        projected_copy.add_local(TypeId(1), Mutability::Mutable, Some("م".to_string()));
+        projected_copy.add_local(TypeId(1), Mutability::Immutable, None);
+        projected_copy.add_local(TypeId(1), Mutability::Immutable, None);
+        let call = projected_copy.add_block();
+        projected_copy.block_mut(call).terminator = push_call(1, 0, TypeId(1));
+        let exit = projected_copy.add_block();
+        projected_copy.block_mut(exit).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Use(
+                    TypeId(1),
+                    Operand::Copy(TypeId(1), Place::local_only(1).with_field(0)),
+                ),
+            ),
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        projected_copy.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert_eq!(normalize_array_push_aliases(&mut projected_copy), vec![1]);
+
+        let mut indexed_alias = MirFunction::new();
+        indexed_alias.add_local(TypeId(1), Mutability::Mutable, Some("م".to_string()));
+        indexed_alias.add_local(TypeId(1), Mutability::Immutable, None);
+        indexed_alias.add_local(TypeId(1), Mutability::Immutable, Some("other".to_string()));
+        indexed_alias.add_local(TypeId(2), Mutability::Immutable, None);
+        let call = indexed_alias.add_block();
+        indexed_alias.block_mut(call).terminator = push_call(1, 0, TypeId(1));
+        let exit = indexed_alias.add_block();
+        indexed_alias.block_mut(exit).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(3),
+                Rvalue::Borrow(TypeId(2), BorrowKind::Shared, Place::local_only(2).index(1)),
+            ),
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        indexed_alias.block_mut(exit).terminator = Terminator::Return { value: None };
+        assert_eq!(normalize_array_push_aliases(&mut indexed_alias), vec![1]);
+        assert_eq!(drop_locals(&indexed_alias), vec![1, 0]);
+
+        fn alias_base(extra_locals: usize) -> MirFunction {
+            let mut func = MirFunction::new();
+            func.add_local(TypeId(1), Mutability::Mutable, Some("م".to_string()));
+            func.add_local(TypeId(1), Mutability::Immutable, None);
+            for _ in 0..extra_locals {
+                func.add_local(TypeId(1), Mutability::Immutable, None);
+            }
+            let call = func.add_block();
+            func.block_mut(call).terminator = push_call(1, 0, TypeId(1));
+            func.add_block();
+            func
+        }
+
+        let mut failures = Vec::new();
+        let mut check = |name: &str, mut func: MirFunction| {
+            let observed = normalize_array_push_aliases(&mut func);
+            println!("{name}_observed={observed:?}");
+            if observed != vec![1] {
+                failures.push(format!("{name}: expected [1], got {observed:?}"));
+            }
+        };
+
+        let mut virtual_receiver = alias_base(2);
+        virtual_receiver.block_mut(1).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::VirtualCall {
+                    result_ty: TypeId(1),
+                    receiver: Place::local_only(1).with_field(0),
+                    vtable: Place::local_only(3),
+                    method_index: 0,
+                    method_name: "منهج".to_string(),
+                    args: Vec::new(),
+                },
+            ),
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        virtual_receiver.block_mut(1).terminator = Terminator::Return { value: None };
+        check("virtual_receiver", virtual_receiver);
+
+        let mut virtual_vtable = alias_base(2);
+        virtual_vtable.block_mut(1).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::VirtualCall {
+                    result_ty: TypeId(1),
+                    receiver: Place::local_only(3),
+                    vtable: Place::local_only(1).with_field(0),
+                    method_index: 0,
+                    method_name: "منهج".to_string(),
+                    args: Vec::new(),
+                },
+            ),
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        virtual_vtable.block_mut(1).terminator = Terminator::Return { value: None };
+        check("virtual_vtable", virtual_vtable);
+
+        let mut inline_in = alias_base(0);
+        let finish = inline_in.add_block();
+        inline_in.block_mut(1).instructions = vec![
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        inline_in.block_mut(1).terminator = Terminator::InlineAsm {
+            template: String::new(),
+            operands: vec![InlineAsmOperand::In {
+                reg: "rax".to_string(),
+                value: Operand::Copy(TypeId(1), Place::local_only(1).with_field(0)),
+            }],
+            is_volatile: false,
+            target: finish,
+            unwind: None,
+        };
+        inline_in.block_mut(finish).terminator = Terminator::Return { value: None };
+        check("inline_in", inline_in);
+
+        let mut inline_in_out = alias_base(0);
+        let finish = inline_in_out.add_block();
+        inline_in_out.block_mut(1).instructions = vec![
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        inline_in_out.block_mut(1).terminator = Terminator::InlineAsm {
+            template: String::new(),
+            operands: vec![InlineAsmOperand::InOut {
+                reg: "rax".to_string(),
+                in_value: Operand::Move(TypeId(1), Place::local_only(1).with_field(0)),
+                out_place: Some(Place::local_only(1).with_field(0)),
+            }],
+            is_volatile: false,
+            target: finish,
+            unwind: None,
+        };
+        inline_in_out.block_mut(finish).terminator = Terminator::Return { value: None };
+        check("inline_in_out", inline_in_out);
+
+        let mut inline_out = alias_base(0);
+        let finish = inline_out.add_block();
+        inline_out.block_mut(1).instructions = vec![
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        inline_out.block_mut(1).terminator = Terminator::InlineAsm {
+            template: String::new(),
+            operands: vec![InlineAsmOperand::Out {
+                reg: "rax".to_string(),
+                place: Some(Place::local_only(1).with_field(0)),
+                is_rw: true,
+            }],
+            is_volatile: false,
+            target: finish,
+            unwind: None,
+        };
+        inline_out.block_mut(finish).terminator = Terminator::Return { value: None };
+        check("inline_out", inline_out);
+
+        let mut projected_write = alias_base(0);
+        projected_write.block_mut(1).instructions = vec![
+            Instruction::Assign(
+                Place::local_only(1).with_field(0),
+                Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(9))),
+            ),
+            Instruction::Drop(Place::local_only(1), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        projected_write.block_mut(1).terminator = Terminator::Return { value: None };
+        check("projected_write", projected_write);
+
+        let mut projected_call_destination = alias_base(0);
+        let finish = projected_call_destination.add_block();
+        projected_call_destination.block_mut(1).instructions =
+            vec![Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED)];
+        projected_call_destination.block_mut(1).terminator = Terminator::Call {
+            func: Operand::Constant(TypeId(0), Constant::String("مكتبة".to_string())),
+            args: Vec::new(),
+            destination: Some((Place::local_only(1).with_field(0), 1)),
+            target: finish,
+            unwind: finish,
+            return_type: Some(TypeId(1)),
+        };
+        projected_call_destination.block_mut(finish).terminator =
+            Terminator::Return { value: None };
+        check("projected_call_destination", projected_call_destination);
+
+        let mut projected_drop = alias_base(0);
+        projected_drop.block_mut(1).instructions = vec![
+            Instruction::Drop(Place::local_only(1).with_field(0), DROP_ID_UNASSIGNED),
+            Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED),
+        ];
+        projected_drop.block_mut(1).terminator = Terminator::Return { value: None };
+        check("projected_drop", projected_drop);
+
+        let mut explicit_drop = alias_base(0);
+        let finish = explicit_drop.add_block();
+        explicit_drop.block_mut(1).instructions =
+            vec![Instruction::Drop(Place::local_only(0), DROP_ID_UNASSIGNED)];
+        explicit_drop.block_mut(1).terminator =
+            Terminator::DropAndContinue(Place::local_only(1).with_field(0), finish);
+        explicit_drop.block_mut(finish).terminator = Terminator::Return { value: None };
+        check("explicit_drop", explicit_drop);
+
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
 }
 
 /// The single mapping from an Arabic builtin name to its C-runtime symbol.
@@ -12589,16 +13358,33 @@ fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         "مصفوفة_عين" | "مصفوفه_عين" => Some("shahin_array_set"),
         "مصفوفة_طول" | "مصفوفه_طول" => Some("shahin_array_length"),
         "مصفوفة_أضف" | "مصفوفه_اضف" => Some("shahin_array_push"),
+        "مصفوفة_أضف_نقل" | "مصفوفه_اضف_نقل" | "مصفوفة_اضف_نقل" => {
+            Some("shahin_array_push_move")
+        }
+        "مصفوفة_أزل" | "مصفوفه_ازل" => Some("shahin_array_remove_at"),
+        "مصفوفة_أدرج" | "مصفوفه_ادرج" => Some("shahin_array_insert_at"),
         "مصفوفة_حرر" | "مصفوفه_حرر" => Some("shahin_array_free"),
         // B20 (D67): the 2D entry points. Without these aliases a 2D call
         // sanitised to a mangled USER symbol and never reached the runtime
         // declaration, exactly the drift the 1D table was repaired for.
-        "مصفوفة_ثنائية_جديدة" | "مصفوفه_ثنائيه_جديده" => Some("shahin_array2d_new"),
-        "مصفوفة_ثنائية_عيّن" | "مصفوفه_ثنائيه_عيّن" => Some("shahin_array2d_set"),
-        "مصفوفة_ثنائية_احصل" | "مصفوفه_ثنائيه_احصل" => Some("shahin_array2d_get"),
-        "مصفوفة_ثنائية_صفوف" | "مصفوفه_ثنائيه_صفوف" => Some("shahin_array2d_rows"),
-        "مصفوفة_ثنائية_أعمدة" | "مصفوفه_ثنائيه_اعمده" => Some("shahin_array2d_cols"),
-        "مصفوفة_ثنائية_حرر" | "مصفوفه_ثنائيه_حرر" => Some("shahin_array2d_free"),
+        "مصفوفة_ثنائية_جديدة" | "مصفوفه_ثنائيه_جديده" => {
+            Some("shahin_array2d_new")
+        }
+        "مصفوفة_ثنائية_عيّن" | "مصفوفه_ثنائيه_عيّن" => {
+            Some("shahin_array2d_set")
+        }
+        "مصفوفة_ثنائية_احصل" | "مصفوفه_ثنائيه_احصل" => {
+            Some("shahin_array2d_get")
+        }
+        "مصفوفة_ثنائية_صفوف" | "مصفوفه_ثنائيه_صفوف" => {
+            Some("shahin_array2d_rows")
+        }
+        "مصفوفة_ثنائية_أعمدة" | "مصفوفه_ثنائيه_اعمده" => {
+            Some("shahin_array2d_cols")
+        }
+        "مصفوفة_ثنائية_حرر" | "مصفوفه_ثنائيه_حرر" => {
+            Some("shahin_array2d_free")
+        }
         "أظهر_خطأ" => Some("shahin_show_error"),
         // Dictionary functions
         "قاموس_جديد" => Some("shahin_dict_new"),

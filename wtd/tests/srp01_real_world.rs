@@ -521,21 +521,36 @@ fn dynamic_array_set_get_passes_the_legacy_ownership_gate() {
 }
 
 #[test]
-fn unimplemented_dynamic_array_mutators_are_rejected_explicitly() {
-    for file in [
-        "probes/dynamic_array_grow.sha",
-        "probes/dynamic_array_insert_remove.sha",
+fn dynamic_array_grow_is_rejected_but_shifted_mutators_are_supported() {
+    let grow = run_positive("probes/dynamic_array_grow.sha");
+    let grow_text = combined(&grow);
+    assert!(
+        !grow.status.success(),
+        "dynamic-array growth must remain outside the implemented scope:\n{grow_text}"
+    );
+    assert!(
+        grow_text.contains("E20024"),
+        "dynamic-array growth must retain the explicit unsupported diagnostic:\n{grow_text}"
+    );
+
+    let shifted = run_positive("probes/dynamic_array_insert_remove.sha");
+    let shifted_text = combined(&shifted);
+    assert!(
+        shifted.status.success(),
+        "numeric shifted insertion/removal must pass through MIR and the gate:\n{shifted_text}"
+    );
+    assert!(
+        shifted_text.contains("[GATE-REPORT] verdict=Accept"),
+        "{shifted_text}"
+    );
+    for evidence in [
+        "dblfree_unanchored=0",
+        "drop_violation=0",
+        "dblfree_violation=0",
+        "false_move=0",
+        "false_copy=0",
     ] {
-        let output = run_positive(file);
-        let text = combined(&output);
-        assert!(
-            !output.status.success(),
-            "{file} must not be accepted before implementation:\n{text}"
-        );
-        assert!(
-            text.contains("E20024"),
-            "{file} must produce the explicit unsupported-builtin diagnostic:\n{text}"
-        );
+        assert!(shifted_text.contains(evidence), "{evidence}\n{shifted_text}");
     }
 }
 

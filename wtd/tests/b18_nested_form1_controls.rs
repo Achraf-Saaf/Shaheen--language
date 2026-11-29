@@ -15,7 +15,7 @@
 //   * an outer out-of-bounds store is a static Reject, never a silent write;
 //   * an unprovable outer index is reported (`outer-bound=unknown-seen`), not
 //     invented;
-//   * a laundered / boxed / ambiguous / non-dominating / depth-3 descriptor is an
+//   * a laundered / boxed / ambiguous / non-dominating / depth-4 descriptor is an
 //     EVIDENCE GAP with a named reason, and it loses the direct-store credit;
 //   * borrow overlap is judged on the REAL face (`outer[outer_index]`), so a live
 //     borrow of the stored row rejects while a different known row is disjoint;
@@ -445,14 +445,15 @@ fn b18_08_a_known_different_row_is_disjoint() {
 }
 
 #[test]
-fn b18_09_a_depth_three_descriptor_stays_outside_the_slice() {
-    let mut mir = new_fn(6, 5);
-    mir.blocks[0].terminator = array_new(5, 2, 1);
-    mir.blocks[1].terminator = accessor("shahin_array_element_handle", 5, int(0), 0, 2);
+fn b18_09_a_depth_four_descriptor_stays_outside_the_slice() {
+    let mut mir = new_fn(7, 6);
+    mir.blocks[0].terminator = array_new(6, 2, 1);
+    mir.blocks[1].terminator = accessor("shahin_array_element_handle", 6, int(0), 0, 2);
     mir.blocks[2].terminator = accessor("shahin_array_element_handle", 0, int(0), 1, 3);
-    mir.blocks[3].terminator = array_set(1, int(0), 4);
-    mir.blocks[4].terminator = ret();
-    mir.element_store_facts.push(store_fact(1, 0, 3));
+    mir.blocks[3].terminator = accessor("shahin_array_element_handle", 1, int(0), 2, 4);
+    mir.blocks[4].terminator = array_set(2, int(0), 5);
+    mir.blocks[5].terminator = ret();
+    mir.element_store_facts.push(store_fact(2, 0, 4));
     assert_gap(&evaluate(&mir), "nested-depth-outside-slice");
 }
 

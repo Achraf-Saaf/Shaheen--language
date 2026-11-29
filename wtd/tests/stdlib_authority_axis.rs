@@ -9,7 +9,7 @@
 //! ("ownership signature missing") and the arena reported `متغير غير معرّف`,
 //! even though the runtime could execute it.
 //!
-//! This file pins the registered subset (20 names; the release entry points
+//! This file pins the registered subset (22 names; the release entry points
 //! and the dictionary API are deliberately excluded, see
 //! `release_entry_points_remain_fail_closed`). Each cell mirrors the
 //! production wiring: `SemanticArena` → `OwnershipPass` with the arena's
@@ -113,6 +113,8 @@ const AUTHORIZED: &[(&str, &str)] = &[
     ("عشوائي_بذره", "shahin_random_seed"),
     ("عشوائي_عشري", "shahin_random_float"),
     ("عشوائي_صحيح", "shahin_random_int"),
+    ("مصفوفة_أزل", "shahin_array_remove_at"),
+    ("مصفوفة_أدرج", "shahin_array_insert_at"),
 ];
 
 #[test]
@@ -149,6 +151,8 @@ fn folded_spellings_resolve_too() {
         "رياضيات_أقصى",
         "نص_إلى_عشري",
         "عشوائي_بذرة",
+        "مصفوفة_أزل",
+        "مصفوفة_أدرج",
     ] {
         assert!(
             builtin_registry::is_builtin(name),
@@ -181,14 +185,26 @@ fn math_time_and_random_calls_pass_the_arena_axis() {
 }
 "#;
     let out = run(src);
-    assert!(out.valid, "arena must accept the program: {:?}", out.arena_errors);
-    assert!(out.arena_errors.is_empty(), "arena errors: {:?}", out.arena_errors);
+    assert!(
+        out.valid,
+        "arena must accept the program: {:?}",
+        out.arena_errors
+    );
+    assert!(
+        out.arena_errors.is_empty(),
+        "arena errors: {:?}",
+        out.arena_errors
+    );
     assert!(
         out.missing_signature.is_empty(),
         "E30010: {:?}",
         out.missing_signature
     );
-    assert!(out.ownership_errors.is_empty(), "ownership: {:?}", out.ownership_errors);
+    assert!(
+        out.ownership_errors.is_empty(),
+        "ownership: {:?}",
+        out.ownership_errors
+    );
 }
 
 #[test]
@@ -207,8 +223,16 @@ fn string_readers_and_transforms_do_not_move_their_argument() {
 }
 "#;
     let out = run(src);
-    assert!(out.valid, "arena must accept the program: {:?}", out.arena_errors);
-    assert!(out.arena_errors.is_empty(), "arena errors: {:?}", out.arena_errors);
+    assert!(
+        out.valid,
+        "arena must accept the program: {:?}",
+        out.arena_errors
+    );
+    assert!(
+        out.arena_errors.is_empty(),
+        "arena errors: {:?}",
+        out.arena_errors
+    );
     assert!(
         out.missing_signature.is_empty(),
         "E30010: {:?}",
@@ -240,10 +264,10 @@ fn declarations_without_a_runtime_stay_unregistered() {
     // 84 of the 128 stdlib externs have no lowering mapping and no runtime
     // definition (`مصفوفة_كبر` is the measured example: `.temp/probe57/`).
     // They must not be advertised as callable.
-    for name in ["مصفوفة_كبر", "مصفوفة_أزل", "مصفوفة_أدرج", "نص_كرر", "نص_تقسيم"] {
+    for name in ["مصفوفة_كبر", "نص_كرر", "نص_تقسيم"] {
         assert!(
             !builtin_registry::is_builtin(name),
-            "'{}' has no runtime; registering it would promise an operation the backend cannot deliver",
+            "'{}' has no lowering; registering it would promise an operation the backend cannot deliver",
             name
         );
         assert!(shahin::ast_to_mir::builtin_runtime_name(name).is_none());

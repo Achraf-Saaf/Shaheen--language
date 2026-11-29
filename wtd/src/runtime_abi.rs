@@ -825,6 +825,36 @@ pub fn create_default_registry() -> RuntimeAbiRegistry {
     );
     registry.register(
         RuntimeAbiFunction::new(
+            "shahin_array_remove_at",
+            "declare void @shahin_array_remove_at(i8*, i64)",
+        )
+        .with_arabic_names(vec!["مصفوفة_أزل", "مصفوفه_ازل"])
+        .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x627x632x644"])
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64])
+        .with_return_type(LlvmType::Void)
+        .with_ownership(vec![ParamOwnership::MutBorrow, ParamOwnership::Copy])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
+            "shahin_array_insert_at",
+            "declare i64 @shahin_array_insert_at(i8*, i64, i64)",
+        )
+        .with_arabic_names(vec!["مصفوفة_أدرج", "مصفوفه_ادرج"])
+        .with_sanitized_prefixes(vec!["w_x645x635x641x648x641x647_x627x62fx631x62c"])
+        .with_param_types(vec![LlvmType::Ptr, LlvmType::I64, LlvmType::I64])
+        .with_return_type(LlvmType::I64)
+        .with_ownership(vec![
+            ParamOwnership::MutBorrow,
+            ParamOwnership::Copy,
+            ParamOwnership::Copy,
+        ])
+        .with_state_mutation(true)
+        .with_section(RuntimeAbiSection::Array),
+    );
+    registry.register(
+        RuntimeAbiFunction::new(
             "shahin_array_element_ptr",
             "declare i8* @shahin_array_element_ptr(i8*, i64)",
         )
@@ -1472,6 +1502,8 @@ mod tests {
             "declare i64 @shahin_array_replace_move(i8*, i64, i8*, i64, i8*)".to_string(),
             "declare i64 @shahin_array_take(i8*, i64, i8*, i64)".to_string(),
             "declare i64 @shahin_array_remove_drop(i8*, i64, i64, i8*)".to_string(),
+            "declare void @shahin_array_remove_at(i8*, i64)".to_string(),
+            "declare i64 @shahin_array_insert_at(i8*, i64, i64)".to_string(),
             "declare i8* @shahin_array_get(i8*, i64)".to_string(),
             "declare i64 @shahin_array_length(i8*)".to_string(),
             "declare i64 @shahin_array_element_size(i8*)".to_string(),

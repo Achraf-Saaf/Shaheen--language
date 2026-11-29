@@ -24,10 +24,7 @@ fn is_integer_ir_type(ty: &str) -> bool {
 /// null-init both fell through to the generic blanket).
 fn is_builtin_result_type_name(name: &str) -> bool {
     let normalized = crate::trait_checker::normalize_arabic_name(name);
-    matches!(
-        normalized.as_str(),
-        "نتيجه" | "نتيجة" | "result" | "Result"
-    )
+    matches!(normalized.as_str(), "نتيجه" | "نتيجة" | "result" | "Result")
 }
 
 /// True when any function in the module calls `symbol` directly.
@@ -555,6 +552,10 @@ impl<'a> MirToIr<'a> {
             .push("declare i64 @shahin_array_take(i8*, i64, i8*, i64)".to_string());
         self.ir_lines
             .push("declare i64 @shahin_array_remove_drop(i8*, i64, i64, i8*)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_array_remove_at(i8*, i64)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_array_insert_at(i8*, i64, i64)".to_string());
 
         self.ir_lines
             .push("declare i8* @shahin_array_element_ptr(i8*, i64)".to_string());
@@ -1797,13 +1798,9 @@ impl<'a> MirToIr<'a> {
                 "خيار" | "اختياري" | "option" | "Optional"
             );
 
-            let is_result =
-                matches!(base_norm.as_str(), "نتيجه" | "نتيجة" | "result" | "Result");
+            let is_result = matches!(base_norm.as_str(), "نتيجه" | "نتيجة" | "result" | "Result");
 
-            let parsed: Vec<ShahinType> = args
-                .iter()
-                .map(|a| self.parse_spelled_type(a))
-                .collect();
+            let parsed: Vec<ShahinType> = args.iter().map(|a| self.parse_spelled_type(a)).collect();
 
             if is_optional && parsed.len() == 1 {
                 return ShahinType::Optional(Box::new(parsed.into_iter().next().unwrap()));
@@ -2624,6 +2621,134 @@ impl<'a> MirToIr<'a> {
         self.ir_lines
             .push(format!("  br label %array_drop_cond_{}", loop_id));
         self.ir_lines.push(format!("array_drop_done_{}:", loop_id));
+    }
+
+    /// B22 (D79): the element types for which this slice has positive recursive
+    /// drop evidence. The older field-drop dispatcher contains additional
+    /// branches, but their presence is not evidence that an explicit whole-array
+    /// release may silently use them.
+    fn array_release_element_supported(ty: &ShahinType) -> bool {
+        match ty {
+            ShahinType::Str => true,
+            ShahinType::Array(element, _) => Self::array_release_element_supported(element),
+            ShahinType::Struct(_, fields) => fields
+                .iter()
+                .all(|(_, field)| Self::array_release_element_supported(field)),
+            ShahinType::Number
+            | ShahinType::Float
+            | ShahinType::Int32
+            | ShahinType::Int64
+            | ShahinType::Float32
+            | ShahinType::Float64
+            | ShahinType::Boolean
+            | ShahinType::Char
+            | ShahinType::Byte
+            | ShahinType::Void
+            | ShahinType::Function(_, _)
+            | ShahinType::UnsafeFunction(_, _)
+            | ShahinType::Pointer(_)
+            | ShahinType::Ref(_, _)
+            | ShahinType::Send
+            | ShahinType::Sync
+            | ShahinType::TraitObject(_) => true,
+            ShahinType::Optional(_)
+            | ShahinType::Enum(_, _)
+            | ShahinType::EnumVariant(_, _)
+            | ShahinType::TypeVar(_)
+            | ShahinType::Generic(_, _)
+            | ShahinType::Future(_)
+            | ShahinType::Region(_)
+            | ShahinType::Unknown => false,
+        }
+    }
+
+    /// B22: destroy the owned payloads of a canonical explicit 1D array release
+    /// before the existing shallow `shahin_array_free`. The MIR/gate contract is
+    /// unchanged: exactly one `Copy` of a whole local is the only hooked shape.
+    fn emit_explicit_array_release_drops(
+        &mut self,
+        func_str: &str,
+        args: &[Operand],
+        args_str: &[String],
+    ) {
+        if func_str != "@shahin_array_free" {
+            return;
+        }
+        let [Operand::Copy(type_id, place)] = args else {
+            return;
+        };
+        if !place.is_simple() {
+            return;
+        }
+        let Some(container_type) = self.resolve_shahin_type(*type_id) else {
+            self.backend_error = Some(format!(
+                "B22: explicit array release of local {} has an unresolved container type",
+                place.local()
+            ));
+            return;
+        };
+        let ShahinType::Array(element_type, _) = container_type else {
+            self.backend_error = Some(format!(
+                "B22: explicit array release of local {} resolved to '{}', not an array",
+                place.local(),
+                container_type
+            ));
+            return;
+        };
+        if !Self::array_release_element_supported(&element_type) {
+            self.backend_error = Some(format!(
+                "B22: explicit array release of local {} has no proven deep-drop model for element type '{}'",
+                place.local(),
+                element_type
+            ));
+            return;
+        }
+
+        // Preserve primitive-array IR byte-for-byte: the shared sweep is a
+        // no-op for these elements, so do not even emit an outer null branch.
+        if !self.type_needs_null(&element_type) && !Self::array_element_needs_boxing(&element_type)
+        {
+            return;
+        }
+
+        let Some(array_value) = args_str.first() else {
+            self.backend_error =
+                Some("B22: canonical array release has no materialized array operand".to_string());
+            return;
+        };
+        let Some(array_reg) = array_value
+            .split_whitespace()
+            .next_back()
+            .and_then(|value| value.strip_prefix('%'))
+            .and_then(|value| value.parse::<usize>().ok())
+        else {
+            self.backend_error = Some(format!(
+                "B22: canonical array release operand is not an LLVM register: '{array_value}'"
+            ));
+            return;
+        };
+
+        // `shahin_array_length(NULL)` aborts. The shallow free accepts NULL, so
+        // the typed sweep must retain that behavior before it reads the handle.
+        let is_null_reg = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines.push(format!(
+            "  %{} = icmp eq i8* %{}, null",
+            is_null_reg, array_reg
+        ));
+        let label_id = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines.push(format!(
+            "  br i1 %{}, label %b22_release_skip_{}, label %b22_release_drop_{}",
+            is_null_reg, label_id, label_id
+        ));
+        self.ir_lines
+            .push(format!("b22_release_drop_{}:", label_id));
+        self.emit_array_element_drops(array_reg, &element_type);
+        self.ir_lines
+            .push(format!("  br label %b22_release_skip_{}", label_id));
+        self.ir_lines
+            .push(format!("b22_release_skip_{}:", label_id));
     }
 
     /// Release the element an array store replaces when that element is itself
@@ -5473,7 +5598,11 @@ impl<'a> MirToIr<'a> {
                     // them: comparisons already avoided the mix, `and`/`or`/`xor`
                     // did not.
                     if is_boolean_logic && lhs_type != rhs_type {
-                        let wide = if lhs_type == "i1" { rhs_type.clone() } else { lhs_type.clone() };
+                        let wide = if lhs_type == "i1" {
+                            rhs_type.clone()
+                        } else {
+                            lhs_type.clone()
+                        };
                         if lhs_type == "i1" && wide == "i64" {
                             let cast_reg = format!("%{}", self.next_reg);
                             self.next_reg += 1;
@@ -6750,6 +6879,86 @@ impl<'a> MirToIr<'a> {
         }
     }
 
+    fn generate_numeric_array_push_move_ir(
+        &mut self,
+        args: &[Operand],
+        destination: Option<&(Place, BlockId)>,
+        target: BlockId,
+        return_type: Option<crate::type_id::CompilerTypeId>,
+    ) {
+        let mut invalid = || {
+            self.backend_error = Some(
+                "shahin_array_push_move requires a void call with Array(Number), a direct numeric Move source, and generated element size 8"
+                    .to_string(),
+            );
+        };
+        if args.len() != 3 || destination.is_some() {
+            invalid();
+            return;
+        }
+        let Some(ret_ty) = return_type else {
+            invalid();
+            return;
+        };
+        if !matches!(
+            self.type_arena.type_id_to_shahin_type(ret_ty),
+            ShahinType::Void
+        ) {
+            invalid();
+            return;
+        }
+        let (Operand::Copy(array_ty, array_place), Operand::Move(source_ty, source_place)) =
+            (&args[0], &args[1])
+        else {
+            invalid();
+            return;
+        };
+        if !matches!(
+            self.type_arena.type_id_to_shahin_type(*array_ty),
+            ShahinType::Array(element, _) if matches!(element.as_ref(), ShahinType::Number)
+        ) || !matches!(
+            self.type_arena.type_id_to_shahin_type(*source_ty),
+            ShahinType::Number
+        ) || !array_place.is_simple()
+            || !source_place.is_simple()
+            || array_place.local() == source_place.local()
+            || !matches!(&args[2], Operand::Constant(_, Constant::Int(8)))
+        {
+            invalid();
+            return;
+        }
+
+        let array_ptr = self.place_to_string(array_place);
+        let source_ptr = self.place_to_string(source_place);
+        let array_reg = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines
+            .push(format!("  %{} = load i8*, i8** {}", array_reg, array_ptr));
+        let status_reg = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines.push(format!(
+            "  %{} = call i64 @shahin_array_push_move(i8* %{}, i64* {}, i64 8)",
+            status_reg, array_reg, source_ptr
+        ));
+        let ok_reg = self.next_reg;
+        self.next_reg += 1;
+        let label_id = self.next_reg;
+        self.next_reg += 1;
+        self.ir_lines
+            .push(format!("  %{} = icmp eq i64 %{}, 1", ok_reg, status_reg));
+        self.ir_lines.push(format!(
+            "  br i1 %{}, label %array_push_move_ok_{}, label %array_push_move_trap_{}",
+            ok_reg, label_id, label_id
+        ));
+        self.ir_lines
+            .push(format!("array_push_move_trap_{}:", label_id));
+        self.ir_lines.push("  call void @llvm.trap()".to_string());
+        self.ir_lines.push("  unreachable".to_string());
+        self.ir_lines
+            .push(format!("array_push_move_ok_{}:", label_id));
+        self.ir_lines.push(format!("  br label %block_{}", target));
+    }
+
     /// Generate IR for terminator
 
     fn generate_terminator_ir(&mut self, term: &Terminator) {
@@ -6816,7 +7025,7 @@ impl<'a> MirToIr<'a> {
 
                 unwind: _,
 
-                return_type: _,
+                return_type,
             } => {
                 // Handle special case: -1 indicates print function
 
@@ -6921,6 +7130,16 @@ impl<'a> MirToIr<'a> {
                         }
                     }
                 };
+
+                if func_str == "@shahin_array_push_move" {
+                    self.generate_numeric_array_push_move_ir(
+                        args,
+                        destination.as_ref(),
+                        *target,
+                        *return_type,
+                    );
+                    return;
+                }
 
                 // Process args - load values from pointers for function calls
 
@@ -7713,6 +7932,11 @@ impl<'a> MirToIr<'a> {
                 } else {
                     // Void function call
 
+                    self.emit_explicit_array_release_drops(&func_str, args, &args_str);
+                    if self.backend_error.is_some() {
+                        return;
+                    }
+
                     self.ir_lines.push(format!(
                         "  call void {}({})",
                         func_str,
@@ -8013,7 +8237,11 @@ impl<'a> MirToIr<'a> {
                                                 let op = if to < from { "trunc" } else { "zext" };
                                                 self.ir_lines.push(format!(
                                                     "  %{} = {} {} {} to {}",
-                                                    cast_reg, op, actual_load_type, actual_load_reg, func_return_type
+                                                    cast_reg,
+                                                    op,
+                                                    actual_load_type,
+                                                    actual_load_reg,
+                                                    func_return_type
                                                 ));
                                                 format!("%{}", cast_reg)
                                             } else if ret_type != "void"
@@ -8143,7 +8371,11 @@ impl<'a> MirToIr<'a> {
                                                 let op = if to < from { "trunc" } else { "zext" };
                                                 self.ir_lines.push(format!(
                                                     "  %{} = {} {} {} to {}",
-                                                    cast_reg, op, ret_type, val_str, func_return_type
+                                                    cast_reg,
+                                                    op,
+                                                    ret_type,
+                                                    val_str,
+                                                    func_return_type
                                                 ));
                                             } else {
                                                 self.ir_lines.push(format!(
@@ -9147,7 +9379,10 @@ mod tests {
         let mut checked = 0;
         for line in ir.lines() {
             let trimmed = line.trim_start();
-            let body = trimmed.split_once('=').map(|(_, b)| b.trim()).unwrap_or(trimmed);
+            let body = trimmed
+                .split_once('=')
+                .map(|(_, b)| b.trim())
+                .unwrap_or(trimmed);
             let is_boolean = body.starts_with("or i1 ")
                 || body.starts_with("or i64 ")
                 || body.starts_with("and i1 ")
@@ -9164,7 +9399,10 @@ mod tests {
         }
         assert!(checked > 0, "the chain emitted no or/and at all:\n{ir}");
         // The result is stored in the local's own (i64) slot, never as i1.
-        assert!(!ir.contains("store i1"), "a boolean chain stored an i1 into an i64 slot:\n{ir}");
+        assert!(
+            !ir.contains("store i1"),
+            "a boolean chain stored an i1 into an i64 slot:\n{ir}"
+        );
     }
 
     #[test]
