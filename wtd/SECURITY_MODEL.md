@@ -174,6 +174,21 @@ No global mutable state. All state is explicit and scoped.
 - **Enforcement**: Error handling is explicit via Result type
 - **Rationale**: Silent failures hide bugs and security vulnerabilities
 
+## Diagnostic Code Ownership (B28)
+
+A refusal is only a security signal if the code that carries it identifies one condition. Since B28:
+
+| Code | Owns | Does not mean |
+|---|---|---|
+| `E30013` (`OWN_DANGLING_REFERENCE`) | a reference outliving its referent (dangling reference) | alias or borrow-conflict |
+| `E40012` (`MIR_ARRAY_PUSH_ALIAS`) | `push` on an array whose storage is aliased | any other ownership failure |
+| `E40001` | structural MIR / borrow-conflict on the MIR-NLL channel only | type mismatch, dangling reference, or alias push |
+| `E-USE-AFTER-MOVE` (arena) | use after move on the arena route | legacy `E-USE-AFTER-MOVE`/`OGA-UAM-USE` unification (#30, deferred) |
+
+Every `nll::validate_moves` refusal now carries the code of its `OwnershipDiagKind`; no ownership refusal is emitted without a code. Measured on the frozen B28 pair: 66/66 census cells classified, 0 silent; gates `tests/b27_ownership_census_controls.rs`, `tests/b28_ownership_defects_controls.rs`.
+
+**Boundary:** this is diagnostic *ownership*, not diagnostic *unification*. Consolidating arena and legacy spellings (#30) remains open and is listed in `BOUNDARIES_E1_E2_B29.md` E2.5.
+
 ## Threat Model
 
 ### Assumptions

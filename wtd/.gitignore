@@ -98,3 +98,9 @@ tests/write_golden.py
 /compiler/output.exe*
 /run_*.ps1
 /run_cmd.bat
+
+# Chain/regression scaffolding outputs (never source)
+/.shahin_tmp/
+/b25b_runtmp/
+/.pytest_cache/
+/tests/.pytest_cache/

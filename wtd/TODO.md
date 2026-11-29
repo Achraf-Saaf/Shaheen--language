@@ -224,7 +224,11 @@
 - [x] السلسلة (`chain_b28`، تشغيل 3): suite **281/4468/45/17** `red_set_identical` · G2 137/9 بايت-مطابق · G3 146/0 بايت-مطابق · json/mir 249/247 `drift=[]` · observable 16/107/23 · gate 211/211 · lib 2058/0/7 · allowlist فارغة · `CHAIN_OK`
 - [x] `RESULTS_B28.md` + `freeze/b28/` (`VERIFY_OK`، 3367 فحصًا) + `P0_GATE_DECISION_B28.md` (إغلاق تقني، `CAUTION` مستمر)
 - [x] عيوب تجهيز موثّقة في `RESULTS_B28.md §6` (اختيار ثنائي `lib` قديم بـmtime؛ تجميد ملف مخرَج مولّد) — لا تغيير عتبة
-- [ ] وثيقة الحدود E1/E2 و`SECURITY_MODEL`/`MEMORY_MODEL` تنتقلان إلى B29 (بلا اعتماد كودي)
+- [x] وثيقة الحدود `BOUNDARIES_E1_E2_B29.md` (E1 سبعة ضمانات بمصادر قياس، E2 تسعة حدود صريحة)
+- [x] `SECURITY_MODEL.md`: قسم «Diagnostic Code Ownership (B28)» — ملكية `E30013`/`E40012`/`E40001` وحدّ #30
+- [x] `MEMORY_MODEL.md §5`: حالة تنفيذ `Pointer(Byte)` (Copy، بلا Drop، بلا provenance) وحدم التفريغ `unsafe`
+- [x] دفع الالتزام `93ce5ae7` إلى `origin/milestone/i9.3` (نسخة احتياطية خارج الجهاز)
+- [ ] B30: بدء P1 (الأنواع والتعميم) — التزام مسبق مستقل وعتباته
 
 ### مستقل (لا يُدمج في Option B)
 - [ ] شكل 1 المتداخل بالعمق 3+ · بقايا شكل 3 (الطفرات المُزاحة، `element_handle`، `free_with_drop`، `drop_elements`)

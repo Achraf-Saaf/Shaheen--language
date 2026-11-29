@@ -167,6 +167,12 @@ Drop order is deterministic and follows a well-defined contract.
 
 ### 5. Pointer Type (مؤشر)
 
+> **Implementation status (B28).** A bare `مؤشر`/`رمز`/`Pointer` annotation resolves to the canonical
+> `Pointer(Byte)` identity, so the rules below are the ones the compiler applies: Copy, no Drop, no
+> lifetime. Allocation, aliasing and use-after-free of raw pointers stay outside the guarantee — the
+> pointer carries no provenance, so a freed address reused later is not rejected at compile time
+> (`BOUNDARIES_E1_E2_B29.md` E2.2). Dereference remains `unsafe`.
+
 #### Raw Pointer (مؤشر_خام)
 - **Allocation**: No allocation (holds address)
 - **Initialization**: Null by default
