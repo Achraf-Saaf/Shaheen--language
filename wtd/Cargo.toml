@@ -93,10 +93,13 @@ path = "tests/lang_validation/mod.rs"
 
 
 [[test]]
-
 name = "certification"
-
 path = "tests/certification_tests.rs"
+
+[[test]]
+name = "ownership_security_master"
+path = "tests/ownership_security_master.rs"
+
 
 
 

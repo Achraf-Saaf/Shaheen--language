@@ -24,6 +24,9 @@ jobs:
       - name: Run the complete test suite
         run: cargo test --all --no-fail-fast
 
+      - name: Run ownership/security master gate
+        run: cargo test --test ownership_security_master --no-fail-fast
+
       - name: Reject accidental source corruption
         run: |
           if grep -RIn --include='*.sha' --include='*.wtd' --include='*.shahin' \

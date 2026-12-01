@@ -832,6 +832,12 @@ pub fn builtin_checks() -> Vec<Box<dyn CertificationCheck>> {
             check_unit_tests,
         )),
         Box::new(FnCheck::new(
+            "ownership_security_master",
+            Category::UnitTests,
+            Mode::Fast,
+            check_ownership_security_master,
+        )),
+        Box::new(FnCheck::new(
             "golden",
             Category::Golden,
             Mode::Fast,
@@ -1093,6 +1099,38 @@ fn check_unit_tests(ctx: &CertificationContext) -> CheckResult {
             Category::UnitTests,
             "library unit tests failed",
             format!("{} tests passed; see `cargo test --lib`", passed),
+        )
+    }
+}
+
+fn check_ownership_security_master(ctx: &CertificationContext) -> CheckResult {
+    let (_, out, err) = run_command(
+        &[
+            "cargo",
+            "test",
+            "--test",
+            "ownership_security_master",
+            "--quiet",
+        ],
+        &ctx.project_root,
+    );
+    let (ok, passed) = parse_test_summary(&format!("{}\n{}", out, err));
+    if ok {
+        CheckResult::pass(
+            "ownership_security_master",
+            Category::UnitTests,
+            "ownership/security master gate passes",
+            format!("{} tests passed", passed),
+        )
+    } else {
+        CheckResult::fail(
+            "ownership_security_master",
+            Category::UnitTests,
+            "ownership/security master gate failed",
+            format!(
+                "{} tests passed; see `cargo test --test ownership_security_master`",
+                passed
+            ),
         )
     }
 }
