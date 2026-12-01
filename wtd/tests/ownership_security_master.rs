@@ -340,7 +340,46 @@ const CASES: &[Case] = &[
         expect: Expect::Accept,
         expected_code: None,
     },
-];
+    // ── Additional curated move cases ──
+    Case {
+        name: "move_use_moved_in_if_rejected",
+        property: "using a moved value inside an if branch is rejected",
+        source: "دالة foo() { متغير س = \"نص\"; متغير ص = س; إذا (صحيح) { اطبع_نص(س); } }",
+        expect: Expect::Reject,
+        expected_code: Some("E-USE-AFTER-MOVE"),
+    },
+    Case {
+        name: "move_nested_struct_field_move_rejected",
+        property: "moving a nested struct field is rejected on reuse",
+        source: "هيكل بيانات { حقل: نص } دالة foo() { متغير ب = بيانات { حقل: \"نص\" }; متغير م = ب.حقل; اطبع_نص(ب.حقل); }",
+        expect: Expect::Reject,
+        expected_code: Some("E-OWNERSHIP"),
+    },
+    // ── Additional curated borrow cases ──
+    Case {
+        name: "borrow_mut_scope_ok",
+        property: "a mutable borrow used once is accepted",
+        source: "دالة foo() { متغير س = 5; { متغير ب = &م س; } اطبع_عدد(س); }",
+        expect: Expect::Accept,
+        expected_code: None,
+    },
+    Case {
+        name: "borrow_two_shared_then_mut_rejected",
+        property: "two shared borrows then a mutable borrow conflicts",
+        source: "دالة foo() { متغير س = 5; &س; &س; متغير ب = &م س; }",
+        expect: Expect::Reject,
+        expected_code: Some("E-BORROW-CONFLICT"),
+    },
+    // ── Additional curated partial-move cases ──
+    Case {
+        name: "partial_move_three_fields_sibling_accepted",
+        property: "using an untouched field after moving one field is accepted",
+        source: "هيكل بيانات { حقل1: نص حقل2: نص حقل3: نص } دالة foo() { متغير ب = بيانات { حقل1: \"1\" حقل2: \"2\" حقل3: \"3\" }; متغير م = ب.حقل1; اطبع_نص(ب.حقل3); }",
+        expect: Expect::Accept,
+        expected_code: None,
+    },
+    // ── Additional curated loop-move cases ──
+    ];
 
 #[test]
 fn ownership_security_master_suite() {
