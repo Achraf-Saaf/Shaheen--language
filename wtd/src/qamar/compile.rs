@@ -3,6 +3,52 @@
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static BUILD_TEMP_NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// A writable temp directory owned by one `compile_to_exe` call.
+///
+/// Windows toolchains (`llc`/GCC) create their own intermediate files through
+/// `TEMP`/`TMP`. On a host where the user's `C:\Users\...\Temp` rejects
+/// writes, the tools fail before the link step even though the requested
+/// output path is writable. The build therefore gets a private directory next
+/// to its output and exports it to every child process; the guard removes it on
+/// success and on every early return.
+struct BuildTempDir(PathBuf);
+
+impl Drop for BuildTempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn create_build_temp(output_path: &str) -> Result<BuildTempDir, String> {
+    let output = env::current_dir()
+        .map_err(|e| format!("Failed to get current dir: {}", e))?
+        .join(output_path);
+    let parent = output.parent().unwrap_or_else(|| Path::new("."));
+    let id = BUILD_TEMP_NEXT.fetch_add(1, Ordering::Relaxed);
+    let path = parent.join(format!(
+        ".shahin-build-{}-{}",
+        std::process::id(),
+        id
+    ));
+    std::fs::create_dir_all(&path).map_err(|e| {
+        format!(
+            "Failed to create build temp directory {}: {}",
+            path.display(),
+            e
+        )
+    })?;
+    Ok(BuildTempDir(path))
+}
+
+fn use_build_temp(cmd: &mut Command, temp: &BuildTempDir) {
+    cmd.env("TEMP", &temp.0)
+        .env("TMP", &temp.0)
+        .env("TMPDIR", &temp.0);
+}
 
 /// Does `root` look like a usable LLVM 18 toolchain? Mirrors the validator in
 /// `setup_env.ps1`: the linker, the optimiser, the assembler and `lib/` must all
@@ -464,6 +510,8 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
     let ir_path = full_ir_path.to_string_lossy().to_string();
     std::fs::write(&ir_path, ir_code).map_err(|e| format!("Failed to write IR file: {}", e))?;
 
+    let build_temp = create_build_temp(output_path)?;
+
     // Report-stage scan (SH-RUNTIME-SURFACE-GAP-01). Reads the same runtime
     // source the link step below compiles; a missing/unreadable runtime file
     // means no evidence, so nothing is printed rather than guessing. Never
@@ -532,6 +580,7 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
     if let Some(root) = w64.as_ref() {
         runtime_compile_cmd.arg("-B").arg(root.join("bin"));
     }
+    use_build_temp(&mut runtime_compile_cmd, &build_temp);
 
     let output = runtime_compile_cmd
         .output()
@@ -568,6 +617,7 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
     if optimize {
         llc_cmd.arg("-O2");
     }
+    use_build_temp(&mut llc_cmd, &build_temp);
 
     let output = llc_cmd
         .output()
@@ -617,6 +667,7 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
     if optimize {
         link_cmd.arg("-O2");
     }
+    use_build_temp(&mut link_cmd, &build_temp);
 
     let output = link_cmd
         .output()
@@ -736,7 +787,16 @@ mod tests {
     #[test]
     fn rejects_a_directory_that_only_looks_like_a_toolchain() {
         // `bin/llc.exe` alone is not enough: the link step needs the whole toolchain.
-        let tmp = tempfile::tempdir().expect("tempdir");
+        // Keep the scratch tree outside the repository so the resolver's bounded
+        // ancestor walk cannot stumble onto the real toolchains that live in the
+        // workspace root (see AO-ENV-TOOLCHAIN-01 §4.2).
+        // Place the scratch tree in the parent of the repository so the resolver's
+        // bounded ancestor walk never reaches the real toolchains that live in
+        // the workspace root (see AO-ENV-TOOLCHAIN-01 §4.2).
+        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let tmp = tempfile::tempdir_in(parent).expect("tempdir");
         let root = tmp.path().join("clang+llvm-18.1.0");
         touch(&root.join("bin").join("llc.exe"));
 
@@ -748,7 +808,16 @@ mod tests {
 
     #[test]
     fn reports_an_empty_search_as_none() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        // Keep the scratch tree outside the repository so the resolver's bounded
+        // ancestor walk cannot stumble onto the real toolchains that live in the
+        // workspace root (see AO-ENV-TOOLCHAIN-01 §4.2).
+        // Place the scratch tree in the parent of the repository so the resolver's
+        // bounded ancestor walk never reaches the real toolchains that live in
+        // the workspace root (see AO-ENV-TOOLCHAIN-01 §4.2).
+        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let tmp = tempfile::tempdir_in(parent).expect("tempdir");
         assert!(find_toolchain_from(tmp.path(), "w64devkit", &is_w64devkit).is_none());
         assert!(find_in_dir(tmp.path(), "nonexistent", &is_w64devkit).is_none());
     }
