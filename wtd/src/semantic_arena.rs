@@ -12225,7 +12225,7 @@ impl ArenaVisitor for SemanticArena {
                 } else if *et != elem_type && *et != ArenaTypeKind::Unknown {
                     self.error(
                         format!(
-                            "عناصر المصفوفة يجب أن تكون من نفس النوع (وجد {:?} و {:?})",
+                            "عناصر المصفوفة يجب أن تكون من نفس النوع، تم العثور على {:?} و {:?}",
                             elem_type, et
                         ),
                         Some(e),

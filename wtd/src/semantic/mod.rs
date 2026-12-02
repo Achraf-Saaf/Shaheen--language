@@ -8718,7 +8718,7 @@ impl SemanticAnalyzer {
             if elem_type != element_type {
                 self.add_error(
                     format!(
-                        "عناصر المصفوفة يجب أن تكون من نفس النوع،found {} at index {}",
+                        "عناصر المصفوفة يجب أن تكون من نفس النوع، تم العثور على {} في الفهرس {}",
                         elem_type, i
                     ),
                     self.span_of(&expr.span),
