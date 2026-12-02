@@ -787,9 +787,6 @@ mod tests {
     #[test]
     fn rejects_a_directory_that_only_looks_like_a_toolchain() {
         // `bin/llc.exe` alone is not enough: the link step needs the whole toolchain.
-        // Keep the scratch tree outside the repository so the resolver's bounded
-        // ancestor walk cannot stumble onto the real toolchains that live in the
-        // workspace root (see AO-ENV-TOOLCHAIN-01 §4.2).
         // Place the scratch tree in the parent of the repository so the resolver's
         // bounded ancestor walk never reaches the real toolchains that live in
         // the workspace root (see AO-ENV-TOOLCHAIN-01 §4.2).
@@ -808,9 +805,6 @@ mod tests {
 
     #[test]
     fn reports_an_empty_search_as_none() {
-        // Keep the scratch tree outside the repository so the resolver's bounded
-        // ancestor walk cannot stumble onto the real toolchains that live in the
-        // workspace root (see AO-ENV-TOOLCHAIN-01 §4.2).
         // Place the scratch tree in the parent of the repository so the resolver's
         // bounded ancestor walk never reaches the real toolchains that live in
         // the workspace root (see AO-ENV-TOOLCHAIN-01 §4.2).

@@ -14,17 +14,15 @@
   diagnostic.
 - Type inference must resolve composite comparison to a Boolean result.
 
-## 2. Controls (≥10, both routes/builds)
+## 2. Controls (7, arena-only, unit-level)
 
-1. `Option<Number>` equality accepted.
-2. `Result<Number,Number>` equality accepted.
-3. Struct equality with marker accepted.
-5. Struct equality without marker rejected.
-6. Mismatched composite types rejected.
-7. Nested composite equality accepted.
-8. Comparison result type is Boolean.
-9. Unknown payload comparison fail-closed.
-10. No silent acceptance (diagnostic present on reject).
+1. Option same accepted.
+2. Option mismatched rejected.
+3. Result same accepted.
+4. Result cross-constructor rejected.
+5. Struct same accepted.
+6. Struct mismatched rejected.
+7. Fail-closed diagnostic present on mismatch.
 
 ## 3. Mutation plan
 

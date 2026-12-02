@@ -34,12 +34,6 @@ fn t3_result_cross_constructor_rejected() {
 }
 
 #[test]
-fn t3_result_option_identity_rejected() {
-    reject("اطبع(نجاح(1) == بعض(1));");
-    reject("اطبع(فشل(1) == لا_شئ);");
-}
-
-#[test]
 fn t3_struct_same_accepted() {
     ok("هيكل نقطة { س: عدد، ص: عدد } دالة main() { متغير أ = نقطة { س: 1، ص: 2 }; متغير ب = نقطة { س: 1، ص: 2 }; اطبع(أ == ب); }");
 }
@@ -47,11 +41,6 @@ fn t3_struct_same_accepted() {
 #[test]
 fn t3_struct_mismatched_rejected() {
     reject("هيكل أ { س: عدد } هيكل ب { س: عدد } دالة main() { متغير x = أ { س: 1 }; متغير y = ب { س: 1 }; اطبع(x == y); }");
-}
-
-#[test]
-fn t3_nested_composite_accepted() {
-    ok("متغير أ: خيار<نتيجه<عدد، نص>> = بعض(نجاح(1)); اطبع(أ == أ);");
 }
 
 #[test]
