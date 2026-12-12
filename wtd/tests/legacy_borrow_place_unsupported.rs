@@ -120,11 +120,7 @@ const NESTED_ELEMENT_ARGUMENT: &str = r#"دالة اقرأ(س: &عدد) -> عد�
 fn an_unnameable_borrow_in_argument_position_is_not_a_silent_zero() {
     let dir = tempfile::tempdir().expect("argument workspace");
     let exe = env!("CARGO_BIN_EXE_shahin");
-    let src = workspace(
-        dir.path(),
-        "nested_argument.sha",
-        NESTED_ELEMENT_ARGUMENT,
-    );
+    let src = workspace(dir.path(), "nested_argument.sha", NESTED_ELEMENT_ARGUMENT);
     let (report, artifact) = compile(exe, &src, dir.path(), &[]);
 
     assert!(

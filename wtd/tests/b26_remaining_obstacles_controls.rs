@@ -171,13 +171,24 @@ fn toks(line: &str) -> Vec<&str> {
 }
 
 const BINOPS: &[&str] = &[
-    "add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "shl", "lshr", "ashr", "and", "or",
-    "xor", "fadd", "fsub", "fmul", "fdiv", "frem",
+    "add", "sub", "mul", "sdiv", "udiv", "srem", "urem", "shl", "lshr", "ashr", "and", "or", "xor",
+    "fadd", "fsub", "fmul", "fdiv", "frem",
 ];
 
 const CASTS: &[&str] = &[
-    "zext", "trunc", "sext", "bitcast", "ptrtoint", "inttoptr", "fptrunc", "fpext", "fptosi",
-    "fptoui", "sitofp", "uitofp", "addrspacecast",
+    "zext",
+    "trunc",
+    "sext",
+    "bitcast",
+    "ptrtoint",
+    "inttoptr",
+    "fptrunc",
+    "fpext",
+    "fptosi",
+    "fptoui",
+    "sitofp",
+    "uitofp",
+    "addrspacecast",
 ];
 
 /// A scalar or scalar-pointer LLVM type (`i1`, `i64`, `i8*`, `float`, `ptr`).
@@ -359,8 +370,7 @@ impl Checker {
                         // different types cannot produce a false finding.
                         self.cur_ret = sig.ret.clone();
                         self.locals.clear();
-                        for (param_name, param_ty) in
-                            sig.param_names.iter().zip(sig.params.iter())
+                        for (param_name, param_ty) in sig.param_names.iter().zip(sig.params.iter())
                         {
                             if let (Some(param_name), Some(param_ty)) = (param_name, param_ty) {
                                 self.locals.insert(param_name.clone(), param_ty.clone());
@@ -460,10 +470,9 @@ impl Checker {
                     continue;
                 }
                 if CASTS.contains(&op) {
-                    if let (Some(src), Some(value)) = (
-                        t.get(at + 1).and_then(|s| scalar_type(s)),
-                        t.get(at + 2),
-                    ) {
+                    if let (Some(src), Some(value)) =
+                        (t.get(at + 1).and_then(|s| scalar_type(s)), t.get(at + 2))
+                    {
                         let src = src.to_string();
                         self.check_operand(value, &src, "cast source type mismatch", line);
                         if let Some(dst) = t.get(at + 4).and_then(|s| scalar_type(s)) {
@@ -478,18 +487,12 @@ impl Checker {
                             self.report("select condition type mismatch", line);
                         }
                         if let Some(cond) = t.get(at + 2) {
-                            self.check_operand(
-                                cond,
-                                "i1",
-                                "select condition type mismatch",
-                                line,
-                            );
+                            self.check_operand(cond, "i1", "select condition type mismatch", line);
                         }
                     }
-                    if let (Some(ty), Some(value)) = (
-                        t.get(at + 3).and_then(|s| scalar_type(s)),
-                        t.get(at + 4),
-                    ) {
+                    if let (Some(ty), Some(value)) =
+                        (t.get(at + 3).and_then(|s| scalar_type(s)), t.get(at + 4))
+                    {
                         let ty = ty.to_string();
                         self.check_operand(value, &ty, "select arm type mismatch", line);
                         self.locals.insert(lhs, ty);
@@ -580,12 +583,7 @@ impl Checker {
                     if let (Some(ty), Some(cond)) = (t.get(1), t.get(2)) {
                         if let Some(ty) = scalar_type(ty) {
                             let ty = ty.to_string();
-                            self.check_operand(
-                                cond,
-                                &ty,
-                                "switch condition type mismatch",
-                                line,
-                            );
+                            self.check_operand(cond, &ty, "switch condition type mismatch", line);
                         }
                     }
                 }
@@ -663,7 +661,8 @@ fn c01_indexed_scalar_field_store_is_identical_on_both_routes() {
     for arena in [false, true] {
         let compiled = compile(INDEXED_SCALAR, "c01_indexed.sha", arena);
         assert_eq!(
-            compiled.code, 0,
+            compiled.code,
+            0,
             "c01 {} must compile: {}",
             route(arena),
             compiled.text
@@ -681,7 +680,11 @@ fn c01_indexed_scalar_field_store_is_identical_on_both_routes() {
             route(arena),
             compiled.text
         );
-        assert!(compiled.artifact().exists(), "c01 {} artifact", route(arena));
+        assert!(
+            compiled.artifact().exists(),
+            "c01 {} artifact",
+            route(arena)
+        );
     }
 }
 
@@ -694,7 +697,8 @@ fn c02_nested_indexed_field_path_stays_fail_closed_on_arena() {
         compiled.text
     );
     assert!(
-        compiled.text
+        compiled
+            .text
             .contains("AO-ARENA-ELEMENT-FIELD-PATH-UNSUPPORTED"),
         "c02: the rejection must name the unsupported projection path:\n{}",
         compiled.text
@@ -741,7 +745,8 @@ fn c04_consumption_rejection_is_same_verdict_and_no_artifact() {
     for arena in [false, true] {
         let compiled = compile(CONDITIONAL_MOVE, "c04_move.sha", arena);
         assert_eq!(
-            compiled.code, 1,
+            compiled.code,
+            1,
             "c04 {}: use-after-move must be rc=1:\n{}",
             route(arena),
             compiled.text
@@ -762,7 +767,8 @@ fn c04_consumption_rejection_is_same_verdict_and_no_artifact() {
         } else {
             assert!(
                 compiled.text.contains("[GATE-REPORT] verdict=Reject")
-                    && compiled.text
+                    && compiled
+                        .text
                         .contains("code=OGA-UAM name=use-after-move status=Failed"),
                 "c04 legacy: the gate must reject on the genuine UAM obligation:\n{}",
                 compiled.text
@@ -780,7 +786,8 @@ fn c05_static_checker_accepts_emitted_boolean_chain_ir() {
     for arena in [false, true] {
         let compiled = compile(BOOLEAN_CHAIN, "c05_chain.sha", arena);
         assert_eq!(
-            compiled.code, 0,
+            compiled.code,
+            0,
             "c05 {} must compile so its IR can be inspected:\n{}",
             route(arena),
             compiled.text
@@ -868,7 +875,8 @@ fn c11_static_checker_accepts_emitted_ir_for_loops_and_calls() {
     for arena in [false, true] {
         let compiled = compile(LOOPS_AND_CALLS, "c11_loops.sha", arena);
         assert_eq!(
-            compiled.code, 0,
+            compiled.code,
+            0,
             "c11 {} must compile:\n{}",
             route(arena),
             compiled.text
@@ -914,7 +922,8 @@ fn c13_llc_accepts_every_emitted_module_in_the_cell_set() {
         for arena in [false, true] {
             let compiled = compile(source, name, arena);
             assert_eq!(
-                compiled.code, 0,
+                compiled.code,
+                0,
                 "c13 {} {name} must compile:\n{}",
                 route(arena),
                 compiled.text

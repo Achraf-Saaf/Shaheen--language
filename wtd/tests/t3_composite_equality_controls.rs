@@ -61,5 +61,8 @@ fn t3_fail_closed_diagnostic_present() {
     let mut sema = shahin::semantic_arena::SemanticArena::new();
     sema.set_pool(pool);
     sema.analyze(&nodes, root);
-    assert!(!sema.diagnostics.is_empty(), "expected a diagnostic on mismatch");
+    assert!(
+        !sema.diagnostics.is_empty(),
+        "expected a diagnostic on mismatch"
+    );
 }

@@ -221,7 +221,10 @@ fn b21_01_a_read_before_the_release_is_checked_and_accepted() {
             "b21_01 {route}: {}",
             compiled.text
         );
-        assert!(verdict(&compiled.text).contains("verdict=Accept"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Accept"),
+            "{route}"
+        );
         let reason = element_reason(&compiled.text);
         assert_eq!(read_counts(&compiled.text), (1, 0), "{route}: {reason}");
         assert_eq!(
@@ -234,7 +237,10 @@ fn b21_01_a_read_before_the_release_is_checked_and_accepted() {
     }
     let (code, output) = run(READ_THEN_FREE, "b21_01_run.sha");
     assert_eq!(code, 0, "{output}");
-    assert!(output.contains('4'), "the read must return the stored value: {output}");
+    assert!(
+        output.contains('4'),
+        "the read must return the stored value: {output}"
+    );
 }
 
 #[test]
@@ -258,7 +264,10 @@ fn b21_03_a_second_release_of_the_same_handle_is_rejected() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(DOUBLE_FREE, "b21_03.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Reject"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Reject"),
+            "{route}"
+        );
         assert_eq!(
             release_candidates(&compiled.text),
             2,
@@ -293,7 +302,11 @@ fn b21_04_a_read_through_an_alias_after_the_release_is_rejected() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(&ordered, "b21_04_ordered.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Accept"), "{route}: {}", compiled.text);
+        assert!(
+            verdict(&compiled.text).contains("verdict=Accept"),
+            "{route}: {}",
+            compiled.text
+        );
     }
 }
 
@@ -302,8 +315,14 @@ fn b21_05_a_read_row_outside_the_declared_rows_is_rejected() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(READ_ROW_OUT_OF_BOUNDS, "b21_05.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Reject"), "{route}");
-        assert!(compiled.text.contains("OGA-ELEMENT-OUT-OF-BOUNDS"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Reject"),
+            "{route}"
+        );
+        assert!(
+            compiled.text.contains("OGA-ELEMENT-OUT-OF-BOUNDS"),
+            "{route}"
+        );
         assert!(
             compiled.text.contains("2D element read")
                 && compiled.text.contains("row index 2")
@@ -325,7 +344,10 @@ fn b21_06_a_read_column_outside_the_declared_columns_is_rejected() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(READ_COLUMN_OUT_OF_BOUNDS, "b21_06.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Reject"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Reject"),
+            "{route}"
+        );
         assert!(
             compiled.text.contains("column index 3") && compiled.text.contains("2x3"),
             "{route}:\n{}",
@@ -340,7 +362,10 @@ fn b21_07_a_runtime_read_index_makes_no_claim() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(READ_WITH_RUNTIME_INDEX, "b21_07.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Accept"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Accept"),
+            "{route}"
+        );
         assert_eq!(
             read_counts(&compiled.text),
             (1, 0),
@@ -375,7 +400,10 @@ fn b21_09_a_store_after_the_release_is_rejected() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(STORE_AFTER_FREE, "b21_09.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Reject"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Reject"),
+            "{route}"
+        );
         assert!(compiled.text.contains("OGA-UAM-USE"), "{route}");
     }
 }

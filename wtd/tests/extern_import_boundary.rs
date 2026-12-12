@@ -39,10 +39,7 @@ fn run(dir: &Path) -> (i32, String) {
         .expect("spawn compiler");
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
-    (
-        out.status.code().unwrap_or(-1),
-        text,
-    )
+    (out.status.code().unwrap_or(-1), text)
 }
 
 #[test]
@@ -84,7 +81,11 @@ fn imported_extern_call_inside_unsafe_is_accepted() {
 
     let (code, text) = run(&dir);
     assert_eq!(code, 0, "unsafe block must authorize the call:\n{}", text);
-    assert!(!text.contains(UNSAFE_SENTENCE), "unexpected rejection:\n{}", text);
+    assert!(
+        !text.contains(UNSAFE_SENTENCE),
+        "unexpected rejection:\n{}",
+        text
+    );
 }
 
 #[test]
@@ -103,7 +104,11 @@ fn imported_ordinary_function_stays_safe() {
 
     let (code, text) = run(&dir);
     assert_eq!(code, 0, "a non-extern import is safe to call:\n{}", text);
-    assert!(!text.contains(UNSAFE_SENTENCE), "unexpected rejection:\n{}", text);
+    assert!(
+        !text.contains(UNSAFE_SENTENCE),
+        "unexpected rejection:\n{}",
+        text
+    );
 }
 
 /// The imported module is parsed with the stdlib header prepended, so its
@@ -138,7 +143,11 @@ fn importing_a_module_does_not_make_stdlib_calls_unsafe() {
         "a stdlib prelude call must stay safe after an import:\n{}",
         text
     );
-    assert!(!text.contains(UNSAFE_SENTENCE), "unexpected rejection:\n{}", text);
+    assert!(
+        !text.contains(UNSAFE_SENTENCE),
+        "unexpected rejection:\n{}",
+        text
+    );
 }
 
 /// Same layout, but the extern is the module's own declaration — the boundary

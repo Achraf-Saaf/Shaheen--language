@@ -188,7 +188,8 @@ const NESTED_PROJECTION_RETURN: &str = r#"هيكل د { حقل: نص } هيكل 
 دالة foo() -> نص { متغير ن = م { داخلي: د { حقل: "ق" } }; ارجع ن.داخلي.حقل }"#;
 
 /// An element projection: `ع[0]`.
-const ELEMENT_PROJECTION_MOVE: &str = r#"دالة foo() -> عدد { متغير ع = مصفوفة["ق", "ر"]; متغير ط = ع[0]; ارجع 0 }"#;
+const ELEMENT_PROJECTION_MOVE: &str =
+    r#"دالة foo() -> عدد { متغير ع = مصفوفة["ق", "ر"]; متغير ط = ع[0]; ارجع 0 }"#;
 
 fn emitted_drops(mir: &[MirFunction]) -> Vec<Place> {
     let mut out = Vec::new();
@@ -695,8 +696,7 @@ fn nested_leaf_bind_records_no_depth_gap() {
         p.lower_gaps
     );
     assert!(
-        !p.lower_gaps
-            .contains(&LoweringGap::ProjectedMoveShape),
+        !p.lower_gaps.contains(&LoweringGap::ProjectedMoveShape),
         "the accepted shape must not be classified as a projected move, got {:?}",
         p.lower_gaps
     );

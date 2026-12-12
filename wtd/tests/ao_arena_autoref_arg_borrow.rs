@@ -238,7 +238,10 @@ fn a_mutable_autoborrow_writes_through_to_the_callers_variable() {
         "the auto-borrow of `زِد(ج)` must not be reported as a conflict: {report}"
     );
     let artifact = dir.path().join("output.exe");
-    assert!(artifact.exists(), "the `&متحرك` place must compile: {report}");
+    assert!(
+        artifact.exists(),
+        "the `&متحرك` place must compile: {report}"
+    );
     assert_eq!(
         run(&artifact, dir.path()),
         Some(42),
@@ -285,7 +288,10 @@ fn an_argument_that_is_already_a_reference_is_not_borrowed_again() {
     let src = workspace(dir.path(), "refvalue.sha", ALREADY_A_REFERENCE);
     let report = arena_report(exe, &src, dir.path());
     let artifact = dir.path().join("output.exe");
-    assert!(artifact.exists(), "passing `ر: &عدد` must compile: {report}");
+    assert!(
+        artifact.exists(),
+        "passing `ر: &عدد` must compile: {report}"
+    );
     // Borrowing a reference would hand the callee a pointer-to-pointer; reading
     // it as `*س` would return the address, not 5.
     assert_eq!(run(&artifact, dir.path()), Some(5));
@@ -335,7 +341,10 @@ fn legacy_autoborrow_argument_still_crashes_at_runtime() {
         String::from_utf8_lossy(&out.stderr)
     );
     let artifact = dir.path().join("output.exe");
-    assert!(artifact.exists(), "the legacy route compiled no exe: {text}");
+    assert!(
+        artifact.exists(),
+        "the legacy route compiled no exe: {text}"
+    );
     assert_ne!(
         run(&artifact, dir.path()),
         Some(7),

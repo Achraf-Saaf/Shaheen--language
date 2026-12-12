@@ -36,14 +36,11 @@ const RAJA: &str = "\u{631}\u{62c}\u{639}"; // رجع
 const ISTAWRAD: &str = "\u{627}\u{633}\u{62a}\u{648}\u{631}\u{62f}"; // استورد
 const HAYKAL: &str = "\u{647}\u{64a}\u{643}\u{644}"; // هيكل
 
-const CIRCULAR_SENTENCE: &str = "\u{627}\u{633}\u{62a}\u{64a}\u{631}\u{627}\u{62f} \u{62f}\u{627}\u{626}\u{631}\u{64a}"; // استيراد دائري
+const CIRCULAR_SENTENCE: &str =
+    "\u{627}\u{633}\u{62a}\u{64a}\u{631}\u{627}\u{62f} \u{62f}\u{627}\u{626}\u{631}\u{64a}"; // استيراد دائري
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "shahin-ao19-{}-{}",
-        std::process::id(),
-        name
-    ));
+    let dir = std::env::temp_dir().join(format!("shahin-ao19-{}-{}", std::process::id(), name));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create scratch dir");
     dir
@@ -118,17 +115,21 @@ fn ao19_01_cli_routes_lower_the_same_imported_functions() {
     .unwrap();
     fs::write(
         dir.join("main.sha"),
-        format!(
-            "{ISTAWRAD} \"mod\"\n{DALA} main_fn() -> {ADAD} {{\n    {RAJA} 0\n}}\n"
-        ),
+        format!("{ISTAWRAD} \"mod\"\n{DALA} main_fn() -> {ADAD} {{\n    {RAJA} 0\n}}\n"),
     )
     .unwrap();
 
     let (legacy, lc) = lowered_functions(&dir, false);
     let (arena, ac) = lowered_functions(&dir, true);
 
-    assert_eq!(lc, 2, "legacy must lower imported_fn + main_fn, got {legacy:?}");
-    assert_eq!(ac, 2, "arena must lower imported_fn + main_fn, got {arena:?}");
+    assert_eq!(
+        lc, 2,
+        "legacy must lower imported_fn + main_fn, got {legacy:?}"
+    );
+    assert_eq!(
+        ac, 2,
+        "arena must lower imported_fn + main_fn, got {arena:?}"
+    );
     assert_eq!(
         arena, legacy,
         "arena and legacy must lower the identical function-name set"
@@ -165,8 +166,14 @@ fn ao19_02_declarations_only_main_lowers_imports_without_spurious_entry() {
     let (legacy, lc) = lowered_functions(&dir, false);
     let (arena, ac) = lowered_functions(&dir, true);
 
-    assert_eq!(lc, 1, "legacy lowers only the imported function, got {legacy:?}");
-    assert_eq!(ac, 1, "arena lowers only the imported function, got {arena:?}");
+    assert_eq!(
+        lc, 1,
+        "legacy lowers only the imported function, got {legacy:?}"
+    );
+    assert_eq!(
+        ac, 1,
+        "arena lowers only the imported function, got {arena:?}"
+    );
     assert_eq!(arena, legacy, "routes must agree on the lowered set");
     assert!(
         arena.iter().any(|n| n == "w_imported_fn"),
@@ -200,16 +207,12 @@ fn ao19_03_nested_imports_lower_transitively_on_arena() {
     .unwrap();
     fs::write(
         dir.join("a.sha"),
-        format!(
-            "{ISTAWRAD} \"b\"\n{DALA} a_fn() -> {ADAD} {{\n    {RAJA} 1\n}}\n"
-        ),
+        format!("{ISTAWRAD} \"b\"\n{DALA} a_fn() -> {ADAD} {{\n    {RAJA} 1\n}}\n"),
     )
     .unwrap();
     fs::write(
         dir.join("main.sha"),
-        format!(
-            "{ISTAWRAD} \"a\"\n{DALA} main_fn() -> {ADAD} {{\n    {RAJA} 0\n}}\n"
-        ),
+        format!("{ISTAWRAD} \"a\"\n{DALA} main_fn() -> {ADAD} {{\n    {RAJA} 0\n}}\n"),
     )
     .unwrap();
 
@@ -222,7 +225,10 @@ fn ao19_03_nested_imports_lower_transitively_on_arena() {
         assert!(arena.iter().any(|x| x == n), "missing {n} in {arena:?}");
     }
     // Legacy: direct import only (nested b_fn is unlowered — the recorded gap).
-    assert_eq!(lc, 2, "legacy lowers a_fn + main_fn (direct only), got {legacy:?}");
+    assert_eq!(
+        lc, 2,
+        "legacy lowers a_fn + main_fn (direct only), got {legacy:?}"
+    );
     assert!(
         !legacy.iter().any(|x| x == "w_b_fn"),
         "legacy nested gap: b_fn must be absent on the default route, got {legacy:?}"
@@ -236,7 +242,11 @@ fn parse_main(source: &str) -> shahin::ast::Program {
     let mut session = CompilerSession::default();
     let mut parser = Parser::new(lexer, &mut session, FileId::new());
     let program = parser.parse_program();
-    assert!(parser.errors().is_empty(), "probe must parse: {:?}", parser.errors());
+    assert!(
+        parser.errors().is_empty(),
+        "probe must parse: {:?}",
+        parser.errors()
+    );
     normalize_program(&program)
 }
 
@@ -277,8 +287,12 @@ fn ao19_04_producer_dedups_diamond_imports() {
     fs::write(dir.join("main.sha"), &main_src).unwrap();
     let program = parse_main(&main_src);
 
-    let (expanded, errors) = expand_program_imports(&program, Some(&dir), &mut SourceManager::new());
-    assert!(errors.is_empty(), "diamond import must load cleanly: {errors:?}");
+    let (expanded, errors) =
+        expand_program_imports(&program, Some(&dir), &mut SourceManager::new());
+    assert!(
+        errors.is_empty(),
+        "diamond import must load cleanly: {errors:?}"
+    );
     assert_eq!(
         count_fn(&expanded, "c_fn"),
         1,
@@ -293,7 +307,10 @@ fn ao19_04_producer_dedups_diamond_imports() {
         .iter()
         .filter(|s| s.as_any().downcast_ref::<ImportStatement>().is_some())
         .count();
-    assert_eq!(kept_imports, 2, "main's two imports are preserved for the verdict");
+    assert_eq!(
+        kept_imports, 2,
+        "main's two imports are preserved for the verdict"
+    );
 }
 
 // ── 5: producer — a genuine cycle is a fail-closed loading error ────────
@@ -315,7 +332,8 @@ fn ao19_05_producer_reports_circular_import() {
     fs::write(dir.join("main.sha"), &main_src).unwrap();
     let program = parse_main(&main_src);
 
-    let (_expanded, errors) = expand_program_imports(&program, Some(&dir), &mut SourceManager::new());
+    let (_expanded, errors) =
+        expand_program_imports(&program, Some(&dir), &mut SourceManager::new());
     assert!(
         errors.iter().any(|e| e.contains(CIRCULAR_SENTENCE)),
         "a genuine import cycle must be reported fail-closed, got {errors:?}"
@@ -335,29 +353,50 @@ fn ao19_06_imported_sources_keep_distinct_resolvable_spans_through_conversion() 
             let file = self.0.get(span.file)?;
             let start = file.line_col(span.start)?;
             let end = file.line_col(span.end)?;
-            Some((start.line as usize, start.column as usize, end.line as usize, end.column as usize))
+            Some((
+                start.line as usize,
+                start.column as usize,
+                end.line as usize,
+                end.column as usize,
+            ))
         }
     }
 
     let dir = scratch("source-provenance");
-    fs::write(dir.join("b.sha"), format!("// b\n{DALA} b_fn() -> {ADAD} {{\n    {RAJA} 2\n}}\n")).unwrap();
-    fs::write(dir.join("a.sha"), format!("{ISTAWRAD} \"b\"\n{DALA} a_fn() -> {ADAD} {{\n    {RAJA} 1\n}}\n")).unwrap();
-    let source = format!("{ISTAWRAD} \"a\"\n{ISTAWRAD} \"b\"\n{DALA} main_fn() -> {ADAD} {{\n    {RAJA} 0\n}}\n");
+    fs::write(
+        dir.join("b.sha"),
+        format!("// b\n{DALA} b_fn() -> {ADAD} {{\n    {RAJA} 2\n}}\n"),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("a.sha"),
+        format!("{ISTAWRAD} \"b\"\n{DALA} a_fn() -> {ADAD} {{\n    {RAJA} 1\n}}\n"),
+    )
+    .unwrap();
+    let source = format!(
+        "{ISTAWRAD} \"a\"\n{ISTAWRAD} \"b\"\n{DALA} main_fn() -> {ADAD} {{\n    {RAJA} 0\n}}\n"
+    );
     let mut sources = SourceManager::new();
     let main_id = sources.add_file(dir.join("main.sha"), source.clone());
     let mut session = CompilerSession::default();
     let mut parser = Parser::new(Lexer::new(&source), &mut session, main_id);
     let program = parser.parse_program();
     assert!(parser.errors().is_empty());
-    let (expanded, errors) = expand_program_imports(&normalize_program(&program), Some(&dir), &mut sources);
+    let (expanded, errors) =
+        expand_program_imports(&normalize_program(&program), Some(&dir), &mut sources);
     assert!(errors.is_empty(), "{errors:?}");
     let mut identities = std::collections::HashSet::new();
     let mut expected = std::collections::HashMap::new();
     for stmt in &expanded.statements {
         if let Some(f) = stmt.as_any().downcast_ref::<FunctionStatement>() {
-            let source = sources.get(f.name.span.file).expect("every function's source must be registered");
+            let source = sources
+                .get(f.name.span.file)
+                .expect("every function's source must be registered");
             assert_eq!(sources.snippet(f.name.span), Some(f.name.value.as_str()));
-            assert!(identities.insert(f.name.span.file), "different modules must not share a FileId");
+            assert!(
+                identities.insert(f.name.span.file),
+                "different modules must not share a FileId"
+            );
             let filename = match f.name.value.as_str() {
                 "b_fn" => "b.sha",
                 "a_fn" => "a.sha",
@@ -365,7 +404,9 @@ fn ao19_06_imported_sources_keep_distinct_resolvable_spans_through_conversion() 
                 other => panic!("unexpected function {other}"),
             };
             assert_eq!(source.path.file_name().unwrap(), filename);
-            let pos = sources.line_col(f.span).expect("function span must resolve");
+            let pos = sources
+                .line_col(f.span)
+                .expect("function span must resolve");
             assert_eq!(pos.line, if filename == "main.sha" { 3 } else { 2 });
             expected.insert(f.name.value.clone(), (f.span.file, pos));
         }
@@ -373,19 +414,32 @@ fn ao19_06_imported_sources_keep_distinct_resolvable_spans_through_conversion() 
     assert_eq!(identities.len(), 3);
     let mut pool = InternPool::new();
     let mut spans = SpanTable::new();
-    let (arena, root) = shahin::convert::convert_program_with_resolver(&expanded, &mut pool, &mut spans, &Resolver(&sources));
-    let Node::Program { statements, .. } = arena.get(root) else { panic!("missing root") };
+    let (arena, root) = shahin::convert::convert_program_with_resolver(
+        &expanded,
+        &mut pool,
+        &mut spans,
+        &Resolver(&sources),
+    );
+    let Node::Program { statements, .. } = arena.get(root) else {
+        panic!("missing root")
+    };
     let mut checked = 0;
     for id in statements {
         if let Node::FunctionDeclaration { name, span, .. } = arena.get(*id) {
             let (file, pos) = expected.get(pool.get(*name)).unwrap();
             let actual = spans.get(*span);
             assert_eq!(actual.file_id.0, file.as_u32() as usize);
-            assert_eq!((actual.start_line, actual.start_column), (pos.line as usize, pos.column as usize));
+            assert_eq!(
+                (actual.start_line, actual.start_column),
+                (pos.line as usize, pos.column as usize)
+            );
             checked += 1;
         }
     }
-    assert_eq!(checked, 3, "all imported and main functions must retain positions");
+    assert_eq!(
+        checked, 3,
+        "all imported and main functions must retain positions"
+    );
 }
 
 #[test]
@@ -393,25 +447,43 @@ fn ao19_07_cli_nested_import_diagnostic_names_real_file_and_position() {
     let dir = scratch("cli-source-position");
     fs::create_dir(dir.join("sub")).unwrap();
     let module = dir.join("sub/module.sha");
-    fs::write(&module, format!("{DALA} imported_probe() -> {ADAD} {{\n    {RAJA} absent_imported_symbol\n}}\n")).unwrap();
+    fs::write(
+        &module,
+        format!("{DALA} imported_probe() -> {ADAD} {{\n    {RAJA} absent_imported_symbol\n}}\n"),
+    )
+    .unwrap();
     fs::write(dir.join("a.sha"), format!("{ISTAWRAD} \"sub/module\"\n")).unwrap();
-    fs::write(dir.join("main.sha"), format!("// different entry source\n{ISTAWRAD} \"a\"\n")).unwrap();
+    fs::write(
+        dir.join("main.sha"),
+        format!("// different entry source\n{ISTAWRAD} \"a\"\n"),
+    )
+    .unwrap();
     let expected_suffix = "(\u{627}\u{644}\u{633}\u{637}\u{631} 2\u{60c} \u{627}\u{644}\u{639}\u{645}\u{648}\u{62f} 12)";
     for (input, imported) in [(module.clone(), false), (dir.join("main.sha"), true)] {
         let output = Command::new(env!("CARGO_BIN_EXE_shahin"))
             .args(["--arena", "--stop-after", "mir"])
             .arg(input)
             .current_dir(&dir)
-            .output().expect("run compiler");
+            .output()
+            .expect("run compiler");
         assert_eq!(output.status.code(), Some(1));
         let text = String::from_utf8_lossy(&output.stdout);
         let lines: Vec<_> = text.lines().collect();
-        let row = lines.iter().position(|l| l.starts_with("  - ") && l.contains("absent_imported_symbol"))
+        let row = lines
+            .iter()
+            .position(|l| l.starts_with("  - ") && l.contains("absent_imported_symbol"))
             .unwrap_or_else(|| panic!("missing undefined-symbol diagnostic: {text}"));
-        assert!(lines[row].ends_with(expected_suffix), "real module position lost: {}", lines[row]);
+        assert!(
+            lines[row].ends_with(expected_suffix),
+            "real module position lost: {}",
+            lines[row]
+        );
         if imported {
             let expected = format!("{}:2:12", fs::canonicalize(&module).unwrap().display());
-            assert!(lines.get(row+1).is_some_and(|l| l.contains(&expected)), "import diagnostic must identify {expected}: {text}");
+            assert!(
+                lines.get(row + 1).is_some_and(|l| l.contains(&expected)),
+                "import diagnostic must identify {expected}: {text}"
+            );
         }
     }
 }

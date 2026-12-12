@@ -48,7 +48,9 @@ pub fn extern_declarations(header: &str) -> Vec<ExternDecl> {
         .statements
         .iter()
         .filter_map(|stmt| {
-            let ext = stmt.as_any().downcast_ref::<crate::ast::ExternStatement>()?;
+            let ext = stmt
+                .as_any()
+                .downcast_ref::<crate::ast::ExternStatement>()?;
             Some(ExternDecl {
                 name: ext.name.value.clone(),
                 return_type: ext
@@ -95,7 +97,7 @@ mod tests {
     #[test]
     fn classification_follows_the_registry() {
         let header = "خارجي دالة نص_ابحث(النص: نص, الجزء: نص) -> عدد\n\
-                      خارجي دالة نص_كرر(النص: نص, العدد: عدد) -> نص\n";
+                      خارجي دالة نص_حرر(النص: مؤشر) -> لا_شيء\n";
         let unsupported = unsupported_declarations(header);
         assert!(
             !unsupported.contains("نص_ابحث"),
@@ -103,7 +105,7 @@ mod tests {
             unsupported
         );
         assert!(
-            unsupported.contains("نص_كرر"),
+            unsupported.contains("نص_حرر"),
             "an unregistered declaration must be classified: {:?}",
             unsupported
         );

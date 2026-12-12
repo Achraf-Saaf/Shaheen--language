@@ -88,8 +88,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["payload"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["payload"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["payload"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["payload"],
+            defect: "",
+        },
     },
     Row {
         id: "M02",
@@ -102,8 +112,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-USE-AFTER-MOVE"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["errorE30003"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["E-USE-AFTER-MOVE"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "M03",
@@ -117,8 +137,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["errorE30001", "errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-USE-AFTER-MOVE"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["errorE30001", "errorE30003"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["E-USE-AFTER-MOVE"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "M04",
@@ -131,8 +161,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["7"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["7"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["7"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["7"],
+            defect: "",
+        },
     },
     Row {
         id: "M05",
@@ -146,8 +186,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["b"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["b"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["b"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["b"],
+            defect: "",
+        },
     },
     Row {
         id: "M06",
@@ -161,8 +211,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-OWNERSHIP"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["errorE30003"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["E-OWNERSHIP"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "M07",
@@ -178,8 +238,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["x", "x"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["x", "x"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["x", "x"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["x", "x"],
+            defect: "",
+        },
     },
     Row {
         id: "M08",
@@ -194,8 +264,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["made"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["made"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["made"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["made"],
+            defect: "",
+        },
     },
     Row {
         id: "B01",
@@ -208,8 +288,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["5"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["5"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["5"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["5"],
+            defect: "",
+        },
     },
     Row {
         id: "B02",
@@ -223,8 +313,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["7"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["7"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["7"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["7"],
+            defect: "",
+        },
     },
     Row {
         id: "B03",
@@ -240,8 +340,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["errorE30002"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-BORROW-CONFLICT"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["errorE30002"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["E-BORROW-CONFLICT"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "B04",
@@ -256,8 +366,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["errorE30002"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-BORROW-CONFLICT"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["errorE30002"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["E-BORROW-CONFLICT"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "B05",
@@ -271,8 +391,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["errorE30002", "errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-DANGLING-REFERENCE", "E-USE-AFTER-MOVE"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["errorE30002", "errorE30003"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["E-DANGLING-REFERENCE", "E-USE-AFTER-MOVE"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "B06",
@@ -286,8 +416,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["errorE40001"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-BORROW-CONFLICT"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["errorE40001"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["E-BORROW-CONFLICT"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "B07",
@@ -301,8 +441,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["OGA-DEREF-STORE-SHARED-REF"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["OGA-DEREF-STORE-SHARED-REF"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["OGA-DEREF-STORE-SHARED-REF"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["OGA-DEREF-STORE-SHARED-REF"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "B08",
@@ -316,8 +466,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["9"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["9"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["9"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["9"],
+            defect: "",
+        },
     },
     Row {
         id: "D01",
@@ -329,8 +489,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["kept"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["kept"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["kept"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["kept"],
+            defect: "",
+        },
     },
     Row {
         id: "D02",
@@ -342,8 +512,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "D03",
@@ -356,8 +536,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["OGA-UAM-USE"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["OGA-UAM-USE"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["OGA-UAM-USE"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["OGA-UAM-USE"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "D04",
@@ -370,8 +560,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["OGA-UAM-USE"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["OGA-UAM-USE"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["OGA-UAM-USE"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["OGA-UAM-USE"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "A01",
@@ -383,8 +583,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["20"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["20"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["20"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["20"],
+            defect: "",
+        },
     },
     Row {
         id: "A02",
@@ -397,8 +607,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["42"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["42"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["42"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["42"],
+            defect: "",
+        },
     },
     Row {
         id: "A03",
@@ -414,8 +634,18 @@ const ROWS: &[Row] = &[
     ارجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["42", "7", "2"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["42", "7", "2"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["42", "7", "2"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["42", "7", "2"],
+            defect: "",
+        },
     },
     Row {
         id: "A04",
@@ -430,8 +660,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["30", "3"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["30", "3"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["30", "3"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["30", "3"],
+            defect: "",
+        },
     },
     Row {
         id: "A05",
@@ -445,8 +685,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-USE-AFTER-MOVE"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["errorE30003"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["E-USE-AFTER-MOVE"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "A06",
@@ -460,8 +710,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["15"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["15"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["15"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["15"],
+            defect: "",
+        },
     },
     Row {
         id: "A07",
@@ -475,8 +735,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["4"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["4"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["4"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["4"],
+            defect: "",
+        },
     },
     Row {
         id: "A08",
@@ -489,8 +759,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["20"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["20"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["20"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["20"],
+            defect: "",
+        },
     },
     Row {
         id: "A09",
@@ -503,8 +783,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["30"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["30"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["30"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["30"],
+            defect: "",
+        },
     },
     Row {
         id: "F01",
@@ -524,8 +814,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "M09",
@@ -539,8 +839,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Accepted, codes: &[], stdout: &["ثاني"], defect: "" },
-        arena: Expect { class: Class::Accepted, codes: &[], stdout: &["ثاني"], defect: "" },
+        legacy: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["ثاني"],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Accepted,
+            codes: &[],
+            stdout: &["ثاني"],
+            defect: "",
+        },
     },
     Row {
         id: "M10",
@@ -555,8 +865,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["errorE30003"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-OWNERSHIP"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["errorE30003"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["E-OWNERSHIP"],
+            stdout: &[],
+            defect: "",
+        },
     },
     Row {
         id: "B09",
@@ -571,8 +891,18 @@ const ROWS: &[Row] = &[
     أرجع 0
 }
 "#,
-        legacy: Expect { class: Class::Refused, codes: &["errorE30013"], stdout: &[], defect: "" },
-        arena: Expect { class: Class::Refused, codes: &["E-OWNERSHIP"], stdout: &[], defect: "" },
+        legacy: Expect {
+            class: Class::Refused,
+            codes: &["errorE30013"],
+            stdout: &[],
+            defect: "",
+        },
+        arena: Expect {
+            class: Class::Refused,
+            codes: &["E-OWNERSHIP"],
+            stdout: &[],
+            defect: "",
+        },
     },
 ];
 
@@ -603,44 +933,152 @@ const DECLARED_FINDINGS: &[DeclaredFinding] = &[
 const OGA_COVERAGE: &[(&str, &str, &str)] = &[
     ("OGA-07", "row:B01", "src/ownership_gate.rs"),
     ("OGA-BORROW", "row:B01", "src/ownership_gate.rs"),
-    ("OGA-BORROW-FALSE", "slice:gate-false-record", "src/ownership_gate.rs"),
-    ("OGA-BORROW-FALSE-IDENTITY", "slice:gate-false-identity", "src/ownership_gate.rs"),
-    ("OGA-BORROW-FALSE-PROMISE", "slice:gate-false-promise", "src/ownership_gate.rs"),
-    ("OGA-BORROW-FALSE-RECORD", "slice:gate-false-record", "src/ownership_gate.rs"),
-    ("OGA-BORROW-RETIRED", "slice:gate-retired-evidence", "src/ownership_gate.rs"),
-    ("OGA-BORROW-UNRESOLVED", "slice:gate-unresolved", "src/ownership_gate.rs"),
+    (
+        "OGA-BORROW-FALSE",
+        "slice:gate-false-record",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-BORROW-FALSE-IDENTITY",
+        "slice:gate-false-identity",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-BORROW-FALSE-PROMISE",
+        "slice:gate-false-promise",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-BORROW-FALSE-RECORD",
+        "slice:gate-false-record",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-BORROW-RETIRED",
+        "slice:gate-retired-evidence",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-BORROW-UNRESOLVED",
+        "slice:gate-unresolved",
+        "src/ownership_gate.rs",
+    ),
     ("OGA-DBLFREE", "row:D03", "src/ownership_gate.rs"),
     ("OGA-DEREF-STORE", "row:B08", "src/ownership_gate.rs"),
-    ("OGA-DEREF-STORE-SHARED-REF", "row:B07", "src/ownership_gate.rs"),
+    (
+        "OGA-DEREF-STORE-SHARED-REF",
+        "row:B07",
+        "src/ownership_gate.rs",
+    ),
     ("OGA-DROP", "row:M01", "src/ownership_gate.rs"),
-    ("OGA-DROP-CLASS-DISAGREE", "slice:drop-class", "src/ownership_gate.rs"),
+    (
+        "OGA-DROP-CLASS-DISAGREE",
+        "slice:drop-class",
+        "src/ownership_gate.rs",
+    ),
     ("OGA-DROP-DOUBLE-DROP", "row:D03", "src/ownership_gate.rs"),
-    ("OGA-DROP-I", "slice:drop-invariant", "src/ownership_gate.rs"),
+    (
+        "OGA-DROP-I",
+        "slice:drop-invariant",
+        "src/ownership_gate.rs",
+    ),
     ("OGA-DROP-MISSING-DROP", "row:F01", "src/ownership_gate.rs"),
-    ("OGA-DROP-RECORD-GAP", "slice:drop-record", "src/ownership_gate.rs"),
-    ("OGA-DROP-RETIRED", "slice:gate-retired-evidence", "src/ownership_gate.rs"),
-    ("OGA-DROP-UNRESOLVED", "slice:drop-unresolved", "src/ownership_gate.rs"),
-    ("OGA-ELEMENT-BORROW-CONFLICT", "row:A03", "src/ownership_gate.rs"),
-    ("OGA-ELEMENT-EVIDENCE-GAP", "slice:element-evidence", "src/ownership_gate.rs"),
-    ("OGA-ELEMENT-HANDLE-INVALIDATED", "slice:element-handle", "src/ownership_gate.rs"),
-    ("OGA-ELEMENT-OUT-OF-BOUNDS", "slice:element-oob", "src/ownership_gate.rs"),
-    ("OGA-ELEMENT-USE-AFTER-FREE", "slice:element-uaf", "src/ownership_gate.rs"),
+    (
+        "OGA-DROP-RECORD-GAP",
+        "slice:drop-record",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-DROP-RETIRED",
+        "slice:gate-retired-evidence",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-DROP-UNRESOLVED",
+        "slice:drop-unresolved",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-ELEMENT-BORROW-CONFLICT",
+        "row:A03",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-ELEMENT-EVIDENCE-GAP",
+        "slice:element-evidence",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-ELEMENT-HANDLE-INVALIDATED",
+        "slice:element-handle",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-ELEMENT-OUT-OF-BOUNDS",
+        "slice:element-oob",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-ELEMENT-USE-AFTER-FREE",
+        "slice:element-uaf",
+        "src/ownership_gate.rs",
+    ),
     ("OGA-MOVE", "row:M01", "src/ownership_gate.rs"),
-    ("OGA-MOVE-DERIVED", "slice:derived-mir", "src/ownership_gate.rs"),
-    ("OGA-MOVE-FALSE-COPY", "slice:false-copy", "src/ownership_gate.rs"),
-    ("OGA-MOVE-FALSE-MOVE", "slice:false-move", "src/ownership_gate.rs"),
-    ("OGA-MOVE-RETIRED", "slice:gate-retired-evidence", "src/ownership_gate.rs"),
-    ("OGA-MOVE-UNRESOLVED", "slice:move-unresolved", "src/ownership_gate.rs"),
+    (
+        "OGA-MOVE-DERIVED",
+        "slice:derived-mir",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-MOVE-FALSE-COPY",
+        "slice:false-copy",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-MOVE-FALSE-MOVE",
+        "slice:false-move",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-MOVE-RETIRED",
+        "slice:gate-retired-evidence",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-MOVE-UNRESOLVED",
+        "slice:move-unresolved",
+        "src/ownership_gate.rs",
+    ),
     ("OGA-NLL", "row:B01", "src/ownership_gate.rs"),
     ("OGA-NLL-VIOLATION", "row:B06", "src/ownership_gate.rs"),
     ("OGA-PROV", "row:B01", "src/ownership_gate.rs"),
-    ("OGA-RELEASE-UNMODELED", "slice:release-unmodeled", "src/ownership_gate.rs"),
+    (
+        "OGA-RELEASE-UNMODELED",
+        "slice:release-unmodeled",
+        "src/ownership_gate.rs",
+    ),
     ("OGA-SUSPEND", "slice:suspend", "src/ownership_gate.rs"),
     ("OGA-UAM", "row:D03", "src/ownership_gate.rs"),
-    ("OGA-UAM-DERIVED", "slice:derived-mir", "src/ownership_gate.rs"),
-    ("OGA-UAM-FALSE-COPY", "slice:false-copy", "src/ownership_gate.rs"),
-    ("OGA-UAM-FALSE-MOVE", "slice:false-move", "src/ownership_gate.rs"),
-    ("OGA-UAM-UNRESOLVED", "slice:gate-unresolved", "src/ownership_gate.rs"),
+    (
+        "OGA-UAM-DERIVED",
+        "slice:derived-mir",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-UAM-FALSE-COPY",
+        "slice:false-copy",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-UAM-FALSE-MOVE",
+        "slice:false-move",
+        "src/ownership_gate.rs",
+    ),
+    (
+        "OGA-UAM-UNRESOLVED",
+        "slice:gate-unresolved",
+        "src/ownership_gate.rs",
+    ),
     ("OGA-UAM-USE", "row:D03", "src/ownership_gate.rs"),
 ];
 
@@ -649,26 +1087,98 @@ const NUMBERED_COVERAGE: &[(&str, &str, &str)] = &[
     ("OWN_CANNOT_MOVE", "row:M03", "src/diagnostic.rs"),
     ("OWN_CANNOT_BORROW", "row:B03", "src/diagnostic.rs"),
     ("OWN_USE_AFTER_MOVE", "row:M02", "src/diagnostic.rs"),
-    ("OWN_CANNOT_DEREFERENCE", "slice:own-cannot-dereference", "src/diagnostic.rs"),
-    ("OWN_INVALID_TYPE_CAST", "slice:own-cast", "src/diagnostic.rs"),
-    ("OWN_OPTIONAL_UNWRAP_REQUIRED", "slice:own-optional", "src/diagnostic.rs"),
+    (
+        "OWN_CANNOT_DEREFERENCE",
+        "slice:own-cannot-dereference",
+        "src/diagnostic.rs",
+    ),
+    (
+        "OWN_INVALID_TYPE_CAST",
+        "slice:own-cast",
+        "src/diagnostic.rs",
+    ),
+    (
+        "OWN_OPTIONAL_UNWRAP_REQUIRED",
+        "slice:own-optional",
+        "src/diagnostic.rs",
+    ),
     ("OWN_INVALID_INDEX", "slice:own-index", "src/diagnostic.rs"),
-    ("OWN_INDEX_OUT_OF_BOUNDS", "slice:own-oob", "src/diagnostic.rs"),
-    ("OWN_DIVISION_BY_ZERO", "slice:own-divzero", "src/diagnostic.rs"),
-    ("OWN_MISSING_SIGNATURE", "slice:own-missing-signature", "src/diagnostic.rs"),
-    ("OWN_FFI_ABI_MISMATCH", "slice:own-ffi-abi", "src/diagnostic.rs"),
-    ("OWN_UNSUPPORTED_ASSIGNMENT_TARGET", "slice:own-assign-target", "src/diagnostic.rs"),
+    (
+        "OWN_INDEX_OUT_OF_BOUNDS",
+        "slice:own-oob",
+        "src/diagnostic.rs",
+    ),
+    (
+        "OWN_DIVISION_BY_ZERO",
+        "slice:own-divzero",
+        "src/diagnostic.rs",
+    ),
+    (
+        "OWN_MISSING_SIGNATURE",
+        "slice:own-missing-signature",
+        "src/diagnostic.rs",
+    ),
+    (
+        "OWN_FFI_ABI_MISMATCH",
+        "slice:own-ffi-abi",
+        "src/diagnostic.rs",
+    ),
+    (
+        "OWN_UNSUPPORTED_ASSIGNMENT_TARGET",
+        "slice:own-assign-target",
+        "src/diagnostic.rs",
+    ),
     ("MIR_INVALID_BLOCK", "slice:F4", "src/diagnostic.rs"),
-    ("MIR_INVALID_TERMINATOR", "slice:mir-invalid-terminator", "src/diagnostic.rs"),
-    ("MIR_INVALID_PLACE", "slice:mir-invalid-place", "src/diagnostic.rs"),
-    ("MIR_INVALID_RVALUE", "slice:mir-invalid-rvalue", "src/diagnostic.rs"),
-    ("MIR_UNSUPPORTED_ASSIGNMENT_TARGET", "slice:mir-assign-target", "src/diagnostic.rs"),
-    ("MIR_MISSING_RETURN", "slice:mir-missing-return", "src/diagnostic.rs"),
-    ("MIR_UNRESOLVED_METHOD_RETURN", "slice:mir-method-return", "src/diagnostic.rs"),
-    ("MIR_TAIL_RETURN_NOT_TRANSFERRED", "slice:mir-tail-return", "src/diagnostic.rs"),
-    ("MIR_UNSUPPORTED_BORROW_PLACE", "slice:mir-borrow-place", "src/diagnostic.rs"),
-    ("MIR_UNSUPPORTED_OPTION_INSTANCE", "slice:mir-option-instance", "src/diagnostic.rs"),
-    ("MIR_UNSUPPORTED_IF_LET_PATTERN", "slice:mir-iflet", "src/diagnostic.rs"),
+    (
+        "MIR_INVALID_TERMINATOR",
+        "slice:mir-invalid-terminator",
+        "src/diagnostic.rs",
+    ),
+    (
+        "MIR_INVALID_PLACE",
+        "slice:mir-invalid-place",
+        "src/diagnostic.rs",
+    ),
+    (
+        "MIR_INVALID_RVALUE",
+        "slice:mir-invalid-rvalue",
+        "src/diagnostic.rs",
+    ),
+    (
+        "MIR_UNSUPPORTED_ASSIGNMENT_TARGET",
+        "slice:mir-assign-target",
+        "src/diagnostic.rs",
+    ),
+    (
+        "MIR_MISSING_RETURN",
+        "slice:mir-missing-return",
+        "src/diagnostic.rs",
+    ),
+    (
+        "MIR_UNRESOLVED_METHOD_RETURN",
+        "slice:mir-method-return",
+        "src/diagnostic.rs",
+    ),
+    (
+        "MIR_TAIL_RETURN_NOT_TRANSFERRED",
+        "slice:mir-tail-return",
+        "src/diagnostic.rs",
+    ),
+    (
+        "MIR_UNSUPPORTED_BORROW_PLACE",
+        "slice:mir-borrow-place",
+        "src/diagnostic.rs",
+    ),
+    (
+        "MIR_UNSUPPORTED_OPTION_INSTANCE",
+        "slice:mir-option-instance",
+        "src/diagnostic.rs",
+    ),
+    (
+        "MIR_UNSUPPORTED_IF_LET_PATTERN",
+        "slice:mir-iflet",
+        "src/diagnostic.rs",
+    ),
     ("MIR_ARRAY_PUSH_ALIAS", "slice:F4", "src/diagnostic.rs"),
     ("OWN_DANGLING_REFERENCE", "slice:F4", "src/diagnostic.rs"),
 ];
@@ -677,9 +1187,21 @@ const NUMBERED_COVERAGE: &[(&str, &str, &str)] = &[
 const PROJECTION_COVERAGE: &[(&str, &str, &str)] = &[
     ("Field", "row:A03", "tests/b27_ownership_census_controls.rs"),
     ("Index", "row:A02", "tests/b27_ownership_census_controls.rs"),
-    ("ConstantIndex", "row:A01", "tests/b27_ownership_census_controls.rs"),
-    ("Subslice", "slice:subslice", "tests/b27_ownership_census_controls.rs"),
-    ("Downcast", "slice:downcast", "tests/b27_ownership_census_controls.rs"),
+    (
+        "ConstantIndex",
+        "row:A01",
+        "tests/b27_ownership_census_controls.rs",
+    ),
+    (
+        "Subslice",
+        "slice:subslice",
+        "tests/b27_ownership_census_controls.rs",
+    ),
+    (
+        "Downcast",
+        "slice:downcast",
+        "tests/b27_ownership_census_controls.rs",
+    ),
     ("Deref", "row:B08", "tests/b27_ownership_census_controls.rs"),
 ];
 
@@ -852,32 +1374,57 @@ fn assert_cell(row: &Row, route: &str, arena: bool, expect: &Expect) {
         Class::Accepted | Class::AcceptedWrong => {
             assert_eq!(outcome.rc, 0, "accepted cell must exit 0\n{detail}");
             assert_eq!(outcome.verdict, "Accept", "gate must accept\n{detail}");
-            assert!(outcome.artifact, "accepted cell must emit output.exe\n{detail}");
+            assert!(
+                outcome.artifact,
+                "accepted cell must emit output.exe\n{detail}"
+            );
             assert_eq!(
                 outcome.stdout,
-                expect.stdout
+                expect
+                    .stdout
                     .iter()
                     .map(|s| s.to_string())
                     .collect::<Vec<_>>(),
                 "program stdout drifted\n{detail}"
             );
-            assert!(outcome.codes.is_empty(), "accepted cell must emit no code\n{detail}");
+            assert!(
+                outcome.codes.is_empty(),
+                "accepted cell must emit no code\n{detail}"
+            );
         }
         Class::Refused | Class::RefusedLegal => {
             assert_ne!(outcome.rc, 0, "refused cell must exit nonzero\n{detail}");
-            assert!(!outcome.artifact, "refused cell must not emit output.exe\n{detail}");
-            assert_eq!(outcome.codes, want_codes, "diagnostic codes drifted\n{detail}");
-            assert!(!outcome.codes.is_empty(), "named refusal needs a code\n{detail}");
-            assert!(outcome.stdout.is_empty(), "refused cell must not run\n{detail}");
+            assert!(
+                !outcome.artifact,
+                "refused cell must not emit output.exe\n{detail}"
+            );
+            assert_eq!(
+                outcome.codes, want_codes,
+                "diagnostic codes drifted\n{detail}"
+            );
+            assert!(
+                !outcome.codes.is_empty(),
+                "named refusal needs a code\n{detail}"
+            );
+            assert!(
+                outcome.stdout.is_empty(),
+                "refused cell must not run\n{detail}"
+            );
         }
         Class::RefusedUnnamed => {
             assert_ne!(outcome.rc, 0, "refused cell must exit nonzero\n{detail}");
-            assert!(!outcome.artifact, "refused cell must not emit output.exe\n{detail}");
+            assert!(
+                !outcome.artifact,
+                "refused cell must not emit output.exe\n{detail}"
+            );
             assert!(
                 outcome.codes.is_empty(),
                 "declared silent refusal gained a code; update the preregistration\n{detail}"
             );
-            assert!(outcome.stdout.is_empty(), "refused cell must not run\n{detail}");
+            assert!(
+                outcome.stdout.is_empty(),
+                "refused cell must not run\n{detail}"
+            );
         }
     }
 }
@@ -891,11 +1438,19 @@ fn source_codes(haystack: &str, prefix: &str) -> Vec<String> {
     let mut out = Vec::new();
     for (byte_index, _) in haystack.match_indices(prefix) {
         let start = haystack[..byte_index].chars().count();
-        if !is_boundary(if start == 0 { None } else { Some(chars[start - 1]) }) {
+        if !is_boundary(if start == 0 {
+            None
+        } else {
+            Some(chars[start - 1])
+        }) {
             continue;
         }
         let end = start + prefix.chars().count();
-        let tail: String = chars[end..].iter().copied().take_while(|c| is_code_char(*c)).collect();
+        let tail: String = chars[end..]
+            .iter()
+            .copied()
+            .take_while(|c| is_code_char(*c))
+            .collect();
         if !tail.is_empty() {
             out.push(format!("{prefix}{tail}"));
         }
@@ -999,7 +1554,11 @@ fn b27_row_ids_are_unique_and_every_row_is_judged_against_a_spec_anchor() {
             row.id,
             row.spec
         );
-        assert!(!row.source.trim().is_empty(), "row {} has no source", row.id);
+        assert!(
+            !row.source.trim().is_empty(),
+            "row {} has no source",
+            row.id
+        );
     }
     assert!(ROWS.len() >= 30, "census must cover at least 30 shapes");
 }
@@ -1025,7 +1584,10 @@ fn b27_every_gate_code_has_a_declared_owner() {
 fn b27_every_numbered_diagnostic_has_a_declared_owner() {
     let source = include_str!("../src/diagnostic.rs");
     let found = numbered_codes(source);
-    assert!(found.len() >= 20, "expected the ownership/MIR code table, got {found:?}");
+    assert!(
+        found.len() >= 20,
+        "expected the ownership/MIR code table, got {found:?}"
+    );
     let covered = coverage_codes(NUMBERED_COVERAGE);
     let missing: Vec<&String> = found.iter().filter(|c| !covered.contains(c)).collect();
     assert!(
@@ -1070,8 +1632,8 @@ fn b27_coverage_owners_resolve_to_real_rows_slices_and_evidence() {
         for (code, owner, evidence) in table {
             assert!(!evidence.is_empty(), "{code} has no evidence path");
             if let Some(id) = owner.strip_prefix("row:") {
-                let row = row_by_id(id)
-                    .unwrap_or_else(|| panic!("{code} points at missing row {id}"));
+                let row =
+                    row_by_id(id).unwrap_or_else(|| panic!("{code} points at missing row {id}"));
                 assert!(!row.source.is_empty());
             } else if let Some(slice) = owner.strip_prefix("slice:") {
                 assert!(!slice.is_empty(), "{code} has an empty slice owner");
@@ -1085,8 +1647,16 @@ fn b27_coverage_owners_resolve_to_real_rows_slices_and_evidence() {
 #[test]
 fn b27_declared_findings_are_closed_by_b28() {
     for finding in DECLARED_FINDINGS {
-        assert!(!finding.owner.trim().is_empty(), "{} has no owner", finding.id);
-        assert!(!finding.evidence.is_empty(), "{} has no evidence", finding.id);
+        assert!(
+            !finding.owner.trim().is_empty(),
+            "{} has no owner",
+            finding.id
+        );
+        assert!(
+            !finding.evidence.is_empty(),
+            "{} has no evidence",
+            finding.id
+        );
     }
     // B28 closed F1-F4: no cell may be AcceptedWrong / RefusedUnnamed /
     // RefusedLegal any more. The evidence strings above stay as the historical
@@ -1129,7 +1699,14 @@ fn b27_census_is_complete_silent_is_zero() {
     let total = accepted + refused + accepted_wrong + refused_unnamed + refused_legal;
     assert_eq!(total, 2 * ROWS.len());
     assert_eq!(
-        (accepted, refused, accepted_wrong, refused_unnamed, refused_legal, total),
+        (
+            accepted,
+            refused,
+            accepted_wrong,
+            refused_unnamed,
+            refused_legal,
+            total
+        ),
         (40, 26, 0, 0, 0, 66),
         "frozen census totals drifted; the preregistration table must be re-measured"
     );

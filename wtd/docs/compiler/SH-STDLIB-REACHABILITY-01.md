@@ -53,6 +53,50 @@ E30010 بدل E20024)، وأُعيد القياس من الصفر بعد نسخ 
 أمان للملكية أو للكومة كاملة.
 
 
+### تحديث رياضي مستقل — 2026-12-12: استكمال ABI للدوال والتحويل العددي
+
+أُغلقت فجوة سجل ABI المركزي (وليست فجوة خفض أو تنفيذ) لأربع دوال موجودة مسبقاً:
+`رياضيات_لوغاريتم`، `رياضيات_لوغاريتم_عشرى`، `رياضيات_تربيع`، `رياضيات_مكعب`.
+أضيفت تواقيعها الدقيقة إلى `RuntimeAbiRegistry` مع الاسم العربي، ووسيط `F64` واحد،
+وعائد `Double`، وملكية `Copy`. لا تُعدّ هذه إضافة أربعة أسماء جديدة إلى اللغة؛
+الأسماء كانت مسجلة ومخفضة ومنفذة بالفعل.
+
+الدليل الجديد: `SH-MATH-RUNTIME-ABI-02-IMPLEMENTATION.md` و
+`tests/sh_math_runtime_abi_completion_02.rs`.
+- اختبارات السجل والخفض والـarity: 5/5 ناجحة.
+- اختبارات البناء والربط والتشغيل الصريحة: 2/2 ناجحة على Legacy وArena.
+- القيم المقاسة: `ln(e)=1`، `log10(100)=2`، `(-3)^2=9`، `(-2)^3=-8`.
+
+هذا تحديث محدود لتلك الدوال الأربع، ولا يعيد حساب إجمالي الـ128 اسماً التاريخي
+ولا يغيّر أرقام B24 أعلاه.
+
+### تحديث تحويل الأعداد B36 — 2026-12-12
+
+اكتمل تسجيل ABI للدالة المعلنة مسبقاً `رياضيات_عشرى(عدد) -> عشري`:
+`shahin_i64_to_double(i64) -> double`. لم يتغير خفض Legacy أو Arena ولا تنفيذ C؛
+الفجوة كانت في سجل ABI المركزي فقط.
+- `cargo test --test sh_math_i64_to_f64_01`: 5/5 ناجحة (اختبارا التشغيل الصريحان منفصلان).
+- التشغيل الأصلي: 2/2 ناجحان، والقيمتان `42 -> 42.0` و`-17 -> -17.0` على Legacy وArena.
+- استدعاء الدالة بصفر أو وسيطين مرفوض على المسارين.
+
+لم يُعتمد `رياضيات_عشرى_دقيق` كضمان دقة: تنفيذها الحالي مجرد cast إلى binary64،
+والأعداد الصحيحة خارج مجال ±2^53 قد تُقرب. كما بقيت دلالة `رياضيات_واقعى`
+(نمط التقريب) دون تغيير. التفاصيل في `SH-MATH-I64-TO-F64-01-IMPLEMENTATION.md`.
+
+### تحديث الأس الصحيح B37 — 2026-12-12
+
+اكتمل تسجيل ABI المركزي للدالة المعلنة مسبقاً `رياضيات_أس_عشرى(عشري، عدد) -> عشري`:
+`shahin_math_pow_int(double, i64) -> double`. بقيت خريطة الخفض والتنفيذ C كما هي.
+- اختبارات العقد والـABI والخفض ورفض عدد الوسائط: 4/4 ناجحة.
+- اختبارات التشغيل الأصلي: 2/2 ناجحة على Legacy وArena.
+- القيم المثبتة: `2^3=8`، `2^-2=0.25`، `(-2)^3=-8`.
+
+الدليل: `SH-MATH-POW-INT-01-IMPLEMENTATION.md` و
+`tests/sh_math_pow_int_01.rs`. لم يتغير سلوك الأس الحقيقي أو اللوغاريتم ذي الأساس.
+
+**CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY.**
+
+
 ## 2. أرخص عمل متبقٍ في قياس 2026-11-03 (حسب النقص، لا حسب التخمين)
 
 > تحديث B24: أُغلق صفّا الإزالة والإدراج الرقمي فقط؛ بقية بنود هذه القائمة
@@ -283,3 +327,31 @@ python .temp/gap63/reach.py          # 128 نداءً على المسار الا
 python .temp/gap63/reach.py --arena  # نفس النداءات على مسار الـ arena
 python .temp/gap63/gen_reach_doc.py  # هذا الملف
 ```
+
+## 2026-12-10 refresh — after SH-MATH-COSINE-ALIAS-01
+
+The 128 unique external declarations were rerun using the rebuilt debug binary on both `--legacy` and `--arena`. The baseline JSON was preserved in `.temp/stdlib_reachability_refresh_20261210/reach_pre_cosine_*.json`; post-change rows are in `reach__legacy.json` and `reach__arena.json`.
+
+| Path | Before `ok` | After `ok` | Before `E20024` | After `E20024` | Other recorded outcomes |
+|---|---:|---:|---:|---:|---:|
+| Legacy | 77 | 78 | 39 | 38 | 1 `E30010`, 11 generic/probe errors |
+| Arena | 77 | 78 | 39 | 38 | 12 generic/probe errors |
+
+Exactly one declaration changed from the baseline on each path: `رياضيات_جيب_تمام`, from `E20024` to `ok`. All other name-level verdicts remained unchanged. The compiler binary SHA-256, stdlib SHA-256, commit, and complete row-level results are recorded in the adjacent `.temp` manifest and summary.
+
+Interpretation cautions: `E20024` is an explicit unsupported boundary. Generic pointer/array probes use placeholder `0` values and are not valid ownership or array proofs. `مؤشر_احصل`/`مؤشر_عين` are correctly rejected outside `غير_آمن`. `حرف_في_موضع` was separately verified with index zero on both paths; the generic index-one input is out of range. `لا_شيء()` is context-free and lacks an expected Option type; `مصفوفة_حرر(0)` is not an addressable array operand and remains fail-closed.
+
+### إعادة قياس حديثة — 2026-12-12
+لا تُقرأ أرقام 2026-11-03 أو تحديث B24 على أنها الحالة الحالية. أُعيد قياس الملفات التسعة المحددة فعلياً في `src/stdlib_loader.rs::STDLIB_FILES`، وعدد تصريحاتها 128. بعد استبدال وسائط الاختبار العامة بوسائط صالحة لعشرة أسماء كانت نتائجها غير حاسمة، أصبح الدليل الحالي **89/128** ناجحاً على Legacy وArena، و37 تصريحاً مرفوضاً بـE20024، مع إبقاء `لا_شيء` كتعارض مُنشئ/تصريح، واستبعاد `مصفوفة_حرر` عمداً بسبب بوابة تحرير الملكية. التفاصيل، الجدول حسب الملف، ومراجع الاختبار في `SH-STDLIB-REACHABILITY-02-20261212.md` و`tests/sh_stdlib_reachability_02.rs`.
+
+**CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY.**
+
+### تحديث بعد تفعيل استعلامي الملفات الآمنين — 2026-12-12
+أصبح القياس الأحدث **91/128** ناجحاً على Legacy وArena، و35 تصريحاً مرفوضاً بـE20024، مع بقاء تعارض `لا_شيء` واستبعاد `مصفوفة_حرر` كما هما. ملف `ملفات.sha` الآن 3/23 ناجحة بعد تفعيل `ملف_موجود` و`مجلد_موجود` فقط بعقد Copy/boolean غير مالك؛ بقية عمليات الملفات ما زالت خارج التفعيل. التفاصيل في `SH-STDLIB-REACHABILITY-02-20261212.md` و`SH-FILES-SAFE-QUERIES-01.md`.
+
+**CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY.**
+
+### تحديث أخير لواجهات الملفات — 2026-12-12
+بعد تفعيل اسمي الوجود العدديين `_يوجد_ملف_c` و`_يوجد_مجلد_c` بعقد Copy/`i64`، أصبح الإجمالي **93/128** ناجحاً على Legacy وArena، و33 حالة E20024. ملف `ملفات.sha` أصبح 5/23. تظل عمليات فتح/إغلاق الملفات وقراءة النصوص والمسارات ذات النتائج المملوكة محجوبة حتى اكتمال نموذج ملكيتها. راجع `SH-FILES-SAFE-QUERIES-01.md` وملحق القياس في `SH-STDLIB-REACHABILITY-02-20261212.md`.
+
+**CAUTION — OWNERSHIP/SECURITY NOT PRODUCTION-READY.**

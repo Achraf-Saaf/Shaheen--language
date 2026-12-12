@@ -63,7 +63,10 @@ fn compile_and_run(source: &str, arena: bool) -> (String, Vec<String>) {
     }
     let exe = dir.path().join("output.exe");
     assert!(exe.exists(), "arena={arena}: no executable: {text}");
-    let run = Command::new(&exe).current_dir(dir.path()).output().expect("run exe");
+    let run = Command::new(&exe)
+        .current_dir(dir.path())
+        .output()
+        .expect("run exe");
     let stdout = String::from_utf8_lossy(&run.stdout)
         .lines()
         .map(|line| line.trim().to_string())

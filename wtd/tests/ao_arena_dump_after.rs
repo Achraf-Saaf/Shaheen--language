@@ -28,7 +28,14 @@ const ACCEPT_SRC: &str = "\u{62f}\u{627}\u{644}\u{629} \u{628}\u{627}\u{631}() -
 
 /// Run the real binary over `src` with `extra` flags; `dump` is the path handed to
 /// `--dump-after`/`--dump-before` (added for you).
-fn run(dir: &Path, file: &str, src: &str, dump_flag: &str, dump_path: &str, extra: &[&str]) -> (String, Option<i32>) {
+fn run(
+    dir: &Path,
+    file: &str,
+    src: &str,
+    dump_flag: &str,
+    dump_path: &str,
+    extra: &[&str],
+) -> (String, Option<i32>) {
     let path = dir.join(file);
     std::fs::write(&path, src).expect("write cell");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_shahin"));
@@ -171,9 +178,12 @@ fn arena_before_and_after_are_both_written_in_one_run() {
     std::fs::write(&path, ACCEPT_SRC).expect("write cell");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_shahin"));
     cmd.arg("--arena")
-        .arg("--dump-before").arg(&before)
-        .arg("--dump-after").arg(&after)
-        .arg("--stop-after").arg("mir")
+        .arg("--dump-before")
+        .arg(&before)
+        .arg("--dump-after")
+        .arg(&after)
+        .arg("--stop-after")
+        .arg("mir")
         .arg(&path)
         .env("TEMP", "A:\\wtd\\test-tmp")
         .env("TMP", "A:\\wtd\\test-tmp");

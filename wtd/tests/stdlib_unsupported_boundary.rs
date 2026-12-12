@@ -1,12 +1,10 @@
 //! AO-STDLIB-UNSUPPORTED-BOUNDARY-01 — when a stdlib declaration has no backend,
 //! say so; do not blame the ownership signature table or an undefined variable.
 //!
-//! Measured before the change (`.temp/probe58/no_runtime/`): a call to
-//! `نص_كرر` (declared in `نصوص.sha`, no lowering, no runtime definition) was
-//! rejected with E30010 on the legacy path and `متغير غير معرّف` on the arena
-//! path. Both are fail-closed, but the declaration EXISTS and is well formed;
-//! "missing ownership signature" claims a compiler registration bug and
-//! "undefined variable" claims the name is unknown. Neither is true.
+//! Measured on the current tree: `مصفوفة_كبر` is declared in `مصفوفة.sha`
+//! but has no supported lowering/runtime route. Both compiler paths must reject
+//! it as an unsupported stdlib operation (not as an ownership-table gap or an
+//! undefined name).
 //!
 //! The authority for the supported half is `builtin_registry::is_builtin`
 //! itself, so the two halves cannot drift apart: registering a name moves it to
@@ -14,8 +12,8 @@
 //!
 //! The last two cells hold the boundary the other way: importing a module must
 //! not hand the main unit the stdlib's *authority* (`.temp/probe58/no_runtime/
-//! repeat_after_import.sha` measured exit 0 and a call to a symbol with no
-//! definition), and an unsupported name must still be rejected after an import.
+//! capacity_after_import.sha` previously measured a call to an undefined
+//! symbol), and an unsupported name must still be rejected after an import.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,8 +23,8 @@ const UNSUPPORTED_FRAGMENT: &str = "غير مدعومة في هذه النسخة
 const SIGNATURE_GAP: &str = "توقيع الملكية مفقود";
 const UNDEFINED: &str = "متغير غير معرّف";
 
-/// Hermetic prelude: one registered builtin, one runtime-less declaration, one
-/// release entry point (has a lowering but no front-end release model).
+/// Hermetic prelude: supported text builtins, one runtime-less array
+/// declaration, and one release entry point (no front-end release model).
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "shahin-stdlib-unsupported-{}-{}",
@@ -39,7 +37,13 @@ fn scratch(name: &str) -> PathBuf {
         dir.join("stdlib").join("نصوص.sha"),
         "خارجي دالة نص_ابحث(النص: نص, الجزء: نص) -> عدد\n\
          خارجي دالة نص_كرر(النص: نص, العدد: عدد) -> نص\n\
+         خارجي دالة نص_تقسيم(النص: نص, الفاصل: نص) -> مصفوفة<نص>\n\
          خارجي دالة نص_حرر(النص: نص)\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("stdlib").join("مصفوفة.sha"),
+        "خارجي دالة مصفوفة_كبر(م: مصفوفة, سعة_جديد: عدد)\n",
     )
     .unwrap();
     dir
@@ -65,9 +69,12 @@ fn run(dir: &Path, arena: bool, src: &str) -> (i32, String) {
 #[test]
 fn legacy_says_unsupported_not_signature_gap() {
     let dir = scratch("legacy");
-    let src = "دالة رئيسية() -> عدد {\n    متغير س = نص_كرر(\"أ\", 3)\n    رجع 0\n}\n";
+    let src = "دالة رئيسية() -> عدد {\n    متغير م: مصفوفة<عدد> = [1, 2]\n    مصفوفة_كبر(م, 4)\n    رجع 0\n}\n";
     let (code, text) = run(&dir, false, src);
-    assert_ne!(code, 0, "an unimplemented operation must stay rejected:\n{text}");
+    assert_ne!(
+        code, 0,
+        "an unimplemented operation must stay rejected:\n{text}"
+    );
     assert!(
         text.contains(UNSUPPORTED_FRAGMENT),
         "the declaration exists; only the backend is missing:\n{text}"
@@ -81,9 +88,12 @@ fn legacy_says_unsupported_not_signature_gap() {
 #[test]
 fn arena_says_unsupported_not_undefined_variable() {
     let dir = scratch("arena");
-    let src = "دالة رئيسية() -> عدد {\n    متغير س = نص_كرر(\"أ\", 3)\n    رجع 0\n}\n";
+    let src = "دالة رئيسية() -> عدد {\n    متغير م: مصفوفة<عدد> = [1, 2]\n    مصفوفة_كبر(م, 4)\n    رجع 0\n}\n";
     let (code, text) = run(&dir, true, src);
-    assert_ne!(code, 0, "an unimplemented operation must stay rejected:\n{text}");
+    assert_ne!(
+        code, 0,
+        "an unimplemented operation must stay rejected:\n{text}"
+    );
     assert!(
         text.contains(UNSUPPORTED_FRAGMENT),
         "the arena must give the same diagnosis as the legacy path:\n{text}"
@@ -95,12 +105,20 @@ fn arena_says_unsupported_not_undefined_variable() {
 }
 
 #[test]
-fn registered_builtin_in_the_same_prelude_stays_accepted() {
+fn registered_builtins_in_the_same_prelude_stay_accepted() {
     let dir = scratch("supported");
-    let src = "دالة رئيسية() -> عدد {\n    متغير ن = نص_ابحث(\"abc\", \"b\")\n    رجع ن\n}\n";
-    let (code, text) = run(&dir, false, src);
-    assert_eq!(code, 0, "a registered function is supported:\n{text}");
-    assert!(!text.contains(UNSUPPORTED_FRAGMENT), "unexpected rejection:\n{text}");
+    let src = "دالة رئيسية() -> عدد {\n    متغير ن = نص_ابحث(\"abc\", \"b\")\n    متغير مكرر = نص_كرر(\"A\", 3)\n    متغير مقسم = نص_تقسيم(\"a,b\", \",\")\n    رجع ن\n}\n";
+    for arena in [false, true] {
+        let (code, text) = run(&dir, arena, src);
+        assert_eq!(
+            code, 0,
+            "registered functions are supported (arena={arena}):\n{text}"
+        );
+        assert!(
+            !text.contains(UNSUPPORTED_FRAGMENT),
+            "unexpected rejection:\n{text}"
+        );
+    }
 }
 
 #[test]
@@ -108,12 +126,18 @@ fn release_entry_point_is_unsupported_not_a_signature_gap() {
     let dir = scratch("release");
     let src = "دالة رئيسية() -> عدد {\n    نص_حرر(\"س\")\n    رجع 0\n}\n";
     let (code, text) = run(&dir, false, src);
-    assert_ne!(code, 0, "release without a release model must stay rejected:\n{text}");
+    assert_ne!(
+        code, 0,
+        "release without a release model must stay rejected:\n{text}"
+    );
     assert!(
         text.contains(UNSUPPORTED_FRAGMENT),
         "declared but not authorized: the message must say so:\n{text}"
     );
-    assert!(!text.contains(SIGNATURE_GAP), "not a registration gap:\n{text}");
+    assert!(
+        !text.contains(SIGNATURE_GAP),
+        "not a registration gap:\n{text}"
+    );
 }
 
 /// The AO-E30003 contract is untouched: a name that is nowhere declared still
@@ -147,7 +171,7 @@ fn importing_a_module_does_not_authorize_unsupported_stdlib_names() {
         "عام دالة مرحب(ن: نص) -> نص {\n    رجع ن\n}\n",
     )
     .unwrap();
-    let src = "استورد \"lib\"\nدالة رئيسية() -> عدد {\n    متغير س = نص_كرر(\"أ\", 3)\n    رجع 0\n}\n";
+    let src = "استورد \"lib\"\nدالة رئيسية() -> عدد {\n    متغير م: مصفوفة<عدد> = [1, 2]\n    مصفوفة_كبر(م, 4)\n    رجع 0\n}\n";
     let (code, text) = run(&dir, false, src);
     assert_ne!(
         code, 0,
@@ -162,12 +186,15 @@ fn importing_a_module_does_not_authorize_unsupported_stdlib_names() {
         "an unsupported stdlib call is not a registration gap, before or after an \
          import:\n{text}"
     );
-    // The before-state lowered the call to a symbol with no definition anywhere
-    // (`.temp/probe59/out_before.txt`, line 189: `call i8*
-    // @w_x646x635_x643x631x631(i8* %strdup_arg_1, i64 3)`) and exited 0. The
-    // mangling is the folded codepoints of `نص_كرر`, so it is a stable witness.
+    // The before-state lowered the unsupported array call to a symbol with no definition anywhere
+    // (`.temp/probe59/out_before.txt`) and exited 0 with a call to the
+    // sanitizer-derived symbol for `مصفوفة_كبر`. Compute that symbol from the
+    // same frontend mapping so this witness stays stable.
     assert!(
-        !text.contains("@w_x646x635_x643x631x631"),
+        !text.contains(&format!(
+            "@{}",
+            shahin::ast_to_mir::get_c_runtime_name("مصفوفة_كبر")
+        )),
         "a rejected call must not reach the IR as a call to an undefined symbol:\n{text}"
     );
 }
@@ -188,5 +215,8 @@ fn imported_module_function_still_callable_after_the_filter() {
         code, 0,
         "a module's own public function must stay callable:\n{text}"
     );
-    assert!(!text.contains("E30010"), "no signature gap expected:\n{text}");
+    assert!(
+        !text.contains("E30010"),
+        "no signature gap expected:\n{text}"
+    );
 }

@@ -67,7 +67,11 @@ fn drive_ownership_walk(source: &str) -> Walked {
     let normalized = shahin::normalizer::normalize_program(&program);
 
     let mut sm = SourceManager::new();
-    sm.add_file_with_id(file_id, std::path::PathBuf::from("05.sha"), source.to_string());
+    sm.add_file_with_id(
+        file_id,
+        std::path::PathBuf::from("05.sha"),
+        source.to_string(),
+    );
 
     struct Resolver<'a>(&'a SourceManager);
     impl shahin::convert::SourceSpanResolver for Resolver<'_> {
@@ -101,8 +105,11 @@ fn drive_ownership_walk(source: &str) -> Walked {
 
     let mut pass = OwnershipPass::new();
     pass.set_type_props(sema.type_prop_map.clone());
-    let node_type_ids: HashMap<_, _> =
-        sema.node_type_ids.iter().map(|(&n, &tid)| (n, tid.0)).collect();
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
+        .map(|(&n, &tid)| (n, tid.0))
+        .collect();
     pass.set_node_type_ids(node_type_ids);
     pass.set_ownership_signatures(sema.ownership_signatures.clone());
     pass.set_spans(spans.clone());

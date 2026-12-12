@@ -482,9 +482,8 @@ pub fn analyze_nll(func: &MirFunction) -> NllAnalysisResult {
         }
     }
     let params: Vec<LocalId> = (0..func.param_count.min(func.locals.len())).collect();
-    let declared = |target: LocalId| {
-        is_marked(&marked, target) || params.binary_search(&target).is_ok()
-    };
+    let declared =
+        |target: LocalId| is_marked(&marked, target) || params.binary_search(&target).is_ok();
     for (_, target) in universe {
         if declared(target) {
             result.covered_borrow_variables += 1;
@@ -738,7 +737,8 @@ mod tests {
     }
 
     #[test]
-    fn e5_unmarked_target_is_evidence_gap_not_verdict() {        // E5: a borrow target with NO storage markers anywhere = evidence gap.
+    fn e5_unmarked_target_is_evidence_gap_not_verdict() {
+        // E5: a borrow target with NO storage markers anywhere = evidence gap.
         // No storage claim is possible: `violations` stays empty, and the
         // coverage counters surface `uncovered=1` so the gate reports the
         // gap (Unavailable) — never a fabrication.
@@ -805,8 +805,11 @@ mod tests {
             Some("borrow".into()),
         );
         mir.param_count = 1;
-        mir.blocks[0].instructions =
-            vec![borrow_assign(1, 0), Instruction::StorageDead(0), use_borrow(1)];
+        mir.blocks[0].instructions = vec![
+            borrow_assign(1, 0),
+            Instruction::StorageDead(0),
+            use_borrow(1),
+        ];
 
         let res = analyze_nll(&mir);
         assert_eq!(res.covered_borrow_variables, 1);

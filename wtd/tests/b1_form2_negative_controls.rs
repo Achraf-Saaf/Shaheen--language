@@ -43,10 +43,16 @@ fn tid() -> CompilerTypeId {
     make_compiler_type_id(0)
 }
 fn place(local: usize) -> Place {
-    Place::Local { local, projection: vec![] }
+    Place::Local {
+        local,
+        projection: vec![],
+    }
 }
 fn fld(local: usize, field: u32) -> Place {
-    Place::Local { local, projection: vec![Projection::Field(field)] }
+    Place::Local {
+        local,
+        projection: vec![Projection::Field(field)],
+    }
 }
 fn copy(local: usize) -> Operand {
     Operand::Copy(tid(), place(local))
@@ -55,7 +61,11 @@ fn int(value: i64) -> Operand {
     Operand::Constant(tid(), Constant::Int(value))
 }
 fn ci(offset: u64) -> Projection {
-    Projection::ConstantIndex { offset, min_length: offset + 1, from_end: false }
+    Projection::ConstantIndex {
+        offset,
+        min_length: offset + 1,
+        from_end: false,
+    }
 }
 fn call(symbol: &str, args: Vec<Operand>, dest: Place, target: usize) -> Terminator {
     Terminator::Call {
@@ -68,10 +78,20 @@ fn call(symbol: &str, args: Vec<Operand>, dest: Place, target: usize) -> Termina
     }
 }
 fn array_new(container: usize, length: i64, target: usize) -> Terminator {
-    call("shahin_array_new", vec![int(length)], place(container), target)
+    call(
+        "shahin_array_new",
+        vec![int(length)],
+        place(container),
+        target,
+    )
 }
 fn element_box(container: Operand, index: Operand, handle: usize, target: usize) -> Terminator {
-    call("shahin_array_element_box", vec![container, index], place(handle), target)
+    call(
+        "shahin_array_element_box",
+        vec![container, index],
+        place(handle),
+        target,
+    )
 }
 fn store(handle: usize, field: u32, value: i64) -> Instruction {
     Instruction::Assign(fld(handle, field), Rvalue::Use(tid(), int(value)))
@@ -94,8 +114,14 @@ fn new_fn(locals: usize, blocks: usize) -> MirFunction {
     mir
 }
 
-fn fact(container: Operand, index: Operand, handle: usize, field_path: Vec<Projection>,
-        producer_block: usize, location: Location) -> ProjectedFieldStoreFact {
+fn fact(
+    container: Operand,
+    index: Operand,
+    handle: usize,
+    field_path: Vec<Projection>,
+    producer_block: usize,
+    location: Location,
+) -> ProjectedFieldStoreFact {
     ProjectedFieldStoreFact {
         producer_symbol: "shahin_array_element_box".into(),
         container,
@@ -122,7 +148,10 @@ fn input() -> OwnershipInput {
         node_type_ids: None,
         spans: None,
         canonical: Some(CanonicalBorrowTable::default()),
-        canonical_move: Some(CanonicalMoveTable { materialized: true, ..Default::default() }),
+        canonical_move: Some(CanonicalMoveTable {
+            materialized: true,
+            ..Default::default()
+        }),
     }
 }
 
@@ -140,7 +169,10 @@ fn elem(report: &GateReport) -> &ObligationVerdict {
 
 // Parse a `form2 <key>=<n>` counter out of the obligation reason string.
 fn f2(reason: &str, key: &str) -> usize {
-    let tail = reason.split("form2 ").nth(1).unwrap_or_else(|| panic!("no form2 section: {reason}"));
+    let tail = reason
+        .split("form2 ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no form2 section: {reason}"));
     for tok in tail.split_whitespace() {
         if let Some(v) = tok.strip_prefix(&format!("{key}=")) {
             return v.parse().unwrap_or_else(|_| panic!("bad counter {tok}"));
@@ -157,17 +189,24 @@ fn assert_counters_honest(reason: &str) {
     let unavailable = f2(reason, "unavailable");
     let violations = f2(reason, "violations");
     assert_eq!(
-        checked, validated + unavailable + violations,
+        checked,
+        validated + unavailable + violations,
         "HB1-7: checked must equal validated+unavailable+violations ({reason})"
     );
-    assert!(checked <= candidates, "HB1-7: checked <= candidates ({reason})");
+    assert!(
+        checked <= candidates,
+        "HB1-7: checked <= candidates ({reason})"
+    );
 }
 
 fn has_diag(report: &GateReport, code: &str) -> bool {
     report.diagnostics.iter().any(|d| d.code == code)
 }
 fn diag_message_contains(report: &GateReport, code: &str, needle: &str) -> bool {
-    report.diagnostics.iter().any(|d| d.code == code && d.message.contains(needle))
+    report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == code && d.message.contains(needle))
 }
 
 // ---- Positive control: proven identity + const index + known length, no borrow ----
@@ -179,7 +218,15 @@ fn positive_fixture() -> MirFunction {
     mir.blocks[2].instructions.push(store(2, 0, 1));
     mir.blocks[2].terminator = ret();
     mir.projected_field_store_facts.push(fact(
-        copy(0), int(0), 2, vec![Projection::Field(0)], 1, Location { block: 2, statement: 0 },
+        copy(0),
+        int(0),
+        2,
+        vec![Projection::Field(0)],
+        1,
+        Location {
+            block: 2,
+            statement: 0,
+        },
     ));
     mir
 }
@@ -205,24 +252,38 @@ fn borrow_fixture(borrow_place: Place, kind: BorrowKind) -> MirFunction {
     let mut mir = new_fn(6, 5);
     mir.blocks[0].terminator = array_new(0, 2, 1);
     mir.blocks[1].instructions.push(Instruction::Assign(
-        place(3), Rvalue::Borrow(tid(), kind, borrow_place.clone()),
+        place(3),
+        Rvalue::Borrow(tid(), kind, borrow_place.clone()),
     ));
     mir.blocks[1].terminator = goto(2);
     mir.blocks[2].terminator = element_box(copy(0), int(0), 2, 3);
     mir.blocks[3].instructions.push(store(2, 0, 1));
     mir.blocks[3].terminator = goto(4);
-    mir.blocks[4].instructions.push(Instruction::Assign(place(4), Rvalue::Use(tid(), copy(3))));
+    mir.blocks[4]
+        .instructions
+        .push(Instruction::Assign(place(4), Rvalue::Use(tid(), copy(3))));
     mir.blocks[4].terminator = ret();
     mir.borrows.push(BorrowData {
         place: borrow_place,
         kind,
         region: 0,
-        location: Location { block: 1, statement: 0 },
+        location: Location {
+            block: 1,
+            statement: 0,
+        },
         fact: None,
         origin: BorrowOrigin::ImplicitReceiver,
     });
     mir.projected_field_store_facts.push(fact(
-        copy(0), int(0), 2, vec![Projection::Field(0)], 2, Location { block: 3, statement: 0 },
+        copy(0),
+        int(0),
+        2,
+        vec![Projection::Field(0)],
+        2,
+        Location {
+            block: 3,
+            statement: 0,
+        },
     ));
     mir
 }
@@ -230,13 +291,24 @@ fn borrow_fixture(borrow_place: Place, kind: BorrowKind) -> MirFunction {
 #[test]
 fn b5_live_borrow_of_same_element_field_is_proven_violation() {
     // Borrow of element[0].field0 (Mutable), store writes element[0].field0 => Overlap + live.
-    let bp = Place::Local { local: 0, projection: vec![ci(0), Projection::Field(0)] };
+    let bp = Place::Local {
+        local: 0,
+        projection: vec![ci(0), Projection::Field(0)],
+    };
     let report = evaluate(&borrow_fixture(bp, BorrowKind::Mutable));
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Failed, "B5: live overlap is counter-evidence ({})", e.reason);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Failed,
+        "B5: live overlap is counter-evidence ({})",
+        e.reason
+    );
     assert_eq!(f2(&e.reason, "violations"), 1);
     assert_eq!(f2(&e.reason, "validated"), 0);
-    assert!(has_diag(&report, OGA_ELEMENT_BORROW_CONFLICT), "B5 must name the conflict");
+    assert!(
+        has_diag(&report, OGA_ELEMENT_BORROW_CONFLICT),
+        "B5 must name the conflict"
+    );
     assert_counters_honest(&e.reason);
     // A Failed gate-owned obligation forces the terminal verdict to Reject.
     assert_eq!(report.verdict, GateVerdict::Reject);
@@ -245,10 +317,18 @@ fn b5_live_borrow_of_same_element_field_is_proven_violation() {
 #[test]
 fn b6_disjoint_const_element_borrow_is_safe() {
     // Borrow of element[1].field0, store writes element[0].field0 => provably Disjoint.
-    let bp = Place::Local { local: 0, projection: vec![ci(1), Projection::Field(0)] };
+    let bp = Place::Local {
+        local: 0,
+        projection: vec![ci(1), Projection::Field(0)],
+    };
     let report = evaluate(&borrow_fixture(bp, BorrowKind::Mutable));
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Satisfied, "B6: disjoint const index is safe ({})", e.reason);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Satisfied,
+        "B6: disjoint const index is safe ({})",
+        e.reason
+    );
     assert_eq!(f2(&e.reason, "validated"), 1);
     assert_eq!(f2(&e.reason, "violations"), 0);
     assert_eq!(f2(&e.reason, "unavailable"), 0);
@@ -258,14 +338,26 @@ fn b6_disjoint_const_element_borrow_is_safe() {
 #[test]
 fn b6_unknown_index_borrow_cannot_be_proven_disjoint_is_unavailable() {
     // Borrow of element[local5] where local5 has no proven constant => Unknown overlap.
-    let bp = Place::Local { local: 0, projection: vec![Projection::Index(5)] };
+    let bp = Place::Local {
+        local: 0,
+        projection: vec![Projection::Index(5)],
+    };
     let report = evaluate(&borrow_fixture(bp, BorrowKind::Shared));
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Unavailable, "B6: unknown disjointness fails closed ({})", e.reason);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Unavailable,
+        "B6: unknown disjointness fails closed ({})",
+        e.reason
+    );
     assert_eq!(f2(&e.reason, "unavailable"), 1);
     assert_eq!(f2(&e.reason, "validated"), 0);
     assert_eq!(f2(&e.reason, "violations"), 0);
-    assert!(diag_message_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "cannot be proven disjoint"));
+    assert!(diag_message_contains(
+        &report,
+        OGA_ELEMENT_EVIDENCE_GAP,
+        "cannot be proven disjoint"
+    ));
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }
@@ -278,10 +370,19 @@ fn b8_dynamic_store_index_unproven_is_unavailable() {
     mir.projected_field_store_facts[0].index = copy(5);
     let report = evaluate(&mir);
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Unavailable, "B8: no assumed index ({})", e.reason);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Unavailable,
+        "B8: no assumed index ({})",
+        e.reason
+    );
     assert_eq!(f2(&e.reason, "unavailable"), 1);
     assert_eq!(f2(&e.reason, "validated"), 0);
-    assert!(diag_message_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "element index is not proven"));
+    assert!(diag_message_contains(
+        &report,
+        OGA_ELEMENT_EVIDENCE_GAP,
+        "element index is not proven"
+    ));
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }
@@ -293,7 +394,12 @@ fn bounds_violation_const_index_out_of_range_is_failed() {
     mir.projected_field_store_facts[0].index = int(5);
     let report = evaluate(&mir);
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Failed, "index 5 >= length 2 is counter-evidence ({})", e.reason);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Failed,
+        "index 5 >= length 2 is counter-evidence ({})",
+        e.reason
+    );
     assert_eq!(f2(&e.reason, "violations"), 1);
     assert!(has_diag(&report, OGA_ELEMENT_OUT_OF_BOUNDS));
     assert_counters_honest(&e.reason);
@@ -307,13 +413,20 @@ fn b9_truncated_field_path_is_unavailable() {
     // components, so [Field0, Field1] is now INSIDE the slice. The challenge is
     // preserved by moving it to a 3-component path: depth is capped, and the
     // path must still be rejected as out-of-slice (never approximated).
-    mir.projected_field_store_facts[0].field_path =
-        vec![Projection::Field(0), Projection::Field(1), Projection::Field(0)];
+    mir.projected_field_store_facts[0].field_path = vec![
+        Projection::Field(0),
+        Projection::Field(1),
+        Projection::Field(0),
+    ];
     let report = evaluate(&mir);
     let e = elem(&report);
     assert_eq!(e.status, ObligationStatus::Unavailable, "B9 ({})", e.reason);
     assert_eq!(f2(&e.reason, "validated"), 0);
-    assert!(diag_message_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "field-path-outside-slice"));
+    assert!(diag_message_contains(
+        &report,
+        OGA_ELEMENT_EVIDENCE_GAP,
+        "field-path-outside-slice"
+    ));
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }
@@ -325,9 +438,18 @@ fn b12_forged_container_is_unavailable() {
     mir.projected_field_store_facts[0].container = copy(4);
     let report = evaluate(&mir);
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Unavailable, "B12 ({})", e.reason);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Unavailable,
+        "B12 ({})",
+        e.reason
+    );
     assert_eq!(f2(&e.reason, "validated"), 0);
-    assert!(diag_message_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "producer-container-mismatch"));
+    assert!(diag_message_contains(
+        &report,
+        OGA_ELEMENT_EVIDENCE_GAP,
+        "producer-container-mismatch"
+    ));
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }
@@ -338,17 +460,36 @@ fn b10_handle_alias_inside_window_is_unavailable() {
     let mut mir = new_fn(6, 4);
     mir.blocks[0].terminator = array_new(0, 2, 1);
     mir.blocks[1].terminator = element_box(copy(0), int(0), 2, 2);
-    mir.blocks[2].instructions.push(Instruction::Assign(place(1), Rvalue::Use(tid(), copy(2))));
+    mir.blocks[2]
+        .instructions
+        .push(Instruction::Assign(place(1), Rvalue::Use(tid(), copy(2))));
     mir.blocks[2].terminator = goto(3);
     mir.blocks[3].instructions.push(store(2, 0, 1));
     mir.blocks[3].terminator = ret();
     mir.projected_field_store_facts.push(fact(
-        copy(0), int(0), 2, vec![Projection::Field(0)], 1, Location { block: 3, statement: 0 },
+        copy(0),
+        int(0),
+        2,
+        vec![Projection::Field(0)],
+        1,
+        Location {
+            block: 3,
+            statement: 0,
+        },
     ));
     let report = evaluate(&mir);
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Unavailable, "B10/B14 ({})", e.reason);
-    assert!(diag_message_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "handle-use-outside-slice"));
+    assert_eq!(
+        e.status,
+        ObligationStatus::Unavailable,
+        "B10/B14 ({})",
+        e.reason
+    );
+    assert!(diag_message_contains(
+        &report,
+        OGA_ELEMENT_EVIDENCE_GAP,
+        "handle-use-outside-slice"
+    ));
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }
@@ -363,12 +504,29 @@ fn b15_unmodeled_call_inside_window_is_unavailable() {
     mir.blocks[3].instructions.push(store(2, 0, 1));
     mir.blocks[3].terminator = ret();
     mir.projected_field_store_facts.push(fact(
-        copy(0), int(0), 2, vec![Projection::Field(0)], 1, Location { block: 3, statement: 0 },
+        copy(0),
+        int(0),
+        2,
+        vec![Projection::Field(0)],
+        1,
+        Location {
+            block: 3,
+            statement: 0,
+        },
     ));
     let report = evaluate(&mir);
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Unavailable, "B15 ({})", e.reason);
-    assert!(diag_message_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "unmodeled-call-in-window"));
+    assert_eq!(
+        e.status,
+        ObligationStatus::Unavailable,
+        "B15 ({})",
+        e.reason
+    );
+    assert!(diag_message_contains(
+        &report,
+        OGA_ELEMENT_EVIDENCE_GAP,
+        "unmodeled-call-in-window"
+    ));
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }
@@ -382,14 +540,31 @@ fn b22_form2_only_unproven_length_is_unavailable_not_silent_satisfied() {
     mir.blocks[1].instructions.push(store(2, 0, 1));
     mir.blocks[1].terminator = ret();
     mir.projected_field_store_facts.push(fact(
-        copy(0), int(0), 2, vec![Projection::Field(0)], 0, Location { block: 1, statement: 0 },
+        copy(0),
+        int(0),
+        2,
+        vec![Projection::Field(0)],
+        0,
+        Location {
+            block: 1,
+            statement: 0,
+        },
     ));
     assert!(mir.element_store_facts.is_empty() && mir.borrows.is_empty());
     let report = evaluate(&mir);
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Unavailable, "B22: form-2-only must not be silent Satisfied ({})", e.reason);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Unavailable,
+        "B22: form-2-only must not be silent Satisfied ({})",
+        e.reason
+    );
     assert_eq!(f2(&e.reason, "unavailable"), 1);
-    assert!(diag_message_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "array length is not proven"));
+    assert!(diag_message_contains(
+        &report,
+        OGA_ELEMENT_EVIDENCE_GAP,
+        "array length is not proven"
+    ));
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }
@@ -409,10 +584,22 @@ fn b22_derived_site_without_record_is_unavailable_not_silent_satisfied() {
     assert!(mir.element_store_facts.is_empty() && mir.borrows.is_empty());
     let report = evaluate(&mir);
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Unavailable,
-        "B22-orphan: a derived field store with no record must NOT be silent Satisfied ({})", e.reason);
-    assert!(f2(&e.reason, "orphans") >= 1, "the missing record must be counted as an orphan ({})", e.reason);
-    assert!(diag_message_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "no identity record"));
+    assert_eq!(
+        e.status,
+        ObligationStatus::Unavailable,
+        "B22-orphan: a derived field store with no record must NOT be silent Satisfied ({})",
+        e.reason
+    );
+    assert!(
+        f2(&e.reason, "orphans") >= 1,
+        "the missing record must be counted as an orphan ({})",
+        e.reason
+    );
+    assert!(diag_message_contains(
+        &report,
+        OGA_ELEMENT_EVIDENCE_GAP,
+        "no identity record"
+    ));
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }

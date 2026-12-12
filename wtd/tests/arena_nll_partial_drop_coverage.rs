@@ -43,23 +43,43 @@ const CONDITIONAL_TEXT_CONTROL: &str = r#"
 fn conditional_text_move_shipping_routes_keep_both_destructions() {
     for arena in [false, true] {
         for (source, expected_moves, expected_drops) in [
-            (CONDITIONAL_TEXT_MOVE, 1, 2), (CONDITIONAL_TEXT_CONTROL, 0, 1),
+            (CONDITIONAL_TEXT_MOVE, 1, 2),
+            (CONDITIONAL_TEXT_CONTROL, 0, 1),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("input.sha");
             let after = dir.path().join("after.mir");
             std::fs::write(&path, source).unwrap();
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_shahin"));
-            cmd.current_dir(dir.path()).arg(&path)
-                .args(["--stop-after", "ir", "--dump-gate-report", "--dump-gate-records", "--dump-after"])
+            cmd.current_dir(dir.path())
+                .arg(&path)
+                .args([
+                    "--stop-after",
+                    "ir",
+                    "--dump-gate-report",
+                    "--dump-gate-records",
+                    "--dump-after",
+                ])
                 .arg(&after);
-            if arena { cmd.arg("--arena"); }
+            if arena {
+                cmd.arg("--arena");
+            }
             let output = cmd.output().unwrap();
-            let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            let text = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
             assert!(output.status.success(), "arena={arena}: {text}");
             assert!(text.contains("[GATE-REPORT] verdict=Accept"), "{text}");
-            for expected in [format!("moves_classified={expected_moves}"), format!("drop_sites_checked={expected_drops}")] {
-                assert!(text.split_whitespace().any(|token| token == expected), "missing {expected}: {text}");
+            for expected in [
+                format!("moves_classified={expected_moves}"),
+                format!("drop_sites_checked={expected_drops}"),
+            ] {
+                assert!(
+                    text.split_whitespace().any(|token| token == expected),
+                    "missing {expected}: {text}"
+                );
             }
             assert!(after.exists());
             assert!(!dir.path().join("output.exe").exists());
@@ -92,17 +112,34 @@ fn conditional_move_repair_preserves_named_uam_and_partial_refusals() {
 "#;
     for arena in [false, true] {
         for (source, marker) in [
-            (illegal.as_str(), if arena { "E-USE-AFTER-MOVE" } else { "OGA-UAM-USE" }),
+            (
+                illegal.as_str(),
+                if arena {
+                    "E-USE-AFTER-MOVE"
+                } else {
+                    "OGA-UAM-USE"
+                },
+            ),
             (partial, "MaybeInit"),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("input.sha");
             std::fs::write(&path, source).unwrap();
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_shahin"));
-            cmd.current_dir(dir.path()).arg(&path).args(["--stop-after", "ir", "--dump-gate-report"]);
-            if arena { cmd.arg("--arena"); }
+            cmd.current_dir(dir.path()).arg(&path).args([
+                "--stop-after",
+                "ir",
+                "--dump-gate-report",
+            ]);
+            if arena {
+                cmd.arg("--arena");
+            }
             let output = cmd.output().unwrap();
-            let text = format!("{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            let text = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
             assert_eq!(output.status.code(), Some(1), "arena={arena}: {text}");
             assert!(text.contains(marker), "expected {marker}: {text}");
             assert!(!dir.path().join("output.exe").exists());
@@ -117,32 +154,57 @@ fn conditional_move_repair_preserves_named_uam_and_partial_refusals() {
 #[ignore = "requires bundled Windows LLVM/w64devkit; run explicitly"]
 fn conditional_text_move_releases_tracked_bytes_on_both_routes() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let llvm = root.join("clang+llvm-18.1.0-x86_64-pc-windows-msvc")
+    let llvm = root
+        .join("clang+llvm-18.1.0-x86_64-pc-windows-msvc")
         .join("clang+llvm-18.1.0-x86_64-pc-windows-msvc");
     let w64 = root.join("w64devkit");
     assert!(llvm.join("bin").is_dir() && w64.join("bin").is_dir());
     let mut paths = vec![llvm.join("bin"), w64.join("bin")];
-    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
     let path_env = std::env::join_paths(paths).unwrap();
     for arena in [false, true] {
-        for (source, expected_output) in [(CONDITIONAL_TEXT_MOVE, "17\npayload\n17\n"),
-                                          (CONDITIONAL_TEXT_CONTROL, "payload\npayload\npayload\n")] {
+        for (source, expected_output) in [
+            (CONDITIONAL_TEXT_MOVE, "17\npayload\n17\n"),
+            (CONDITIONAL_TEXT_CONTROL, "payload\npayload\npayload\n"),
+        ] {
             let dir = tempfile::tempdir().unwrap();
             let work = dir.path();
             let source_path = work.join("input.sha");
             std::fs::write(&source_path, source).unwrap();
             let mut compiler = Command::new(env!("CARGO_BIN_EXE_shahin"));
             compiler.arg(&source_path).arg("--dump-gate-report");
-            if arena { compiler.arg("--arena"); }
-            compiler.current_dir(work).env("PATH", &path_env)
-                .env("SHAHIN_LLVM_PREFIX", &llvm).env("SHAHIN_W64DEVKIT", &w64)
-                .env("TEMP", work).env("TMP", work).env("TMPDIR", work);
+            if arena {
+                compiler.arg("--arena");
+            }
+            compiler
+                .current_dir(work)
+                .env("PATH", &path_env)
+                .env("SHAHIN_LLVM_PREFIX", &llvm)
+                .env("SHAHIN_W64DEVKIT", &w64)
+                .env("TEMP", work)
+                .env("TMP", work)
+                .env("TMPDIR", work);
             let built = compiler.output().unwrap();
-            assert!(built.status.success(), "{}\n{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-            let run = Command::new(work.join("output.exe")).current_dir(work).output().unwrap();
+            assert!(
+                built.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&built.stdout),
+                String::from_utf8_lossy(&built.stderr)
+            );
+            let run = Command::new(work.join("output.exe"))
+                .current_dir(work)
+                .output()
+                .unwrap();
             assert!(run.status.success());
-            assert_eq!(String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"), expected_output);
-            std::fs::write(work.join("driver.c"), r#"
+            assert_eq!(
+                String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+                expected_output
+            );
+            std::fs::write(
+                work.join("driver.c"),
+                r#"
 #include <stdint.h>
 #include <stdio.h>
 extern int64_t w_probe(int64_t);
@@ -155,20 +217,60 @@ int main(void) {
     printf("MEM true=%lld\n", (long long)shahin_get_allocated_memory());
     return 0;
 }
-"#).unwrap();
+"#,
+            )
+            .unwrap();
             for (tool, args) in [
-                ("objcopy.exe", vec!["--redefine-sym=main=generated_main", "output.exe.obj", "probe.obj"]),
-                ("gcc.exe", vec!["driver.c", "probe.obj", "output.exe_runtime.obj", "-lm", "-o", "memory.exe"]),
+                (
+                    "objcopy.exe",
+                    vec![
+                        "--redefine-sym=main=generated_main",
+                        "output.exe.obj",
+                        "probe.obj",
+                    ],
+                ),
+                (
+                    "gcc.exe",
+                    vec![
+                        "driver.c",
+                        "probe.obj",
+                        "output.exe_runtime.obj",
+                        "-lm",
+                        "-o",
+                        "memory.exe",
+                    ],
+                ),
             ] {
-                let output = Command::new(w64.join("bin").join(tool)).args(args).current_dir(work)
-                    .env("PATH", &path_env).env("TEMP", work).env("TMP", work).env("TMPDIR", work).output().unwrap();
-                assert!(output.status.success(), "{tool}: {}", String::from_utf8_lossy(&output.stderr));
+                let output = Command::new(w64.join("bin").join(tool))
+                    .args(args)
+                    .current_dir(work)
+                    .env("PATH", &path_env)
+                    .env("TEMP", work)
+                    .env("TMP", work)
+                    .env("TMPDIR", work)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{tool}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
             }
-            let measured = Command::new(work.join("memory.exe")).current_dir(work).output().unwrap();
+            let measured = Command::new(work.join("memory.exe"))
+                .current_dir(work)
+                .output()
+                .unwrap();
             assert!(measured.status.success());
             let text = String::from_utf8_lossy(&measured.stdout);
-            let lines: Vec<_> = text.lines().filter(|line| line.starts_with("MEM ")).collect();
-            assert_eq!(lines, ["MEM before=0", "MEM false=0", "MEM true=0"], "arena={arena}: {text}");
+            let lines: Vec<_> = text
+                .lines()
+                .filter(|line| line.starts_with("MEM "))
+                .collect();
+            assert_eq!(
+                lines,
+                ["MEM before=0", "MEM false=0", "MEM true=0"],
+                "arena={arena}: {text}"
+            );
         }
     }
 }
@@ -412,7 +514,10 @@ fn w31_run(source: &str, arena: bool) -> (String, String) {
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(out.status.success(), "arena={arena}: {text}");
-    assert!(!dir.path().join("output.exe").exists(), "arena={arena}: {text}");
+    assert!(
+        !dir.path().join("output.exe").exists(),
+        "arena={arena}: {text}"
+    );
     let mir = std::fs::read_to_string(&dump).expect("read mir dump");
     (text, mir)
 }

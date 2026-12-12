@@ -394,7 +394,11 @@ fn ownership_security_master_suite() {
             continue;
         }
         let accepted = pass.valid();
-        let codes: Vec<String> = pass.diagnostics().iter().map(|d| d.code().to_string()).collect();
+        let codes: Vec<String> = pass
+            .diagnostics()
+            .iter()
+            .map(|d| d.code().to_string())
+            .collect();
         let ok = match case.expect {
             Expect::Accept => accepted && codes.is_empty(),
             Expect::Reject => {
@@ -424,7 +428,10 @@ fn ownership_security_master_suite() {
     // Report, but do not fail the whole suite on parse failures of optional cases;
     // surface them clearly so they can be fixed/curated.
     if !parse_failures.is_empty() {
-        eprintln!("ownership_security_master: {} parse failure(s):", parse_failures.len());
+        eprintln!(
+            "ownership_security_master: {} parse failure(s):",
+            parse_failures.len()
+        );
         for pf in &parse_failures {
             eprintln!("  - {}", pf);
         }

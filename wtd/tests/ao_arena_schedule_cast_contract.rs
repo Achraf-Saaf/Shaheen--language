@@ -90,9 +90,8 @@ fn program_output(out: &str) -> String {
     let mut collected = String::new();
     for line in out.lines() {
         let trimmed = line.trim();
-        let is_rule = !trimmed.is_empty()
-            && trimmed.chars().all(|c| c == '=')
-            && trimmed.len() < 30;
+        let is_rule =
+            !trimmed.is_empty() && trimmed.chars().all(|c| c == '=') && trimmed.len() < 30;
         if is_rule {
             if inside {
                 inside = false;
@@ -115,7 +114,11 @@ fn program_output(out: &str) -> String {
 #[test]
 fn a_projected_store_keeps_the_surviving_fields_live_on_the_arena_route() {
     let dir = tempdir().expect("tempdir");
-    let (out, code) = compile("tests/f_proj_def1_field_store.sha", dir.path(), &["--arena"]);
+    let (out, code) = compile(
+        "tests/f_proj_def1_field_store.sha",
+        dir.path(),
+        &["--arena"],
+    );
     assert_runs(&out, code, "12\n", "arena projected store");
 }
 

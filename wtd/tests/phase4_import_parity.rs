@@ -34,11 +34,8 @@ fn program(module: &str) -> String {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "shahin-import-cwd-{}-{}",
-        std::process::id(),
-        name
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("shahin-import-cwd-{}-{}", std::process::id(), name));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create scratch dir");
     dir
@@ -123,7 +120,10 @@ fn missing_import_is_still_refused_from_any_cwd() {
     ] {
         let (_, here) = compile(&project, Path::new("main.sha"), route);
         let (_, there) = compile(&elsewhere, &main, route);
-        assert!(here.contains(MISSING), "route {route:?} accepted a dead import:\n{here}");
+        assert!(
+            here.contains(MISSING),
+            "route {route:?} accepted a dead import:\n{here}"
+        );
         assert!(
             there.contains(MISSING),
             "route {route:?} accepted a dead import from another CWD:\n{there}"

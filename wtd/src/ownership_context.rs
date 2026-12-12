@@ -66,15 +66,15 @@ impl OwnershipDiagKind {
             "CannotMutateWhileBorrowed",
             "UseOfMovedValue",
         ];
-        if message.contains("UseAfterPartialMove") || message.contains("بعد نقل جزء منه") {
+        if message.contains("UseAfterPartialMove") || message.contains("بعد نقل جزء منه")
+        {
             Self::UseAfterPartialMove
         } else if message.contains("UseAfterMove")
             || message.contains("استخدام متغير منقول")
             || message.contains("بعد نقله")
         {
             Self::UseAfterMove
-        } else if BORROW_CONFLICTS.iter().any(|v| message.contains(v))
-            || message.contains("اقتراض")
+        } else if BORROW_CONFLICTS.iter().any(|v| message.contains(v)) || message.contains("اقتراض")
         {
             Self::BorrowConflict
         } else if message.contains("DanglingReference")
@@ -119,7 +119,10 @@ impl OwnershipDiagnostic {
     /// surface. A recognised kind is re-worded without leaking the engine's
     /// `Debug` repr; anything unrecognised is already user-facing Arabic and
     /// is passed through unchanged (never replaced by a generic guess).
-    pub fn display_message(&self, sym_strs: &std::collections::HashMap<SymbolId, String>) -> String {
+    pub fn display_message(
+        &self,
+        sym_strs: &std::collections::HashMap<SymbolId, String>,
+    ) -> String {
         if self.kind == OwnershipDiagKind::Other {
             return self.message.clone();
         }
@@ -137,9 +140,9 @@ impl OwnershipDiagnostic {
             OwnershipDiagKind::BorrowConflict => format!(
                 "تعارض في الاقتراض على المتغير «{var}»: لا يمكن اقتراضه أو تعديله في نفس الوقت."
             ),
-            OwnershipDiagKind::DanglingReference => format!(
-                "مرجع معلّق يتعلق بالمتغير «{var}»: يشير إلى قيمة لم تعد موجودة."
-            ),
+            OwnershipDiagKind::DanglingReference => {
+                format!("مرجع معلّق يتعلق بالمتغير «{var}»: يشير إلى قيمة لم تعد موجودة.")
+            }
             OwnershipDiagKind::UnknownName => {
                 format!("المتغير «{var}» غير معرّف في هذا النطاق.")
             }

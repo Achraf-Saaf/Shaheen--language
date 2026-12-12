@@ -243,51 +243,78 @@ fn merge_entry_prologue(program: Program) -> Program {
         return program;
     }
 
+    // #176 follow-up: a top-level `متغير/ثابت` bound to a literal is a module
+    // constant, not a program step. Moving it into the entry body made it a
+    // local of `main`, so every other function that named it (e.g. the parser
+    // reading `م_نهاية`) resolved to nothing and read 0. The legacy MIR has no
+    // module-global cell, so the merge instead gives each function that uses
+    // the name its own literal copy. The value is identical for every
+    // function, and this file's module constants are never reassigned. A
+    // non-literal initializer stays executable and moves into the entry body
+    // exactly as before, so its side effects still run once.
+    let mut hoisted: Vec<(String, Box<dyn Statement>)> = Vec::new();
     let mut prologue: Vec<Box<dyn Statement>> = Vec::new();
     let mut kept: Vec<Box<dyn Statement>> = Vec::new();
     for stmt in program.statements {
-        if is_executable_program_statement(stmt.as_ref()) {
+        if let Some(name) = module_constant_name(stmt.as_ref()) {
+            hoisted.push((name, stmt));
+        } else if is_executable_program_statement(stmt.as_ref()) {
             prologue.push(stmt);
         } else {
             kept.push(stmt);
         }
     }
-    if prologue.is_empty() {
+    if prologue.is_empty() && hoisted.is_empty() {
         return Program {
             span: program.span,
             statements: kept,
         };
     }
 
+    let prologue_text: String = prologue
+        .iter()
+        .map(|s| s.string())
+        .collect::<Vec<_>>()
+        .join("\n");
+
     let statements = kept
         .into_iter()
         .map(|stmt| {
-            let Some(func) = stmt.as_any().downcast_ref::<FunctionStatement>() else {
-                return stmt;
-            };
-            if !is_entry_name(&func.name.value) {
-                return stmt;
+            if let Some(func) = stmt.as_any().downcast_ref::<FunctionStatement>() {
+                let is_entry = is_entry_name(&func.name.value);
+                return Box::new(inject_constants_into(func, &hoisted, &prologue, is_entry))
+                    as Box<dyn Statement>;
             }
-            let mut body_statements: Vec<Box<dyn Statement>> = Vec::new();
-            body_statements.extend(prologue.iter().map(|s| s.clone_box()));
-            body_statements.extend(func.body.statements.iter().map(|s| s.clone_box()));
-            Box::new(FunctionStatement {
-                token: func.token.clone(),
-                name: func.name.clone(),
-                parameters: func.parameters.clone(),
-                return_type: func.return_type.clone(),
-                body: BlockStatement {
-                    span: func.body.span,
-                    token: func.body.token.clone(),
-                    statements: body_statements,
-                },
-                type_params: func.type_params.clone(),
-                where_clause: func.where_clause.clone(),
-                is_inline: func.is_inline,
-                is_public: func.is_public,
-                is_async: func.is_async,
-                span: func.span,
-            })
+            if let Some(im) = stmt.as_any().downcast_ref::<ImplStatement>() {
+                let methods = im
+                    .methods
+                    .iter()
+                    .map(|m| inject_constants_into_method(m, &hoisted))
+                    .collect();
+                return Box::new(ImplStatement {
+                    token: im.token.clone(),
+                    struct_name: im.struct_name.clone(),
+                    methods,
+                    span: im.span,
+                }) as Box<dyn Statement>;
+            }
+            if let Some(im) = stmt.as_any().downcast_ref::<ImplTraitStatement>() {
+                let methods = im
+                    .methods
+                    .iter()
+                    .map(|m| inject_constants_into_method(m, &hoisted))
+                    .collect();
+                return Box::new(ImplTraitStatement {
+                    token: im.token.clone(),
+                    trait_name: im.trait_name.clone(),
+                    struct_name: im.struct_name.clone(),
+                    type_params: im.type_params.clone(),
+                    target_pattern: im.target_pattern.clone(),
+                    methods,
+                    span: im.span,
+                }) as Box<dyn Statement>;
+            }
+            stmt
         })
         .collect();
 
@@ -295,6 +322,314 @@ fn merge_entry_prologue(program: Program) -> Program {
         span: program.span,
         statements,
     }
+}
+
+/// Prefix `func` with a copy of every module constant it names. The entry
+/// function also receives the executable program prologue.
+fn inject_constants_into(
+    func: &FunctionStatement,
+    hoisted: &[(String, Box<dyn Statement>)],
+    prologue: &[Box<dyn Statement>],
+    is_entry: bool,
+) -> FunctionStatement {
+    let uses = IdentifierUses::of_block(&func.body);
+    let mut body_statements: Vec<Box<dyn Statement>> = Vec::new();
+    for (name, decl) in hoisted {
+        if uses.contains(name) && !function_binds_name(func, name) {
+            body_statements.push(decl.clone_box());
+        }
+    }
+    if is_entry {
+        body_statements.extend(prologue.iter().map(|s| s.clone_box()));
+    }
+    body_statements.extend(func.body.statements.iter().map(|s| s.clone_box()));
+    FunctionStatement {
+        token: func.token.clone(),
+        name: func.name.clone(),
+        parameters: func.parameters.clone(),
+        return_type: func.return_type.clone(),
+        body: BlockStatement {
+            span: func.body.span,
+            token: func.body.token.clone(),
+            statements: body_statements,
+        },
+        type_params: func.type_params.clone(),
+        where_clause: func.where_clause.clone(),
+        is_inline: func.is_inline,
+        is_public: func.is_public,
+        is_async: func.is_async,
+        span: func.span,
+    }
+}
+
+/// Same as [`inject_constants_into`] for a method inside `تنفيذ`/`تطبيق`. A
+/// method is never the program entry, so it receives no prologue copy.
+fn inject_constants_into_method(
+    method: &Box<dyn Statement>,
+    hoisted: &[(String, Box<dyn Statement>)],
+) -> Box<dyn Statement> {
+    match method.as_any().downcast_ref::<FunctionStatement>() {
+        Some(func) => Box::new(inject_constants_into(func, hoisted, &[], false)),
+        None => method.clone_box(),
+    }
+}
+
+/// A top-level `متغير`/`ثابت` whose initializer is a literal is a module
+/// constant. Returns its name when that holds.
+fn module_constant_name(stmt: &dyn Statement) -> Option<String> {
+    let any = stmt.as_any();
+    let (name, value) = if let Some(v) = any.downcast_ref::<VarStatement>() {
+        (v.name.value.clone(), v.value.as_ref())
+    } else if let Some(c) = any.downcast_ref::<ConstStatement>() {
+        (c.name.value.clone(), c.value.as_ref())
+    } else {
+        return None;
+    };
+    let expr = value?;
+    let e = expr.as_any();
+    let is_literal = e.downcast_ref::<IntegerLiteral>().is_some()
+        || e.downcast_ref::<FloatLiteral>().is_some()
+        || e.downcast_ref::<StringLiteral>().is_some()
+        || e.downcast_ref::<BooleanLiteral>().is_some();
+    is_literal.then_some(name)
+}
+
+/// True when the function already binds `name` in its own top-level scope
+/// (a parameter or a direct body declaration). The injected copy must not
+/// collide with that binding.
+fn function_binds_name(func: &FunctionStatement, name: &str) -> bool {
+    if func.parameters.iter().any(|p| p.name.value == name) {
+        return true;
+    }
+    func.body.statements.iter().any(|s| {
+        let any = s.as_any();
+        any.downcast_ref::<VarStatement>()
+            .map(|v| v.name.value == name)
+            .or_else(|| {
+                any.downcast_ref::<ConstStatement>()
+                    .map(|c| c.name.value == name)
+            })
+            .unwrap_or(false)
+    })
+}
+
+/// Identifier uses found by walking the AST. `contains` compares whole names,
+/// so `م` never matches `م_نهاية`, and every kind is reached through its own
+/// fields, so a name that `Node::string()` does not render is still found.
+#[derive(Default)]
+struct IdentifierUses<'a> {
+    names: std::collections::HashSet<&'a str>,
+    /// Set when a node kind this walk does not know is reached. The normalizer
+    /// panics on such a node, so this is a safety net: assume every name is
+    /// used rather than risk missing one.
+    saw_unknown_node: bool,
+}
+
+impl<'a> IdentifierUses<'a> {
+    fn of_block(block: &'a BlockStatement) -> Self {
+        let mut uses = Self::default();
+        uses.statements(&block.statements);
+        uses
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        self.saw_unknown_node || self.names.contains(name)
+    }
+
+    fn statements(&mut self, statements: &'a [Box<dyn Statement>]) {
+        for stmt in statements {
+            self.statement(stmt.as_ref());
+        }
+    }
+
+    fn statement(&mut self, stmt: &'a dyn Statement) {
+        let any = stmt.as_any();
+        if let Some(v) = any.downcast_ref::<VarStatement>() {
+            self.optional_expression(v.value.as_deref());
+        } else if let Some(c) = any.downcast_ref::<ConstStatement>() {
+            self.optional_expression(c.value.as_deref());
+        } else if let Some(f) = any.downcast_ref::<FunctionStatement>() {
+            self.statements(&f.body.statements);
+        } else if let Some(p) = any.downcast_ref::<PrintStatement>() {
+            self.expression(p.expression.as_ref());
+        } else if let Some(e) = any.downcast_ref::<ExpressionStatement>() {
+            self.optional_expression(e.expression.as_deref());
+        } else if let Some(b) = any.downcast_ref::<BlockStatement>() {
+            self.statements(&b.statements);
+        } else if let Some(r) = any.downcast_ref::<ReturnStatement>() {
+            self.optional_expression(r.return_value.as_deref());
+        } else if let Some(u) = any.downcast_ref::<UnsafeBlockStatement>() {
+            self.statements(&u.body.statements);
+        } else if let Some(f) = any.downcast_ref::<ForStatement>() {
+            self.expression(f.start.as_ref());
+            self.expression(f.end.as_ref());
+            self.statements(&f.body.statements);
+        } else if let Some(c) = any.downcast_ref::<CForStatement>() {
+            if let Some(init) = c.init.as_deref() {
+                self.statement(init);
+            }
+            self.optional_expression(c.condition.as_deref());
+            self.optional_expression(c.update.as_deref());
+            self.statements(&c.body.statements);
+        } else if let Some(s) = any.downcast_ref::<SwitchStatement>() {
+            self.expression(s.discriminant.as_ref());
+            for arm in &s.arms {
+                self.expression(arm.value.as_ref());
+                self.statements(&arm.body.statements);
+            }
+            if let Some(default) = &s.default {
+                self.statements(&default.statements);
+            }
+        } else if let Some(i) = any.downcast_ref::<ImplStatement>() {
+            self.statements(&i.methods);
+        } else if let Some(i) = any.downcast_ref::<ImplTraitStatement>() {
+            self.statements(&i.methods);
+        } else if is_declaration_statement(any) {
+            // Type-level declarations carry no value expressions.
+        } else {
+            self.saw_unknown_node = true;
+        }
+    }
+
+    fn optional_expression(&mut self, expr: Option<&'a dyn Expression>) {
+        if let Some(expr) = expr {
+            self.expression(expr);
+        }
+    }
+
+    fn expression(&mut self, expr: &'a dyn Expression) {
+        let any = expr.as_any();
+        if let Some(id) = any.downcast_ref::<Identifier>() {
+            self.names.insert(id.value.as_str());
+        } else if any.downcast_ref::<IntegerLiteral>().is_some()
+            || any.downcast_ref::<FloatLiteral>().is_some()
+            || any.downcast_ref::<StringLiteral>().is_some()
+            || any.downcast_ref::<BooleanLiteral>().is_some()
+            || any.downcast_ref::<NoneExpression>().is_some()
+            || any.downcast_ref::<NullExpression>().is_some()
+            || any.downcast_ref::<EnumVariantAccess>().is_some()
+        {
+            // Literal leaves and enum paths hold no value identifier.
+        } else if let Some(e) = any.downcast_ref::<SomeExpression>() {
+            self.expression(e.value.as_ref());
+        } else if let Some(e) = any.downcast_ref::<CastExpression>() {
+            self.expression(e.expression.as_ref());
+        } else if let Some(e) = any.downcast_ref::<InfixExpression>() {
+            self.expression(e.left.as_ref());
+            self.expression(e.right.as_ref());
+        } else if let Some(e) = any.downcast_ref::<PrefixExpression>() {
+            self.expression(e.right.as_ref());
+        } else if let Some(e) = any.downcast_ref::<CallExpression>() {
+            self.expression(e.function.as_ref());
+            for arg in &e.arguments {
+                self.expression(arg.as_ref());
+            }
+        } else if let Some(e) = any.downcast_ref::<ArrayLiteral>() {
+            for elem in &e.elements {
+                self.expression(elem.as_ref());
+            }
+        } else if let Some(e) = any.downcast_ref::<IndexExpression>() {
+            self.expression(e.left.as_ref());
+            self.expression(e.index.as_ref());
+        } else if let Some(e) = any.downcast_ref::<SliceExpression>() {
+            self.expression(e.array.as_ref());
+            self.optional_expression(e.start.as_deref());
+            self.optional_expression(e.end.as_deref());
+        } else if let Some(e) = any.downcast_ref::<StructLiteral>() {
+            for field in &e.fields {
+                self.expression(field.value.as_ref());
+            }
+        } else if let Some(e) = any.downcast_ref::<FieldAccess>() {
+            self.expression(e.object.as_ref());
+        } else if let Some(e) = any.downcast_ref::<MethodCall>() {
+            self.expression(e.object.as_ref());
+            for arg in &e.arguments {
+                self.expression(arg.as_ref());
+            }
+        } else if let Some(e) = any.downcast_ref::<EnumConstructor>() {
+            for arg in &e.arguments {
+                self.expression(arg.as_ref());
+            }
+        } else if let Some(e) = any.downcast_ref::<MatchExpression>() {
+            self.expression(e.expression.as_ref());
+            for arm in &e.arms {
+                self.expression(arm.consequence.as_ref());
+            }
+        } else if let Some(e) = any.downcast_ref::<ConditionalExpression>() {
+            self.optional_expression(e.discriminant.as_deref());
+            for branch in &e.branches {
+                match &branch.kind {
+                    ConditionalBranchKind::Condition(c) => self.expression(c.as_ref()),
+                    ConditionalBranchKind::IfLet(_, init) => self.expression(init.as_ref()),
+                    ConditionalBranchKind::SwitchValue(v) => self.expression(v.as_ref()),
+                    ConditionalBranchKind::Pattern(_) | ConditionalBranchKind::Default => {}
+                }
+                self.expression(branch.consequence.as_ref());
+            }
+            self.optional_expression(e.default.as_deref());
+        } else if let Some(e) = any.downcast_ref::<IfExpression>() {
+            self.expression(e.condition.as_ref());
+            self.statements(&e.consequence.statements);
+            if let Some(alt) = e.alternative.as_deref() {
+                self.statement(alt);
+            }
+        } else if let Some(e) = any.downcast_ref::<IfLetExpression>() {
+            self.expression(e.initializer.as_ref());
+            self.statements(&e.consequence.statements);
+            if let Some(alt) = e.alternative.as_deref() {
+                self.statement(alt);
+            }
+        } else if let Some(e) = any.downcast_ref::<WhileExpression>() {
+            self.expression(e.condition.as_ref());
+            self.statements(&e.body.statements);
+        } else if let Some(e) = any.downcast_ref::<WhileLetExpression>() {
+            self.expression(e.initializer.as_ref());
+            self.statements(&e.body.statements);
+        } else if let Some(e) = any.downcast_ref::<RepeatExpression>() {
+            self.expression(e.count.as_ref());
+            self.statements(&e.body.statements);
+        } else if let Some(e) = any.downcast_ref::<LoopExpression>() {
+            match &e.kind {
+                LoopKind::While(c) => self.expression(c.as_ref()),
+                LoopKind::Repeat(c) => self.expression(c.as_ref()),
+            }
+            self.statements(&e.body.statements);
+        } else if let Some(e) = any.downcast_ref::<TryCatchExpression>() {
+            self.statements(&e.try_block.statements);
+            self.statements(&e.catch_block.statements);
+        } else if let Some(e) = any.downcast_ref::<ThrowExpression>() {
+            self.expression(e.value.as_ref());
+        } else if let Some(e) = any.downcast_ref::<QuestionExpression>() {
+            self.expression(e.expression.as_ref());
+        } else if let Some(e) = any.downcast_ref::<AwaitExpression>() {
+            self.expression(e.value.as_ref());
+        } else if let Some(e) = any.downcast_ref::<BlockExpression>() {
+            self.statements(&e.block.statements);
+        } else if let Some(e) = any.downcast_ref::<ReferenceExpression>() {
+            self.expression(e.expression.as_ref());
+        } else if let Some(e) = any.downcast_ref::<DereferenceExpression>() {
+            self.expression(e.expression.as_ref());
+        } else if let Some(e) = any.downcast_ref::<FunctionLiteral>() {
+            self.statements(&e.body.statements);
+        } else if let Some(e) = any.downcast_ref::<ClosureLiteral>() {
+            self.statements(&e.body.statements);
+        } else if any.downcast_ref::<Pattern>().is_some() {
+            // A bare pattern holds literals and binding names, not value uses.
+        } else {
+            self.saw_unknown_node = true;
+        }
+    }
+}
+
+/// Declarations that the walk treats as visited, with no value expression.
+fn is_declaration_statement(any: &dyn std::any::Any) -> bool {
+    any.downcast_ref::<StructStatement>().is_some()
+        || any.downcast_ref::<EnumStatement>().is_some()
+        || any.downcast_ref::<TraitStatement>().is_some()
+        || any.downcast_ref::<ExternStatement>().is_some()
+        || any.downcast_ref::<ImportStatement>().is_some()
+        || any.downcast_ref::<TypeAliasStatement>().is_some()
+        || any.downcast_ref::<InputStatement>().is_some()
 }
 
 fn is_entry_name(name: &str) -> bool {

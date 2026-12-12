@@ -35,10 +35,16 @@ fn tid() -> CompilerTypeId {
     make_compiler_type_id(0)
 }
 fn place(local: usize) -> Place {
-    Place::Local { local, projection: vec![] }
+    Place::Local {
+        local,
+        projection: vec![],
+    }
 }
 fn proj(local: usize, path: &[Projection]) -> Place {
-    Place::Local { local, projection: path.to_vec() }
+    Place::Local {
+        local,
+        projection: path.to_vec(),
+    }
 }
 fn copy(local: usize) -> Operand {
     Operand::Copy(tid(), place(local))
@@ -88,7 +94,10 @@ fn fact_operand(index: Operand, block: usize) -> ProjectedFieldStoreFact {
         index,
         handle_local: 2,
         producer_block: 1,
-        location: Location { block, statement: 0 },
+        location: Location {
+            block,
+            statement: 0,
+        },
         field_path: vec![f0()],
         chain_note: None,
     }
@@ -108,7 +117,10 @@ fn input() -> OwnershipInput {
         node_type_ids: None,
         spans: None,
         canonical: Some(CanonicalBorrowTable::default()),
-        canonical_move: Some(CanonicalMoveTable { materialized: true, ..Default::default() }),
+        canonical_move: Some(CanonicalMoveTable {
+            materialized: true,
+            ..Default::default()
+        }),
     }
 }
 
@@ -125,7 +137,10 @@ fn elem(report: &GateReport) -> &ObligationVerdict {
 }
 
 fn f2(reason: &str, key: &str) -> usize {
-    let tail = reason.split("form2 ").nth(1).unwrap_or_else(|| panic!("no form2 section: {reason}"));
+    let tail = reason
+        .split("form2 ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no form2 section: {reason}"));
     for tok in tail.split_whitespace() {
         if let Some(v) = tok.strip_prefix(&format!("{key}=")) {
             return v.parse().unwrap_or_else(|_| panic!("bad counter {tok}"));
@@ -141,13 +156,20 @@ fn assert_counters_honest(reason: &str) {
     let unavailable = f2(reason, "unavailable");
     let violations = f2(reason, "violations");
     let vacates = f2(reason, "vacates");
-    assert_eq!(checked, validated + unavailable + violations, "HB3I-10: {reason}");
+    assert_eq!(
+        checked,
+        validated + unavailable + violations,
+        "HB3I-10: {reason}"
+    );
     assert!(checked <= candidates, "HB3I-10: {reason}");
     assert!(vacates <= validated, "HB3I-10: {reason}");
 }
 
 fn diag_contains(report: &GateReport, code: &str, needle: &str) -> bool {
-    report.diagnostics.iter().any(|d| d.code == code && d.message.contains(needle))
+    report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == code && d.message.contains(needle))
 }
 
 fn store_at(
@@ -157,7 +179,10 @@ fn store_at(
 ) -> MirFunction {
     mir.blocks[store_block]
         .instructions
-        .push(Instruction::Assign(proj(2, &[f0()]), Rvalue::Use(tid(), int(1))));
+        .push(Instruction::Assign(
+            proj(2, &[f0()]),
+            Rvalue::Use(tid(), int(1)),
+        ));
     mir.blocks[store_block].terminator = ret();
     mir.projected_field_store_facts.push(record);
     mir
@@ -176,7 +201,12 @@ fn with_effects(length: i64, index: i64, effects: &[(&str, Vec<Operand>)]) -> Mi
     let n = effects.len();
     let mut mir = new_fn(6, 3 + n);
     mir.blocks[0].terminator = call("shahin_array_new", vec![int(length)], place(0), 1);
-    mir.blocks[1].terminator = call("shahin_array_element_box", vec![copy(0), int(index)], place(2), 2);
+    mir.blocks[1].terminator = call(
+        "shahin_array_element_box",
+        vec![copy(0), int(index)],
+        place(2),
+        2,
+    );
     for (offset, (symbol, args)) in effects.iter().enumerate() {
         let block = 2 + offset;
         mir.blocks[block].terminator = call(symbol, args.clone(), place(5), block + 1);
@@ -195,8 +225,12 @@ fn store_with_effect_before_producer(
     let mut mir = new_fn(6, 4);
     mir.blocks[0].terminator = call("shahin_array_new", vec![int(length)], place(0), 1);
     mir.blocks[1].terminator = call(symbol, args, place(5), 2);
-    mir.blocks[2].terminator =
-        call("shahin_array_element_box", vec![copy(0), int(index)], place(2), 3);
+    mir.blocks[2].terminator = call(
+        "shahin_array_element_box",
+        vec![copy(0), int(index)],
+        place(2),
+        3,
+    );
     let mut record = fact(index, 3);
     record.producer_block = 2;
     store_at(mir, 3, record)
@@ -205,7 +239,13 @@ fn store_with_effect_before_producer(
 fn assert_stable(length: i64, index: i64, effects: &[(&str, Vec<Operand>)]) {
     let report = evaluate(&with_effects(length, index, effects));
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Satisfied, "{effects:?}: {} {:?}", e.reason, report.diagnostics);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Satisfied,
+        "{effects:?}: {} {:?}",
+        e.reason,
+        report.diagnostics
+    );
     assert_eq!(f2(&e.reason, "validated"), 1, "{effects:?}");
     assert_eq!(f2(&e.reason, "unavailable"), 0, "{effects:?}");
     assert_eq!(f2(&e.reason, "violations"), 0, "{effects:?}");
@@ -213,7 +253,10 @@ fn assert_stable(length: i64, index: i64, effects: &[(&str, Vec<Operand>)]) {
     assert_counters_honest(&e.reason);
     assert_eq!(report.verdict, GateVerdict::Accept, "{effects:?}");
     assert!(
-        !report.diagnostics.iter().any(|d| d.code == OGA_ELEMENT_EVIDENCE_GAP),
+        !report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == OGA_ELEMENT_EVIDENCE_GAP),
         "{effects:?}: a proven window must raise no gap: {:?}",
         report.diagnostics
     );
@@ -258,7 +301,11 @@ fn assert_destroyed(mir: &MirFunction) {
     assert_counters_honest(&e.reason);
     assert_eq!(report.verdict, GateVerdict::Reject, "{}", e.reason);
     assert!(
-        diag_contains(&report, OGA_ELEMENT_HANDLE_INVALIDATED, "element-destroyed-before-store"),
+        diag_contains(
+            &report,
+            OGA_ELEMENT_HANDLE_INVALIDATED,
+            "element-destroyed-before-store"
+        ),
         "{:?}",
         report.diagnostics
     );
@@ -304,7 +351,11 @@ fn b3i_03_drop_after_the_index_is_stable() {
 // ---- 4. dropping the tracked slot itself is still a proven destruction ------
 #[test]
 fn b3i_04_drop_at_the_tracked_index_stays_rejected() {
-    assert_destroyed(&with_effects(4, 2, &[("shahin_array_remove_drop", drop_args(2))]));
+    assert_destroyed(&with_effects(
+        4,
+        2,
+        &[("shahin_array_remove_drop", drop_args(2))],
+    ));
     // The tracked index, not the stale fact index, decides: insert_at(0) moves
     // the box to slot 3, so remove_drop(3) destroys exactly that box.
     assert_destroyed(&with_effects(
@@ -418,15 +469,18 @@ fn b3i_07_symbolic_index_is_only_provable_when_equal() {
 fn b3i_08_side_path_drop_stays_unavailable() {
     let mut mir = new_fn(6, 6);
     mir.blocks[0].terminator = call("shahin_array_new", vec![int(4)], place(0), 1);
-    mir.blocks[1].terminator =
-        call("shahin_array_element_box", vec![copy(0), int(2)], place(2), 2);
+    mir.blocks[1].terminator = call(
+        "shahin_array_element_box",
+        vec![copy(0), int(2)],
+        place(2),
+        2,
+    );
     mir.blocks[2].terminator = Terminator::SwitchInt {
         discr: int(1),
         targets: vec![(0, 3)],
         otherwise: 4,
     };
-    mir.blocks[3].terminator =
-        call("shahin_array_remove_drop", drop_args(0), place(5), 5);
+    mir.blocks[3].terminator = call("shahin_array_remove_drop", drop_args(0), place(5), 5);
     mir.blocks[4].terminator = goto(5);
     let mir = finish_store(mir, 5, 2);
     assert_unavailable(&mir);
@@ -437,15 +491,18 @@ fn b3i_08_side_path_drop_stays_unavailable() {
 fn b3i_09_reentrant_drop_stays_unavailable() {
     let mut reentrant = new_fn(6, 5);
     reentrant.blocks[0].terminator = call("shahin_array_new", vec![int(4)], place(0), 1);
-    reentrant.blocks[1].terminator =
-        call("shahin_array_remove_drop", drop_args(0), place(5), 2);
+    reentrant.blocks[1].terminator = call("shahin_array_remove_drop", drop_args(0), place(5), 2);
     reentrant.blocks[2].terminator = Terminator::SwitchInt {
         discr: copy(4),
         targets: vec![(1, 1)],
         otherwise: 3,
     };
-    reentrant.blocks[3].terminator =
-        call("shahin_array_element_box", vec![copy(0), int(2)], place(2), 4);
+    reentrant.blocks[3].terminator = call(
+        "shahin_array_element_box",
+        vec![copy(0), int(2)],
+        place(2),
+        4,
+    );
     let mut record = fact(2, 4);
     record.producer_block = 3;
     assert_unavailable(&store_at(reentrant, 4, record));

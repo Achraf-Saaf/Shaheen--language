@@ -18,8 +18,6 @@ const SYMBOL: &str = "AO-LEGACY-BORROW-PLACE-UNSUPPORTED-01";
 const ELEMENT_BORROW_CONFLICT: &str = "OGA-ELEMENT-BORROW-CONFLICT";
 const ELEMENT_OUT_OF_BOUNDS: &str = "OGA-ELEMENT-OUT-OF-BOUNDS";
 const ARENA_BORROW_PLACE_UNNAMEABLE: &str = "AO-ARENA-BORROW-PLACE-UNNAMEABLE-01";
-const ARENA_ELEMENT_STORE_PLACE_UNNAMEABLE: &str = "AO-ARENA-ELEMENT-STORE-PLACE-UNNAMEABLE";
-const ARENA_INDEX_OWNED_VALUE_CONTEXT: &str = "AO-ARENA-INDEX-OWNED-VALUE-CONTEXT";
 
 fn workspace(dir: &Path, name: &str, source: &str) -> PathBuf {
     let path = dir.join(name);
@@ -1034,7 +1032,7 @@ fn an_arena_nested_element_borrow_still_refuses_to_produce_an_artifact() {
 }
 
 #[test]
-fn nested_owned_element_reads_work_on_legacy_and_fail_closed_on_arena() {
+fn nested_owned_element_reads_work_on_both_routes() {
     let source = r#"دالة رئيسية() -> عدد {
     متغير صف = ["أ", "ب"]
     متغير م = [صف]
@@ -1072,17 +1070,28 @@ fn nested_owned_element_reads_work_on_legacy_and_fail_closed_on_arena() {
     let arena_src = workspace(arena_dir.path(), "arena_nested_owned_read.sha", source);
     let (arena_report, arena_artifact) = compile(exe, &arena_src, arena_dir.path(), &["--arena"]);
     assert!(
-        arena_report.contains(ARENA_INDEX_OWNED_VALUE_CONTEXT),
-        "Arena must identify that the nested owned read has no direct deep-copy destination: {arena_report}"
+        arena_artifact.exists(),
+        "Arena must deep-copy a nested owned read into its binding: {arena_report}"
+    );
+    let output = run(&arena_artifact, arena_dir.path());
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "Arena nested owned reads must execute cleanly: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        !arena_artifact.exists(),
-        "Arena must not materialize a nested owned value without a complete copy/drop path: {arena_report}"
+        output
+            .stdout
+            .windows("أ".len())
+            .any(|bytes| bytes == "أ".as_bytes()),
+        "Arena nested indexing must print the selected inner element: {}",
+        String::from_utf8_lossy(&output.stdout)
     );
 }
 
 #[test]
-fn arena_nested_element_store_fails_closed() {
+fn arena_nested_element_store_updates_the_inner_array() {
     let source = r#"دالة رئيسية() -> عدد {
     متغير صف = ["أ", "ب"]
     متغير م = [صف]
@@ -1119,74 +1128,49 @@ fn arena_nested_element_store_fails_closed() {
     let arena_dir = tempfile::tempdir().expect("Arena nested store workspace");
     let arena_src = workspace(arena_dir.path(), "arena_nested_element_store.sha", source);
     let (report, artifact) = compile(exe, &arena_src, arena_dir.path(), &["--arena"]);
-
     assert!(
-        report.contains(ARENA_ELEMENT_STORE_PLACE_UNNAMEABLE),
-        "Arena must reject the nested write because it cannot resolve the inner array place: {report}"
+        artifact.exists(),
+        "Arena must resolve the inner array handle and lower the nested store: {report}"
+    );
+    let output = run(&artifact, arena_dir.path());
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "Arena nested element store must execute cleanly: {}",
+        String::from_utf8_lossy(&output.stderr)
     );
     assert!(
-        !artifact.exists(),
-        "Arena must not lower a nested element store without an inner-container ownership fact: {report}"
+        output
+            .stdout
+            .windows("ت".len())
+            .any(|bytes| bytes == "ت".as_bytes()),
+        "Arena nested element store must be visible to a subsequent read: {}",
+        String::from_utf8_lossy(&output.stdout)
     );
 }
 
 #[test]
-fn force_does_not_bypass_nested_arena_index_barriers() {
-    let cases = [
-        (
-            "borrow",
-            r#"دالة رئيسية() -> عدد {
+fn force_does_not_bypass_nested_borrow_barrier() {
+    let source = r#"دالة رئيسية() -> عدد {
     متغير صف = [1, 2]
     متغير م = [صف]
     متغير س = &م[0][1]
     أرجع *س
 }
-"#,
-            ARENA_BORROW_PLACE_UNNAMEABLE,
-        ),
-        (
-            "read",
-            r#"دالة رئيسية() -> عدد {
-    متغير صف = ["أ", "ب"]
-    متغير م = [صف]
-    متغير س = م[0][0]
-    أرجع 0
-}
-"#,
-            ARENA_INDEX_OWNED_VALUE_CONTEXT,
-        ),
-        (
-            "store",
-            r#"دالة رئيسية() -> عدد {
-    متغير صف = ["أ", "ب"]
-    متغير م = [صف]
-    م[0][0] = "ت"
-    أرجع 0
-}
-"#,
-            ARENA_ELEMENT_STORE_PLACE_UNNAMEABLE,
-        ),
-    ];
-
+"#;
     let exe = env!("CARGO_BIN_EXE_shahin");
-    for (name, source, expected_diagnostic) in cases {
-        let dir = tempfile::tempdir().expect("forced nested Arena workspace");
-        let src = workspace(
-            dir.path(),
-            &format!("arena_forced_nested_{name}.sha"),
-            source,
-        );
-        let (report, artifact) = compile(exe, &src, dir.path(), &["--arena", "--force"]);
+    let dir = tempfile::tempdir().expect("forced nested Arena borrow workspace");
+    let src = workspace(dir.path(), "arena_forced_nested_borrow.sha", source);
+    let (report, artifact) = compile(exe, &src, dir.path(), &["--arena", "--force"]);
 
-        assert!(
-            report.contains(expected_diagnostic),
-            "forced Arena {name} must retain its precise fail-closed diagnostic: {report}"
-        );
-        assert!(
-            !artifact.exists(),
-            "--force must not produce an artifact for unsupported nested Arena {name}: {report}"
-        );
-    }
+    assert!(
+        report.contains(ARENA_BORROW_PLACE_UNNAMEABLE),
+        "forced Arena must retain the precise fail-closed nested-borrow diagnostic: {report}"
+    );
+    assert!(
+        !artifact.exists(),
+        "--force must not produce an artifact for an unsupported nested element borrow: {report}"
+    );
 }
 
 // B17 (#68, D41-D44): the canonical whole-local release carries a public

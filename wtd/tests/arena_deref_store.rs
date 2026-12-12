@@ -186,11 +186,7 @@ fn exit_code(source: &str, name: &str, arena: bool) -> (Option<i32>, String) {
 
 #[test]
 fn a_read_modify_write_through_a_mutable_reference_is_served_and_matches_legacy() {
-    let (arena, report) = exit_code(
-        STORE_EXPR_THROUGH_MUTABLE_PARAM,
-        "store_expr.sha",
-        true,
-    );
+    let (arena, report) = exit_code(STORE_EXPR_THROUGH_MUTABLE_PARAM, "store_expr.sha", true);
     assert!(
         !report.contains("AO-ARENA-UNSUPPORTED-ASSIGN"),
         "the carrier had no deref store arm and refused this shape: {report}"
@@ -205,7 +201,10 @@ fn a_read_modify_write_through_a_mutable_reference_is_served_and_matches_legacy(
     );
     let (legacy, _) = exit_code(STORE_EXPR_THROUGH_MUTABLE_PARAM, "store_expr.sha", false);
     assert_eq!(arena, Some(6), "arena exit: {report}");
-    assert_eq!(legacy, arena, "the two routes must agree on the served store");
+    assert_eq!(
+        legacy, arena,
+        "the two routes must agree on the served store"
+    );
 }
 
 #[test]

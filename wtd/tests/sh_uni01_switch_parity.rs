@@ -94,7 +94,11 @@ fn parse(source: &str) -> (shahin::ast::Program, Vec<String>) {
 /// Analyze a source through the Arena core alone and return its verdict.
 fn arena_verdict(source: &str) -> (bool, Vec<String>) {
     let (program, errors) = parse(source);
-    assert!(errors.is_empty(), "probe programs must parse cleanly, got {:?}", errors);
+    assert!(
+        errors.is_empty(),
+        "probe programs must parse cleanly, got {:?}",
+        errors
+    );
     let normalized = normalize_program(&program);
     let mut pool = InternPool::new();
     let mut spans = SpanTable::new();
@@ -165,7 +169,11 @@ fn run_route(source: &str, dir_name: &str, arena: bool) -> (String, PathBuf) {
     );
 
     let built = dir.join("output.exe");
-    assert!(built.exists(), "no executable produced; compiler log:\n{}", log);
+    assert!(
+        built.exists(),
+        "no executable produced; compiler log:\n{}",
+        log
+    );
     let stored = dir.join(format!("run_{}.exe", dir_name));
     fs::copy(&built, &stored).expect("copy executable");
     let ran = Command::new(&stored).output().expect("spawn program");
@@ -179,7 +187,11 @@ fn run_route(source: &str, dir_name: &str, arena: bool) -> (String, PathBuf) {
 #[test]
 fn shuni01_05_parser_keeps_the_statement_that_follows_a_switch() {
     let (program, errors) = parse(TAIL_PROGRAM);
-    assert!(errors.is_empty(), "valid switch program must not error: {:?}", errors);
+    assert!(
+        errors.is_empty(),
+        "valid switch program must not error: {:?}",
+        errors
+    );
     let stmts = body_statements(&program, "ف");
     assert_eq!(
         stmts,

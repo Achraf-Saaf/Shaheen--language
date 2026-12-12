@@ -134,7 +134,10 @@ fn compile(exe: &str, source: &Path, dir: &Path, arena: bool) -> CompileOutput {
 }
 
 fn run_artifact(dir: &Path) -> (Option<i32>, String) {
-    match Command::new(dir.join("output.exe")).current_dir(dir).output() {
+    match Command::new(dir.join("output.exe"))
+        .current_dir(dir)
+        .output()
+    {
         Ok(out) => (
             out.status.code(),
             String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -203,12 +206,22 @@ fn assert_prints(source: &str, expected: &[&str], arena: bool, label: &str) {
 
 #[test]
 fn legacy_generic_option_call_result_is_the_canonical_aggregate() {
-    assert_prints(GENERIC_OPTION_NUMBER, &["42"], false, "generic option / legacy");
+    assert_prints(
+        GENERIC_OPTION_NUMBER,
+        &["42"],
+        false,
+        "generic option / legacy",
+    );
 }
 
 #[test]
 fn arena_generic_option_call_result_is_the_canonical_aggregate() {
-    assert_prints(GENERIC_OPTION_NUMBER, &["42"], true, "generic option / arena");
+    assert_prints(
+        GENERIC_OPTION_NUMBER,
+        &["42"],
+        true,
+        "generic option / arena",
+    );
 }
 
 #[test]

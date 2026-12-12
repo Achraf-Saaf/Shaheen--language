@@ -1488,23 +1488,27 @@ impl SemanticAnalyzer {
         Self::register_std_traits(&mut result);
 
         // Pre-register self-hosted compiler structs so forward references resolve
-        // (parser/type_parser.sha uses &محلل before parser/parser.sha defines the struct)
+        // (parser/type_parser.sha uses &محلل before parser/parser.sha defines the struct).
+        // The token-stream arrays hold numeric token tags, values and span
+        // coordinates. They were registered with an Unknown element, which the
+        // raw-access guard then refused (`مصفوفة_احصل`/`مصفوفة_عين` on
+        // `ت.الأنواع`); the element is known here, so it is declared as Number.
         let tiar_fields = vec![
             (
                 "الانواع".to_string(),
-                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+                ShahinType::Array(Box::new(ShahinType::Number), None),
             ),
             (
                 "القيم".to_string(),
-                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+                ShahinType::Array(Box::new(ShahinType::Number), None),
             ),
             (
                 "نطاق_اسطر".to_string(),
-                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+                ShahinType::Array(Box::new(ShahinType::Number), None),
             ),
             (
                 "نطاق_اعمده".to_string(),
-                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+                ShahinType::Array(Box::new(ShahinType::Number), None),
             ),
             ("الموقع".to_string(), ShahinType::Number),
         ];
@@ -1516,26 +1520,28 @@ impl SemanticAnalyzer {
             .pending_structs
             .push(("تيار_مفردات".to_string(), tiar_fields.clone()));
 
+        // Same as the token stream: these arrays hold numbers (string indices,
+        // line/column numbers, severity levels).
         let majmo3_fields = vec![
             (
                 "الرموز".to_string(),
-                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+                ShahinType::Array(Box::new(ShahinType::Number), None),
             ),
             (
                 "الرسائل".to_string(),
-                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+                ShahinType::Array(Box::new(ShahinType::Number), None),
             ),
             (
                 "الاسطر".to_string(),
-                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+                ShahinType::Array(Box::new(ShahinType::Number), None),
             ),
             (
                 "الاعمده".to_string(),
-                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+                ShahinType::Array(Box::new(ShahinType::Number), None),
             ),
             (
                 "المستويات".to_string(),
-                ShahinType::Array(Box::new(ShahinType::Unknown), None),
+                ShahinType::Array(Box::new(ShahinType::Number), None),
             ),
             ("العدد".to_string(), ShahinType::Number),
         ];
@@ -1562,6 +1568,11 @@ impl SemanticAnalyzer {
                 "المشخصات".to_string(),
                 ShahinType::Struct("مجمع_تشخيصات".to_string(), majmo3_fields.clone()),
             ),
+            // These two hold whole AST nodes (`عقدة_تعبير` / `عقدة_جملة`), not
+            // numbers. The array builtins (`مصفوفة_أضف` / `مصفوفة_احصل`) are
+            // number-only today, so no element type can be written here: the
+            // element stays Unknown and the raw-access guard keeps refusing
+            // reads from these two stores. Recorded, not hidden.
             (
                 "التعبيرات".to_string(),
                 ShahinType::Array(Box::new(ShahinType::Unknown), None),
@@ -2256,6 +2267,10 @@ impl SemanticAnalyzer {
             (ShahinType::Pointer(i1), ShahinType::Pointer(i2)) => self.unify(*i1, *i2, span),
             (ShahinType::Optional(i1), ShahinType::Optional(i2)) => self.unify(*i1, *i2, span),
             (ShahinType::Ref(i1, m1), ShahinType::Ref(i2, m2)) => {
+                // Mutable and immutable references are distinct types here. A
+                // `&mut T` may be reborrowed as `&T` only at an explicit
+                // reference-coercion site (see `coerce_mut_ref_argument`), not
+                // implicitly wherever unification runs.
                 if m1 != m2 {
                     return false;
                 }
@@ -4466,6 +4481,16 @@ impl SemanticAnalyzer {
                 // silently demand `غير_آمن` for stdlib calls (measured E20004
                 // on `نص_ابحث` in `.temp/probe58/main_after_import.sha`).
                 let (file_declared, file_externs) = Self::file_declared_names(&imported_source);
+                // The parser keeps the source spelling of an identifier while
+                // type registries fold the Arabic `ه/ة` forms (`مفرده` ⇄
+                // `مفردة`). Type copies compare against the folded set so a
+                // `ة`-named enum is not dropped when the boundary spells it
+                // with `ه`.
+                let file_declared_folded: HashSet<String> = file_declared
+                    .iter()
+                    .map(|n| Self::normalize_arabic_name(n))
+                    .collect();
+
                 let imported_externs: Vec<String> = import_analyzer
                     .extern_functions
                     .iter()
@@ -4521,7 +4546,7 @@ impl SemanticAnalyzer {
                 let import_structs = import_analyzer.get_structs_snapshot();
                 for (name, fields) in import_structs {
                     if import_analyzer.public_symbols.contains(&name)
-                        && file_declared.contains(&name)
+                        && file_declared_folded.contains(&name)
                         && !self.has_struct(&name)
                     {
                         self.add_struct(name, fields);
@@ -4531,7 +4556,7 @@ impl SemanticAnalyzer {
                 // Copy enums
                 for (name, variants) in &import_analyzer.pending_enums {
                     if import_analyzer.public_symbols.contains(name)
-                        && file_declared.contains(name)
+                        && file_declared_folded.contains(name)
                         && !self.has_enum(name)
                     {
                         self.add_enum(name.clone(), variants.clone());
@@ -4957,9 +4982,12 @@ impl SemanticAnalyzer {
     fn analyze_struct_statement(&mut self, stmt: &StructStatement) {
         let struct_name = stmt.name.value.clone();
 
-        if stmt.is_public {
-            self.public_symbols.insert(struct_name.clone());
-        }
+        // Module boundary: an imported file's top-level type is importable even
+        // without an explicit `عام`. The legacy import copy is gated on
+        // `public_symbols`, so leaving non-`عام` structs out made every imported
+        // type invisible on this route (the Arena route does not use this gate).
+        self.public_symbols
+            .insert(Self::normalize_arabic_name(&struct_name));
 
         // Store type parameters for this struct
         let mut type_params_info = Vec::new();
@@ -5456,10 +5484,10 @@ impl SemanticAnalyzer {
         // Also keep a mapping for type resolution
         self.add_enum(normalized_enum_name.clone(), variant_infos.clone());
 
-        // Track public symbols for import visibility
-        if stmt.is_public {
-            self.public_symbols.insert(normalized_enum_name);
-        }
+        // Track public symbols for import visibility. Same boundary rule as
+        // structs: a top-level type declared by the file crosses the import
+        // boundary even without `عام` (parser never sets it on enums).
+        self.public_symbols.insert(normalized_enum_name);
     }
 
     fn analyze_const_statement(&mut self, stmt: &ConstStatement) {
@@ -7662,8 +7690,31 @@ impl SemanticAnalyzer {
         right_type
     }
 
+    /// Rust-style reference coercion at an argument position: a `&mut T`
+    /// argument satisfies a `&T` parameter. Kept out of `unify` (which stays
+    /// exact) so assignments, returns and generic inference cannot silently
+    /// accept a mutability mismatch.
+    fn coerce_mut_ref_argument(&mut self, expected: &ShahinType, actual: &ShahinType) -> bool {
+        match (expected, actual) {
+            (ShahinType::Ref(exp_inner, false), ShahinType::Ref(act_inner, true)) => {
+                self.unify((**exp_inner).clone(), (**act_inner).clone(), None)
+            }
+            _ => false,
+        }
+    }
+
     fn analyze_call_expression(&mut self, expr: &CallExpression) -> ShahinType {
         let func_name = expr.function.string();
+        if crate::builtin_registry::builtin_requires_unsafe(&func_name) && self.unsafe_depth == 0 {
+            self.add_error(
+                format!(
+                    "Calling raw pointer builtin '{}' requires an explicit unsafe block (غير_آمن)",
+                    func_name
+                ),
+                self.span_of(&expr.span),
+                SemanticErrorType::InvalidOperation,
+            );
+        }
         if self.extern_functions.contains(&func_name) && self.unsafe_depth == 0 {
             self.add_error(
                 format!(
@@ -7770,6 +7821,21 @@ impl SemanticAnalyzer {
         let normalized_func_name =
             crate::trait_checker::normalize_arabic_name(&func_name).to_lowercase();
 
+        if let Some(expected_arity) = crate::builtin_registry::builtin_arity(&func_name) {
+            if arg_types.len() != expected_arity {
+                self.add_error(
+                    format!(
+                        "الدالة '{}' تتطلب {} معاملات، لكن تم تمرير {}",
+                        func_name,
+                        expected_arity,
+                        arg_types.len()
+                    ),
+                    self.span_of(&expr.span),
+                    SemanticErrorType::InvalidOperation,
+                );
+            }
+        }
+
         if matches!(
             normalized_func_name.as_str(),
             "مصفوفة_أزل"
@@ -7835,6 +7901,29 @@ impl SemanticAnalyzer {
             }
         }
 
+        // SH-ARRAY-ALGORITHM-LOWERING-IMPL-01: sort/search are numeric-only.
+        // Keep Legacy's type boundary aligned with Arena before MIR lowering.
+        if crate::builtin_registry::is_numeric_only_array_algorithm(&func_name) {
+            let numeric_array = matches!(
+                arg_types.first().map(|ty| self.resolve_type(ty.clone())),
+                Some(ShahinType::Array(element, _))
+                    if matches!(element.as_ref(), ShahinType::Number)
+            );
+            let numeric_value = arg_types
+                .get(1)
+                .map(|ty| matches!(self.resolve_type(ty.clone()), ShahinType::Number))
+                .unwrap_or(false);
+            if arg_types.len() != 2 || !numeric_array || !numeric_value {
+                self.add_error(
+                    format!(
+                        "الدالة '{}' تتطلب مصفوفة<عدد> أحادية البعد وقيمة من النوع عدد؛ النوع أو عدد المعاملات الممرر غير صالح",
+                        func_name
+                    ),
+                    self.span_of(&expr.span),
+                    SemanticErrorType::InvalidOperation,
+                );
+            }
+        }
         // A normalized generic display call on a struct requires an explicit
         // printable-trait implementation; do not silently route aggregates to
         // the primitive print_i64 runtime entry point.
@@ -8367,7 +8456,9 @@ impl SemanticAnalyzer {
                             self.span_of(&expr.span),
                             SemanticErrorType::TypeMismatch,
                         );
-                    } else if !self.unify(param_type, arg_type.clone(), None) {
+                    } else if !self.unify(param_type.clone(), arg_type.clone(), None)
+                        && !self.coerce_mut_ref_argument(&param_type, &arg_type)
+                    {
                         let resolved_param = self.resolve_type(params[i].clone());
                         let resolved_arg = self.resolve_type(arg_type.clone());
                         self.add_error(
@@ -8495,6 +8586,7 @@ impl SemanticAnalyzer {
                 "char" => ShahinType::Char,
                 "boolean" => ShahinType::Boolean,
                 "array<number>" => ShahinType::Array(Box::new(ShahinType::Number), None),
+                "array<string>" => ShahinType::Array(Box::new(ShahinType::Str), None),
                 "pointer" => ShahinType::Pointer(Box::new(ShahinType::Unknown)),
                 "unknown" => ShahinType::Unknown,
                 _ => ShahinType::Unknown,
@@ -10037,7 +10129,9 @@ impl SemanticAnalyzer {
                 for (i, arg) in expr.arguments.iter().enumerate() {
                     let arg_type = self.analyze_expression(arg.as_ref());
                     if i < inst_params.len() {
-                        if !self.unify(inst_params[i].clone(), arg_type.clone(), None) {
+                        if !self.unify(inst_params[i].clone(), arg_type.clone(), None)
+                            && !self.coerce_mut_ref_argument(&inst_params[i], &arg_type)
+                        {
                             let resolved_p = self.resolve_type(inst_params[i].clone());
                             let resolved_a = self.resolve_type(arg_type);
                             self.add_error(

@@ -160,10 +160,8 @@ fn adjudicate(name: &str, source: &str, expect_arena_accept: bool) {
 /// off the dead `IfStatement` path onto the live `ConditionalExpression` one.
 #[test]
 fn shuni02_01_loop_surface_and_exit_leaves_are_measured() {
-    const WHILE_SOURCE: &str =
-        "دالة ف(س: منطقي) -> عدد { طالما (س) { اكسر; } رجع 0 }";
-    const FOR_SOURCE: &str =
-        "دالة ف(س: منطقي) -> عدد { لكل ي من 0 الى 2 { اكمل; } رجع 0 }";
+    const WHILE_SOURCE: &str = "دالة ف(س: منطقي) -> عدد { طالما (س) { اكسر; } رجع 0 }";
+    const FOR_SOURCE: &str = "دالة ف(س: منطقي) -> عدد { لكل ي من 0 الى 2 { اكمل; } رجع 0 }";
 
     for (label, source) in [("طالما", WHILE_SOURCE), ("لكل", FOR_SOURCE)] {
         let (arena, _root, _pool, _spans) = parse_to_arena(source);
@@ -419,8 +417,14 @@ fn shuni02_14_reuse_after_break_is_still_refused_end_to_end() {
     eprintln!(
         "[shuni02_14] legacy={legacy_ok} arena={arena_ok}\n  legacy log:\n{legacy_log}\n  arena log:\n{arena_log}"
     );
-    assert!(!arena_ok, "arena route accepted reuse of a moved value after a loop");
-    assert!(!legacy_ok, "legacy route accepted reuse of a moved value after a loop");
+    assert!(
+        !arena_ok,
+        "arena route accepted reuse of a moved value after a loop"
+    );
+    assert!(
+        !legacy_ok,
+        "legacy route accepted reuse of a moved value after a loop"
+    );
 }
 
 /// A working program that breaks out of a loop must compile and run on both
@@ -446,8 +450,14 @@ fn shuni02_15_breaking_loop_program_runs_on_both_routes() {
     eprintln!(
         "[shuni02_15] legacy={legacy_ok} arena={arena_ok}\n  legacy log:\n{legacy_log}\n  arena log:\n{arena_log}"
     );
-    assert!(legacy_ok, "legacy route refused a working program:\n{legacy_log}");
-    assert!(arena_ok, "arena route refused a working program:\n{arena_log}");
+    assert!(
+        legacy_ok,
+        "legacy route refused a working program:\n{legacy_log}"
+    );
+    assert!(
+        arena_ok,
+        "arena route refused a working program:\n{arena_log}"
+    );
     assert_eq!(legacy_out.as_deref(), Some("آخر\nآخر\n"));
     assert_eq!(
         legacy_out, arena_out,

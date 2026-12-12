@@ -130,11 +130,7 @@ fn ao_autoref_extern_deref_projection_place_is_accepted() {
         "#,
         TEXT_EXTERN_HEADER
     ));
-    assert!(
-        valid,
-        "`(*س).المدخل` is a place: {:?}",
-        messages
-    );
+    assert!(valid, "`(*س).المدخل` is a place: {:?}", messages);
 }
 
 /// The `*` arm is a *place* rule, not a type rule. `(*س).العمر` is exactly as

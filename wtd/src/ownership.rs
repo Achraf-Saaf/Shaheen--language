@@ -2613,10 +2613,7 @@ impl OwnershipSystem {
     /// - Legal reborrows (P6/T16) resolve here with `end < second_location`
     ///   and produce nothing; stale-holder uses (P8/T15) resolve live and
     ///   produce the same `BorrowConflict` the immediate path emits.
-    pub fn resolve_deferred_borrow_conflicts(
-        &mut self,
-        scope_id: usize,
-    ) -> Vec<OwnershipError> {
+    pub fn resolve_deferred_borrow_conflicts(&mut self, scope_id: usize) -> Vec<OwnershipError> {
         let pending = std::mem::take(&mut self.deferred_borrow_conflicts);
         let mut keep: Vec<DeferredBorrowConflict> = Vec::new();
         let mut errors: Vec<OwnershipError> = Vec::new();

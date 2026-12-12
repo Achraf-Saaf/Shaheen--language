@@ -60,8 +60,7 @@ fn run_route(source: &str, name: &str, arena: bool) -> (String, Option<i32>) {
         .output()
         .expect("run shahin CLI");
     (
-        String::from_utf8_lossy(&out.stdout).into_owned()
-            + &String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr),
         out.status.code(),
     )
 }
@@ -147,7 +146,13 @@ fn field_stale_holder_is_rejected_by_the_terminal_pipeline_on_both_routes() {
 fn fixtures_are_the_measured_text() {
     // Line/column witnesses in the legacy assertion depend on this layout.
     let line3 = SCALAR_STALE.lines().nth(2).expect("line 3");
-    assert!(line3.starts_with("    متغير ب = &متحرك س"), "line 3: {line3}");
+    assert!(
+        line3.starts_with("    متغير ب = &متحرك س"),
+        "line 3: {line3}"
+    );
     let line5 = SCALAR_STALE.lines().nth(4).expect("line 5");
-    assert!(line5.starts_with("    متغير ب2 = &متحرك س"), "line 5: {line5}");
+    assert!(
+        line5.starts_with("    متغير ب2 = &متحرك س"),
+        "line 5: {line5}"
+    );
 }

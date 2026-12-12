@@ -181,13 +181,7 @@ fn printed(out: &str) -> Vec<String> {
         .collect()
 }
 
-fn assert_form2_cell(
-    dir: &Path,
-    file: &str,
-    src: &str,
-    expected: &[&str],
-    form2: &str,
-) {
+fn assert_form2_cell(dir: &Path, file: &str, src: &str, expected: &[&str], form2: &str) {
     // 1. The authority's own verdict + honest counters.
     let (report, report_code) = run_with_gate_report(dir, file, src);
     assert_eq!(
@@ -212,7 +206,10 @@ fn assert_form2_cell(
         "the certified cell must compile and run cleanly:\n{out}"
     );
     let (has_exe, stdout) = artifact_stdout(dir);
-    assert!(has_exe, "an Accept must produce the executable artifact:\n{out}");
+    assert!(
+        has_exe,
+        "an Accept must produce the executable artifact:\n{out}"
+    );
     let got = printed(&stdout);
     let want: Vec<String> = expected.iter().map(|s| s.to_string()).collect();
     assert_eq!(
@@ -244,7 +241,10 @@ fn assert_form2_static_reject(dir: &Path, file: &str, src: &str, form2: &str) {
     );
     assert_no_memory_crash(&report);
     let (has_exe, stdout) = artifact_stdout(dir);
-    assert!(!has_exe, "a static Reject must produce no executable artifact:\n{report}");
+    assert!(
+        !has_exe,
+        "a static Reject must produce no executable artifact:\n{report}"
+    );
     assert!(
         stdout.trim().is_empty(),
         "no program statement may run after a static Reject, got: {stdout:?}\n{report}"

@@ -262,19 +262,37 @@ fn arena_surface_stays_uncoded_and_reports_exact_imported_positions() {
         } else {
             &[]
         };
-        let mut expected: Vec<_> = expected_sites.iter().map(|(path, line, col)| {
-            (std::fs::canonicalize(repo_root().join(path)).unwrap(), *line, *col)
-        }).collect();
-        let mut actual: Vec<_> = positions.iter().map(|position| {
-            let mut parts = position.trim().strip_prefix("--> ").unwrap().rsplitn(3, ':');
-            let col: usize = parts.next().unwrap().parse().unwrap();
-            let line: usize = parts.next().unwrap().parse().unwrap();
-            let path = std::fs::canonicalize(parts.next().unwrap()).expect("reported source must exist");
-            (path, line, col)
-        }).collect();
+        let mut expected: Vec<_> = expected_sites
+            .iter()
+            .map(|(path, line, col)| {
+                (
+                    std::fs::canonicalize(repo_root().join(path)).unwrap(),
+                    *line,
+                    *col,
+                )
+            })
+            .collect();
+        let mut actual: Vec<_> = positions
+            .iter()
+            .map(|position| {
+                let mut parts = position
+                    .trim()
+                    .strip_prefix("--> ")
+                    .unwrap()
+                    .rsplitn(3, ':');
+                let col: usize = parts.next().unwrap().parse().unwrap();
+                let line: usize = parts.next().unwrap().parse().unwrap();
+                let path = std::fs::canonicalize(parts.next().unwrap())
+                    .expect("reported source must exist");
+                (path, line, col)
+            })
+            .collect();
         expected.sort();
         actual.sort();
-        assert_eq!(actual, expected, "#19 exact imported-source position contract: {program}");
+        assert_eq!(
+            actual, expected,
+            "#19 exact imported-source position contract: {program}"
+        );
     }
 }
 
@@ -329,7 +347,11 @@ fn arena_analysis_rows_are_fewer_and_uncoded_where_legacy_codes_them() {
         "MEASURED BASELINE (§2, restated #19): loading the import resolves the symbols \
          that produced 111 spurious arena bullets; analysis now succeeds with diags=0"
     );
-    assert_eq!(l.len(), 245, "MEASURED BASELINE (§2): legacy lexer analysis rows");
+    assert_eq!(
+        l.len(),
+        245,
+        "MEASURED BASELINE (§2): legacy lexer analysis rows"
+    );
     assert!(
         a.len() < l.len(),
         "count axis: arena reports fewer analysis facts than legacy"
@@ -374,11 +396,12 @@ fn legacy_analysis_rows_print_real_source_positions_never_fabricated_column_1() 
     ] {
         let log = surface(program, false);
         let rows = analysis_coded(&log);
-        assert_eq!(rows.len(), expected_rows, "MEASURED BASELINE: {program} rows");
-        let with_pos: Vec<&String> = rows
-            .iter()
-            .filter_map(|(_, pos)| pos.as_ref())
-            .collect();
+        assert_eq!(
+            rows.len(),
+            expected_rows,
+            "MEASURED BASELINE: {program} rows"
+        );
+        let with_pos: Vec<&String> = rows.iter().filter_map(|(_, pos)| pos.as_ref()).collect();
         assert_eq!(
             with_pos.len(),
             rows.len(),

@@ -47,12 +47,18 @@ const TEXT_LENGTH_PROGRAM: &str = concat!(
     "}\n",
 );
 
-/// `نص_كرر` IS declared in `src/stdlib/نصوص.sha` (`-> نص`) but is not registered
-/// in `builtin_registry`, so the build cannot lower it. The unsupported
+/// `مصفوفة_كبر` IS declared in `src/stdlib/مصفوفة.sha` but is not registered
+/// in `builtin_registry` (its operand name `سعة_جديد` also disagrees with the
+/// runtime's grow-and-zero behaviour), so the build refuses it. The unsupported
 /// boundary must win over any type gap-fill.
+///
+/// Re-measured 2026-12-11: this cell used `نص_كرر`, which B31 registered, so
+/// the old program reached an arity error (`E20004`) instead of the boundary
+/// (`E20024`). `مصفوفة_كبر` is still declared-but-unbacked and measured E20024
+/// on both routes.
 const UNSUPPORTED_EXTERN_PROGRAM: &str = concat!(
     "\u{62f}\u{627}\u{644}\u{629} \u{631}\u{626}\u{64a}\u{633}\u{64a}\u{629}() {\n",
-    "    \u{646}\u{635}_\u{643}\u{631}\u{631}()\n",
+    "    \u{645}\u{635}\u{641}\u{648}\u{641}\u{629}_\u{643}\u{628}\u{631}(4)\n",
     "}\n",
 );
 

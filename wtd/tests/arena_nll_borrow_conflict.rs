@@ -90,7 +90,11 @@ fn arena_ownership_error_stops_before_the_backend() {
                    اطبع_عدد(ر);\n\
                }\n";
     let (out, code) = run_src(src, &[]);
-    assert_ne!(code, Some(0), "ownership rejection must stop compilation:\n{out}");
+    assert_ne!(
+        code,
+        Some(0),
+        "ownership rejection must stop compilation:\n{out}"
+    );
     assert!(
         out.contains("فشل تحليل الملكية (Arena)"),
         "must fail closed at the ownership phase:\n{out}"

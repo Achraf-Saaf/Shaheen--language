@@ -68,7 +68,8 @@ const TWO_STORES_NO_SEPARATOR: &str = "دالة عدّل(س: &متحرك عدد)
 دالة رئيسية() -> عدد {\n    متغير ج = 0\n    عدّل(&متحرك ج)\n    أرجع ج\n}\n";
 
 /// The control: the same program WITH the explicit separator.
-const TWO_STORES_WITH_SEPARATOR: &str = "دالة عدّل(س: &متحرك عدد) {\n    *س = 3;\n    *س = 4;\n}\n\n\
+const TWO_STORES_WITH_SEPARATOR: &str =
+    "دالة عدّل(س: &متحرك عدد) {\n    *س = 3;\n    *س = 4;\n}\n\n\
 دالة رئيسية() -> عدد {\n    متغير ج = 0\n    عدّل(&متحرك ج)\n    أرجع ج\n}\n";
 
 // ── (1) the swallowed statement is reported ──────────────────────────────
@@ -108,9 +109,11 @@ fn a3_the_position_is_a_real_source_position() {
         "diagnostic must be present to carry a position:\n{}",
         r.log
     );
-    let has_real_position = r.log.lines().any(|l| {
-        l.contains("E10005") && l.contains("3:5")
-    }) || r.log.lines().any(|l| l.contains(":3:5"));
+    let has_real_position = r
+        .log
+        .lines()
+        .any(|l| l.contains("E10005") && l.contains("3:5"))
+        || r.log.lines().any(|l| l.contains(":3:5"));
     assert!(
         has_real_position,
         "the diagnostic must carry the REAL (line, column) of the swallowed \

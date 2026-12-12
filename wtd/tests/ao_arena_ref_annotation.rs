@@ -53,7 +53,12 @@ const NETWORK_STDLIB: &str = "src/stdlib/\u{634}\u{628}\u{643}\u{629}.sha";
 /// each other's executable. The fixture path is made absolute for the same
 /// reason — a cell that changes the working directory cannot keep referring to
 /// `tests/…` relatively.
-fn compile(fixture: &str, workdir: &Path, args: &[&str], dump: Option<&str>) -> (String, Option<i32>) {
+fn compile(
+    fixture: &str,
+    workdir: &Path,
+    args: &[&str],
+    dump: Option<&str>,
+) -> (String, Option<i32>) {
     let source = std::env::current_dir()
         .expect("current dir")
         .join(fixture)
@@ -94,8 +99,18 @@ fn tail(text: &str) -> String {
 #[test]
 fn arena_reads_fields_through_a_reference_parameter() {
     let dir = tempdir().expect("tempdir");
-    let (out, code) = compile("tests/ao_ref_annot_field.sha", dir.path(), &["--arena"], None);
-    assert_eq!(code, Some(0), "arena route refused the witness:\n{}", tail(&out));
+    let (out, code) = compile(
+        "tests/ao_ref_annot_field.sha",
+        dir.path(),
+        &["--arena"],
+        None,
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "arena route refused the witness:\n{}",
+        tail(&out)
+    );
     // b1 = 11, b3 = 33 (through two different functions), b4 = 44 (direct).
     // A guessed or collapsed layout would print 11 three times.
     for expected in ["11", "33", "44"] {
@@ -138,7 +153,12 @@ fn arena_mir_names_the_aggregate_of_every_field_read() {
 #[test]
 fn arena_store_through_a_mutable_borrow_argument_is_visible() {
     let dir = tempdir().expect("tempdir");
-    let (out, code) = compile("tests/ao_ref_annot_mut_arg.sha", dir.path(), &["--arena"], None);
+    let (out, code) = compile(
+        "tests/ao_ref_annot_mut_arg.sha",
+        dir.path(),
+        &["--arena"],
+        None,
+    );
     assert_eq!(
         code,
         Some(0),
@@ -160,7 +180,12 @@ fn arena_store_through_a_mutable_borrow_argument_is_visible() {
 #[test]
 fn a_conflict_inside_the_call_expression_is_still_refused() {
     let dir = tempdir().expect("tempdir");
-    let (out, code) = compile("tests/ao_ref_annot_same_stmt.sha", dir.path(), &["--arena"], None);
+    let (out, code) = compile(
+        "tests/ao_ref_annot_same_stmt.sha",
+        dir.path(),
+        &["--arena"],
+        None,
+    );
     assert_ne!(
         code,
         Some(0),
@@ -168,7 +193,8 @@ fn a_conflict_inside_the_call_expression_is_still_refused() {
         tail(&out)
     );
     assert!(
-        out.contains("[E-BORROW-CONFLICT]") || out.contains("UseWhileBorrowed")
+        out.contains("[E-BORROW-CONFLICT]")
+            || out.contains("UseWhileBorrowed")
             || out.contains("MutateWhileBorrowed"),
         "refused, but not for the ownership reason under test:\n{}",
         tail(&out)
@@ -207,7 +233,12 @@ fn the_network_stdlib_module_lowers_on_the_arena_route() {
 #[test]
 fn arena_forwards_a_reference_parameter_to_a_nested_call() {
     let dir = tempdir().expect("tempdir");
-    let (out, code) = compile("tests/ao_ref_annot_forward.sha", dir.path(), &["--arena"], None);
+    let (out, code) = compile(
+        "tests/ao_ref_annot_forward.sha",
+        dir.path(),
+        &["--arena"],
+        None,
+    );
     assert_eq!(
         code,
         Some(0),
@@ -241,7 +272,12 @@ fn arena_forwards_a_reference_parameter_to_a_nested_call() {
 fn legacy_reads_fields_through_a_reference_parameter_too() {
     let dir = tempdir().expect("tempdir");
     let (out, code) = compile("tests/ao_ref_annot_field.sha", dir.path(), &[], None);
-    assert_eq!(code, Some(0), "legacy now refuses the direct read:\n{}", tail(&out));
+    assert_eq!(
+        code,
+        Some(0),
+        "legacy now refuses the direct read:\n{}",
+        tail(&out)
+    );
     for expected in ["11", "33", "44"] {
         assert!(
             out.contains(&format!("\n{expected}\n")),
@@ -276,7 +312,12 @@ fn legacy_forwards_a_reference_parameter_to_a_nested_call_too() {
 fn legacy_store_through_a_mutable_borrow_argument_is_visible() {
     let dir = tempdir().expect("tempdir");
     let (out, code) = compile("tests/ao_ref_annot_mut_arg.sha", dir.path(), &[], None);
-    assert_eq!(code, Some(0), "the default route refused the store:\n{}", tail(&out));
+    assert_eq!(
+        code,
+        Some(0),
+        "the default route refused the store:\n{}",
+        tail(&out)
+    );
     assert!(
         out.contains("\n42\n"),
         "the default route no longer applies the store through a mutable-borrow \

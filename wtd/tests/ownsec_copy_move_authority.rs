@@ -52,7 +52,11 @@ fn moved_value_diags(source: &str) -> Vec<Diagnostic> {
     // so reported positions are real node spans — never the removed fabricated
     // `(current_line, 1)` root.
     let mut sm = shahin::source_manager::SourceManager::new();
-    sm.add_file_with_id(file_id, std::path::PathBuf::from("ownsec.sha"), source.to_string());
+    sm.add_file_with_id(
+        file_id,
+        std::path::PathBuf::from("ownsec.sha"),
+        source.to_string(),
+    );
     let mut analyzer = SemanticAnalyzer::with_stdlib(stdlib_loader::get_stdlib_header(None))
         .with_span_source(std::rc::Rc::new(sm));
     analyzer.analyze(&program);

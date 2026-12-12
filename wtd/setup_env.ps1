@@ -25,6 +25,23 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+# Repair a shell poisoned by an older version of this script. It exported
+# CRT link flags (crt_stub objects, vcruntime.lib/ucrt.lib/msvcrt.lib) into
+# RUSTFLAGS-like variables; every link then fails on __vcrt_initialize /
+# __acrt_initialize, which looks like a broken MSVC toolchain. Only values that
+# carry those old flags are removed, so a user's own RUSTFLAGS are kept.
+foreach ($staleName in @(
+    "RUSTFLAGS",
+    "RUSTDOCFLAGS",
+    "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"
+)) {
+    $staleValue = [Environment]::GetEnvironmentVariable($staleName, "Process")
+    if ($staleValue -and $staleValue -match "crt_stub|vcruntime\.lib|msvcrt\.lib|ucrt\.lib") {
+        Remove-Item "Env:$staleName" -ErrorAction SilentlyContinue
+        Write-Host "Cleared stale $staleName (left by an older setup_env.ps1)."
+    }
+}
+
 $wsRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 function Test-ToolchainRoot([string]$root) {
@@ -221,45 +238,12 @@ function Generate-StubArtifacts([string]$Root, [string]$Bin) {
 
 Generate-StubArtifacts $wsRoot $bin
 
-# 6. RUSTFLAGS for every crate (including dependency build-scripts). Cargo links
-#    dependencies with lld-link BEFORE this project's build.rs runs. Inject the
-#    TLS stubs and the real MSVC/UCRT runtime libraries into every such link.
-$crtStubDir = Join-Path $wsRoot "crt_stub"
-$runtimeLinkArgs = @()
-if ($msvcLib -and $sdkUcrt -and $sdkUm) {
-    $msvcLibShort = ConvertTo-ShahinShortPath $msvcLib
-    $sdkUcrtShort = ConvertTo-ShahinShortPath $sdkUcrt
-    $sdkUmShort = ConvertTo-ShahinShortPath $sdkUm
-    if (($msvcLibShort + $sdkUcrtShort + $sdkUmShort) -match "\s") {
-        throw "MSVC/Windows SDK library paths contain spaces and have no usable 8.3 short paths. Cannot safely encode linker /LIBPATH arguments."
-    }
-    $runtimeLinkArgs = @(
-        "-C link-arg=/LIBPATH:$msvcLibShort",
-        "-C link-arg=/LIBPATH:$sdkUcrtShort",
-        "-C link-arg=/LIBPATH:$sdkUmShort",
-        "-C link-arg=vcruntime.lib",
-        "-C link-arg=ucrt.lib",
-        "-C link-arg=msvcrt.lib"
-    )
-    Write-Host "MSVC/UCRT runtime link arguments enabled."
-} else {
-    Write-Warning "Visual Studio C++ runtime or Windows SDK libraries were not found; MSVC-target links may fail on CRT symbols."
-}
-$rustflags = @(
-    "-C link-arg=/INCLUDE:_tls_used",
-    ("-C link-arg=" + (Join-Path $crtStubDir "tls_stub.obj")),
-    ("-C link-arg=" + (Join-Path $crtStubDir "round_stub.obj")),
-    ("-C link-arg=" + (Join-Path $crtStubDir "crt_stub_stripped.obj"))
-) + $runtimeLinkArgs
-$rustflags = $rustflags -join " "
-$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $rustflags
-Write-Host "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS"
-
-# 7. RUSTDOCFLAGS: rustdoc uses a separate driver that does NOT inherit RUSTFLAGS,
-#    so doctest links would miss the CRT/TLS stub objects. Set the same link-args
-#    for doctests so `cargo test --locked` is fully green in a clean clone.
-$env:RUSTDOCFLAGS = $rustflags
-Write-Host "RUSTDOCFLAGS = $env:RUSTDOCFLAGS"
+# 6. Link flags: none are set here.
+#    build.rs puts the MSVC/UCRT library directories on the linker search
+#    path (it discovers them with vswhere and the newest Windows SDK), and
+#    .cargo/config.toml selects lld-link.exe. Extra RUSTFLAGS link-args only
+#    forced a full rebuild and duplicated CRT imports, which broke links
+#    with "__vcrt_initialize"/"__acrt_initialize" (static vs import libs).
 
 if ($Persist) {
     [System.Environment]::SetEnvironmentVariable("SHAHIN_LLVM_PREFIX", $prefix, "User")

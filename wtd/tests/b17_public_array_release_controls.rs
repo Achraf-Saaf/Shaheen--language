@@ -25,9 +25,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use shahin::mir::{
-    Constant, MirFunction, Mutability, Operand, Place, Projection, Terminator,
-};
+use shahin::mir::{Constant, MirFunction, Mutability, Operand, Place, Projection, Terminator};
 use shahin::ownership_gate::{
     CanonicalBorrowTable, CanonicalMoveTable, GateReport, ObligationStatus, OwnershipForward,
     OwnershipInput, OGA_ELEMENT_BORROW_CONFLICT, OGA_ELEMENT_USE_AFTER_FREE,
@@ -325,7 +323,9 @@ fn b17_08_non_canonical_release_shapes_are_evidence_gaps() {
             report.diagnostics
         );
         assert!(
-            obligation.reason.contains("release candidates=1 validated=0 unavailable=1"),
+            obligation
+                .reason
+                .contains("release candidates=1 validated=0 unavailable=1"),
             "B17: the {label} release must be counted honestly: {}",
             obligation.reason
         );
@@ -382,7 +382,10 @@ fn b17_10_one_release_is_emitted_and_the_counters_are_honest() {
     let ir = String::from_utf8_lossy(&out.stdout);
     let calls = ir
         .lines()
-        .filter(|line| line.trim_start().starts_with("call void @shahin_array_free(i8*"))
+        .filter(|line| {
+            line.trim_start()
+                .starts_with("call void @shahin_array_free(i8*")
+        })
         .count();
     assert_eq!(
         calls, 1,

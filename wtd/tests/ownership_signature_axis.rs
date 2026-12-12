@@ -61,10 +61,7 @@ fn run(src: &str, wire_signatures: bool) -> Run {
     let declared_fn_missing_signature: Vec<String> = sema
         .diagnostics
         .iter()
-        .filter(|d| {
-            d.code
-                == Some(shahin::diagnostic::error_codes::OWN_MISSING_SIGNATURE)
-        })
+        .filter(|d| d.code == Some(shahin::diagnostic::error_codes::OWN_MISSING_SIGNATURE))
         .map(|d| d.message.clone())
         .collect();
 
@@ -78,15 +75,16 @@ fn run(src: &str, wire_signatures: bool) -> Run {
     let arena_errors = sema
         .diagnostics
         .iter()
-        .filter(|d| {
-            d.code
-                != Some(shahin::diagnostic::error_codes::OWN_MISSING_SIGNATURE)
-        })
+        .filter(|d| d.code != Some(shahin::diagnostic::error_codes::OWN_MISSING_SIGNATURE))
         .map(|d| d.message.clone())
         .collect();
 
     Run {
-        ownership_errors: ownership.diagnostics().iter().map(|d| d.message.clone()).collect(),
+        ownership_errors: ownership
+            .diagnostics()
+            .iter()
+            .map(|d| d.message.clone())
+            .collect(),
         arena_errors,
         declared_fn_missing_signature,
         ownership_valid: ownership.valid(),
@@ -131,7 +129,9 @@ fn p8_mut_borrow_builtin_does_not_move_the_array() {
 fn p8_unwired_axis_keeps_the_historical_move() {
     let r = run(P8, false);
     assert!(
-        r.ownership_errors.iter().any(|e| e.contains("UseAfterMove")),
+        r.ownership_errors
+            .iter()
+            .any(|e| e.contains("UseAfterMove")),
         "unwired axis must still demonstrate the historical false positive: {:?}",
         r.ownership_errors
     );
@@ -271,10 +271,9 @@ fn declared_functions_are_all_registered() {
 /// a callable with no signature).
 #[test]
 fn every_builtin_has_an_ownership_signature() {
-    let modes: HashMap<&'static str, _> =
-        shahin::builtin_registry::builtin_ownership_signatures()
-            .into_iter()
-            .collect();
+    let modes: HashMap<&'static str, _> = shahin::builtin_registry::builtin_ownership_signatures()
+        .into_iter()
+        .collect();
     let missing: Vec<String> = shahin::builtin_registry::all_builtins()
         .into_iter()
         .filter(|def| !modes.contains_key(def.name))

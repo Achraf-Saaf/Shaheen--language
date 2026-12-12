@@ -115,8 +115,7 @@ impl MemorySsa {
                             block: frontier_block,
                             incoming: Vec::new(), // To be filled in renaming phase
                             new_version: new_ver,
-                            live_on_entry: (frontier_block == cfg.entry)
-                                .then_some(initial_version),
+                            live_on_entry: (frontier_block == cfg.entry).then_some(initial_version),
                         };
                         mssa.nodes.insert(phi_id, phi);
                         mssa.block_phis.insert(frontier_block, phi_id);

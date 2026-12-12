@@ -101,7 +101,10 @@ fn projected_return_destroys_the_sibling_on_both_paths() {
         );
 
         let executable = dir.join("output.exe");
-        assert!(executable.exists(), "{mode}: successful compile must emit output.exe");
+        assert!(
+            executable.exists(),
+            "{mode}: successful compile must emit output.exe"
+        );
         let run = Command::new(&executable)
             .current_dir(&dir)
             .output()
@@ -117,7 +120,8 @@ fn projected_return_destroys_the_sibling_on_both_paths() {
             "{mode}: the escaped field must survive the sibling's destruction"
         );
 
-        let ir = ir.unwrap_or_else(|| panic!("{mode}: compiler must keep output.exe.ll for inspection"));
+        let ir =
+            ir.unwrap_or_else(|| panic!("{mode}: compiler must keep output.exe.ll for inspection"));
         let bodies = string_returning_functions(&ir);
         let callee = bodies
             .iter()

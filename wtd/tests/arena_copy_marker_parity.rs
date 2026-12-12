@@ -24,8 +24,8 @@ use shahin::lexer::Lexer;
 use shahin::ownership_pass::OwnershipPass;
 use shahin::parser::Parser;
 use shahin::semantic_arena::SemanticArena;
-use shahin::SemanticAnalyzer;
 use shahin::source_manager::FileId;
+use shahin::SemanticAnalyzer;
 use std::collections::HashMap;
 
 /// Arena-native pipeline: convert → `SemanticArena::analyze` → `OwnershipPass`.
@@ -78,15 +78,15 @@ fn legacy_errors(source: &str) -> Vec<String> {
         "test source must parse: {:?}",
         parser.errors()
     );
-    let mut analyzer = SemanticAnalyzer::with_stdlib(shahin::stdlib_loader::get_stdlib_header(None));
+    let mut analyzer =
+        SemanticAnalyzer::with_stdlib(shahin::stdlib_loader::get_stdlib_header(None));
     analyzer.analyze(&program);
     analyzer.errors().iter().map(ToString::to_string).collect()
 }
 
 fn moved(errs: &[String]) -> bool {
-    errs.iter().any(|e| {
-        e.contains("UseAfterMove") || e.contains("منقول") || e.contains("تم نقله")
-    })
+    errs.iter()
+        .any(|e| e.contains("UseAfterMove") || e.contains("منقول") || e.contains("تم نقله"))
 }
 
 /// Marked, all-Copy fields: assignment copies, the source stays usable.

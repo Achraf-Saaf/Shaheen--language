@@ -15,6 +15,71 @@
 
 use crate::ownership::ParamOwnership;
 
+/// The 43 B31 surface names (clock / text / pointer / math), in the order their
+/// runtime symbols are pinned by the B31 controls. Every name resolves through
+/// `is_builtin`, `ast_to_mir::builtin_runtime_name` and
+/// `builtin_return_type_name`.
+pub const B31_SURFACE_NAMES: [&str; 43] = [
+    "وقت_نص",
+    "وقت_نص_ISO",
+    "وقت_سنة",
+    "وقت_شهر",
+    "وقت_يوم",
+    "وقت_ساعة",
+    "وقت_دقيقة",
+    "وقت_ثانية",
+    "قياس_وقت_بداية",
+    "قياس_وقت_نهاية",
+    "نص_يبدأ_ب",
+    "نص_ينتهي_ب",
+    "نص_ابحث_من",
+    "استبدال_كل",
+    "نص_كرر",
+    "نص_تقسيم",
+    "نص_فاصل_إلى_أرقام",
+    "عشري_إلى_نص",
+    "نص_أكبر",
+    "نص_أصغر",
+    "نص_عكس_حالة",
+    "نص_قص_بادئ",
+    "نص_قص_نهاية",
+    "نص_قص",
+    "مؤشر_من",
+    "مؤشر_إلى_عدد",
+    "عشوائي_حرف",
+    "مؤشر_احصل",
+    "مؤشر_عين",
+    "رياضيات_لوغاريتم",
+    "رياضيات_لوغاريتم_عشرى",
+    "رياضيات_تربيع",
+    "رياضيات_مكعب",
+    "رياضيات_واقعى",
+    "رياضيات_عدد_صحيح",
+    "رياضيات_تقريب_أسفل",
+    "رياضيات_تقريب_أعلا",
+    "رياضيات_اي",
+    "رياضيات_أس_عشرى",
+    "رياضيات_بي",
+    "رياضيات_عشرى",
+    "رياضيات_عشرى_دقيق",
+    "رياضيات_لوغاريتم_أسس",
+];
+
+/// Fold an identifier the way the lexer does inside identifiers
+/// (`أ|إ|آ→ا`, `ة→ه`, `ى→ي`). The stdlib authority stores declaration names
+/// in this folded form, so a test witness spelled with taa-marbuta or a hamza
+/// must be folded before it is looked up there.
+pub fn lexer_fold_name(name: &str) -> String {
+    name.chars()
+        .map(|c| match c {
+            '\u{0623}' | '\u{0625}' | '\u{0622}' => '\u{0627}',
+            '\u{0629}' => '\u{0647}',
+            '\u{0649}' => '\u{064A}',
+            other => other,
+        })
+        .collect()
+}
+
 // ==================== Standard Trait Metadata ====================
 
 #[derive(Debug, Clone)]
@@ -79,6 +144,10 @@ pub fn std_trait_metadata() -> Vec<StdTraitMeta> {
     ]
 }
 
+/// Post-B31 names whose arity is explicitly enforced from the ownership table.
+/// Kept separate so the frozen B31 surface remains exactly 43 names.
+pub const POST_B31_EXACT_ARITY_NAMES: [&str; 2] = ["رياضيات_جيب_تمام", "رياضيات_تجيب_تمام"];
+
 // ==================== Builtin Function Ownership Signatures ====================
 
 pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)> {
@@ -98,6 +167,18 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         ),
         (
             "مصفوفة_أضف",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Move],
+        ),
+        (
+            "مصفوفة_اضف_نص",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Move],
+        ),
+        (
+            "مصفوفة_أضف_نص",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Move],
+        ),
+        (
+            "مصفوفه_اضف_نص",
             vec![ParamOwnership::MutBorrow, ParamOwnership::Move],
         ),
         (
@@ -222,6 +303,33 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         // (D42-D44). This is what moves the name off the E20024 side.
         ("مصفوفة_حرر", vec![ParamOwnership::Move]),
         ("مصفوفه_حرر", vec![ParamOwnership::Move]),
+        // B32: the in-place array algorithms. `عكس` and `دور` permute the
+        // existing elements, so they take a mutable borrow and accept any
+        // element type (a permutation never reads or rewrites the payload).
+        // `رتب` and `ابحث` are defined only over `عدد` elements — the runtime
+        // compares integer slots — so the analyzers reject any other element
+        // type before lowering. All four names are lowered to `shahin_array_*`
+        // and defined in `src/qamar/runtime.c`.
+        ("مصفوفة_عكس", vec![ParamOwnership::MutBorrow]),
+        ("مصفوفه_عكس", vec![ParamOwnership::MutBorrow]),
+        ("مصفوفة_دور", vec![ParamOwnership::MutBorrow]),
+        ("مصفوفه_دور", vec![ParamOwnership::MutBorrow]),
+        (
+            "مصفوفة_رتب",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Copy],
+        ),
+        (
+            "مصفوفه_رتب",
+            vec![ParamOwnership::MutBorrow, ParamOwnership::Copy],
+        ),
+        (
+            "مصفوفة_ابحث",
+            vec![ParamOwnership::Borrow, ParamOwnership::Copy],
+        ),
+        (
+            "مصفوفه_ابحث",
+            vec![ParamOwnership::Borrow, ParamOwnership::Copy],
+        ),
         ("حجم", vec![ParamOwnership::Borrow]),
         // Allocator entry points. The result is a raw `مؤشر` address (spec
         // 04_ownership.md §3.6): Copy, aliases freely, and is never destroyed
@@ -320,6 +428,7 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
             ],
         ),
         ("مصفوفه_طول", vec![ParamOwnership::Borrow]),
+        ("مصفوفة_طول", vec![ParamOwnership::Borrow]),
         (
             "مصفوفه_احصل",
             vec![ParamOwnership::Borrow, ParamOwnership::Copy],
@@ -328,8 +437,17 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
             "مصفوفة_احصل",
             vec![ParamOwnership::Borrow, ParamOwnership::Copy],
         ),
+        (
+            "مصفوفة_مرجع",
+            vec![ParamOwnership::Borrow, ParamOwnership::Copy],
+        ),
+        (
+            "مصفوفه_مرجع",
+            vec![ParamOwnership::Borrow, ParamOwnership::Copy],
+        ),
         ("انشئ_قائمه", vec![]),
-        ("مصفوفه_جديده", vec![]),
+        ("مصفوفه_جديده", vec![ParamOwnership::Copy]),
+        ("مصفوفة_جديدة", vec![ParamOwnership::Copy]),
         ("جيب", vec![ParamOwnership::Copy]),
         ("جيب_تمام", vec![ParamOwnership::Copy]),
         ("ظل", vec![ParamOwnership::Copy]),
@@ -425,6 +543,8 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         ("نص_نسخ", vec![ParamOwnership::Copy]),
         ("رياضيات_جيب", vec![ParamOwnership::Copy]),
         ("رياضيات_تجيب", vec![ParamOwnership::Copy]),
+        ("رياضيات_جيب_تمام", vec![ParamOwnership::Copy]),
+        ("رياضيات_تجيب_تمام", vec![ParamOwnership::Copy]),
         ("رياضيات_ظل", vec![ParamOwnership::Copy]),
         ("رياضيات_جذر", vec![ParamOwnership::Copy]),
         ("رياضيات_مطلق", vec![ParamOwnership::Copy]),
@@ -441,6 +561,21 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
         ("رياضيات_اقصي", vec![ParamOwnership::Copy]),
         ("رياضيات_أقصى", vec![ParamOwnership::Copy]),
         ("رياضيات_تقريب", vec![ParamOwnership::Copy]),
+        ("ملف_موجود", vec![ParamOwnership::Copy]),
+        ("مجلد_موجود", vec![ParamOwnership::Copy]),
+        ("_يوجد_ملف_c", vec![ParamOwnership::Copy]),
+        ("_يوجد_مجلد_c", vec![ParamOwnership::Copy]),
+        ("_احذف_ملف_c", vec![ParamOwnership::Copy]),
+        ("_انشئ_مجلد_c", vec![ParamOwnership::Copy]),
+        ("_احصل_مسار_حالي_c", vec![]),
+        (
+            "_اكتب_كامل_c",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
         ("وقت_الحالي", vec![]),
         ("وقت_حالي_ملي", vec![]),
         ("وقت_نوم", vec![ParamOwnership::Copy]),
@@ -451,7 +586,145 @@ pub fn builtin_ownership_signatures() -> Vec<(&'static str, Vec<ParamOwnership>)
             "عشوائي_صحيح",
             vec![ParamOwnership::Copy, ParamOwnership::Copy],
         ),
+        // B31 surface names
+        ("وقت_نص", vec![ParamOwnership::Copy]),
+        ("وقت_نص_ISO", vec![ParamOwnership::Copy]),
+        ("وقت_سنة", vec![ParamOwnership::Copy]),
+        ("وقت_شهر", vec![ParamOwnership::Copy]),
+        ("وقت_يوم", vec![ParamOwnership::Copy]),
+        ("وقت_ساعة", vec![ParamOwnership::Copy]),
+        ("وقت_دقيقة", vec![ParamOwnership::Copy]),
+        ("وقت_ثانية", vec![ParamOwnership::Copy]),
+        ("قياس_وقت_بداية", vec![]),
+        ("قياس_وقت_نهاية", vec![]),
+        (
+            "نص_يبدأ_ب",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "نص_ينتهي_ب",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "نص_ابحث_من",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        (
+            "استبدال_كل",
+            vec![
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+                ParamOwnership::Copy,
+            ],
+        ),
+        ("نص_كرر", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        ("نص_تقسيم", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        (
+            "نص_فاصل_إلى_أرقام",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("عشري_إلى_نص", vec![ParamOwnership::Copy]),
+        ("نص_أكبر", vec![ParamOwnership::Copy]),
+        ("نص_أصغر", vec![ParamOwnership::Copy]),
+        ("نص_عكس_حالة", vec![ParamOwnership::Copy]),
+        ("نص_قص_بادئ", vec![ParamOwnership::Copy]),
+        ("نص_قص_نهاية", vec![ParamOwnership::Copy]),
+        ("نص_قص", vec![ParamOwnership::Copy]),
+        ("مؤشر_من", vec![ParamOwnership::Copy]),
+        ("نظام_عدد_وسائط", vec![]),
+        ("نظام_وسيط", vec![ParamOwnership::Copy]),
+        ("_اقرا_كامل_c", vec![ParamOwnership::Copy]),
+        ("مؤشر_إلى_عدد", vec![ParamOwnership::Copy]),
+        ("عشوائي_حرف", vec![]),
+        ("مؤشر_احصل", vec![ParamOwnership::Copy]),
+        ("مؤشر_عين", vec![ParamOwnership::Copy, ParamOwnership::Copy]),
+        ("رياضيات_لوغاريتم", vec![ParamOwnership::Copy]),
+        ("رياضيات_لوغاريتم_عشرى", vec![ParamOwnership::Copy]),
+        ("رياضيات_تربيع", vec![ParamOwnership::Copy]),
+        ("رياضيات_مكعب", vec![ParamOwnership::Copy]),
+        ("رياضيات_واقعى", vec![ParamOwnership::Copy]),
+        ("رياضيات_عدد_صحيح", vec![ParamOwnership::Copy]),
+        ("رياضيات_تقريب_أسفل", vec![ParamOwnership::Copy]),
+        ("رياضيات_تقريب_أعلا", vec![ParamOwnership::Copy]),
+        ("رياضيات_اي", vec![]),
+        (
+            "رياضيات_أس_عشرى",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("رياضيات_بي", vec![]),
+        ("رياضيات_عشرى", vec![ParamOwnership::Copy]),
+        ("رياضيات_عشرى_دقيق", vec![ParamOwnership::Copy]),
+        (
+            "رياضيات_لوغاريتم_أسس",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("وقت_سنه", vec![ParamOwnership::Copy]),
+        ("وقت_ساعه", vec![ParamOwnership::Copy]),
+        ("وقت_دقيقه", vec![ParamOwnership::Copy]),
+        ("وقت_ثانيه", vec![ParamOwnership::Copy]),
+        ("قياس_وقت_بدايه", vec![]),
+        ("قياس_وقت_نهايه", vec![]),
+        (
+            "نص_يبدا_ب",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        (
+            "نص_فاصل_الي_ارقام",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("عشري_الي_نص", vec![ParamOwnership::Copy]),
+        ("نص_اكبر", vec![ParamOwnership::Copy]),
+        ("نص_اصغر", vec![ParamOwnership::Copy]),
+        ("نص_عكس_حاله", vec![ParamOwnership::Copy]),
+        ("نص_قص_نهايه", vec![ParamOwnership::Copy]),
+        ("مؤشر_الي_عدد", vec![ParamOwnership::Copy]),
+        ("رياضيات_لوغاريتم_عشري", vec![ParamOwnership::Copy]),
+        ("رياضيات_واقعي", vec![ParamOwnership::Copy]),
+        ("رياضيات_تقريب_اسفل", vec![ParamOwnership::Copy]),
+        ("رياضيات_تقريب_اعلا", vec![ParamOwnership::Copy]),
+        (
+            "رياضيات_اس_عشري",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        ("رياضيات_عشري", vec![ParamOwnership::Copy]),
+        ("رياضيات_عشري_دقيق", vec![ParamOwnership::Copy]),
+        (
+            "رياضيات_لوغاريتم_اسس",
+            vec![ParamOwnership::Copy, ParamOwnership::Copy],
+        ),
+        // B31 folded variants
     ]
+}
+
+/// Exact arity for B31 plus explicitly selected post-B31 names. The value is
+/// always derived from the canonical ownership-signature table.
+pub fn builtin_arity(func_name: &str) -> Option<usize> {
+    let folded = lexer_fold_name(func_name);
+    let has_exact_arity = B31_SURFACE_NAMES
+        .iter()
+        .chain(POST_B31_EXACT_ARITY_NAMES.iter())
+        .any(|name| lexer_fold_name(name) == folded);
+    if !has_exact_arity {
+        return None;
+    }
+
+    builtin_ownership_signatures()
+        .into_iter()
+        .find(|(name, _)| lexer_fold_name(name) == folded)
+        .map(|(_, ownership)| ownership.len())
+}
+
+/// Raw pointer dereference and write are only valid inside an explicit unsafe
+/// block. Pointer/integer conversions remain safe opaque-handle operations.
+pub fn builtin_requires_unsafe(func_name: &str) -> bool {
+    matches!(
+        lexer_fold_name(func_name).as_str(),
+        "مؤشر_احصل" | "مؤشر_عين"
+    )
 }
 
 // ==================== Builtin Function Return Type Names ====================
@@ -464,7 +737,9 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         "مصفوفة_حرر" | "مصفوفه_حرر" => "void",
         "اطبع_عشري" => "void",
         "انشئ_قائمه" => "array<number>",
-        "حجم" | "طول_النص" | "مصفوفه_طول" => "number",
+        "حجم" | "طول_النص" | "طول_نص" | "مصفوفه_طول" | "مصفوفة_طول" => {
+            "number"
+        }
         "جيب" | "جيب_تمام" | "ظل" | "جذر" | "اس" => "float",
         "حرف_في_موضع" | "حرف_في_موضع_م" => "char",
         "حرف_الي_نص" => "string",
@@ -491,10 +766,14 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         "ذاكرة_امحح" | "ذاكره_امحح" => "void",
         "ذاكرة_قارن" | "ذاكره_قارن" => "boolean",
         "مصفوفه_اضف" | "مصفوفة_اضف" | "مصفوفة_أضف" => "array<number>",
+        "مصفوفه_اضف_نص" | "مصفوفة_اضف_نص" | "مصفوفة_أضف_نص" => {
+            "void"
+        }
         "مصفوفه_اضف_نقل" | "مصفوفة_اضف_نقل" | "مصفوفة_أضف_نقل" => {
             "void"
         }
         "مصفوفه_احصل" | "مصفوفة_احصل" => "unknown",
+        "مصفوفه_مرجع" | "مصفوفة_مرجع" => "pointer",
         "مصفوفه_عين" | "مصفوفة_عين" => "void",
         "مصفوفة_أزل" | "مصفوفه_ازل" | "مصفوفة_أدرج" | "مصفوفه_ادرج" => {
             "void"
@@ -514,8 +793,12 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         | "مصفوفه_ثنائيه_احصل" => "number",
         "مصفوفة_ثنائية_عيّن" | "مصفوفه_ثنائيه_عيّن" => "void",
         "مصفوفة_ثنائية_حرر" | "مصفوفه_ثنائيه_حرر" => "void",
+        "مصفوفة_عكس" | "مصفوفة_دور" | "مصفوفة_رتب" => "void",
+        "مصفوفه_عكس" | "مصفوفه_دور" | "مصفوفه_رتب" => "void",
+        "مصفوفة_ابحث" | "مصفوفه_ابحث" => "number",
         "قيمه_نص_المفرده" => "string",
-        "مقارنه_نصوص" => "boolean",
+        // strcmp contract: 0 = equal, so the result is a number, never a boolean.
+        "مقارنه_نصوص" => "number",
         "نص_فرعي" => "string",
         "نص_الي_عدد" => "number",
         "منطقي_الي_نص" => "string",
@@ -543,6 +826,8 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         "نص_نسخ" => "string",
         "رياضيات_جيب"
         | "رياضيات_تجيب"
+        | "رياضيات_جيب_تمام"
+        | "رياضيات_تجيب_تمام"
         | "رياضيات_ظل"
         | "رياضيات_جذر"
         | "رياضيات_مطلق"
@@ -553,11 +838,77 @@ pub fn builtin_return_type_name(func_name: &str) -> &'static str {
         | "رياضيات_اقصي"
         | "رياضيات_أقصى"
         | "رياضيات_تقريب" => "float",
-        "وقت_الحالي" | "وقت_حالي_ملي" => "number",
+        "وقت_الحالي" | "وقت_حالي_ملي" | "نظام_عدد_وسائط" => "number",
         "وقت_نوم" => "void",
         "عشوائي_بذره" | "عشوائي_بذرة" => "void",
         "عشوائي_عشري" => "float",
         "عشوائي_صحيح" => "number",
+        "وقت_نص"
+        | "وقت_نص_ISO"
+        | "استبدال_كل"
+        | "نص_كرر"
+        | "عشري_إلى_نص"
+        | "نص_أكبر"
+        | "نص_أصغر"
+        | "نص_عكس_حالة"
+        | "نص_قص_بادئ"
+        | "نص_قص_نهاية"
+        | "نص_قص"
+        | "نظام_وسيط"
+        | "_اقرا_كامل_c"
+        | "_احصل_مسار_حالي_c" => "string",
+        "وقت_سنة"
+        | "وقت_شهر"
+        | "وقت_يوم"
+        | "وقت_ساعة"
+        | "وقت_دقيقة"
+        | "وقت_ثانية"
+        | "قياس_وقت_بداية"
+        | "قياس_وقت_نهاية"
+        | "نص_ابحث_من"
+        | "مؤشر_إلى_عدد"
+        | "مؤشر_احصل"
+        | "رياضيات_واقعى" => "number",
+        "_يوجد_ملف_c" | "_يوجد_مجلد_c" => "number",
+        "ملف_موجود" | "مجلد_موجود" => "boolean",
+        "نص_يبدأ_ب" | "نص_ينتهي_ب" | "رياضيات_عدد_صحيح" => "boolean",
+        "نص_تقسيم" => "array<string>",
+        "نص_فاصل_إلى_أرقام" => "array<number>",
+        "مؤشر_من" => "pointer",
+        "عشوائي_حرف" => "char",
+        "مؤشر_عين" => "void",
+        "رياضيات_لوغاريتم"
+        | "رياضيات_لوغاريتم_عشرى"
+        | "رياضيات_تربيع"
+        | "رياضيات_مكعب"
+        | "رياضيات_تقريب_أسفل"
+        | "رياضيات_تقريب_أعلا"
+        | "رياضيات_اي"
+        | "رياضيات_أس_عشرى"
+        | "رياضيات_بي"
+        | "رياضيات_عشرى"
+        | "رياضيات_عشرى_دقيق"
+        | "رياضيات_لوغاريتم_أسس" => "float",
+        "وقت_سنه"
+        | "وقت_ساعه"
+        | "وقت_دقيقه"
+        | "وقت_ثانيه"
+        | "قياس_وقت_بدايه"
+        | "قياس_وقت_نهايه"
+        | "مؤشر_الي_عدد"
+        | "رياضيات_واقعي" => "number",
+        "نص_يبدا_ب" => "boolean",
+        "نص_فاصل_الي_ارقام" => "array<number>",
+        "عشري_الي_نص" | "نص_اكبر" | "نص_اصغر" | "نص_عكس_حاله" | "نص_قص_نهايه" => {
+            "string"
+        }
+        "رياضيات_لوغاريتم_عشري"
+        | "رياضيات_تقريب_اسفل"
+        | "رياضيات_تقريب_اعلا"
+        | "رياضيات_اس_عشري"
+        | "رياضيات_عشري"
+        | "رياضيات_عشري_دقيق"
+        | "رياضيات_لوغاريتم_اسس" => "float",
         _ => "unknown",
     }
 }
@@ -594,6 +945,81 @@ pub fn is_builtin(name: &str) -> bool {
 
 pub fn is_numeric_move_append(name: &str) -> bool {
     crate::trait_checker::normalize_arabic_name(name).replace('أ', "ا") == "مصفوفة_اضف_نقل"
+}
+
+/// B32: `مصفوفة_رتب` and `مصفوفة_ابحث` compare raw integer element slots, so
+/// they are defined for `مصفوفة<عدد>` only. `عكس` and `دور` permute slots and
+/// keep every element type. Centralised so both analyzers classify the pair
+/// identically instead of string-matching it twice.
+pub fn is_numeric_only_array_algorithm(name: &str) -> bool {
+    matches!(lexer_fold_name(name).as_str(), "مصفوفه_رتب" | "مصفوفه_ابحث")
+}
+
+/// String-element move-append builtin (`مصفوفة_اضف_نص`): moves an owned
+/// string element into an array, transferring ownership. Centralised here so
+/// semantic_arena does not string-match the callee.
+pub fn is_string_move_append(name: &str) -> bool {
+    crate::trait_checker::normalize_arabic_name(name).replace('أ', "ا") == "مصفوفة_اضف_نص"
+}
+
+/// Polymorphic array builtins: their return/element type derives from the
+/// first argument rather than the (hardcoded `number`) registry entry.
+/// Centralised here so visit_call_expression does not string-match the
+/// callee; the builtin_registry_return_type path alone cannot express this
+/// dependence on an argument type, so the special case remains, but the
+/// name classification lives in one place.
+pub fn is_polymorphic_array_push(name: &str) -> bool {
+    let n = crate::trait_checker::normalize_arabic_name(name)
+        .replace('أ', "ا")
+        .to_lowercase();
+    n == "مصفوفة_اضف"
+}
+
+pub fn is_polymorphic_array_get(name: &str) -> bool {
+    crate::trait_checker::normalize_arabic_name(name)
+        .replace('أ', "ا")
+        .to_lowercase()
+        == "مصفوفة_احصل"
+}
+
+/// The borrowing read counterpart of `مصفوفة_احصل`: yields `&T` (a view of the
+/// array slot) instead of a shallow duplicate, so it is safe for owning
+/// elements. Lowers to `shahin_array_element_handle`.
+pub fn is_polymorphic_array_get_ref(name: &str) -> bool {
+    crate::trait_checker::normalize_arabic_name(name)
+        .replace('أ', "ا")
+        .to_lowercase()
+        == "مصفوفة_مرجع"
+}
+
+pub fn is_polymorphic_array_set(name: &str) -> bool {
+    crate::trait_checker::normalize_arabic_name(name)
+        .replace('أ', "ا")
+        .to_lowercase()
+        == "مصفوفة_عين"
+}
+
+/// `مصفوفة_جديدة` (new array) — its element type is inferred from the
+/// assignment target / first argument rather than a fixed registry entry.
+pub fn is_polymorphic_array_new(name: &str) -> bool {
+    crate::trait_checker::normalize_arabic_name(name)
+        .replace('أ', "ا")
+        .to_lowercase()
+        == "مصفوفة_جديدة"
+}
+
+/// For polymorphic array builtins that take a *value* argument of the array's
+/// element type, returns the 0-based index of that value argument. Returns
+/// `None` for builtins with no such value argument (e.g. get/new).
+pub fn polymorphic_value_arg_index(name: &str) -> Option<usize> {
+    let n = crate::trait_checker::normalize_arabic_name(name)
+        .replace('أ', "ا")
+        .to_lowercase();
+    match n.as_str() {
+        "مصفوفة_اضف" => Some(1),
+        "مصفوفة_عين" => Some(2),
+        _ => None,
+    }
 }
 
 /// Parameter count for a builtin, if it is one.

@@ -29,7 +29,11 @@ use shahin::SemanticAnalyzer;
 fn legacy_errors(source: &str) -> Vec<String> {
     let file_id = shahin::source_manager::FileId::new();
     let mut sm = shahin::source_manager::SourceManager::new();
-    sm.add_file_with_id(file_id, std::path::PathBuf::from("probe.sha"), source.to_string());
+    sm.add_file_with_id(
+        file_id,
+        std::path::PathBuf::from("probe.sha"),
+        source.to_string(),
+    );
 
     let lexer = shahin::lexer::Lexer::new(source);
     let mut session = shahin::compiler_session::CompilerSession::default();
@@ -41,8 +45,9 @@ fn legacy_errors(source: &str) -> Vec<String> {
         parser.errors()
     );
 
-    let mut analyzer = SemanticAnalyzer::with_stdlib(shahin::stdlib_loader::get_stdlib_header(None))
-        .with_span_source(std::rc::Rc::new(sm));
+    let mut analyzer =
+        SemanticAnalyzer::with_stdlib(shahin::stdlib_loader::get_stdlib_header(None))
+            .with_span_source(std::rc::Rc::new(sm));
     analyzer.analyze(&program);
     analyzer.errors().iter().map(ToString::to_string).collect()
 }
@@ -65,9 +70,8 @@ fn foo(body: &str) -> String {
 
 #[test]
 fn legal_reborrow_after_holder_last_use_is_accepted() {
-    let src = foo(
-        "    متغير ب = &متحرك س;\n    اطبع(*ب);\n    متغير ب2 = &متحرك س;\n    اطبع(*ب2);",
-    );
+    let src =
+        foo("    متغير ب = &متحرك س;\n    اطبع(*ب);\n    متغير ب2 = &متحرك س;\n    اطبع(*ب2);");
     let errs = legacy_errors(&src);
     assert!(
         borrow_related(&errs).is_empty(),
@@ -96,9 +100,8 @@ fn stale_holder_use_after_reborrow_still_rejects() {
     // ب is read again after `ب2` borrowed the same place: the two borrows
     // overlap. The forward walk cannot see that use yet; the scope-exit
     // re-judgement must.
-    let src = foo(
-        "    متغير ب = &متحرك س;\n    اطبع(*ب);\n    متغير ب2 = &متحرك س;\n    اطبع(*ب);",
-    );
+    let src =
+        foo("    متغير ب = &متحرك س;\n    اطبع(*ب);\n    متغير ب2 = &متحرك س;\n    اطبع(*ب);");
     let errs = legacy_errors(&src);
     assert!(
         has_conflict(&errs),

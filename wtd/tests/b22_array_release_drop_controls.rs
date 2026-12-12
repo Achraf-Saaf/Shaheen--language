@@ -60,6 +60,14 @@ const NESTED_RELEASE: &str = r#"دالة رئيسية() -> عدد {
 }
 "#;
 
+const NESTED_ALIAS_RELEASE: &str = r#"دالة رئيسية() -> عدد {
+    متغير م: مصفوفة<مصفوفة<نص>> = [["أ"], ["ب"]]
+    متغير ن = م
+    مصفوفة_حرر(ن)
+    أرجع 0
+}
+"#;
+
 const PUSH_RELEASE: &str = r#"دالة رئيسية() -> عدد {
     متغير م: مصفوفة<مصفوفة<نص>> = []
     متغير صف = ["أ", "ب"]
@@ -144,7 +152,11 @@ impl Compilation {
 }
 
 fn route(arena: bool) -> &'static str {
-    if arena { "arena" } else { "legacy" }
+    if arena {
+        "arena"
+    } else {
+        "legacy"
+    }
 }
 
 fn compile(source: &str, name: &str, arena: bool, stop_at_ir: bool) -> Compilation {
@@ -168,7 +180,8 @@ fn compile(source: &str, name: &str, arena: bool, stop_at_ir: bool) -> Compilati
     let output = command.output().expect("run Shahin");
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    let ir = fs::read_to_string(dir.path().join("output.exe.ll")).unwrap_or_else(|_| stdout.clone());
+    let ir =
+        fs::read_to_string(dir.path().join("output.exe.ll")).unwrap_or_else(|_| stdout.clone());
     Compilation {
         dir,
         code: output.status.code().unwrap_or(-99),
@@ -228,16 +241,32 @@ fn assert_no_free_with_drop(ir: &str, arena: bool) {
 fn assert_recursive_release(ir: &str, arena: bool) {
     let body = main_body(ir);
     let drop = release_drop_body(ir);
-    assert!(drop.contains("call i64 @shahin_array_length("), "{}: no element sweep", route(arena));
-    assert!(drop.contains("call i8* @shahin_array_element_ptr("), "{}: no element access", route(arena));
-    assert!(drop.contains("call void @shahin_free("), "{}: no payload destruction", route(arena));
+    assert!(
+        drop.contains("call i64 @shahin_array_length("),
+        "{}: no element sweep",
+        route(arena)
+    );
+    assert!(
+        drop.contains("call i8* @shahin_array_element_ptr("),
+        "{}: no element access",
+        route(arena)
+    );
+    assert!(
+        drop.contains("call void @shahin_free("),
+        "{}: no payload destruction",
+        route(arena)
+    );
     let shallow = body
         .rfind("call void @shahin_array_free(")
         .expect("the existing shallow free must remain");
     let done = body
         .find("array_drop_done_")
         .expect("the recursive sweep must finish");
-    assert!(done < shallow, "{}: shallow free precedes deep destruction", route(arena));
+    assert!(
+        done < shallow,
+        "{}: shallow free precedes deep destruction",
+        route(arena)
+    );
     assert_no_free_with_drop(ir, arena);
 }
 
@@ -303,7 +332,11 @@ fn b22_02_empty_array_keeps_annotation_and_checks_null_before_length() {
         let length = body
             .find("call i64 @shahin_array_length(")
             .expect("the typed sweep still reads the length");
-        assert!(null_check < length, "{}: NULL guard must precede length", route(arena));
+        assert!(
+            null_check < length,
+            "{}: NULL guard must precede length",
+            route(arena)
+        );
         assert!(body[null_check..length].contains(", null"));
         assert!(body[null_check..length].contains("b22_release_skip_"));
         assert_recursive_release(&compiled.ir, arena);
@@ -312,21 +345,54 @@ fn b22_02_empty_array_keeps_annotation_and_checks_null_before_length() {
     // Addendum A1: no annotation means no guessed element type, and a known
     // but unsupported element type must fail closed rather than fall back to
     // the old shallow release.
-    let unannotated_legacy = compile(UNANNOTATED_EMPTY_RELEASE, "b22_02_unknown_legacy.sha", false, true);
+    let unannotated_legacy = compile(
+        UNANNOTATED_EMPTY_RELEASE,
+        "b22_02_unknown_legacy.sha",
+        false,
+        true,
+    );
     assert_accept(&unannotated_legacy, false, "C2 unannotated Legacy boundary");
     let body = main_body(&unannotated_legacy.ir);
     assert!(!body.contains("b22_release_"));
     assert!(!body.contains("shahin_array_length("));
     assert_eq!(body.matches("call void @shahin_array_free(").count(), 1);
 
-    let unannotated_arena = compile(UNANNOTATED_EMPTY_RELEASE, "b22_02_unknown_arena.sha", true, false);
-    assert!(!unannotated_arena.artifact().exists(), "Arena must not guess an empty-array element type: {}", unannotated_arena.text);
-    assert!(unannotated_arena.text.contains("B22:"), "Arena empty Unknown must fail closed: {}", unannotated_arena.text);
+    let unannotated_arena = compile(
+        UNANNOTATED_EMPTY_RELEASE,
+        "b22_02_unknown_arena.sha",
+        true,
+        false,
+    );
+    assert!(
+        !unannotated_arena.artifact().exists(),
+        "Arena must not guess an empty-array element type: {}",
+        unannotated_arena.text
+    );
+    assert!(
+        unannotated_arena.text.contains("B22:"),
+        "Arena empty Unknown must fail closed: {}",
+        unannotated_arena.text
+    );
 
     for arena in [false, true] {
-        let compiled = compile(UNSUPPORTED_EMPTY_RELEASE, "b22_02_optional.sha", arena, false);
-        assert!(!compiled.artifact().exists(), "{}: unsupported release emitted an artifact: {}", route(arena), compiled.text);
-        assert!(compiled.text.contains("B22:"), "{}: missing controlled B22 refusal: {}", route(arena), compiled.text);
+        let compiled = compile(
+            UNSUPPORTED_EMPTY_RELEASE,
+            "b22_02_optional.sha",
+            arena,
+            false,
+        );
+        assert!(
+            !compiled.artifact().exists(),
+            "{}: unsupported release emitted an artifact: {}",
+            route(arena),
+            compiled.text
+        );
+        assert!(
+            compiled.text.contains("B22:"),
+            "{}: missing controlled B22 refusal: {}",
+            route(arena),
+            compiled.text
+        );
     }
 }
 
@@ -385,7 +451,35 @@ fn b22_05_nested_literal_recursively_destroys_both_rows_on_legacy() {
     );
 
     let arena = compile(NESTED_RELEASE, "b22_05_arena.sha", true, false);
-    assert!(!arena.artifact().exists(), "C5 must not claim Arena nested-literal support: {}", arena.text);
+    assert!(
+        !arena.artifact().exists(),
+        "C5 must not claim Arena nested-literal support: {}",
+        arena.text
+    );
+    // Measured 2026-12-11: Arena refuses this shape at the literal-destination
+    // boundary before release lowering runs, so the stable capability-gap tag
+    // is `AO-ARENA-ARRAY-LITERAL-DESTINATION` (the previous
+    // `AO-ARENA-NESTED-ARRAY-RELEASE-UNSUPPORTED-01` guard no longer exists in
+    // the shipping binary). The fail-closed property being pinned is unchanged:
+    // no artifact, and the refusal names the lowering gap.
+    assert!(
+        arena.text.contains("AO-ARENA-ARRAY-LITERAL-DESTINATION"),
+        "C5: Arena must explain the exact lowering capability gap: {}",
+        arena.text
+    );
+
+    // A local alias must not erase the nested-literal origin and bypass C5.
+    let alias = compile(NESTED_ALIAS_RELEASE, "b22_05_alias_arena.sha", true, false);
+    assert!(
+        !alias.artifact().exists(),
+        "C5: alias must not bypass the Arena nested-literal release guard: {}",
+        alias.text
+    );
+    assert!(
+        alias.text.contains("AO-ARENA-ARRAY-LITERAL-DESTINATION"),
+        "C5: alias refusal must retain the stable capability-gap tag: {}",
+        alias.text
+    );
 }
 
 #[test]
@@ -477,7 +571,11 @@ fn b22_08_projected_release_remains_an_evidence_gap_with_no_artifact() {
         "Legacy projected release must be Unavailable (actual={}): {}",
         legacy.code, legacy.text
     );
-    assert!(legacy.text.contains("verdict=Unavailable"), "{}", legacy.text);
+    assert!(
+        legacy.text.contains("verdict=Unavailable"),
+        "{}",
+        legacy.text
+    );
     assert!(
         legacy.text.contains("OGA-ELEMENT-EVIDENCE-GAP"),
         "C8 must retain the measured source-level gap, not relabel it: {}",
@@ -510,8 +608,7 @@ fn b22_08_projected_release_remains_an_evidence_gap_with_no_artifact() {
     let moved = release_only_function(Operand::Move(ty, Place::local_only(0)));
 
     for (label, mir) in [("projected", projected), ("move", moved)] {
-        let report = OwnershipForward::new(b22_gate_input())
-            .evaluate(std::slice::from_ref(&mir));
+        let report = OwnershipForward::new(b22_gate_input()).evaluate(std::slice::from_ref(&mir));
         let obligation = report
             .obligations
             .iter()
@@ -524,14 +621,17 @@ fn b22_08_projected_release_remains_an_evidence_gap_with_no_artifact() {
             obligation.reason
         );
         assert!(
-            report.diagnostics.iter().any(|item| item.code == OGA_RELEASE_UNMODELED),
+            report
+                .diagnostics
+                .iter()
+                .any(|item| item.code == OGA_RELEASE_UNMODELED),
             "C8: the {label} shape must name OGA-RELEASE-UNMODELED: {:?}",
             report.diagnostics
         );
         assert!(
-            obligation.reason.contains(
-                "release candidates=1 validated=0 unavailable=1 violations=0"
-            ),
+            obligation
+                .reason
+                .contains("release candidates=1 validated=0 unavailable=1 violations=0"),
             "C8: the {label} release counters changed: {}",
             obligation.reason
         );
@@ -546,10 +646,25 @@ fn b22_09_use_after_release_and_double_release_remain_rejected() {
     ] {
         for arena in [false, true] {
             let compiled = compile(source, name, arena, false);
-            assert_eq!(compiled.code, 1, "{} {}: {}", name, route(arena), compiled.text);
-            assert!(compiled.text.contains("verdict=Reject"), "{}", compiled.text);
+            assert_eq!(
+                compiled.code,
+                1,
+                "{} {}: {}",
+                name,
+                route(arena),
+                compiled.text
+            );
+            assert!(
+                compiled.text.contains("verdict=Reject"),
+                "{}",
+                compiled.text
+            );
             assert!(compiled.text.contains("OGA-UAM-USE"), "{}", compiled.text);
-            assert!(!compiled.artifact().exists(), "{} emitted an artifact", name);
+            assert!(
+                !compiled.artifact().exists(),
+                "{} emitted an artifact",
+                name
+            );
         }
     }
 }
@@ -561,9 +676,14 @@ fn b22_10_no_free_with_drop_and_canonical_release_counters_are_unchanged() {
             let compiled = compile(source, "b22_10.sha", arena, true);
             assert_accept(&compiled, arena, "C10");
             assert_no_free_with_drop(&compiled.ir, arena);
-            assert!(compiled.text.contains(
-                "release candidates=1 validated=1 unavailable=0 violations=0"
-            ), "{}: canonical release counters changed: {}", route(arena), compiled.text);
+            assert!(
+                compiled
+                    .text
+                    .contains("release candidates=1 validated=1 unavailable=0 violations=0"),
+                "{}: canonical release counters changed: {}",
+                route(arena),
+                compiled.text
+            );
         }
     }
 }
@@ -656,13 +776,25 @@ int main(void) {
                 .current_dir(work)
                 .output()
                 .expect("run allocation witness");
-            assert!(measured.status.success(), "runtime {name} {} failed", route(arena));
+            assert!(
+                measured.status.success(),
+                "runtime {name} {} failed",
+                route(arena)
+            );
             let stdout = String::from_utf8_lossy(&measured.stdout).replace("\r\n", "\n");
             let expected = "MEM before=0 result=0 after=0\n";
             if *name == "push_then_read_original" {
-                assert!(stdout.starts_with(&format!("أ\n{expected}")), "runtime {name}: {stdout}");
+                assert!(
+                    stdout.starts_with(&format!("أ\n{expected}")),
+                    "runtime {name}: {stdout}"
+                );
             } else {
-                assert_eq!(stdout, expected, "runtime {name} {}: {stdout}", route(arena));
+                assert_eq!(
+                    stdout,
+                    expected,
+                    "runtime {name} {}: {stdout}",
+                    route(arena)
+                );
             }
             println!("B22 runtime {name} {}: {}", route(arena), stdout.trim());
         }

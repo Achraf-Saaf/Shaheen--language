@@ -43,10 +43,16 @@ fn tid() -> CompilerTypeId {
     make_compiler_type_id(0)
 }
 fn place(local: usize) -> Place {
-    Place::Local { local, projection: vec![] }
+    Place::Local {
+        local,
+        projection: vec![],
+    }
 }
 fn proj(local: usize, path: &[Projection]) -> Place {
-    Place::Local { local, projection: path.to_vec() }
+    Place::Local {
+        local,
+        projection: path.to_vec(),
+    }
 }
 fn copy(local: usize) -> Operand {
     Operand::Copy(tid(), place(local))
@@ -72,10 +78,20 @@ fn call(symbol: &str, args: Vec<Operand>, dest: Place, target: usize) -> Termina
     }
 }
 fn array_new(container: usize, length: i64, target: usize) -> Terminator {
-    call("shahin_array_new", vec![int(length)], place(container), target)
+    call(
+        "shahin_array_new",
+        vec![int(length)],
+        place(container),
+        target,
+    )
 }
 fn element_box(container: Operand, index: Operand, handle: usize, target: usize) -> Terminator {
-    call("shahin_array_element_box", vec![container, index], place(handle), target)
+    call(
+        "shahin_array_element_box",
+        vec![container, index],
+        place(handle),
+        target,
+    )
 }
 fn ret() -> Terminator {
     Terminator::Return { value: None }
@@ -95,7 +111,12 @@ fn new_fn(locals: usize, blocks: usize) -> MirFunction {
     mir
 }
 
-fn fact(path: Vec<Projection>, index: i64, block: usize, statement: usize) -> ProjectedFieldStoreFact {
+fn fact(
+    path: Vec<Projection>,
+    index: i64,
+    block: usize,
+    statement: usize,
+) -> ProjectedFieldStoreFact {
     ProjectedFieldStoreFact {
         producer_symbol: "shahin_array_element_box".into(),
         container: copy(0),
@@ -123,7 +144,10 @@ fn input() -> OwnershipInput {
         node_type_ids: None,
         spans: None,
         canonical: Some(CanonicalBorrowTable::default()),
-        canonical_move: Some(CanonicalMoveTable { materialized: true, ..Default::default() }),
+        canonical_move: Some(CanonicalMoveTable {
+            materialized: true,
+            ..Default::default()
+        }),
     }
 }
 
@@ -140,7 +164,10 @@ fn elem(report: &GateReport) -> &ObligationVerdict {
 }
 
 fn f2(reason: &str, key: &str) -> usize {
-    let tail = reason.split("form2 ").nth(1).unwrap_or_else(|| panic!("no form2 section: {reason}"));
+    let tail = reason
+        .split("form2 ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no form2 section: {reason}"));
     for tok in tail.split_whitespace() {
         if let Some(v) = tok.strip_prefix(&format!("{key}=")) {
             return v.parse().unwrap_or_else(|_| panic!("bad counter {tok}"));
@@ -157,15 +184,25 @@ fn assert_counters_honest(reason: &str) {
     let violations = f2(reason, "violations");
     let vacates = f2(reason, "vacates");
     assert_eq!(
-        checked, validated + unavailable + violations,
+        checked,
+        validated + unavailable + violations,
         "HB3F-7: checked must equal validated+unavailable+violations ({reason})"
     );
-    assert!(checked <= candidates, "HB3F-7: checked <= candidates ({reason})");
-    assert!(vacates <= validated, "HB3F-7: vacates <= validated ({reason})");
+    assert!(
+        checked <= candidates,
+        "HB3F-7: checked <= candidates ({reason})"
+    );
+    assert!(
+        vacates <= validated,
+        "HB3F-7: vacates <= validated ({reason})"
+    );
 }
 
 fn diag_contains(report: &GateReport, code: &str, needle: &str) -> bool {
-    report.diagnostics.iter().any(|d| d.code == code && d.message.contains(needle))
+    report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == code && d.message.contains(needle))
 }
 
 // Skeleton: array_new(len, local0) -> element_box(local0, 0) -> handle2
@@ -181,7 +218,8 @@ fn skeleton(length: i64) -> MirFunction {
 fn with_store(path: &[Projection], mut mir: MirFunction) -> MirFunction {
     mir.blocks[3].instructions.push(write(path, 1));
     mir.blocks[3].terminator = ret();
-    mir.projected_field_store_facts.push(fact(path.to_vec(), 0, 3, 0));
+    mir.projected_field_store_facts
+        .push(fact(path.to_vec(), 0, 3, 0));
     mir
 }
 
@@ -196,7 +234,12 @@ fn with_effect(length: i64, symbol: &str, args: Vec<Operand>) -> MirFunction {
 fn assert_stable(symbol: &str, length: i64, args: Vec<Operand>) {
     let report = evaluate(&with_effect(length, symbol, args));
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Satisfied, "{symbol}: {}", e.reason);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Satisfied,
+        "{symbol}: {}",
+        e.reason
+    );
     assert_eq!(f2(&e.reason, "candidates"), 1, "{symbol}");
     assert_eq!(f2(&e.reason, "checked"), 1, "{symbol}");
     assert_eq!(f2(&e.reason, "validated"), 1, "{symbol}");
@@ -206,7 +249,10 @@ fn assert_stable(symbol: &str, length: i64, args: Vec<Operand>) {
     assert_counters_honest(&e.reason);
     assert_eq!(report.verdict, GateVerdict::Accept, "{symbol}");
     assert!(
-        !report.diagnostics.iter().any(|d| d.code == OGA_ELEMENT_EVIDENCE_GAP),
+        !report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == OGA_ELEMENT_EVIDENCE_GAP),
         "{symbol}: a proven-stable growth must raise no gap: {:?}",
         report.diagnostics
     );
@@ -215,11 +261,20 @@ fn assert_stable(symbol: &str, length: i64, args: Vec<Operand>) {
 fn assert_unavailable(symbol: &str, args: Vec<Operand>) {
     let report = evaluate(&with_effect(2, symbol, args));
     let e = elem(&report);
-    assert_eq!(e.status, ObligationStatus::Unavailable, "{symbol}: {}", e.reason);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Unavailable,
+        "{symbol}: {}",
+        e.reason
+    );
     assert_eq!(f2(&e.reason, "validated"), 0, "{symbol}");
     assert_eq!(f2(&e.reason, "violations"), 0, "{symbol}");
     assert!(
-        diag_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "container-mutated-in-window"),
+        diag_contains(
+            &report,
+            OGA_ELEMENT_EVIDENCE_GAP,
+            "container-mutated-in-window"
+        ),
         "{symbol}: must stay fail-closed: {}",
         e.reason
     );

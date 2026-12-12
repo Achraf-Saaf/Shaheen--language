@@ -11,6 +11,7 @@
 #else
 #include <unistd.h>
 #include <sys/time.h>
+#include <pthread.h>
 #endif
 
 #define MAX_FILE_SIZE (10 * 1024 * 1024) // 10MB max file size
@@ -34,25 +35,70 @@ static MemoryBlock* memory_head = NULL;
 static int64_t next_allocation_id = 1;
 static int64_t total_allocated = 0;
 static int64_t total_freed = 0;
+void* shahin_realloc(void* ptr, int64_t size);
+
+/* Runtime synchronization primitives. The allocator lock protects every
+ * access to the allocation tracker. Lock order: file operations may acquire
+ * the result lock and/or allocator lock. Result and allocator locks are never
+ * held together; result release detaches under its lock, then frees afterward.
+ * Allocator code must never acquire a file/result lock. Never substitute a
+ * no-op lock on unsupported platforms. */
+#ifdef _WIN32
+static SRWLOCK shahin_memory_lock = SRWLOCK_INIT;
+static SRWLOCK shahin_file_lock = SRWLOCK_INIT;
+static SRWLOCK shahin_result_lock = SRWLOCK_INIT;
+static void shahin_memory_lock_acquire(void) { AcquireSRWLockExclusive(&shahin_memory_lock); }
+static void shahin_memory_lock_release(void) { ReleaseSRWLockExclusive(&shahin_memory_lock); }
+static void shahin_file_lock_acquire(void) { AcquireSRWLockExclusive(&shahin_file_lock); }
+static void shahin_file_lock_release(void) { ReleaseSRWLockExclusive(&shahin_file_lock); }
+static void shahin_result_lock_acquire(void) { AcquireSRWLockExclusive(&shahin_result_lock); }
+static void shahin_result_lock_release(void) { ReleaseSRWLockExclusive(&shahin_result_lock); }
+#else
+static pthread_mutex_t shahin_memory_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t shahin_file_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t shahin_result_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Never continue with tracker or registry state unlocked if a pthread
+ * primitive reports an error. POSIX build/link support is still a required
+ * platform validation item before this branch is considered qualified. */
+static void shahin_pthread_lock_or_abort(pthread_mutex_t* lock) {
+    if (pthread_mutex_lock(lock) != 0) abort();
+}
+static void shahin_pthread_unlock_or_abort(pthread_mutex_t* lock) {
+    if (pthread_mutex_unlock(lock) != 0) abort();
+}
+static void shahin_memory_lock_acquire(void) { shahin_pthread_lock_or_abort(&shahin_memory_lock); }
+static void shahin_memory_lock_release(void) { shahin_pthread_unlock_or_abort(&shahin_memory_lock); }
+static void shahin_file_lock_acquire(void) { shahin_pthread_lock_or_abort(&shahin_file_lock); }
+static void shahin_file_lock_release(void) { shahin_pthread_unlock_or_abort(&shahin_file_lock); }
+static void shahin_result_lock_acquire(void) { shahin_pthread_lock_or_abort(&shahin_result_lock); }
+static void shahin_result_lock_release(void) { shahin_pthread_unlock_or_abort(&shahin_result_lock); }
+#endif
 
 // Track allocations for debugging
 static void track_allocation(void* ptr, size_t size) {
     if (ptr == NULL) return;
-    
+    shahin_memory_lock_acquire();
     MemoryBlock* block = (MemoryBlock*)malloc(sizeof(MemoryBlock));
-    if (block == NULL) return;
-    
+    if (block == NULL) {
+        /* Returning an untracked allocation would break realloc/leak invariants.
+         * Fail-stop rather than silently handing out memory the tracker cannot own. */
+        fprintf(stderr, "Shahin runtime: allocation tracker metadata exhausted\n");
+        shahin_memory_lock_release();
+        abort();
+    }
     block->ptr = ptr;
     block->size = size;
     block->allocation_id = next_allocation_id++;
     block->next = memory_head;
     memory_head = block;
     total_allocated += size;
+    shahin_memory_lock_release();
 }
 
 static void untrack_allocation(void* ptr) {
     if (ptr == NULL) return;
-    
+    shahin_memory_lock_acquire();
     MemoryBlock** current = &memory_head;
     while (*current != NULL) {
         if ((*current)->ptr == ptr) {
@@ -60,10 +106,12 @@ static void untrack_allocation(void* ptr) {
             MemoryBlock* to_free = *current;
             *current = (*current)->next;
             free(to_free);
+            shahin_memory_lock_release();
             return;
         }
         current = &(*current)->next;
     }
+    shahin_memory_lock_release();
 }
 
 // --- Safety Checks ---
@@ -1180,14 +1228,26 @@ void* shahin_array_push(void* array, void* value) {
 
     ShahinArray* arr = (ShahinArray*)array;
     if (!shahin_array_is_well_formed(arr)
-        || arr->element_size != (int64_t)sizeof(void*)
         || arr->length == INT64_MAX) {
         fprintf(stderr, "Error: invalid array for owned element transfer\n");
         abort();
     }
 
+    const void* src;
+    int64_t elem_size;
+    if (arr->element_size == (int64_t)sizeof(void*)) {
+        // Pointer-sized elements: push the value pointer itself.
+        src = &value;
+        elem_size = (int64_t)sizeof(value);
+    } else {
+        // Non-pointer-sized (struct) elements: value points to the element
+        // data; copy element_size bytes from it.
+        src = value;
+        elem_size = arr->element_size;
+    }
+
     int64_t old_length = arr->length;
-    if (shahin_array_push_copy(array, &value, (int64_t)sizeof(value)) != array
+    if (shahin_array_push_copy(array, src, elem_size) != array
         || arr->length != old_length + 1) {
         // The ABI has no failure result; abort rather than let the caller
         // clear its source after a transfer that did not reach the array.
@@ -1405,10 +1465,14 @@ char* shahin_bool_to_string(int64_t value) {
 
 // Get memory statistics
 int64_t shahin_get_allocated_memory() {
-    return total_allocated - total_freed;
+    shahin_memory_lock_acquire();
+    int64_t current = total_allocated - total_freed;
+    shahin_memory_lock_release();
+    return current;
 }
 
 void shahin_print_memory_stats() {
+    shahin_memory_lock_acquire();
     fprintf(stderr, "\n=== Memory Statistics ===\n");
     fprintf(stderr, "Total Allocated: %lld bytes\n", (long long)total_allocated);
     fprintf(stderr, "Total Freed: %lld bytes\n", (long long)total_freed);
@@ -1423,10 +1487,12 @@ void shahin_print_memory_stats() {
     }
     fprintf(stderr, "Active Allocations: %d\n", count);
     fprintf(stderr, "========================\n\n");
+    shahin_memory_lock_release();
 }
 
 // Check for memory leaks at program exit
 void shahin_check_leaks() {
+    shahin_memory_lock_acquire();
     if (total_allocated != total_freed) {
         fprintf(stderr, "\n=== MEMORY LEAK DETECTED! ===\n");
         fprintf(stderr, "Lost memory: %lld bytes\n", (long long)(total_allocated - total_freed));
@@ -1445,14 +1511,21 @@ void shahin_check_leaks() {
         }
         fprintf(stderr, "============================\n\n");
     }
+    shahin_memory_lock_release();
 }
 
-// Initialize memory tracking (call at program start)
+// Initialize memory tracking (call at program start). Reinitialization is
+// ignored while any tracked allocation is live; this avoids orphaning blocks.
 void shahin_init_memory() {
+    shahin_memory_lock_acquire();
+    if (memory_head != NULL) {
+        shahin_memory_lock_release();
+        return;
+    }
     total_allocated = 0;
     total_freed = 0;
     next_allocation_id = 1;
-    memory_head = NULL;
+    shahin_memory_lock_release();
     
     // Register cleanup function
     atexit(shahin_check_leaks);
@@ -1523,7 +1596,7 @@ char* shahin_file_read(const char* filename) {
     // Check for empty file
     if (size == 0) {
         fclose(f);
-        char* empty = (char*)malloc(1);
+        char* empty = (char*)shahin_malloc(1);
         if (empty) empty[0] = '\0';
         return empty;
     }
@@ -1541,18 +1614,21 @@ char* shahin_file_read(const char* filename) {
         return NULL;
     }
     
-    char* buffer = (char*)malloc(alloc_size);
+    char* buffer = (char*)shahin_malloc((int64_t)alloc_size);
     if (!buffer) {
         fclose(f);
         return NULL;
     }
-    
+
     size_t bytes_read = fread(buffer, 1, (size_t)size, f);
-    if (bytes_read != (size_t)size) {
-        fprintf(stderr, "Warning: Partial read\n");
+    int read_failed = bytes_read != (size_t)size || ferror(f);
+    int close_failed = fclose(f) != 0;
+    if (read_failed || close_failed) {
+        /* Never publish a truncated buffer as a successful file read. */
+        shahin_free(buffer);
+        return NULL;
     }
     buffer[bytes_read] = '\0';
-    fclose(f);
     return buffer;
 }
 
@@ -1593,24 +1669,23 @@ int64_t shahin_file_size(const char* filename) {
 /* =====================================================================
  * SH-RUNTIME-SURFACE-GAP-01, slice 3 — the file half of the runtime.
  *
- * `src/stdlib/ملفات.sha` declares 23 externs and had no runtime symbol
- * for any of them except shahin_file_size; it is the only prelude family
- * that is 100% unimplemented. This block writes the missing half. Nothing
- * here is reachable from a program until a lowering row maps a language
- * name onto it — those rows live in the ownership team's files, and the
- * exact mapping is in docs/compiler/SH-FILES-RUNTIME-HANDOVER-01.md.
+ * `src/stdlib/ملفات.sha` declares 23 externs. Runtime implementations and
+ * compiler reachability are intentionally separate: only individually
+ * audited names may be mapped into the language ABI. The current enabled
+ * subset and its evidence are tracked in
+ * docs/compiler/SH-FILES-SAFE-QUERIES-01.md; pointer-result and opaque-handle
+ * entries remain quarantined until their ownership contracts are complete.
  *
- * Paths arrive as `نص`, i.e. UTF-8 bytes. On Windows the narrow CRT calls
- * go through the active code page, so an Arabic path silently misses the
- * file it names. Every call below therefore converts the UTF-8 path to
- * UTF-16 and uses the wide Win32 entry point; the narrow path is kept for
- * non-Windows builds and as the fallback when conversion fails.
+ * Paths arrive as `نص`, i.e. UTF-8 bytes. Windows paths are converted
+ * strictly to UTF-16 and use wide Win32/CRT entry points. Invalid UTF-8,
+ * conversion/allocation failure, or a failed wide operation is returned as
+ * failure; there is no active-code-page fallback. POSIX receives UTF-8 bytes
+ * directly as filesystem path bytes.
  *
- * Error convention (proposed, needs the owner's word — see the handover):
- *   _c layer        -> عدد:  0 success / -1 failure, byte counts otherwise
- *   high-level      -> مؤشر: NULL success, else a heap Arabic message that
- *                          ملف_حرر_نتيجة_نص (shahin_free) releases
- *   text results    -> مؤشر: heap NUL-terminated UTF-8, NULL when absent
+ * Return conventions are per-symbol, not inferred from source-level types:
+ *   audited _c status wrappers -> عدد: 0 success / -1 failure (or byte count)
+ *   pointer-result functions   -> individually audited; currently quarantined
+ *   opaque handle/result APIs  -> generation-checked int64 tokens; runtime-private
  * ===================================================================== */
 
 #ifdef _WIN32
@@ -1618,16 +1693,15 @@ int64_t shahin_file_size(const char* filename) {
 #include <wchar.h>
 #include <sys/stat.h>
 
-// UTF-8 path -> wide, then the wide CRT/Win32 call. Returns NULL only when
-// the conversion produced nothing usable, in which case callers fall back to
-// the narrow call rather than failing outright.
+// Strict UTF-8 -> UTF-16 conversion. Callers fail closed on conversion or
+// wide-API errors; never reinterpret the original bytes through the ACP.
 static wchar_t* shahin_utf8_to_wide(const char* s) {
     if (s == NULL || s[0] == '\0') return NULL;
-    int wlen = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, NULL, 0);
     if (wlen <= 0) return NULL;
     wchar_t* w = (wchar_t*)malloc((size_t)wlen * sizeof(wchar_t));
     if (w == NULL) return NULL;
-    if (MultiByteToWideChar(CP_UTF8, 0, s, -1, w, wlen) <= 0) {
+    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s, -1, w, wlen) <= 0) {
         free(w);
         return NULL;
     }
@@ -1635,48 +1709,45 @@ static wchar_t* shahin_utf8_to_wide(const char* s) {
 }
 
 static FILE* shahin_open_utf8(const char* path, const char* mode) {
+    if (path == NULL || mode == NULL) return NULL;
     wchar_t* wp = shahin_utf8_to_wide(path);
     wchar_t* wm = shahin_utf8_to_wide(mode);
-    FILE* f = NULL;
-    if (wp && wm) f = _wfopen(wp, wm);
-    if (wp) free(wp);
-    if (wm) free(wm);
-    if (f == NULL) f = fopen(path, mode);   /* narrow fallback, not a second guess */
+    if (wp == NULL || wm == NULL) {
+        if (wp) free(wp);
+        if (wm) free(wm);
+        return NULL;
+    }
+    FILE* f = _wfopen(wp, wm);
+    free(wp);
+    free(wm);
     return f;
 }
 
 static int64_t shahin_remove_utf8(const char* path) {
+    if (path == NULL || path[0] == '\0') return -1;
     wchar_t* wp = shahin_utf8_to_wide(path);
-    int r = -1;
-    if (wp) {
-        if (DeleteFileW(wp)) r = 0;
-        free(wp);
-    }
-    if (r != 0) r = remove(path);
+    if (wp == NULL) return -1;
+    int r = DeleteFileW(wp) ? 0 : -1;
+    free(wp);
     return r == 0 ? 0 : -1;
 }
 
 static int64_t shahin_mkdir_utf8(const char* path) {
+    if (path == NULL || path[0] == '\0') return -1;
     wchar_t* wp = shahin_utf8_to_wide(path);
-    int r = -1;
-    if (wp) { r = _wmkdir(wp); free(wp); }
-    if (r != 0) r = _mkdir(path);
+    if (wp == NULL) return -1;
+    int r = _wmkdir(wp);
+    free(wp);
     return r == 0 ? 0 : -1;
 }
 
 static int64_t shahin_is_dir_utf8(const char* path) {
+    if (path == NULL || path[0] == '\0') return 0;
     wchar_t* wp = shahin_utf8_to_wide(path);
-    int64_t found = 0;
-    if (wp) {
-        DWORD attr = GetFileAttributesW(wp);
-        found = (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
-        free(wp);
-    }
-    if (!found) {
-        struct stat st;
-        found = (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
-    }
-    return found;
+    if (wp == NULL) return 0;
+    DWORD attr = GetFileAttributesW(wp);
+    free(wp);
+    return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
 }
 #else
 #include <unistd.h>
@@ -1684,16 +1755,22 @@ static int64_t shahin_is_dir_utf8(const char* path) {
 #include <errno.h>
 
 static FILE* shahin_open_utf8(const char* path, const char* mode) {
+    if (path == NULL || path[0] == '\0' || mode == NULL || mode[0] == '\0') return NULL;
     return fopen(path, mode);
 }
 static int64_t shahin_remove_utf8(const char* path) {
-    return remove(path) == 0 ? 0 : -1;
+    if (path == NULL || path[0] == '\0') return -1;
+    return unlink(path) == 0 ? 0 : -1;
 }
 static int64_t shahin_mkdir_utf8(const char* path) {
+    if (path == NULL || path[0] == '\0') return -1;
     if (mkdir(path, 0755) == 0) return 0;
-    return errno == EEXIST ? 0 : -1;
+    if (errno != EEXIST) return -1;
+    struct stat st;
+    return (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 0 : -1;
 }
 static int64_t shahin_is_dir_utf8(const char* path) {
+    if (path == NULL || path[0] == '\0') return 0;
     struct stat st;
     return (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 1 : 0;
 }
@@ -1709,82 +1786,416 @@ static char* shahin_heap_text(const char* src, int64_t len) {
     return out;
 }
 
-// ملف_افتح(مسار: نص, وضع: عدد) -> مؤشر
-// `وضع` is the prelude's `وضع_الملف` enum: 0=قراءة 1=كتابة 2=إلحاق
-// 3=قراءة_كتابة. An unknown number is a failed open, not undefined behaviour.
-void* shahin_file_open(void* path, int64_t mode) {
+// Opaque integer tokens encode a slot index and generation. Zero is invalid;
+ // a released slot can be reused without making an old token valid again.
+#define SHAHIN_MAX_FILE_HANDLES 4096
+#define SHAHIN_TOKEN_INDEX_BITS 17
+#define SHAHIN_TOKEN_INDEX_MASK ((UINT64_C(1) << SHAHIN_TOKEN_INDEX_BITS) - 1)
+#define SHAHIN_TOKEN_MAX_GENERATION ((uint64_t)INT64_MAX >> SHAHIN_TOKEN_INDEX_BITS)
+
+static int64_t shahin_make_token(size_t index, uint64_t generation) {
+    return (int64_t)((generation << SHAHIN_TOKEN_INDEX_BITS) |
+                     ((uint64_t)index + 1));
+}
+
+static int shahin_decode_token(int64_t token, size_t slot_count,
+                               size_t* index_out, uint64_t* generation_out) {
+    if (token <= 0 || index_out == NULL || generation_out == NULL) return 0;
+    uint64_t raw = (uint64_t)token;
+    uint64_t encoded_index = raw & SHAHIN_TOKEN_INDEX_MASK;
+    uint64_t generation = raw >> SHAHIN_TOKEN_INDEX_BITS;
+    if (encoded_index == 0 || encoded_index > slot_count || generation == 0) return 0;
+    *index_out = (size_t)(encoded_index - 1);
+    *generation_out = generation;
+    return 1;
+}
+
+typedef struct ShahinFileHandleSlot {
+    FILE* stream;
+    uint64_t generation;
+    int active;
+} ShahinFileHandleSlot;
+
+static ShahinFileHandleSlot shahin_file_handles[SHAHIN_MAX_FILE_HANDLES];
+
+static int64_t shahin_file_register_handle(FILE* stream) {
+    if (stream == NULL) return 0;
+    shahin_file_lock_acquire();
+    for (size_t i = 0; i < SHAHIN_MAX_FILE_HANDLES; ++i) {
+        ShahinFileHandleSlot* slot = &shahin_file_handles[i];
+        if (!slot->active && slot->generation < SHAHIN_TOKEN_MAX_GENERATION) {
+            slot->generation++;
+            slot->stream = stream;
+            slot->active = 1;
+            int64_t token = shahin_make_token(i, slot->generation);
+            shahin_file_lock_release();
+            return token;
+        }
+    }
+    shahin_file_lock_release();
+    fclose(stream);
+    return 0;
+}
+
+static ShahinFileHandleSlot* shahin_file_find_handle(int64_t token) {
+    size_t index;
+    uint64_t generation;
+    if (!shahin_decode_token(token, SHAHIN_MAX_FILE_HANDLES, &index, &generation)) {
+        return NULL;
+    }
+    ShahinFileHandleSlot* slot = &shahin_file_handles[index];
+    return (slot->active && slot->generation == generation) ? slot : NULL;
+}
+
+static FILE* shahin_file_get_stream(int64_t handle) {
+    ShahinFileHandleSlot* slot = shahin_file_find_handle(handle);
+    return slot != NULL ? slot->stream : NULL;
+}
+// ملف_افتح(مسار: نص, وضع: عدد) -> عدد — generation-checked opaque token.
+// وضع is the prelude file-mode enum: 0=قراءة 1=كتابة 2=إلحاق 3=قراءة_كتابة.
+int64_t shahin_file_open(void* path, int64_t mode) {
     const char* p = (const char*)path;
-    if (p == NULL) return NULL;
+    if (p == NULL) return 0;
     const char* m;
     switch (mode) {
         case 0: m = "rb"; break;
         case 1: m = "wb"; break;
         case 2: m = "ab"; break;
         case 3: m = "r+b"; break;
-        default: return NULL;
+        default: return 0;
     }
-    return (void*)shahin_open_utf8(p, m);
+    return shahin_file_register_handle(shahin_open_utf8(p, m));
 }
 
-// _فتح_ملف_c(مسار: نص, وضع: نص) -> مؤشر — the C-level form: mode is the
-// fopen string itself, so nothing the enum cannot express stays unreachable.
-void* shahin_file_open_mode(void* path, void* mode) {
+// _فتح_ملف_c(مسار: نص, وضع: نص) -> عدد — generation-checked opaque token.
+int64_t shahin_file_open_mode(void* path, void* mode) {
     const char* p = (const char*)path;
     const char* m = (const char*)mode;
-    if (p == NULL || m == NULL) return NULL;
-    return (void*)shahin_open_utf8(p, m);
+    if (p == NULL || m == NULL) return 0;
+    return shahin_file_register_handle(shahin_open_utf8(p, m));
 }
 
-// _إغلاق_ملف_c(مقبض: مؤشر) -> عدد — 0 on success, -1 on a bad handle.
-// Closing NULL is success: the language has no other way to say "nothing open".
-int64_t shahin_file_close(void* handle) {
-    if (handle == NULL) return 0;
-    return fclose((FILE*)handle) == 0 ? 0 : -1;
+// _إغلاق_ملف_c(مقبض: عدد) -> عدد — consumes one valid generation token.
+int64_t shahin_file_close(int64_t handle) {
+    shahin_file_lock_acquire();
+    ShahinFileHandleSlot* slot = shahin_file_find_handle(handle);
+    if (slot == NULL || slot->stream == NULL) {
+        shahin_file_lock_release();
+        return -1;
+    }
+    FILE* stream = slot->stream;
+    slot->stream = NULL;
+    slot->active = 0;
+    int close_status = fclose(stream);
+    shahin_file_lock_release();
+    return close_status == 0 ? 0 : -1;
+}
+// Length-carrying byte results. Status: 0=success, 1=end-of-file; token 0 signals error.
+// The payload is binary data: embedded NUL and invalid UTF-8 are preserved.
+typedef struct ShahinFileReadResult {
+    int64_t status;
+    int64_t length;
+    unsigned char data[];
+} ShahinFileReadResult;
+
+/* Result handles use the same index+generation integer token scheme as file
+ * handles. Slots are reusable; a stale token cannot match a later generation. */
+#define SHAHIN_MAX_FILE_READ_RESULTS 65536
+typedef struct ShahinFileReadResultSlot {
+    ShahinFileReadResult* value;
+    uint64_t generation;
+    int active;
+} ShahinFileReadResultSlot;
+
+static ShahinFileReadResultSlot shahin_file_read_results[SHAHIN_MAX_FILE_READ_RESULTS];
+
+static ShahinFileReadResultSlot* shahin_file_find_read_result(int64_t token) {
+    size_t index;
+    uint64_t generation;
+    if (!shahin_decode_token(token, SHAHIN_MAX_FILE_READ_RESULTS,
+                             &index, &generation)) {
+        return NULL;
+    }
+    ShahinFileReadResultSlot* slot = &shahin_file_read_results[index];
+    return (slot->active && slot->generation == generation) ? slot : NULL;
 }
 
-// _اقرأ_سطر_c(مقبض: مؤشر) -> نص
+static int64_t shahin_file_register_read_result(ShahinFileReadResult* value) {
+    if (value == NULL) return 0;
+    shahin_result_lock_acquire();
+    for (size_t i = 0; i < SHAHIN_MAX_FILE_READ_RESULTS; ++i) {
+        ShahinFileReadResultSlot* slot = &shahin_file_read_results[i];
+        if (!slot->active && slot->generation < SHAHIN_TOKEN_MAX_GENERATION) {
+            slot->generation++;
+            slot->value = value;
+            slot->active = 1;
+            int64_t token = shahin_make_token(i, slot->generation);
+            shahin_result_lock_release();
+            return token;
+        }
+    }
+    shahin_result_lock_release();
+    return 0;
+}
+
+static ShahinFileReadResult* shahin_file_get_read_result_locked(int64_t token) {
+    ShahinFileReadResultSlot* slot = shahin_file_find_read_result(token);
+    return slot != NULL ? slot->value : NULL;
+}
+
+static ShahinFileReadResult* shahin_file_read_result_alloc(size_t capacity) {
+    if (capacity > MAX_FILE_SIZE
+        || capacity > (size_t)INT64_MAX - sizeof(ShahinFileReadResult)) return NULL;
+    return (ShahinFileReadResult*)shahin_malloc(
+        (int64_t)(sizeof(ShahinFileReadResult) + capacity));
+}
+
+/* File payloads have their own 10 MiB policy; the general string allocator
+ * intentionally keeps its tighter 1 MiB bound. Keep tracker metadata and the
+ * realloc pointer update under the allocator lock, exactly as shahin_realloc. */
+static ShahinFileReadResult* shahin_file_read_result_grow(
+    ShahinFileReadResult* result, size_t capacity) {
+    if (result == NULL || capacity > MAX_FILE_SIZE
+        || capacity > (size_t)INT64_MAX - sizeof(*result)) return NULL;
+    int64_t new_size = (int64_t)(sizeof(*result) + capacity);
+    shahin_memory_lock_acquire();
+    MemoryBlock* block = memory_head;
+    while (block != NULL && block->ptr != result) block = block->next;
+    if (block == NULL) {
+        shahin_memory_lock_release();
+        return NULL;
+    }
+    size_t old_size = block->size;
+    void* moved = realloc(result, (size_t)new_size);
+    if (moved == NULL) {
+        shahin_memory_lock_release();
+        return NULL;
+    }
+    block->ptr = moved;
+    block->size = (size_t)new_size;
+    total_allocated += new_size - (int64_t)old_size;
+    shahin_memory_lock_release();
+    return (ShahinFileReadResult*)moved;
+}
+
+// Consume one result generation. Forged, stale, and repeated tokens are inert.
+void shahin_file_read_result_free(int64_t token) {
+    if (token == 0) return;
+    shahin_result_lock_acquire();
+    ShahinFileReadResultSlot* slot = shahin_file_find_read_result(token);
+    if (slot == NULL || slot->value == NULL) {
+        shahin_result_lock_release();
+        return;
+    }
+    ShahinFileReadResult* value = slot->value;
+    slot->value = NULL;
+    slot->active = 0;
+    shahin_result_lock_release();
+    shahin_free(value);
+}
+
+int64_t shahin_file_read_result_status(int64_t token) {
+    shahin_result_lock_acquire();
+    ShahinFileReadResult* value = shahin_file_get_read_result_locked(token);
+    int64_t status = value != NULL ? value->status : -1;
+    shahin_result_lock_release();
+    return status;
+}
+
+int64_t shahin_file_read_result_length(int64_t token) {
+    shahin_result_lock_acquire();
+    ShahinFileReadResult* value = shahin_file_get_read_result_locked(token);
+    int64_t length = value != NULL ? value->length : -1;
+    shahin_result_lock_release();
+    return length;
+}
+
+// Atomically snapshot status and length for callers that share a token.
+int64_t shahin_file_read_result_info(int64_t token, int64_t* status_out,
+                                     int64_t* length_out) {
+    if (status_out == NULL || length_out == NULL) return -1;
+    shahin_result_lock_acquire();
+    ShahinFileReadResult* value = shahin_file_get_read_result_locked(token);
+    if (value == NULL) {
+        shahin_result_lock_release();
+        return -1;
+    }
+    *status_out = value->status;
+    *length_out = value->length;
+    shahin_result_lock_release();
+    return 0;
+}
+
+// Copy a bounded byte range while holding the registry lock. This prevents
+// concurrent release from invalidating the payload during the copy.
+int64_t shahin_file_read_result_copy(int64_t token, int64_t offset,
+                                     void* destination, int64_t length) {
+    if (offset < 0 || length < 0 || (length > 0 && destination == NULL)) return -1;
+    shahin_result_lock_acquire();
+    ShahinFileReadResult* value = shahin_file_get_read_result_locked(token);
+    if (value == NULL || offset > value->length ||
+        length > value->length - offset) {
+        shahin_result_lock_release();
+        return -1;
+    }
+    if (length > 0) {
+        memcpy(destination, value->data + (size_t)offset, (size_t)length);
+    }
+    shahin_result_lock_release();
+    return length;
+}
+
+int64_t shahin_file_read_line_result(int64_t handle) {
+    shahin_file_lock_acquire();
+    FILE* f = shahin_file_get_stream(handle);
+    if (f == NULL) { shahin_file_lock_release(); return 0; }
+    size_t cap = 128, len = 0;
+    ShahinFileReadResult* result = shahin_file_read_result_alloc(cap);
+    if (result == NULL) { shahin_file_lock_release(); return 0; }
+    int c;
+    while ((c = fgetc(f)) != EOF) {
+        if (c == '\n') break;
+        if (len == cap) {
+            if (cap >= MAX_FILE_SIZE) {
+                shahin_free(result); shahin_file_lock_release(); return 0;
+            }
+            size_t next = cap * 2;
+            if (next > MAX_FILE_SIZE) next = MAX_FILE_SIZE;
+            ShahinFileReadResult* grown = shahin_file_read_result_grow(result, next);
+            if (grown == NULL) {
+                shahin_free(result); shahin_file_lock_release(); return 0;
+            }
+            result = grown;
+            cap = next;
+        }
+        result->data[len++] = (unsigned char)c;
+    }
+    if (c == EOF && ferror(f)) {
+        shahin_free(result);
+        shahin_file_lock_release();
+        return 0;
+    }
+    if (c == EOF && len == 0) {
+        result->status = 1;
+        result->length = 0;
+    } else {
+        if (len > 0 && result->data[len - 1] == '\r') len--;
+        result->status = 0;
+        result->length = (int64_t)len;
+    }
+    int64_t token = shahin_file_register_read_result(result);
+    if (token == 0) shahin_free(result);
+    shahin_file_lock_release();
+    return token;
+}
+
+int64_t shahin_file_read_all_result(void* path) {
+    const char* p = (const char*)path;
+    if (p == NULL) return 0;
+    FILE* f = shahin_open_utf8(p, "rb");
+    if (f == NULL) return 0;
+    size_t cap = 4096, len = 0;
+    ShahinFileReadResult* result = shahin_file_read_result_alloc(cap);
+    if (result == NULL) { fclose(f); return 0; }
+    for (;;) {
+        if (len == cap) {
+            if (cap >= MAX_FILE_SIZE) {
+                int extra = fgetc(f);
+                if (extra != EOF || ferror(f)) {
+                    shahin_free(result); fclose(f); return 0;
+                }
+                break;
+            }
+            size_t next = cap * 2;
+            if (next > MAX_FILE_SIZE) next = MAX_FILE_SIZE;
+            ShahinFileReadResult* grown = shahin_file_read_result_grow(result, next);
+            if (grown == NULL) {
+                shahin_free(result); fclose(f); return 0;
+            }
+            result = grown;
+            cap = next;
+        }
+        size_t got = fread(result->data + len, 1, cap - len, f);
+        len += got;
+        if (got == 0) break;
+    }
+    int failed = ferror(f);
+    int close_failed = fclose(f) != 0;
+    if (failed || close_failed) {
+        shahin_free(result);
+        return 0;
+    }
+    result->status = 0;
+    result->length = (int64_t)len;
+    int64_t token = shahin_file_register_read_result(result);
+    if (token == 0) shahin_free(result);
+    return token;
+}
+// _اقرأ_سطر_c(مقبض: عدد) -> نص
 // Heap line with the terminator stripped; NULL at end of input or on error.
 // A blank line is "" and not NULL, so the caller can tell the two apart.
-char* shahin_file_read_line(void* handle) {
-    FILE* f = (FILE*)handle;
-    if (f == NULL) return NULL;
+char* shahin_file_read_line(int64_t handle) {
+    shahin_file_lock_acquire();
+    FILE* f = shahin_file_get_stream(handle);
+    if (f == NULL) { shahin_file_lock_release(); return NULL; }
     size_t cap = 128, len = 0;
     char* buf = (char*)shahin_malloc(cap);
-    if (buf == NULL) return NULL;
+    if (buf == NULL) { shahin_file_lock_release(); return NULL; }
     int c;
     while ((c = fgetc(f)) != EOF) {
         if (c == '\n') break;
         if (len + 1 >= cap) {
+            /* Text allocations, including the trailing NUL, are capped at 1 MiB. */
+            if (cap >= (size_t)MAX_STRING_LENGTH) {
+                shahin_free(buf);
+                shahin_file_lock_release();
+                return NULL;
+            }
             size_t next = cap * 2;
-            char* grown = (char*)realloc(buf, next);
-            if (grown == NULL) { shahin_free(buf); return NULL; }
+            if (next > (size_t)MAX_STRING_LENGTH) next = (size_t)MAX_STRING_LENGTH;
+            char* grown = (char*)shahin_realloc(buf, (int64_t)next);
+            if (grown == NULL) { shahin_free(buf); shahin_file_lock_release(); return NULL; }
             buf = grown; cap = next;
         }
         buf[len++] = (char)c;
     }
-    if (c == EOF && len == 0) { shahin_free(buf); return NULL; }
+    if (c == EOF && ferror(f)) { shahin_free(buf); shahin_file_lock_release(); return NULL; }
+    if (c == EOF && len == 0) { shahin_free(buf); shahin_file_lock_release(); return NULL; }
     while (len > 0 && buf[len - 1] == '\r') len--;   /* CRLF in a binary handle */
     buf[len] = '\0';
+    shahin_file_lock_release();
     return buf;
 }
 
-// _اكتب_c(مقبض: مؤشر, بيانات: نص, طول: عدد) -> عدد
+// _اكتب_c(مقبض: عدد, بيانات: نص, طول: عدد) -> عدد
 // Writes exactly `طول` bytes (binary-safe; embedded NULs are data).
 // Returns the bytes actually written, or -1.
-int64_t shahin_file_write_handle(void* handle, void* data, int64_t len) {
-    FILE* f = (FILE*)handle;
+static int64_t shahin_file_write_stream(FILE* f, void* data, int64_t len) {
     if (f == NULL || data == NULL || len < 0) return -1;
     size_t written = fwrite((const char*)data, 1, (size_t)len, f);
     return (int64_t)written;
 }
 
+int64_t shahin_file_write_handle(int64_t handle, void* data, int64_t len) {
+    shahin_file_lock_acquire();
+    int64_t written = shahin_file_write_stream(shahin_file_get_stream(handle), data, len);
+    shahin_file_lock_release();
+    return written;
+}
+
 // _اكتب_كامل_c(مسار: نص, بيانات: نص, طول: عدد) -> عدد
 // Open, write `طول` bytes, close. Returns bytes written or -1.
 int64_t shahin_file_write_all_bytes(void* path, void* data, int64_t len) {
+    // Validate the complete request before opening with "wb"; otherwise an
+    // invalid buffer/length could truncate an existing file before failing.
+    if (path == NULL || data == NULL || len < 0) return -1;
     FILE* f = shahin_open_utf8((const char*)path, "wb");
     if (f == NULL) return -1;
-    int64_t written = shahin_file_write_handle(f, data, len);
-    fclose(f);
+    int64_t written = shahin_file_write_stream(f, data, len);
+    // A successful fwrite is not sufficient: buffered bytes may still fail
+    // during fclose/flush (for example, when the destination is full).
+    int close_status = fclose(f);
+    if (written < 0 || close_status != 0) return -1;
     return written;
 }
 
@@ -1800,18 +2211,39 @@ char* shahin_file_read_all(void* path) {
     char* buf = (char*)shahin_malloc(cap);
     if (buf == NULL) { fclose(f); return NULL; }
     for (;;) {
-        if (len + 4096 > cap) {
-            size_t next = cap * 2;
-            char* grown = (char*)realloc(buf, next);
-            if (grown == NULL) { shahin_free(buf); fclose(f); return NULL; }
-            buf = grown; cap = next;
+        /* A text result needs one byte for NUL inside the 1 MiB allocator cap. */
+        if (len == (size_t)MAX_STRING_LENGTH - 1) {
+            int extra = fgetc(f);
+            if (extra != EOF || ferror(f)) {
+                shahin_free(buf);
+                fclose(f);
+                return NULL;
+            }
+            break;
         }
-        size_t got = fread(buf + len, 1, 4096, f);
+        if (len + 1 >= cap) {
+            if (cap >= (size_t)MAX_STRING_LENGTH) {
+                shahin_free(buf);
+                fclose(f);
+                return NULL;
+            }
+            size_t next = cap * 2;
+            if (next > (size_t)MAX_STRING_LENGTH) next = (size_t)MAX_STRING_LENGTH;
+            char* grown = (char*)shahin_realloc(buf, (int64_t)next);
+            if (grown == NULL) { shahin_free(buf); fclose(f); return NULL; }
+            buf = grown;
+            cap = next;
+        }
+        size_t available = cap - len - 1;
+        size_t chunk = available < 4096 ? available : 4096;
+        size_t got = fread(buf + len, 1, chunk, f);
         len += got;
-        if (got < 4096) break;
+        if (got < chunk) {
+            if (ferror(f)) { shahin_free(buf); fclose(f); return NULL; }
+            break;
+        }
     }
-    if (ferror(f)) { shahin_free(buf); fclose(f); return NULL; }
-    fclose(f);
+    if (fclose(f) != 0) { shahin_free(buf); return NULL; }
     buf[len] = '\0';
     return buf;
 }
@@ -1886,8 +2318,9 @@ int64_t shahin_dir_exists_c(void* path) {
 // _أنشئ_مجلد_c(مسار: نص) -> عدد — recursive, 0 on success (already there too).
 int64_t shahin_dir_create_c(void* path) {
     void* err = shahin_dir_create(path);
+    int64_t status = err == NULL ? 0 : -1;
     if (err != NULL) shahin_free(err);
-    return err == NULL ? 0 : -1;
+    return status;
 }
 
 // _احذف_ملف_c(مسار: نص) -> عدد
@@ -1905,18 +2338,14 @@ int64_t shahin_file_exists_path(void* path) {
     if (p == NULL) return 0;
 #ifdef _WIN32
     wchar_t* wp = shahin_utf8_to_wide(p);
-    int64_t found = 0;
-    if (wp) {
-        DWORD attr = GetFileAttributesW(wp);
-        found = (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
-        free(wp);
-    }
-    if (found) return 1;
+    if (wp == NULL) return 0;
+    DWORD attr = GetFileAttributesW(wp);
+    free(wp);
+    return (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
+#else
+    struct stat st;
+    return (stat(p, &st) == 0 && S_ISREG(st.st_mode)) ? 1 : 0;
 #endif
-    FILE* f = shahin_open_utf8(p, "rb");
-    if (f == NULL) return 0;
-    fclose(f);
-    return 1;
 }
 
 // مسار_التشغيل_الحالي() -> مؤشر, and _احصل_مسار_حالي_c() -> نص.
@@ -2188,22 +2617,26 @@ void* shahin_realloc(void* ptr, int64_t size) {
     if (!check_size_safe(size)) {
         return NULL;
     }
+    shahin_memory_lock_acquire();
     MemoryBlock* block = memory_head;
     while (block != NULL && block->ptr != ptr) {
         block = block->next;
     }
     if (block == NULL) {
         // Not an allocation owned by this runtime; realloc would be undefined.
+        shahin_memory_lock_release();
         return NULL;
     }
     size_t old_size = block->size;
     void* new_ptr = realloc(ptr, (size_t)size);
     if (new_ptr == NULL) {
+        shahin_memory_lock_release();
         return NULL;
     }
     block->ptr = new_ptr;
     block->size = (size_t)size;
     total_allocated += (int64_t)size - (int64_t)old_size;
+    shahin_memory_lock_release();
     return new_ptr;
 }
 
@@ -2505,6 +2938,7 @@ void shahin_dict_free(shahin_dict_t* dict) {
 
 double shahin_math_sin(double x) { return sin(x); }
 double shahin_math_cos(double x) { return cos(x); }
+double shahin_math_acos(double x) { return acos(x); }
 double shahin_math_tan(double x) { return tan(x); }
 double shahin_math_sqrt(double x) { return sqrt(x); }
 double shahin_math_abs(double x) { return fabs(x); }
@@ -2512,6 +2946,20 @@ double shahin_math_pow(double base, double exp) { return pow(base, exp); }
 double shahin_math_round(double x) { return round(x); }
 double shahin_math_floor(double x) { return floor(x); }
 double shahin_math_ceil(double x) { return ceil(x); }
+
+/* B31: explicit integer exponent ABI and numeric constants/conversions. */
+double shahin_math_pow_int(double base, int64_t exp) {
+    return pow(base, (double)exp);
+}
+double shahin_math_pi(void) {
+    return 3.14159265358979323846;
+}
+double shahin_math_e(void) { return 2.71828182845904523536; }
+double shahin_i64_to_double(int64_t value) { return (double)value; }
+double shahin_i64_to_double_precise(int64_t value) { return (double)value; }
+double shahin_math_log_base(double x, int64_t base) {
+    return log(x) / log((double)base);
+}
 
 /* --- Math surface, SH-RUNTIME-SURFACE-GAP-01 (2026-11-03) ---
  * Runtime half only. Each entry names the prelude declaration it is the
@@ -2605,6 +3053,15 @@ int64_t shahin_random_int(int64_t min, int64_t max) {
     return min + (rand() % range);
 }
 
+/* B31: عشوائي_حرف() -> حرف. The zero-argument declaration has a total,
+ * deterministic alphabet contract: one lowercase ASCII letter. */
+int64_t shahin_random_char(void) {
+    if (!random_initialized) {
+        srand((unsigned int)time(NULL));
+        random_initialized = 1;
+    }
+    return (int64_t)('a' + (rand() % 26));
+}
 // --- Time Functions ---
 
 int64_t shahin_get_time_ms() {

@@ -51,7 +51,10 @@ const R1: &str = "DBLFREE-RELEASE-R1";
 fn release_block(id: usize, next: usize) -> BasicBlock {
     let mut b = BasicBlock::new(id);
     b.terminator = Terminator::Call {
-        func: Operand::Constant(make_compiler_type_id(0), Constant::String("shahin_free".into())),
+        func: Operand::Constant(
+            make_compiler_type_id(0),
+            Constant::String("shahin_free".into()),
+        ),
         args: vec![Operand::Copy(
             make_compiler_type_id(0),
             Place::local_only(0),
@@ -81,10 +84,18 @@ fn gate(blocks: Vec<BasicBlock>, entry: usize) -> shahin::ownership_gate::GateRe
     f.entry = entry;
     f.param_count = 1;
     f.pointer_params = vec![0];
-    f.add_local(make_compiler_type_id(0), Mutability::Mutable, Some("p".into()));
+    f.add_local(
+        make_compiler_type_id(0),
+        Mutability::Mutable,
+        Some("p".into()),
+    );
     let cfg = MirCfg::build(&f);
     assert_eq!(cfg.entry, entry, "fixture entry must be the CFG entry");
-    assert_eq!(cfg.reachable.len(), f.blocks.len(), "fixture must be fully reachable");
+    assert_eq!(
+        cfg.reachable.len(),
+        f.blocks.len(),
+        "fixture must be fully reachable"
+    );
 
     let mut props = TypePropertyMap::new();
     props.set(0, TypeProperties::copy_type());
@@ -232,7 +243,10 @@ fn entry_backedge_alloc_per_iteration_accepts() {
     };
     let mut free = BasicBlock::new(1);
     free.terminator = Terminator::Call {
-        func: Operand::Constant(make_compiler_type_id(0), Constant::String("shahin_free".into())),
+        func: Operand::Constant(
+            make_compiler_type_id(0),
+            Constant::String("shahin_free".into()),
+        ),
         args: vec![Operand::Copy(
             make_compiler_type_id(0),
             Place::local_only(1),
@@ -249,8 +263,16 @@ fn entry_backedge_alloc_per_iteration_accepts() {
     f.entry = 0;
     f.param_count = 1;
     f.pointer_params = vec![0];
-    f.add_local(make_compiler_type_id(0), Mutability::Mutable, Some("p".into()));
-    f.add_local(make_compiler_type_id(0), Mutability::Mutable, Some("h".into()));
+    f.add_local(
+        make_compiler_type_id(0),
+        Mutability::Mutable,
+        Some("p".into()),
+    );
+    f.add_local(
+        make_compiler_type_id(0),
+        Mutability::Mutable,
+        Some("h".into()),
+    );
     let mut props = TypePropertyMap::new();
     props.set(0, TypeProperties::copy_type());
     let input = OwnershipInput {
@@ -360,7 +382,10 @@ fn memoryssa_nonentry_phi_has_no_live_on_entry() {
             live_on_entry,
             ..
         } => {
-            assert_eq!(*live_on_entry, None, "nonentry phi must not claim a start path");
+            assert_eq!(
+                *live_on_entry, None,
+                "nonentry phi must not claim a start path"
+            );
             assert!(
                 incoming.iter().any(|(b, _)| *b == 0),
                 "the real entry edge must feed the phi: {incoming:?}"

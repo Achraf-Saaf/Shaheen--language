@@ -1047,8 +1047,7 @@ fn classify_outcome(
         .map(|section| section.label.clone())
         .collect();
 
-    let outcome = if !verdict_axis_match || old_terminal.is_failure() != new_terminal.is_failure()
-    {
+    let outcome = if !verdict_axis_match || old_terminal.is_failure() != new_terminal.is_failure() {
         ComparisonOutcome::VerdictDifference
     } else if old_terminal.is_failure() {
         ComparisonOutcome::BothFailedIdentically
@@ -1147,12 +1146,7 @@ impl ComparisonReport {
 
         for section in &self.sections {
             let status = if section.matched { "✅" } else { "❌" };
-            println!(
-                "{} {} [{}]:",
-                status,
-                section.label,
-                section.axis.as_str()
-            );
+            println!("{} {} [{}]:", status, section.label, section.axis.as_str());
             println!("   Old: {}", section.old_value);
             println!("   New: {}", section.new_value);
             for detail in &section.details {
@@ -1179,7 +1173,9 @@ impl ComparisonReport {
                     self.evidence_drift.join(", ")
                 );
                 println!("   The verdict axis (parser/semantic/terminal) agreed; the AST/MIR/IR");
-                println!("   representations differ by design during the migration. Runtime parity");
+                println!(
+                    "   representations differ by design during the migration. Runtime parity"
+                );
                 println!("   is the G3 sweep's job, not this harness's claim.");
             }
             ComparisonOutcome::BothFailedIdentically => {
@@ -1340,11 +1336,8 @@ mod tests {
 
     #[test]
     fn a_clean_backend_reaching_program_is_a_match() {
-        let (outcome, drift) = classify_outcome(
-            &clean_verdict_axis(),
-            TerminalStage::Ok,
-            TerminalStage::Ok,
-        );
+        let (outcome, drift) =
+            classify_outcome(&clean_verdict_axis(), TerminalStage::Ok, TerminalStage::Ok);
         assert_eq!(outcome, ComparisonOutcome::Match);
         assert!(drift.is_empty());
         assert!(outcome.is_success());

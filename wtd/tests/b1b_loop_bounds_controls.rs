@@ -25,8 +25,9 @@
 use std::collections::HashMap;
 
 use shahin::mir::{
-    BinaryOp, BorrowData, BorrowKind, BorrowOrigin, Constant, InlineAsmOperand, Instruction, Location,
-    MirFunction, Mutability, Operand, Place, ProjectedFieldStoreFact, Projection, Rvalue, Terminator,
+    BinaryOp, BorrowData, BorrowKind, BorrowOrigin, Constant, InlineAsmOperand, Instruction,
+    Location, MirFunction, Mutability, Operand, Place, ProjectedFieldStoreFact, Projection, Rvalue,
+    Terminator,
 };
 use shahin::ownership_gate::{
     CanonicalBorrowTable, CanonicalMoveTable, GateReport, GateVerdict, ObligationStatus,
@@ -40,7 +41,10 @@ fn tid() -> CompilerTypeId {
     make_compiler_type_id(0)
 }
 fn place(local: usize) -> Place {
-    Place::Local { local, projection: vec![] }
+    Place::Local {
+        local,
+        projection: vec![],
+    }
 }
 fn copy(local: usize) -> Operand {
     Operand::Copy(tid(), place(local))
@@ -59,14 +63,27 @@ fn call(symbol: &str, args: Vec<Operand>, dest: Place, target: usize) -> Termina
     }
 }
 fn array_new(container: usize, length: i64, target: usize) -> Terminator {
-    call("shahin_array_new", vec![int(length)], place(container), target)
+    call(
+        "shahin_array_new",
+        vec![int(length)],
+        place(container),
+        target,
+    )
 }
 fn element_box(container: Operand, index: Operand, handle: usize, target: usize) -> Terminator {
-    call("shahin_array_element_box", vec![container, index], place(handle), target)
+    call(
+        "shahin_array_element_box",
+        vec![container, index],
+        place(handle),
+        target,
+    )
 }
 fn store(handle: usize, field: u32, value: i64) -> Instruction {
     Instruction::Assign(
-        Place::Local { local: handle, projection: vec![Projection::Field(field)] },
+        Place::Local {
+            local: handle,
+            projection: vec![Projection::Field(field)],
+        },
         Rvalue::Use(tid(), int(value)),
     )
 }
@@ -103,7 +120,10 @@ fn fact() -> ProjectedFieldStoreFact {
         index: copy(COUNTER),
         handle_local: HANDLE,
         producer_block: 3,
-        location: Location { block: 4, statement: 0 },
+        location: Location {
+            block: 4,
+            statement: 0,
+        },
         field_path: vec![Projection::Field(1)],
         chain_note: None,
     }
@@ -136,10 +156,9 @@ fn loop_fixture() -> MirFunction {
     mir.blocks[3].terminator = element_box(copy(CONTAINER), copy(COUNTER), HANDLE, 4);
     mir.blocks[4].instructions.push(store(HANDLE, 1, 42));
     // Temp-mediated unit step, merged into the store block after the store.
-    mir.blocks[4].instructions.push(Instruction::Assign(
-        place(6),
-        Rvalue::Use(tid(), int(1)),
-    ));
+    mir.blocks[4]
+        .instructions
+        .push(Instruction::Assign(place(6), Rvalue::Use(tid(), int(1))));
     mir.blocks[4].instructions.push(Instruction::Assign(
         place(7),
         Rvalue::BinaryOp(tid(), BinaryOp::Add, copy(COUNTER), copy(6)),
@@ -172,7 +191,10 @@ fn input() -> OwnershipInput {
         node_type_ids: None,
         spans: None,
         canonical: Some(CanonicalBorrowTable::default()),
-        canonical_move: Some(CanonicalMoveTable { materialized: true, ..Default::default() }),
+        canonical_move: Some(CanonicalMoveTable {
+            materialized: true,
+            ..Default::default()
+        }),
     }
 }
 
@@ -189,7 +211,10 @@ fn elem(report: &GateReport) -> &ObligationVerdict {
 }
 
 fn f2(reason: &str, key: &str) -> usize {
-    let tail = reason.split("form2 ").nth(1).unwrap_or_else(|| panic!("no form2 section: {reason}"));
+    let tail = reason
+        .split("form2 ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no form2 section: {reason}"));
     for tok in tail.split_whitespace() {
         if let Some(v) = tok.strip_prefix(&format!("{key}=")) {
             return v.parse().unwrap_or_else(|_| panic!("bad counter {tok}"));
@@ -206,15 +231,25 @@ fn assert_counters_honest(reason: &str) {
     let violations = f2(reason, "violations");
     let vacates = f2(reason, "vacates");
     assert_eq!(
-        checked, validated + unavailable + violations,
+        checked,
+        validated + unavailable + violations,
         "HB1B-6: checked must equal validated+unavailable+violations ({reason})"
     );
-    assert!(checked <= candidates, "HB1B-6: checked <= candidates ({reason})");
-    assert!(vacates <= validated, "HB1B-6: vacates <= validated ({reason})");
+    assert!(
+        checked <= candidates,
+        "HB1B-6: checked <= candidates ({reason})"
+    );
+    assert!(
+        vacates <= validated,
+        "HB1B-6: vacates <= validated ({reason})"
+    );
 }
 
 fn diag_contains(report: &GateReport, code: &str, needle: &str) -> bool {
-    report.diagnostics.iter().any(|d| d.code == code && d.message.contains(needle))
+    report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == code && d.message.contains(needle))
 }
 
 fn assert_validated(report: &GateReport) {
@@ -232,7 +267,12 @@ fn assert_validated(report: &GateReport) {
 
 fn assert_unavailable(report: &GateReport, needle: &str, label: &str) {
     let e = elem(report);
-    assert_eq!(e.status, ObligationStatus::Unavailable, "{label}: {}", e.reason);
+    assert_eq!(
+        e.status,
+        ObligationStatus::Unavailable,
+        "{label}: {}",
+        e.reason
+    );
     assert_eq!(f2(&e.reason, "validated"), 0, "{label}");
     assert_eq!(f2(&e.reason, "violations"), 0, "{label}");
     assert_eq!(f2(&e.reason, "unavailable"), 1, "{label}");
@@ -242,7 +282,11 @@ fn assert_unavailable(report: &GateReport, needle: &str, label: &str) {
         report.diagnostics
     );
     assert_counters_honest(&e.reason);
-    assert_ne!(report.verdict, GateVerdict::Reject, "{label}: no counter-evidence claimed");
+    assert_ne!(
+        report.verdict,
+        GateVerdict::Reject,
+        "{label}: no counter-evidence claimed"
+    );
 }
 
 // ---- 1. `i <= 2` inside length 3 is proven and validated -------------------
@@ -280,11 +324,7 @@ fn b1b_03_bound_at_or_past_length_is_unavailable() {
 fn b1b_04_step_not_one_is_unavailable() {
     let mut mir = loop_fixture();
     mir.blocks[4].instructions[1] = Instruction::Assign(place(6), Rvalue::Use(tid(), int(2)));
-    assert_unavailable(
-        &evaluate(&mir),
-        "element index is not proven",
-        "4: step +2",
-    );
+    assert_unavailable(&evaluate(&mir), "element index is not proven", "4: step +2");
 
     // (b) the `+1` temp also has an Assign-less definition: a call before the
     // loop writes its result into the same local. The step is then not
@@ -409,7 +449,11 @@ fn b1b_07_counter_rewritten_between_guard_and_store_is_unavailable() {
 fn b1b_08_borrow_on_same_container_root_is_unavailable() {
     let borrow_place = Place::Local {
         local: CONTAINER,
-        projection: vec![Projection::ConstantIndex { offset: 1, min_length: 2, from_end: false }],
+        projection: vec![Projection::ConstantIndex {
+            offset: 1,
+            min_length: 2,
+            from_end: false,
+        }],
     };
     let mut mir = loop_fixture();
     mir.blocks[1].instructions.insert(
@@ -423,7 +467,10 @@ fn b1b_08_borrow_on_same_container_root_is_unavailable() {
         place: borrow_place,
         kind: BorrowKind::Shared,
         region: 0,
-        location: Location { block: 1, statement: 0 },
+        location: Location {
+            block: 1,
+            statement: 0,
+        },
         fact: None,
         origin: BorrowOrigin::ImplicitReceiver,
     });

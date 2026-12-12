@@ -87,7 +87,9 @@ fn reason_of(report: &str) -> &str {
 fn assert_partition(reason: &str) {
     let value = |key: &str| -> usize {
         let marker = format!("{key}=");
-        let start = reason.find(&marker).unwrap_or_else(|| panic!("{key} missing: {reason}"))
+        let start = reason
+            .find(&marker)
+            .unwrap_or_else(|| panic!("{key} missing: {reason}"))
             + marker.len();
         reason[start..]
             .chars()
@@ -119,7 +121,10 @@ fn b18_01_an_in_bounds_nested_store_is_proven_and_accepted() {
     let dir = tempfile::tempdir().expect("workspace");
     let src = workspace(dir.path(), "nested_in_bounds.sha", NESTED_IN_BOUNDS);
     let (report, artifact) = compile(&src, dir.path());
-    assert!(artifact.exists(), "the in-bounds nested store must build: {report}");
+    assert!(
+        artifact.exists(),
+        "the in-bounds nested store must build: {report}"
+    );
     assert!(report.contains("[GATE-REPORT] verdict=Accept"), "{report}");
     let reason = reason_of(&report);
     assert!(
@@ -146,7 +151,11 @@ const NESTED_OUTER_OUT_OF_BOUNDS: &str = r#"دالة رئيسية() -> عدد {
 #[test]
 fn b18_02_an_outer_out_of_bounds_store_is_rejected() {
     let dir = tempfile::tempdir().expect("workspace");
-    let src = workspace(dir.path(), "nested_outer_oob.sha", NESTED_OUTER_OUT_OF_BOUNDS);
+    let src = workspace(
+        dir.path(),
+        "nested_outer_oob.sha",
+        NESTED_OUTER_OUT_OF_BOUNDS,
+    );
     let (report, artifact) = compile(&src, dir.path());
     assert!(
         !artifact.exists(),
@@ -177,11 +186,13 @@ fn b18_03_an_unprovable_outer_index_is_reported_not_guessed() {
     let dir = tempfile::tempdir().expect("workspace");
     let src = workspace(dir.path(), "nested_dynamic_outer.sha", NESTED_DYNAMIC_OUTER);
     let (report, artifact) = compile(&src, dir.path());
-    assert!(artifact.exists(), "a dynamic outer index stays acceptable: {report}");
+    assert!(
+        artifact.exists(),
+        "a dynamic outer index stays acceptable: {report}"
+    );
     let reason = reason_of(&report);
     assert!(
-        reason.contains("nested candidates=1")
-            && reason.contains("outer-bound=unknown-seen=1"),
+        reason.contains("nested candidates=1") && reason.contains("outer-bound=unknown-seen=1"),
         "B18 (D52): the outer bound must be reported as unknown, with no fabricated OOB: {report}"
     );
     assert!(
@@ -217,15 +228,36 @@ fn call(symbol: &str, args: Vec<Operand>, destination: Option<Place>, target: us
 }
 
 fn array_new(local: usize, length: i64, target: usize) -> Terminator {
-    call("shahin_array_new", vec![int(length)], Some(place(local)), target)
+    call(
+        "shahin_array_new",
+        vec![int(length)],
+        Some(place(local)),
+        target,
+    )
 }
 
-fn accessor(symbol: &str, container: usize, index: Operand, handle: usize, target: usize) -> Terminator {
-    call(symbol, vec![copy(container), index], Some(place(handle)), target)
+fn accessor(
+    symbol: &str,
+    container: usize,
+    index: Operand,
+    handle: usize,
+    target: usize,
+) -> Terminator {
+    call(
+        symbol,
+        vec![copy(container), index],
+        Some(place(handle)),
+        target,
+    )
 }
 
 fn array_set(container: usize, index: Operand, target: usize) -> Terminator {
-    call("shahin_array_set", vec![copy(container), index, int(7)], None, target)
+    call(
+        "shahin_array_set",
+        vec![copy(container), index, int(7)],
+        None,
+        target,
+    )
 }
 
 fn goto(target: usize) -> Terminator {
@@ -301,7 +333,9 @@ fn assert_gap(report: &GateReport, reason: &str) {
         report.diagnostics
     );
     assert!(
-        obligation.reason.contains("nested candidates=1 proven=0 unavailable=1"),
+        obligation
+            .reason
+            .contains("nested candidates=1 proven=0 unavailable=1"),
         "B18: an unproven lineage must not earn the direct-store credit ({})",
         obligation.reason
     );
@@ -340,10 +374,9 @@ fn b18_05_a_box_is_not_an_array_lvalue() {
 #[test]
 fn b18_06_a_producer_in_one_branch_cannot_dominate_the_store() {
     let mut mir = new_fn(6, 5);
-    mir.blocks[0].instructions.push(Instruction::Assign(
-        place(4),
-        Rvalue::Use(tid(), int(1)),
-    ));
+    mir.blocks[0]
+        .instructions
+        .push(Instruction::Assign(place(4), Rvalue::Use(tid(), int(1))));
     mir.blocks[0].terminator = Terminator::SwitchInt {
         discr: copy(4),
         targets: vec![(0, 1)],
@@ -380,10 +413,9 @@ fn borrow_fixture(borrowed_row: u64) -> MirFunction {
     mir.blocks[2].terminator = accessor("shahin_array_element_handle", 0, int(0), 1, 3);
     mir.blocks[3].terminator = array_set(1, int(0), 4);
     mir.blocks[4].terminator = goto(5);
-    mir.blocks[5].instructions.push(Instruction::Assign(
-        place(4),
-        Rvalue::Use(tid(), copy(3)),
-    ));
+    mir.blocks[5]
+        .instructions
+        .push(Instruction::Assign(place(4), Rvalue::Use(tid(), copy(3))));
     mir.blocks[5].terminator = ret();
     mir.borrows.push(BorrowData {
         place: Place::Local {
@@ -396,7 +428,10 @@ fn borrow_fixture(borrowed_row: u64) -> MirFunction {
         },
         kind: BorrowKind::Mutable,
         region: 0,
-        location: Location { block: 1, statement: 0 },
+        location: Location {
+            block: 1,
+            statement: 0,
+        },
         fact: None,
         origin: BorrowOrigin::Source,
     });
@@ -422,7 +457,13 @@ fn b18_07_a_live_borrow_of_the_stored_row_is_a_conflict() {
         "B18: the conflict must be named: {:?}",
         report.diagnostics
     );
-    assert!(obligation.reason.contains("nested candidates=1 proven=0 unavailable=0 violations=1"), "{}", obligation.reason);
+    assert!(
+        obligation
+            .reason
+            .contains("nested candidates=1 proven=0 unavailable=0 violations=1"),
+        "{}",
+        obligation.reason
+    );
     assert_partition(&obligation.reason);
 }
 
@@ -437,7 +478,9 @@ fn b18_08_a_known_different_row_is_disjoint() {
         obligation.reason
     );
     assert!(
-        obligation.reason.contains("nested candidates=1 proven=1 unavailable=0 violations=0"),
+        obligation
+            .reason
+            .contains("nested candidates=1 proven=1 unavailable=0 violations=0"),
         "{}",
         obligation.reason
     );

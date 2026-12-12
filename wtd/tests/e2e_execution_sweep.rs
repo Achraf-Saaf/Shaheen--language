@@ -112,10 +112,19 @@ const SMOKE_CELLS: &[(&str, &str)] = &[
     // (measured: 30 / -2 / 25 / -4 / 30,-2,25,-4). This supersedes the
     // arena-only capture test with a strictly stronger both-path guard.
     ("tests/m1_capstones/capstone1_opt_some_30.sha", "capstone1"),
-    ("tests/m1_capstones/capstone2_opt_none_minus2.sha", "capstone2"),
+    (
+        "tests/m1_capstones/capstone2_opt_none_minus2.sha",
+        "capstone2",
+    ),
     ("tests/m1_capstones/capstone3_res_ok_25.sha", "capstone3"),
-    ("tests/m1_capstones/capstone4_res_err_minus4.sha", "capstone4"),
-    ("tests/m1_capstones/capstone_e19_06_full.sha", "capstone_full"),
+    (
+        "tests/m1_capstones/capstone4_res_err_minus4.sha",
+        "capstone4",
+    ),
+    (
+        "tests/m1_capstones/capstone_e19_06_full.sha",
+        "capstone_full",
+    ),
 ];
 
 /// Wall-clock bound for one compiler invocation. The compiler runs `gcc` and `llc`

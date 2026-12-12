@@ -47,17 +47,14 @@ fn run(dir: &Path, source: &str) -> (String, i32) {
 /// the same text also appears as a per-unit bullet with no position of its own.
 fn position_after(log: &str, needle: &str) -> Option<String> {
     let lines: Vec<&str> = log.lines().collect();
-    let i = lines.iter().position(|l| {
-        (l.starts_with("[error") || l.starts_with("[warn")) && l.contains(needle)
-    })?;
+    let i = lines
+        .iter()
+        .position(|l| (l.starts_with("[error") || l.starts_with("[warn")) && l.contains(needle))?;
     for next in &lines[i + 1..] {
         if next.trim().is_empty() {
             continue;
         }
-        return next
-            .trim()
-            .strip_prefix("--> ")
-            .map(|s| s.to_string());
+        return next.trim().strip_prefix("--> ").map(|s| s.to_string());
     }
     None
 }
@@ -83,7 +80,10 @@ fn undefined_identifier_points_at_the_identifier() {
     let dir = tempfile::tempdir().expect("workspace");
     // `    أرجع ص;` — `ص` starts at byte column 14 (4 spaces + 8 bytes + space).
     let (log, rc) = run(dir.path(), "دالة ف() {\n    أرجع ص;\n}\n");
-    assert_ne!(rc, 0, "the undefined identifier must still be rejected: {log}");
+    assert_ne!(
+        rc, 0,
+        "the undefined identifier must still be rejected: {log}"
+    );
     let pos = position_after(&log, "المتغير 'ص' غير معرّف")
         .expect("E20001 must now name the identifier's own span");
     assert!(
@@ -96,7 +96,10 @@ fn undefined_identifier_points_at_the_identifier() {
 fn repeated_function_points_at_the_name_not_at_column_1() {
     let dir = tempfile::tempdir().expect("workspace");
     let (log, rc) = run(dir.path(), "دالة ف() {}\nدالة ف() {}\n");
-    assert_ne!(rc, 0, "the duplicate function must still be rejected: {log}");
+    assert_ne!(
+        rc, 0,
+        "the duplicate function must still be rejected: {log}"
+    );
     let pos = position_after(&log, "معرّفة مسبقاً").expect("E20002 carries a real site");
     assert!(
         pos.ends_with("program.sha:2:10"),

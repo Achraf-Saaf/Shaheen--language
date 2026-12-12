@@ -38,5 +38,9 @@ fn t5_option_inference() {
 #[test]
 fn t5_mixed_array_diagnostic_arabic() {
     let errs = shahin::check("متغير أ = [1, \"نص\"]; اطبع(أ);").unwrap_err();
-    assert!(errs.iter().any(|e| e.contains("تم العثور")), "expected Arabic diagnostic, got: {:?}", errs);
+    assert!(
+        errs.iter().any(|e| e.contains("تم العثور")),
+        "expected Arabic diagnostic, got: {:?}",
+        errs
+    );
 }

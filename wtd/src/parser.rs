@@ -784,7 +784,19 @@ impl<'a> Parser<'a> {
         // the next statement. A prefix-only operator on a LATER line can not be
         // a continuation of the previous line: it is a new statement whose
         // separator is missing.
-        if self.peek_token_line > expr_first_line && self.is_statement_start_after_expression() {
+        // CONTRACT-134 / E10005 boundary: an expression that ends at `}` is
+        // grammatically complete on its own (`إذا ... { }`, `بينما ... { }`,
+        // `طابق ... { }`, a bare block, a struct literal, or an assignment
+        // whose value ends at `}`). A `*`/`!`/`~` on a later line cannot be a
+        // continuation of a `}`, so it starts a NEW statement and needs no
+        // separator. Without this guard the self-host lexer (`compiler/lexer.sha`)
+        // is falsely rejected five times: `إذا ... { اكسر }` followed by
+        // `*س = س_تقديم;` is a measured false positive, not a swallowed store.
+        let ended_at_block = self.current_token_is(Token::RBrace);
+        if !ended_at_block
+            && self.peek_token_line > expr_first_line
+            && self.is_statement_start_after_expression()
+        {
             let (line, col, start_b, end_b) = (
                 self.peek_token_line,
                 self.peek_token_column,
@@ -1528,7 +1540,8 @@ impl<'a> Parser<'a> {
                     self.cur_token, self.token_pos
                 ));
                 None
-            }        };
+            }
+        };
 
         // Struct literals follow an identifier with {
         // But NOT if we are parsing a condition (where { starts the block)

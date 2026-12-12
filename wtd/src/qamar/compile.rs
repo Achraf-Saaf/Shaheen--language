@@ -29,11 +29,7 @@ fn create_build_temp(output_path: &str) -> Result<BuildTempDir, String> {
         .join(output_path);
     let parent = output.parent().unwrap_or_else(|| Path::new("."));
     let id = BUILD_TEMP_NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = parent.join(format!(
-        ".shahin-build-{}-{}",
-        std::process::id(),
-        id
-    ));
+    let path = parent.join(format!(".shahin-build-{}-{}", std::process::id(), id));
     std::fs::create_dir_all(&path).map_err(|e| {
         format!(
             "Failed to create build temp directory {}: {}",
@@ -479,7 +475,8 @@ pub fn format_undefined_report(findings: &[UndefinedRef]) -> String {
         .iter()
         .filter(|f| f.kind == UndefinedKind::NoDeclaration)
         .count();
-    let mut s = String::from("\n[تحذير ربط] تحليل أولي للرموز غير المعرَّفة (إخباري فقط، لا يوقف البناء):\n");
+    let mut s =
+        String::from("\n[تحذير ربط] تحليل أولي للرموز غير المعرَّفة (إخباري فقط، لا يوقف البناء):\n");
     for f in findings {
         let name = match &f.language_name {
             Some(n) => format!(" — الاسم المحتمل في المصدر: {n}"),
@@ -517,8 +514,7 @@ pub fn compile_to_exe(ir_code: &str, output_path: &str, optimize: bool) -> Resul
     // means no evidence, so nothing is printed rather than guessing. Never
     // fatal, and silent for a clean module.
     {
-        let runtime_c_path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/qamar/runtime.c");
+        let runtime_c_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/qamar/runtime.c");
         if let Ok(runtime_c) = std::fs::read_to_string(&runtime_c_path) {
             let findings = scan_undefined_references(ir_code, &runtime_c);
             let report = format_undefined_report(&findings);
@@ -984,7 +980,10 @@ define void @main() {
   ret void
 }
 "#;
-        assert_eq!(scan_undefined_references(ir, "int main(void){return 0;}"), Vec::new());
+        assert_eq!(
+            scan_undefined_references(ir, "int main(void){return 0;}"),
+            Vec::new()
+        );
     }
 
     /// Definitions in the module itself, including a local helper the compiler
@@ -1026,7 +1025,10 @@ define void @main() {
     fn gap01_demangle_refuses_ascii_only_and_decodes_real_spellings() {
         assert_eq!(demangle_shahin_symbol("shahin_math_sqrt"), None);
         assert_eq!(demangle_shahin_symbol("w_print_i64"), None);
-        assert_eq!(demangle_shahin_symbol("w_x62cx630x631").as_deref(), Some("جذر"));
+        assert_eq!(
+            demangle_shahin_symbol("w_x62cx630x631").as_deref(),
+            Some("جذر")
+        );
         assert_eq!(
             demangle_shahin_symbol("w_x642x627x645x648x633_x623x62fx631x62c").as_deref(),
             Some("قاموس_أدرج")

@@ -1046,7 +1046,6 @@ impl ArenaToMir {
                 })
             });
 
-            let mut trace_emitted = false;
             if needs_drop && !already_dropped_here && !is_whole_return {
                 let destructions: Vec<(Place, TypeId)> = match sibling_plan {
                     Some(plan) => plan,
@@ -1068,14 +1067,7 @@ impl ArenaToMir {
                         fact: None,
                         retired: None,
                     });
-                    trace_emitted = true;
                 }
-            }
-            if std::env::var_os("SHAHIN_TRACE_DROPS").is_some() {
-                eprintln!(
-                    "[TRACE-DROP] path=scope-exit block={} local={} ty={} needs_drop={} already_dropped={} whole_return={} emitted={}",
-                    block, local_id, ty.0, needs_drop, already_dropped_here, is_whole_return, trace_emitted
-                );
             }
 
             let has_storage_live = mir.blocks.iter().any(|bb| {
@@ -1427,15 +1419,13 @@ impl ArenaToMir {
                     is_excluded = true;
                 }
 
-                let mut trace_emitted = false;
-                let trace_needs_drop = mir.locals.get(local_id).map_or(false, |d| {
-                    self.shahin_type_of(d.ty)
-                        .map_or(false, |ty| Self::type_needs_drop_static(&ty))
-                });
                 if !is_excluded {
                     let decl = &mir.locals[local_id];
 
-                    let needs_drop = trace_needs_drop;
+                    let needs_drop = mir.locals.get(local_id).map_or(false, |d| {
+                        self.shahin_type_of(d.ty)
+                            .map_or(false, |ty| Self::type_needs_drop_static(&ty))
+                    });
 
                     if needs_drop {
                         let destructions: Vec<(Place, TypeId)> = if has_plan_here {
@@ -1475,8 +1465,7 @@ impl ArenaToMir {
 
                                 retired: None,
                             });
-                            trace_emitted = true;
-                        }
+                                }
                     }
                 }
 
@@ -1490,13 +1479,6 @@ impl ArenaToMir {
                     b.push_instruction(Instruction::StorageDead(local_id));
                 }
 
-                if std::env::var_os("SHAHIN_TRACE_DROPS").is_some() {
-                    let ty = mir.locals.get(local_id).map(|d| d.ty.0).unwrap_or(usize::MAX);
-                    eprintln!(
-                        "[TRACE-DROP] path=sweep block={} local={} ty={} needs_drop={} excluded={} emitted={} returned_whole={}",
-                        block, local_id, ty, trace_needs_drop, is_excluded, trace_emitted, is_returned_whole_local
-                    );
-                }
             }
         }
     }

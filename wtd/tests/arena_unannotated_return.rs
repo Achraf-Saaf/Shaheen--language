@@ -10,9 +10,9 @@
 // identity is asserted on that text. Cross-route identity (arena vs legacy)
 // for these fixtures is additionally witnessed by .temp/slice138/baseline.sh.
 
-use std::process::Command;
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 fn shahin_exe() -> PathBuf {
     PathBuf::from(r"A:/wtd/wtd/target/debug/shahin.exe")
@@ -51,10 +51,16 @@ fn simple_unannotated_return_mir_matches_arena_and_legacy() {
 
     let (_, log, _) = run_shahin("simple_unannotated", code);
 
-    assert!(log.contains("define i64 @shahin_main()"),
-            "Expected i64 return signature in gate report:\n{}", log);
-    assert!(!log.contains("define void @shahin_main()"),
-            "Should NOT produce void return for unannotated function returning i64:\n{}", log);
+    assert!(
+        log.contains("define i64 @shahin_main()"),
+        "Expected i64 return signature in gate report:\n{}",
+        log
+    );
+    assert!(
+        !log.contains("define void @shahin_main()"),
+        "Should NOT produce void return for unannotated function returning i64:\n{}",
+        log
+    );
 }
 
 #[test]
@@ -64,8 +70,11 @@ fn annotated_control_still_respected() {
 
     let (_, log, _) = run_shahin("annotated_control", code);
 
-    assert!(log.contains("define i64 @shahin_main()"),
-            "Explicitly annotated i64 return should work:\n{}", log);
+    assert!(
+        log.contains("define i64 @shahin_main()"),
+        "Explicitly annotated i64 return should work:\n{}",
+        log
+    );
 }
 
 #[test]
@@ -75,20 +84,28 @@ fn unannotated_void_body_stays_void() {
 
     let (_, log, _) = run_shahin("void_body", code);
 
-    assert!(log.contains("define void @shahin_main()"),
-            "Unannotated function with implicit fall-through (no value return) should stay void:\n{}", log);
+    assert!(
+        log.contains("define void @shahin_main()"),
+        "Unannotated function with implicit fall-through (no value return) should stay void:\n{}",
+        log
+    );
 }
 
 #[test]
 fn call_site_using_unannotated_function_gets_correct_type() {
     // Fixture: call site receives value from unannotated function
-    let code = "دالة أ() {\n    أرجع 42\n}\n\nداله رئيسية() -> عدد {\n    متغير ب = أ()\n    أرجع ب\n}\n";
+    let code =
+        "دالة أ() {\n    أرجع 42\n}\n\nداله رئيسية() -> عدد {\n    متغير ب = أ()\n    أرجع ب\n}\n";
 
     let (_, log, _) = run_shahin("call_site", code);
 
     // The callee's MIR name is mangled (@w_xNNN), so assert on the call type,
     // which is what the registry update at the call site actually controls.
-    assert!(log.contains("call i64"), "Value should be returned via i64 call:\n{}", log);
+    assert!(
+        log.contains("call i64"),
+        "Value should be returned via i64 call:\n{}",
+        log
+    );
 }
 
 #[test]
@@ -105,5 +122,9 @@ fn production_corpus_moladdn_shafera() {
 
     let (_, log, _) = run_shahin("production", &code);
 
-    assert!(log.contains("@shahin_main"), "Production instance should compile:\n{}", log);
+    assert!(
+        log.contains("@shahin_main"),
+        "Production instance should compile:\n{}",
+        log
+    );
 }

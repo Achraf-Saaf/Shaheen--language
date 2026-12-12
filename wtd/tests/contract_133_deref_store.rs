@@ -325,4 +325,3 @@ fn e3_a_value_field_store_records_no_deref_fact() {
         r.log
     );
 }
-

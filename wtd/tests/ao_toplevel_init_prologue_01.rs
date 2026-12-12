@@ -21,9 +21,20 @@
 //
 // What these cells pin: the value a program-level statement computes is the
 // value the entry observes, on both routes; declarations stay at program level
-// (a function declared after the entry is still callable); script-style
-// programs keep their shape; and a cross-function read that this rewrite does
-// not make reachable stays fail-closed instead of silently reading 0.
+// (a function declared after the entry is still callable); and script-style
+// programs keep their shape.
+//
+// Contract for cross-function reads (decided 2026-12-10):
+//   * A top-level `ثابت`/`متغير` whose initializer is a literal is a MODULE
+//     CONSTANT. Every function may read it, on both routes. The self-host
+//     compiler depends on this: its top-level token and priority tables are
+//     literals read by parser functions. It is lowered as one literal copy per
+//     reading function, so the value is identical everywhere.
+//   * A top-level binding with a NON-literal initializer is entry-prologue
+//     state only. Another function reading it stays fail-closed (E20001).
+// The old cross-function cell expected a refusal; that assertion was written
+// before the contract existed and is updated here on purpose. The fail-closed
+// half is pinned by `non_literal_program_binding_stays_fail_closed`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,11 +50,16 @@ const DECLARATIONS_STAY_TOP_LEVEL: &str = "هيكل نقطة {\n    س: عدد,\
 
 const SCRIPT_STYLE_CONST: &str = "ثابت ج = 3\nاطبع(ج)\n";
 
-/// No entry function at all: the implicit `main` is the entry and the merge
-/// must be a no-op. Reading a program-level constant from *another* function
-/// is out of the entry scope on both routes today, so this must stay a
-/// compile error rather than a silent 0.
+/// Literal module constants are readable from every function. Both spellings
+/// (`ثابت` and `متغير`) are module constants when the initializer is a literal;
+/// the self-host tables use `متغير`, so that form is pinned too.
 const CROSS_FUNCTION_READ: &str = "ثابت ج = 3\n\nدالة ف() -> عدد {\n    ارجع ج\n}\n\nدالة main() -> عدد {\n    اطبع(ف())\n    ارجع 0\n}\n";
+
+const CROSS_FUNCTION_READ_VAR: &str = "متغير ج = 3\n\nدالة ف() -> عدد {\n    ارجع ج\n}\n\nدالة main() -> عدد {\n    اطبع(ف())\n    ارجع 0\n}\n";
+
+/// The fail-closed half of the contract: a program-level binding computed at
+/// run time belongs to the entry prologue, not to the module.
+const NON_LITERAL_CROSS_FUNCTION_READ: &str = "متغير ج = طول_نص(\"abc\")\n\nدالة ف() -> عدد {\n    ارجع ج\n}\n\nدالة main() -> عدد {\n    اطبع(ف())\n    ارجع 0\n}\n";
 
 fn workspace(dir: &Path, name: &str, source: &str) -> PathBuf {
     let path = dir.join(name);
@@ -193,19 +209,60 @@ fn script_style_program_is_unchanged() {
     assert_eq!(program_output(&report.stdout), vec!["3".to_string()]);
 }
 
+/// Contract: a literal top-level binding is a module constant readable from
+/// every function. This cell is the deliberate replacement for the old
+/// fail-closed assertion; see the file header.
 #[test]
-fn the_rewrite_does_not_make_a_foreign_constant_readable() {
+fn module_constant_is_readable_from_other_functions() {
+    for (source, label) in [
+        (CROSS_FUNCTION_READ, "const"),
+        (CROSS_FUNCTION_READ_VAR, "var"),
+    ] {
+        for arena in [false, true] {
+            let dir = tempfile::tempdir().expect("workspace");
+            let exe = env!("CARGO_BIN_EXE_shahin");
+            let src = workspace(dir.path(), "foreign.sha", source);
+            let report = compile(exe, &src, dir.path(), arena);
+            assert_eq!(
+                report.code,
+                Some(0),
+                "{label} arena={arena}: `ف` must read the literal module constant, not 0 or \
+                 E20001. stdout:\n{}\nstderr:\n{}",
+                report.stdout,
+                report.stderr
+            );
+            assert_eq!(
+                program_output(&report.stdout),
+                vec!["3".to_string()],
+                "{label} arena={arena}: the cross-function read must see 3, stdout:\n{}",
+                report.stdout
+            );
+            assert_eq!(
+                run_artifact(dir.path()),
+                Some(0),
+                "{label} arena={arena}: the entry returns 0"
+            );
+        }
+    }
+}
+
+/// Contract, other half: a program-level binding whose value is computed at run
+/// time belongs to the entry prologue. Reading it from another function must
+/// stay a refusal, never a silent 0.
+#[test]
+fn non_literal_program_binding_stays_fail_closed() {
     for arena in [false, true] {
         let dir = tempfile::tempdir().expect("workspace");
         let exe = env!("CARGO_BIN_EXE_shahin");
-        let src = workspace(dir.path(), "foreign.sha", CROSS_FUNCTION_READ);
+        let src = workspace(dir.path(), "runtime.sha", NON_LITERAL_CROSS_FUNCTION_READ);
         let report = compile(exe, &src, dir.path(), arena);
         assert_eq!(
             report.code,
             Some(1),
-            "arena={arena}: the program-level constant lives in the entry-prologue scope, not in \
-             `ف`; the old behaviour was a silent 0, which is worse than a refusal. stdout:\n{}",
-            report.stdout
+            "arena={arena}: a non-literal program binding is entry state, so `ف` must be \
+             refused. stdout:\n{}\nstderr:\n{}",
+            report.stdout,
+            report.stderr
         );
         let refusal = format!("{}\n{}", report.stdout, report.stderr);
         assert!(

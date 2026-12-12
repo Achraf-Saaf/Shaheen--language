@@ -40,10 +40,16 @@ fn tid() -> CompilerTypeId {
     make_compiler_type_id(0)
 }
 fn place(local: usize) -> Place {
-    Place::Local { local, projection: vec![] }
+    Place::Local {
+        local,
+        projection: vec![],
+    }
 }
 fn proj(local: usize, path: &[Projection]) -> Place {
-    Place::Local { local, projection: path.to_vec() }
+    Place::Local {
+        local,
+        projection: path.to_vec(),
+    }
 }
 fn copy(local: usize) -> Operand {
     Operand::Copy(tid(), place(local))
@@ -68,10 +74,20 @@ fn call(symbol: &str, args: Vec<Operand>, dest: Place, target: usize) -> Termina
     }
 }
 fn array_new(container: usize, length: i64, target: usize) -> Terminator {
-    call("shahin_array_new", vec![int(length)], place(container), target)
+    call(
+        "shahin_array_new",
+        vec![int(length)],
+        place(container),
+        target,
+    )
 }
 fn element_box(container: Operand, index: Operand, handle: usize, target: usize) -> Terminator {
-    call("shahin_array_element_box", vec![container, index], place(handle), target)
+    call(
+        "shahin_array_element_box",
+        vec![container, index],
+        place(handle),
+        target,
+    )
 }
 fn ret() -> Terminator {
     Terminator::Return { value: None }
@@ -91,7 +107,12 @@ fn new_fn(locals: usize, blocks: usize) -> MirFunction {
     mir
 }
 
-fn fact(path: Vec<Projection>, index: i64, block: usize, statement: usize) -> ProjectedFieldStoreFact {
+fn fact(
+    path: Vec<Projection>,
+    index: i64,
+    block: usize,
+    statement: usize,
+) -> ProjectedFieldStoreFact {
     ProjectedFieldStoreFact {
         producer_symbol: "shahin_array_element_box".into(),
         container: copy(0),
@@ -119,7 +140,10 @@ fn input() -> OwnershipInput {
         node_type_ids: None,
         spans: None,
         canonical: Some(CanonicalBorrowTable::default()),
-        canonical_move: Some(CanonicalMoveTable { materialized: true, ..Default::default() }),
+        canonical_move: Some(CanonicalMoveTable {
+            materialized: true,
+            ..Default::default()
+        }),
     }
 }
 
@@ -136,7 +160,10 @@ fn elem(report: &GateReport) -> &ObligationVerdict {
 }
 
 fn f2(reason: &str, key: &str) -> usize {
-    let tail = reason.split("form2 ").nth(1).unwrap_or_else(|| panic!("no form2 section: {reason}"));
+    let tail = reason
+        .split("form2 ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no form2 section: {reason}"));
     for tok in tail.split_whitespace() {
         if let Some(v) = tok.strip_prefix(&format!("{key}=")) {
             return v.parse().unwrap_or_else(|_| panic!("bad counter {tok}"));
@@ -153,15 +180,25 @@ fn assert_counters_honest(reason: &str) {
     let violations = f2(reason, "violations");
     let vacates = f2(reason, "vacates");
     assert_eq!(
-        checked, validated + unavailable + violations,
+        checked,
+        validated + unavailable + violations,
         "HB3-6: checked must equal validated+unavailable+violations ({reason})"
     );
-    assert!(checked <= candidates, "HB3-6: checked <= candidates ({reason})");
-    assert!(vacates <= validated, "HB3-6: vacates <= validated ({reason})");
+    assert!(
+        checked <= candidates,
+        "HB3-6: checked <= candidates ({reason})"
+    );
+    assert!(
+        vacates <= validated,
+        "HB3-6: vacates <= validated ({reason})"
+    );
 }
 
 fn diag_contains(report: &GateReport, code: &str, needle: &str) -> bool {
-    report.diagnostics.iter().any(|d| d.code == code && d.message.contains(needle))
+    report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == code && d.message.contains(needle))
 }
 
 // Skeleton: array_new(len 2, local0) -> element_box(local0, 0) -> handle2
@@ -179,7 +216,8 @@ fn effect_skeleton() -> MirFunction {
 fn with_store(path: &[Projection], mut mir: MirFunction) -> MirFunction {
     mir.blocks[3].instructions.push(write(path, 1));
     mir.blocks[3].terminator = ret();
-    mir.projected_field_store_facts.push(fact(path.to_vec(), 0, 3, 0));
+    mir.projected_field_store_facts
+        .push(fact(path.to_vec(), 0, 3, 0));
     mir
 }
 
@@ -206,7 +244,10 @@ fn b3_01_valid_form2_without_effect_is_satisfied() {
     assert_eq!(f2(&e.reason, "vacates"), 0);
     assert_counters_honest(&e.reason);
     assert!(
-        !report.diagnostics.iter().any(|d| d.code == OGA_ELEMENT_EVIDENCE_GAP),
+        !report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == OGA_ELEMENT_EVIDENCE_GAP),
         "1: no effect must raise no gap: {}",
         e.reason
     );
@@ -224,7 +265,11 @@ fn b3_02_exact_place_container_free_in_window_is_rejected() {
     assert_eq!(f2(&e.reason, "violations"), 1);
     assert_eq!(f2(&e.reason, "vacates"), 0);
     assert!(
-        diag_contains(&report, OGA_ELEMENT_USE_AFTER_FREE, "container-freed-before-store:2"),
+        diag_contains(
+            &report,
+            OGA_ELEMENT_USE_AFTER_FREE,
+            "container-freed-before-store:2"
+        ),
         "2: the proven free must name its window block: {:?}",
         report.diagnostics
     );
@@ -241,12 +286,19 @@ fn b3_03_free_of_a_copied_place_stays_unavailable() {
     assert_eq!(f2(&e.reason, "validated"), 0);
     assert_eq!(f2(&e.reason, "violations"), 0);
     assert!(
-        diag_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "container-mutated-in-window"),
+        diag_contains(
+            &report,
+            OGA_ELEMENT_EVIDENCE_GAP,
+            "container-mutated-in-window"
+        ),
         "3: a non-aliasing free must stay fail-closed: {}",
         e.reason
     );
     assert!(
-        !report.diagnostics.iter().any(|d| d.code == OGA_ELEMENT_USE_AFTER_FREE),
+        !report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == OGA_ELEMENT_USE_AFTER_FREE),
         "3: no proven free => no use-after-free diagnostic"
     );
     assert_counters_honest(&e.reason);
@@ -260,7 +312,11 @@ fn b3_04_push_on_the_same_container_stays_unavailable() {
     let e = elem(&report);
     assert_eq!(e.status, ObligationStatus::Unavailable, "4: {}", e.reason);
     assert_eq!(f2(&e.reason, "violations"), 0);
-    assert!(diag_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "container-mutated-in-window"));
+    assert!(diag_contains(
+        &report,
+        OGA_ELEMENT_EVIDENCE_GAP,
+        "container-mutated-in-window"
+    ));
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }
@@ -271,7 +327,11 @@ fn b3_05_grow_on_the_same_container_stays_unavailable() {
     let e = elem(&report);
     assert_eq!(e.status, ObligationStatus::Unavailable, "5: {}", e.reason);
     assert_eq!(f2(&e.reason, "violations"), 0);
-    assert!(diag_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "container-mutated-in-window"));
+    assert!(diag_contains(
+        &report,
+        OGA_ELEMENT_EVIDENCE_GAP,
+        "container-mutated-in-window"
+    ));
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }
@@ -282,10 +342,19 @@ fn b3_06_insert_and_remove_stay_unavailable() {
     for symbol in ["shahin_array_insert_at", "shahin_array_remove_at"] {
         let report = evaluate(&with_effect(symbol, copy(0)));
         let e = elem(&report);
-        assert_eq!(e.status, ObligationStatus::Unavailable, "6 {symbol}: {}", e.reason);
+        assert_eq!(
+            e.status,
+            ObligationStatus::Unavailable,
+            "6 {symbol}: {}",
+            e.reason
+        );
         assert_eq!(f2(&e.reason, "violations"), 0, "6 {symbol}");
         assert!(
-            diag_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "container-mutated-in-window"),
+            diag_contains(
+                &report,
+                OGA_ELEMENT_EVIDENCE_GAP,
+                "container-mutated-in-window"
+            ),
             "6 {symbol}: {}",
             e.reason
         );
@@ -297,13 +366,26 @@ fn b3_06_insert_and_remove_stay_unavailable() {
 // ---- 7. reorder/sort stay fail-closed --------------------------------------
 #[test]
 fn b3_07_reorder_and_sort_stay_unavailable() {
-    for symbol in ["shahin_array_reverse", "shahin_array_rotate_left", "shahin_array_sort"] {
+    for symbol in [
+        "shahin_array_reverse",
+        "shahin_array_rotate_left",
+        "shahin_array_sort",
+    ] {
         let report = evaluate(&with_effect(symbol, copy(0)));
         let e = elem(&report);
-        assert_eq!(e.status, ObligationStatus::Unavailable, "7 {symbol}: {}", e.reason);
+        assert_eq!(
+            e.status,
+            ObligationStatus::Unavailable,
+            "7 {symbol}: {}",
+            e.reason
+        );
         assert_eq!(f2(&e.reason, "violations"), 0, "7 {symbol}");
         assert!(
-            diag_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "container-mutated-in-window"),
+            diag_contains(
+                &report,
+                OGA_ELEMENT_EVIDENCE_GAP,
+                "container-mutated-in-window"
+            ),
             "7 {symbol}: {}",
             e.reason
         );
@@ -324,10 +406,19 @@ fn b3_08_replace_take_copy_and_set_owned_stay_unavailable() {
     ] {
         let report = evaluate(&with_effect(symbol, copy(0)));
         let e = elem(&report);
-        assert_eq!(e.status, ObligationStatus::Unavailable, "8 {symbol}: {}", e.reason);
+        assert_eq!(
+            e.status,
+            ObligationStatus::Unavailable,
+            "8 {symbol}: {}",
+            e.reason
+        );
         assert_eq!(f2(&e.reason, "violations"), 0, "8 {symbol}");
         assert!(
-            diag_contains(&report, OGA_ELEMENT_EVIDENCE_GAP, "container-mutated-in-window"),
+            diag_contains(
+                &report,
+                OGA_ELEMENT_EVIDENCE_GAP,
+                "container-mutated-in-window"
+            ),
             "8 {symbol}: {}",
             e.reason
         );
@@ -350,7 +441,11 @@ fn b3_09_nested_two_field_path_free_is_rejected() {
     assert_eq!(f2(&e.reason, "violations"), 1);
     assert_eq!(f2(&e.reason, "vacates"), 0);
     assert!(
-        diag_contains(&report, OGA_ELEMENT_USE_AFTER_FREE, "container-freed-before-store:2"),
+        diag_contains(
+            &report,
+            OGA_ELEMENT_USE_AFTER_FREE,
+            "container-freed-before-store:2"
+        ),
         "9: nested path must reach the same proven free: {:?}",
         report.diagnostics
     );

@@ -278,7 +278,10 @@ fn assert_refused(outcome: &Outcome, route: &str, case: &str, codes: &[&str]) {
         "{case} / {route} must be refused:\n{}",
         outcome.text
     );
-    assert!(!outcome.artifact, "{case} / {route} must not emit output.exe");
+    assert!(
+        !outcome.artifact,
+        "{case} / {route} must not emit output.exe"
+    );
     let want: Vec<String> = codes.iter().map(|s| s.to_string()).collect();
     assert_eq!(
         outcome.codes, want,
@@ -325,7 +328,12 @@ fn b28_f2_pointer_extern_signature_is_resolved() {
 #[test]
 fn b28_f3_arena_use_after_move_is_named() {
     let outcome = run_case("f3", F3_USE_AFTER_MOVE, true);
-    assert_refused(&outcome, "arena", "F3 use after move", &["E-USE-AFTER-MOVE"]);
+    assert_refused(
+        &outcome,
+        "arena",
+        "F3 use after move",
+        &["E-USE-AFTER-MOVE"],
+    );
     let legacy = run_case("f3_legacy", F3_USE_AFTER_MOVE, false);
     assert_refused(&legacy, "legacy", "F3 use after move", &["errorE30003"]);
 }

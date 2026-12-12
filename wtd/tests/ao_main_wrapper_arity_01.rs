@@ -107,9 +107,7 @@ fn main_wrapper(ir: &str) -> String {
         .find("define i32 @main()")
         .map(|i| start + i)
         .expect("wrapper definition");
-    let open = ir[body_start..]
-        .find('{')
-        .expect("wrapper body opens");
+    let open = ir[body_start..].find('{').expect("wrapper body opens");
     let close = ir[body_start + open..]
         .find('}')
         .expect("wrapper body closes");
@@ -146,7 +144,11 @@ fn assert_no_lying_call(arena: bool) {
     let dir = tempfile::tempdir().expect("tempdir");
     let tag = if arena { "arena" } else { "default" };
     let (out, code) = run(dir.path(), "arity_entry.sha", NO_PARAMETERLESS_ENTRY, arena);
-    assert_eq!(code, Some(0), "[{tag}] the program must still compile:\n{out}");
+    assert_eq!(
+        code,
+        Some(0),
+        "[{tag}] the program must still compile:\n{out}"
+    );
 
     // 1. The reason is audible, on the diagnostic channel, with a stable marker.
     assert!(

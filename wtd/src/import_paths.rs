@@ -38,7 +38,9 @@ pub fn resolve_stdlib_import(clean_path: &str, extension: &str) -> Option<String
 
     let candidates = [
         // Relative to CWD.
-        std::env::current_dir().ok().map(|cwd| cwd.join("src/stdlib")),
+        std::env::current_dir()
+            .ok()
+            .map(|cwd| cwd.join("src/stdlib")),
         // Relative to the running executable.
         std::env::current_exe()
             .ok()
@@ -71,10 +73,7 @@ pub fn resolve_stdlib_import(clean_path: &str, extension: &str) -> Option<String
 /// imports such as `compiler/ast`, and the prelude), so this function is a strict
 /// extension of the old behavior: it can only turn a miss into a near-file hit,
 /// never redirect a path the old resolver already found.
-pub fn resolve_import_path_from(
-    path: &str,
-    base_dir: Option<&std::path::Path>,
-) -> Option<String> {
+pub fn resolve_import_path_from(path: &str, base_dir: Option<&std::path::Path>) -> Option<String> {
     let clean_path = path.trim_matches('"').trim_matches('\'');
     if let Some(base) = base_dir {
         // `Path::join` returns the argument itself for an absolute path, so an
@@ -153,10 +152,7 @@ mod tests {
     /// root without ever consulting the process CWD.
     #[test]
     fn file_relative_root_finds_the_sibling_module() {
-        let dir = std::env::temp_dir().join(format!(
-            "shahin-import-paths-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("shahin-import-paths-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create scratch dir");
         let module = dir.join("sibling_probe_xyz.sha");
@@ -169,7 +165,11 @@ mod tests {
             "the CWD rules alone must miss the sibling (pre-#85 behavior)"
         );
 
-        for raw in ["sibling_probe_xyz", "\"sibling_probe_xyz\"", "sibling_probe_xyz.sha"] {
+        for raw in [
+            "sibling_probe_xyz",
+            "\"sibling_probe_xyz\"",
+            "sibling_probe_xyz.sha",
+        ] {
             let resolved = resolve_import_path_from(raw, Some(&dir))
                 .unwrap_or_else(|| panic!("{raw} must resolve against the file root"));
             assert_eq!(
@@ -188,10 +188,8 @@ mod tests {
     /// An absolute import keeps its meaning under any base directory.
     #[test]
     fn absolute_import_ignores_the_file_root() {
-        let dir = std::env::temp_dir().join(format!(
-            "shahin-import-paths-abs-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("shahin-import-paths-abs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create scratch dir");
         let module = dir.join("abs_mod.sha");

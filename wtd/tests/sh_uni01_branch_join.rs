@@ -353,11 +353,7 @@ fn route(dir_name: &str, source: &str, arena: bool) -> (bool, String, Option<Str
         // The runtime emits CRLF on Windows; the G3 harness compares normalized
         // stdout, and so do these cells.
         .replace("\r\n", "\n");
-    (
-        ran.status.success(),
-        log,
-        Some(program_stdout),
-    )
+    (ran.status.success(), log, Some(program_stdout))
 }
 
 /// The shape that AO-BRANCH-JOIN-01 false-rejected on the Arena route: the

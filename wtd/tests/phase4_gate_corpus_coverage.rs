@@ -112,7 +112,11 @@ fn assert_borrow_axis_is_complete(text: &str) {
         nll_checked, borrows_classified,
         "NLL must cover every classified borrow variable (checked={nll_checked}, classified={borrows_classified})"
     );
-    assert_eq!(stat(text, "nll_uncovered"), 0, "no NLL coverage gap allowed");
+    assert_eq!(
+        stat(text, "nll_uncovered"),
+        0,
+        "no NLL coverage gap allowed"
+    );
     assert_eq!(stat(text, "borrow_unresolved"), 0);
     assert_eq!(stat(text, "borrow_false_record"), 0);
     assert_eq!(stat(text, "borrow_false_promise"), 0);

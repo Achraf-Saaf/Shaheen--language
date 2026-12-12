@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 /// قائمة ملفات المكتبة القياسية التي تُحمَّل تلقائياً
 /// مرتّبة حسب التبعية (dependencies first)
-const STDLIB_FILES: &[&str] = &[
+pub const STDLIB_FILES: &[&str] = &[
     "نظام.sha",    // النواة الأساسية (core intrinsics)
     "نصوص.sha",    // أدوات النصوص
     "مصفوفة.sha",  // المصفوفات الثابتة والديناميكية
@@ -58,7 +58,9 @@ pub fn find_stdlib_dir(_source_file: Option<&str>) -> PathBuf {
     }
 
     // في بناء التطوير: جذر المشروع المثبت وقت البناء، لا مجلد العمل الحالي.
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src").join("stdlib")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("src")
+        .join("stdlib")
 }
 
 /// تحميل ملفات المكتبة القياسية والتحقق من وجودها
@@ -122,8 +124,14 @@ mod tests {
     fn stdlib_resolution_does_not_depend_on_source_directory_or_cwd() {
         let source = "Z:/definitely-missing-project/src/main.sha";
         let directory = find_stdlib_dir(Some(source));
-        assert!(directory.is_absolute(), "stdlib path must be absolute: {directory:?}");
-        assert!(directory.is_dir(), "stdlib directory must exist: {directory:?}");
+        assert!(
+            directory.is_absolute(),
+            "stdlib path must be absolute: {directory:?}"
+        );
+        assert!(
+            directory.is_dir(),
+            "stdlib directory must exist: {directory:?}"
+        );
 
         let result = load_stdlib("", Some(source));
         assert!(

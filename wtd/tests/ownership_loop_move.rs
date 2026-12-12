@@ -96,10 +96,7 @@ fn legacy_errors(source: &str) -> Vec<String> {
     let mut analyzer =
         SemanticAnalyzer::with_stdlib(shahin::stdlib_loader::get_stdlib_header(None));
     let mut arena = SemanticArena::new();
-    arena.set_pool(std::mem::replace(
-        &mut session.interner,
-        InternPool::new(),
-    ));
+    arena.set_pool(std::mem::replace(&mut session.interner, InternPool::new()));
     analyzer.analyze_with_arena(&normalized, &mut arena);
     analyzer
         .errors()
@@ -186,9 +183,8 @@ fn arena_allows_an_accumulator_that_is_re_initialized_every_iteration() {
 /// `طالما { .. }` compiled clean.
 #[test]
 fn legacy_reports_an_undeclared_name_inside_a_loop_body() {
-    let errs = legacy_errors(
-        "دالة main() -> عدد { طالما (1 == 1) { اطبع_عدد(غير_موجود); اكسر } ارجع 0 }",
-    );
+    let errs =
+        legacy_errors("دالة main() -> عدد { طالما (1 == 1) { اطبع_عدد(غير_موجود); اكسر } ارجع 0 }");
     assert!(
         !errs.is_empty(),
         "the loop body was not analysed at all: expected a diagnosis for `غير_موجود`"

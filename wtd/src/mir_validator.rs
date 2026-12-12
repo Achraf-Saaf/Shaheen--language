@@ -615,9 +615,10 @@ fn rvalue_places(rvalue: &Rvalue) -> Vec<(Place, bool)> {
         }
         Rvalue::UnaryOp(_, _, op) => operand_places(op).into_iter().map(|p| (p, false)).collect(),
         Rvalue::Cast(_, op, _) => operand_places(op).into_iter().map(|p| (p, false)).collect(),
-        Rvalue::FieldAccess { object, .. } => {
-            operand_places(object).into_iter().map(|p| (p, true)).collect()
-        }
+        Rvalue::FieldAccess { object, .. } => operand_places(object)
+            .into_iter()
+            .map(|p| (p, true))
+            .collect(),
         Rvalue::StructConstruct { fields, .. } => {
             let mut v = Vec::new();
             for (_, op) in fields {
@@ -721,11 +722,7 @@ fn terminator_read_places(term: &Terminator) -> Vec<Place> {
 /// the root's drop frees that null rather than a live buffer. Fail-closed on the
 /// side that matters (the transfer itself, the root read, the root drop) while
 /// keeping the sibling read sound.
-fn move_path_blocks_use(
-    moved: &[Projection],
-    used: &[Projection],
-    is_field_select: bool,
-) -> bool {
+fn move_path_blocks_use(moved: &[Projection], used: &[Projection], is_field_select: bool) -> bool {
     if used.len() >= moved.len() && used[..moved.len()] == moved[..] {
         return true;
     }
@@ -1090,17 +1087,13 @@ fn check_ownership_invariants(
                     // write to one cell clears that cell and anything under it,
                     // in either direction, because the value at the written path
                     // is live again.
-                    let Place::Local {
-                        local,
-                        projection,
-                    } = place;
+                    let Place::Local { local, projection } = place;
                     if projection.is_empty() {
                         moved_paths.remove(local);
                     } else if let Some(paths) = moved_paths.get_mut(local) {
                         paths.retain(|m| {
-                            let written_prefix_of_moved =
-                                m.len() >= projection.len()
-                                    && m[..projection.len()] == projection[..];
+                            let written_prefix_of_moved = m.len() >= projection.len()
+                                && m[..projection.len()] == projection[..];
                             let moved_prefix_of_written =
                                 projection.len() >= m.len() && projection[..m.len()] == m[..];
                             !(written_prefix_of_moved || moved_prefix_of_written)
@@ -1116,10 +1109,7 @@ fn check_ownership_invariants(
 
         // فحص المنهي
         for used in terminator_read_places(&block.terminator) {
-            let Place::Local {
-                local,
-                projection,
-            } = used;
+            let Place::Local { local, projection } = used;
             let blocked = moved_paths.get(&local).is_some_and(|paths| {
                 paths
                     .iter()

@@ -1295,6 +1295,10 @@ pub fn validate_moves(mir: &MirFunction) -> Vec<String> {
 /// التحقق من صحة الاستعارات - Validate borrows (NLL-aware)
 /// Uses NLL analysis to determine borrow end locations instead of lexical scope
 pub fn validate_borrows(mir: &MirFunction) -> Vec<String> {
+    validate_borrows_impl(mir, true)
+}
+
+fn validate_borrows_impl(mir: &MirFunction, include_pair_conflicts: bool) -> Vec<String> {
     let mut errors = Vec::new();
 
     // Build NLL analyzer for accurate borrow end detection
@@ -1363,56 +1367,15 @@ pub fn validate_borrows(mir: &MirFunction) -> Vec<String> {
         }
     }
 
-    // Check for borrow conflicts using NLL-computed lifetimes
-    // يطابق راست: تعارض المواضع (projection-aware) وليس فقط نفس المتغير
-    for i in 0..all_borrows.len() {
-        for j in (i + 1)..all_borrows.len() {
-            let (_, _local_i, kind_i, start_i, end_i, place_i) = &all_borrows[i];
-            let (_, _local_j, kind_j, start_j, _end_j, place_j) = &all_borrows[j];
-
-            // Check place conflict (projection-aware) — يطابق راست
-            // في راست: &s.field1 و &mut s.field2 لا يتعارضان (حقول مستقلة)
-            let places_conflict = crate::polonius::places_conflict_mir(
-                place_i,
-                place_j,
-                crate::ownership::AccessDepth::Deep,
-                crate::ownership::PlaceConflictBias::Overlap,
-            );
-
-            if !places_conflict {
-                continue; // Places don't overlap — no conflict even if same local
-            }
-
-            // Check if the borrows overlap in time using NLL end locations
-            let i_alive_when_j_starts = match end_i {
-                Some(end) => {
-                    start_j.block < end.block
-                        || (start_j.block == end.block && start_j.statement <= end.statement)
-                }
-                None => true, // No end found — assume still alive
-            };
-
-            if !i_alive_when_j_starts {
-                continue; // Borrow i has ended before j starts — no conflict
-            }
-
-            // Both borrows are alive at the same time — check for conflicts
-            match (kind_i, kind_j) {
-                (BorrowKind::Mutable, BorrowKind::Mutable) => {
-                    errors.push(format!(
-                        "تعارض استعارة: لا يمكن إنشاء استعارة متغيرة مزدوجة للمكان (الأولى في {}، الثانية في {})",
-                        start_i.describe_ar(), start_j.describe_ar()
-                    ));
-                }
-                (BorrowKind::Mutable, BorrowKind::Shared)
-                | (BorrowKind::Shared, BorrowKind::Mutable) => {
-                    errors.push(format!(
-                        "تعارض استعارة: لا يمكن استعارة المكان كمتغير ومشترك في نفس الوقت (الأولى في {}، الثانية في {})",
-                        start_i.describe_ar(), start_j.describe_ar()
-                    ));
-                }
-                // Multiple shared borrows are OK
-                (BorrowKind::Shared, BorrowKind::Shared) => {}
+    // Pairwise conflicts use the same CFG-aware authority as the main NLL
+    // pipeline. The public standalone validator includes them; the pipeline
+    // passes false because it has already consumed this Polonius result.
+    if include_pair_conflicts {
+        let db = FactDatabase::build_from_mir(mir);
+        let mut engine = PoloniusEngine::new(&db);
+        for error in engine.analyze(mir) {
+            if error.kind == crate::polonius::PoloniusErrorKind::BorrowConflict {
+                errors.push(error.message.clone());
             }
         }
     }
@@ -2021,12 +1984,7 @@ pub fn insert_automatic_drops(
                 // is behavior-preserving for value-returning calls and adds the
                 // missing void case. The continuation is the path-correct site:
                 // it is reached only on iterations that created the temporary.
-                if let Terminator::Call {
-                    args,
-                    target,
-                    ..
-                } = &block.terminator
-                {
+                if let Terminator::Call { args, target, .. } = &block.terminator {
                     let is_copy_argument = args.iter().any(|arg| {
                         matches!(arg, Operand::Copy(_, place) if place.is_simple() && place.local() == local_id)
                     });
@@ -2257,12 +2215,18 @@ fn is_conditional_text_move_owner(
     local: LocalId,
 ) -> bool {
     if local < mir.param_count
-        || !matches!(semantic.type_id_to_shahin_type_opt(mir.locals[local].ty), Some(ShahinType::Str))
+        || !matches!(
+            semantic.type_id_to_shahin_type_opt(mir.locals[local].ty),
+            Some(ShahinType::Str)
+        )
         || transfers_owned_value_into_destination(mir, semantic, local)
         || consumed_by_consuming_allocator(mir, local)
         || crate::ast_to_mir::array_push_alias_locals(mir).contains(&local)
         || call_result_is_borrowed_element_handle(mir, local)
-        || mir.borrows.iter().any(|borrow| borrow.place.local() == local)
+        || mir
+            .borrows
+            .iter()
+            .any(|borrow| borrow.place.local() == local)
     {
         return false;
     }
@@ -2274,7 +2238,10 @@ fn is_conditional_text_move_owner(
                 Instruction::Assign(dest, value) => {
                     if dest.local() == local {
                         if !dest.is_simple()
-                            || !matches!(value, Rvalue::Use(_, Operand::Constant(_, Constant::String(_))))
+                            || !matches!(
+                                value,
+                                Rvalue::Use(_, Operand::Constant(_, Constant::String(_)))
+                            )
                         {
                             return false;
                         }
@@ -2286,13 +2253,19 @@ fn is_conditional_text_move_owner(
                         if !matches!(value, Rvalue::Use(_, Operand::Move(_, place))
                             if place.is_simple() && place.local() == local)
                             || !dest.is_simple()
-                            || !matches!(semantic.type_id_to_shahin_type_opt(mir.locals[dest.local()].ty), Some(ShahinType::Str))
+                            || !matches!(
+                                semantic.type_id_to_shahin_type_opt(mir.locals[dest.local()].ty),
+                                Some(ShahinType::Str)
+                            )
                         {
                             return false;
                         }
                         has_move = true;
                     }
-                    if let Rvalue::VirtualCall { receiver, vtable, .. } = value {
+                    if let Rvalue::VirtualCall {
+                        receiver, vtable, ..
+                    } = value
+                    {
                         if receiver.local() == local || vtable.local() == local {
                             return false;
                         }
@@ -2304,35 +2277,48 @@ fn is_conditional_text_move_owner(
                 _ => {}
             }
         }
-        if let Terminator::Call { destination: Some((place, _)), .. } = &block.terminator {
+        if let Terminator::Call {
+            destination: Some((place, _)),
+            ..
+        } = &block.terminator
+        {
             if place.local() == local {
                 return false;
             }
         }
-        if matches!(&block.terminator, Terminator::Throw { catch_local_id, .. } if *catch_local_id == local) {
+        if matches!(&block.terminator, Terminator::Throw { catch_local_id, .. } if *catch_local_id == local)
+        {
             return false;
         }
         if terminator_reads_local(&block.terminator, local) {
             match &block.terminator {
                 Terminator::Call { func, args, .. } | Terminator::TailCall { func, args } => {
-                    if matches!(func, Operand::Copy(_, p) | Operand::Move(_, p) if p.local() == local) {
+                    if matches!(func, Operand::Copy(_, p) | Operand::Move(_, p) if p.local() == local)
+                    {
                         return false;
                     }
                     let print = matches!(func, Operand::Constant(_, Constant::String(name)) if name == "print_str");
                     for arg in args {
                         match arg {
-                            Operand::Move(_, place) if place.local() == local && place.is_simple() => {
+                            Operand::Move(_, place)
+                                if place.local() == local && place.is_simple() =>
+                            {
                                 has_move = true;
                             }
-                            Operand::Copy(_, place) if place.local() == local && place.is_simple() && print => {}
-                            Operand::Copy(_, place) | Operand::Move(_, place) if place.local() == local => {
+                            Operand::Copy(_, place)
+                                if place.local() == local && place.is_simple() && print => {}
+                            Operand::Copy(_, place) | Operand::Move(_, place)
+                                if place.local() == local =>
+                            {
                                 return false;
                             }
                             _ => {}
                         }
                     }
                 }
-                Terminator::Return { value: Some(Operand::Move(_, place)) } if place.is_simple() => {
+                Terminator::Return {
+                    value: Some(Operand::Move(_, place)),
+                } if place.is_simple() => {
                     has_move = true;
                 }
                 _ => return false,
@@ -2365,15 +2351,24 @@ fn complete_conditional_text_move_drops(
             continue;
         }
         let successors = cfg.successors(block_id);
-        let mixed: Vec<_> = candidates.iter().copied().filter(|local| {
-            !terminator_reads_local(&block.terminator, *local)
-                && successors.iter().any(|&target| live_in[target].contains(local))
-                && successors.iter().any(|&target| !live_in[target].contains(local))
-        }).collect();
+        let mixed: Vec<_> = candidates
+            .iter()
+            .copied()
+            .filter(|local| {
+                !terminator_reads_local(&block.terminator, *local)
+                    && successors
+                        .iter()
+                        .any(|&target| live_in[target].contains(local))
+                    && successors
+                        .iter()
+                        .any(|&target| !live_in[target].contains(local))
+            })
+            .collect();
         if mixed.is_empty() {
             continue;
         }
-        let initialized = crate::ast_to_mir::definitely_initialized_locals_at_block_end(mir, block_id);
+        let initialized =
+            crate::ast_to_mir::definitely_initialized_locals_at_block_end(mir, block_id);
         for local in mixed {
             if !initialized.contains(&local) {
                 continue;
@@ -2391,11 +2386,17 @@ fn complete_conditional_text_move_drops(
         // Append only: all old instruction/terminator fact coordinates remain
         // intact, and a shared target is untouched on every other incoming edge.
         let cleanup = mir.add_block();
-        mir.blocks[cleanup].instructions = locals.into_iter().map(|local| {
-            Instruction::Drop(Place::local_only(local), crate::mir::DROP_ID_UNASSIGNED)
-        }).collect();
+        mir.blocks[cleanup].instructions = locals
+            .into_iter()
+            .map(|local| {
+                Instruction::Drop(Place::local_only(local), crate::mir::DROP_ID_UNASSIGNED)
+            })
+            .collect();
         mir.blocks[cleanup].terminator = Terminator::Goto(target);
-        if let Terminator::SwitchInt { targets, otherwise, .. } = &mut mir.blocks[source].terminator {
+        if let Terminator::SwitchInt {
+            targets, otherwise, ..
+        } = &mut mir.blocks[source].terminator
+        {
             for (_, successor) in targets {
                 if *successor == target {
                     *successor = cleanup;
@@ -2464,41 +2465,15 @@ pub fn validate_nll_with_db(
         errors.push(msg);
     }
 
-    // 2. Basic NLL analyzer checks (backward compatible)
-    let mut analyzer = NllAnalyzer::new();
-    let cfg = mir.build_cfg();
-    analyzer.analyze(mir, &cfg);
-
-    // Check for mutable borrow conflicts
-    for (borrow_id, borrow) in mir.borrows.iter().enumerate() {
-        if borrow.kind == BorrowKind::Mutable {
-            // Check if there are other borrows active during this one
-            if let Some(end) = analyzer.get_borrow_end(borrow_id) {
-                for (other_id, other) in mir.borrows.iter().enumerate() {
-                    if other_id != borrow_id && other.kind == BorrowKind::Mutable {
-                        if let Some(other_end) = analyzer.get_borrow_end(other_id) {
-                            // Check for overlap
-                            if end.block == other_end.block
-                                || (end.block > other_end.block
-                                    && other_end.block >= borrow.location.block)
-                            {
-                                errors.push(format!(
-                                    "تعارض استعارة متغيرة: الاستعارة {} و {} تتداخل في نفس الوقت",
-                                    borrow_id, other_id
-                                ));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // Pairwise borrow conflicts are decided by the CFG-aware Polonius pass
+    // above. The former block-order end-location comparison duplicated that
+    // authority and reported mutually exclusive branch loans as overlapping.
 
     // 2. Comprehensive Ownership System Validation
     // Use-after-move is NOT reported here: it has its own typed detector,
     // [`validate_move_violations`], so the condition keeps one code
     // (`OWN_USE_AFTER_MOVE`, E30003) and one Arabic wording at every host.
-    errors.extend(validate_borrows(mir));
+    errors.extend(validate_borrows_impl(mir, false));
     errors.extend(validate_nll_for_ownership(mir));
     errors.extend(validate_dangling_references(mir, semantic));
 
@@ -3138,7 +3113,11 @@ mod tests {
         let text = sa.string_type();
         let mut mir = MirFunction::new();
         mir.param_count = 1;
-        mir.add_local(sa.boolean_type(), Mutability::Immutable, Some("condition".into()));
+        mir.add_local(
+            sa.boolean_type(),
+            Mutability::Immutable,
+            Some("condition".into()),
+        );
         mir.add_local(text, Mutability::Immutable, Some("source".into()));
         mir.add_local(text, Mutability::Immutable, Some("destination".into()));
         for _ in 0..3 {
@@ -3148,7 +3127,10 @@ mod tests {
             Instruction::StorageLive(1),
             Instruction::Assign(
                 Place::local_only(1),
-                Rvalue::Use(text, Operand::Constant(text, Constant::String("payload".into()))),
+                Rvalue::Use(
+                    text,
+                    Operand::Constant(text, Constant::String("payload".into())),
+                ),
             ),
         ];
         mir.blocks[0].terminator = Terminator::SwitchInt {
@@ -3184,8 +3166,14 @@ mod tests {
                 }
             }
             block = match &mir.blocks[block].terminator {
-                Terminator::SwitchInt { targets, otherwise, .. } => {
-                    if take_move { targets[0].1 } else { *otherwise }
+                Terminator::SwitchInt {
+                    targets, otherwise, ..
+                } => {
+                    if take_move {
+                        targets[0].1
+                    } else {
+                        *otherwise
+                    }
                 }
                 Terminator::Goto(target) => *target,
                 Terminator::Return { .. } => return drops,
@@ -3199,13 +3187,21 @@ mod tests {
         let (sa, mut mir) = conditional_move_fixture();
         insert_automatic_drops(&mut mir, &sa);
         let (_, failed) = crate::drop_elaboration::elaborate_drops_reporting_failures(
-            &mut mir, &sa, sa.boolean_type(),
+            &mut mir,
+            &sa,
+            sa.boolean_type(),
         );
         assert!(!failed);
-        assert_eq!(conditional_move_path_drops(&mir, false), vec![1],
-            "bypassing the Move must still release the original allocation");
-        assert_eq!(conditional_move_path_drops(&mir, true), vec![2],
-            "the Move arm destroys only the destination, never the moved source");
+        assert_eq!(
+            conditional_move_path_drops(&mir, false),
+            vec![1],
+            "bypassing the Move must still release the original allocation"
+        );
+        assert_eq!(
+            conditional_move_path_drops(&mir, true),
+            vec![2],
+            "the Move arm destroys only the destination, never the moved source"
+        );
     }
 
     #[test]
@@ -3214,21 +3210,40 @@ mod tests {
         mir.move_records.push(MirMoveRecord {
             place: Place::local_only(1),
             ty: sa.string_type(),
-            location: Location { block: 1, statement: 1 },
+            location: Location {
+                block: 1,
+                statement: 1,
+            },
             terminal: false,
             fact: Some(crate::semantic_arena::FactId(17)),
         });
-        let instructions: Vec<_> = mir.blocks.iter().map(|b| format!("{:?}", b.instructions)).collect();
+        let instructions: Vec<_> = mir
+            .blocks
+            .iter()
+            .map(|b| format!("{:?}", b.instructions))
+            .collect();
         complete_conditional_text_move_drops(&mut mir, &sa);
         assert_eq!(mir.blocks.len(), 4);
-        assert!(matches!(mir.blocks[0].terminator, Terminator::SwitchInt { otherwise: 3, .. }));
+        assert!(matches!(
+            mir.blocks[0].terminator,
+            Terminator::SwitchInt { otherwise: 3, .. }
+        ));
         assert!(matches!(mir.blocks[1].terminator, Terminator::Goto(2)));
         assert!(matches!(mir.blocks[3].terminator, Terminator::Goto(2)));
         for (block, before) in instructions.iter().enumerate() {
             assert_eq!(&format!("{:?}", mir.blocks[block].instructions), before);
         }
-        assert_eq!(mir.move_records[0].location, Location { block: 1, statement: 1 });
-        assert_eq!(mir.move_records[0].fact, Some(crate::semantic_arena::FactId(17)));
+        assert_eq!(
+            mir.move_records[0].location,
+            Location {
+                block: 1,
+                statement: 1
+            }
+        );
+        assert_eq!(
+            mir.move_records[0].fact,
+            Some(crate::semantic_arena::FactId(17))
+        );
         assert_eq!(conditional_move_path_drops(&mir, false), vec![1]);
         assert_eq!(conditional_move_path_drops(&mir, true), vec![2]);
     }
@@ -3239,7 +3254,9 @@ mod tests {
         for _ in 0..2 {
             insert_automatic_drops(&mut mir, &sa);
             let (_, failed) = crate::drop_elaboration::elaborate_drops_reporting_failures(
-                &mut mir, &sa, sa.boolean_type(),
+                &mut mir,
+                &sa,
+                sa.boolean_type(),
             );
             assert!(!failed);
             assert_eq!(mir.blocks.len(), 4);
@@ -3273,11 +3290,18 @@ mod tests {
         mir.blocks[2].terminator = Terminator::Call {
             func: Operand::Constant(sa.string_type(), Constant::String("print_str".into())),
             args: vec![Operand::Copy(sa.string_type(), Place::local_only(1))],
-            destination: None, target: exit, unwind: exit, return_type: Some(sa.void_type()),
+            destination: None,
+            target: exit,
+            unwind: exit,
+            return_type: Some(sa.void_type()),
         };
         assert!(is_conditional_text_move_owner(&mir, &sa, 1));
         complete_conditional_text_move_drops(&mut mir, &sa);
-        assert_eq!(mir.blocks.len(), 4, "the illegal join read remains for the ownership checker");
+        assert_eq!(
+            mir.blocks.len(),
+            4,
+            "the illegal join read remains for the ownership checker"
+        );
     }
 
     #[test]
@@ -3297,13 +3321,17 @@ mod tests {
         mir.blocks[0].instructions = vec![];
         mir.blocks[0].terminator = Terminator::SwitchInt {
             discr: Operand::Copy(sa.boolean_type(), Place::local_only(0)),
-            targets: vec![(1, 1)], otherwise: 2,
+            targets: vec![(1, 1)],
+            otherwise: 2,
         };
         mir.blocks[1].instructions = vec![
             Instruction::StorageLive(1),
             Instruction::Assign(
                 Place::local_only(1),
-                Rvalue::Use(text, Operand::Constant(text, Constant::String("payload".into()))),
+                Rvalue::Use(
+                    text,
+                    Operand::Constant(text, Constant::String("payload".into())),
+                ),
             ),
         ];
         mir.blocks[1].terminator = Terminator::Goto(fork);
@@ -3311,7 +3339,8 @@ mod tests {
         mir.blocks[2].terminator = Terminator::Goto(fork);
         mir.blocks[fork].terminator = Terminator::SwitchInt {
             discr: Operand::Copy(sa.boolean_type(), Place::local_only(0)),
-            targets: vec![(1, move_arm)], otherwise: join,
+            targets: vec![(1, move_arm)],
+            otherwise: join,
         };
         mir.blocks[move_arm].instructions = vec![
             Instruction::StorageLive(2),
@@ -3326,9 +3355,15 @@ mod tests {
         mir.blocks[join].instructions = vec![Instruction::StorageDead(1)];
         mir.blocks[join].terminator = Terminator::Return { value: None };
         assert!(is_conditional_text_move_owner(&mir, &sa, 1));
-        assert!(!crate::ast_to_mir::definitely_initialized_locals_at_block_end(&mir, fork).contains(&1));
+        assert!(
+            !crate::ast_to_mir::definitely_initialized_locals_at_block_end(&mir, fork).contains(&1)
+        );
         complete_conditional_text_move_drops(&mut mir, &sa);
-        assert_eq!(mir.blocks.len(), 6, "MaybeInit is not permission to release a slot");
+        assert_eq!(
+            mir.blocks.len(),
+            6,
+            "MaybeInit is not permission to release a slot"
+        );
     }
 
     #[test]
@@ -3345,8 +3380,15 @@ mod tests {
         // Also exclude a recorded borrow whose instruction has been transformed.
         mir.blocks[0].instructions.pop();
         mir.borrows.push(BorrowData {
-            place: Place::local_only(1), kind: BorrowKind::Shared, region: 2,
-            location: Location { block: 0, statement: 2 }, fact: None, origin: BorrowOrigin::Source,
+            place: Place::local_only(1),
+            kind: BorrowKind::Shared,
+            region: 2,
+            location: Location {
+                block: 0,
+                statement: 2,
+            },
+            fact: None,
+            origin: BorrowOrigin::Source,
         });
         complete_conditional_text_move_drops(&mut mir, &sa);
         assert_eq!(mir.blocks.len(), 3);
@@ -3357,13 +3399,25 @@ mod tests {
         let (mut sa, mut mir) = conditional_move_fixture();
         let text = sa.string_type();
         let aggregate = sa.intern_shahin_type(&ShahinType::Struct(
-            "Pair".into(), vec![("first".into(), ShahinType::Str), ("second".into(), ShahinType::Str)],
+            "Pair".into(),
+            vec![
+                ("first".into(), ShahinType::Str),
+                ("second".into(), ShahinType::Str),
+            ],
         ));
         mir.locals[1].ty = aggregate;
         mir.blocks[1].instructions[1] = Instruction::Assign(
-            Place::local_only(2), Rvalue::Use(text, Operand::Move(text, Place::Local {
-                local: 1, projection: vec![Projection::Field(0)],
-            })),
+            Place::local_only(2),
+            Rvalue::Use(
+                text,
+                Operand::Move(
+                    text,
+                    Place::Local {
+                        local: 1,
+                        projection: vec![Projection::Field(0)],
+                    },
+                ),
+            ),
         );
         complete_conditional_text_move_drops(&mut mir, &sa);
         assert_eq!(mir.blocks.len(), 3);
@@ -3373,12 +3427,21 @@ mod tests {
     fn conditional_move_bypass_excludes_redefinitions_aliases_and_parameters() {
         let (sa, original) = conditional_move_fixture();
         let mut rewritten = original.clone();
-        rewritten.blocks[2].instructions.insert(0, original.blocks[0].instructions[1].clone());
+        rewritten.blocks[2]
+            .instructions
+            .insert(0, original.blocks[0].instructions[1].clone());
         assert!(!is_conditional_text_move_owner(&rewritten, &sa, 1));
         let mut alias = original.clone();
-        alias.blocks[1].instructions.insert(0, Instruction::Assign(
-            Place::local_only(2), Rvalue::Use(sa.string_type(), Operand::Copy(sa.string_type(), Place::local_only(1))),
-        ));
+        alias.blocks[1].instructions.insert(
+            0,
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Use(
+                    sa.string_type(),
+                    Operand::Copy(sa.string_type(), Place::local_only(1)),
+                ),
+            ),
+        );
         assert!(!is_conditional_text_move_owner(&alias, &sa, 1));
         let mut parameter = original;
         parameter.param_count = 2;
@@ -3395,8 +3458,10 @@ mod tests {
         complete_conditional_text_move_drops(&mut mir, &sa);
         assert_eq!(mir.blocks.len(), 4);
         assert_eq!(mir.blocks[3].instructions.len(), 1);
-        assert!(matches!(&mir.blocks[0].terminator, Terminator::SwitchInt { targets, otherwise, .. }
-            if targets == &vec![(1, 1), (2, 3), (3, 3)] && *otherwise == 3));
+        assert!(
+            matches!(&mir.blocks[0].terminator, Terminator::SwitchInt { targets, otherwise, .. }
+            if targets == &vec![(1, 1), (2, 3), (3, 3)] && *otherwise == 3)
+        );
     }
 
     #[test]

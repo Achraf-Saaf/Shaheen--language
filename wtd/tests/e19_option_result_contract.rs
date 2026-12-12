@@ -428,7 +428,6 @@ fn e19_07b_text_payload_prints_as_text() {
     );
 }
 
-
 // ---------------------------------------------------------------------------
 // 6 — CAPSTONE: one real program using BOTH Option and Result, compiled all
 // the way to a runnable executable.

@@ -53,11 +53,7 @@ fn arena_verdict(source: &str) -> (bool, Vec<String>) {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "shahin-shuni01-{}-{}",
-        std::process::id(),
-        name
-    ));
+    let dir = std::env::temp_dir().join(format!("shahin-shuni01-{}-{}", std::process::id(), name));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create scratch dir");
     dir
@@ -81,9 +77,7 @@ fn shuni01_01_arena_core_rejects_unresolvable_import() {
     // A name that cannot resolve under any of the four search rules, whatever
     // the working directory happens to be.
     let (valid, messages) =
-        arena_verdict(
-            "استورد \"nope_xyz_module_under_no_base\"\nدالة رئيسية() {\n  اطبع(5)\n}\n",
-        );
+        arena_verdict("استورد \"nope_xyz_module_under_no_base\"\nدالة رئيسية() {\n  اطبع(5)\n}\n");
     assert!(
         !valid,
         "an import that resolves to no file must not be accepted, got messages {messages:?}"
@@ -106,10 +100,7 @@ fn shuni01_02_arena_core_accepts_existing_module() {
     // Forward slashes because the lexer consumes backslashes as escapes, which
     // would mangle a Windows path before the resolver ever saw it.
     let literal = module.display().to_string().replace('\\', "/");
-    let source = format!(
-        "استورد \"{}\"\nدالة رئيسية() {{\n  اطبع(5)\n}}\n",
-        literal
-    );
+    let source = format!("استورد \"{}\"\nدالة رئيسية() {{\n  اطبع(5)\n}}\n", literal);
     let (valid, messages) = arena_verdict(&source);
     assert!(
         !messages.iter().any(|m| m.contains(MISSING_SENTENCE)),

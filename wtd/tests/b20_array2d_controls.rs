@@ -202,14 +202,28 @@ fn b20_01_an_in_bounds_store_is_checked_and_accepted() {
             "b20_01 {route}: {}",
             compiled.text
         );
-        assert!(verdict(&compiled.text).contains("verdict=Accept"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Accept"),
+            "{route}"
+        );
         let reason = element_reason(&compiled.text);
-        assert_eq!(count_in_reason(&reason, "indexed stores checked"), 2, "{route}: {reason}");
-        assert_eq!(count_in_reason(&reason, "evidence gap(s)"), 0, "{route}: {reason}");
+        assert_eq!(
+            count_in_reason(&reason, "indexed stores checked"),
+            2,
+            "{route}: {reason}"
+        );
+        assert_eq!(
+            count_in_reason(&reason, "evidence gap(s)"),
+            0,
+            "{route}: {reason}"
+        );
     }
     let (code, output) = run(IN_BOUNDS, "b20_01_run.sha");
     assert_eq!(code, 0);
-    assert!(output.contains("4"), "the stored value must be read back: {output}");
+    assert!(
+        output.contains("4"),
+        "the stored value must be read back: {output}"
+    );
 }
 
 #[test]
@@ -217,8 +231,14 @@ fn b20_02_a_row_outside_the_declared_rows_is_rejected() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(ROW_OUT_OF_BOUNDS, "b20_02.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Reject"), "{route}");
-        assert!(compiled.text.contains("OGA-ELEMENT-OUT-OF-BOUNDS"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Reject"),
+            "{route}"
+        );
+        assert!(
+            compiled.text.contains("OGA-ELEMENT-OUT-OF-BOUNDS"),
+            "{route}"
+        );
         assert!(
             compiled.text.contains("row index 2") && compiled.text.contains("2x3"),
             "{route}: the diagnostic must name the axis, the index and the shape:\n{}",
@@ -237,7 +257,10 @@ fn b20_03_a_column_outside_the_declared_columns_is_rejected() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(COLUMN_OUT_OF_BOUNDS, "b20_03.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Reject"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Reject"),
+            "{route}"
+        );
         assert!(
             compiled.text.contains("column index 3") && compiled.text.contains("2x3"),
             "{route}:\n{}",
@@ -251,11 +274,26 @@ fn b20_04_a_runtime_row_makes_no_bounds_claim() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(RUNTIME_ROW, "b20_04.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Accept"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Accept"),
+            "{route}"
+        );
         let reason = element_reason(&compiled.text);
-        assert_eq!(count_in_reason(&reason, "indexed stores checked"), 1, "{route}: {reason}");
-        assert_eq!(count_in_reason(&reason, "out-of-bounds access(es)"), 0, "{route}: {reason}");
-        assert_eq!(count_in_reason(&reason, "evidence gap(s)"), 0, "{route}: {reason}");
+        assert_eq!(
+            count_in_reason(&reason, "indexed stores checked"),
+            1,
+            "{route}: {reason}"
+        );
+        assert_eq!(
+            count_in_reason(&reason, "out-of-bounds access(es)"),
+            0,
+            "{route}: {reason}"
+        );
+        assert_eq!(
+            count_in_reason(&reason, "evidence gap(s)"),
+            0,
+            "{route}: {reason}"
+        );
     }
     // The row is valid at run time; a correct compiler still runs it.
     let (code, _output) = run(RUNTIME_ROW, "b20_04_run.sha");
@@ -267,10 +305,21 @@ fn b20_05_a_loop_store_is_checked_without_a_static_bound() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(LOOP_WRITES, "b20_05.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Accept"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Accept"),
+            "{route}"
+        );
         let reason = element_reason(&compiled.text);
-        assert_eq!(count_in_reason(&reason, "indexed stores checked"), 1, "{route}: {reason}");
-        assert_eq!(count_in_reason(&reason, "out-of-bounds access(es)"), 0, "{route}: {reason}");
+        assert_eq!(
+            count_in_reason(&reason, "indexed stores checked"),
+            1,
+            "{route}: {reason}"
+        );
+        assert_eq!(
+            count_in_reason(&reason, "out-of-bounds access(es)"),
+            0,
+            "{route}: {reason}"
+        );
     }
     let (code, _output) = run(LOOP_WRITES, "b20_05_run.sha");
     assert_eq!(code, 0);
@@ -281,9 +330,16 @@ fn b20_06_non_constant_dimensions_give_no_authority() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(VARIABLE_SHAPE, "b20_06.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Accept"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Accept"),
+            "{route}"
+        );
         let reason = element_reason(&compiled.text);
-        assert_eq!(count_in_reason(&reason, "indexed stores checked"), 1, "{route}: {reason}");
+        assert_eq!(
+            count_in_reason(&reason, "indexed stores checked"),
+            1,
+            "{route}: {reason}"
+        );
         assert_eq!(
             count_in_reason(&reason, "out-of-bounds access(es)"),
             0,
@@ -318,14 +374,21 @@ fn b20_08_every_store_records_exactly_one_fact() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(EIGHT_WRITES, "b20_08.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Accept"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Accept"),
+            "{route}"
+        );
         let reason = element_reason(&compiled.text);
         assert_eq!(
             count_in_reason(&reason, "indexed stores checked"),
             8,
             "{route}: one fact per call, no double count: {reason}"
         );
-        assert_eq!(count_in_reason(&reason, "evidence gap(s)"), 0, "{route}: {reason}");
+        assert_eq!(
+            count_in_reason(&reason, "evidence gap(s)"),
+            0,
+            "{route}: {reason}"
+        );
     }
 }
 
@@ -347,12 +410,19 @@ fn b20_10_a_one_dimensional_program_keeps_the_b19_reason() {
     for arena in [false, true] {
         let (_dir, compiled) = compile(ONE_DIMENSIONAL, "b20_10.sha", arena);
         let route = if arena { "arena" } else { "legacy" };
-        assert!(verdict(&compiled.text).contains("verdict=Accept"), "{route}");
+        assert!(
+            verdict(&compiled.text).contains("verdict=Accept"),
+            "{route}"
+        );
         let reason = element_reason(&compiled.text);
         // A1.5: two literal-init facts + the direct `م[0]=3` + the explicit
         // setter = 4. The preregistration wrote 3 by copying B19's fixture,
         // which had no explicit setter; the measurement is 4.
-        assert_eq!(count_in_reason(&reason, "indexed stores checked"), 4, "{route}: {reason}");
+        assert_eq!(
+            count_in_reason(&reason, "indexed stores checked"),
+            4,
+            "{route}: {reason}"
+        );
         assert!(!compiled.text.contains("2D element store"), "{route}");
     }
 }

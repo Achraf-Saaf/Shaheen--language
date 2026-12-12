@@ -545,7 +545,8 @@ fn r3b_b41_real_locations_flow_into_pass_engine() {
             shahin::ownership::Location::dummy().line,
             shahin::ownership::Location::dummy().column,
         ),
-        "B.4.1: without spans the position must stay the dummy (0, 0), got {:?}",        last_use_dummy
+        "B.4.1: without spans the position must stay the dummy (0, 0), got {:?}",
+        last_use_dummy
     );
     assert!(
         last_use_dummy.seq > 0,

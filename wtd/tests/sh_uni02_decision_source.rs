@@ -62,6 +62,7 @@ use shahin::compiler_session::CompilerSession;
 use shahin::convert::{convert_program_with_resolver, SourceSpanResolver};
 use shahin::intern::{Arena, InternPool, NodeId, SpanTable, SymbolId};
 use shahin::lexer::Lexer;
+use shahin::nll;
 use shahin::normalizer::normalize_program;
 use shahin::ownership_gate::{
     CanonicalBorrowTable, CanonicalMoveTable, GateVerdict, OwnershipForward, OwnershipInput,
@@ -70,7 +71,6 @@ use shahin::ownership_pass::OwnershipPass;
 use shahin::parser::Parser;
 use shahin::semantic_arena::SemanticArena;
 use shahin::source_manager::{FileId, SourceManager, SourceSpan};
-use shahin::nll;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -192,7 +192,11 @@ impl<'a> SourceSpanResolver for Resolver<'a> {
 fn analyze(source: &str, name: &str) -> Option<(Arena<Node>, NodeId, SemanticArena, SpanTable)> {
     let file_id = FileId::new();
     let mut sm = SourceManager::new();
-    sm.add_file_with_id(file_id, PathBuf::from(format!("{}.sha", name)), source.to_string());
+    sm.add_file_with_id(
+        file_id,
+        PathBuf::from(format!("{}.sha", name)),
+        source.to_string(),
+    );
 
     let lexer = Lexer::new(source);
     let mut session = CompilerSession::default();
@@ -438,8 +442,12 @@ const ELEMENT_MOVE: &str = r#"دالة ف(س: منطقي) -> عدد {
 "#;
 
 fn case(label: &str, source: &str) -> Route {
-    let r = route(label, source)
-        .unwrap_or_else(|| panic!("{}: fixture must analyze; it is a fixture, not corpus", label));
+    let r = route(label, source).unwrap_or_else(|| {
+        panic!(
+            "{}: fixture must analyze; it is a fixture, not corpus",
+            label
+        )
+    });
     eprintln!("{}", r.render());
     r
 }
@@ -685,7 +693,8 @@ fn sd2_08_the_editors_borrow_finding_is_rendered_from_the_unified_walk() {
 
     // Non-vacuity half: a real double mutable borrow, the same shape the arena
     // borrow-check cells use. The editor must mirror the walk's finding count.
-    let conflict = "دالة foo() {\n    متغير ن = 100\n    متغير ر1 = &متحرك ن\n    متغير ر2 = &متحرك ن\n}\n";
+    let conflict =
+        "دالة foo() {\n    متغير ن = 100\n    متغير ر1 = &متحرك ن\n    متغير ر2 = &متحرك ن\n}\n";
     let rc = route("double_mut_borrow_ide", conflict).expect("conflict program must analyze");
     let conflict_diags = shahin::lsp::lint::analyze(conflict, "file:///double_mut_borrow.sha");
     eprintln!("[sd2_08][conflict] {}", rc.render());
@@ -796,12 +805,13 @@ fn sd2_09_the_walk_must_answer_identically_wherever_it_is_called_from() {
             continue;
         };
         compared += 1;
-        let walk = if r.pass_with_spans_rejects { "reject" } else { "accept" };
+        let walk = if r.pass_with_spans_rejects {
+            "reject"
+        } else {
+            "accept"
+        };
         if walk != cli {
-            split.push(format!(
-                "{}: binary={} harness={}",
-                r.label, cli, walk
-            ));
+            split.push(format!("{}: binary={} harness={}", r.label, cli, walk));
         }
     }
     for s in &split {
@@ -809,9 +819,14 @@ fn sd2_09_the_walk_must_answer_identically_wherever_it_is_called_from() {
     }
     eprintln!(
         "[sd2_09] compared={} no-oracle(stopped before the walk)={} cross-surface-splits={}",
-        compared, no_oracle, split.len()
+        compared,
+        no_oracle,
+        split.len()
     );
-    assert!(compared > 0, "no corpus program reached the walk in the binary");
+    assert!(
+        compared > 0,
+        "no corpus program reached the walk in the binary"
+    );
     assert!(
         split.is_empty(),
         "the walk answered differently in the shipping binary and in-process for {} \
@@ -819,7 +834,6 @@ fn sd2_09_the_walk_must_answer_identically_wherever_it_is_called_from() {
         split.len()
     );
 }
-
 
 /// `tests/ast_100/` through all five sites, counting how many are refused by
 /// more than one, and how many are refused by a MIR site while the walk stays
@@ -830,7 +844,10 @@ fn sd2_09_the_walk_must_answer_identically_wherever_it_is_called_from() {
 #[ignore]
 fn sd2_05_corpus_triangulation_counts_programs_decided_more_than_once() {
     let files = all_sha_files();
-    assert!(!files.is_empty(), "no corpus files under the configured roots");
+    assert!(
+        !files.is_empty(),
+        "no corpus files under the configured roots"
+    );
     let mut analyzed = 0usize;
     let mut multi = Vec::new();
     let mut mir_only = Vec::new();
@@ -843,7 +860,13 @@ fn sd2_05_corpus_triangulation_counts_programs_decided_more_than_once() {
         let label = path
             .parent()
             .and_then(|p| p.file_name())
-            .map(|p| format!("{}-{}", p.to_string_lossy(), path.file_stem().unwrap().to_string_lossy()))
+            .map(|p| {
+                format!(
+                    "{}-{}",
+                    p.to_string_lossy(),
+                    path.file_stem().unwrap().to_string_lossy()
+                )
+            })
             .unwrap_or_else(|| path.file_stem().unwrap().to_string_lossy().into_owned());
         let Some(r) = route(&label, &source) else {
             continue;

@@ -22,7 +22,10 @@ fn parse(src: &str) -> (Vec<ParseDiagnostic>, Vec<(usize, usize, usize)>) {
     let mut session = CompilerSession::default();
     let mut parser = Parser::new(Lexer::new(src), &mut session, FileId::new());
     let _program = parser.parse_program();
-    (parser.diagnostics().to_vec(), parser.error_locations().to_vec())
+    (
+        parser.diagnostics().to_vec(),
+        parser.error_locations().to_vec(),
+    )
 }
 
 // Byte-for-byte copies of `.temp/phase4/fixtures/02_syntax_missing_brace.sha`
@@ -31,19 +34,28 @@ fn parse(src: &str) -> (Vec<ParseDiagnostic>, Vec<(usize, usize, usize)>) {
 const FIX_02: &str = "// P4-02: syntax error — the function block is never closed.\nدالة رئيسية() {\n    متغير س = 5\n    أطبع_نص(عدد_إلى_نص(س))\n";
 const FIX_02_CLOSED: &str = "// P4-02: syntax error — the function block is never closed.\nدالة رئيسية() {\n    متغير س = 5\n    أطبع_نص(عدد_إلى_نص(س))\n}\n";
 const FIX_03: &str = "// P4-03: lexical defect — `@` has no token kind (Lexer -> Token::Illegal).\nدالة رئيسية() {\n    متغير س = 5 @ 3\n}\n";
-const FIX_01: &str = "// P4-01: the baseline is valid.\nدالة رئيسية() {\n    اطبع_نص(\"مرحبا\")\n}\n";
+const FIX_01: &str =
+    "// P4-01: the baseline is valid.\nدالة رئيسية() {\n    اطبع_نص(\"مرحبا\")\n}\n";
 
 #[test]
 fn t3_unclosed_brace_is_e10003_at_the_opening_brace() {
     let (diags, locations) = parse(FIX_02);
 
-    assert_eq!(diags.len(), 1, "exactly one diagnostic for one unclosed block");
+    assert_eq!(
+        diags.len(),
+        1,
+        "exactly one diagnostic for one unclosed block"
+    );
     let d = &diags[0];
     assert_eq!(d.code, "E10003");
     assert_eq!(d.message_key, "unclosed-block");
     assert_eq!((d.span.start.0, d.span.end.0), (87, 88));
     assert_eq!(locations.len(), 1);
-    assert_eq!(locations[0], (87, 2, 15), "1-based line 2, 1-based char col 15");
+    assert_eq!(
+        locations[0],
+        (87, 2, 15),
+        "1-based line 2, 1-based char col 15"
+    );
 }
 
 #[test]
@@ -72,20 +84,30 @@ fn t3_illegal_token_is_e10002_at_the_character() {
     assert_eq!(d.code, "E10002");
     assert_eq!(d.message_key, "illegal-token");
     assert_eq!((d.span.start.0, d.span.end.0), (126, 127));
-    assert_eq!(locations[0], (126, 3, 17), "1-based line 3, 1-based char col 17");
+    assert_eq!(
+        locations[0],
+        (126, 3, 17),
+        "1-based line 3, 1-based char col 17"
+    );
 }
 
 #[test]
 fn t3_valid_program_has_no_syntax_diagnostic() {
     let (diags, locations) = parse(FIX_01);
-    assert!(diags.is_empty(), "valid program must not gain a diagnostic: {diags:?}");
+    assert!(
+        diags.is_empty(),
+        "valid program must not gain a diagnostic: {diags:?}"
+    );
     assert!(locations.is_empty());
 }
 
 #[test]
 fn t3_closing_the_brace_restores_acceptance() {
     let (diags, _) = parse(FIX_02_CLOSED);
-    assert!(diags.is_empty(), "adding the missing `}}` must clear E10003: {diags:?}");
+    assert!(
+        diags.is_empty(),
+        "adding the missing `}}` must clear E10003: {diags:?}"
+    );
 }
 
 #[test]
@@ -95,5 +117,8 @@ fn d7_extra_closing_brace_stays_silent() {
     // behaviour so a future D-7 implementation must change it deliberately.
     let src = "دالة رئيسية() {\n    متغير س = 5\n}\n}\n";
     let (diags, _) = parse(src);
-    assert!(diags.is_empty(), "D-7 not adopted: extra brace must stay silent: {diags:?}");
+    assert!(
+        diags.is_empty(),
+        "D-7 not adopted: extra brace must stay silent: {diags:?}"
+    );
 }

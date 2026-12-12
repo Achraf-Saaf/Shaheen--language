@@ -98,9 +98,14 @@ fn compile_arena(source: &str) -> Compiled {
         "fixture must reach codegen, got {:?}",
         errors
     );
-    let ir =
-        generate_ir_from_mir(&fns, "layout_module", &mut sema, &HashMap::new(), &HashMap::new())
-            .expect("IR generation");
+    let ir = generate_ir_from_mir(
+        &fns,
+        "layout_module",
+        &mut sema,
+        &HashMap::new(),
+        &HashMap::new(),
+    )
+    .expect("IR generation");
     Compiled { ir, errors }
 }
 
@@ -116,18 +121,19 @@ fn field_geps(ir: &str) -> Vec<String> {
 fn sl01_struct_literal_stores_each_field_into_its_own_slot() {
     let c = compile_arena(TWO_FIELD_PROGRAM);
     // The two field stores must not both name index 0 of the same aggregate.
-    let stores: Vec<&str> = c
-        .ir
-        .lines()
-        .filter(|l| l.contains("getelementptr") && l.contains("i32 0, i32"))
-        .collect();
+    let stores: Vec<&str> =
+        c.ir.lines()
+            .filter(|l| l.contains("getelementptr") && l.contains("i32 0, i32"))
+            .collect();
     assert!(
         stores.len() >= 2,
         "expected field-addressing GEPs, got:\n{}",
         c.ir
     );
-    let distinct: std::collections::HashSet<&str> =
-        stores.iter().map(|l| l.split('=').nth(1).unwrap_or(l).trim()).collect();
+    let distinct: std::collections::HashSet<&str> = stores
+        .iter()
+        .map(|l| l.split('=').nth(1).unwrap_or(l).trim())
+        .collect();
     assert!(
         distinct.len() >= 2,
         "field stores must address different slots; every store shares one GEP shape:\n{}",
@@ -156,19 +162,18 @@ fn sl02_three_field_struct_reads_first_and_last_slots() {
         "the aggregate view must be the declared three-field layout:\n{}",
         field_geps(&c.ir).join("\n")
     );
-    let gep_slots: Vec<String> = c
-        .ir
-        .lines()
-        .filter(|l| l.contains("getelementptr") && l.contains("i32 0, i32 "))
-        .map(|l| {
-            l.rsplit("i32 0, i32 ")
-                .next()
-                .unwrap_or("")
-                .trim_end_matches(',')
-                .trim()
-                .to_string()
-        })
-        .collect();
+    let gep_slots: Vec<String> =
+        c.ir.lines()
+            .filter(|l| l.contains("getelementptr") && l.contains("i32 0, i32 "))
+            .map(|l| {
+                l.rsplit("i32 0, i32 ")
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches(',')
+                    .trim()
+                    .to_string()
+            })
+            .collect();
     assert!(
         gep_slots.iter().any(|s| s == "2"),
         "reading `ن.ثالث` must address slot 2, GEP slots seen: {:?}",
@@ -190,14 +195,13 @@ fn sl03_field_types_follow_the_declaration_not_a_default() {
     // `عدد` lowers to i64. The defect stored an i64 *through an i32 pointer*, which is
     // invalid IR that llc tolerated and then mis-read. An ordinary
     // `store i64 %v, i64* %slot` is fine, so the assertion targets the mismatch only.
-    let mismatched: Vec<&str> = c
-        .ir
-        .lines()
-        .filter(|l| {
-            let l = l.trim();
-            l.starts_with("store i64 ") && (l.contains(" i32* ") || l.contains(" i32*"))
-        })
-        .collect();
+    let mismatched: Vec<&str> =
+        c.ir.lines()
+            .filter(|l| {
+                let l = l.trim();
+                l.starts_with("store i64 ") && (l.contains(" i32* ") || l.contains(" i32*"))
+            })
+            .collect();
     assert!(
         mismatched.is_empty(),
         "i64 values must not be stored through an i32 field view:\n{}",

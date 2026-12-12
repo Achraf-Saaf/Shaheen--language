@@ -39,11 +39,7 @@ use tempfile::tempdir;
 /// binary. `workdir` is the child's working directory and must be unique per
 /// cell: the link step writes `output.exe` into the current directory, so two
 /// cells running in parallel would otherwise run each other's executable.
-fn compile(
-    fixture: &str,
-    workdir: &Path,
-    args: &[&str],
-) -> (String, Option<i32>) {
+fn compile(fixture: &str, workdir: &Path, args: &[&str]) -> (String, Option<i32>) {
     let source = std::env::current_dir()
         .expect("current dir")
         .join(fixture)
@@ -78,7 +74,11 @@ fn tail(text: &str) -> String {
 #[test]
 fn a_temporary_reference_argument_does_not_block_a_later_move() {
     let dir = tempdir().expect("tempdir");
-    let (out, code) = compile("tests/ao_mir_temp_borrow_move.sha", dir.path(), &["--arena"]);
+    let (out, code) = compile(
+        "tests/ao_mir_temp_borrow_move.sha",
+        dir.path(),
+        &["--arena"],
+    );
     assert!(
         !out.contains("[ARENA BORROW CONFLICT]"),
         "the MIR borrow check still treats a call-temporary as live forever:\n{}",
@@ -106,7 +106,11 @@ fn a_temporary_reference_argument_does_not_block_a_later_move() {
 #[test]
 fn a_live_holder_still_blocks_the_conflicting_write() {
     let dir = tempdir().expect("tempdir");
-    let (out, code) = compile("tests/ao_mir_holder_still_live.sha", dir.path(), &["--arena"]);
+    let (out, code) = compile(
+        "tests/ao_mir_holder_still_live.sha",
+        dir.path(),
+        &["--arena"],
+    );
     assert_ne!(
         code,
         Some(0),
@@ -177,7 +181,11 @@ fn lexer_state_is_no_longer_refused_at_the_borrow_stage() {
 #[test]
 fn a_shared_argument_then_a_read_is_accepted() {
     let dir = tempdir().expect("tempdir");
-    let (out, code) = compile("tests/ao_mir_shared_arg_then_read.sha", dir.path(), &["--arena"]);
+    let (out, code) = compile(
+        "tests/ao_mir_shared_arg_then_read.sha",
+        dir.path(),
+        &["--arena"],
+    );
     assert!(
         !out.contains("[ARENA BORROW CONFLICT]"),
         "a temporary shared borrow still blocks the caller's next read:\n{}",
@@ -238,7 +246,11 @@ fn both_routes_refuse_a_use_while_a_unique_borrow_holder_is_live() {
         tail(&out)
     );
     let move_fixture = tempdir().expect("tempdir");
-    let (out2, code2) = compile("tests/ao_mir_p5_move_while_borrowed.sha", move_fixture.path(), &[]);
+    let (out2, code2) = compile(
+        "tests/ao_mir_p5_move_while_borrowed.sha",
+        move_fixture.path(),
+        &[],
+    );
     assert_ne!(
         code2,
         Some(0),

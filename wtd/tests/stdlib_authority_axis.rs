@@ -9,7 +9,7 @@
 //! ("ownership signature missing") and the arena reported `متغير غير معرّف`,
 //! even though the runtime could execute it.
 //!
-//! This file pins the registered subset (22 names; the release entry points
+//! This file pins the registered subset (26 names; the release entry points
 //! and the dictionary API are deliberately excluded, see
 //! `release_entry_points_remain_fail_closed`). Each cell mirrors the
 //! production wiring: `SemanticArena` → `OwnershipPass` with the arena's
@@ -98,8 +98,12 @@ const AUTHORIZED: &[(&str, &str)] = &[
     ("نص_الي_عشري", "shahin_string_to_double"),
     ("نص_فارغ", "shahin_string_empty"),
     ("نص_نسخ", "shahin_str_copy"),
+    ("نص_كرر", "shahin_str_repeat"),
+    ("نص_تقسيم", "shahin_str_split"),
     ("رياضيات_جيب", "shahin_math_sin"),
     ("رياضيات_تجيب", "shahin_math_cos"),
+    ("رياضيات_جيب_تمام", "shahin_math_cos"),
+    ("رياضيات_تجيب_تمام", "shahin_math_acos"),
     ("رياضيات_ظل", "shahin_math_tan"),
     ("رياضيات_جذر", "shahin_math_sqrt"),
     ("رياضيات_مطلق", "shahin_math_abs"),
@@ -219,6 +223,8 @@ fn string_readers_and_transforms_do_not_move_their_argument() {
     متغير رقم = نص_إلى_عشري(ن)
     متغير فارغ = نص_فارغ(ن)
     متغير نسخة = نص_نسخ(ن)
+    متغير مكرر = نص_كرر(ن, 2)
+    متغير مقسم = نص_تقسيم(ن, ",")
     رجع موضع
 }
 "#;
@@ -261,10 +267,9 @@ fn string_release_stays_fail_closed_and_array_release_is_authorized() {
 
 #[test]
 fn declarations_without_a_runtime_stay_unregistered() {
-    // 84 of the 128 stdlib externs have no lowering mapping and no runtime
-    // definition (`مصفوفة_كبر` is the measured example: `.temp/probe57/`).
-    // They must not be advertised as callable.
-    for name in ["مصفوفة_كبر", "نص_كرر", "نص_تقسيم"] {
+    // This declaration has no public lowering mapping and must not be
+    // advertised as callable.
+    for name in ["مصفوفة_كبر"] {
         assert!(
             !builtin_registry::is_builtin(name),
             "'{}' has no lowering; registering it would promise an operation the backend cannot deliver",

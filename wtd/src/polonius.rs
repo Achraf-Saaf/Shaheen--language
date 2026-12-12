@@ -16,8 +16,8 @@
 //! لتحديد جميع التعارضات بدقة.
 
 use crate::mir::{
-    local_subject_ar, BorrowId, BorrowKind, Instruction, LocalId, Location, MirFunction, Operand,
-    Place, Rvalue, Terminator,
+    local_subject_ar, BorrowId, BorrowKind, Constant, Instruction, LocalId, Location, MirFunction,
+    Operand, Place, Rvalue, Terminator,
 };
 use crate::ownership::{AccessDepth, Overlap, PlaceConflictBias};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -359,95 +359,32 @@ impl FactDatabase {
         }
 
         // ------------------------------------------------------------------
-        // Phase 2: End borrows at the last use of the reference holder.
-        //
-        // The polonius dataflow propagates a loan forward through CFG edges
-        // until it hits an `invalidates_at` fact. The only current source of
-        // invalidation is `StorageDead` of the reference holder, but the
-        // MIR often places `StorageDead` far later (at function return) than
-        // the actual last use of the holder.  This causes false-positive
-        // "move-while-borrowed" errors when the borrowed variable is moved
-        // after the reference holder is last used but before its StorageDead.
-        //
-        // Fix: scan the MIR to find the *last use* of each reference holder
-        // (any instruction or terminator that reads the holder), then emit
-        // `invalidates_at` at the successor of that point.  This way the
-        // borrow dies as soon as the reference is no longer needed,
-        // matching NLL behaviour.
+        // Phase 2: End each loan at the CFG frontier where its holder becomes
+        // dead. A textual "last instruction in the last block" is not a
+        // semantic last use: mutually exclusive branches can each contain a
+        // last use, and a holder can be overwritten on only one outgoing edge.
+        // Compute holder liveness backwards, then walk forward from each loan
+        // origin and invalidate only on edges that leave the holder dead (or
+        // overwrite it). This preserves path-specific facts at branch joins.
         // ------------------------------------------------------------------
-        if !db.borrow_to_holder.is_empty() {
-            // Emit invalidates_at for each borrow at the successor(s) of the
-            // last use of that borrow's own holder. The defining assignment
-            // (`م = &mut أ`, destination = holder) is the loan's START, not a
-            // later use: counting it would end the loan immediately, hiding a
-            // second conflicting borrow and a dangling reference (both pinned
-            // by unit tests). Uses before the definition are excluded the same
-            // way; a reassignment of the holder is a later use and does end
-            // the old loan.
-            let borrow_holders: Vec<(BorrowId, LocalId)> = db
-                .borrow_to_holder
-                .iter()
-                .map(|(&bid, &holder)| (bid, holder))
-                .collect();
+        let borrow_holders: Vec<(BorrowId, LocalId)> = db
+            .borrow_to_holder
+            .iter()
+            .map(|(&bid, &holder)| (bid, holder))
+            .collect();
 
-            for (bid, holder) in borrow_holders {
-                let origin_point = db.borrow_origins.get(bid).map(|f| f.point);
-                let mut last_use: Option<(Point, bool)> = None;
-
-                for (block_id, block) in mir.blocks.iter().enumerate() {
-                    for (stmt_idx, instr) in block.instructions.iter().enumerate() {
-                        let point = Location {
-                            block: block_id,
-                            statement: stmt_idx,
-                        };
-                        if Some(point) == origin_point {
-                            continue;
-                        }
-                        if instruction_uses_local(instr, holder) {
-                            last_use = Some((point, false));
-                        }
-                    }
-
-                    let term_point = Location {
-                        block: block_id,
-                        statement: block.instructions.len(),
-                    };
-                    if Some(term_point) != origin_point
-                        && terminator_uses_local(&block.terminator, holder)
-                    {
-                        last_use = Some((term_point, true));
-                    }
-                }
-
-                if let Some((last_use, is_term)) = last_use {
-                    let invalidation_points: Vec<Point> = if is_term {
-                        // For terminators the successor is the next block's point 0
-                        get_successor_points(last_use, mir)
-                    } else {
-                        // For regular instructions: next point in the same block
-                        let np = Location {
-                            block: last_use.block,
-                            statement: last_use.statement + 1,
-                        };
-                        if db.all_points.contains(&np) {
-                            vec![np]
-                        } else {
-                            vec![]
-                        }
-                    };
-
-                    for inv_point in &invalidation_points {
-                        let already = db
-                            .invalidates_at
-                            .iter()
-                            .any(|f| f.borrow == bid && f.point == *inv_point);
-                        if !already {
-                            db.invalidates_at.push(InvalidatesAtFact {
-                                borrow: bid,
-                                point: *inv_point,
-                            });
-                        }
-                    }
+        for (bid, holder) in borrow_holders {
+            let Some(origin) = db.borrow_origins.get(bid).map(|fact| fact.point) else {
+                continue;
+            };
+            for point in borrow_holder_invalidation_points(mir, holder, origin) {
+                let already = db
+                    .invalidates_at
+                    .iter()
+                    .any(|fact| fact.borrow == bid && fact.point == point);
+                if !already {
+                    db.invalidates_at
+                        .push(InvalidatesAtFact { borrow: bid, point });
                 }
             }
         }
@@ -628,6 +565,116 @@ fn projection_conflict_mir(
     }
 }
 
+/// Constants assigned to MIR locals on every definition in the function.
+/// A local is retained only when all of its writes are the same integer literal;
+/// unknown or conflicting writes remove it from the proof set.
+fn known_integer_locals(mir: &MirFunction) -> HashMap<LocalId, i64> {
+    let mut states: HashMap<LocalId, Option<i64>> = HashMap::new();
+
+    let mut record_write = |local: LocalId, value: Option<i64>| {
+        states
+            .entry(local)
+            .and_modify(|known| {
+                if *known != value {
+                    *known = None;
+                }
+            })
+            .or_insert(value);
+    };
+
+    for block in &mir.blocks {
+        for instruction in &block.instructions {
+            match instruction {
+                Instruction::Assign(place, rvalue) if place.projection().is_empty() => {
+                    let value = match rvalue {
+                        Rvalue::Use(_, Operand::Constant(_, Constant::Int(value))) => Some(*value),
+                        _ => None,
+                    };
+                    record_write(place.local(), value);
+                }
+                Instruction::Drop(place, _) if place.projection().is_empty() => {
+                    record_write(place.local(), None);
+                }
+                Instruction::Assign(_, _)
+                | Instruction::Drop(_, _)
+                | Instruction::StorageLive(_)
+                | Instruction::StorageDead(_) => {}
+            }
+        }
+
+        match &block.terminator {
+            Terminator::Call {
+                destination: Some((place, _)),
+                ..
+            } if place.projection().is_empty() => record_write(place.local(), None),
+            Terminator::Throw { catch_local_id, .. } => record_write(*catch_local_id, None),
+            Terminator::DropAndContinue(place, _) if place.projection().is_empty() => {
+                record_write(place.local(), None)
+            }
+            Terminator::InlineAsm { operands, .. } => {
+                for operand in operands {
+                    match operand {
+                        crate::mir::InlineAsmOperand::Out {
+                            place: Some(place), ..
+                        }
+                        | crate::mir::InlineAsmOperand::InOut {
+                            out_place: Some(place),
+                            ..
+                        } if place.projection().is_empty() => {
+                            record_write(place.local(), None);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    states
+        .into_iter()
+        .filter_map(|(local, value)| value.map(|value| (local, value)))
+        .collect()
+}
+
+/// Projection-aware conflict test with a narrow proof for constant array
+/// indices. Unknown indices remain conservative and use the ordinary overlap
+/// bias; distinct known indices are disjoint.
+fn places_conflict_mir_with_known_indices(
+    borrow_place: &Place,
+    access_place: &Place,
+    access_depth: AccessDepth,
+    bias: PlaceConflictBias,
+    known_indices: &HashMap<LocalId, i64>,
+) -> bool {
+    if borrow_place.local() == access_place.local() {
+        let min_len = borrow_place
+            .projection()
+            .len()
+            .min(access_place.projection().len());
+        for index in 0..min_len {
+            if let (
+                crate::mir::Projection::Index(borrow_index),
+                crate::mir::Projection::Index(access_index),
+            ) = (
+                &borrow_place.projection()[index],
+                &access_place.projection()[index],
+            ) {
+                if let (Some(borrow_value), Some(access_value)) = (
+                    known_indices.get(borrow_index),
+                    known_indices.get(access_index),
+                ) {
+                    if borrow_value != access_value {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    places_conflict_mir(borrow_place, access_place, access_depth, bias)
+}
+
 // ============================================================================
 // Polonius Analysis Engine - محرك التحليل
 // ============================================================================
@@ -749,8 +796,9 @@ impl<'a> PoloniusEngine<'a> {
     }
 
     /// Phase 2: كشف تعارضات الاستعارات
-    fn detect_borrow_conflicts(&mut self, _mir: &MirFunction) {
+    fn detect_borrow_conflicts(&mut self, mir: &MirFunction) {
         // Group live loans by point
+        let known_indices = known_integer_locals(mir);
         let mut loans_at_point: HashMap<Point, Vec<BorrowId>> = HashMap::new();
         for fact in &self.loan_live_at {
             loans_at_point
@@ -764,6 +812,13 @@ impl<'a> PoloniusEngine<'a> {
             for i in 0..loans.len() {
                 for j in (i + 1)..loans.len() {
                     let (loan_a, loan_b) = (loans[i], loans[j]);
+
+                    // The live-at set is a may-analysis. Two loans created on
+                    // mutually exclusive CFG branches can both appear at a
+                    // join without ever being live together on one execution.
+                    if !loans_can_coexist_at(mir, self.db, loan_a, loan_b, *point) {
+                        continue;
+                    }
 
                     let kind_a = self
                         .db
@@ -789,11 +844,12 @@ impl<'a> PoloniusEngine<'a> {
 
                     if let (Some(pa), Some(pb)) = (place_a, place_b) {
                         // استخدام منطق تعارض المواقع المتقدم (Rust-style)
-                        if places_conflict_mir(
+                        if places_conflict_mir_with_known_indices(
                             pa,
                             pb,
                             AccessDepth::Deep,
                             PlaceConflictBias::Overlap,
+                            &known_indices,
                         ) {
                             let root_id = pa.local();
                             let var_name =
@@ -1603,6 +1659,200 @@ fn collect_operand_locals_mir(op: &crate::mir::Operand, locals: &mut Vec<LocalId
     }
 }
 
+/// Backward may-liveness for one reference-holder local over the MIR CFG.
+fn holder_live_in_points(mir: &MirFunction, holder: LocalId) -> HashSet<Point> {
+    let mut live_in = HashSet::new();
+
+    // This is a monotone finite-set analysis: facts are only added, so it
+    // converges even when the CFG contains loops.
+    loop {
+        let mut changed = false;
+
+        for (block_id, block) in mir.blocks.iter().enumerate().rev() {
+            for statement in (0..=block.instructions.len()).rev() {
+                let point = Location {
+                    block: block_id,
+                    statement,
+                };
+
+                let live = if statement < block.instructions.len() {
+                    let instruction = &block.instructions[statement];
+                    instruction_uses_local(instruction, holder)
+                        || (!instruction_defines_local(instruction, holder)
+                            && get_successor_points(point, mir)
+                                .iter()
+                                .any(|successor| live_in.contains(successor)))
+                } else {
+                    terminator_uses_local(&block.terminator, holder)
+                        || get_successor_points(point, mir).iter().any(|successor| {
+                            !terminator_defines_local_on_successor(
+                                &block.terminator,
+                                holder,
+                                *successor,
+                            ) && live_in.contains(successor)
+                        })
+                };
+
+                if live && live_in.insert(point) {
+                    changed = true;
+                }
+            }
+        }
+
+        if !changed {
+            break;
+        }
+    }
+
+    live_in
+}
+
+/// Determine whether this holder has any use reachable after the origin
+/// before a plain reassignment/lifetime end. An entirely unused borrow keeps
+/// the repository's established conservative lifetime until overwrite or
+/// StorageDead; once a real use exists, CFG liveness ends it path-by-path.
+fn borrow_holder_has_reachable_use(mir: &MirFunction, holder: LocalId, origin: Point) -> bool {
+    let mut pending = VecDeque::from(get_successor_points(origin, mir));
+    let mut visited = HashSet::new();
+
+    while let Some(point) = pending.pop_front() {
+        if !visited.insert(point) || point.block >= mir.blocks.len() {
+            continue;
+        }
+
+        let block = &mir.blocks[point.block];
+        if point.statement < block.instructions.len() {
+            let instruction = &block.instructions[point.statement];
+            if instruction_uses_local(instruction, holder) {
+                return true;
+            }
+            if instruction_defines_local(instruction, holder) {
+                continue;
+            }
+            pending.extend(get_successor_points(point, mir));
+        } else {
+            if terminator_uses_local(&block.terminator, holder) {
+                return true;
+            }
+            for successor in get_successor_points(point, mir) {
+                if !terminator_defines_local_on_successor(&block.terminator, holder, successor) {
+                    pending.push_back(successor);
+                }
+            }
+        }
+    }
+
+    false
+}
+
+/// Find the CFG edges on which a particular borrow holder stops carrying
+/// this loan. Starting at the origin prevents uses before loan creation from
+/// extending its lifetime. A reassignment kills the old loan even when the
+/// newly assigned reference is used later.
+fn borrow_holder_invalidation_points(
+    mir: &MirFunction,
+    holder: LocalId,
+    origin: Point,
+) -> Vec<Point> {
+    let has_reachable_use = borrow_holder_has_reachable_use(mir, holder, origin);
+    let live_in = holder_live_in_points(mir, holder);
+    let mut pending = VecDeque::from([origin]);
+    let mut visited = HashSet::new();
+    let mut invalidations = HashSet::new();
+
+    while let Some(point) = pending.pop_front() {
+        if !visited.insert(point) || point.block >= mir.blocks.len() {
+            continue;
+        }
+
+        let block = &mir.blocks[point.block];
+        let is_instruction = point.statement < block.instructions.len();
+
+        // A plain assignment, drop, or lifetime boundary replaces/ends the
+        // old holder. The origin itself is the creation of this loan, not a
+        // kill of it.
+        if point != origin
+            && is_instruction
+            && instruction_defines_local(&block.instructions[point.statement], holder)
+        {
+            let instruction = &block.instructions[point.statement];
+            let plain_reassignment = matches!(
+                instruction,
+                Instruction::Assign(place, _)
+                    if place.local() == holder && place.projection().is_empty()
+            );
+            if plain_reassignment && !instruction_uses_local(instruction, holder) {
+                // The old value is replaced before the new borrow/assignment
+                // takes effect at this MIR point.
+                invalidations.insert(point);
+            } else {
+                // Reads through the old holder (including Drop) complete at
+                // this instruction; the loan ends on its outgoing edge.
+                invalidations.extend(get_successor_points(point, mir));
+            }
+            continue;
+        }
+
+        for successor in get_successor_points(point, mir) {
+            let edge_kills_holder = !is_instruction
+                && terminator_defines_local_on_successor(&block.terminator, holder, successor);
+
+            // Preserve the established conservative rule for a borrow that
+            // is never read: it remains active until overwritten/StorageDead.
+            // With a real use, end it at each CFG edge where it becomes dead.
+            if edge_kills_holder || (has_reachable_use && !live_in.contains(&successor)) {
+                invalidations.insert(successor);
+            } else {
+                pending.push_back(successor);
+            }
+        }
+    }
+
+    invalidations.into_iter().collect()
+}
+
+fn instruction_defines_local(instr: &Instruction, local: LocalId) -> bool {
+    match instr {
+        Instruction::Assign(place, _) => place.local() == local && place.projection().is_empty(),
+        Instruction::Drop(place, _) => place.local() == local && place.projection().is_empty(),
+        Instruction::StorageDead(id) | Instruction::StorageLive(id) => *id == local,
+    }
+}
+
+fn terminator_defines_local_on_successor(
+    term: &Terminator,
+    local: LocalId,
+    successor: Point,
+) -> bool {
+    match term {
+        Terminator::Call {
+            destination: Some((place, target)),
+            ..
+        } => *target == successor.block && place.local() == local && place.projection().is_empty(),
+        Terminator::Throw {
+            catch_block,
+            catch_local_id,
+            ..
+        } => *catch_block == successor.block && *catch_local_id == local,
+        Terminator::DropAndContinue(place, target) => {
+            *target == successor.block && place.local() == local && place.projection().is_empty()
+        }
+        Terminator::InlineAsm {
+            operands, target, ..
+        } if *target == successor.block => operands.iter().any(|operand| match operand {
+            crate::mir::InlineAsmOperand::Out {
+                place: Some(place), ..
+            } => place.local() == local && place.projection().is_empty(),
+            crate::mir::InlineAsmOperand::InOut {
+                out_place: Some(place),
+                ..
+            } => place.local() == local && place.projection().is_empty(),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
 fn instruction_uses_local(instr: &Instruction, local: LocalId) -> bool {
     match instr {
         // The destination place is a use of the reference held in it: a store
@@ -1610,7 +1860,10 @@ fn instruction_uses_local(instr: &Instruction, local: LocalId) -> bool {
         // made a holder that is only ever written through look unused, so the
         // loan never ended and a later legal move was rejected.
         Instruction::Assign(place, rvalue) => {
-            place.local() == local || collect_rvalue_locals_mir(rvalue).contains(&local)
+            // A plain local destination overwrites the holder; only a
+            // projected destination reads the root local to form its place.
+            (place.local() == local && !place.projection().is_empty())
+                || collect_rvalue_locals_mir(rvalue).contains(&local)
         }
         Instruction::Drop(place, _) => place.local() == local,
         // StorageDead/StorageLive are NOT uses — they are declarations that the
@@ -1621,67 +1874,66 @@ fn instruction_uses_local(instr: &Instruction, local: LocalId) -> bool {
     }
 }
 
-/// Check whether any operand in the terminator references the given local
-fn terminator_uses_local(term: &Terminator, local: LocalId) -> bool {
-    let mut found = false;
-    let mut check_op = |op: &Operand| {
-        if !found {
-            match op {
-                Operand::Copy(_, place) | Operand::Move(_, place) => {
-                    if place.local() == local {
-                        found = true;
-                    }
-                }
-                Operand::Constant(_, _) => {}
-            }
-        }
-    };
-    match term {
-        Terminator::Goto(_) => {}
-        Terminator::SwitchInt { discr, .. } => check_op(discr),
-        Terminator::Call { func, args, .. } => {
-            check_op(func);
-            for arg in args {
-                check_op(arg);
-            }
-        }
-        Terminator::Return { value } => {
-            if let Some(op) = value {
-                check_op(op);
-            }
-        }
-        Terminator::DropAndContinue(_, _) => {}
-        Terminator::Unreachable => {}
-        Terminator::Throw { value, .. } => check_op(value),
-        Terminator::TailCall { func, args, .. } => {
-            check_op(func);
-            for arg in args {
-                check_op(arg);
-            }
-        }
-        Terminator::Yield { value, .. } => check_op(value),
-        // No operands to check
-        Terminator::InlineAsm { operands, .. } => {
-            for op in operands {
-                match op {
-                    crate::mir::InlineAsmOperand::In { value, .. } => check_op(value),
-                    crate::mir::InlineAsmOperand::Out { .. } => {}
-                    crate::mir::InlineAsmOperand::InOut { in_value, .. } => {
-                        check_op(in_value);
-                    }
-                    crate::mir::InlineAsmOperand::Const { .. }
-                    | crate::mir::InlineAsmOperand::SymFn { .. }
-                    | crate::mir::InlineAsmOperand::SymStatic { .. }
-                    | crate::mir::InlineAsmOperand::Label { .. } => {}
-                }
-            }
-        }
-        // No operands to check (only block targets)
-        Terminator::CoroutineDrop { .. } => {}
-        // No operands to check (only block target)
-        Terminator::Break { .. } | Terminator::Continue { .. } => {}
+fn operand_uses_local(operand: &Operand, local: LocalId) -> bool {
+    match operand {
+        Operand::Copy(_, place) | Operand::Move(_, place) => place.local() == local,
+        Operand::Constant(_, _) => false,
     }
-    found
+}
+
+/// Check whether the terminator reads the given local before its outgoing edge.
+fn terminator_uses_local(term: &Terminator, local: LocalId) -> bool {
+    match term {
+        Terminator::Goto(_) | Terminator::Unreachable => false,
+        Terminator::SwitchInt { discr, .. } => operand_uses_local(discr, local),
+        Terminator::Call {
+            func,
+            args,
+            destination,
+            ..
+        } => {
+            operand_uses_local(func, local)
+                || args.iter().any(|arg| operand_uses_local(arg, local))
+                || destination.as_ref().is_some_and(|(place, _)| {
+                    place.local() == local && !place.projection().is_empty()
+                })
+        }
+        Terminator::Return { value } => value
+            .as_ref()
+            .is_some_and(|operand| operand_uses_local(operand, local)),
+        Terminator::DropAndContinue(place, _) => place.local() == local,
+        Terminator::Throw { value, .. } => operand_uses_local(value, local),
+        Terminator::TailCall { func, args } => {
+            operand_uses_local(func, local) || args.iter().any(|arg| operand_uses_local(arg, local))
+        }
+        Terminator::Yield { value, .. } => operand_uses_local(value, local),
+        Terminator::InlineAsm { operands, .. } => operands.iter().any(|operand| match operand {
+            crate::mir::InlineAsmOperand::In { value, .. } => operand_uses_local(value, local),
+            crate::mir::InlineAsmOperand::Out {
+                place: Some(place),
+                is_rw,
+                ..
+            } => place.local() == local && (!place.projection().is_empty() || *is_rw),
+            crate::mir::InlineAsmOperand::Out { place: None, .. } => false,
+            crate::mir::InlineAsmOperand::InOut {
+                in_value,
+                out_place,
+                ..
+            } => {
+                operand_uses_local(in_value, local)
+                    || out_place.as_ref().is_some_and(|place| {
+                        place.local() == local && !place.projection().is_empty()
+                    })
+            }
+            crate::mir::InlineAsmOperand::Const { .. }
+            | crate::mir::InlineAsmOperand::SymFn { .. }
+            | crate::mir::InlineAsmOperand::SymStatic { .. }
+            | crate::mir::InlineAsmOperand::Label { .. } => false,
+        }),
+        Terminator::CoroutineDrop { .. }
+        | Terminator::Break { .. }
+        | Terminator::Continue { .. } => false,
+    }
 }
 
 /// الحصول على نقاط الخلف (successors) لنقطة معينة في CFG
@@ -1818,6 +2070,76 @@ fn get_successor_points(point: Point, mir: &MirFunction) -> Vec<Point> {
     successors
 }
 
+/// True only when one concrete CFG path carries both loans to `target`.
+/// `loan_live_at` is intentionally a may-set; it can contain loans from
+/// mutually exclusive branches at a join. Conflict diagnostics need the
+/// stronger same-execution-path condition.
+fn loans_can_coexist_at(
+    mir: &MirFunction,
+    db: &FactDatabase,
+    loan_a: BorrowId,
+    loan_b: BorrowId,
+    target: Point,
+) -> bool {
+    fn reaches_second_then_target(
+        mir: &MirFunction,
+        db: &FactDatabase,
+        first: BorrowId,
+        second: BorrowId,
+        target: Point,
+    ) -> bool {
+        let Some(first_origin) = db.borrow_origins.get(first).map(|fact| fact.point) else {
+            return false;
+        };
+        let Some(second_origin) = db.borrow_origins.get(second).map(|fact| fact.point) else {
+            return false;
+        };
+
+        let mut pending = VecDeque::from([(first_origin, first == second)]);
+        let mut visited = HashSet::new();
+
+        while let Some((point, both_active)) = pending.pop_front() {
+            let at_start = point == first_origin && both_active == (first == second);
+            if !visited.insert((point, both_active)) || point.block >= mir.blocks.len() {
+                continue;
+            }
+
+            if !at_start
+                && db
+                    .invalidates_at
+                    .iter()
+                    .any(|fact| fact.borrow == first && fact.point == point)
+            {
+                continue;
+            }
+
+            if both_active
+                && !at_start
+                && db
+                    .invalidates_at
+                    .iter()
+                    .any(|fact| fact.borrow == second && fact.point == point)
+            {
+                continue;
+            }
+
+            let now_both_active = both_active || point == second_origin;
+            if now_both_active && point == target {
+                return true;
+            }
+
+            for successor in get_successor_points(point, mir) {
+                pending.push_back((successor, now_both_active));
+            }
+        }
+
+        false
+    }
+
+    reaches_second_then_target(mir, db, loan_a, loan_b, target)
+        || reaches_second_then_target(mir, db, loan_b, loan_a, target)
+}
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -1826,6 +2148,391 @@ fn get_successor_points(point: Point, mir: &MirFunction) -> Vec<Point> {
 mod tests {
     use super::*;
     use crate::mir::*;
+
+    fn make_branch_holder_mir(
+        use_in_first_branch: bool,
+        use_in_second_branch: bool,
+        use_after_join: bool,
+    ) -> MirFunction {
+        let mut mir = MirFunction::new();
+        let borrow = Instruction::Assign(
+            Place::local_only(1),
+            Rvalue::Borrow(TypeId(0), BorrowKind::Mutable, Place::local_only(0)),
+        );
+        let holder_use = || {
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(1))),
+            )
+        };
+
+        mir.blocks.push(BasicBlock {
+            id: 0,
+            instructions: vec![borrow],
+            terminator: Terminator::SwitchInt {
+                discr: Operand::Constant(TypeId(0), Constant::Int(0)),
+                targets: vec![(0, 1)],
+                otherwise: 2,
+            },
+        });
+        mir.blocks.push(BasicBlock {
+            id: 1,
+            instructions: if use_in_first_branch {
+                vec![holder_use()]
+            } else {
+                vec![]
+            },
+            terminator: Terminator::Goto(3),
+        });
+        mir.blocks.push(BasicBlock {
+            id: 2,
+            instructions: if use_in_second_branch {
+                vec![holder_use()]
+            } else {
+                vec![]
+            },
+            terminator: Terminator::Goto(3),
+        });
+        mir.blocks.push(BasicBlock {
+            id: 3,
+            instructions: if use_after_join {
+                vec![holder_use()]
+            } else {
+                vec![]
+            },
+            terminator: Terminator::Return { value: None },
+        });
+
+        mir.locals = vec![
+            LocalDecl {
+                ty: TypeId(0),
+                mutability: Mutability::Mutable,
+                name: Some("source".into()),
+            },
+            LocalDecl {
+                ty: TypeId(0),
+                mutability: Mutability::Mutable,
+                name: Some("holder".into()),
+            },
+            LocalDecl {
+                ty: TypeId(0),
+                mutability: Mutability::Mutable,
+                name: Some("tmp".into()),
+            },
+        ];
+        mir.borrows.push(BorrowData {
+            place: Place::local_only(0),
+            kind: BorrowKind::Mutable,
+            region: 0,
+            location: Location {
+                block: 0,
+                statement: 0,
+            },
+            fact: None,
+            origin: BorrowOrigin::Source,
+        });
+        mir
+    }
+
+    fn make_branch_created_holder_borrows_mir() -> MirFunction {
+        let mut mir = MirFunction::new();
+        let borrow_into_holder = || {
+            Instruction::Assign(
+                Place::local_only(2),
+                Rvalue::Borrow(TypeId(0), BorrowKind::Mutable, Place::local_only(0)),
+            )
+        };
+        mir.blocks = vec![
+            BasicBlock {
+                id: 0,
+                instructions: vec![],
+                terminator: Terminator::SwitchInt {
+                    discr: Operand::Constant(TypeId(0), Constant::Int(0)),
+                    targets: vec![(0, 1)],
+                    otherwise: 2,
+                },
+            },
+            BasicBlock {
+                id: 1,
+                instructions: vec![borrow_into_holder()],
+                terminator: Terminator::Goto(3),
+            },
+            BasicBlock {
+                id: 2,
+                instructions: vec![borrow_into_holder()],
+                terminator: Terminator::Goto(3),
+            },
+            BasicBlock {
+                id: 3,
+                instructions: vec![Instruction::Assign(
+                    Place::local_only(3),
+                    Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(2))),
+                )],
+                terminator: Terminator::Return { value: None },
+            },
+        ];
+        mir.locals = (0..4)
+            .map(|index| LocalDecl {
+                ty: TypeId(0),
+                mutability: Mutability::Mutable,
+                name: Some(format!("local_{index}")),
+            })
+            .collect();
+        mir.borrows = vec![
+            BorrowData {
+                place: Place::local_only(0),
+                kind: BorrowKind::Mutable,
+                region: 0,
+                location: Location {
+                    block: 1,
+                    statement: 0,
+                },
+                fact: None,
+                origin: BorrowOrigin::Source,
+            },
+            BorrowData {
+                place: Place::local_only(0),
+                kind: BorrowKind::Mutable,
+                region: 1,
+                location: Location {
+                    block: 2,
+                    statement: 0,
+                },
+                fact: None,
+                origin: BorrowOrigin::Source,
+            },
+        ];
+        mir
+    }
+
+    fn make_sequential_holder_reassignment_mir() -> MirFunction {
+        let mut mir = MirFunction::new();
+        let borrow_into_holder = || {
+            Instruction::Assign(
+                Place::local_only(1),
+                Rvalue::Borrow(TypeId(0), BorrowKind::Mutable, Place::local_only(0)),
+            )
+        };
+        mir.blocks.push(BasicBlock {
+            id: 0,
+            instructions: vec![
+                borrow_into_holder(),
+                borrow_into_holder(),
+                Instruction::Assign(
+                    Place::local_only(2),
+                    Rvalue::Use(TypeId(0), Operand::Copy(TypeId(0), Place::local_only(1))),
+                ),
+            ],
+            terminator: Terminator::Return { value: None },
+        });
+        mir.locals = (0..3)
+            .map(|index| LocalDecl {
+                ty: TypeId(0),
+                mutability: Mutability::Mutable,
+                name: Some(format!("local_{index}")),
+            })
+            .collect();
+        mir.borrows = vec![
+            BorrowData {
+                place: Place::local_only(0),
+                kind: BorrowKind::Mutable,
+                region: 0,
+                location: Location {
+                    block: 0,
+                    statement: 0,
+                },
+                fact: None,
+                origin: BorrowOrigin::Source,
+            },
+            BorrowData {
+                place: Place::local_only(0),
+                kind: BorrowKind::Mutable,
+                region: 1,
+                location: Location {
+                    block: 0,
+                    statement: 1,
+                },
+                fact: None,
+                origin: BorrowOrigin::Source,
+            },
+        ];
+        mir
+    }
+
+    #[test]
+    fn branch_created_borrows_from_mutually_exclusive_paths_do_not_conflict() {
+        let mir = make_branch_created_holder_borrows_mir();
+        let db = FactDatabase::build_from_mir(&mir);
+        let join = Location {
+            block: 3,
+            statement: 0,
+        };
+        let mut engine = PoloniusEngine::new(&db);
+        engine.analyze(&mir);
+
+        assert!(engine.loan_live_at.contains(&LoanLiveAtFact {
+            borrow: 0,
+            point: join,
+        }));
+        assert!(engine.loan_live_at.contains(&LoanLiveAtFact {
+            borrow: 1,
+            point: join,
+        }));
+        assert!(
+            !engine
+                .errors
+                .iter()
+                .any(|error| error.kind == PoloniusErrorKind::BorrowConflict),
+            "loans from mutually exclusive branch origins must not be paired at the join"
+        );
+    }
+
+    #[test]
+    fn plain_holder_reassignment_ends_the_old_loan_before_the_new_origin() {
+        let mir = make_sequential_holder_reassignment_mir();
+        let db = FactDatabase::build_from_mir(&mir);
+        let reassignment = Location {
+            block: 0,
+            statement: 1,
+        };
+        let mut engine = PoloniusEngine::new(&db);
+        engine.analyze(&mir);
+
+        assert!(!engine.loan_live_at.contains(&LoanLiveAtFact {
+            borrow: 0,
+            point: reassignment,
+        }));
+        assert!(engine.loan_live_at.contains(&LoanLiveAtFact {
+            borrow: 1,
+            point: reassignment,
+        }));
+        assert!(
+            !engine
+                .errors
+                .iter()
+                .any(|error| error.kind == PoloniusErrorKind::BorrowConflict),
+            "replacing a reference holder must end its previous loan before the new borrow"
+        );
+    }
+
+    #[test]
+    fn known_constant_indices_prove_distinct_array_slots_disjoint() {
+        let mut mir = MirFunction::new();
+        mir.blocks.push(BasicBlock {
+            id: 0,
+            instructions: vec![
+                Instruction::Assign(
+                    Place::local_only(1),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(1))),
+                ),
+                Instruction::Assign(
+                    Place::local_only(2),
+                    Rvalue::Use(TypeId(0), Operand::Constant(TypeId(0), Constant::Int(0))),
+                ),
+            ],
+            terminator: Terminator::Return { value: None },
+        });
+        let known = known_integer_locals(&mir);
+        let first = Place::local_only(0).index(1);
+        let second = Place::local_only(0).index(2);
+        let same_slot = Place::local_only(0).index(1);
+
+        assert!(!places_conflict_mir_with_known_indices(
+            &first,
+            &second,
+            AccessDepth::Deep,
+            PlaceConflictBias::Overlap,
+            &known,
+        ));
+        assert!(places_conflict_mir_with_known_indices(
+            &first,
+            &same_slot,
+            AccessDepth::Deep,
+            PlaceConflictBias::Overlap,
+            &known,
+        ));
+    }
+
+    #[test]
+    fn holder_liveness_ends_on_each_mutually_exclusive_branch() {
+        let mir = make_branch_holder_mir(true, true, false);
+        let db = FactDatabase::build_from_mir(&mir);
+        let invalidations = borrow_holder_invalidation_points(
+            &mir,
+            1,
+            Location {
+                block: 0,
+                statement: 0,
+            },
+        );
+
+        assert!(invalidations.contains(&Location {
+            block: 1,
+            statement: 1,
+        }));
+        assert!(invalidations.contains(&Location {
+            block: 2,
+            statement: 1,
+        }));
+
+        let mut engine = PoloniusEngine::new(&db);
+        engine.compute_loan_live_at(&mir);
+        assert!(
+            !engine
+                .loan_live_at
+                .iter()
+                .any(|fact| fact.borrow == 0 && fact.point.block == 3),
+            "a loan used only in mutually exclusive branches must be dead at their join"
+        );
+    }
+
+    #[test]
+    fn holder_liveness_kills_only_the_branch_without_a_future_use() {
+        let mir = make_branch_holder_mir(true, false, false);
+        let invalidations = borrow_holder_invalidation_points(
+            &mir,
+            1,
+            Location {
+                block: 0,
+                statement: 0,
+            },
+        );
+
+        assert!(invalidations.contains(&Location {
+            block: 1,
+            statement: 1,
+        }));
+        assert!(invalidations.contains(&Location {
+            block: 2,
+            statement: 0,
+        }));
+    }
+
+    #[test]
+    fn holder_liveness_is_preserved_across_a_branch_join_use() {
+        let mir = make_branch_holder_mir(false, false, true);
+        let invalidations = borrow_holder_invalidation_points(
+            &mir,
+            1,
+            Location {
+                block: 0,
+                statement: 0,
+            },
+        );
+
+        assert!(!invalidations.contains(&Location {
+            block: 1,
+            statement: 0,
+        }));
+        assert!(!invalidations.contains(&Location {
+            block: 2,
+            statement: 0,
+        }));
+        assert!(invalidations.contains(&Location {
+            block: 3,
+            statement: 1,
+        }));
+    }
 
     fn make_simple_mir() -> MirFunction {
         // Create a simple MIR: x = 5; y = &x; drop(x);

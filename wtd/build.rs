@@ -48,45 +48,75 @@ fn manifest_dir() -> PathBuf {
     PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR must be set by cargo"))
 }
 
-/// Locate the LLVM toolchain root from SHAHIN_LLVM_PREFIX.
-
+/// Locate the LLVM toolchain root. The `SHAHIN_LLVM_PREFIX` environment
+/// variable wins; when it is unset (fresh shell, no `setup_env.ps1`), the
+/// toolchain under the workspace root is auto-detected the same way the setup
+/// script does it, including the nested same-name extraction layout.
 fn resolve_llvm_root() -> PathBuf {
-    let prefix = match env::var(LLVM_PREFIX_VAR) {
+    let from_env = env::var(LLVM_PREFIX_VAR)
+        .ok()
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from);
 
-        Ok(p) if !p.trim().is_empty() => p,
-
-        _ => fail(
-
-            "SHAHIN_LLVM_PREFIX is not set. Set it to the root of the LLVM 18.1 \
-
-             toolchain (must contain bin/lld-link.exe, bin/llc.exe, bin/clang.exe, \
-
-             bin/llvm-lib.exe, bin/llvm-mc.exe and lib/). Example:\n  \
-
-             PowerShell: $env:SHAHIN_LLVM_PREFIX = \"C:\\llvm\\clang+llvm-18.1.0-x86_64-pc-windows-msvc\"\n  \
-
-             cmd: set SHAHIN_LLVM_PREFIX=C:\\llvm\\clang+llvm-18.1.0-x86_64-pc-windows-msvc",
-
-        ),
-
-    };
-
-    let root = PathBuf::from(prefix);
-
-    let bin = root.join("bin");
-
-    if !bin.join("lld-link.exe").exists() {
+    if let Some(root) = from_env {
+        if root.join("bin").join("lld-link.exe").exists() {
+            return root;
+        }
         fail(&format!(
-            "LLVM toolchain not found at '{}': {} does not exist. \
-
-             Expected {} installed here.",
+            "LLVM toolchain not found at '{}': {} does not exist. Expected {} installed here.",
             root.display(),
-            bin.join("lld-link.exe").display(),
+            root.join("bin").join("lld-link.exe").display(),
             LLVM_VERSION_HINT
         ));
     }
 
-    root
+    let manifest = manifest_dir();
+    if let Some(root) = discover_llvm_root(&manifest) {
+        println!(
+            "cargo:warning=SHAHIN_LLVM_PREFIX is not set; using the LLVM toolchain found at {}",
+            root.display()
+        );
+        return root;
+    }
+
+    fail(&format!(
+        "SHAHIN_LLVM_PREFIX is not set and no LLVM 18.1 toolchain \r
+         (bin/lld-link.exe, bin/llvm-mc.exe, bin/llvm-lib.exe) was found under '{}'. \r
+         Set SHAHIN_LLVM_PREFIX or run setup_env.ps1.",
+        manifest.display()
+    ));
+}
+
+/// Find `<dir>/clang+llvm-*` (or the nested `<dir>/clang+llvm-*/clang+llvm-*`)
+/// that contains the LLVM 18.1 tool set.
+fn discover_llvm_root(dir: &Path) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("clang+llvm-") {
+            continue;
+        }
+        if has_llvm_tools(&path) {
+            return Some(path);
+        }
+        let nested = path.join(&name);
+        if has_llvm_tools(&nested) {
+            return Some(nested);
+        }
+    }
+    None
+}
+
+fn has_llvm_tools(root: &Path) -> bool {
+    let bin = root.join("bin");
+    bin.join("lld-link.exe").exists()
+        && bin.join("llvm-mc.exe").exists()
+        && bin.join("llvm-lib.exe").exists()
+        && root.join("lib").is_dir()
 }
 
 /// Run a tool with args; error message includes the program name on failure.
@@ -215,6 +245,135 @@ fn generate_dummy_libs(bin_dir: &Path, manifest: &Path) {
     }
 }
 
+/// Newest versioned subdirectory (e.g. 14.44.35207 or 10.0.26100.0) of `root`
+
+/// that contains `marker`.
+
+fn newest_version_dir(root: &Path, marker: &str) -> Option<PathBuf> {
+    let mut versions: Vec<(Vec<u32>, PathBuf)> = std::fs::read_dir(root)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+
+            let parts: Vec<u32> = name.split('.').filter_map(|p| p.parse().ok()).collect();
+
+            if parts.is_empty() {
+                None
+            } else {
+                Some((parts, e.path()))
+            }
+        })
+        .collect();
+
+    versions.sort_by(|a, b| a.0.cmp(&b.0));
+
+    while let Some((_, dir)) = versions.pop() {
+        if dir.join(marker).exists() {
+            return Some(dir);
+        }
+    }
+
+    None
+}
+
+/// Locate the MSVC C runtime library directory (holds vcruntime.lib).
+
+fn msvc_runtime_lib_dir() -> Option<PathBuf> {
+    let program_files_x86 = env::var("ProgramFiles(x86)").ok()?;
+
+    let vswhere = PathBuf::from(&program_files_x86)
+        .join("Microsoft Visual Studio")
+        .join("Installer")
+        .join("vswhere.exe");
+
+    if !vswhere.exists() {
+        return None;
+    }
+
+    let output = Command::new(&vswhere)
+        .args([
+            "-latest",
+            "-products",
+            "*",
+            "-requires",
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+            "-property",
+            "installationPath",
+        ])
+        .output()
+        .ok()?;
+
+    let install = String::from_utf8_lossy(&output.stdout).trim().to_string();
+
+    if install.is_empty() {
+        return None;
+    }
+
+    let tools = PathBuf::from(install).join("VC").join("Tools").join("MSVC");
+
+    newest_version_dir(&tools, "lib/x64/vcruntime.lib").map(|d| d.join("lib").join("x64"))
+}
+
+/// Locate the Windows SDK x64 import library directories (ucrt + um).
+
+fn sdk_lib_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+
+    let program_files_x86 = match env::var("ProgramFiles(x86)") {
+        Ok(v) => v,
+
+        Err(_) => return dirs,
+    };
+
+    let root = PathBuf::from(program_files_x86)
+        .join("Windows Kits")
+        .join("10")
+        .join("Lib");
+
+    let version = match newest_version_dir(&root, "ucrt/x64/ucrt.lib") {
+        Some(v) => v,
+
+        None => return dirs,
+    };
+
+    let ucrt = version.join("ucrt").join("x64");
+
+    if ucrt.join("ucrt.lib").exists() {
+        dirs.push(ucrt);
+    }
+
+    let um = version.join("um").join("x64");
+
+    if um.join("synchronization.lib").exists() {
+        dirs.push(um);
+    }
+
+    dirs
+}
+
+/// Linker search paths for the C runtime, in priority order.
+
+fn runtime_lib_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+
+    if let Some(msvc) = msvc_runtime_lib_dir() {
+        dirs.push(msvc);
+    }
+
+    dirs.extend(sdk_lib_dirs());
+
+    if dirs.is_empty() {
+        println!(
+
+            "cargo:warning=MSVC C runtime or Windows SDK libraries not found; MSVC links may fail on vcruntime/ucrt symbols"
+
+        );
+    }
+
+    dirs
+}
+
 fn main() {
     let manifest = manifest_dir();
 
@@ -246,6 +405,24 @@ fn main() {
 
     generate_dummy_libs(&bin_dir, &manifest);
 
+    // The real C runtime (vcruntime/ucrt) and the Windows SDK import libs must
+
+    // come before the stub .lib files: the stubs only cover selected Win32
+
+    // imports, not the CRT. They are emitted as linker search paths, because
+
+    // rewriting `LIB` from a build script hides the shell's own MSVC and
+
+    // Windows SDK paths from lld-link (that caused ``__vcrt_initialize`` and
+
+    // ``synchronization.lib`` link failures).
+
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        for dir in runtime_lib_dirs() {
+            println!("cargo:rustc-link-search=native={}", dir.display());
+        }
+    }
+
     // The dummy import libs are also on the linker search path.
 
     let dummy_libs_dir = manifest.join("dummy_libs");
@@ -263,14 +440,6 @@ fn main() {
                 dummy_libs_dir.display()
             );
         }
-
-        // Mirror the original `LIB` env so lld-link resolves import libs the
-
-        // same way it did with the previous .cargo/config.toml `LIB` entry.
-
-        let lib_env = format!("{};{}", dummy_libs_dir.display(), lib_dir.display());
-
-        println!("cargo:rustc-env=LIB={}", lib_env);
     }
 
     // Link-time TLS stub objects + /INCLUDE:_tls_used, as the old config's

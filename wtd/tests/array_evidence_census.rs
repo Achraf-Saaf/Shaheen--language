@@ -106,7 +106,8 @@ fn census_is_opt_in_non_authoritative_and_reports_unmatched_array_writes() {
         // deleted it) (`مصفوفة_عين`, the deferred
         // §4.2 sub-shape) and the unlinked projected_field_store (Form 2, B1).
         assert!(
-            measured_text.contains("matched_facts=5") && measured_text.contains("unmatched_calls=1"),
+            measured_text.contains("matched_facts=5")
+                && measured_text.contains("unmatched_calls=1"),
             "{name} must report matched and unmatched counts:\n{measured_text}"
         );
     }

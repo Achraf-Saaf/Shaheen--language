@@ -1,5 +1,7 @@
+pub mod arena_lowering;
 pub mod diagnostics;
 pub mod pipeline;
+pub mod scratch;
 
 pub use diagnostics::{
     assert_code_count, assert_diagnostic_codes, assert_error_at_line, assert_error_count,

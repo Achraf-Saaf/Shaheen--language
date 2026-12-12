@@ -93,11 +93,7 @@ fn drive_path_b(source: &str) -> PathB {
         &mut sema,
     );
 
-    PathB {
-        mir,
-        sema,
-        file_id,
-    }
+    PathB { mir, sema, file_id }
 }
 
 fn gate_input(sema: &SemanticArena, spans: Option<shahin::intern::SpanTable>) -> OwnershipInput {
@@ -106,8 +102,10 @@ fn gate_input(sema: &SemanticArena, spans: Option<shahin::intern::SpanTable>) ->
         let sym = SymbolId(i);
         symbol_strings.insert(sym, sema.pool().get(sym).to_string());
     }
-    let node_type_ids: HashMap<_, _> =
-        sema.iter_node_type_ids().map(|(n, tid)| (n, tid.0)).collect();
+    let node_type_ids: HashMap<_, _> = sema
+        .iter_node_type_ids()
+        .map(|(n, tid)| (n, tid.0))
+        .collect();
     OwnershipInput {
         type_props: sema.type_prop_map.clone(),
         receiver_kinds: HashMap::new(),

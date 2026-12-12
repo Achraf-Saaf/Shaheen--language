@@ -550,7 +550,10 @@ fn dynamic_array_grow_is_rejected_but_shifted_mutators_are_supported() {
         "false_move=0",
         "false_copy=0",
     ] {
-        assert!(shifted_text.contains(evidence), "{evidence}\n{shifted_text}");
+        assert!(
+            shifted_text.contains(evidence),
+            "{evidence}\n{shifted_text}"
+        );
     }
 }
 
@@ -641,7 +644,12 @@ fn enum_match_inside_if_lowers_without_false_uninitialized_diagnostic() {
     // Arena cross-check: same source, same corrected MIR verdict.
     let arena = Command::new(env!("CARGO_BIN_EXE_shahin"))
         .args(["--arena", "--stop-after", "mir", "--dump-gate-report"])
-        .arg(repo_root().join("tests").join("srp01").join("probes/nested_match_if_uninitialized.sha"))
+        .arg(
+            repo_root()
+                .join("tests")
+                .join("srp01")
+                .join("probes/nested_match_if_uninitialized.sha"),
+        )
         .current_dir(repo_root())
         .output()
         .expect("run Shahin arena nested-match-if cell");
@@ -1024,8 +1032,7 @@ fn single_mutable_borrow_verdict_does_not_depend_on_local_numbering() {
                 "{route} {file} gate must accept:\n{text}"
             );
             assert!(
-                text.contains("deref_store_checked=1")
-                    && text.contains("deref_store_violations=0"),
+                text.contains("deref_store_checked=1") && text.contains("deref_store_violations=0"),
                 "{route} {file} must record the store through the reference:\n{text}"
             );
         }
@@ -1146,9 +1153,10 @@ fn banking_v2_full_scenario_executes_on_both_routes() {
         // والمرفوضة، ثم رصيد الحساب النقدي بعد الإيداع عبر المرجع المتحرك.
         let expected = ["سالم", "85", "80", "165", "30", "30", "1", "2", "15"];
         assert!(
-            lines
-                .windows(expected.len())
-                .any(|window| window.iter().map(String::as_str).eq(expected.iter().copied())),
+            lines.windows(expected.len()).any(|window| window
+                .iter()
+                .map(String::as_str)
+                .eq(expected.iter().copied())),
             "{route} banking scenario must print {expected:?} in order:\n{text}"
         );
     }
@@ -1232,7 +1240,11 @@ fn indexed_field_store_loop_probe_is_accepted_with_proven_counter_bounds_and_unc
             .args(&extra)
             .args(["--stop-after", "mir", "--dump-before"])
             .arg(&dump)
-            .args(["--dump-gate-report", "--dump-gate-records", "--dump-projected-store-shadow"])
+            .args([
+                "--dump-gate-report",
+                "--dump-gate-records",
+                "--dump-projected-store-shadow",
+            ])
             .arg(&source)
             .current_dir(&root)
             .output()
@@ -1270,24 +1282,52 @@ fn indexed_field_store_loop_probe_is_accepted_with_proven_counter_bounds_and_unc
             text.contains("3 indexed stores checked"),
             "{route} B4: the 3 literal-init Form-1 stores remain checked; B1 does not merge the forms:\n{text}"
         );
-        let census = text.lines().find(|line| line.starts_with("[PROJECTED-STORE-SHADOW-CENSUS]"))
+        let census = text
+            .lines()
+            .find(|line| line.starts_with("[PROJECTED-STORE-SHADOW-CENSUS]"))
             .expect("shadow census must be emitted");
-        for (key, expected) in [("facts", 2), ("validated", 2), ("unavailable", 0),
-                                ("derived_sites", 2), ("orphan_sites", 0)] {
-            assert_eq!(stat_value(census, key), Some(expected), "{route}: {key}: {census}");
+        for (key, expected) in [
+            ("facts", 2),
+            ("validated", 2),
+            ("unavailable", 0),
+            ("derived_sites", 2),
+            ("orphan_sites", 0),
+        ] {
+            assert_eq!(
+                stat_value(census, key),
+                Some(expected),
+                "{route}: {key}: {census}"
+            );
         }
 
         let baseline = Command::new(env!("CARGO_BIN_EXE_shahin"))
             .args(&extra)
-            .args(["--stop-after", "mir", "--dump-gate-report", "--dump-gate-records"])
-            .arg(&source).current_dir(&root).output().expect("run shadow-off control");
+            .args([
+                "--stop-after",
+                "mir",
+                "--dump-gate-report",
+                "--dump-gate-records",
+            ])
+            .arg(&source)
+            .current_dir(&root)
+            .output()
+            .expect("run shadow-off control");
         let baseline_text = combined(&baseline);
         assert_eq!(baseline.status.code(), output.status.code());
         assert!(!baseline_text.contains("[PROJECTED-STORE-SHADOW-"));
-        let authority = |value: &str| value.lines().filter(|line| line.starts_with("[GATE-"))
-            .map(str::to_owned).collect::<Vec<_>>();
+        let authority = |value: &str| {
+            value
+                .lines()
+                .filter(|line| line.starts_with("[GATE-"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
         assert!(!authority(&text).is_empty());
-        assert_eq!(authority(&baseline_text), authority(&text), "{route}: shadow changed gate output");
+        assert_eq!(
+            authority(&baseline_text),
+            authority(&text),
+            "{route}: shadow changed gate output"
+        );
 
         let mir = fs::read_to_string(&dump).expect("read MIR dump");
         assert!(
@@ -1337,9 +1377,10 @@ fn indexed_field_store_loop_probe_executes_on_both_routes() {
         // updated field, third element, sibling field, sibling element
         let expected = ["47", "35", "0", "2"];
         assert!(
-            lines
-                .windows(expected.len())
-                .any(|window| window.iter().map(String::as_str).eq(expected.iter().copied())),
+            lines.windows(expected.len()).any(|window| window
+                .iter()
+                .map(String::as_str)
+                .eq(expected.iter().copied())),
             "{route} the loop indexed field store must print {expected:?} in order:\n{text}"
         );
     }
@@ -1379,9 +1420,10 @@ fn indexed_field_store_static_executes_on_both_routes() {
         // updated field, third element, sibling field, sibling element
         let expected = ["47", "35", "0", "2"];
         assert!(
-            lines
-                .windows(expected.len())
-                .any(|window| window.iter().map(String::as_str).eq(expected.iter().copied())),
+            lines.windows(expected.len()).any(|window| window
+                .iter()
+                .map(String::as_str)
+                .eq(expected.iter().copied())),
             "{route} static indexed field store must print {expected:?} in order:\n{text}"
         );
     }
@@ -1392,18 +1434,32 @@ fn banking_programs_reconcile_all_bounded_shadow_store_sites() {
     for arena in [false, true] {
         for (file, expected) in [("banking_core.sha", 6), ("banking_v2.sha", 4)] {
             let mut command = Command::new(env!("CARGO_BIN_EXE_shahin"));
-            command.arg(repo_root().join("tests/srp01").join(file))
-                .args(["--stop-after", "mir", "--dump-projected-store-shadow", "--dump-gate-report"])
+            command
+                .arg(repo_root().join("tests/srp01").join(file))
+                .args([
+                    "--stop-after",
+                    "mir",
+                    "--dump-projected-store-shadow",
+                    "--dump-gate-report",
+                ])
                 .current_dir(repo_root());
-            if arena { command.arg("--arena"); }
+            if arena {
+                command.arg("--arena");
+            }
             let output = command.output().expect("run banking shadow evidence");
             let text = combined(&output);
             assert!(output.status.success(), "arena={arena} file={file}: {text}");
             assert!(text.contains("[GATE-REPORT] verdict=Accept"), "{text}");
-            let census = text.lines().find(|line| line.starts_with("[PROJECTED-STORE-SHADOW-CENSUS]"))
+            let census = text
+                .lines()
+                .find(|line| line.starts_with("[PROJECTED-STORE-SHADOW-CENSUS]"))
                 .expect("shadow census");
             for key in ["facts", "validated", "derived_sites"] {
-                assert_eq!(stat_value(census, key), Some(expected), "{file} {key}: {census}");
+                assert_eq!(
+                    stat_value(census, key),
+                    Some(expected),
+                    "{file} {key}: {census}"
+                );
             }
             for key in ["unavailable", "orphan_sites", "orphan_facts"] {
                 assert_eq!(stat_value(census, key), Some(0), "{file} {key}: {census}");
@@ -1417,46 +1473,88 @@ fn projected_store_shadow_does_not_pretend_compare_runs_ownership() {
     let output = Command::new(env!("CARGO_BIN_EXE_shahin"))
         .arg(repo_root().join("tests/srp01/probes/indexed_field_store.sha"))
         .args(["--compare", "--dump-projected-store-shadow"])
-        .current_dir(repo_root()).output().expect("run incompatible flags");
+        .current_dir(repo_root())
+        .output()
+        .expect("run incompatible flags");
     let text = combined(&output);
     assert!(!output.status.success(), "{text}");
-    assert!(text.contains("--dump-projected-store-shadow is not available with --compare"), "{text}");
+    assert!(
+        text.contains("--dump-projected-store-shadow is not available with --compare"),
+        "{text}"
+    );
     assert!(!text.contains("[PROJECTED-STORE-SHADOW-CENSUS]"), "{text}");
 }
 
 // Adversarial review witnesses for the shadow reporter, not safety verdicts.
 mod shadow_review {
-    use shahin::mir::{Constant, Instruction, Location, MirFunction, Mutability, Operand, Place,
-        ProjectedFieldStoreFact, Projection, Rvalue, Terminator, DROP_ID_UNASSIGNED};
+    use shahin::mir::{
+        Constant, Instruction, Location, MirFunction, Mutability, Operand, Place,
+        ProjectedFieldStoreFact, Projection, Rvalue, Terminator, DROP_ID_UNASSIGNED,
+    };
     use shahin::ownership_gate::projected_store_shadow_report;
     use shahin::type_id::make_compiler_type_id;
 
-    fn place(local: usize) -> Place { Place::Local { local, projection: vec![] } }
-    fn copy(local: usize) -> Operand { Operand::Copy(make_compiler_type_id(0), place(local)) }
-    fn int(value: i64) -> Operand { Operand::Constant(make_compiler_type_id(0), Constant::Int(value)) }
-    fn producer(symbol: &str, array: Operand, index: Operand, handle: usize, target: usize) -> Terminator {
+    fn place(local: usize) -> Place {
+        Place::Local {
+            local,
+            projection: vec![],
+        }
+    }
+    fn copy(local: usize) -> Operand {
+        Operand::Copy(make_compiler_type_id(0), place(local))
+    }
+    fn int(value: i64) -> Operand {
+        Operand::Constant(make_compiler_type_id(0), Constant::Int(value))
+    }
+    fn producer(
+        symbol: &str,
+        array: Operand,
+        index: Operand,
+        handle: usize,
+        target: usize,
+    ) -> Terminator {
         Terminator::Call {
             func: Operand::Constant(make_compiler_type_id(0), Constant::String(symbol.into())),
-            args: vec![array, index], destination: Some((place(handle), target)),
-            target, unwind: target, return_type: Some(make_compiler_type_id(0)),
+            args: vec![array, index],
+            destination: Some((place(handle), target)),
+            target,
+            unwind: target,
+            return_type: Some(make_compiler_type_id(0)),
         }
     }
     fn fixture() -> MirFunction {
         let mut mir = MirFunction::new();
-        for _ in 0..5 { mir.add_local(make_compiler_type_id(0), Mutability::Mutable, None); }
-        for _ in 0..3 { mir.add_block(); }
+        for _ in 0..5 {
+            mir.add_local(make_compiler_type_id(0), Mutability::Mutable, None);
+        }
+        for _ in 0..3 {
+            mir.add_block();
+        }
         mir.blocks[0].terminator = producer("shahin_array_element_box", copy(0), int(0), 2, 1);
         mir.blocks[1].terminator = Terminator::Goto(2);
         mir.blocks[2].instructions.push(Instruction::Assign(
-            Place::Local { local: 2, projection: vec![Projection::Field(0)] },
-            Rvalue::Use(make_compiler_type_id(0), int(1))));
+            Place::Local {
+                local: 2,
+                projection: vec![Projection::Field(0)],
+            },
+            Rvalue::Use(make_compiler_type_id(0), int(1)),
+        ));
         mir.blocks[2].terminator = Terminator::Return { value: None };
-        mir.projected_field_store_facts.push(ProjectedFieldStoreFact {
-            producer_symbol: "shahin_array_element_box".into(), container: copy(0),
-            container_is_addressable: true, index: int(0), handle_local: 2, producer_block: 0,
-            location: Location { block: 2, statement: 0 }, field_path: vec![Projection::Field(0)],
-            chain_note: None,
-        });
+        mir.projected_field_store_facts
+            .push(ProjectedFieldStoreFact {
+                producer_symbol: "shahin_array_element_box".into(),
+                container: copy(0),
+                container_is_addressable: true,
+                index: int(0),
+                handle_local: 2,
+                producer_block: 0,
+                location: Location {
+                    block: 2,
+                    statement: 0,
+                },
+                field_path: vec![Projection::Field(0)],
+                chain_note: None,
+            });
         mir
     }
     fn unavailable(mir: MirFunction, reason: &str) {
@@ -1467,14 +1565,17 @@ mod shadow_review {
     #[test]
     fn review_control_and_fresh_producer_per_iteration_validate() {
         let mut mir = fixture();
-        assert!(projected_store_shadow_report(&[mir.clone()]).contains("facts=1 validated=1 unavailable=0"));
+        assert!(projected_store_shadow_report(&[mir.clone()])
+            .contains("facts=1 validated=1 unavailable=0"));
         mir.blocks[2].terminator = Terminator::Goto(0);
         assert!(projected_store_shadow_report(&[mir]).contains("facts=1 validated=1 unavailable=0"));
     }
     #[test]
     fn store_loop_cannot_reuse_a_handle_after_container_drop() {
         let mut mir = fixture();
-        mir.blocks[2].instructions.push(Instruction::Drop(place(0), DROP_ID_UNASSIGNED));
+        mir.blocks[2]
+            .instructions
+            .push(Instruction::Drop(place(0), DROP_ID_UNASSIGNED));
         mir.blocks[2].terminator = Terminator::Goto(2);
         unavailable(mir, "loop-carried-store-outside-slice");
     }
@@ -1490,25 +1591,41 @@ mod shadow_review {
     #[test]
     fn projected_index_cannot_hide_a_redefined_dependency() {
         let mut mir = fixture();
-        let index = Operand::Copy(make_compiler_type_id(0),
-            Place::Local { local: 4, projection: vec![Projection::Index(1)] });
-        mir.blocks[0].terminator = producer("shahin_array_element_box", copy(0), index.clone(), 2, 1);
+        let index = Operand::Copy(
+            make_compiler_type_id(0),
+            Place::Local {
+                local: 4,
+                projection: vec![Projection::Index(1)],
+            },
+        );
+        mir.blocks[0].terminator =
+            producer("shahin_array_element_box", copy(0), index.clone(), 2, 1);
         mir.projected_field_store_facts[0].index = index;
-        mir.blocks[1].instructions.push(Instruction::Assign(place(1), Rvalue::Use(make_compiler_type_id(0), int(1))));
+        mir.blocks[1].instructions.push(Instruction::Assign(
+            place(1),
+            Rvalue::Use(make_compiler_type_id(0), int(1)),
+        ));
         unavailable(mir, "index-outside-slice");
     }
     #[test]
     fn switch_cannot_move_the_handle_before_the_store() {
         let mut mir = fixture();
         mir.blocks[1].terminator = Terminator::SwitchInt {
-            discr: Operand::Move(make_compiler_type_id(0), place(2)), targets: vec![(0, 2)], otherwise: 2,
+            discr: Operand::Move(make_compiler_type_id(0), place(2)),
+            targets: vec![(0, 2)],
+            otherwise: 2,
         };
         unavailable(mir, "switch-use-outside-slice");
     }
 
     fn validated(mir: &MirFunction) {
         let text = projected_store_shadow_report(std::slice::from_ref(mir));
-        assert!(text.contains("facts=1 validated=1 unavailable=0 derived_sites=1 orphan_sites=0 orphan_facts=0"), "{text}");
+        assert!(
+            text.contains(
+                "facts=1 validated=1 unavailable=0 derived_sites=1 orphan_sites=0 orphan_facts=0"
+            ),
+            "{text}"
+        );
     }
 
     #[test]
@@ -1520,7 +1637,10 @@ mod shadow_review {
         let path = vec![Projection::Deref, Projection::Field(0)];
         mir.projected_field_store_facts[0].field_path = path.clone();
         if let Instruction::Assign(destination, _) = &mut mir.blocks[2].instructions[0] {
-            *destination = Place::Local { local: 2, projection: path };
+            *destination = Place::Local {
+                local: 2,
+                projection: path,
+            };
         }
         validated(&mir);
         // A modeled value read, not element_box, may intervene.
@@ -1536,40 +1656,80 @@ mod shadow_review {
         mir.blocks[new_producer].terminator = mir.blocks[0].terminator.clone();
         mir.blocks[0].terminator = Terminator::Goto(new_producer);
         mir.blocks[new_store].instructions = std::mem::take(&mut mir.blocks[2].instructions);
-        mir.blocks[new_store].instructions.insert(0, Instruction::StorageLive(4));
+        mir.blocks[new_store]
+            .instructions
+            .insert(0, Instruction::StorageLive(4));
         mir.blocks[new_store].terminator = Terminator::Return { value: None };
         mir.blocks[2].terminator = Terminator::Goto(new_store);
         // Deliberately stale, even out-of-range breadcrumbs are not authority.
         mir.projected_field_store_facts[0].producer_block = usize::MAX;
-        mir.projected_field_store_facts[0].location = Location { block: usize::MAX, statement: usize::MAX };
+        mir.projected_field_store_facts[0].location = Location {
+            block: usize::MAX,
+            statement: usize::MAX,
+        };
         validated(&mir);
         let text = projected_store_shadow_report(&[mir]);
-        assert!(text.contains(&format!("block={new_store} statement=1")), "{text}");
+        assert!(
+            text.contains(&format!("block={new_store} statement=1")),
+            "{text}"
+        );
     }
 
     #[test]
     fn producer_identity_corruption_never_validates() {
         for (case, reason) in [
-            (0, "producer-missing"), (1, "producer-ambiguous"),
-            (2, "producer-symbol-mismatch"), (3, "producer-container-mismatch"),
-            (4, "producer-index-mismatch"), (5, "producer-destination-mismatch"),
-            (6, "producer-edges-outside-slice"), (7, "producer-arity-mismatch"),
-            (8, "producer-not-call"), (9, "producer-missing"),
+            (0, "producer-missing"),
+            (1, "producer-ambiguous"),
+            (2, "producer-symbol-mismatch"),
+            (3, "producer-container-mismatch"),
+            (4, "producer-index-mismatch"),
+            (5, "producer-destination-mismatch"),
+            (6, "producer-edges-outside-slice"),
+            (7, "producer-arity-mismatch"),
+            (8, "producer-not-call"),
+            (9, "producer-missing"),
         ] {
             let mut mir = fixture();
             match case {
                 0 => mir.blocks[0].terminator = Terminator::Goto(1),
-                1 => mir.blocks[1].terminator = producer("shahin_array_element_box", copy(0), int(0), 2, 2),
+                1 => {
+                    mir.blocks[1].terminator =
+                        producer("shahin_array_element_box", copy(0), int(0), 2, 2)
+                }
                 2 => mir.projected_field_store_facts[0].producer_symbol = "wrong_symbol".into(),
                 3 => mir.projected_field_store_facts[0].container = copy(4),
                 4 => mir.projected_field_store_facts[0].index = int(7),
-                5 => if let Terminator::Call { destination, .. } = &mut mir.blocks[0].terminator {
-                    *destination = Some((Place::Local { local: 2, projection: vec![Projection::Deref] }, 1));
-                },
-                6 => if let Terminator::Call { unwind, .. } = &mut mir.blocks[0].terminator { *unwind = 2; },
-                7 => if let Terminator::Call { args, .. } = &mut mir.blocks[0].terminator { args.pop(); },
-                8 => if let Terminator::Call { func, .. } = &mut mir.blocks[0].terminator { *func = copy(4); },
-                9 => if let Terminator::Call { destination, .. } = &mut mir.blocks[0].terminator { *destination = None; },
+                5 => {
+                    if let Terminator::Call { destination, .. } = &mut mir.blocks[0].terminator {
+                        *destination = Some((
+                            Place::Local {
+                                local: 2,
+                                projection: vec![Projection::Deref],
+                            },
+                            1,
+                        ));
+                    }
+                }
+                6 => {
+                    if let Terminator::Call { unwind, .. } = &mut mir.blocks[0].terminator {
+                        *unwind = 2;
+                    }
+                }
+                7 => {
+                    if let Terminator::Call { args, .. } = &mut mir.blocks[0].terminator {
+                        args.pop();
+                    }
+                }
+                8 => {
+                    if let Terminator::Call { func, .. } = &mut mir.blocks[0].terminator {
+                        *func = copy(4);
+                    }
+                }
+                9 => {
+                    if let Terminator::Call { destination, .. } = &mut mir.blocks[0].terminator {
+                        *destination = None;
+                    }
+                }
                 _ => unreachable!(),
             }
             unavailable(mir, reason);
@@ -1591,20 +1751,42 @@ mod shadow_review {
         for case in 0..5 {
             let mut mir = fixture();
             let reason = match case {
-                0 => { mir.blocks[2].instructions.clear(); "store-not-found" }
+                0 => {
+                    mir.blocks[2].instructions.clear();
+                    "store-not-found"
+                }
                 1 => {
                     let duplicate = mir.blocks[2].instructions[0].clone();
                     mir.blocks[2].instructions.push(duplicate);
                     "store-ambiguous"
                 }
-                2 => { mir.projected_field_store_facts[0].handle_local = 4; "store-not-found" }
-                3 => { mir.projected_field_store_facts[0].field_path = vec![Projection::Field(1)]; "store-not-found" }
-                4 => { mir.projected_field_store_facts[0].field_path = vec![Projection::Index(1), Projection::Field(0)]; "field-path-outside-slice" }
+                2 => {
+                    mir.projected_field_store_facts[0].handle_local = 4;
+                    "store-not-found"
+                }
+                3 => {
+                    mir.projected_field_store_facts[0].field_path = vec![Projection::Field(1)];
+                    "store-not-found"
+                }
+                4 => {
+                    mir.projected_field_store_facts[0].field_path =
+                        vec![Projection::Index(1), Projection::Field(0)];
+                    "field-path-outside-slice"
+                }
                 _ => unreachable!(),
             };
             let text = projected_store_shadow_report(std::slice::from_ref(&mir));
-            let orphan_sites = if case == 0 { 0 } else if case == 1 { 2 } else { 1 };
-            assert!(text.contains(&format!("orphan_sites={orphan_sites} orphan_facts=1")), "{text}");
+            let orphan_sites = if case == 0 {
+                0
+            } else if case == 1 {
+                2
+            } else {
+                1
+            };
+            assert!(
+                text.contains(&format!("orphan_sites={orphan_sites} orphan_facts=1")),
+                "{text}"
+            );
             assert!(text.contains("anchor=lowering-only"), "{text}");
             unavailable(mir, reason);
         }
@@ -1613,13 +1795,28 @@ mod shadow_review {
     #[test]
     fn duplicate_and_deleted_records_cannot_hide_missing_evidence() {
         let mut mir = fixture();
-        mir.projected_field_store_facts.push(mir.projected_field_store_facts[0].clone());
+        mir.projected_field_store_facts
+            .push(mir.projected_field_store_facts[0].clone());
         let text = projected_store_shadow_report(std::slice::from_ref(&mir));
-        assert!(text.contains("facts=2 validated=0 unavailable=2 derived_sites=1 orphan_sites=0 orphan_facts=0"), "{text}");
-        assert_eq!(text.matches("reason=duplicate-store-record").count(), 2, "{text}");
+        assert!(
+            text.contains(
+                "facts=2 validated=0 unavailable=2 derived_sites=1 orphan_sites=0 orphan_facts=0"
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            text.matches("reason=duplicate-store-record").count(),
+            2,
+            "{text}"
+        );
         mir.projected_field_store_facts.clear();
         let text = projected_store_shadow_report(&[mir]);
-        assert!(text.contains("facts=0 validated=0 unavailable=0 derived_sites=1 orphan_sites=1 orphan_facts=0"), "{text}");
+        assert!(
+            text.contains(
+                "facts=0 validated=0 unavailable=0 derived_sites=1 orphan_sites=1 orphan_facts=0"
+            ),
+            "{text}"
+        );
         assert!(text.contains("reason=derived-without-record"), "{text}");
     }
 
@@ -1628,15 +1825,23 @@ mod shadow_review {
         use shahin::mir::BorrowKind;
         for value in [
             Rvalue::Use(make_compiler_type_id(0), copy(2)),
-            Rvalue::Use(make_compiler_type_id(0), Operand::Move(make_compiler_type_id(0), place(2))),
+            Rvalue::Use(
+                make_compiler_type_id(0),
+                Operand::Move(make_compiler_type_id(0), place(2)),
+            ),
             Rvalue::Cast(make_compiler_type_id(0), copy(2), make_compiler_type_id(0)),
             Rvalue::Borrow(make_compiler_type_id(0), BorrowKind::Shared, place(2)),
         ] {
             let mut mir = fixture();
             mir.projected_field_store_facts.clear();
-            mir.blocks[1].instructions.push(Instruction::Assign(place(3), value));
+            mir.blocks[1]
+                .instructions
+                .push(Instruction::Assign(place(3), value));
             if let Instruction::Assign(destination, _) = &mut mir.blocks[2].instructions[0] {
-                *destination = Place::Local { local: 3, projection: vec![Projection::Field(0)] };
+                *destination = Place::Local {
+                    local: 3,
+                    projection: vec![Projection::Field(0)],
+                };
             }
             let text = projected_store_shadow_report(&[mir]);
             assert!(text.contains("facts=0 validated=0 unavailable=0 derived_sites=1 orphan_sites=1 orphan_facts=0"), "{text}");
@@ -1649,14 +1854,31 @@ mod shadow_review {
         for local in [0, 2] {
             for value in [
                 Rvalue::Use(make_compiler_type_id(0), copy(local)),
-                Rvalue::Use(make_compiler_type_id(0), Operand::Move(make_compiler_type_id(0), place(local))),
+                Rvalue::Use(
+                    make_compiler_type_id(0),
+                    Operand::Move(make_compiler_type_id(0), place(local)),
+                ),
                 Rvalue::Borrow(make_compiler_type_id(0), BorrowKind::Shared, place(local)),
                 Rvalue::Borrow(make_compiler_type_id(0), BorrowKind::Mutable, place(local)),
-                Rvalue::FieldAccess { result_ty: make_compiler_type_id(0), object: copy(local), field: "missing".into(), struct_type: "no_layout".into() },
+                Rvalue::FieldAccess {
+                    result_ty: make_compiler_type_id(0),
+                    object: copy(local),
+                    field: "missing".into(),
+                    struct_type: "no_layout".into(),
+                },
             ] {
                 let mut mir = fixture();
-                mir.blocks[1].instructions.push(Instruction::Assign(place(3), value));
-                unavailable(mir, if local == 0 { "container-alias-outside-slice" } else { "handle-use-outside-slice" });
+                mir.blocks[1]
+                    .instructions
+                    .push(Instruction::Assign(place(3), value));
+                unavailable(
+                    mir,
+                    if local == 0 {
+                        "container-alias-outside-slice"
+                    } else {
+                        "handle-use-outside-slice"
+                    },
+                );
             }
         }
         let mut mir = fixture();
@@ -1668,38 +1890,56 @@ mod shadow_review {
 
     #[test]
     fn redefinitions_storage_lifetimes_and_drops_break_the_identity_window() {
-        for (local, reason) in [(0, "container-written-in-window"), (1, "index-written-in-window"), (2, "handle-written-in-window")] {
+        for (local, reason) in [
+            (0, "container-written-in-window"),
+            (1, "index-written-in-window"),
+            (2, "handle-written-in-window"),
+        ] {
             for instruction in [
                 Instruction::Assign(place(local), Rvalue::Use(make_compiler_type_id(0), int(9))),
-                Instruction::StorageDead(local), Instruction::StorageLive(local),
+                Instruction::StorageDead(local),
+                Instruction::StorageLive(local),
             ] {
                 let mut mir = fixture();
                 mir.projected_field_store_facts[0].index = copy(1);
-                mir.blocks[0].terminator = producer("shahin_array_element_box", copy(0), copy(1), 2, 1);
+                mir.blocks[0].terminator =
+                    producer("shahin_array_element_box", copy(0), copy(1), 2, 1);
                 mir.blocks[1].instructions.push(instruction);
                 unavailable(mir, reason);
             }
         }
         for local in [0, 2] {
             let mut mir = fixture();
-            mir.blocks[1].instructions.push(Instruction::Drop(place(local), DROP_ID_UNASSIGNED));
+            mir.blocks[1]
+                .instructions
+                .push(Instruction::Drop(place(local), DROP_ID_UNASSIGNED));
             unavailable(mir, "drop-in-window");
         }
         let mut mir = fixture();
         mir.blocks[1].instructions.push(Instruction::Assign(
-            Place::Local { local: 4, projection: vec![Projection::Deref] },
-            Rvalue::Use(make_compiler_type_id(0), int(9))));
+            Place::Local {
+                local: 4,
+                projection: vec![Projection::Deref],
+            },
+            Rvalue::Use(make_compiler_type_id(0), int(9)),
+        ));
         unavailable(mir, "projected-write-in-window");
     }
 
     #[test]
     fn unknown_calls_and_structural_mutators_are_not_assumed_pure() {
-        for symbol in ["unknown_external", "shahin_array_element_box", "shahin_array_set"] {
+        for symbol in [
+            "unknown_external",
+            "shahin_array_element_box",
+            "shahin_array_set",
+        ] {
             let mut mir = fixture();
             mir.blocks[1].terminator = producer(symbol, copy(0), int(0), 3, 2);
             let reason = if matches!(symbol, "unknown_external" | "shahin_array_element_box") {
                 "unmodeled-call-in-window"
-            } else { "container-mutated-in-window" };
+            } else {
+                "container-mutated-in-window"
+            };
             unavailable(mir, reason);
         }
         // B3F (#68 full, D19/D20, restated pin declared in
@@ -1729,7 +1969,13 @@ mod shadow_review {
         mir.blocks[1].terminator = producer("shahin_array_get", copy(2), int(0), 3, 2);
         unavailable(mir, "unmodeled-call-in-window");
         let mut mir = fixture();
-        mir.blocks[1].terminator = producer("shahin_array_get", Operand::Move(make_compiler_type_id(0), place(0)), int(0), 3, 2);
+        mir.blocks[1].terminator = producer(
+            "shahin_array_get",
+            Operand::Move(make_compiler_type_id(0), place(0)),
+            int(0),
+            3,
+            2,
+        );
         unavailable(mir, "unmodeled-call-in-window");
         let mut mir = fixture();
         mir.projected_field_store_facts[0].index = copy(1);
@@ -1749,12 +1995,16 @@ mod shadow_review {
         let producer_block = mir.add_block();
         mir.blocks[producer_block].terminator = mir.blocks[0].terminator.clone();
         mir.blocks[0].terminator = Terminator::SwitchInt {
-            discr: copy(4), targets: vec![(0, producer_block)], otherwise: 1,
+            discr: copy(4),
+            targets: vec![(0, producer_block)],
+            otherwise: 1,
         };
         unavailable(mir, "producer-not-dominating");
         let mut mir = fixture();
         mir.blocks[1].terminator = Terminator::SwitchInt {
-            discr: copy(4), targets: vec![(0, 1)], otherwise: 2,
+            discr: copy(4),
+            targets: vec![(0, 1)],
+            otherwise: 2,
         };
         unavailable(mir, "loop-in-window");
         let mut mir = fixture();
@@ -1771,15 +2021,21 @@ mod shadow_review {
         mir.projected_field_store_facts[0].container = int(0);
         unavailable(mir, "container-not-addressable");
         let mut mir = fixture();
-        mir.projected_field_store_facts[0].chain_note = Some("deref-folded-into-element-destination".into());
+        mir.projected_field_store_facts[0].chain_note =
+            Some("deref-folded-into-element-destination".into());
         unavailable(mir, "chain-note:deref-folded-into-element-destination");
     }
 
     #[test]
     fn dynamic_index_move_and_drop_are_unavailable_but_copy_is_allowed() {
         for instruction in [
-            Instruction::Assign(place(3), Rvalue::Use(make_compiler_type_id(0),
-                Operand::Move(make_compiler_type_id(0), place(1)))),
+            Instruction::Assign(
+                place(3),
+                Rvalue::Use(
+                    make_compiler_type_id(0),
+                    Operand::Move(make_compiler_type_id(0), place(1)),
+                ),
+            ),
             Instruction::Drop(place(1), DROP_ID_UNASSIGNED),
         ] {
             let mut mir = fixture();
@@ -1791,25 +2047,52 @@ mod shadow_review {
         let mut mir = fixture();
         mir.projected_field_store_facts[0].index = copy(1);
         mir.blocks[0].terminator = producer("shahin_array_element_box", copy(0), copy(1), 2, 1);
-        mir.blocks[1].instructions.push(Instruction::Assign(place(3), Rvalue::Use(make_compiler_type_id(0), copy(1))));
+        mir.blocks[1].instructions.push(Instruction::Assign(
+            place(3),
+            Rvalue::Use(make_compiler_type_id(0), copy(1)),
+        ));
         validated(&mir);
     }
 
     #[test]
     fn projected_extraction_cannot_launder_nested_container_provenance() {
         use shahin::mir::BorrowKind;
-        let extracted = Place::Local { local: 3, projection: vec![Projection::Deref, Projection::Field(0)] };
+        let extracted = Place::Local {
+            local: 3,
+            projection: vec![Projection::Deref, Projection::Field(0)],
+        };
         for value in [
-            Rvalue::Use(make_compiler_type_id(0), Operand::Copy(make_compiler_type_id(0), extracted.clone())),
-            Rvalue::Use(make_compiler_type_id(0), Operand::Move(make_compiler_type_id(0), extracted.clone())),
-            Rvalue::Cast(make_compiler_type_id(0), Operand::Copy(make_compiler_type_id(0), extracted.clone()), make_compiler_type_id(0)),
-            Rvalue::Borrow(make_compiler_type_id(0), BorrowKind::Shared, extracted.clone()),
-            Rvalue::FieldAccess { result_ty: make_compiler_type_id(0), object: copy(3), field: "array".into(), struct_type: "no_layout".into() },
+            Rvalue::Use(
+                make_compiler_type_id(0),
+                Operand::Copy(make_compiler_type_id(0), extracted.clone()),
+            ),
+            Rvalue::Use(
+                make_compiler_type_id(0),
+                Operand::Move(make_compiler_type_id(0), extracted.clone()),
+            ),
+            Rvalue::Cast(
+                make_compiler_type_id(0),
+                Operand::Copy(make_compiler_type_id(0), extracted.clone()),
+                make_compiler_type_id(0),
+            ),
+            Rvalue::Borrow(
+                make_compiler_type_id(0),
+                BorrowKind::Shared,
+                extracted.clone(),
+            ),
+            Rvalue::FieldAccess {
+                result_ty: make_compiler_type_id(0),
+                object: copy(3),
+                field: "array".into(),
+                struct_type: "no_layout".into(),
+            },
             Rvalue::Dereference(make_compiler_type_id(0), extracted.clone()),
         ] {
             let mut mir = fixture();
             mir.blocks[0].terminator = producer("shahin_array_element_box", copy(0), int(0), 3, 1);
-            mir.blocks[1].instructions.push(Instruction::Assign(place(4), value));
+            mir.blocks[1]
+                .instructions
+                .push(Instruction::Assign(place(4), value));
             mir.blocks[1].terminator = producer("shahin_array_element_box", copy(4), int(0), 2, 2);
             mir.projected_field_store_facts[0].container = copy(4);
             mir.projected_field_store_facts[0].producer_block = 1;
@@ -1824,7 +2107,10 @@ mod shadow_review {
         let before = format!("{mir:?}");
         let report = projected_store_shadow_report(std::slice::from_ref(&mir));
         for _ in 0..16 {
-            assert_eq!(report, projected_store_shadow_report(std::slice::from_ref(&mir)));
+            assert_eq!(
+                report,
+                projected_store_shadow_report(std::slice::from_ref(&mir))
+            );
         }
         assert_eq!(before, format!("{mir:?}"));
         assert_eq!(projected_store_shadow_report(&[]),

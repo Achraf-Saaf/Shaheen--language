@@ -9,7 +9,9 @@
 use crate::arena_visitor::{ArenaVisitor, WalkControl};
 use crate::ast_arena::{get_node_span, ConditionalBranch, ConditionalBranchKind, LoopKind, Node};
 use crate::intern::{Arena, NodeId, SpanId, SpanTable, SymbolId};
-use crate::ownership::{AccessKind, BorrowKind, Location, OwnershipSnapshot, ParamOwnership, Place};
+use crate::ownership::{
+    AccessKind, BorrowKind, Location, OwnershipSnapshot, ParamOwnership, Place,
+};
 use crate::ownership_context::{OwnershipContext, OwnershipDiagnostic};
 use crate::type_properties::{TypeProperties, TypePropertyMap};
 use std::collections::{HashMap, HashSet};
@@ -148,10 +150,7 @@ impl OwnershipPass {
     /// guesses: `Borrow` / `MutBorrow` parameters borrow the caller's place for
     /// the call's duration, `Move` and `Copy` leave it owned (a by-value
     /// argument is a read of caller memory — ADR-OWNERSHIP-ARGUMENT-TRANSFER-01).
-    pub fn set_ownership_signatures(
-        &mut self,
-        signatures: HashMap<SymbolId, Vec<ParamOwnership>>,
-    ) {
+    pub fn set_ownership_signatures(&mut self, signatures: HashMap<SymbolId, Vec<ParamOwnership>>) {
         self.ownership_signatures = Some(signatures);
     }
 
@@ -1929,20 +1928,12 @@ impl ArenaVisitor for OwnershipPass {
 
     // ── Return ──────────────────────────────────────────────────
 
-    fn visit_break_statement(
-        &mut self,
-        _arena: &Arena<Node>,
-        _id: NodeId,
-    ) -> ((), WalkControl) {
+    fn visit_break_statement(&mut self, _arena: &Arena<Node>, _id: NodeId) -> ((), WalkControl) {
         self.handle_break();
         ((), WalkControl::Continue)
     }
 
-    fn visit_continue_statement(
-        &mut self,
-        _arena: &Arena<Node>,
-        _id: NodeId,
-    ) -> ((), WalkControl) {
+    fn visit_continue_statement(&mut self, _arena: &Arena<Node>, _id: NodeId) -> ((), WalkControl) {
         self.handle_continue();
         ((), WalkControl::Continue)
     }

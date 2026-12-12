@@ -108,7 +108,10 @@ fn b19_01_an_in_bounds_setter_is_checked_and_accepted() {
         let (report, artifact) = compile(&src, dir.path(), arena);
         let name = route(arena);
         assert!(artifact.exists(), "B19 {name}: must build: {report}");
-        assert!(report.contains("[GATE-REPORT] verdict=Accept"), "{name}: {report}");
+        assert!(
+            report.contains("[GATE-REPORT] verdict=Accept"),
+            "{name}: {report}"
+        );
         let reason = reason_of(&report);
         assert!(
             reason.contains("3 indexed stores checked"),
@@ -147,7 +150,10 @@ fn b19_02_an_out_of_bounds_setter_is_rejected() {
             !artifact.exists(),
             "B19 {name}: a static Reject must not emit an artifact: {report}"
         );
-        assert!(report.contains("[GATE-REPORT] verdict=Reject"), "{name}: {report}");
+        assert!(
+            report.contains("[GATE-REPORT] verdict=Reject"),
+            "{name}: {report}"
+        );
         assert!(
             report.contains(OGA_ELEMENT_OUT_OF_BOUNDS) && report.contains("index 9"),
             "B19 {name}: the rejection must name the written index: {report}"
@@ -177,7 +183,10 @@ fn b19_03_a_dynamic_index_makes_no_bounds_claim() {
         let (report, artifact) = compile(&src, dir.path(), arena);
         let name = route(arena);
         assert!(artifact.exists(), "B19 {name}: must build: {report}");
-        assert!(reason_of(&report).contains("3 indexed stores checked"), "{name}: {report}");
+        assert!(
+            reason_of(&report).contains("3 indexed stores checked"),
+            "{name}: {report}"
+        );
         assert!(
             !report.contains(OGA_ELEMENT_OUT_OF_BOUNDS),
             "B19 {name}: an unproven index is never an OOB claim: {report}"
@@ -221,12 +230,18 @@ fn b19_04_a_loop_setter_is_checked() {
         let (report, artifact) = compile(&src, dir.path(), arena);
         let name = route(arena);
         assert!(artifact.exists(), "B19 {name}: must build: {report}");
-        assert!(report.contains("[GATE-REPORT] verdict=Accept"), "{name}: {report}");
+        assert!(
+            report.contains("[GATE-REPORT] verdict=Accept"),
+            "{name}: {report}"
+        );
         assert!(
             reason_of(&report).contains("4 indexed stores checked"),
             "B19 {name}: the loop-setter call is checked: {report}"
         );
-        assert!(!report.contains(OGA_ELEMENT_OUT_OF_BOUNDS), "{name}: {report}");
+        assert!(
+            !report.contains(OGA_ELEMENT_OUT_OF_BOUNDS),
+            "{name}: {report}"
+        );
     }
 }
 
@@ -246,7 +261,10 @@ fn b19_05_a_loop_index_is_not_bounded_in_form_one() {
         let (report, artifact) = compile(&src, dir.path(), arena);
         let name = route(arena);
         assert!(artifact.exists(), "B19 {name}: must build: {report}");
-        assert!(report.contains("[GATE-REPORT] verdict=Accept"), "{name}: {report}");
+        assert!(
+            report.contains("[GATE-REPORT] verdict=Accept"),
+            "{name}: {report}"
+        );
         assert!(
             reason_of(&report).contains("4 indexed stores checked"),
             "B19 {name}: the call is still evidence: {report}"
@@ -369,7 +387,10 @@ fn b19_09_one_setter_records_exactly_one_fact() {
         let (report, artifact) = compile(&src, dir.path(), arena);
         let name = route(arena);
         assert!(artifact.exists(), "B19 {name}: must build: {report}");
-        assert!(report.contains("[GATE-REPORT] verdict=Accept"), "{name}: {report}");
+        assert!(
+            report.contains("[GATE-REPORT] verdict=Accept"),
+            "{name}: {report}"
+        );
         assert!(
             reason_of(&report).contains("1 indexed stores checked"),
             "B19 {name}: one call, one fact, no duplicate (D58): {report}"

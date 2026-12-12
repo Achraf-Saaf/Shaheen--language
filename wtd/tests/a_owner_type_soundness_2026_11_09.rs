@@ -52,7 +52,9 @@ fn annotated_nonterminal_matching_payload_is_accepted() {
 fn inferred_nonterminal_return_does_not_contribute() {
     ok("دالة ف() { متغير خ = بعض(1); طابق خ { بعض(س) => { ارجع 1; اطبع(2) }, لا_شئ => { ارجع \"نص\" } } }");
     // A TERMINAL mismatch on the same inferred axis must still be rejected.
-    reject("دالة ف() { متغير خ = بعض(1); طابق خ { بعض(س) => { ارجع 1 }, لا_شئ => { ارجع \"نص\" } } }");
+    reject(
+        "دالة ف() { متغير خ = بعض(1); طابق خ { بعض(س) => { ارجع 1 }, لا_شئ => { ارجع \"نص\" } } }",
+    );
 }
 
 /// Pinned residual (measured, NOT a policy): an unannotated body whose only

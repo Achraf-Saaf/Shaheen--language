@@ -60,7 +60,8 @@ fn tail(text: &str) -> String {
 /// "منقول ولا يمكن استخدامه" — moved and cannot be used.
 const FIELD_MOVED_SENTENCE: &str = "\u{645}\u{646}\u{642}\u{648}\u{644} \u{648}\u{644}\u{627} \u{64a}\u{645}\u{643}\u{646} \u{627}\u{633}\u{62a}\u{62e}\u{62f}\u{627}\u{645}\u{647}";
 /// "بعد نقل حقل منه" — after moving a field out of it.
-const WHOLE_AFTER_MOVE: &str = "\u{628}\u{639}\u{62f} \u{646}\u{642}\u{644} \u{62d}\u{642}\u{644} \u{645}\u{646}\u{647}";
+const WHOLE_AFTER_MOVE: &str =
+    "\u{628}\u{639}\u{62f} \u{646}\u{642}\u{644} \u{62d}\u{642}\u{644} \u{645}\u{646}\u{647}";
 
 fn has_field_moved(out: &str) -> bool {
     out.contains(FIELD_MOVED_SENTENCE)
@@ -75,7 +76,11 @@ fn has_whole_use(out: &str) -> bool {
 #[test]
 fn a_copy_field_read_is_not_a_partial_move_on_the_arena_route() {
     let dir = tempdir().expect("tempdir");
-    let (out, code) = compile("tests/ao_projected_copy_field.sha", dir.path(), &["--arena"]);
+    let (out, code) = compile(
+        "tests/ao_projected_copy_field.sha",
+        dir.path(),
+        &["--arena"],
+    );
     assert!(
         !has_field_moved(&out) && !has_whole_use(&out),
         "a Copy field read was still recorded as a partial move:\n{}",
@@ -96,7 +101,12 @@ fn a_copy_field_read_is_not_a_partial_move_on_the_arena_route() {
 fn the_legacy_route_also_reads_a_copy_field_twice() {
     let dir = tempdir().expect("tempdir");
     let (out, code) = compile("tests/ao_projected_copy_field.sha", dir.path(), &[]);
-    assert_eq!(code, Some(0), "legacy refused the Copy field read:\n{}", tail(&out));
+    assert_eq!(
+        code,
+        Some(0),
+        "legacy refused the Copy field read:\n{}",
+        tail(&out)
+    );
     assert!(
         program_output(&out).contains("6\n6\n5\n"),
         "legacy did not produce 6, 6, 5:\n{}",
@@ -109,7 +119,11 @@ fn the_legacy_route_also_reads_a_copy_field_twice() {
 #[test]
 fn a_non_copy_field_read_is_still_a_move() {
     let dir = tempdir().expect("tempdir");
-    let (out, code) = compile("tests/ao_projected_move_field.sha", dir.path(), &["--arena"]);
+    let (out, code) = compile(
+        "tests/ao_projected_move_field.sha",
+        dir.path(),
+        &["--arena"],
+    );
     assert_ne!(
         code,
         Some(0),
@@ -155,9 +169,8 @@ fn program_output(out: &str) -> String {
     let mut collected = String::new();
     for line in out.lines() {
         let trimmed = line.trim();
-        let is_rule = !trimmed.is_empty()
-            && trimmed.chars().all(|c| c == '=')
-            && trimmed.len() < 30;
+        let is_rule =
+            !trimmed.is_empty() && trimmed.chars().all(|c| c == '=') && trimmed.len() < 30;
         if is_rule {
             if inside {
                 inside = false;

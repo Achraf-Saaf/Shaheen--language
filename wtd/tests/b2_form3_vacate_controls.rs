@@ -35,10 +35,16 @@ fn tid() -> CompilerTypeId {
     make_compiler_type_id(0)
 }
 fn place(local: usize) -> Place {
-    Place::Local { local, projection: vec![] }
+    Place::Local {
+        local,
+        projection: vec![],
+    }
 }
 fn proj(local: usize, path: &[Projection]) -> Place {
-    Place::Local { local, projection: path.to_vec() }
+    Place::Local {
+        local,
+        projection: path.to_vec(),
+    }
 }
 fn copy(local: usize) -> Operand {
     Operand::Copy(tid(), place(local))
@@ -63,10 +69,20 @@ fn call(symbol: &str, args: Vec<Operand>, dest: Place, target: usize) -> Termina
     }
 }
 fn array_new(container: usize, length: i64, target: usize) -> Terminator {
-    call("shahin_array_new", vec![int(length)], place(container), target)
+    call(
+        "shahin_array_new",
+        vec![int(length)],
+        place(container),
+        target,
+    )
 }
 fn element_box(container: Operand, index: Operand, handle: usize, target: usize) -> Terminator {
-    call("shahin_array_element_box", vec![container, index], place(handle), target)
+    call(
+        "shahin_array_element_box",
+        vec![container, index],
+        place(handle),
+        target,
+    )
 }
 fn ret() -> Terminator {
     Terminator::Return { value: None }
@@ -86,7 +102,12 @@ fn new_fn(locals: usize, blocks: usize) -> MirFunction {
     mir
 }
 
-fn fact(path: Vec<Projection>, index: i64, block: usize, statement: usize) -> ProjectedFieldStoreFact {
+fn fact(
+    path: Vec<Projection>,
+    index: i64,
+    block: usize,
+    statement: usize,
+) -> ProjectedFieldStoreFact {
     ProjectedFieldStoreFact {
         producer_symbol: "shahin_array_element_box".into(),
         container: copy(0),
@@ -118,7 +139,10 @@ fn input() -> OwnershipInput {
         node_type_ids: None,
         spans: None,
         canonical: Some(CanonicalBorrowTable::default()),
-        canonical_move: Some(CanonicalMoveTable { materialized: true, ..Default::default() }),
+        canonical_move: Some(CanonicalMoveTable {
+            materialized: true,
+            ..Default::default()
+        }),
     }
 }
 
@@ -135,7 +159,10 @@ fn elem(report: &GateReport) -> &ObligationVerdict {
 }
 
 fn f2(reason: &str, key: &str) -> usize {
-    let tail = reason.split("form2 ").nth(1).unwrap_or_else(|| panic!("no form2 section: {reason}"));
+    let tail = reason
+        .split("form2 ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no form2 section: {reason}"));
     for tok in tail.split_whitespace() {
         if let Some(v) = tok.strip_prefix(&format!("{key}=")) {
             return v.parse().unwrap_or_else(|_| panic!("bad counter {tok}"));
@@ -152,11 +179,18 @@ fn assert_counters_honest(reason: &str) {
     let violations = f2(reason, "violations");
     let vacates = f2(reason, "vacates");
     assert_eq!(
-        checked, validated + unavailable + violations,
+        checked,
+        validated + unavailable + violations,
         "HB2-7: checked must equal validated+unavailable+violations ({reason})"
     );
-    assert!(checked <= candidates, "HB2-7: checked <= candidates ({reason})");
-    assert!(vacates <= validated, "HB2-7: vacates <= validated ({reason})");
+    assert!(
+        checked <= candidates,
+        "HB2-7: checked <= candidates ({reason})"
+    );
+    assert!(
+        vacates <= validated,
+        "HB2-7: vacates <= validated ({reason})"
+    );
 }
 
 fn diag_contains(report: &GateReport, needle: &str) -> bool {
@@ -203,7 +237,10 @@ fn b2_01_legal_vacate_of_the_store_destination_is_satisfied() {
     // Accept/Reject for the real programs is measured on the CLI
     // (measure_b2 rows: four Accept, OOB Reject).
     assert!(
-        !report.diagnostics.iter().any(|d| d.code == OGA_ELEMENT_EVIDENCE_GAP),
+        !report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == OGA_ELEMENT_EVIDENCE_GAP),
         "1: element safety must raise no gap: {}",
         e.reason
     );
@@ -229,7 +266,10 @@ fn b2_02_legal_vacate_on_a_nested_two_field_path_is_satisfied() {
     assert_eq!(f2(&e.reason, "vacates"), 1);
     assert_counters_honest(&e.reason);
     assert!(
-        !report.diagnostics.iter().any(|d| d.code == OGA_ELEMENT_EVIDENCE_GAP),
+        !report
+            .diagnostics
+            .iter()
+            .any(|d| d.code == OGA_ELEMENT_EVIDENCE_GAP),
         "2: element safety must raise no gap: {}",
         e.reason
     );
@@ -248,7 +288,11 @@ fn b2_03_drop_of_a_different_field_is_unavailable() {
     let e = elem(&report);
     assert_eq!(e.status, ObligationStatus::Unavailable, "3: {}", e.reason);
     assert_eq!(f2(&e.reason, "vacates"), 0);
-    assert!(diag_contains(&report, "drop-in-window"), "3 must name the window drop: {}", e.reason);
+    assert!(
+        diag_contains(&report, "drop-in-window"),
+        "3 must name the window drop: {}",
+        e.reason
+    );
     assert_counters_honest(&e.reason);
     assert_ne!(report.verdict, GateVerdict::Accept);
 }
@@ -361,7 +405,8 @@ fn b2_09_forged_nested_path_is_store_not_found() {
     mir.blocks[2].instructions.push(write(&stored, 1));
     mir.blocks[2].terminator = ret();
     // The record claims two components; the shipping store writes one.
-    mir.projected_field_store_facts.push(fact(vec![f0(), f1()], 0, 2, 1));
+    mir.projected_field_store_facts
+        .push(fact(vec![f0(), f1()], 0, 2, 1));
     let report = evaluate(&mir);
     let e = elem(&report);
     assert_eq!(e.status, ObligationStatus::Unavailable, "9: {}", e.reason);
@@ -413,7 +458,10 @@ fn b2_11_nested_vacate_out_of_bounds_is_failed_without_vacates() {
     assert_eq!(f2(&e.reason, "violations"), 1);
     assert_eq!(f2(&e.reason, "validated"), 0);
     assert_eq!(f2(&e.reason, "vacates"), 0);
-    assert!(report.diagnostics.iter().any(|d| d.code == OGA_ELEMENT_OUT_OF_BOUNDS));
+    assert!(report
+        .diagnostics
+        .iter()
+        .any(|d| d.code == OGA_ELEMENT_OUT_OF_BOUNDS));
     assert_counters_honest(&e.reason);
     assert_eq!(report.verdict, GateVerdict::Reject);
 }

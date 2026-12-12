@@ -171,7 +171,11 @@ fn non_exhaustive_used_match_is_still_rejected_on_legacy() {
     let exe = env!("CARGO_BIN_EXE_shahin");
     let src = workspace(dir.path(), "fixture.sha", NONEXHAUST_USED);
     let (code, log) = compile(exe, &src, dir.path(), false);
-    assert_ne!(code, Some(0), "non-exhaustive used match must not compile\n{log}");
+    assert_ne!(
+        code,
+        Some(0),
+        "non-exhaustive used match must not compile\n{log}"
+    );
     assert!(
         log.contains("errorE40001"),
         "the maybe-uninit rejection (E40001) must survive the exhaustiveness \
@@ -191,7 +195,11 @@ fn non_exhaustive_match_is_semantically_rejected_on_arena() {
     let exe = env!("CARGO_BIN_EXE_shahin");
     let src = workspace(dir.path(), "fixture.sha", NONEXHAUST_USED);
     let (code, log) = compile(exe, &src, dir.path(), true);
-    assert_ne!(code, Some(0), "arena must reject non-exhaustive match\n{log}");
+    assert_ne!(
+        code,
+        Some(0),
+        "arena must reject non-exhaustive match\n{log}"
+    );
     assert!(
         log.contains("غير شامل"),
         "arena rejection must name the exhaustiveness failure\n{log}"

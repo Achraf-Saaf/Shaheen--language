@@ -143,10 +143,7 @@ fn borrowing_a_projected_field_of_a_call_result_fails_closed_too() {
         report.contains(SYMBOL),
         "the refusal must reach through the projection, not stop at the field: {report}"
     );
-    assert!(
-        !artifact.exists(),
-        "a null base is not a borrow: {report}"
-    );
+    assert!(!artifact.exists(), "a null base is not a borrow: {report}");
 }
 
 // ── (2) the gate does not fire where a place exists ──────────────────────

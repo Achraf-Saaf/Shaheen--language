@@ -959,7 +959,6 @@ mod tests {
 
         // LLVM IR generation
 
-
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
@@ -1037,7 +1036,6 @@ mod tests {
 
         // LLVM IR generation
 
-
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
@@ -1111,7 +1109,6 @@ mod tests {
             mir_functions.len()
         );
 
-
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
@@ -1170,7 +1167,6 @@ mod tests {
             &analyzer.get_instantiated_struct_types_snapshot(),
             &mut mir_sema,
         );
-
 
         let ir = generate_ir_from_mir(
             &mir_functions,
@@ -1233,7 +1229,6 @@ mod tests {
 
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
-
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
@@ -1290,7 +1285,6 @@ mod tests {
         );
 
         assert!(!mir_functions.is_empty(), "عمل وظيفة دالة MIR");
-
 
         let ir = generate_ir_from_mir(
             &mir_functions,
@@ -1368,7 +1362,6 @@ mod tests {
 
             return;
         }
-
 
         let ir = generate_ir_from_mir(
             &mir_functions,
@@ -1511,7 +1504,6 @@ mod tests {
         );
 
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
-
 
         let ir = generate_ir_from_mir(
             &mir_functions,
@@ -1743,7 +1735,6 @@ mod tests {
             "نقل ?? ????? نقل ????? ?????? (?????? + closure): {}",
             mir_functions.len()
         );
-
 
         let ir = generate_ir_from_mir(
             &mir_functions,
@@ -2185,7 +2176,6 @@ mod tests {
 
         assert!(!mir_functions.is_empty(), "كرر ????? كامل MIR");
 
-
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_module",
@@ -2256,7 +2246,6 @@ mod tests {
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
         assert!(!mir_functions.is_empty(), "كرر ????? كامل MIR");
-
 
         let ir = generate_ir_from_mir(
             &mir_functions,
@@ -2990,7 +2979,6 @@ mod tests {
             mir_functions.len()
         );
 
-
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_calculator",
@@ -3374,7 +3362,6 @@ mod tests {
             "??? ?? معالج ??? ????? ??????: {}",
             mir_functions.len()
         );
-
 
         let ir = generate_ir_from_mir(
             &mir_functions,
@@ -4054,7 +4041,6 @@ mod tests {
 
         assert!(!mir_functions.is_empty(), "??? ????? كامل MIR");
 
-
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_array_multi",
@@ -4152,7 +4138,6 @@ mod tests {
 
         assert!(!mir_functions.is_empty(), "??? ????? ???? MIR");
 
-
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_array",
@@ -4234,7 +4219,6 @@ mod tests {
 
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
 
-
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_match_pipe",
@@ -4313,7 +4297,6 @@ mod tests {
 
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
 
-
         let ir = generate_ir_from_mir(
             &mir_functions,
             "test_match_fat_arrow",
@@ -4389,7 +4372,6 @@ mod tests {
         assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
 
         assert!(!mir_functions.is_empty(), "??? ????? طابق MIR");
-
 
         let ir = generate_ir_from_mir(
             &mir_functions,
@@ -4782,7 +4764,7 @@ const LEXER_EXTERN_HEADER: &str = r#"
 
 خارجي دالة نص_فرعي(ن: نص, بداية: عدد, نهاية: عدد) -> نص
 
-خارجي دالة مقارنة_نصوص(أ: نص, ب: نص) -> منطقي
+خارجي دالة مقارنة_نصوص(أ: نص, ب: نص) -> عدد
 
 خارجي دالة مصفوفة_جديدة(سعة: عدد) -> مصفوفة
 

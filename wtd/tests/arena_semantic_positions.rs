@@ -29,8 +29,7 @@ fn run_route(exe: &str, dir: &Path, source: &str, args: &[&str]) -> String {
     )
 }
 
-const DUPLICATE_DISCRIMINANT: &str =
-    "نوع لون {\n    أحمر = 1,\n    أخضر = 1,\n}\nدالة ف() {}\n";
+const DUPLICATE_DISCRIMINANT: &str = "نوع لون {\n    أحمر = 1,\n    أخضر = 1,\n}\nدالة ف() {}\n";
 
 #[test]
 fn arena_semantic_summary_shows_the_variant_position() {

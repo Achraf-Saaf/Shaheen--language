@@ -264,7 +264,10 @@ impl CanonicalMirIds {
 
 // ── MIR v2 encoders (full contract, fail-closed) ─────────────
 
-pub fn canonical_place_v2(place: &crate::mir::Place, ids: &CanonicalMirIds) -> Result<String, String> {
+pub fn canonical_place_v2(
+    place: &crate::mir::Place,
+    ids: &CanonicalMirIds,
+) -> Result<String, String> {
     use crate::mir::{Place, Projection};
     match place {
         Place::Local { local, projection } => {
@@ -1160,10 +1163,7 @@ pub fn compare_observable(old: &Observable, new: &Observable) -> Vec<Divergence>
                 if old_fn.error != new_fn.error {
                     diffs.push(Divergence {
                         section: format!("fn:{}:encoding", old_fn.name),
-                        detail: format!(
-                            "legacy={:?} arena={:?}",
-                            old_fn.error, new_fn.error
-                        ),
+                        detail: format!("legacy={:?} arena={:?}", old_fn.error, new_fn.error),
                     });
                 }
             }
@@ -1236,8 +1236,8 @@ mod tests {
     /// serialization, and comparison without fabricating a gate report.
     fn observable_from_fixture(route: &str) -> Observable {
         let (function, semantic) = fixture();
-        let lines = canonical_function_complete_v2(&function, &semantic)
-            .expect("fixture must encode");
+        let lines =
+            canonical_function_complete_v2(&function, &semantic).expect("fixture must encode");
         Observable {
             version: 1,
             route: route.to_string(),
@@ -1261,7 +1261,9 @@ mod tests {
         let lines = canonical_function_complete_v2(&function, &semantic)
             .expect("minimal fixture must encode");
         assert!(lines.iter().any(|l| l.starts_with("params=")));
-        assert!(lines.iter().any(|l| l == "block[0].terminator=return(void)"));
+        assert!(lines
+            .iter()
+            .any(|l| l == "block[0].terminator=return(void)"));
     }
 
     #[test]

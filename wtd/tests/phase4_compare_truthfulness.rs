@@ -34,7 +34,11 @@ fn manifest_dir() -> PathBuf {
 /// `(exit code, stdout+stderr)`.
 fn compare(fixture: &str) -> (Option<i32>, String) {
     let path = manifest_dir().join("tests/phase4/fixtures").join(fixture);
-    assert!(path.is_file(), "fixture {fixture} missing at {}", path.display());
+    assert!(
+        path.is_file(),
+        "fixture {fixture} missing at {}",
+        path.display()
+    );
     let out = Command::new(env!("CARGO_BIN_EXE_shahin"))
         .arg("--compare")
         .arg(&path)
@@ -58,9 +62,7 @@ fn outcome(text: &str) -> String {
         .find(marker)
         .unwrap_or_else(|| panic!("no machine outcome line in:\n{}", tail(text)));
     let rest = &text[start + marker.len()..];
-    let end = rest
-        .find(char::is_whitespace)
-        .unwrap_or(rest.len());
+    let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
     rest[..end].to_string()
 }
 
@@ -153,7 +155,11 @@ fn t10_03_identical_failure_is_reported_as_a_failure_not_a_match() {
         "the machine line must carry the terminal stage of both sides:\n{}",
         tail(&text)
     );
-    assert_eq!(code, Some(1), "an equal failure is not a successful comparison");
+    assert_eq!(
+        code,
+        Some(1),
+        "an equal failure is not a successful comparison"
+    );
 }
 
 // ── T10 cell 3: the ownership axis is declared, never implied ───────────
@@ -197,7 +203,11 @@ fn t10_05_ownership_axis_is_declared_not_run() {
 
 #[test]
 fn t10_printed_headline_and_machine_line_describe_the_same_verdict() {
-    for fixture in ["01_valid.sha", "03_illegal_token.sha", "05_use_after_move.sha"] {
+    for fixture in [
+        "01_valid.sha",
+        "03_illegal_token.sha",
+        "05_use_after_move.sha",
+    ] {
         let (code, text) = compare(fixture);
         let o = outcome(&text);
         let headline = match o.as_str() {
