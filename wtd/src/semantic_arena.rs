@@ -2127,6 +2127,14 @@ impl SemanticArena {
             // Unknown (untyped) locals own no resource: they are conservatively
             // zero-initialized and their destruction is a null release, not a
             // registered is_drop obligation.
+            // OGA-DROP fail-closed: an unresolved type could own a value that
+            // the producer cannot prove it does not, so the type-level drop
+            // obligation stays ON. The only exemption lives in the gate's
+            // missing-drop sweep, and it is per-local: an Unknown local whose
+            // every initialization is a shallow read (a field read through an
+            // unresolved field, or a `shahin_array_get` element read) owes no
+            // drop. Any other Unknown value (a call result, a whole-place copy)
+            // stays a missing-drop counter-evidence.
             ArenaTypeKind::Unknown => TypeProperties {
                 is_copy: true,
                 is_move: true,
@@ -12378,13 +12386,63 @@ impl ArenaVisitor for SemanticArena {
 
     fn visit_type_annotation(
         &mut self,
-        _arena: &Arena<Node>,
+        arena: &Arena<Node>,
         id: NodeId,
         name: SymbolId,
-        _params: &[NodeId],
+        params: &[NodeId],
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
-        let kind = self.resolve_annotation_kind(name, Some(id));
+        // Resolve generic parameters first so a `مصفوفة<عدد>` (or any
+        // `Base<...>` annotation) keeps its element identity instead of
+        // collapsing to the bare base name, which used to resolve to Unknown.
+        for &p in params {
+            self.visit_node(arena, p);
+        }
+        let name_str = self.pool_str(name).to_string();
+        let base_norm = crate::trait_checker::normalize_arabic_name(&name_str);
+        let kind = if params.is_empty() {
+            self.resolve_annotation_kind(name, Some(id))
+        } else if Self::is_array_base(&base_norm) && params.len() == 1 {
+            let elem = self
+                .node_types
+                .get(&params[0])
+                .cloned()
+                .unwrap_or_else(|| {
+                    if let Node::TypeAnnotation { name: pn, .. } = arena.get(params[0]) {
+                        self.resolve_annotation_kind(*pn, Some(params[0]))
+                    } else if let Node::Identifier { name: pn, .. } = arena.get(params[0]) {
+                        self.resolve_named_type(*pn, Some(&self.pool))
+                    } else {
+                        ArenaTypeKind::Unknown
+                    }
+                });
+            ArenaTypeKind::Array(self.intern_type(elem), None)
+        } else if Self::is_optional_base(&base_norm) && params.len() == 1 {
+            let inner = self
+                .node_types
+                .get(&params[0])
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
+            ArenaTypeKind::Optional(self.intern_type(inner))
+        } else if Self::is_result_base(&base_norm) && params.len() >= 1 {
+            self.resolve_annotation_kind(name, Some(id))
+        } else if let Some(arity) = Self::collection_arity(&base_norm) {
+            if params.len() == arity {
+                let args: Vec<TypeId> = params
+                    .iter()
+                    .map(|p| {
+                        let k = self.node_types.get(p).cloned().unwrap_or(ArenaTypeKind::Unknown);
+                        self.intern_type(k)
+                    })
+                    .collect();
+                let sym = self.pool.intern(&base_norm);
+                ArenaTypeKind::Generic(sym, args)
+            } else {
+                self.resolve_annotation_kind(name, Some(id))
+            }
+        } else {
+            self.resolve_annotation_kind(name, Some(id))
+        };
         let _tid = self.intern_type(kind.clone());
         self.set_node_type(id, kind);
         ((), WalkControl::Continue)

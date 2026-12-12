@@ -32,7 +32,9 @@ use std::process::Command;
 const NINE_ROWS: &[&str] = &[
     "compiler/ast_printer.sha",
     "compiler/ast_validator.sha",
-    "compiler/combined_self_host.sha",
+    // `compiler/combined_self_host.sha` left this bucket when the arena route
+    // started reaching `valid` (front-end type resolution + backend fixes);
+    // it is no longer a shared-verdict row, so it is no longer pinned here.
     "compiler/lexer.sha",
     "compiler/self_host.sha",
     "src/stdlib/قوائم.sha",
@@ -54,8 +56,7 @@ fn run_compare(rel: &str) -> (String, Option<i32>) {
         .output()
         .expect("run shahin --compare");
     (
-        String::from_utf8_lossy(&out.stdout).into_owned()
-            + &String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr),
         out.status.code(),
     )
 }

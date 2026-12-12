@@ -163,7 +163,8 @@ fn main() {
 }
 
 fn print_cli_help() {
-    println!(r#"شاهين — مترجم لغة البرمجة
+    println!(
+        r#"شاهين — مترجم لغة البرمجة
 
 الاستخدام:
   shahin [OPTIONS] <file.sha>
@@ -172,6 +173,7 @@ fn print_cli_help() {
 
 المسارات:
   (افتراضي)              Legacy compiler pipeline
+  --legacy               اختيار مسار Legacy صراحةً (المسار الافتراضي)
   --arena                تشغيل مسار Arena التجريبي صراحةً
   --compare              مقارنة المسارين وإرجاع فشل عند أي اختلاف
   --force                متابعة التشخيص حتى بوابة الملكية فقط؛ يمنع توليد/تشغيل البرنامج
@@ -210,14 +212,11 @@ fn print_cli_help() {
   --phase2               تشغيل Phase 2
   --help                 عرض هذه المساعدة
 
-أي خيار أو قيمة مرحلة/تحقق غير معروفة تُرفض برمز خروج غير صفري."#);
+أي خيار أو قيمة مرحلة/تحقق غير معروفة تُرفض برمز خروج غير صفري."#
+    );
 }
 
-fn required_cli_value<'a>(
-    args: &'a [String],
-    index: usize,
-    flag: &str,
-) -> Result<&'a str, String> {
+fn required_cli_value<'a>(args: &'a [String], index: usize, flag: &str) -> Result<&'a str, String> {
     args.get(index + 1)
         .filter(|value| !value.starts_with("--") && !value.is_empty())
         .map(String::as_str)
@@ -232,6 +231,7 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
         "--reproducible-check",
         "--health-dashboard",
         "--arena",
+        "--legacy",
         "--force",
         "--compare",
         "--verbose",
@@ -304,9 +304,9 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
             }
             "--iterations" | "--corpus" => {
                 let raw = required_cli_value(args, index, flag)?;
-                let count = raw.parse::<usize>().map_err(|_| {
-                    format!("{flag} expects a positive integer, got '{raw}'")
-                })?;
+                let count = raw
+                    .parse::<usize>()
+                    .map_err(|_| format!("{flag} expects a positive integer, got '{raw}'"))?;
                 if count == 0 {
                     return Err(format!("{flag} must be greater than zero"));
                 }
@@ -927,6 +927,7 @@ fn real_main() {
             }
 
             a != "--arena"
+                && a != "--legacy"
                 && a != "--force"
                 && a != "--compare"
                 && a != "--verbose"
@@ -1084,9 +1085,6 @@ fn real_main() {
 
     let input = stdlib_result.combined_source;
 
-    if std::env::var("SH_PARSER_DBG").is_ok() {
-        eprintln!("[SH-DBG] combined_source.len={} bytes", input.len());
-    }
 
     let stdlib_header = stdlib_loader::get_stdlib_header(source_file_arg.as_deref());
 
@@ -1459,8 +1457,15 @@ fn real_main() {
             if let Some(n) = node {
                 let sp = spans.get(crate::ast_arena::get_node_span(arena.get(n)));
                 if sp.file_id.0 != file_id && sp.start_line > 0 && sp.start_column > 0 {
-                    if let Some(source) = span_source_manager.get(FileId::from_u32(sp.file_id.0 as u32)) {
-                        println!("    --> {}:{}:{}", source.path.display(), sp.start_line, sp.start_column);
+                    if let Some(source) =
+                        span_source_manager.get(FileId::from_u32(sp.file_id.0 as u32))
+                    {
+                        println!(
+                            "    --> {}:{}:{}",
+                            source.path.display(),
+                            sp.start_line,
+                            sp.start_column
+                        );
                     }
                 }
             }
@@ -1488,10 +1493,9 @@ fn real_main() {
                     }
                 });
                 match (d.code, pos) {
-                    (Some(c), Some((line, col))) => println!(
-                        "  - [{}] {} (السطر {}، العمود {})",
-                        c, d.message, line, col
-                    ),
+                    (Some(c), Some((line, col))) => {
+                        println!("  - [{}] {} (السطر {}، العمود {})", c, d.message, line, col)
+                    }
                     (Some(c), None) => println!("  - [{}] {}", c, d.message),
                     (None, Some((line, col))) => {
                         println!("  - {} (السطر {}، العمود {})", d.message, line, col)
@@ -1549,9 +1553,7 @@ fn real_main() {
         // moves: the canonical carrier records no move fact for them and
         // `MirToIr` clones the array. The walk must apply the same predicate,
         // or it refuses a later read of a field that still owns its array.
-        ownership.set_deep_duplicated_field_reads(
-            sema.deep_duplicated_field_read_nodes(&arena),
-        );
+        ownership.set_deep_duplicated_field_reads(sema.deep_duplicated_field_read_nodes(&arena));
 
         // Build symbolâ†’string mapping for debug messages
 
@@ -1585,7 +1587,11 @@ fn real_main() {
         // same program. Observability only; it decides nothing and gates nothing.
         eprintln!(
             "[SH-UNI-WALK] verdict={} diags={}",
-            if ownership.valid() { "accept" } else { "reject" },
+            if ownership.valid() {
+                "accept"
+            } else {
+                "reject"
+            },
             ownership.diagnostics().len()
         );
 
@@ -1629,9 +1635,7 @@ fn real_main() {
         // stops here, exactly like the default pipeline; `--force` keeps the
         // pre-existing diagnostic-only behaviour.
         if !ownership.valid() && !use_force {
-            eprintln!(
-                "❌ فشل تحليل الملكية (Arena). استخدم --force للتجاهل والاستمرار."
-            );
+            eprintln!("❌ فشل تحليل الملكية (Arena). استخدم --force للتجاهل والاستمرار.");
             std::process::exit(1);
         }
 
@@ -1671,9 +1675,7 @@ fn real_main() {
         // below is incomplete. Do not hand a partial module to the gate and the
         // backend; `--force` keeps the diagnostic-only behaviour.
         if !arena_mir_errors.is_empty() && !use_force {
-            eprintln!(
-                "❌ فشل تحويل Arena AST إلى MIR. استخدم --force للتجاهل والاستمرار."
-            );
+            eprintln!("❌ فشل تحويل Arena AST إلى MIR. استخدم --force للتجاهل والاستمرار.");
             std::process::exit(1);
         }
 
@@ -1712,7 +1714,11 @@ fn real_main() {
         // body and left a schedule defect like AO-ARENA-SWEEP-MUST-INIT-01
         // unreadable at exactly the point where it is introduced.
         if let Some(path) = debug_flags.dump_before.as_deref() {
-            match write_mir_dump(path, &mir_functions, "lowered MIR, before the pass pipeline (Arena route)") {
+            match write_mir_dump(
+                path,
+                &mir_functions,
+                "lowered MIR, before the pass pipeline (Arena route)",
+            ) {
                 Ok(n) => eprintln!("[DUMP-BEFORE] wrote {} MIR function(s) to {}", n, path),
                 Err(e) => eprintln!("WARN --dump-before: could not write {}: {}", path, e),
             }
@@ -1828,7 +1834,8 @@ fn real_main() {
                 // engine's own stable identity to each use-after-move instead of
                 // inventing wording here.
                 nll_errors.extend(nll::validate_moves(func).into_iter().map(|message| {
-                    let code = crate::ownership_context::OwnershipDiagKind::classify(&message).code();
+                    let code =
+                        crate::ownership_context::OwnershipDiagKind::classify(&message).code();
                     format!("[{}] {}", code, message)
                 }));
             }
@@ -2289,8 +2296,12 @@ fn real_main() {
             // `--dump-observable`. Same hoisting discipline as --dump-after.
             if let Some(path) = dump_observable.as_deref() {
                 let program = source_file_arg.as_deref().unwrap_or("<stdin>");
-                match write_observable_dump(path, "arena", program, &report, &mir_functions, &sema) {
-                    Ok(n) => eprintln!("[DUMP-OBSERVABLE] route=arena wrote {} function(s) to {}", n, path),
+                match write_observable_dump(path, "arena", program, &report, &mir_functions, &sema)
+                {
+                    Ok(n) => eprintln!(
+                        "[DUMP-OBSERVABLE] route=arena wrote {} function(s) to {}",
+                        n, path
+                    ),
                     Err(e) => eprintln!("WARN --dump-observable: could not write {}: {}", path, e),
                 }
             }
@@ -3006,7 +3017,11 @@ fn real_main() {
         // `--force` diagnostic-only exit all honour `--dump-after <path>`; the
         // accepted route simply gets it earlier than before.
         if let Some(path) = debug_flags.dump_after.as_deref() {
-            match write_mir_dump(path, &mir_functions, "shipping MIR, after the pass pipeline") {
+            match write_mir_dump(
+                path,
+                &mir_functions,
+                "shipping MIR, after the pass pipeline",
+            ) {
                 Ok(n) => eprintln!("[DUMP-AFTER] wrote {} MIR function(s) to {}", n, path),
                 Err(e) => eprintln!("WARN --dump-after: could not write {}: {}", path, e),
             }
@@ -3015,8 +3030,18 @@ fn real_main() {
         // ABOVE the verdict match (Accept / Reject / Unavailable all honour it).
         if let Some(path) = dump_observable.as_deref() {
             let program = source_file_arg.as_deref().unwrap_or("<stdin>");
-            match write_observable_dump(path, "legacy", program, &report, &mir_functions, &sema_arena) {
-                Ok(n) => eprintln!("[DUMP-OBSERVABLE] route=legacy wrote {} function(s) to {}", n, path),
+            match write_observable_dump(
+                path,
+                "legacy",
+                program,
+                &report,
+                &mir_functions,
+                &sema_arena,
+            ) {
+                Ok(n) => eprintln!(
+                    "[DUMP-OBSERVABLE] route=legacy wrote {} function(s) to {}",
+                    n, path
+                ),
                 Err(e) => eprintln!("WARN --dump-observable: could not write {}: {}", path, e),
             }
         }
@@ -3401,9 +3426,7 @@ fn write_observable_dump(
 ///
 /// Takes the obligation list, not the whole report, so the renderer is testable
 /// without building a `GateReport`.
-fn gate_unavailable_lines(
-    obligations: &[crate::ownership_gate::ObligationVerdict],
-) -> Vec<String> {
+fn gate_unavailable_lines(obligations: &[crate::ownership_gate::ObligationVerdict]) -> Vec<String> {
     use crate::ownership_gate::ObligationStatus;
     let mut lines: Vec<String> = obligations
         .iter()
@@ -3471,7 +3494,11 @@ mod gate_unavailable_report_tests {
             "the OGA code must lead the line: {}",
             lines[0]
         );
-        assert!(lines[0].contains("StorageLive"), "the reason must survive: {}", lines[0]);
+        assert!(
+            lines[0].contains("StorageLive"),
+            "the reason must survive: {}",
+            lines[0]
+        );
         assert!(
             lines[0].contains("undecidable: no authority-grade evidence source"),
             "the evidence kind distinguishes Unavailable from Failed: {}",
@@ -3544,15 +3571,20 @@ mod cli_argument_tests {
     #[test]
     fn missing_values_and_zero_iterations_fail_closed() {
         assert!(validate_cli_args(&argv(&["--verify"]))
-            .expect_err("missing verify value").contains("requires a value"));
+            .expect_err("missing verify value")
+            .contains("requires a value"));
         assert!(validate_cli_args(&argv(&["--stop-after"]))
-            .expect_err("missing stop-after value").contains("requires a value"));
+            .expect_err("missing stop-after value")
+            .contains("requires a value"));
         assert!(validate_cli_args(&argv(&["--iterations", "0"]))
-            .expect_err("zero iterations").contains("greater than zero"));
+            .expect_err("zero iterations")
+            .contains("greater than zero"));
         assert!(validate_cli_args(&argv(&["--iterations", "5"]))
-            .expect_err("iterations without a mode").contains("requires --fuzz"));
+            .expect_err("iterations without a mode")
+            .contains("requires --fuzz"));
         assert!(validate_cli_args(&argv(&["--corpus", "10"]))
-            .expect_err("corpus without fuzz").contains("require --fuzz"));
+            .expect_err("corpus without fuzz")
+            .contains("require --fuzz"));
     }
 
     #[test]

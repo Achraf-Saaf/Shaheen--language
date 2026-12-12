@@ -124,7 +124,7 @@ pub struct MirToIr<'a> {
     function_return_types: HashMap<String, ShahinType>,
 
     /// Runtime ABI registry for verification
-    runtime_abi_registry: Option<&'a RuntimeAbiRegistry>,
+    runtime_abi_registry: Option<RuntimeAbiRegistry>,
 }
 
 /// LLVM IR value representation
@@ -233,14 +233,14 @@ impl<'a> MirToIr<'a> {
 
             function_return_types: HashMap::new(),
 
-            runtime_abi_registry: None,
+            runtime_abi_registry: Some(crate::runtime_abi::create_default_registry()),
         }
     }
 
     /// Set the runtime ABI registry for verification
 
     pub fn with_runtime_abi_registry(mut self, registry: &'a RuntimeAbiRegistry) -> Self {
-        self.runtime_abi_registry = Some(registry);
+        self.runtime_abi_registry = Some(registry.clone());
 
         self
     }
@@ -354,6 +354,7 @@ impl<'a> MirToIr<'a> {
         self.add_std_functions();
 
         self.add_memory_api_declarations(functions);
+        self.add_b31_runtime_declarations(functions);
 
         // Add implementations for Arabic stdlib functions
 
@@ -438,10 +439,10 @@ impl<'a> MirToIr<'a> {
 
         // Runtime ABI verification
 
-        if let Some(registry) = self.runtime_abi_registry {
+        if let Some(registry) = self.runtime_abi_registry.as_ref() {
             let verifier = RuntimeAbiVerifier::new(registry);
 
-            let errors = verifier.verify_ir_declarations(&self.ir_lines);
+            let errors = verifier.verify_used_ir_declarations(&self.ir_lines);
 
             if !errors.is_empty() {
                 eprintln!("Runtime ABI Verification Errors:");
@@ -528,6 +529,27 @@ impl<'a> MirToIr<'a> {
         self.ir_lines
             .push("declare i64 @shahin_file_exists(i8*)".to_string());
 
+        self.ir_lines
+            .push("declare i64 @shahin_file_exists_path(i8*)".to_string());
+
+        self.ir_lines
+            .push("declare i64 @shahin_dir_exists(i8*)".to_string());
+
+        self.ir_lines
+            .push("declare i64 @shahin_dir_exists_c(i8*)".to_string());
+
+        self.ir_lines
+            .push("declare i64 @shahin_file_delete_c(i8*)".to_string());
+
+        self.ir_lines
+            .push("declare i64 @shahin_dir_create_c(i8*)".to_string());
+
+        self.ir_lines
+            .push("declare i8* @shahin_current_dir()".to_string());
+
+        self.ir_lines
+            .push("declare i64 @shahin_file_write_all_bytes(i8*, i8*, i64)".to_string());
+
         // Character functions
 
         self.ir_lines
@@ -556,6 +578,14 @@ impl<'a> MirToIr<'a> {
             .push("declare void @shahin_array_remove_at(i8*, i64)".to_string());
         self.ir_lines
             .push("declare i64 @shahin_array_insert_at(i8*, i64, i64)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_array_reverse(i8*)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_array_rotate_left(i8*)".to_string());
+        self.ir_lines
+            .push("declare void @shahin_array_sort(i8*, i64)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_array_index_of(i8*, i64)".to_string());
 
         self.ir_lines
             .push("declare i8* @shahin_array_element_ptr(i8*, i64)".to_string());
@@ -675,6 +705,13 @@ impl<'a> MirToIr<'a> {
         self.ir_lines
             .push("declare i64 @shahin_string_to_number(i8*)".to_string());
 
+        // B31 boolean predicates use the C int64_t (0/1) ABI. The call result
+        // is normalized to the language's i1 boolean at the call site.
+        self.ir_lines
+            .push("declare i64 @shahin_str_starts_with(i8*, i8*)".to_string());
+        self.ir_lines
+            .push("declare i64 @shahin_str_ends_with(i8*, i8*)".to_string());
+
         self.ir_lines
             .push("declare i8* @shahin_number_to_string(i64)".to_string());
 
@@ -699,6 +736,8 @@ impl<'a> MirToIr<'a> {
 
         self.ir_lines
             .push("declare double @shahin_math_cos(double)".to_string());
+        self.ir_lines
+            .push("declare double @shahin_math_acos(double)".to_string());
 
         self.ir_lines
             .push("declare double @shahin_math_tan(double)".to_string());
@@ -720,6 +759,9 @@ impl<'a> MirToIr<'a> {
 
         self.ir_lines
             .push("declare double @shahin_math_ceil(double)".to_string());
+
+        self.ir_lines
+            .push("declare i64 @shahin_math_is_integer(double)".to_string());
 
         // Random
 
@@ -760,6 +802,133 @@ impl<'a> MirToIr<'a> {
         );
 
         self.ir_lines.push(String::new());
+    }
+
+    /// Declare the B31 stdlib runtime entry points lazily, only when called.
+    ///
+    /// These functions already have C implementations and semantic/lowering
+    /// rows. Omitting their LLVM declarations made otherwise valid stdlib calls
+    /// fail before llc. Predicate entries use the registered C i64 ABI; the
+    /// call emitter normalizes their 0/1 result to Shahin's i1 boolean.
+    fn add_b31_runtime_declarations(&mut self, functions: &[MirFunction]) {
+        const DECLARATIONS: [(&str, &str); 38] = [
+            (
+                "shahin_time_to_text",
+                "declare i8* @shahin_time_to_text(i64)",
+            ),
+            (
+                "shahin_time_to_iso8601",
+                "declare i8* @shahin_time_to_iso8601(i64)",
+            ),
+            ("shahin_time_year", "declare i64 @shahin_time_year(i64)"),
+            ("shahin_time_month", "declare i64 @shahin_time_month(i64)"),
+            ("shahin_time_day", "declare i64 @shahin_time_day(i64)"),
+            ("shahin_time_hour", "declare i64 @shahin_time_hour(i64)"),
+            ("shahin_time_minute", "declare i64 @shahin_time_minute(i64)"),
+            ("shahin_time_second", "declare i64 @shahin_time_second(i64)"),
+            (
+                "shahin_time_mark_start",
+                "declare i64 @shahin_time_mark_start()",
+            ),
+            (
+                "shahin_time_mark_end",
+                "declare i64 @shahin_time_mark_end()",
+            ),
+            (
+                "shahin_str_find_from",
+                "declare i64 @shahin_str_find_from(i8*, i8*, i64)",
+            ),
+            (
+                "shahin_str_replace_all",
+                "declare i8* @shahin_str_replace_all(i8*, i8*, i8*)",
+            ),
+            (
+                "shahin_str_repeat",
+                "declare i8* @shahin_str_repeat(i8*, i64)",
+            ),
+            (
+                "shahin_str_split",
+                "declare i8* @shahin_str_split(i8*, i8*)",
+            ),
+            (
+                "shahin_str_split_numbers",
+                "declare i8* @shahin_str_split_numbers(i8*, i8*)",
+            ),
+            (
+                "shahin_double_to_text",
+                "declare i8* @shahin_double_to_text(double)",
+            ),
+            ("shahin_str_upper", "declare i8* @shahin_str_upper(i8*)"),
+            ("shahin_str_lower", "declare i8* @shahin_str_lower(i8*)"),
+            (
+                "shahin_str_swap_case",
+                "declare i8* @shahin_str_swap_case(i8*)",
+            ),
+            (
+                "shahin_str_trim_left",
+                "declare i8* @shahin_str_trim_left(i8*)",
+            ),
+            (
+                "shahin_str_trim_right",
+                "declare i8* @shahin_str_trim_right(i8*)",
+            ),
+            ("shahin_str_trim", "declare i8* @shahin_str_trim(i8*)"),
+            ("shahin_math_log", "declare double @shahin_math_log(double)"),
+            (
+                "shahin_math_log_base",
+                "declare double @shahin_math_log_base(double, i64)",
+            ),
+            (
+                "shahin_math_log10",
+                "declare double @shahin_math_log10(double)",
+            ),
+            (
+                "shahin_math_pow_int",
+                "declare double @shahin_math_pow_int(double, i64)",
+            ),
+            (
+                "shahin_math_square",
+                "declare double @shahin_math_square(double)",
+            ),
+            (
+                "shahin_math_cube",
+                "declare double @shahin_math_cube(double)",
+            ),
+            (
+                "shahin_math_trunc",
+                "declare i64 @shahin_math_trunc(double)",
+            ),
+            (
+                "shahin_i64_to_double",
+                "declare double @shahin_i64_to_double(i64)",
+            ),
+            ("shahin_math_pi", "declare double @shahin_math_pi()"),
+            ("shahin_math_e", "declare double @shahin_math_e()"),
+            (
+                "shahin_i64_to_double_precise",
+                "declare double @shahin_i64_to_double_precise(i64)",
+            ),
+            ("shahin_random_char", "declare i64 @shahin_random_char()"),
+            (
+                "shahin_ptr_from_number",
+                "declare i8* @shahin_ptr_from_number(i64)",
+            ),
+            (
+                "shahin_ptr_to_number",
+                "declare i64 @shahin_ptr_to_number(i8*)",
+            ),
+            ("shahin_ptr_read", "declare i64 @shahin_ptr_read(i8*)"),
+            (
+                "shahin_ptr_write",
+                "declare void @shahin_ptr_write(i8*, i64)",
+            ),
+        ];
+
+        for (symbol, declaration) in DECLARATIONS {
+            if module_calls_symbol(functions, symbol) {
+                self.ir_lines.push(declaration.to_string());
+            }
+        }
     }
 
     /// Declare the memory-API runtime entry points only when the module calls
@@ -5416,13 +5585,30 @@ impl<'a> MirToIr<'a> {
                     ));
                     self.ir_lines
                         .push(format!("  store i64 %{}, i64* {}", ptr_reg, dest));
+                } else if place_type == src_type && src_type.ends_with('*') {
+                    // Reborrow of a reference-typed place (`تطلع(تي)` with
+                    // `تي: &متحرك ت` against `ت: &ت`, lowered as a borrow of the
+                    // reference local itself): the borrow value IS the pointer
+                    // already stored in that local, so copy it instead of
+                    // taking the address of the local. The Gate's promised
+                    // BorrowData row stays materialized.
+                    let ref_reg = self.next_reg;
+                    self.next_reg += 1;
+                    self.ir_lines.push(format!(
+                        "  %{} = load {}, {}* {}",
+                        ref_reg, src_type, src_type, source_ptr
+                    ));
+                    self.ir_lines.push(format!(
+                        "  store {} %{}, {}* {}",
+                        src_type, ref_reg, place_type, dest
+                    ));
                 } else {
                     // Any other slot type cannot hold a pointer without
                     // truncation or a type-confused store. Fail closed instead
                     // of emitting invalid LLVM IR.
                     self.backend_error = Some(format!(
-                        "unsupported reference representation: source {} (address {}) to destination slot {}",
-                        src_type, format!("{}*", src_type), place_type
+                        "unsupported reference representation: source {} (address {}) to destination slot {} (place {:?})",
+                        src_type, format!("{}*", src_type), place_type, place
                     ));
                     return;
                 }
@@ -6116,12 +6302,6 @@ impl<'a> MirToIr<'a> {
                 // Generate field access: getelementptr then load then store
 
                 let obj_str = self.operand_to_ptr_string(object);
-                if obj_str == "null" || obj_str == "0" {
-                    eprintln!(
-                        "[SH-DBG3] FieldAccess NULL-OBJ field='{}' struct_type='{}' obj_str='{}'",
-                        field, struct_type, obj_str
-                    );
-                }
 
                 // AO-STRUCT-LAYOUT-01: the aggregate, the slot and the field type
                 // come from ONE authority (`user_struct_layout`), so they cannot
@@ -7174,14 +7354,31 @@ impl<'a> MirToIr<'a> {
                             ptr_var, len, len, global_name
                         ));
 
-                        let strdup_var = format!("%strdup_arg_{}", self.global_strings.len());
+                        // These audited file APIs borrow literal inputs for
+                        // the call only; none mutates or retains the global string.
+                        if matches!(
+                            func_str.as_str(),
+                            "@shahin_file_read"
+                                | "@shahin_file_write"
+                                | "@shahin_file_exists"
+                                | "@shahin_file_exists_path"
+                                | "@shahin_dir_exists"
+                                | "@shahin_dir_exists_c"
+                                | "@shahin_file_delete_c"
+                                | "@shahin_dir_create_c"
+                                | "@shahin_file_write_all_bytes"
+                        ) {
+                            args_str.push(format!("i8* {}", ptr_var));
+                        } else {
+                            let strdup_var = format!("%strdup_arg_{}", self.global_strings.len());
 
-                        self.ir_lines.push(format!(
-                            "  {} = call i8* @shahin_strdup(i8* {})",
-                            strdup_var, ptr_var
-                        ));
+                            self.ir_lines.push(format!(
+                                "  {} = call i8* @shahin_strdup(i8* {})",
+                                strdup_var, ptr_var
+                            ));
 
-                        args_str.push(format!("i8* {}", strdup_var));
+                            args_str.push(format!("i8* {}", strdup_var));
+                        }
                     } else {
                         if let Operand::Copy(_, source) | Operand::Move(_, source) = a {
                             if !source.projection().is_empty() {
@@ -7728,6 +7925,20 @@ impl<'a> MirToIr<'a> {
                     } else {
                         ret_type
                     };
+                    // Some C predicates expose int64_t (0/1) while Shahin
+                    // stores their result as i1. Keep the external call ABI at
+                    // i64, then normalize explicitly at the language boundary.
+                    let abi_return_type = self
+                        .runtime_abi_registry
+                        .as_ref()
+                        .and_then(|registry| registry.get(&func_name_for_lookup))
+                        .map(|function| function.return_type.as_str());
+                    let normalize_i64_boolean = abi_return_type == Some("i64") && ret_type == "i1";
+                    let call_ret_type = if normalize_i64_boolean {
+                        "i64"
+                    } else {
+                        ret_type.as_str()
+                    };
 
                     if let Some((place, block)) = destination {
                         let dest_str = self.place_to_string(place);
@@ -7874,7 +8085,7 @@ impl<'a> MirToIr<'a> {
                             self.ir_lines.push(format!(
                                 "  {} = call {} @{}({})",
                                 temp_reg,
-                                ret_type,
+                                call_ret_type,
                                 func_str.trim_start_matches('@'),
                                 args_str.join(", ")
                             ));
@@ -7898,6 +8109,12 @@ impl<'a> MirToIr<'a> {
                                 ));
 
                                 dup_reg
+                            } else if normalize_i64_boolean {
+                                let bool_reg = format!("%tmp_{}", self.next_reg);
+                                self.next_reg += 1;
+                                self.ir_lines
+                                    .push(format!("  {} = icmp ne i64 {}, 0", bool_reg, temp_reg));
+                                bool_reg
                             } else {
                                 temp_reg
                             };
@@ -7908,6 +8125,8 @@ impl<'a> MirToIr<'a> {
 
                             let dest_type = if func_str.contains("shahin_char_at") {
                                 "i64"
+                            } else if normalize_i64_boolean {
+                                "i1"
                             } else {
                                 &ret_type
                             };
@@ -8461,9 +8680,25 @@ impl<'a> MirToIr<'a> {
                     if is_sret {
                         self.ir_lines.push("  ret void".to_string());
                     } else {
-                        // Void return - use function's return type
-
-                        self.ir_lines.push(format!("  ret {} 0", func_return_type));
+                        // Void return - use function's return type. The zero
+                        // literal must match that type: `ret i8* 0` is not
+                        // valid LLVM IR (llc: "integer constant must have
+                        // integer type"), and a function whose body ends in a
+                        // value-producing call is registered with the call's
+                        // type even when the source declares no `->`.
+                        let zero = if func_return_type.ends_with('*') {
+                            "null".to_string()
+                        } else if func_return_type == "i1" {
+                            "false".to_string()
+                        } else if func_return_type == "float" || func_return_type == "double" {
+                            "0.0".to_string()
+                        } else if func_return_type.starts_with('{') {
+                            "zeroinitializer".to_string()
+                        } else {
+                            "0".to_string()
+                        };
+                        self.ir_lines
+                            .push(format!("  ret {} {}", func_return_type, zero));
                     }
                 }
             }
@@ -9168,11 +9403,8 @@ pub fn generate_ir_from_mir(
     function_return_types: &HashMap<String, ShahinType>,
 ) -> Result<String, String> {
     let mut converter = MirToIr::new(module_name, &*type_arena);
-
     converter.instantiated_struct_types = instantiated_struct_types.clone();
-
     converter.function_return_types = function_return_types.clone();
-
     converter.generate_ir(functions)
 }
 
