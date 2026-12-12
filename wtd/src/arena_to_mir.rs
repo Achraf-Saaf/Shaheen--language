@@ -1013,9 +1013,7 @@ impl ArenaToMir {
                 continue;
             };
             let ty = decl.ty;
-            let needs_drop = self
-                .shahin_type_of(ty)
-                .map_or(false, |ty| Self::type_needs_drop_static(&ty));
+            let needs_drop = self.semantic().type_properties_of(ty).is_drop;
 
             // A ReturnStatement has already swept this scope while excluding
             // its returned operand. Do not re-introduce a Drop for that owner:
@@ -1423,8 +1421,7 @@ impl ArenaToMir {
                     let decl = &mir.locals[local_id];
 
                     let needs_drop = mir.locals.get(local_id).map_or(false, |d| {
-                        self.shahin_type_of(d.ty)
-                            .map_or(false, |ty| Self::type_needs_drop_static(&ty))
+                        self.semantic().type_properties_of(d.ty).is_drop
                     });
 
                     if needs_drop {
@@ -6854,8 +6851,7 @@ impl ArenaToMir {
                         let needs_drop = mir
                             .locals
                             .get(local)
-                            .and_then(|decl| self.shahin_type_of(decl.ty))
-                            .map_or(false, |ty| Self::type_needs_drop_static(&ty));
+                            .map_or(false, |decl| self.semantic().type_properties_of(decl.ty).is_drop);
                         (local >= locals_before_discriminant
                             && local >= mir.param_count
                             && needs_drop)
@@ -10253,8 +10249,7 @@ impl ArenaToMir {
                 let needs_drop = mir
                     .locals
                     .get(local)
-                    .and_then(|decl| self.shahin_type_of(decl.ty))
-                    .map_or(false, |ty| Self::type_needs_drop_static(&ty));
+                    .map_or(false, |decl| self.semantic().type_properties_of(decl.ty).is_drop);
                 (local >= locals_before_scrutinee && local >= mir.param_count && needs_drop)
                     .then_some(local)
             }
