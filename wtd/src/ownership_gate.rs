@@ -14831,6 +14831,29 @@ mod tests {
     }
 
     #[test]
+    fn ac_drop_unknown_call_result_is_not_exempt_missing_drop_reported() {
+        let (input, mut mir) = golden_drive("دالة foo() { متغير س = bar(); }");
+        let fi = drop_func_idx(&mir, "ac_drop_unknown_call_result");
+        mir[fi].drop_records.clear();
+        for b in &mut mir[fi].blocks {
+            b.instructions
+                .retain(|i| !matches!(i, Instruction::Drop(_, _)));
+        }
+        let report = OwnershipForward::new(input).evaluate(&mir);
+        assert_eq!(drop_obligation(&report).status, ObligationStatus::Failed);
+        assert!(report.drop_violation_count >= 1);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.code == OGA_DROP_MISSING_DROP),
+            "an Unknown-typed local initialized by a call result must be reported as missing drop"
+        );
+        assert_eq!(report.verdict, GateVerdict::Reject);
+        assert_eq!(report.verdict, overall_verdict(&report.obligations));
+    }
+
+    #[test]
     fn ac_drop_i_5b_missing_drop_rejects() {
         // AC-DROP-I-5 / OAD-D-5b: drain the scheduling carrier AND the emitted
         // drops of a registered-is_drop local that is moved nowhere — the value

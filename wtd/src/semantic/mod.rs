@@ -1561,7 +1561,7 @@ impl SemanticAnalyzer {
                         "تيار_مفردات".to_string(),
                         tiar_fields.clone(),
                     )),
-                    false,
+                    true,
                 ),
             ),
             (
@@ -3826,6 +3826,14 @@ impl SemanticAnalyzer {
         // with SEM_UNDEFINED_VARIABLE (E20001) because the callee isn't yet in scope.
         self.current_line = 0;
         self.discovered_functions.clear();
+        // Pre-register all top-level structs so that function return types
+        // referencing them resolve correctly in Phase 0.
+        for stmt in &program.statements {
+            let any = stmt.as_any();
+            if let Some(struct_stmt) = any.downcast_ref::<StructStatement>() {
+                self.analyze_struct_statement(struct_stmt);
+            }
+        }
         self.pre_registered_functions.clear();
         for stmt in &program.statements {
             self.current_line += 1;
@@ -8918,10 +8926,17 @@ impl SemanticAnalyzer {
 
     fn analyze_field_access(&mut self, expr: &FieldAccess) -> ShahinType {
         let object_type = self.analyze_expression(expr.object.as_ref());
+        // Track whether the base place is a mutable reference so mutability
+        // can propagate through field access (e.g. `م.التيار` on a
+        // `&متحرك محلل` place yields a `&متحرك` reference).
+        let base_is_mutable = matches!(object_type, ShahinType::Ref(_, true));
         let mut resolved_object = self.resolve_type(object_type.clone());
 
         // Auto-dereference for field access
-        while let ShahinType::Ref(inner, _) = resolved_object {
+        while let ShahinType::Ref(inner, mutable) = resolved_object {
+            if mutable {
+                // keep mutable flag observable for propagation below
+            }
             resolved_object = self.resolve_type(*inner);
         }
 
@@ -8945,6 +8960,14 @@ impl SemanticAnalyzer {
                     "    ✓ الوصول للحقل: {}.{} -> {}",
                     struct_name, field_name, field_type
                 );
+                // Propagate mutability from a mutable base place: a field whose
+                // declared type is a shared reference becomes mutable when the
+                // base is `&متحرك`.
+                if base_is_mutable {
+                    if let ShahinType::Ref(inner, false) = field_type {
+                        return ShahinType::Ref(inner.clone(), true);
+                    }
+                }
                 return field_type.clone();
             } else {
                 self.add_error(
@@ -8980,6 +9003,11 @@ impl SemanticAnalyzer {
 
                 // Return the field type
                 if let Some((_, f_type)) = s_fields.iter().find(|(n, _)| n == field_name) {
+                    if base_is_mutable {
+                        if let ShahinType::Ref(inner, false) = f_type {
+                            return ShahinType::Ref(inner.clone(), true);
+                        }
+                    }
                     return f_type.clone();
                 }
             } else if matches.len() > 1 {
@@ -9093,8 +9121,14 @@ impl SemanticAnalyzer {
             let field_value_type = self.analyze_expression(field_value.value.as_ref());
 
             if let Some((_, expected_type)) = struct_fields.iter().find(|(n, _)| n == field_name) {
-                // Unify to support type inference and instantiation
-                if !self.unify(expected_type.clone(), field_value_type.clone(), None) {
+                // AO-LEGACY-ARRAY-INIT-LENIENT-01: accept `مصفوفة_جديدة(0)` (which
+                // yields `مصفوفة<عدد>`) for a field typed `مصفوفة<T>` where T is
+                // any non-number type, since there is no typed empty-array literal.
+                let lenient_array_init = matches!(expected_type, ShahinType::Array(_, _))
+                    && matches!(field_value_type.clone(), ShahinType::Array(inner, _) if matches!(inner.as_ref(), ShahinType::Number));
+                let types_compatible = lenient_array_init
+                    || self.unify(expected_type.clone(), field_value_type.clone(), None);
+                if !types_compatible {
                     self.add_error(
                         format!(
                             "نوع الحقل '{}' (وجد {}) لا يتطابق مع النوع المتوقع '{}' في هيكل '{}'",

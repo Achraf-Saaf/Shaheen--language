@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn shahin_exe() -> PathBuf {
-    PathBuf::from(r"A:/wtd/wtd/target/debug/shahin.exe")
+    PathBuf::from(env!("CARGO_BIN_EXE_shahin"))
 }
 
 struct Run {
@@ -34,7 +34,8 @@ struct Run {
 }
 
 fn run(cell: &str, code: &str) -> Run {
-    let dir = format!("A:/wtd/wtd/.temp/test134/{}", cell);
+    let dir = std::env::temp_dir().join("contract_134").join(cell);
+    let dir = dir.to_string_lossy().to_string();
     fs::create_dir_all(&dir).expect("create fixture dir");
     let src = format!("{}/input.sha", dir);
     fs::write(&src, code).expect("write fixture");

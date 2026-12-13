@@ -7134,6 +7134,25 @@ impl<'a> AstToMir<'a> {
         let first_rhs_temp = self.next_local_id;
         let rhs_move_record_start = mir.move_records.len();
         let (right_op, b2) = self.lower_consuming_expression(rhs, mir, block, false);
+        if let Operand::Move(_, src_place) = &right_op {
+            if src_place.is_simple() {
+                self.moved_locals.insert(src_place.local());
+                self.definitely_moved_locals.insert(src_place.local());
+            }
+        } else if let Operand::Copy(_, src_place) = &right_op {
+            if src_place.is_simple()
+                && src_place.local() < mir.locals.len()
+                && mir.locals[src_place.local()].name.is_some()
+            {
+                if self
+                    .type_of(mir.locals[src_place.local()].ty)
+                    .map_or(false, |ty| self.type_needs_drop(&ty))
+                {
+                    self.moved_locals.insert(src_place.local());
+                    self.definitely_moved_locals.insert(src_place.local());
+                }
+            }
+        }
         self.consume_anonymous_owned_temp(&right_op, base_local, first_rhs_temp, mir);
         // Overwriting an owned field releases the previous value first;
         // otherwise the old allocation leaks. A zero-initialised (null) field
@@ -11677,7 +11696,7 @@ impl<'a> AstToMir<'a> {
         // point would desync from the shipping emission. The post-elaboration
         // snapshot in `generate_mir` is the authoritative source instead.
         if let Some(b) = mir.blocks.get_mut(block) {
-            for local_id in (0..self.next_local_id).rev() {
+            for local_id in (mir.param_count..self.next_local_id).rev() {
                 if locals_to_drop.contains(&local_id) {
                     b.push_instruction(Instruction::Drop(
                         Place::local_only(local_id),
@@ -11702,7 +11721,9 @@ impl<'a> AstToMir<'a> {
                         }
                     }
                 }
-                b.push_instruction(Instruction::StorageDead(local_id));
+                if !self.moved_locals.contains(&local_id) {
+                    b.push_instruction(Instruction::StorageDead(local_id));
+                }
             }
         }
     }
