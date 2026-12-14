@@ -16,7 +16,7 @@ use crate::semantic::{EnumVariantInfo, GenericParamInfo, ShahinType, TraitInfo};
 use crate::symbol_identity::{
     ConstantId, FunctionId as CanonicalFunctionId, TypeId as CanonicalTypeId,
 };
-use crate::type_properties::{PropertyClass, TypeProperties, TypePropertyMap};
+use crate::type_properties::{DropClass, PropertyClass, TypeProperties, TypePropertyMap};
 use std::collections::{HashMap, HashSet};
 
 // ── IDs ───────────────────────────────────────────────────────────
@@ -5117,6 +5117,16 @@ impl SemanticArena {
     /// Query type properties (Copy/Move/Drop/etc.) for a given TypeId.
     pub fn type_properties_of(&self, id: TypeId) -> TypeProperties {
         self.type_prop_map.get(id.0)
+    }
+
+    /// Query the authoritative tri-state Drop class for a given TypeId.
+    ///
+    /// Unlike `type_properties_of().is_drop`, this preserves the distinction
+    /// between a proven NoDrop type and an absent/unresolved registration.
+    /// Ownership-sensitive lowering must use this probe rather than treating
+    /// the unresolved all-false sentinel as proof that no destructor is needed.
+    pub fn drop_class_of(&self, id: TypeId) -> DropClass {
+        self.type_prop_map.need_drop(id.0)
     }
 
     /// The type table in the legacy (`TypeId` -> `ShahinType`) shape, plus the
@@ -15797,4 +15807,28 @@ mod tests {
         let result2 = sa.verify_registry_equivalence(&registry);
         assert_eq!(result2.unwrap(), 1, "double-sync must be idempotent");
     }
+    #[test]
+    fn drop_class_query_preserves_unresolved_state() {
+        let mut sa = SemanticArena::new();
+        let number = sa.intern_type(ArenaTypeKind::Number);
+        let text = sa.intern_type(ArenaTypeKind::Str);
+
+        assert_eq!(sa.drop_class_of(number), DropClass::NoDrop);
+        assert_eq!(sa.drop_class_of(text), DropClass::Drop);
+        assert_eq!(
+            sa.drop_class_of(TypeId(usize::MAX)),
+            DropClass::Unresolved,
+            "an absent TypeId must not be collapsed into NoDrop"
+        );
+
+        let explicit_unresolved = TypeId(usize::MAX - 1);
+        sa.type_prop_map
+            .set(explicit_unresolved.0, TypeProperties::unresolved());
+        assert_eq!(
+            sa.drop_class_of(explicit_unresolved),
+            DropClass::Unresolved,
+            "the unresolved sentinel must remain unresolved when explicitly registered"
+        );
+    }
+
 }
