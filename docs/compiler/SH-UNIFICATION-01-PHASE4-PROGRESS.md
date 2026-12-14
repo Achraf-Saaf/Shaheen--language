@@ -155,7 +155,7 @@
 | الملف | التغيّر |
 | --- | --- |
 | `src/ownership_gate.rs` | `mir_has_carrier_bodies` (جسم حقيقي = تعليمة واحدة على الأقل)؛ وفي مسارات الوعود الثلاثة (UAM false-Copy، MOVE false-Copy، BORROW false-promise): لا جسم مُسلَّم ⇒ `evidence gap` (`OGA-*-UNRESOLVED`) لا حكم ملموس مُلفَّق (`AO-GATE-NO-CARRIER-BODY-01`) |
-| `tests/phase4_gate_corpus_coverage.rs` | 4 خلايا مدونة: `lexer.sha` و`ast_validator.sha` (Reject بأدلة NLL حقيقية)، `lexer_state.sha` (Accept مع اقتراض نظيف)، `مجموعات.sha` (Unavailable بفجوة دليل، لا false-promise) |
+| `tests/phase4_gate_corpus_coverage.rs` | 4 خلايا مدونة: `lexer.sha` و`ast_validator.sha` (Accept بعد تصحيح تخزين الوسائط، محور NLL مغطّى بالكامل — انظر تصحيح 2026-12-14 في وثيقة التغطية)، `lexer_state.sha` (Accept مع اقتراض نظيف)، `مجموعات.sha` (Unavailable بفجوة دليل، لا false-promise) |
 | `docs/compiler/phase4-baseline/gate_coverage.sh` | أداة القياس على 146 برنامجاً (تُشتق القائمة من `compiler/`+`src/stdlib/`+`tests/ast_100/`) |
 | `docs/compiler/phase4-baseline/gate-coverage.tsv` | خط الأساس المجمّد (147 سطراً: رأس + 146 صفاً) |
 

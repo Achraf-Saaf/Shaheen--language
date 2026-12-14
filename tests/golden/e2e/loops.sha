@@ -1,0 +1,13 @@
+// AO-E2E-SWEEP-01 smoke cell (`loops`): sum 1..9 and print it on BOTH paths.
+// The committed golden `tests/e2e/golden/loops.txt` is `45\n`; this source is the
+// missing input the cell names (the file never existed in git history, while its
+// golden was committed).
+دالة رئيسي() {
+    متغير مجموع = 0
+    متغير ع = 1
+    طالما (ع < 10) {
+        مجموع = مجموع + ع
+        ع = ع + 1
+    }
+    اطبع(مجموع)
+}
