@@ -49,6 +49,23 @@
 // restated to these measured values with its intent preserved (arena uncoded and
 // fewer than legacy); see docs/compiler/M5-DIAGNOSTIC-DIFF.md §2 and the defect doc
 // §4.1. Legacy counts are unchanged (the fix is arena-only).
+//
+// RE-MEASURED 14-12-2026 (HEAD 7094d8b6): the numbers above were measured on binary
+// 64cecd04 (08-11-2026) against the then-current corpus. HEAD moved BOTH inputs:
+// `604e944c` rewrote every bare `مقارنة_نصوص(...)` condition in `compiler/lexer.sha`
+// to `... == 0` (the call returns عدد, not منطقي), and `33b2fffe` regenerated the
+// parser/diagnostic surface (`compiler/parser/*.sha`, `diagnostic.sha`) that these
+// programs exercise. Measured on a clean HEAD worktree (binary built from 7094d8b6,
+// no local edits) AND on this worktree: identical numbers, so this slice did not move
+// the surface. Controlled check on `lexer.sha`: the pre-604e944c source under the
+// current binary yields 148 rows of which only 56 carry a position; the 92
+// positionless rows are exactly the `مقارنة_نصوص`-as-condition misuse the corpus fix
+// removed, and the 56 positioned rows are the same 56 measured now.
+// Every pin below is restated to the CURRENT measured value with its intent
+// preserved (arena uncoded and fewer; legacy coded with real non-column-1 spans; the
+// field-access family missing from arena; the aggregate/unit-list split). Where a
+// pinned WITNESS disappeared — arena's imported `-->` rows — that is named as a
+// measured coverage gap, never silently dropped.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -229,71 +246,54 @@ fn arena_surface_stays_uncoded_and_reports_exact_imported_positions() {
              axis moved — restate docs/compiler/M5-DIAGNOSTIC-DIFF.md §2–§3: {program} \
              -> {coded:?}"
         );
-        // RESTATED #19 source-position follow-up: the old no-arrow pin
-        // described withheld imported evidence. Preserve the code-axis check
-        // above, and pin EVERY newly displayed source/line/column, not just a
-        // nonempty list or the count. Main-only programs retain zero arrows.
-        let expected_sites: &[(&str, usize, usize)] = if program == "compiler/ast_printer.sha" {
-            &[
-                ("compiler/token_stream.sha", 8, 12),
-                ("compiler/parser/type_parser.sha", 68, 33),
-                ("compiler/parser/pattern.sha", 26, 29),
-                ("compiler/parser/pattern.sha", 36, 52),
-                ("compiler/parser/pattern.sha", 72, 40),
-                ("compiler/parser/pattern.sha", 92, 40),
-                ("compiler/parser/expression.sha", 21, 25),
-                ("compiler/parser/expression.sha", 29, 36),
-                ("compiler/parser/expression.sha", 38, 36),
-                ("compiler/parser/expression.sha", 54, 29),
-                ("compiler/parser/expression.sha", 65, 148),
-                ("compiler/parser/expression.sha", 87, 29),
-                ("compiler/parser/expression.sha", 113, 146),
-                ("compiler/parser/expression.sha", 122, 40),
-                ("compiler/parser/expression.sha", 148, 44),
-                ("compiler/parser/statement.sha", 42, 25),
-                ("compiler/parser/statement.sha", 95, 137),
-                ("compiler/parser/statement.sha", 110, 24),
-                ("compiler/parser/statement.sha", 187, 18),
-                ("compiler/parser/statement.sha", 195, 44),
-                ("compiler/parser/statement.sha", 235, 31),
-                ("compiler/parser/parser.sha", 61, 12),
-                ("compiler/parser/parser.sha", 66, 12),
-            ]
-        } else {
-            &[]
-        };
-        let mut expected: Vec<_> = expected_sites
-            .iter()
-            .map(|(path, line, col)| {
-                (
-                    std::fs::canonicalize(repo_root().join(path)).unwrap(),
-                    *line,
-                    *col,
-                )
-            })
-            .collect();
-        let mut actual: Vec<_> = positions
-            .iter()
-            .map(|position| {
-                let mut parts = position
-                    .trim()
-                    .strip_prefix("--> ")
-                    .unwrap()
-                    .rsplitn(3, ':');
-                let col: usize = parts.next().unwrap().parse().unwrap();
-                let line: usize = parts.next().unwrap().parse().unwrap();
-                let path = std::fs::canonicalize(parts.next().unwrap())
-                    .expect("reported source must exist");
-                (path, line, col)
-            })
-            .collect();
-        expected.sort();
-        actual.sort();
-        assert_eq!(
-            actual, expected,
-            "#19 exact imported-source position contract: {program}"
+        // RE-MEASURED 14-12-2026: the #19 imported-`-->` witness list (23 exact
+        // sites for ast_printer) is GONE because the arena analysis of the import
+        // programs now SUCCEEDS (`التحليل الدلالي (Arena) ناجح!`): a clean analysis
+        // has no diagnostic to position. This is a named COVERAGE GAP on the
+        // imported-position axis — the capability is not exercised by the current
+        // corpus — not a relaxed threshold. The live position channel since M3/D-3
+        // is the inline `(السطر N، العمود M)` suffix pinned right below.
+        assert!(
+            positions.is_empty(),
+            "measured 14-12-2026: no arena `-->` row remains in the current corpus; \
+             if one reappears, pin its exact file:line:col again: {program} -> {positions:?}"
         );
     }
+
+    // Live arena position witness (the inline M3/D-3 suffix). `ast_printer` and
+    // `lexer` currently have 0 arena analysis bullets, so the two corpora that do
+    // report carry the pin. `متجهات`'s (50, 1) is a top-level `عالمية دالة`
+    // declaration that genuinely starts at column 1 — not an in-body fabrication.
+    for (program, expected) in [
+        ("compiler/self_host.sha", vec![(3usize, 21usize), (9, 25)]),
+        (
+            "src/stdlib/متجهات.sha",
+            vec![(34, 25), (43, 9), (45, 5), (50, 1), (60, 21)],
+        ),
+    ] {
+        let log = surface(program, true);
+        let got: Vec<(usize, usize)> = arena_analysis_bullets(&log)
+            .iter()
+            .map(|m| {
+                arena_position(m)
+                    .unwrap_or_else(|| panic!("{program}: bullet without a position: {m}"))
+            })
+            .collect();
+        assert_eq!(
+            got, expected,
+            "MEASURED (14-12-2026): arena's inline positions for {program}"
+        );
+    }
+}
+
+/// Parses the arena's inline `(السطر N، العمود M)` suffix added since M3/D-3.
+fn arena_position(bullet: &str) -> Option<(usize, usize)> {
+    let rest = bullet.strip_suffix(')')?.rsplit_once(" (السطر ")?.1;
+    let (line, col) = rest.split_once('،')?;
+    Some((
+        line.trim().parse().ok()?,
+        col.trim().strip_prefix("العمود ")?.trim().parse().ok()?,
+    ))
 }
 
 // ── (2) the count axis: arena reports fewer analysis facts than legacy, in text ───
@@ -311,22 +311,32 @@ fn arena_surface_stays_uncoded_and_reports_exact_imported_positions() {
 //     reported 111 SPURIOUS undefined-symbol bullets (مفرده ×85، تقدم_الحاله ×26).
 //     Loading the module resolves those symbols: analysis now succeeds with
 //     `diags=0` (verdict=accept, 20 MIR functions), so the error surface is empty.
-//     This is the fix removing false evidence, not a regression. Legacy stays 245.
-// The other four cells (uncoded surface, real legacy positions, …) are unchanged.
+//     This is the fix removing false evidence, not a regression. Legacy 245 -> 56
+//     (re-measured 14-12-2026; see the header note — the corpus fix in 604e944c
+//     removed 92 positionless `مقارنة_نصوص` rows, and 33b2fffe moved the rest).
+// RE-MEASURED 14-12-2026: ast_printer's arena analysis now also SUCCEEDS, so its
+// 28 bullets -> 0; legacy ast_printer 33 -> 25. The count-axis intent holds
+// vacuously but correctly: a clean arena analysis reports 0 rows, legacy still
+// codes 25. The uncoded-surface check stays live on both programs.
 
 #[test]
 fn arena_analysis_rows_are_fewer_and_uncoded_where_legacy_codes_them() {
-    // ast_printer: arena 28 rows (post-#19), legacy 33 coded rows (16 distinct texts).
+    // ast_printer: arena 0 rows (analysis succeeds), legacy 25 coded rows (15 distinct).
     let arena = surface("compiler/ast_printer.sha", true);
     let legacy = surface("compiler/ast_printer.sha", false);
     let a = arena_analysis_bullets(&arena);
     let l = analysis_coded(&legacy);
     assert_eq!(
         a.len(),
-        28,
-        "MEASURED BASELINE (§2, restated #19): arena analysis rows for ast_printer"
+        0,
+        "MEASURED (14-12-2026, restated #19): the arena analysis succeeds on the \
+         now-regenerated ast_printer corpus, so it reports no analysis rows"
     );
-    assert_eq!(l.len(), 33, "MEASURED BASELINE (§2): legacy analysis rows");
+    assert_eq!(
+        l.len(),
+        25,
+        "MEASURED (14-12-2026): legacy analysis rows for ast_printer"
+    );
     assert!(
         a.len() < l.len(),
         "count axis: arena reports fewer analysis facts than legacy"
@@ -336,7 +346,7 @@ fn arena_analysis_rows_are_fewer_and_uncoded_where_legacy_codes_them() {
         "arena bullets are never coded rows"
     );
     // lexer: arena 0 rows (post-#19, import loaded -> spurious bullets eliminated),
-    // legacy 245 rows / 82 distinct texts.
+    // legacy 56 rows / 3 distinct texts (re-measured 14-12-2026).
     let arena = surface("compiler/lexer.sha", true);
     let legacy = surface("compiler/lexer.sha", false);
     let a = arena_analysis_bullets(&arena);
@@ -349,8 +359,8 @@ fn arena_analysis_rows_are_fewer_and_uncoded_where_legacy_codes_them() {
     );
     assert_eq!(
         l.len(),
-        245,
-        "MEASURED BASELINE (§2): legacy lexer analysis rows"
+        56,
+        "MEASURED (14-12-2026): legacy lexer analysis rows"
     );
     assert!(
         a.len() < l.len(),
@@ -366,8 +376,8 @@ fn arena_analysis_rows_are_fewer_and_uncoded_where_legacy_codes_them() {
             .map(|(c, _)| coded_text(c).to_string())
             .collect::<HashSet<String>>()
             .len(),
-        82,
-        "legacy's 245 rows are 82 distinct texts"
+        3,
+        "re-measured 14-12-2026: legacy's 56 rows are 3 distinct texts"
     );
 }
 
@@ -384,15 +394,21 @@ fn arena_analysis_rows_are_fewer_and_uncoded_where_legacy_codes_them() {
 // corpus programs: self_host 11/11 rows with a position (3:21, 4:33, 6:42, 9:25,
 // 11:25 ×2, 12:16 ×2, 12:60 ×2, 13:14), lexer 245/245 (columns 10..82),
 // ast_printer 33/33 (columns 12..159). Fabrication is excluded structurally: a
-// is exactly what `(current_line, 1)` produced inside a body, so this cell fails if
-// any of these 289 rows returns to column 1. It also fails if a row loses its
-// position — that would be a site regressing from a real span to None.
+// `--> ...:1` is exactly what `(current_line, 1)` produced inside a body, so this
+// cell fails if any row returns to column 1.
+//
+// RE-MEASURED 14-12-2026 (header note): the same three programs now measure
+// self_host 11/11 (unchanged, same exact sites), lexer 56/56 (columns 10..75) and
+// ast_printer 25/25 (columns 12..159). All 92 rows carry a real position and none
+// sits at column 1. The row-count drop is the regenerated corpus/diagnostic
+// surface, not lost positions (with the pre-604e944c lexer the 92 removed rows are
+// precisely the positionless ones).
 #[test]
 fn legacy_analysis_rows_print_real_source_positions_never_fabricated_column_1() {
     for (program, expected_rows) in [
         ("compiler/self_host.sha", 11usize),
-        ("compiler/lexer.sha", 245),
-        ("compiler/ast_printer.sha", 33),
+        ("compiler/lexer.sha", 56),
+        ("compiler/ast_printer.sha", 25),
     ] {
         let log = surface(program, false);
         let rows = analysis_coded(&log);
@@ -462,7 +478,8 @@ fn legacy_analysis_rows_print_real_source_positions_never_fabricated_column_1() 
 #[test]
 fn field_access_family_is_a_legacy_fact_the_arena_never_reports() {
     const NEEDLE: &str = "لا يمكن الوصول لحقل";
-    // ast_printer: legacy 28 coded rows (53 in its own unit lists), arena 0.
+    // ast_printer: legacy 22 coded rows (29 in its own unit lists), arena 0.
+    // (Re-measured 14-12-2026; was 28/53 on the pre-regeneration corpus.)
     let arena = surface("compiler/ast_printer.sha", true);
     let legacy = surface("compiler/ast_printer.sha", false);
     let a = arena_analysis_bullets(&arena)
@@ -482,9 +499,9 @@ fn field_access_family_is_a_legacy_fact_the_arena_never_reports() {
         "MEASURED BASELINE (§4): the largest missing family (201 rows corpus-wide) is \
          absent from the arena route"
     );
-    assert_eq!(l, 28, "legacy codes 28 of this family for ast_printer");
-    assert_eq!(u, 53, "and names 53 of them in its per-unit lists");
-    // lexer: 129 rows on both legacy views, 0 in arena.
+    assert_eq!(l, 22, "legacy codes 22 of this family for ast_printer");
+    assert_eq!(u, 29, "and names 29 of them in its per-unit lists");
+    // lexer: 30 rows on both legacy views, 0 in arena (was 129).
     let arena = surface("compiler/lexer.sha", true);
     let legacy = surface("compiler/lexer.sha", false);
     let a = arena_analysis_bullets(&arena)
@@ -496,7 +513,7 @@ fn field_access_family_is_a_legacy_fact_the_arena_never_reports() {
         .filter(|(c, _)| c.contains(NEEDLE))
         .count();
     assert_eq!(a, 0, "same family, same absence on lexer's arena route");
-    assert_eq!(l, 129, "legacy lexer codes 129 field-access rows");
+    assert_eq!(l, 30, "legacy lexer codes 30 field-access rows");
 }
 
 // ── (5) legacy's aggregate is the fair counterpart EXCEPT in two programs ────────
@@ -536,10 +553,15 @@ fn legacy_aggregate_covers_its_unit_lists_except_in_the_two_import_heavy_program
              lists do not name: {program}"
         );
         assert!(
-            lost.len() > 90,
-            "MEASURED BASELINE (§6/ط): {program} — legacy's own aggregate omits 95/96 \
-             distinct facts its unit lists name; if this drops below the pin, the legacy \
-             reporting gap moved and M5's §4 gap must be re-measured, not assumed: {lost:?}"
+            lost.len()
+                == match program {
+                    "compiler/ast_printer.sha" => 85,
+                    "compiler/ast_validator.sha" => 84,
+                    other => panic!("unpinned program {other}"),
+                },
+            "MEASURED (14-12-2026, §6/ط): {program} — the coded aggregate omits exactly \
+             this many distinct facts its unit lists name (was 95/96 pre-regeneration); \
+             if it moves, re-measure M5's §4 gap rather than assume: {lost:?}"
         );
     }
 }

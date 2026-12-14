@@ -983,6 +983,7 @@ fn matrix() -> Vec<(&'static Row, &'static str, bool, &'static Expect)> {
 #[test]
 fn b27_census_rows_match_the_frozen_measurement() {
     for (row, route, arena, expect) in matrix() {
+        eprintln!("[B27-CELL] {} / {}", row.id, route);
         assert_cell(row, route, arena, expect);
     }
 }
