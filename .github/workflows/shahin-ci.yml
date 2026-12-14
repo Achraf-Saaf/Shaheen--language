@@ -66,7 +66,7 @@ jobs:
           Invoke-WebRequest -Uri $uri -OutFile $archive
           tar -xf $archive -C $env:RUNNER_TEMP
           $prefix = Join-Path $env:RUNNER_TEMP "clang+llvm-$version-x86_64-pc-windows-msvc"
-          foreach ($tool in @("lld-link.exe", "llvm-mc.exe", "llvm-lib.exe")) {
+          foreach ($tool in @("llc.exe", "clang.exe", "lld-link.exe", "llvm-mc.exe", "llvm-lib.exe")) {
             if (!(Test-Path (Join-Path $prefix "bin\$tool"))) {
               throw "Required LLVM tool missing: $tool"
             }
