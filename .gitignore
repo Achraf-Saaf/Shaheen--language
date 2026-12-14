@@ -44,3 +44,6 @@ Thumbs.db
 
 # Local toolchain overrides
 /.shahin-local.ps1
+
+# Per-run local compiler build scratch directories
+.shahin-build-*/
