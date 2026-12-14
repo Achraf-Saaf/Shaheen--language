@@ -38,3 +38,9 @@ stderr*.txt
 .idea/
 .DS_Store
 Thumbs.db
+# External native toolchains (never commit vendor binaries)
+/w64devkit*/
+/clang+llvm-*/
+
+# Local toolchain overrides
+/.shahin-local.ps1
