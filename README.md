@@ -32,7 +32,7 @@ From the repository root, prepare the native toolchain and run checks:
     cargo check --locked --all-targets
     cargo test --locked --all --no-fail-fast
 
-If LLVM is installed outside the workspace, set SHAHIN_LLVM_PREFIX to its installation root before running setup_env.ps1.
+If either native toolchain is installed outside the workspace, set SHAHIN_LLVM_PREFIX to the LLVM root and SHAHIN_W64DEVKIT to the w64devkit root before running setup_env.ps1. Each root must contain its expected bin and lib directories.
 
 Some integration and native-toolchain checks may require additional platform tools. A successful cargo check alone is not a compiler release certification.
 
