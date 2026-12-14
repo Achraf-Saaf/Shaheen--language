@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 function Invoke-Git {
-    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$GitArgs)
+    param([string[]]$GitArgs)
     & git @GitArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Git command failed: git $($GitArgs -join ' ')"
@@ -61,7 +61,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $statusBefore = @(& git status --porcelain --untracked-files=all)
-Invoke-Git fetch origin development
+Invoke-Git -GitArgs @('fetch', 'origin', 'development')
 
 $remoteHead = (& git rev-parse --verify origin/development).Trim()
 if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($remoteHead)) {
@@ -72,7 +72,7 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($remoteHead)) {
 & git merge-base --is-ancestor origin/development HEAD
 if ($LASTEXITCODE -ne 0) {
     if ($statusBefore.Count -eq 0) {
-        Invoke-Git merge --ff-only origin/development
+        Invoke-Git -GitArgs @('merge', '--ff-only', 'origin/development')
     }
     else {
         throw 'origin/development has advanced. Your changes are preserved; synchronize the branch before publishing.'
@@ -83,7 +83,7 @@ $status = @(& git status --porcelain --untracked-files=all)
 if ($status.Count -gt 0) {
     $stagedByScript = $false
     try {
-        Invoke-Git add -A
+        Invoke-Git -GitArgs @('add', '-A')
         $stagedByScript = $true
 
         $names = @(& git diff --cached --name-only)
@@ -119,7 +119,7 @@ if ($status.Count -gt 0) {
             }
         }
 
-        Invoke-Git diff --cached --check
+        Invoke-Git -GitArgs @('diff', '--cached', '--check')
 
         Write-Host 'Running compiler-wide check...'
         & cargo check --locked --all-targets
@@ -133,7 +133,7 @@ if ($status.Count -gt 0) {
             throw "ownership/security master gate failed with exit code $LASTEXITCODE"
         }
 
-        Invoke-Git commit -m $Message
+        Invoke-Git -GitArgs @('commit', '-m', $Message)
         $stagedByScript = $false
     }
     catch {
@@ -154,6 +154,6 @@ if ([int]$ahead -eq 0) {
 }
 
 Write-Host "Publishing $ahead commit(s) to origin/development. main is never pushed by this script."
-Invoke-Git push --set-upstream origin development
+Invoke-Git -GitArgs @('push', '--set-upstream', 'origin', 'development')
 $published = (& git rev-parse HEAD).Trim()
 Write-Host "Published commit: $published"
