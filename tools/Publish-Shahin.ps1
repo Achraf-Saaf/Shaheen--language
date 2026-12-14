@@ -6,6 +6,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Cargo and Git warnings on stderr must not abort successful native commands.
+$PSNativeCommandUseErrorActionPreference = $false
 
 function Invoke-Git {
     param([string[]]$GitArgs)
