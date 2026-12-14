@@ -22,22 +22,23 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Install LLVM 18.1.8
+      - name: Install LLVM 18.1.8 full toolchain
         shell: pwsh
         run: |
           $version = "18.1.8"
-          $installer = Join-Path $env:RUNNER_TEMP "LLVM-$version-win64.exe"
-          $uri = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/LLVM-$version-win64.exe"
-          Invoke-WebRequest -Uri $uri -OutFile $installer
-          $process = Start-Process -FilePath $installer -ArgumentList "/S" -Wait -PassThru
-          if ($process.ExitCode -ne 0) {
-            throw "LLVM installer failed with exit code $($process.ExitCode)"
-          }
-          $prefix = Join-Path $env:ProgramFiles "LLVM"
+          $archiveName = "clang+llvm-$version-x86_64-pc-windows-msvc.tar.xz"
+          $archive = Join-Path $env:RUNNER_TEMP $archiveName
+          $uri = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$archiveName"
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          tar -xf $archive -C $env:RUNNER_TEMP
+          $prefix = Join-Path $env:RUNNER_TEMP "clang+llvm-$version-x86_64-pc-windows-msvc"
           foreach ($tool in @("lld-link.exe", "llvm-mc.exe", "llvm-lib.exe")) {
             if (!(Test-Path (Join-Path $prefix "bin\$tool"))) {
               throw "Required LLVM tool missing: $tool"
             }
+          }
+          if (!(Test-Path (Join-Path $prefix "lib"))) {
+            throw "LLVM library directory missing: $prefix"
           }
           "SHAHIN_LLVM_PREFIX=$prefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
