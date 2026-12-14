@@ -5796,6 +5796,7 @@ impl<'a> MirToIr<'a> {
                                 .push(format!("  {} = zext i1 {} to i64", cast_reg, lhs_loaded));
                             lhs_loaded = cast_reg;
                             op_type = "i64".to_string();
+                            result_type = "i64".to_string();
                         } else if rhs_type == "i1" && wide == "i64" {
                             let cast_reg = format!("%{}", self.next_reg);
                             self.next_reg += 1;
@@ -5803,6 +5804,7 @@ impl<'a> MirToIr<'a> {
                                 .push(format!("  {} = zext i1 {} to i64", cast_reg, rhs_loaded));
                             rhs_loaded = cast_reg;
                             op_type = "i64".to_string();
+                            result_type = "i64".to_string();
                         }
                     }
 
@@ -6008,12 +6010,9 @@ impl<'a> MirToIr<'a> {
                 let store_val = if op_type != dest_type {
                     if op_type == "i1" && dest_type == "i64" {
                         let cast_reg = self.next_reg;
-
                         self.next_reg += 1;
-
                         self.ir_lines
                             .push(format!("  %{} = zext i1 {} to i64", cast_reg, result_reg));
-
                         format!("%{}", cast_reg)
                     } else if op_type == "i32" && dest_type == "i64" {
                         let cast_reg = self.next_reg;
@@ -6783,13 +6782,24 @@ impl<'a> MirToIr<'a> {
                                                 self.null_moved_place(place);
                                             }
                                             Operand::Copy(_, _) => {
-                                                self.backend_error = Some(format!(
-                                                    "cannot copy local {} into a struct literal \
-                                                     field: both would own the same heap value \
-                                                     and no deep-copy implementation exists",
-                                                    place.local()
-                                                ));
-                                                return;
+                                                // The source local stays live, so the aggregate
+                                                // must get its own copy. Cloneable types (numbers
+                                                // by value, strings via the in-place clone below,
+                                                // structs of cloneable leaves) are safe; only
+                                                // non-cloneable owned leaves (arrays/enums/
+                                                // optionals) have no deep copy and fail closed.
+                                                if self.has_noncloneable_owned_leaf(&src_ty) {
+                                                    self.backend_error = Some(format!(
+                                                        "cannot copy local {} into a struct literal \
+                                                         field: both would own the same heap value \
+                                                         and no deep-copy implementation exists",
+                                                        place.local()
+                                                    ));
+                                                    return;
+                                                }
+                                                if matches!(src_ty, ShahinType::Struct(_, _)) {
+                                                    param_struct_clone = Some(src_ty.clone());
+                                                }
                                             }
                                             Operand::Constant(_, _) => {}
                                         }
@@ -6856,11 +6866,39 @@ impl<'a> MirToIr<'a> {
                                 .push(format!("  %{} = trunc i64 {} to i1", cast_reg, field_val));
                             (format!("%{}", cast_reg), "i1".to_string())
                         } else if field_val_type == "i1" && field_type == "i64" {
-                            let cast_reg = self.next_reg;
-                            self.next_reg += 1;
-                            self.ir_lines
-                                .push(format!("  %{} = zext i1 {} to i64", cast_reg, field_val));
-                            (format!("%{}", cast_reg), "i64".to_string())
+                            // The ShahinType may say i1, but boolean widening
+                            // (`and`/`or`/`xor` of mixed i1/i64) can leave the
+                            // actual IR value as i64. Detect that and skip the
+                            // zext to avoid "defined as i64 but expected i1".
+                            // Determine the actual IR type of field_val by scanning
+                            // the emitted IR for its definition.
+                            let mut actual_ty = String::new();
+                            if field_val.starts_with('%') {
+                                let needle = format!("{} =", field_val);
+                                for l in self.ir_lines.iter().rev() {
+                                    if l.contains(&needle) {
+                                        // parse "  %N = OP TYPE ..."
+                                        if let Some(eq) = l.find('=') {
+                                            let rest = l[eq + 1..].trim();
+                                            // first token is the opcode, second is type
+                                            let toks: Vec<&str> = rest.split_whitespace().collect();
+                                            if toks.len() >= 2 {
+                                                actual_ty = toks[1].to_string();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            let already_wide = actual_ty == "i64";
+                            if already_wide {
+                                (field_val.clone(), "i64".to_string())
+                            } else {
+                                let cast_reg = self.next_reg;
+                                self.next_reg += 1;
+                                self.ir_lines
+                                    .push(format!("  %{} = zext i1 {} to i64", cast_reg, field_val));
+                                (format!("%{}", cast_reg), "i64".to_string())
+                            }
                         } else if field_val_type == "i64" && field_type.ends_with('*') {
                             // `AO-LEGACY-OPTION-CTOR-IFLET-01`: a slot that is not
                             // carried by this constructor is zeroed with an integer

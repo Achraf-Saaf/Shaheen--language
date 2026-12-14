@@ -7443,15 +7443,24 @@ impl<'a> AstToMir<'a> {
             }
         }
 
-        // Auto-dereference if the object is a reference
+        // Auto-dereference if the object is a reference. Materialise the
+        // dereference into a fresh temp only when the pointee type is
+        // cloneable (deep-copyable): Str, struct of cloneable leaves, array
+        // of cloneable elements, or a primitive. For non-cloneable owned types
+        // (enum, optional, builtin container) the backend cannot copy the
+        // pointee, so we keep `object_op` as the reference/pointer and let
+        // the FieldAccess rvalue address the field directly through it.
         while let Some(inner_ty) = self.get_reference_inner_type(&object_op, mir) {
+            if !self.pointee_cloneable(&inner_ty) {
+                break;
+            }
             let deref_local = self.next_local_id;
             self.next_local_id += 1;
             let type_id = self.intern_type(inner_ty.clone());
             mir.add_local(type_id, Mutability::Immutable, None);
             let deref_place = Place::local_only(deref_local);
-
-            if let Operand::Copy(_, p) | Operand::Move(_, p) = object_op {
+            if let Operand::Copy(_, p) | Operand::Move(_, p) = &object_op {
+                let p = p.clone();
                 if let Some(b) = mir.blocks.get_mut(current_block) {
                     b.push_instruction(Instruction::Assign(
                         deref_place.clone(),
@@ -7460,7 +7469,7 @@ impl<'a> AstToMir<'a> {
                 }
                 object_op = Operand::Copy(type_id, deref_place);
             } else {
-                break; // Should not happen for references
+                break;
             }
         }
 
@@ -11509,6 +11518,20 @@ impl<'a> AstToMir<'a> {
             }
         }
         None
+    }
+
+    /// Whether a pointee type can be deep-copied into an independent owner
+    /// (Str via strdup, struct field-by-field, array element-by-element,
+    /// or a primitive that needs no drop). Mirrors `type_deep_cloneable` in
+    /// `mir_to_ir`.
+    fn pointee_cloneable(&self, ty: &ShahinType) -> bool {
+        match ty {
+            ShahinType::Str => true,
+            ShahinType::Struct(_, fields) => {
+                fields.iter().all(|(_, f_ty)| self.pointee_cloneable(f_ty))
+            }
+            _ => !self.type_needs_drop(ty),
+        }
     }
 
     /// Check if a local variable needs to be dropped

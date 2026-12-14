@@ -1013,8 +1013,7 @@ impl ArenaToMir {
                 if ordinal == escaped {
                     continue;
                 }
-                let field_ty = self.shahin_type_of(*field_ty_id)?;
-                if !Self::type_needs_drop_static(&field_ty) {
+                if !self.semantic().type_properties_of(*field_ty_id).is_drop {
                     continue;
                 }
                 let mut projection = prefix.clone();
@@ -6252,10 +6251,7 @@ impl ArenaToMir {
         // predicate, `type_needs_drop_static`, which covers Copy primitives and
         // all-Copy aggregates), and refused by name otherwise: a filed
         // capability (#88 / decision D-8), never a program that runs by accident.
-        let referent_owns_nothing = self
-            .shahin_type_of(referent_ty)
-            .map(|ty| !Self::type_needs_drop_static(&ty))
-            .unwrap_or(false);
+        let referent_owns_nothing = !self.semantic().type_properties_of(referent_ty).is_drop;
 
         if !referent_owns_nothing {
             self.lower_errors.push(format!(
@@ -7631,10 +7627,7 @@ impl ArenaToMir {
                 let indexed_element_drop_temp = match arena.get(*object) {
                     Node::IndexExpression { .. } => {
                         self.mir_type_of(semantic, *object).filter(|ty| {
-                            self.shahin_type_of(*ty).is_some_and(|t| {
-                                matches!(t, ShahinType::Struct(..))
-                                    && Self::type_needs_drop_static(&t)
-                            })
+                            self.semantic().type_properties_of(*ty).is_drop
                         })
                     }
                     _ => None,
@@ -15744,6 +15737,31 @@ mod tests {
             sorted.iter().position(|n| n == "a") < sorted.iter().position(|n| n == "c"),
             "'a' should come before 'c' in topological order: {:?}",
             sorted
+        );
+    }
+
+    #[test]
+
+    fn test_i8_6_duplicate_dependency_is_registered_once() {
+        // E1.6/F1: one caller->callee relation is ONE edge even when the
+        // registration is attempted twice (a callee called twice in one body).
+        // The reverse graph must not accumulate a duplicate predecessor either.
+        let mut graph = GenericInstanceGraph::new();
+
+        graph.add_dependency("caller", "callee");
+
+        graph.add_dependency("caller", "callee");
+
+        assert_eq!(
+            graph.edges.get("caller").map(|targets| targets.len()),
+            Some(1),
+            "duplicate registration must not add a second outgoing edge"
+        );
+
+        assert_eq!(
+            graph.reverse_edges.get("callee").map(|sources| sources.len()),
+            Some(1),
+            "duplicate registration must not add a second predecessor"
         );
     }
 
