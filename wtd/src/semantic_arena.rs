@@ -638,6 +638,8 @@ pub struct SemanticArena {
     type_bounds: HashMap<usize, Vec<String>>,
     /// Current function's return type (for return checking)
     current_function_return: Option<TypeId>,
+    /// Pending expected type for flow-sensitive array-new inference
+    pending_expected_type: Option<ArenaTypeKind>,
     /// Current function's name symbol (for error context)
     current_function_name: Option<SymbolId>,
     /// Type parameter stack for generic instantiation
@@ -813,6 +815,7 @@ impl SemanticArena {
             valid: true,
             generic_soundness_failed: false,
             current_function_return: None,
+            pending_expected_type: None,
             current_function_name: None,
             type_param_stack: Vec::new(),
             instantiation_requests: Vec::new(),
@@ -1066,6 +1069,7 @@ impl SemanticArena {
             "char" => ArenaTypeKind::Char,
             "boolean" => ArenaTypeKind::Boolean,
             "array<number>" => ArenaTypeKind::Array(self.number_type(), None),
+            "array<string>" => ArenaTypeKind::Array(self.string_type(), None),
             // Bare `مؤشر`: an opaque raw address (spec 04_ownership.md §3.6).
             "pointer" => {
                 let unknown = self.intern_type(ArenaTypeKind::Unknown);
@@ -1981,15 +1985,25 @@ impl SemanticArena {
         }
         let collection = arg_types.first().cloned().unwrap_or(ArenaTypeKind::Unknown);
         let Some(element) = self.raw_collection_element(&collection) else {
+            // Element type unresolved: keep the read Unknown so it cannot be
+            // mistaken for a concrete (e.g. Number) value downstream.
+            self.set_node_type(id, ArenaTypeKind::Unknown);
             return;
         };
         if self.kind_needs_drop_at_id(element, 0) {
+            // Owning element: raw access is rejected by the guard; do not
+            // fabricate a typed (owning) result. Leave Unknown.
+            self.set_node_type(id, ArenaTypeKind::Unknown);
             return;
         }
         if let Some(kind) = self.types.get(element.0).cloned() {
             if !matches!(kind, ArenaTypeKind::Unknown | ArenaTypeKind::TypeVar(_)) {
                 self.set_node_type(id, kind);
+            } else {
+                self.set_node_type(id, ArenaTypeKind::Unknown);
             }
+        } else {
+            self.set_node_type(id, ArenaTypeKind::Unknown);
         }
     }
 
@@ -2110,6 +2124,16 @@ impl SemanticArena {
                     is_trivial: !is_drop,
                 }
             }
+            // Unknown (untyped) locals own no resource: they are conservatively
+            // zero-initialized and their destruction is a null release, not a
+            // registered is_drop obligation.
+            ArenaTypeKind::Unknown => TypeProperties {
+                is_copy: true,
+                is_move: true,
+                is_drop: true,
+                is_zero_sized: false,
+                is_trivial: true,
+            },
             // All other types (Array, Function, etc.) are move-only
             _ => TypeProperties {
                 is_copy: false,
@@ -2171,6 +2195,27 @@ impl SemanticArena {
             let self_kind = self.new_type_var();
             let self_typevar = self.intern_type(self_kind);
             self.trait_self_typevars.insert(trait_name, self_typevar);
+        }
+
+        // AO-ARENA-NESTED-ARRAY-HANDLE-01: an inner array stored in an outer
+        // array is reached through a non-owning runtime handle. Pre-register
+        // the precise Pointer<Array<T>> type for every nested-array element
+        // after source TypeIds are fixed. This appends internal handle types;
+        // it does not alter any source-level type or array read/move semantics.
+        let nested_array_element_types: Vec<TypeId> = self
+            .types
+            .iter()
+            .filter_map(|kind| match kind {
+                ArenaTypeKind::Array(inner, _)
+                    if matches!(self.types.get(inner.0), Some(ArenaTypeKind::Array(..))) =>
+                {
+                    Some(*inner)
+                }
+                _ => None,
+            })
+            .collect();
+        for inner_array in nested_array_element_types {
+            self.pointer_type(inner_array);
         }
     }
 
@@ -6128,6 +6173,28 @@ impl SemanticArena {
         if self.move_fact_ids.contains_key(&source) {
             return;
         }
+        // Only register Bind facts for sources the lowering can actually serve.
+        // A field read through a reference (`obj.field` where `obj: &T`)
+        // is not a move from the referent: the lowering refuses it (field_root_is_reference)
+        // and keeps Operand::Copy. Registering a fact would be an unservable
+        // promise (false Copy). Skip it.
+        if let Node::FieldAccess { object, .. } = arena.get(source) {
+            if let Node::Identifier { .. } = arena.get(*object) {
+                if let Some(tid) = self.type_of(*object) {
+                    if let Some(kind) = self.types.get(tid.0) {
+                        if matches!(kind, ArenaTypeKind::Ref(_, _) | ArenaTypeKind::Pointer(_)) {
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        // An index read (`arr[i]`) is materialised into a temp and the
+        // lowering does not emit a move record for it, so registering a fact
+        // here would be an unservable promise (false Copy). Skip it.
+        if matches!(arena.get(source), Node::IndexExpression { .. }) {
+            return;
+        }
         let Some((root_name, root_span)) = Self::root_symbol_of_place(arena, source) else {
             return; // only places (identifiers/projections) are transfer candidates
         };
@@ -9972,7 +10039,14 @@ impl ArenaVisitor for SemanticArena {
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         if let Some(v) = value {
+            let saved_pending = self.pending_expected_type.take();
+            if let Some(ret) = self.current_function_return {
+                if let Some(ArenaTypeKind::Array(_, _)) = self.types.get(ret.0) {
+                    self.pending_expected_type = Some(self.types[ret.0].clone());
+                }
+            }
             self.visit_node(arena, v);
+            self.pending_expected_type = saved_pending;
             let vt = self.node_types.get(&v).cloned();
             if let Some(vt) = vt {
                 self.set_node_type(id, vt.clone());
@@ -10536,6 +10610,25 @@ impl ArenaVisitor for SemanticArena {
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
 
+        // Flow-sensitive inference for array-new: when a `مصفوفة_ج herself` call
+        // appears in a position whose expected type is `مصفوفة<T>` (assignment
+        // target, struct field, return value, ...), adopt T as the element type
+        // instead of the registry's default `عدد`.
+        if let Node::Identifier { name, .. } = arena.get(function) {
+            let callee = self.pool_str(*name).to_string();
+            if crate::builtin_registry::is_builtin(&callee)
+                && crate::builtin_registry::builtin_return_type_name(&callee) == "array<number>"
+            {
+                if let Some(expected) = self.pending_expected_type.take() {
+                    if matches!(expected, ArenaTypeKind::Array(_, _)) {
+                        self.node_types.insert(id, expected);
+                    } else {
+                        self.pending_expected_type = Some(expected);
+                    }
+                }
+            }
+        }
+
         // G2 (F01-2): `نجاح(T)` / `فشل(E)` are first-class Result
         // constructors, handled BEFORE the callee node is visited so the names
         // never surface as "متغير غير معرّف". نجاح(x) → Result(type_of_x,
@@ -10634,6 +10727,33 @@ impl ArenaVisitor for SemanticArena {
         if let Node::Identifier { name, .. } = arena.get(function) {
             let callee = self.pool_str(*name).to_string();
             let normalized = crate::trait_checker::normalize_arabic_name(&callee).to_lowercase();
+
+            // Apply the same B31 registry contract as the legacy semantic path:
+            // exact arity and explicit unsafe boundaries are shared rules, not
+            // frontend-specific guesses.
+            if let Some(expected_arity) = crate::builtin_registry::builtin_arity(&callee) {
+                if arg_types.len() != expected_arity {
+                    self.error(
+                        format!(
+                            "الدالة '{}' تتطلب {} معاملات، لكن تم تمرير {}",
+                            callee,
+                            expected_arity,
+                            arg_types.len()
+                        ),
+                        Some(id),
+                    );
+                }
+            }
+            if crate::builtin_registry::builtin_requires_unsafe(&callee) && self.unsafe_depth == 0 {
+                self.error(
+                    format!(
+                        "Calling raw pointer builtin '{}' requires an explicit unsafe block (غير_آمن)",
+                        callee
+                    ),
+                    Some(id),
+                );
+            }
+
             if matches!(
                 normalized.as_str(),
                 "مصفوفة_أزل"
@@ -10694,6 +10814,29 @@ impl ArenaVisitor for SemanticArena {
             }
         }
 
+        // SH-ARRAY-ALGORITHM-LOWERING-IMPL-01: sort/search are numeric-only.
+        // Reject incompatible element/key types before either frontend can
+        // lower the call to the C runtime ABI.
+        if let Node::Identifier { name, .. } = arena.get(function) {
+            let callee = self.pool_str(*name).to_string();
+            if crate::builtin_registry::is_numeric_only_array_algorithm(&callee) {
+                let numeric_array = matches!(
+                    arg_types.first(),
+                    Some(ArenaTypeKind::Array(element, _))
+                        if matches!(self.types.get(element.0), Some(ArenaTypeKind::Number))
+                );
+                let numeric_value = matches!(arg_types.get(1), Some(ArenaTypeKind::Number));
+                if arg_types.len() != 2 || !numeric_array || !numeric_value {
+                    self.error(
+                        format!(
+                            "الدالة '{}' تتطلب مصفوفة<عدد> أحادية البعد وقيمة من النوع عدد؛ النوع أو عدد المعاملات الممرر غير صالح",
+                            callee
+                        ),
+                        Some(id),
+                    );
+                }
+            }
+        }
         // Debt-002 raw element access. Runs here — before the callee's declared
         // type is consulted — because the access is decided by the name, and an
         // unregistered callee kind must not exempt it. See
@@ -11390,10 +11533,21 @@ impl ArenaVisitor for SemanticArena {
         // E17: if we already set a concrete inferred return type above (e.g. Number for
         // `جمع(10,20)`), keep it — the fallback for inferred templates is Unknown/Void
         // (no plain signature) and must not overwrite the solved concrete type.
+        let is_raw_read_callee = match arena.get(function) {
+            Node::Identifier { name, .. } => {
+                crate::trait_checker::normalize_arabic_name(self.pool.get(*name)).to_lowercase()
+                    == "مصفوفة_احصل"
+            }
+            _ => false,
+        };
         let already = self.node_types.get(&id).cloned();
         if let Some(existing) = already {
             if !matches!(existing, ArenaTypeKind::Unknown) {
                 // keep inferred concrete type (Number/Str etc.), don't overwrite with Void/Unknown
+            } else if is_raw_read_callee {
+                // Keep the raw-read result type chosen by infer_raw_read_result_type
+                // (Unknown for owning/unresolved elements); do not let the extern
+                // signature's Number overwrite it.
             } else {
                 self.set_node_type(id, return_type);
             }
@@ -11413,7 +11567,20 @@ impl ArenaVisitor for SemanticArena {
     ) -> ((), WalkControl) {
         self.node_scopes.insert(id, self.current_scope);
         self.visit_node(arena, left);
+        let saved_pending = self.pending_expected_type.take();
+        let op_str_pre = self.pool_str(operator).to_string();
+        if op_str_pre == "=" {
+            let lt = self
+                .node_types
+                .get(&left)
+                .cloned()
+                .unwrap_or(ArenaTypeKind::Unknown);
+            if matches!(lt, ArenaTypeKind::Array(_, _)) {
+                self.pending_expected_type = Some(lt);
+            }
+        }
         self.visit_node(arena, right);
+        self.pending_expected_type = saved_pending;
 
         let op_str = self.pool_str(operator).to_string();
         let lt = self
@@ -12003,8 +12170,22 @@ impl ArenaVisitor for SemanticArena {
             .collect();
 
         // Visit all field values
-        for &(_, fval) in &field_entries {
+        for &(fname, fval) in &field_entries {
+            let saved = self.pending_expected_type.take();
+            if let Some(&tid) = self.named_types.get(&name) {
+                if let Some(ArenaTypeKind::Struct(_, fields)) = self.types.get(tid.0) {
+                    if let Some((_, ft)) = fields
+                        .iter()
+                        .find(|(s, _)| self.pool.get(*s) == self.pool.get(fname))
+                    {
+                        if let Some(ArenaTypeKind::Array(_, _)) = self.types.get(ft.0) {
+                            self.pending_expected_type = Some(self.types[ft.0].clone());
+                        }
+                    }
+                }
+            }
             self.visit_node(arena, fval);
+            self.pending_expected_type = saved;
         }
 
         // Collect field value types
@@ -15384,6 +15565,7 @@ mod tests {
     use crate::type_inference::trait_registry::TraitRegistry;
 
     /// C3.3.2-A: Empty arena syncs to empty registry without error.
+
     #[test]
     fn c332a_empty_arena_syncs_cleanly() {
         let sa = SemanticArena::new();
