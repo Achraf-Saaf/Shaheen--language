@@ -1,0 +1,10 @@
+// AO-E2E-SWEEP-01 smoke cell (`generics`): one concrete `عدد` instance of a
+// generic identity, printed on BOTH paths. Golden:
+// tests/e2e/golden/generics.txt = `10\n`.
+دالة الهوية<ت>(قيمة: ت) -> ت {
+    ارجع قيمة
+}
+
+دالة رئيسي() {
+    اطبع(الهوية::<عدد>(10))
+}
