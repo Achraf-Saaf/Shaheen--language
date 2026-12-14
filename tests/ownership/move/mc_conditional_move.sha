@@ -1,0 +1,9 @@
+// Move coverage: a move inside a taken branch (conditional move, drop on the other path).
+دالة foo(ب: عدد) -> عدد {
+    متغير س = "د"
+    إذا (ب > 0) {
+        متغير ص = س
+        رجع 1
+    }
+    رجع 0
+}

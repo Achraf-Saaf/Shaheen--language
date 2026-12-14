@@ -1,0 +1,16 @@
+// SRP-01 minimal witness, control half: ONE mutable borrow of a struct local
+// declared first, so the struct owns a low local number. Measured 2026-11-10:
+// accepted on both routes. The sibling probe `borrow_region_vid_late_local.sha`
+// is the same program with two integer locals declared first; before the
+// region-identifier repair it was rejected with a region-liveness complaint
+// while this one passed — the verdict depended on local numbering, not code.
+هيكل حساب { معرف: عدد، رصيد: عدد، نشط: منطقي }
+دالة أودع(ح: &متحرك حساب، مبلغ: عدد) {
+    ح.رصيد = ح.رصيد + مبلغ
+}
+دالة main() -> عدد {
+    متغير ح = حساب { معرف: 1، رصيد: 10، نشط: صحيح }
+    أودع(&متحرك ح، 5)
+    اطبع_عدد(ح.رصيد)
+    ارجع 0
+}

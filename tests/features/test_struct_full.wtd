@@ -1,0 +1,12 @@
+// Test - struct with method that has parameters - no assignment
+هيكل نقطة {
+س: عدد
+ص: عدد
+دالة جديد(أ: عدد، ب: عدد) -> ذات {
+    أرجع ذات
+}
+}
+
+دالة الرئيسي() {
+أرجع 0
+}

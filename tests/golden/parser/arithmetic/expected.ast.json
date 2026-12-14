@@ -1,0 +1,25 @@
+{
+  "type": "Program",
+  "statements": [
+  {
+      "type": "VarStatement",
+      "name": "س",
+      "value": {"type": "InfixExpression", "operator": "+", "left": {"type": "IntegerLiteral", "value": 1}, "right": {"type": "InfixExpression", "operator": "*", "left": {"type": "IntegerLiteral", "value": 2}, "right": {"type": "IntegerLiteral", "value": 3}}}
+    },
+  {
+      "type": "VarStatement",
+      "name": "ص",
+      "value": {"type": "InfixExpression", "operator": "/", "left": {"type": "InfixExpression", "operator": "-", "left": {"type": "IntegerLiteral", "value": 10}, "right": {"type": "IntegerLiteral", "value": 4}}, "right": {"type": "IntegerLiteral", "value": 2}}
+    },
+  {
+      "type": "VarStatement",
+      "name": "ع",
+      "value": {"type": "PrefixExpression", "operator": "-", "right": {"type": "IntegerLiteral", "value": 5}}
+    },
+  {
+      "type": "VarStatement",
+      "name": "ك",
+      "value": {"type": "InfixExpression", "operator": "%", "left": {"type": "IntegerLiteral", "value": 10}, "right": {"type": "IntegerLiteral", "value": 3}}
+    }
+  ]
+}

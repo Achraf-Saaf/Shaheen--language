@@ -1,0 +1,5 @@
+// Test: field access without struct
+دالة الرئيسي() {
+    متغير ص = 5.س
+    ارجع ص
+}

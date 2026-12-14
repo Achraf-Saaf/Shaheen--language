@@ -1,0 +1,12 @@
+// I3.2 Acceptance Test 3: Multiple bounds on single type parameter
+// T must satisfy both قابل_للطباعة AND نسخ — primitives do.
+// Expects exit code 7
+
+دالة متعددة_القيمة<ت: قابل_للطباعة, نسخ>(قيمة: ت) -> ت {
+    أرجع قيمة
+}
+
+دالة الرئيسي() {
+    متغير ن = متعددة_القيمة(42)
+    ارجع ن
+}

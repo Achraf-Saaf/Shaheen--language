@@ -1,0 +1,6 @@
+// Test: block then variable on next line
+دالة الرئيسي() {
+    متغير ع = { 5 }
+    متغير ص = 10
+    ارجع ص
+}

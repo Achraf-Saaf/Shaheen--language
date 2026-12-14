@@ -1,0 +1,37 @@
+// AO-RET-CAST-INT-01 witness (must be ACCEPTED, BUILT and RUN).
+//
+// `رجع صحيح` inside a function declared `-> منطقي`: the literal reaches MIR
+// correctly typed (the constant carries the same TypeId as the function's
+// recorded return type, resolved as Boolean), but the constant emitter types
+// every `Constant::Int` as i64 regardless of that TypeId — one authority says
+// i1, the other says i64. The value therefore arrives as i64 while the declared
+// return type is i1 and the backend has to convert it. It emitted
+// `bitcast i64 1 to i1`, which `llc` rejects ("invalid cast opcode for cast
+// from 'i64' to 'i1'"). On compiler/combined.sha the arena route passed the
+// gate and the MIR validator, emitted the whole module, and then could not
+// assemble it — the build stopped at a legal program (`هل_بداية_معرف`, the
+// first function of the lexer).
+//
+// The root typing defect (the constant emitter ignoring the arena TypeId) is
+// filed separately; this cell pins the codegen contract that keeps it from
+// reaching the assembler as an illegal cast.
+//
+// Expected output: نعم.
+دالة دائما() -> منطقي {
+    رجع صحيح
+}
+
+دالة أبدا() -> منطقي {
+    رجع كاذب
+}
+
+دالة رئيسية() {
+    إذا (دائما()) {
+        أطبع_نص("نعم")
+    } وإلا {
+        أطبع_نص("لا")
+    }
+    إذا (أبدا()) {
+        أطبع_نص("نعم")
+    }
+}

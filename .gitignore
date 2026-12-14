@@ -1,0 +1,40 @@
+﻿# Rust build output
+/target/
+/**/target/
+
+# Local build outputs
+*.exe
+*.dll
+*.pdb
+*.obj
+*.o
+*.exp
+*.lib
+*.rmeta
+
+# Logs and generated reports
+*.log
+output/
+output_test/
+build_errors.txt
+debug_*.txt
+stdout*.txt
+stderr*.txt
+
+# Local temporary state
+/.shahin_tmp/
+/.temp/
+/.tmp/
+/tmp/
+/tmp_cli/
+/test-tmp/
+/.temp_*.wtd
+**/.pytest_cache/
+**/__pycache__/
+*.py[cod]
+
+# Local editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,23 @@
+[
+  {
+    "name": "shahin_main",
+    "entry": 0,
+    "param_count": 0,
+    "locals": [
+      "0": {"ty": 18}
+    ],
+    "blocks": [
+      {
+        "id": 0,
+        "instructions": ["StorageLive(0)"],
+        "terminator": Goto(1)
+      },
+      {
+        "id": 1,
+        "instructions": ["StorageDead(0)"],
+        "terminator": Return(None)
+      }
+    ],
+    "is_entry": true
+  }
+]

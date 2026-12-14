@@ -1,0 +1,5 @@
+// Test return number from function
+
+دالة الرئيسي() {
+    ارجع 42
+}

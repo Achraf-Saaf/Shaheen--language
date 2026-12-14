@@ -1,0 +1,9 @@
+// SRP-01 adversarial cell: printing a released string must be judged, not
+// reported as unanchored coverage. `تحرير(س)` releases the heap handle and
+// `اطبع_نص(س)` then reads through it — DBLFREE-RELEASE-U1.
+دالة main() -> عدد {
+    متغير س = "مرحبا"
+    تحرير(س)
+    اطبع_نص(س)
+    ارجع 0
+}

@@ -1,0 +1,53 @@
+// Test pattern matching with exhaustiveness checking
+
+// Define an enum
+نوع لون {
+    احمر
+    اخضر
+    ازرق
+}
+
+// Test 1: Exhaustive enum match (should pass)
+دالة اختبار_شامل(ل: لون) -> نص {
+    طابق ل {
+        احمر => "احمر"
+        اخضر => "اخضر"
+        ازرق => "ازرق"
+    }
+}
+
+// Test 2: Non-exhaustive enum match (should fail - missing ازرق)
+دالة اختبار_غير_شامل(ل: لون) -> نص {
+    طابق ل {
+        احمر => "احمر"
+        اخضر => "اخضر"
+    }
+}
+
+// Test 3: Non-exhaustive boolean (should fail - missing false)
+دالة اختبار_منطقي(ص: منطقي) -> نص {
+    طابق ص {
+        صح => "صحيح"
+    }
+}
+
+// Test 4: Exhaustive boolean with wildcard (should pass)
+دالة اختبار_مع_wildcard(ص: منطقي) -> نص {
+    طابق ص {
+        صح => "صحيح"
+        _ => "غير صحيح"
+    }
+}
+
+// Test 5: Integer matching (always requires wildcard)
+دالة اختبار_عدد(ع: عدد) -> نص {
+    طابق ع {
+        0 => "صفر"
+        1 => "واحد"
+        _ => "غير معروف"
+    }
+}
+
+دالة الرئيسي() {
+    أرجع 0
+}

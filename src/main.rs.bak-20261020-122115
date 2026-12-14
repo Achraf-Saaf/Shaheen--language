@@ -1,0 +1,5 @@
+fn main() {
+    println!("مرحباً! جاهز لبدء العمل.");
+    println!("echo one");
+    println!("echo two");
+}

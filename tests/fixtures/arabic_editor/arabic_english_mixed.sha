@@ -1,0 +1,5 @@
+متغير userName = "علي";
+متغير userAge: عدد = 30;
+دالة greetUser(name: نص) -> نص {
+    ارجع "مرحبا " + name;
+}

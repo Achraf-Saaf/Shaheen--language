@@ -1,0 +1,11 @@
+// SRP-01 banking mutation probe (owned text move twice). The customer name is
+// moved into the record, then read again through the old binding. Expected:
+// the ownership gate refuses, because the second read is a use after move.
+هيكل عميل { اسم: نص، معرف_حساب: عدد }
+دالة main() -> عدد {
+    متغير الاسم = "سالم"
+    متغير عميل١ = عميل { اسم: الاسم، معرف_حساب: 1 }
+    اطبع(الاسم)
+    اطبع(عميل١.اسم)
+    ارجع 0
+}

@@ -1,0 +1,37 @@
+{
+  "build": "sha256:0f66288288b57265c07c5e205191c01e9205c21f1ab6cb9dce044ae6626c411b",
+  "checker": "sha256:5c7a3ff967a9f191457b14f62403657d18e28ca5f7d13e1122362d14cc3c3797",
+  "finding_counts": {
+    "NO_GATE_REPORT": 259
+  },
+  "fixtures_total": 667,
+  "not_reconstructible_reasons": {
+    "OGA-DROP/record-identity :: ARTIFACT_UNAVAILABLE": 20,
+    "OGA-DROP/schedule-emission-1to1 :: ARTIFACT_UNAVAILABLE": 20
+  },
+  "reached_gate": 408,
+  "reported_satisfied": 398,
+  "satisfied_but_shadow_fail": [],
+  "subclaim_counts": {
+    "OGA-DROP/record-identity": {
+      "FAIL": 0,
+      "NOT_RECONSTRUCTIBLE": 20,
+      "PASS": 388
+    },
+    "OGA-DROP/schedule-emission-1to1": {
+      "FAIL": 0,
+      "NOT_RECONSTRUCTIBLE": 20,
+      "PASS": 388
+    },
+    "OGA-DROP/schedule-emission-cardinality": {
+      "FAIL": 0,
+      "NOT_RECONSTRUCTIBLE": 0,
+      "PASS": 408
+    }
+  },
+  "tool": "witness_shadow@0.1.0",
+  "verdicts": {
+    "Accept": 388,
+    "Reject": 20
+  }
+}

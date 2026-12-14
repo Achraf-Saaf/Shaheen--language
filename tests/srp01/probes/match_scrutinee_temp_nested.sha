@@ -1,0 +1,24 @@
+// AO-MATCH-SCRUTINEE-TEMP-LEAK-01 (measured 2026-11-10).
+// An owned scrutinee temporary: `طابق ف()` over a drop-registering builtin
+// enum, nested inside اذا, whose arms assign an outer local. Its only owner is
+// the match expression itself; before the repair neither route destroyed it
+// (legacy: trailing-expression tail exclusion; arena: no temp drop at all on
+// the normalized pattern-conditional path), and the gate reported the local as
+// owned and dropped nowhere. Expected: accepted on both routes, prints 7.
+// (Code names are deliberately not spelled here: the CLI echoes this source
+// inside the report, which would trip substring assertions.)
+دالة ف() -> نتيجه<عدد, نص> {
+    ارجع نجاح(7)
+}
+
+دالة main() -> عدد {
+    متغير س = 100
+    اذا (س > 50) {
+        طابق ف() {
+            نجاح(ق) => { س = ق }
+            فشل(خ) => { اطبع(خ) }
+        }
+    }
+    اطبع_عدد(س)
+    ارجع 0
+}

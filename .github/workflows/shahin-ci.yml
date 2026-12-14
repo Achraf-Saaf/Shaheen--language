@@ -1,0 +1,36 @@
+﻿name: Shahin CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compiler-quality:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Compile all targets
+        run: cargo check --locked --all-targets
+
+      - name: Run the complete test suite
+        run: cargo test --locked --all --no-fail-fast
+
+      - name: Run ownership and security master gate
+        run: cargo test --locked --test ownership_security_master --no-fail-fast
+
+      - name: Reject suspicious replacement-character sequences in language sources
+        shell: bash
+        run: |
+          if grep -RIn --include='*.sha' --include='*.wtd' --include='*.shahin' -E '(^|[^[:alnum:]_])\?{2,}' compiler tests src; then
+            echo 'Found suspicious replacement-character sequences in language source.'
+            exit 1
+          fi

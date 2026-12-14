@@ -1,0 +1,6 @@
+// Test simple return without struct
+
+دالة الرئيسي() {
+    متغير ع1 = 42
+    ارجع 100
+}

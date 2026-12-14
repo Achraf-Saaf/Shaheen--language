@@ -1,0 +1,12 @@
+// I3.2 Acceptance Test 8: Generic function with drop bound (all types satisfy)
+// حذف (Drop) is satisfied by all types.
+// Expects exit code 99
+
+دالة تحقق_حذف<ت: حذف>(قيمة: ت) -> فارغ {
+    // Drop bound is always satisfied — this tests the built-in trait path
+}
+
+دالة الرئيسي() {
+    تحقق_حذف(42)
+    ارجع 99
+}

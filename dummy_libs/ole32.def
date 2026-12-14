@@ -1,0 +1,9 @@
+LIBRARY "OLE32.dll"
+EXPORTS
+CoCreateInstance
+CoInitializeEx
+CoInitializeSecurity
+CoTaskMemAlloc
+CoTaskMemFree
+CoUninitialize
+CLSIDFromString

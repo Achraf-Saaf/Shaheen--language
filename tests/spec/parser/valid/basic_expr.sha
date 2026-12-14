@@ -1,0 +1,9 @@
+# اختبارات المطابقة - Parser
+# Conformance: كل ملف في valid/ يجب أن ينجح Parsing
+# كل ملف في invalid/ يجب أن يفشل Parsing
+
+"""
+اسم: basic_expression
+نتوقع: نجاح
+"""
+متغير س = 1 + 2 * 3

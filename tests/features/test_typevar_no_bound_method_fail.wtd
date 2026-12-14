@@ -1,0 +1,11 @@
+// I4.2 Acceptance Test: TypeVar WITHOUT bound should fail
+// Expects: error that method is not available on TypeVar
+
+دالة بدون_حد<ت>(قيمة: ت) -> فارغ {
+    قيمة.طبّع()
+}
+
+دالة الرئيسي() {
+    بدون_حد(42)
+    ارجع 0
+}

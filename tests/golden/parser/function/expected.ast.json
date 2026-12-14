@@ -1,0 +1,49 @@
+{
+  "type": "Program",
+  "statements": [
+  {
+      "type": "FunctionStatement",
+      "name": "جمع",
+      "parameters": [{"name": "ا"}, {"name": "ب"}],
+      "body": {
+        "type": "BlockStatement",
+        "statements": [
+          {
+              "type": "ReturnStatement",
+              "value": {"type": "InfixExpression", "operator": "+", "left": {"type": "Identifier", "value": "ا"}, "right": {"type": "Identifier", "value": "ب"}}
+            }
+        ]
+      }
+    },
+  {
+      "type": "FunctionStatement",
+      "name": "ضعف",
+      "parameters": [{"name": "ا"}],
+      "return_type": "عدد",
+      "body": {
+        "type": "BlockStatement",
+        "statements": [
+          {
+              "type": "ReturnStatement",
+              "value": {"type": "InfixExpression", "operator": "*", "left": {"type": "Identifier", "value": "ا"}, "right": {"type": "IntegerLiteral", "value": 2}}
+            }
+        ]
+      }
+    },
+  {
+      "type": "FunctionStatement",
+      "name": "رئيسيه",
+      "parameters": [],
+      "body": {
+        "type": "BlockStatement",
+        "statements": [
+          {
+              "type": "VarStatement",
+              "name": "ن",
+              "value": {"type": "CallExpression", "function": {"type": "Identifier", "value": "جمع"}, "arguments": [{"type": "IntegerLiteral", "value": 5}, {"type": "IntegerLiteral", "value": 3}]}
+            }
+        ]
+      }
+    }
+  ]
+}

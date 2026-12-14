@@ -1,0 +1,3 @@
+// Intentional errors for diagnostic range testing
+متغير س: عدد = "خطأ نوعي";
+متغير ص = غير_موجود;

@@ -1,0 +1,30 @@
+// P01 blocked capability, pinned: `&متحرك` of an array element whose slot is
+// BOXED (struct/enum/optional). The slot holds a pointer to the element, not
+// the element, so the slot address is not a referent. Both routes must refuse
+// this program and produce no artifact: the legacy carrier has never been able
+// to name the place, and the arena carrier — measured 2026-11-10 to accept the
+// program and emit corrupt code (printed 100 then a garbage value, exit
+// 0xc0000374) — now fails closed with a named diagnostic instead. A realistic
+// banking program cannot use this shape today; the deposit path in
+// banking_v2.sha borrows a struct LOCAL instead.
+// (Diagnostic codes are deliberately not spelled here: the CLI echoes this
+// source inside the report, which would trip substring assertions.)
+هيكل حساب {
+    معرف: عدد
+    رصيد: عدد
+    نشط: منطقي
+}
+
+دالة أودع(ح: &متحرك حساب, مبلغ: عدد) {
+    ح.رصيد = ح.رصيد + مبلغ
+}
+
+دالة main() -> عدد {
+    متغير حسابات = [
+        حساب { معرف: 1, رصيد: 100, نشط: صحيح },
+        حساب { معرف: 2, رصيد: 50, نشط: صحيح }
+    ]
+    أودع(&متحرك حسابات[0], 15)
+    اطبع_عدد(حسابات[0].رصيد)
+    ارجع 0
+}

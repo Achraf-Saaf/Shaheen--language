@@ -1,0 +1,14 @@
+// AO-MIR-BORROW-REGION-01 probe B (must stay REFUSED): the reference is bound to
+// a holder variable that is still used after the conflicting write, so the borrow
+// really is live at the write. The region repair may not erase this.
+هيكل عدّاد {
+    قيمة: عدد
+}
+
+دالة رئيسية() {
+    متغير ج = عدّاد { قيمة: 4 }
+    متغير ر = &متحرك ج
+    ج.قيمة = 9
+    (*ر).قيمة = (*ر).قيمة + 1
+    أطبع_نص(عدد_إلى_نص((*ر).قيمة))
+}

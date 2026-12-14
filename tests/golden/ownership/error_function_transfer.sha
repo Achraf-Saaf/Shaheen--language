@@ -1,0 +1,20 @@
+// error_function_transfer: a by-value argument is a READ, but a later real
+// transfer is still rejected. Pinned by ADR-OWNERSHIP-ARGUMENT-TRANSFER-01:
+// the callee receives caller memory and never drops it, so the caller keeps
+// ownership across the call (lines 13-14). The assignment on line 15 is a
+// genuine transfer, so the use on line 16 must still be E30003.
+هيكل بيانات {
+    قيمة: عدد
+}
+
+دالة استقبل(د: بيانات) -> عدد {
+    رجع د.قيمة
+}
+
+دالة رئيسيه() -> عدد {
+    متغير أ = بيانات { قيمة: 80 }
+    متغير ن = استقبل(أ)   // قراءة فقط — أ تظل مملوكة للمنادي
+    متغير ب = أ            // نقل حقيقي عبر الإسناد
+    متغير ج = أ.قيمة      // خطأ: أ منقول
+    رجع ن + ب.قيمة + ج
+}

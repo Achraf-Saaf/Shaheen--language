@@ -1,0 +1,14 @@
+// Control for the boxed-element refusal: an INLINE element slot (عدد) holds
+// the value itself, so `&متحرك أ[0]` names real storage and stays supported on
+// BOTH routes. Expected: accepted, prints 11 then 20.
+دالة زد(س: &متحرك عدد) {
+    *س = *س + 1
+}
+
+دالة main() -> عدد {
+    متغير أ = [10, 20]
+    زد(&متحرك أ[0])
+    اطبع_عدد(أ[0])
+    اطبع_عدد(أ[1])
+    ارجع 0
+}

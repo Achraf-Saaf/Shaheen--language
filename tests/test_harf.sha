@@ -1,0 +1,12 @@
+// Minimal test: pass a char (Copy type) to multiple functions
+دالة اختبار(ح: حرف) {
+    إذا فارغ(ح) {
+        اطبع "فارغ"
+    }
+    غير إذا رقم(ح) {
+        اطبع "رقم"
+    }
+    غير {
+        اطبع "آخر"
+    }
+}

@@ -1,0 +1,22 @@
+// AO-MATCH-SCRUTINEE-TEMP-LEAK-01, second shape: the same owned scrutinee
+// temporary, but the اذا body continues with another statement after the
+// match. The temp must still die exactly once at the match merge, and the later
+// statement must not inherit a stale slot. Expected: accepted on both routes,
+// prints 7 then 101.
+دالة ف() -> نتيجه<عدد, نص> {
+    ارجع نجاح(7)
+}
+
+دالة main() -> عدد {
+    متغير س = 100
+    اذا (س > 50) {
+        طابق ف() {
+            نجاح(ق) => { اطبع_عدد(ق) }
+            فشل(خ) => { اطبع(خ) }
+        }
+        متغير ع = 1
+        س = س + ع
+    }
+    اطبع_عدد(س)
+    ارجع 0
+}

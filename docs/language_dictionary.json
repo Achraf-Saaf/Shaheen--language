@@ -1,0 +1,1555 @@
+{
+  "دالة": {
+    "type": "keyword",
+    "canonical": "دالة",
+    "meaning_en": "function",
+    "category": "declaration",
+    "spellings": [
+      "دالة",
+      "داله",
+      "وظيفة",
+      "وظيفه",
+      "وظايف",
+      "عمل"
+    ]
+  },
+  "متغير": {
+    "type": "keyword",
+    "canonical": "متغير",
+    "meaning_en": "variable",
+    "category": "declaration",
+    "spellings": [
+      "متغير"
+    ]
+  },
+  "ثابت": {
+    "type": "keyword",
+    "canonical": "ثابت",
+    "meaning_en": "constant",
+    "category": "declaration",
+    "spellings": [
+      "ثابت"
+    ]
+  },
+  "خارجي": {
+    "type": "keyword",
+    "canonical": "خارجي",
+    "meaning_en": "external",
+    "category": "declaration",
+    "spellings": [
+      "خارجي"
+    ]
+  },
+  "عام": {
+    "type": "keyword",
+    "canonical": "عام",
+    "meaning_en": "public",
+    "category": "declaration",
+    "spellings": [
+      "عام"
+    ]
+  },
+  "استورد": {
+    "type": "keyword",
+    "canonical": "استورد",
+    "meaning_en": "import",
+    "category": "declaration",
+    "spellings": [
+      "استورد"
+    ]
+  },
+  "غير_امن": {
+    "type": "keyword",
+    "canonical": "غير_امن",
+    "meaning_en": "unsafe",
+    "category": "declaration",
+    "spellings": [
+      "غير_امن",
+      "مباشر"
+    ]
+  },
+  "اطبع": {
+    "type": "keyword",
+    "canonical": "اطبع",
+    "meaning_en": "print",
+    "category": "io",
+    "spellings": [
+      "اطبع"
+    ]
+  },
+  "ادخل": {
+    "type": "keyword",
+    "canonical": "ادخل",
+    "meaning_en": "input",
+    "category": "io",
+    "spellings": [
+      "ادخل"
+    ]
+  },
+  "اذا": {
+    "type": "keyword",
+    "canonical": "اذا",
+    "meaning_en": "if",
+    "category": "control",
+    "spellings": [
+      "اذا",
+      "إذا"
+    ]
+  },
+  "غير_إذا": {
+    "type": "keyword",
+    "canonical": "غير_إذا",
+    "meaning_en": "else_if",
+    "category": "control",
+    "spellings": [
+      "غير_إذا"
+    ]
+  },
+  "غير": {
+    "type": "keyword",
+    "canonical": "غير",
+    "meaning_en": "else",
+    "category": "control",
+    "spellings": [
+      "غير",
+      "والا",
+      "وإلا"
+    ]
+  },
+  "ارجع": {
+    "type": "keyword",
+    "canonical": "ارجع",
+    "meaning_en": "return",
+    "category": "control",
+    "spellings": [
+      "ارجع",
+      "أعد",
+      "اعد",
+      "رجع"
+    ]
+  },
+  "اكسر": {
+    "type": "keyword",
+    "canonical": "اكسر",
+    "meaning_en": "break",
+    "category": "control",
+    "spellings": [
+      "اكسر"
+    ]
+  },
+  "اكمل": {
+    "type": "keyword",
+    "canonical": "اكمل",
+    "meaning_en": "continue",
+    "category": "control",
+    "spellings": [
+      "أكمل",
+      "اكمل"
+    ]
+  },
+  "بينما": {
+    "type": "keyword",
+    "canonical": "بينما",
+    "meaning_en": "while",
+    "category": "loop",
+    "spellings": [
+      "بينما"
+    ]
+  },
+  "طالما": {
+    "type": "keyword",
+    "canonical": "طالما",
+    "meaning_en": "while",
+    "category": "loop",
+    "spellings": [
+      "طالما"
+    ]
+  },
+  "كرر": {
+    "type": "keyword",
+    "canonical": "كرر",
+    "meaning_en": "repeat",
+    "category": "loop",
+    "spellings": [
+      "كرر"
+    ]
+  },
+  "لكل": {
+    "type": "keyword",
+    "canonical": "لكل",
+    "meaning_en": "for",
+    "category": "loop",
+    "spellings": [
+      "لكل",
+      "لِ"
+    ]
+  },
+  "من": {
+    "type": "keyword",
+    "canonical": "من",
+    "meaning_en": "from",
+    "category": "loop",
+    "spellings": [
+      "من"
+    ]
+  },
+  "الى": {
+    "type": "keyword",
+    "canonical": "الى",
+    "meaning_en": "to",
+    "category": "loop",
+    "spellings": [
+      "الي",
+      "إلى",
+      "الی",
+      "إلي"
+    ]
+  },
+  "صحيح": {
+    "type": "keyword",
+    "canonical": "صحيح",
+    "meaning_en": "true",
+    "category": "bool",
+    "spellings": [
+      "صحيح",
+      "صح",
+      "نعم"
+    ]
+  },
+  "خطأ": {
+    "type": "keyword",
+    "canonical": "خطأ",
+    "meaning_en": "false",
+    "category": "bool",
+    "spellings": [
+      "خطأ",
+      "خطا",
+      "لا",
+      "كاذب"
+    ]
+  },
+  "فارغ": {
+    "type": "keyword",
+    "canonical": "فارغ",
+    "meaning_en": "null",
+    "category": "bool",
+    "spellings": [
+      "فارغ"
+    ]
+  },
+  "لا_شئ": {
+    "type": "keyword",
+    "canonical": "لا_شئ",
+    "meaning_en": "none",
+    "category": "bool",
+    "spellings": [
+      "لا_شئ"
+    ]
+  },
+  "بعض": {
+    "type": "keyword",
+    "canonical": "بعض",
+    "meaning_en": "some",
+    "category": "bool",
+    "spellings": [
+      "بعض"
+    ]
+  },
+  "و": {
+    "type": "keyword",
+    "canonical": "و",
+    "meaning_en": "and",
+    "category": "logical",
+    "spellings": [
+      "و"
+    ]
+  },
+  "او": {
+    "type": "keyword",
+    "canonical": "او",
+    "meaning_en": "or",
+    "category": "logical",
+    "spellings": [
+      "او",
+      "أو"
+    ]
+  },
+  "ليس": {
+    "type": "keyword",
+    "canonical": "ليس",
+    "meaning_en": "not",
+    "category": "logical",
+    "spellings": [
+      "ليس"
+    ]
+  },
+  "هيكل": {
+    "type": "keyword",
+    "canonical": "هيكل",
+    "meaning_en": "struct",
+    "category": "type",
+    "spellings": [
+      "هيكل",
+      "هيكلة",
+      "هيكله",
+      "هياكل"
+    ]
+  },
+  "نوع": {
+    "type": "keyword",
+    "canonical": "نوع",
+    "meaning_en": "enum",
+    "category": "type",
+    "spellings": [
+      "نوع"
+    ]
+  },
+  "طابق": {
+    "type": "keyword",
+    "canonical": "طابق",
+    "meaning_en": "match",
+    "category": "type",
+    "spellings": [
+      "طابق",
+      "مطابقه"
+    ]
+  },
+  "اختر": {
+    "type": "keyword",
+    "canonical": "اختر",
+    "meaning_en": "switch",
+    "category": "type",
+    "spellings": [
+      "اختر",
+      "حسب"
+    ]
+  },
+  "حالة": {
+    "type": "keyword",
+    "canonical": "حالة",
+    "meaning_en": "case",
+    "category": "type",
+    "spellings": [
+      "حالة",
+      "حاله"
+    ]
+  },
+  "افتراضي": {
+    "type": "keyword",
+    "canonical": "افتراضي",
+    "meaning_en": "default",
+    "category": "type",
+    "spellings": [
+      "افتراضي"
+    ]
+  },
+  "تنفيذ": {
+    "type": "keyword",
+    "canonical": "تنفيذ",
+    "meaning_en": "impl",
+    "category": "type",
+    "spellings": [
+      "تنفيذ"
+    ]
+  },
+  "تطبيق": {
+    "type": "keyword",
+    "canonical": "تطبيق",
+    "meaning_en": "impl_trait",
+    "category": "type",
+    "spellings": [
+      "تطبيق"
+    ]
+  },
+  "صفة": {
+    "type": "keyword",
+    "canonical": "صفة",
+    "meaning_en": "trait",
+    "category": "type",
+    "spellings": [
+      "صفة",
+      "صفه",
+      "واجهة",
+      "واجهه"
+    ]
+  },
+  "صنف": {
+    "type": "keyword",
+    "canonical": "صنف",
+    "meaning_en": "type_alias",
+    "category": "type",
+    "spellings": [
+      "صنف"
+    ]
+  },
+  "جرب": {
+    "type": "keyword",
+    "canonical": "جرب",
+    "meaning_en": "try",
+    "category": "error",
+    "spellings": [
+      "جرب"
+    ]
+  },
+  "التقط": {
+    "type": "keyword",
+    "canonical": "التقط",
+    "meaning_en": "catch",
+    "category": "error",
+    "spellings": [
+      "التقط"
+    ]
+  },
+  "رم": {
+    "type": "keyword",
+    "canonical": "رم",
+    "meaning_en": "throw",
+    "category": "error",
+    "spellings": [
+      "رم",
+      "رمّ"
+    ]
+  },
+  "كـ": {
+    "type": "keyword",
+    "canonical": "كـ",
+    "meaning_en": "as",
+    "category": "coercion",
+    "spellings": [
+      "كـ",
+      "ك"
+    ]
+  },
+  "تزامني": {
+    "type": "keyword",
+    "canonical": "تزامني",
+    "meaning_en": "async",
+    "category": "concurrency",
+    "spellings": [
+      "تزامني",
+      "تزامن"
+    ]
+  },
+  "انتظر": {
+    "type": "keyword",
+    "canonical": "انتظر",
+    "meaning_en": "await",
+    "category": "concurrency",
+    "spellings": [
+      "انتظر"
+    ]
+  },
+  "غلاق": {
+    "type": "keyword",
+    "canonical": "غلاق",
+    "meaning_en": "closure",
+    "category": "closure",
+    "spellings": [
+      "غلاق"
+    ]
+  },
+  "نقل": {
+    "type": "keyword",
+    "canonical": "نقل",
+    "meaning_en": "move",
+    "category": "closure",
+    "spellings": [
+      "نقل"
+    ]
+  },
+  "دع": {
+    "type": "keyword",
+    "canonical": "دع",
+    "meaning_en": "let",
+    "category": "pattern",
+    "spellings": [
+      "دع"
+    ]
+  },
+  "متحرك": {
+    "type": "keyword",
+    "canonical": "متحرك",
+    "meaning_en": "mutable",
+    "category": "mut_ref",
+    "spellings": [
+      "متحرك"
+    ]
+  },
+  "ذات": {
+    "type": "keyword",
+    "canonical": "ذات",
+    "meaning_en": "self",
+    "category": "receiver",
+    "spellings": [
+      "ذات"
+    ]
+  },
+  "عدد": {
+    "type": "builtin",
+    "canonical": "عدد",
+    "meaning_en": "integer",
+    "category": "type"
+  },
+  "نص": {
+    "type": "builtin",
+    "canonical": "نص",
+    "meaning_en": "string",
+    "category": "type"
+  },
+  "منطقي": {
+    "type": "builtin",
+    "canonical": "منطقي",
+    "meaning_en": "boolean",
+    "category": "type"
+  },
+  "فراغ": {
+    "type": "builtin",
+    "canonical": "فراغ",
+    "meaning_en": "void",
+    "category": "type"
+  },
+  "حرف": {
+    "type": "builtin",
+    "canonical": "حرف",
+    "meaning_en": "char",
+    "category": "type"
+  },
+  "بايت": {
+    "type": "builtin",
+    "canonical": "بايت",
+    "meaning_en": "byte",
+    "category": "type"
+  },
+  "نتيجة": {
+    "type": "builtin",
+    "canonical": "نتيجة",
+    "meaning_en": "result",
+    "category": "type"
+  },
+  "عشري": {
+    "type": "builtin",
+    "canonical": "عشري",
+    "meaning_en": "float",
+    "category": "type"
+  },
+  "مؤشر": {
+    "type": "builtin",
+    "canonical": "مؤشر",
+    "meaning_en": "pointer",
+    "category": "type"
+  },
+  "مصفوفة": {
+    "type": "builtin",
+    "canonical": "مصفوفة",
+    "meaning_en": "array",
+    "category": "type"
+  },
+  "قائمة": {
+    "type": "builtin",
+    "canonical": "قائمة",
+    "meaning_en": "list",
+    "category": "type"
+  },
+  "متجه": {
+    "type": "builtin",
+    "canonical": "متجه",
+    "meaning_en": "vector",
+    "category": "type"
+  },
+  "خيار": {
+    "type": "builtin",
+    "canonical": "خيار",
+    "meaning_en": "option",
+    "category": "type"
+  },
+  "قاموس": {
+    "type": "builtin",
+    "canonical": "قاموس",
+    "meaning_en": "hashmap",
+    "category": "type"
+  },
+  "اختبار": {
+    "type": "common",
+    "canonical": "اختبار",
+    "meaning_en": "test",
+    "category": "general"
+  },
+  "اختبارات": {
+    "type": "common",
+    "canonical": "اختبارات",
+    "meaning_en": "tests",
+    "category": "general"
+  },
+  "الاختبار": {
+    "type": "common",
+    "canonical": "الاختبار",
+    "meaning_en": "the_test",
+    "category": "general"
+  },
+  "هذا": {
+    "type": "common",
+    "canonical": "هذا",
+    "meaning_en": "this",
+    "category": "general"
+  },
+  "هذه": {
+    "type": "common",
+    "canonical": "هذه",
+    "meaning_en": "this_f",
+    "category": "general"
+  },
+  "حساب": {
+    "type": "common",
+    "canonical": "حساب",
+    "meaning_en": "calculate",
+    "category": "general"
+  },
+  "حاسبة": {
+    "type": "common",
+    "canonical": "حاسبة",
+    "meaning_en": "calculator",
+    "category": "general"
+  },
+  "أساسي": {
+    "type": "common",
+    "canonical": "أساسي",
+    "meaning_en": "basic",
+    "category": "general"
+  },
+  "أساسية": {
+    "type": "common",
+    "canonical": "أساسية",
+    "meaning_en": "basic_f",
+    "category": "general"
+  },
+  "بسيط": {
+    "type": "common",
+    "canonical": "بسيط",
+    "meaning_en": "simple",
+    "category": "general"
+  },
+  "بسيطة": {
+    "type": "common",
+    "canonical": "بسيطة",
+    "meaning_en": "simple_f",
+    "category": "general"
+  },
+  "متقدم": {
+    "type": "common",
+    "canonical": "متقدم",
+    "meaning_en": "advanced",
+    "category": "general"
+  },
+  "متقدمة": {
+    "type": "common",
+    "canonical": "متقدمة",
+    "meaning_en": "advanced_f",
+    "category": "general"
+  },
+  "نصوص": {
+    "type": "common",
+    "canonical": "نصوص",
+    "meaning_en": "texts",
+    "category": "general"
+  },
+  "أعداد": {
+    "type": "common",
+    "canonical": "أعداد",
+    "meaning_en": "numbers",
+    "category": "general"
+  },
+  "عددين": {
+    "type": "common",
+    "canonical": "عددين",
+    "meaning_en": "two_numbers",
+    "category": "general"
+  },
+  "رقم": {
+    "type": "common",
+    "canonical": "رقم",
+    "meaning_en": "digit",
+    "category": "general"
+  },
+  "قيمة": {
+    "type": "common",
+    "canonical": "قيمة",
+    "meaning_en": "value",
+    "category": "general"
+  },
+  "القيمة": {
+    "type": "common",
+    "canonical": "القيمة",
+    "meaning_en": "the_value",
+    "category": "general"
+  },
+  "قيم": {
+    "type": "common",
+    "canonical": "قيم",
+    "meaning_en": "values",
+    "category": "general"
+  },
+  "المصفوفة": {
+    "type": "common",
+    "canonical": "المصفوفة",
+    "meaning_en": "the_array",
+    "category": "general"
+  },
+  "الدالة": {
+    "type": "common",
+    "canonical": "الدالة",
+    "meaning_en": "the_function",
+    "category": "general"
+  },
+  "دوال": {
+    "type": "common",
+    "canonical": "دوال",
+    "meaning_en": "functions",
+    "category": "general"
+  },
+  "المتغير": {
+    "type": "common",
+    "canonical": "المتغير",
+    "meaning_en": "the_variable",
+    "category": "general"
+  },
+  "متغيرات": {
+    "type": "common",
+    "canonical": "متغيرات",
+    "meaning_en": "variables",
+    "category": "general"
+  },
+  "الثابت": {
+    "type": "common",
+    "canonical": "الثابت",
+    "meaning_en": "the_constant",
+    "category": "general"
+  },
+  "النتيجة": {
+    "type": "common",
+    "canonical": "النتيجة",
+    "meaning_en": "the_result",
+    "category": "general"
+  },
+  "نتائج": {
+    "type": "common",
+    "canonical": "نتائج",
+    "meaning_en": "results",
+    "category": "general"
+  },
+  "الأخطاء": {
+    "type": "common",
+    "canonical": "الأخطاء",
+    "meaning_en": "errors",
+    "category": "general"
+  },
+  "أخطاء": {
+    "type": "common",
+    "canonical": "أخطاء",
+    "meaning_en": "errors",
+    "category": "general"
+  },
+  "فشل": {
+    "type": "common",
+    "canonical": "فشل",
+    "meaning_en": "failed",
+    "category": "general"
+  },
+  "نجاح": {
+    "type": "common",
+    "canonical": "نجاح",
+    "meaning_en": "success",
+    "category": "general"
+  },
+  "يساوي": {
+    "type": "common",
+    "canonical": "يساوي",
+    "meaning_en": "equals",
+    "category": "general"
+  },
+  "متوقع": {
+    "type": "common",
+    "canonical": "متوقع",
+    "meaning_en": "expected",
+    "category": "general"
+  },
+  "فعلي": {
+    "type": "common",
+    "canonical": "فعلي",
+    "meaning_en": "actual",
+    "category": "general"
+  },
+  "يحتوي": {
+    "type": "common",
+    "canonical": "يحتوي",
+    "meaning_en": "contains",
+    "category": "general"
+  },
+  "يحتوي_على": {
+    "type": "common",
+    "canonical": "يحتوي_على",
+    "meaning_en": "contains_on",
+    "category": "general"
+  },
+  "معاملات": {
+    "type": "common",
+    "canonical": "معاملات",
+    "meaning_en": "parameters",
+    "category": "general"
+  },
+  "المعاملات": {
+    "type": "common",
+    "canonical": "المعاملات",
+    "meaning_en": "the_parameters",
+    "category": "general"
+  },
+  "معامل": {
+    "type": "common",
+    "canonical": "معامل",
+    "meaning_en": "parameter",
+    "category": "general"
+  },
+  "النوع": {
+    "type": "common",
+    "canonical": "النوع",
+    "meaning_en": "the_type",
+    "category": "general"
+  },
+  "حقل": {
+    "type": "common",
+    "canonical": "حقل",
+    "meaning_en": "field",
+    "category": "general"
+  },
+  "حقول": {
+    "type": "common",
+    "canonical": "حقول",
+    "meaning_en": "fields",
+    "category": "general"
+  },
+  "عملية": {
+    "type": "common",
+    "canonical": "عملية",
+    "meaning_en": "operation",
+    "category": "general"
+  },
+  "عمليات": {
+    "type": "common",
+    "canonical": "عمليات",
+    "meaning_en": "operations",
+    "category": "general"
+  },
+  "طابقي": {
+    "type": "common",
+    "canonical": "طابقي",
+    "meaning_en": "match",
+    "category": "general"
+  },
+  "مطابقة": {
+    "type": "common",
+    "canonical": "مطابقة",
+    "meaning_en": "matching",
+    "category": "general"
+  },
+  "تكرار": {
+    "type": "common",
+    "canonical": "تكرار",
+    "meaning_en": "repetition",
+    "category": "general"
+  },
+  "شرط": {
+    "type": "common",
+    "canonical": "شرط",
+    "meaning_en": "condition",
+    "category": "general"
+  },
+  "شروط": {
+    "type": "common",
+    "canonical": "شروط",
+    "meaning_en": "conditions",
+    "category": "general"
+  },
+  "حالات": {
+    "type": "common",
+    "canonical": "حالات",
+    "meaning_en": "cases",
+    "category": "general"
+  },
+  "افتراضية": {
+    "type": "common",
+    "canonical": "افتراضية",
+    "meaning_en": "default_f",
+    "category": "general"
+  },
+  "ابتدائي": {
+    "type": "common",
+    "canonical": "ابتدائي",
+    "meaning_en": "initial",
+    "category": "general"
+  },
+  "قيمة_ابتدائية": {
+    "type": "common",
+    "canonical": "قيمة_ابتدائية",
+    "meaning_en": "initial_value",
+    "category": "general"
+  },
+  "حسابي": {
+    "type": "common",
+    "canonical": "حسابي",
+    "meaning_en": "arithmetic",
+    "category": "general"
+  },
+  "استدعاء": {
+    "type": "common",
+    "canonical": "استدعاء",
+    "meaning_en": "call",
+    "category": "general"
+  },
+  "استدعاءات": {
+    "type": "common",
+    "canonical": "استدعاءات",
+    "meaning_en": "calls",
+    "category": "general"
+  },
+  "مندوب": {
+    "type": "common",
+    "canonical": "مندوب",
+    "meaning_en": "callback",
+    "category": "general"
+  },
+  "تعبير": {
+    "type": "common",
+    "canonical": "تعبير",
+    "meaning_en": "expression",
+    "category": "general"
+  },
+  "تعابير": {
+    "type": "common",
+    "canonical": "تعابير",
+    "meaning_en": "expressions",
+    "category": "general"
+  },
+  "متداخل": {
+    "type": "common",
+    "canonical": "متداخل",
+    "meaning_en": "nested",
+    "category": "general"
+  },
+  "متداخلة": {
+    "type": "common",
+    "canonical": "متداخلة",
+    "meaning_en": "nested_f",
+    "category": "general"
+  },
+  "متسلسل": {
+    "type": "common",
+    "canonical": "متسلسل",
+    "meaning_en": "chained",
+    "category": "general"
+  },
+  "متسلسلة": {
+    "type": "common",
+    "canonical": "متسلسلة",
+    "meaning_en": "chained_f",
+    "category": "general"
+  },
+  "شامل": {
+    "type": "common",
+    "canonical": "شامل",
+    "meaning_en": "comprehensive",
+    "category": "general"
+  },
+  "كامل": {
+    "type": "common",
+    "canonical": "كامل",
+    "meaning_en": "full",
+    "category": "general"
+  },
+  "كاملة": {
+    "type": "common",
+    "canonical": "كاملة",
+    "meaning_en": "full_f",
+    "category": "general"
+  },
+  "الكامل": {
+    "type": "common",
+    "canonical": "الكامل",
+    "meaning_en": "the_full",
+    "category": "general"
+  },
+  "معالج": {
+    "type": "common",
+    "canonical": "معالج",
+    "meaning_en": "processor",
+    "category": "general"
+  },
+  "معالجة": {
+    "type": "common",
+    "canonical": "معالجة",
+    "meaning_en": "processing",
+    "category": "general"
+  },
+  "الأساسي": {
+    "type": "common",
+    "canonical": "الأساسي",
+    "meaning_en": "basic",
+    "category": "general"
+  },
+  "الأساسية": {
+    "type": "common",
+    "canonical": "الأساسية",
+    "meaning_en": "basic_f",
+    "category": "general"
+  },
+  "مثال": {
+    "type": "common",
+    "canonical": "مثال",
+    "meaning_en": "example",
+    "category": "general"
+  },
+  "أمثلة": {
+    "type": "common",
+    "canonical": "أمثلة",
+    "meaning_en": "examples",
+    "category": "general"
+  },
+  "تقارن": {
+    "type": "common",
+    "canonical": "تقارن",
+    "meaning_en": "compare",
+    "category": "general"
+  },
+  "مقارن": {
+    "type": "common",
+    "canonical": "مقارن",
+    "meaning_en": "comparison",
+    "category": "general"
+  },
+  "تحقق": {
+    "type": "common",
+    "canonical": "تحقق",
+    "meaning_en": "verify",
+    "category": "general"
+  },
+  "تحقق_من": {
+    "type": "common",
+    "canonical": "تحقق_من",
+    "meaning_en": "verify_of",
+    "category": "general"
+  },
+  "سلسلة": {
+    "type": "common",
+    "canonical": "سلسلة",
+    "meaning_en": "string",
+    "category": "general"
+  },
+  "السلسلة": {
+    "type": "common",
+    "canonical": "السلسلة",
+    "meaning_en": "the_string",
+    "category": "general"
+  },
+  "تسلسل": {
+    "type": "common",
+    "canonical": "تسلسل",
+    "meaning_en": "sequence",
+    "category": "general"
+  },
+  "مرجع": {
+    "type": "common",
+    "canonical": "مرجع",
+    "meaning_en": "reference",
+    "category": "general"
+  },
+  "مكرر": {
+    "type": "common",
+    "canonical": "مكرر",
+    "meaning_en": "iterator",
+    "category": "general"
+  },
+  "إدخال": {
+    "type": "common",
+    "canonical": "إدخال",
+    "meaning_en": "input",
+    "category": "general"
+  },
+  "إخراج": {
+    "type": "common",
+    "canonical": "إخراج",
+    "meaning_en": "output",
+    "category": "general"
+  },
+  "ملف": {
+    "type": "common",
+    "canonical": "ملف",
+    "meaning_en": "file",
+    "category": "general"
+  },
+  "ملفات": {
+    "type": "common",
+    "canonical": "ملفات",
+    "meaning_en": "files",
+    "category": "general"
+  },
+  "كتابة": {
+    "type": "common",
+    "canonical": "كتابة",
+    "meaning_en": "writing",
+    "category": "general"
+  },
+  "قراءة": {
+    "type": "common",
+    "canonical": "قراءة",
+    "meaning_en": "reading",
+    "category": "general"
+  },
+  "تزامن": {
+    "type": "common",
+    "canonical": "تزامن",
+    "meaning_en": "concurrency",
+    "category": "general"
+  },
+  "اقتراض": {
+    "type": "common",
+    "canonical": "اقتراض",
+    "meaning_en": "borrow",
+    "category": "general"
+  },
+  "اقترض": {
+    "type": "common",
+    "canonical": "اقترض",
+    "meaning_en": "borrow",
+    "category": "general"
+  },
+  "تغيير": {
+    "type": "common",
+    "canonical": "تغيير",
+    "meaning_en": "changing",
+    "category": "general"
+  },
+  "موجود": {
+    "type": "common",
+    "canonical": "موجود",
+    "meaning_en": "exists",
+    "category": "general"
+  },
+  "غير_موجود": {
+    "type": "common",
+    "canonical": "غير_موجود",
+    "meaning_en": "not_exists",
+    "category": "general"
+  },
+  "توقيع": {
+    "type": "common",
+    "canonical": "توقيع",
+    "meaning_en": "signature",
+    "category": "general"
+  },
+  "تواقيع": {
+    "type": "common",
+    "canonical": "تواقيع",
+    "meaning_en": "signatures",
+    "category": "general"
+  },
+  "مدقق": {
+    "type": "common",
+    "canonical": "مدقق",
+    "meaning_en": "validator",
+    "category": "general"
+  },
+  "تدقيق": {
+    "type": "common",
+    "canonical": "تدقيق",
+    "meaning_en": "validation",
+    "category": "general"
+  },
+  "مفقود": {
+    "type": "common",
+    "canonical": "مفقود",
+    "meaning_en": "missing",
+    "category": "general"
+  },
+  "ناقص": {
+    "type": "common",
+    "canonical": "ناقص",
+    "meaning_en": "incomplete",
+    "category": "general"
+  },
+  "عادي": {
+    "type": "common",
+    "canonical": "عادي",
+    "meaning_en": "normal",
+    "category": "general"
+  },
+  "عادية": {
+    "type": "common",
+    "canonical": "عادية",
+    "meaning_en": "normal_f",
+    "category": "general"
+  },
+  "متغيرات_محلية": {
+    "type": "common",
+    "canonical": "متغيرات_محلية",
+    "meaning_en": "local_variables",
+    "category": "general"
+  },
+  "استخدام": {
+    "type": "common",
+    "canonical": "استخدام",
+    "meaning_en": "use",
+    "category": "general"
+  },
+  "استعمال": {
+    "type": "common",
+    "canonical": "استعمال",
+    "meaning_en": "usage",
+    "category": "general"
+  },
+  "صحيحة": {
+    "type": "common",
+    "canonical": "صحيحة",
+    "meaning_en": "correct_f",
+    "category": "general"
+  },
+  "خاطئ": {
+    "type": "common",
+    "canonical": "خاطئ",
+    "meaning_en": "wrong",
+    "category": "general"
+  },
+  "خاطئة": {
+    "type": "common",
+    "canonical": "خاطئة",
+    "meaning_en": "wrong_f",
+    "category": "general"
+  },
+  "معدوم": {
+    "type": "common",
+    "canonical": "معدوم",
+    "meaning_en": "null",
+    "category": "general"
+  },
+  "لا_شيء": {
+    "type": "common",
+    "canonical": "لا_شيء",
+    "meaning_en": "nothing",
+    "category": "general"
+  },
+  "متى": {
+    "type": "common",
+    "canonical": "متى",
+    "meaning_en": "when",
+    "category": "general"
+  },
+  "وإلا": {
+    "type": "common",
+    "canonical": "وإلا",
+    "meaning_en": "otherwise",
+    "category": "general"
+  },
+  "أو": {
+    "type": "common",
+    "canonical": "أو",
+    "meaning_en": "or",
+    "category": "general"
+  },
+  "في": {
+    "type": "common",
+    "canonical": "في",
+    "meaning_en": "in",
+    "category": "general"
+  },
+  "على": {
+    "type": "common",
+    "canonical": "على",
+    "meaning_en": "on",
+    "category": "general"
+  },
+  "مع": {
+    "type": "common",
+    "canonical": "مع",
+    "meaning_en": "with",
+    "category": "general"
+  },
+  "عن": {
+    "type": "common",
+    "canonical": "عن",
+    "meaning_en": "about",
+    "category": "general"
+  },
+  "بين": {
+    "type": "common",
+    "canonical": "بين",
+    "meaning_en": "between",
+    "category": "general"
+  },
+  "اعادة": {
+    "type": "common",
+    "canonical": "اعادة",
+    "meaning_en": "returning",
+    "category": "general"
+  },
+  "طباعة": {
+    "type": "common",
+    "canonical": "طباعة",
+    "meaning_en": "printing",
+    "category": "general"
+  },
+  "استيراد": {
+    "type": "common",
+    "canonical": "استيراد",
+    "meaning_en": "importing",
+    "category": "general"
+  },
+  "خاص": {
+    "type": "common",
+    "canonical": "خاص",
+    "meaning_en": "private",
+    "category": "general"
+  },
+  "ثنائي": {
+    "type": "common",
+    "canonical": "ثنائي",
+    "meaning_en": "binary",
+    "category": "general"
+  },
+  "أحادي": {
+    "type": "common",
+    "canonical": "أحادي",
+    "meaning_en": "unary",
+    "category": "general"
+  },
+  "مقارنة": {
+    "type": "common",
+    "canonical": "مقارنة",
+    "meaning_en": "comparison",
+    "category": "general"
+  },
+  "مجموع": {
+    "type": "common",
+    "canonical": "مجموع",
+    "meaning_en": "sum",
+    "category": "general"
+  },
+  "طرح": {
+    "type": "common",
+    "canonical": "طرح",
+    "meaning_en": "subtract",
+    "category": "general"
+  },
+  "ضرب": {
+    "type": "common",
+    "canonical": "ضرب",
+    "meaning_en": "multiply",
+    "category": "general"
+  },
+  "قسمة": {
+    "type": "common",
+    "canonical": "قسمة",
+    "meaning_en": "division",
+    "category": "general"
+  },
+  "جذر": {
+    "type": "common",
+    "canonical": "جذر",
+    "meaning_en": "root",
+    "category": "general"
+  },
+  "تربيعي": {
+    "type": "common",
+    "canonical": "تربيعي",
+    "meaning_en": "square",
+    "category": "general"
+  },
+  "الوقت": {
+    "type": "common",
+    "canonical": "الوقت",
+    "meaning_en": "time",
+    "category": "general"
+  },
+  "التاريخ": {
+    "type": "common",
+    "canonical": "التاريخ",
+    "meaning_en": "date",
+    "category": "general"
+  },
+  "الحالي": {
+    "type": "common",
+    "canonical": "الحالي",
+    "meaning_en": "current",
+    "category": "general"
+  },
+  "السابق": {
+    "type": "common",
+    "canonical": "السابق",
+    "meaning_en": "previous",
+    "category": "general"
+  },
+  "التالي": {
+    "type": "common",
+    "canonical": "التالي",
+    "meaning_en": "next",
+    "category": "general"
+  },
+  "مفصل": {
+    "type": "common",
+    "canonical": "مفصل",
+    "meaning_en": "detailed",
+    "category": "general"
+  },
+  "تفصيلي": {
+    "type": "common",
+    "canonical": "تفصيلي",
+    "meaning_en": "detailed",
+    "category": "general"
+  },
+  "سريع": {
+    "type": "common",
+    "canonical": "سريع",
+    "meaning_en": "fast",
+    "category": "general"
+  },
+  "سريعة": {
+    "type": "common",
+    "canonical": "سريعة",
+    "meaning_en": "fast_f",
+    "category": "general"
+  },
+  "طويل": {
+    "type": "common",
+    "canonical": "طويل",
+    "meaning_en": "long",
+    "category": "general"
+  },
+  "طويلة": {
+    "type": "common",
+    "canonical": "طويلة",
+    "meaning_en": "long_f",
+    "category": "general"
+  },
+  "قصير": {
+    "type": "common",
+    "canonical": "قصير",
+    "meaning_en": "short",
+    "category": "general"
+  },
+  "قصيرة": {
+    "type": "common",
+    "canonical": "قصيرة",
+    "meaning_en": "short_f",
+    "category": "general"
+  },
+  "س": {
+    "type": "variable",
+    "canonical": "س",
+    "meaning_en": "s",
+    "category": "single_char"
+  },
+  "ص": {
+    "type": "variable",
+    "canonical": "ص",
+    "meaning_en": "d",
+    "category": "single_char"
+  },
+  "ع": {
+    "type": "variable",
+    "canonical": "ع",
+    "meaning_en": "a",
+    "category": "single_char"
+  },
+  "ن": {
+    "type": "variable",
+    "canonical": "ن",
+    "meaning_en": "n",
+    "category": "single_char"
+  },
+  "م": {
+    "type": "variable",
+    "canonical": "م",
+    "meaning_en": "m",
+    "category": "single_char"
+  },
+  "ف": {
+    "type": "variable",
+    "canonical": "ف",
+    "meaning_en": "f",
+    "category": "single_char"
+  },
+  "ل": {
+    "type": "variable",
+    "canonical": "ل",
+    "meaning_en": "l",
+    "category": "single_char"
+  },
+  "ك": {
+    "type": "variable",
+    "canonical": "ك",
+    "meaning_en": "k",
+    "category": "single_char"
+  },
+  "ي": {
+    "type": "variable",
+    "canonical": "ي",
+    "meaning_en": "y",
+    "category": "single_char"
+  },
+  "ت": {
+    "type": "variable",
+    "canonical": "ت",
+    "meaning_en": "t",
+    "category": "single_char"
+  },
+  "ب": {
+    "type": "variable",
+    "canonical": "ب",
+    "meaning_en": "b",
+    "category": "single_char"
+  },
+  "ا": {
+    "type": "variable",
+    "canonical": "ا",
+    "meaning_en": "a",
+    "category": "single_char"
+  },
+  "ه": {
+    "type": "variable",
+    "canonical": "ه",
+    "meaning_en": "h",
+    "category": "single_char"
+  },
+  "ز": {
+    "type": "variable",
+    "canonical": "ز",
+    "meaning_en": "z",
+    "category": "single_char"
+  },
+  "ر": {
+    "type": "variable",
+    "canonical": "ر",
+    "meaning_en": "r",
+    "category": "single_char"
+  },
+  "ق": {
+    "type": "variable",
+    "canonical": "ق",
+    "meaning_en": "q",
+    "category": "single_char"
+  },
+  "ش": {
+    "type": "variable",
+    "canonical": "ش",
+    "meaning_en": "sh",
+    "category": "single_char"
+  },
+  "غ": {
+    "type": "variable",
+    "canonical": "غ",
+    "meaning_en": "gh",
+    "category": "single_char"
+  },
+  "ء": {
+    "type": "variable",
+    "canonical": "ء",
+    "meaning_en": "hamza",
+    "category": "single_char"
+  }
+}

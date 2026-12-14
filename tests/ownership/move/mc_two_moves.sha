@@ -1,0 +1,13 @@
+// Move coverage: two single-move functions (the two-move-in-one-function shape hits a
+// pre-existing constant-move/drop interaction, so it is deliberately avoided here).
+دالة alpha() -> عدد {
+    متغير س = "أ"
+    متغير ص = س
+    رجع 0
+}
+
+دالة beta() -> عدد {
+    متغير ع = "ب"
+    متغير ق = ع
+    رجع 0
+}

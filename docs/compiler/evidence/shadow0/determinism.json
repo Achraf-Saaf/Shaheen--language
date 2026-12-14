@@ -1,0 +1,8 @@
+{
+  "identical": true,
+  "note": "byte-identical shadow0.json across two full 667-fixture runs after sorting functions by name; the compiler itself is not order-stable (see F-ORDER-1)",
+  "run_a": "corpus5",
+  "run_b": "corpus6",
+  "sha256_a": "ECEDAFEDADC993E7DAB1DA50470141D967062E6204868D53611333AACFFBBFC1",
+  "sha256_b": "ECEDAFEDADC993E7DAB1DA50470141D967062E6204868D53611333AACFFBBFC1"
+}
