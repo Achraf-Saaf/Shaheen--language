@@ -92,12 +92,25 @@ fn emitted_ir_value_type(ir_lines: &[String], value: &str) -> Option<String> {
         return None;
     }
 
-    ir_lines.iter().rev().find_map(|line| {
-        let (lhs, _) = line.split_once('=')?;
-        (lhs.trim() == value)
-            .then(|| llvm_instruction_result_type(line))
-            .flatten()
-    })
+    // LLVM SSA names are scoped to a function and are routinely reused by
+    // the next function. Restrict lookup to the current function so a
+    // parameter/undefined value cannot inherit a same-named prior definition.
+    let function_start = ir_lines
+        .iter()
+        .rposition(|line| line.trim_start().starts_with("define "))
+        .unwrap_or(0);
+
+    // Stop at the first exact definition, even when its opcode is unknown.
+    // Falling through to an older same-named register would cross function
+    // boundaries or otherwise infer a type from the wrong definition.
+    ir_lines[function_start..]
+        .iter()
+        .rev()
+        .find(|line| {
+            line.split_once('=')
+                .is_some_and(|(lhs, _)| lhs.trim() == value)
+        })
+        .and_then(|line| llvm_instruction_result_type(line))
 }
 
 /// Is `name` the base name of the builtin Result type (`نتيجه` / `result`)?
@@ -9999,6 +10012,34 @@ mod tests {
             None,
             "GEP's inbounds modifier must never be mistaken for an LLVM value type"
         );
+
+        // SSA names are function-local: a parameter in the second function
+        // must not inherit a same-named definition from the first function.
+        let scoped_lines = vec![
+            "define i64 @first() {".to_string(),
+            "  %7 = zext i1 %flag to i64".to_string(),
+            "}".to_string(),
+            "define i64 @second(i64 %7) {".to_string(),
+            "  %8 = add i64 %7, 1".to_string(),
+            "}".to_string(),
+        ];
+        assert_eq!(emitted_ir_value_type(&scoped_lines, "%7"), None);
+        assert_eq!(
+            emitted_ir_value_type(&scoped_lines, "%8").as_deref(),
+            Some("i64")
+        );
+
+        // An unrecognised latest definition must not fall back to an older
+        // same-named register in a previous function either.
+        let unknown_scoped_lines = vec![
+            "define i64 @first() {".to_string(),
+            "  %7 = zext i1 %flag to i64".to_string(),
+            "}".to_string(),
+            "define ptr @second() {".to_string(),
+            "  %7 = call ptr @get_ptr()".to_string(),
+            "}".to_string(),
+        ];
+        assert_eq!(emitted_ir_value_type(&unknown_scoped_lines, "%7"), None);
     }
 
     #[test]
