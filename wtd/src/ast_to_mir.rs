@@ -3318,11 +3318,11 @@ impl<'a> AstToMir<'a> {
         if locals_after > locals_before {
             let locals_needing_drop: Vec<usize> = (locals_before..locals_after)
                 .rev()
-                .filter(|&local_id| {
-                    initialized_at_scope_exit.contains(&local_id)
-                        && self.needs_drop(local_id, mir)
-                        && !self.moved_locals.contains(&local_id)
-                })
+                                        .filter(|&local_id| {
+                            initialized_at_scope_exit.contains(&local_id)
+                                && self.needs_drop(local_id, mir)
+                                && !self.moved_locals.contains(&local_id)
+                        })
                 .collect();
 
             // Borrowed targets whose reference is still read by the block's
@@ -4914,6 +4914,9 @@ impl<'a> AstToMir<'a> {
                     "char" => self.intern_type(ShahinType::Char),
                     "array<number>" => {
                         self.intern_type(ShahinType::Array(Box::new(ShahinType::Number), None))
+                    }
+                    "array<string>" => {
+                        self.intern_type(ShahinType::Array(Box::new(ShahinType::Str), None))
                     }
                     "pointer" => {
                         self.intern_type(ShahinType::Pointer(Box::new(ShahinType::Unknown)))
@@ -9676,8 +9679,13 @@ impl<'a> AstToMir<'a> {
                 } else {
                     false
                 };
+                let destination_is_ref = mir
+                    .locals
+                    .get(local_id)
+                    .and_then(|decl| self.type_of(decl.ty))
+                    .is_some_and(|ty| matches!(ty, ShahinType::Ref(_, _)));
 
-                if is_ref {
+                if is_ref && !destination_is_ref {
                     // The right_op contains a ref_local - update the variable mapping
                     // so that subsequent uses of the target variable use the ref_local
                     if let Operand::Copy(_, src_place) = &right_op {
@@ -9689,91 +9697,6 @@ impl<'a> AstToMir<'a> {
                                 if id == local_id {
                                     scope.insert(name.clone(), ref_local_id);
                                     break;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Handle reference assignments properly
-                // Check if the right-hand side is a reference expression
-                let mut rhs_is_ref_expr = false;
-                let mut is_mutable_ref = false;
-                let mut src_local_id = None;
-                let mut ref_expr_span: Option<crate::source_manager::SourceSpan> = None;
-
-                if let Some(ref_expr) = infix.right.as_any().downcast_ref::<ReferenceExpression>() {
-                    rhs_is_ref_expr = true;
-                    ref_expr_span = Some(ref_expr.span);
-                    is_mutable_ref = ref_expr.is_mutable;
-                    let inner_any = ref_expr.expression.as_any();
-                    // Handle &identifier
-                    if let Some(inner_ident) = inner_any.downcast_ref::<Identifier>() {
-                        src_local_id = self.lookup_var(&inner_ident.value);
-                    }
-                    // Handle &s.x (field access borrow)
-                    if let Some(field_access) = inner_any.downcast_ref::<FieldAccess>() {
-                        if let Some(inner_ident) =
-                            field_access.object.as_any().downcast_ref::<Identifier>()
-                        {
-                            let struct_name = self
-                                .get_struct_name(field_access.object.as_ref(), mir)
-                                .unwrap_or_default();
-                            let field_name = &field_access.field.value;
-                            if let Some(type_id) = self.lookup_by_name(&struct_name) {
-                                if let Some(fields) = self.struct_fields(type_id) {
-                                    if let Some(field_idx) =
-                                        fields.iter().position(|(n, _)| n == field_name)
-                                    {
-                                        if let Some(base_local) =
-                                            self.lookup_var(&inner_ident.value)
-                                        {
-                                            let borrow_kind = if ref_expr.is_mutable {
-                                                BorrowKind::Mutable
-                                            } else {
-                                                BorrowKind::Shared
-                                            };
-                                            let borrow_place = Place::Local {
-                                                local: base_local,
-                                                projection: vec![Projection::Field(
-                                                    field_idx as FieldId,
-                                                )],
-                                            };
-                                            if let Some(b) = mir.blocks.get_mut(b2) {
-                                                if should_drop {
-                                                    b.push_instruction(Instruction::Drop(
-                                                        dest_place.clone(),
-                                                        crate::mir::DROP_ID_UNASSIGNED,
-                                                    ));
-                                                }
-                                                let stmt_idx = b.instructions.len();
-                                                let dest_ty = if local_id < mir.locals.len() {
-                                                    mir.locals[local_id].ty
-                                                } else {
-                                                    self.semantic.number_type()
-                                                };
-                                                b.push_instruction(Instruction::Assign(
-                                                    dest_place.clone(),
-                                                    Rvalue::Borrow(
-                                                        dest_ty,
-                                                        borrow_kind,
-                                                        borrow_place.clone(),
-                                                    ),
-                                                ));
-                                                self.register_borrow(
-                                                    mir,
-                                                    borrow_kind,
-                                                    borrow_place,
-                                                    b2,
-                                                    stmt_idx,
-                                                    ref_expr_span.as_ref(),
-                                                );
-                                            }
-                                            self.moved_locals.remove(&local_id);
-                                            self.definitely_moved_locals.remove(&local_id);
-                                            return (right_op, b2);
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -9804,49 +9727,20 @@ impl<'a> AstToMir<'a> {
                         ));
                     }
 
-                    // Perform the assignment
-                    if rhs_is_ref_expr && src_local_id.is_some() {
-                        // This is an assignment capturing a reference: `x = &y`
-                        let src_id = src_local_id.expect(
-                            "[ICE-027] INV-M4 violated: src_local_id is None after is_some() check",
-                        );
-                        let borrow_kind = if is_mutable_ref {
-                            BorrowKind::Mutable
-                        } else {
-                            BorrowKind::Shared
-                        };
-
-                        let borrow_place = Place::local_only(src_id);
-                        let stmt_idx = b.instructions.len();
-                        let dest_ty = if local_id < mir.locals.len() {
-                            mir.locals[local_id].ty
-                        } else {
-                            self.semantic.number_type()
-                        };
-                        b.push_instruction(Instruction::Assign(
-                            dest_place.clone(),
-                            Rvalue::Borrow(dest_ty, borrow_kind, borrow_place.clone()),
-                        ));
-                        self.register_borrow(
-                            mir,
-                            borrow_kind,
-                            borrow_place,
-                            b2,
-                            stmt_idx,
-                            ref_expr_span.as_ref(),
-                        );
+                    // The RHS has already been lowered, including any canonical
+                    // Borrow instruction and its BorrowData record. Assignment
+                    // transfers that materialized reference value into the
+                    // destination; it must not synthesize a second Borrow for
+                    // the same source fact.
+                    let dest_ty = if local_id < mir.locals.len() {
+                        mir.locals[local_id].ty
                     } else {
-                        // Normal assignment
-                        let dest_ty = if local_id < mir.locals.len() {
-                            mir.locals[local_id].ty
-                        } else {
-                            self.semantic.number_type()
-                        };
-                        b.push_instruction(Instruction::Assign(
-                            dest_place.clone(),
-                            Rvalue::Use(dest_ty, right_op.clone()),
-                        ));
-                    }
+                        self.semantic.number_type()
+                    };
+                    b.push_instruction(Instruction::Assign(
+                        dest_place.clone(),
+                        Rvalue::Use(dest_ty, right_op.clone()),
+                    ));
                 }
                 // The variable is now "not moved" (it has been re-bound)
                 self.moved_locals.remove(&local_id);
@@ -10688,6 +10582,7 @@ impl<'a> AstToMir<'a> {
                             "array<number>" => {
                                 ShahinType::Array(Box::new(ShahinType::Number), None)
                             }
+                            "array<string>" => ShahinType::Array(Box::new(ShahinType::Str), None),
                             // Allocator entry points (`حجز`): the result is an
                             // opaque raw address (spec 04_ownership.md §3.6),
                             // matching `declare i8* @shahin_malloc(i64)`.
@@ -10800,7 +10695,16 @@ impl<'a> AstToMir<'a> {
 
         if matches!(
             func_name.as_str(),
-            "shahin_array_push" | "shahin_array_push_move" | "shahin_array_free"
+            "shahin_array_push"
+                | "shahin_array_push_move"
+                | "shahin_array_free"
+                // SH-ARRAY-ALGORITHM-LOWERING-IMPL-01: reverse/rotate/sort mutate
+                // the array in place, so Legacy must publish the same Structural
+                // fact Arena does (the audit requires both routes). `ابحث` is a
+                // read and records nothing.
+                | "shahin_array_reverse"
+                | "shahin_array_rotate_left"
+                | "shahin_array_sort"
         ) {
             if let Some(Operand::Copy(_, array_place) | Operand::Move(_, array_place)) =
                 args.first()
@@ -12282,6 +12186,8 @@ pub(crate) fn definitely_initialized_locals_before_statement(
             let changed = match incoming.get_mut(&successor) {
                 Some(existing) => {
                     let old_len = existing.len();
+                    // Pure intersection: a local is definitely initialised at a
+                    // merge only when every incoming edge initialises it (R3).
                     existing.retain(|local| edge.contains(local));
                     existing.len() != old_len
                 }
@@ -12314,6 +12220,9 @@ pub(crate) fn definitely_initialized_locals_before_statement(
                 }
                 Instruction::StorageDead(local) => {
                     initialized.remove(local);
+                }
+                Instruction::StorageLive(local) => {
+                    initialized.insert(*local);
                 }
                 _ => {}
             }
@@ -13332,6 +13241,14 @@ fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         "اكتب_ملف" => Some("shahin_file_write"),
         "اقرأ_ملف" => Some("shahin_file_read"),
         "هل_الملف_موجود" => Some("shahin_file_exists"),
+        "ملف_موجود" => Some("shahin_file_exists_path"),
+        "مجلد_موجود" => Some("shahin_dir_exists"),
+        "_يوجد_ملف_c" => Some("shahin_file_exists_path"),
+        "_يوجد_مجلد_c" => Some("shahin_dir_exists_c"),
+        "_احذف_ملف_c" => Some("shahin_file_delete_c"),
+        "_انشئ_مجلد_c" => Some("shahin_dir_create_c"),
+        "_احصل_مسار_حالي_c" => Some("shahin_current_dir"),
+        "_اكتب_كامل_c" => Some("shahin_file_write_all_bytes"),
         "وقت_الحالي" => Some("shahin_get_time"),
         "طول_نص" => Some("shahin_strlen"),
         "ربط_نصوص" => Some("shahin_string_concat"),
@@ -13364,6 +13281,14 @@ fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         "مصفوفة_أزل" | "مصفوفه_ازل" => Some("shahin_array_remove_at"),
         "مصفوفة_أدرج" | "مصفوفه_ادرج" => Some("shahin_array_insert_at"),
         "مصفوفة_حرر" | "مصفوفه_حرر" => Some("shahin_array_free"),
+        "مصفوفة_مرجع" | "مصفوفه_مرجع" => Some("shahin_array_element_handle"),
+        "مصفوفة_أضف_نص" | "مصفوفه_اضف_نص" | "مصفوفة_اضف_نص" => {
+            Some("shahin_array_push_move")
+        }
+        "مصفوفة_عكس" | "مصفوفه_عكس" => Some("shahin_array_reverse"),
+        "مصفوفة_دور" | "مصفوفه_دور" => Some("shahin_array_rotate_left"),
+        "مصفوفة_رتب" | "مصفوفه_رتب" => Some("shahin_array_sort"),
+        "مصفوفة_ابحث" | "مصفوفه_ابحث" => Some("shahin_array_index_of"),
         // B20 (D67): the 2D entry points. Without these aliases a 2D call
         // sanitised to a mangled USER symbol and never reached the runtime
         // declaration, exactly the drift the 1D table was repaired for.
@@ -13397,7 +13322,10 @@ fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         // spellings registered in builtin_registry.rs; the prefixed forms
         // remain supported as explicit aliases.
         "جيب" | "رياضيات_جيب" => Some("shahin_math_sin"),
-        "جيب_تمام" | "رياضيات_تجيب" => Some("shahin_math_cos"),
+        "جيب_تمام" | "رياضيات_تجيب" | "رياضيات_جيب_تمام" => {
+            Some("shahin_math_cos")
+        }
+        "رياضيات_تجيب_تمام" => Some("shahin_math_acos"),
         "ظل" | "رياضيات_ظل" => Some("shahin_math_tan"),
         "جذر" | "رياضيات_جذر" => Some("shahin_math_sqrt"),
         "مطلق" | "رياضيات_مطلق" => Some("shahin_math_abs"),
@@ -13412,6 +13340,74 @@ fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
         // Time functions
         "وقت_حالي_ملي" => Some("shahin_get_time_ms"),
         "وقت_نوم" => Some("shahin_time_sleep"),
+        "وقت_نص" => Some("shahin_time_to_text"),
+        "وقت_نص_ISO" => Some("shahin_time_to_iso8601"),
+        "وقت_سنة" => Some("shahin_time_year"),
+        "وقت_شهر" => Some("shahin_time_month"),
+        "وقت_يوم" => Some("shahin_time_day"),
+        "وقت_ساعة" => Some("shahin_time_hour"),
+        "وقت_دقيقة" => Some("shahin_time_minute"),
+        "وقت_ثانية" => Some("shahin_time_second"),
+        "قياس_وقت_بداية" => Some("shahin_time_mark_start"),
+        "قياس_وقت_نهاية" => Some("shahin_time_mark_end"),
+        "نص_يبدأ_ب" => Some("shahin_str_starts_with"),
+        "نص_ينتهي_ب" => Some("shahin_str_ends_with"),
+        "نص_ابحث_من" => Some("shahin_str_find_from"),
+        "استبدال_كل" => Some("shahin_str_replace_all"),
+        "نص_كرر" => Some("shahin_str_repeat"),
+        "نص_تقسيم" => Some("shahin_str_split"),
+        "نص_فاصل_إلى_أرقام" => Some("shahin_str_split_numbers"),
+        "عشري_إلى_نص" => Some("shahin_double_to_text"),
+        "نص_أكبر" => Some("shahin_str_upper"),
+        "نص_أصغر" => Some("shahin_str_lower"),
+        "نص_عكس_حالة" => Some("shahin_str_swap_case"),
+        "نص_قص_بادئ" => Some("shahin_str_trim_left"),
+        "نص_قص_نهاية" => Some("shahin_str_trim_right"),
+        "نص_قص" => Some("shahin_str_trim"),
+        "مؤشر_من" => Some("shahin_ptr_from_number"),
+        "نظام_عدد_وسائط" => Some("shahin_argc"),
+        "نظام_وسيط" => Some("shahin_argv"),
+        "_اقرا_كامل_c" => Some("shahin_file_read"),
+        "مؤشر_إلى_عدد" => Some("shahin_ptr_to_number"),
+        "عشوائي_حرف" => Some("shahin_random_char"),
+        "مؤشر_احصل" => Some("shahin_ptr_read"),
+        "مؤشر_عين" => Some("shahin_ptr_write"),
+        "رياضيات_لوغاريتم" => Some("shahin_math_log"),
+        "رياضيات_لوغاريتم_عشرى" => Some("shahin_math_log10"),
+        "رياضيات_تربيع" => Some("shahin_math_square"),
+        "رياضيات_مكعب" => Some("shahin_math_cube"),
+        "رياضيات_واقعى" => Some("shahin_math_trunc"),
+        "رياضيات_عدد_صحيح" => Some("shahin_math_is_integer"),
+        "رياضيات_تقريب_أسفل" => Some("shahin_math_floor"),
+        "رياضيات_تقريب_أعلا" => Some("shahin_math_ceil"),
+        "رياضيات_اي" => Some("shahin_math_e"),
+        "رياضيات_أس_عشرى" => Some("shahin_math_pow_int"),
+        "رياضيات_بي" => Some("shahin_math_pi"),
+        "رياضيات_عشرى" => Some("shahin_i64_to_double"),
+        "رياضيات_عشرى_دقيق" => Some("shahin_i64_to_double_precise"),
+        "رياضيات_لوغاريتم_أسس" => Some("shahin_math_log_base"),
+        "وقت_سنه" => Some("shahin_time_year"),
+        "وقت_ساعه" => Some("shahin_time_hour"),
+        "وقت_دقيقه" => Some("shahin_time_minute"),
+        "وقت_ثانيه" => Some("shahin_time_second"),
+        "قياس_وقت_بدايه" => Some("shahin_time_mark_start"),
+        "قياس_وقت_نهايه" => Some("shahin_time_mark_end"),
+        "نص_يبدا_ب" => Some("shahin_str_starts_with"),
+        "نص_فاصل_الي_ارقام" => Some("shahin_str_split_numbers"),
+        "عشري_الي_نص" => Some("shahin_double_to_text"),
+        "نص_اكبر" => Some("shahin_str_upper"),
+        "نص_اصغر" => Some("shahin_str_lower"),
+        "نص_عكس_حاله" => Some("shahin_str_swap_case"),
+        "نص_قص_نهايه" => Some("shahin_str_trim_right"),
+        "مؤشر_الي_عدد" => Some("shahin_ptr_to_number"),
+        "رياضيات_لوغاريتم_عشري" => Some("shahin_math_log10"),
+        "رياضيات_واقعي" => Some("shahin_math_trunc"),
+        "رياضيات_تقريب_اسفل" => Some("shahin_math_floor"),
+        "رياضيات_تقريب_اعلا" => Some("shahin_math_ceil"),
+        "رياضيات_اس_عشري" => Some("shahin_math_pow_int"),
+        "رياضيات_عشري" => Some("shahin_i64_to_double"),
+        "رياضيات_عشري_دقيق" => Some("shahin_i64_to_double_precise"),
+        "رياضيات_لوغاريتم_اسس" => Some("shahin_math_log_base"),
         _ => None,
     }
 }
@@ -13444,6 +13440,8 @@ mod builtin_runtime_alias_tests {
         let cases = [
             ("رياضيات_جيب", "shahin_math_sin"),
             ("رياضيات_تجيب", "shahin_math_cos"),
+            ("رياضيات_جيب_تمام", "shahin_math_cos"),
+            ("رياضيات_تجيب_تمام", "shahin_math_acos"),
             ("رياضيات_ظل", "shahin_math_tan"),
             ("رياضيات_جذر", "shahin_math_sqrt"),
             ("رياضيات_اس", "shahin_math_pow"),

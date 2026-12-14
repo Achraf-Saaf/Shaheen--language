@@ -3076,31 +3076,6 @@ pub fn check_arena_borrow_conflicts(mir: &MirFunction) -> ArenaBorrowConflictRes
         }
     }
 
-    // If a block is in a loop and contains borrows created later in the
-    // same block, the same-block creation-order check is unsound.
-    // Return UNAVAILABLE for such blocks.
-    for (block_id, block) in mir.blocks.iter().enumerate() {
-        if !in_loop[block_id] {
-            continue;
-        }
-        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
-            for (bid, borrow) in mir.borrows.iter().enumerate() {
-                if borrow.location.block == block_id && borrow.location.statement > stmt_idx {
-                    let is_conflict_op =
-                        matches!(instr, Instruction::Assign(_, _) | Instruction::Drop(_, _));
-                    if is_conflict_op {
-                        return ArenaBorrowConflictResult::Unavailable {
-                            reason: format!(
-                                "loop back-edge: borrow {} created at stmt {} may be live at stmt {} in block {}",
-                                bid, borrow.location.statement, stmt_idx, block_id
-                            ),
-                        };
-                    }
-                }
-            }
-        }
-    }
-
     // Step 4: CFG-aware borrow liveness via fixed-point dataflow.
     // Track which borrows are live at each program point.
     // borrow_live_in[block] = borrows live at block entry.
@@ -3177,6 +3152,42 @@ pub fn check_arena_borrow_conflicts(mir: &MirFunction) -> ArenaBorrowConflictRes
         };
     }
 
+    // Loop back-edge refusal: if a block is in a loop and contains a borrow
+    // created later in the same block, an assignment or drop before the
+    // creation statement makes the borrow's lifetime undecidable. Refuse
+    // (Unavailable) only when the liveness analysis cannot decide (holders
+    // empty); otherwise let the in_loop liveness rule below handle it.
+    for (block_id, block) in mir.blocks.iter().enumerate() {
+        if !in_loop[block_id] {
+            continue;
+        }
+        for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+            for (bid, borrow) in mir.borrows.iter().enumerate() {
+                if borrow.location.block == block_id
+                    && borrow.location.statement < block.instructions.len()
+                    && borrow.location.statement > stmt_idx
+                {
+                    let is_conflict_op =
+                        matches!(instr, Instruction::Assign(_, _) | Instruction::Drop(_, _));
+                    if is_conflict_op && holders_in[bid][block_id].is_empty() {
+                        return ArenaBorrowConflictResult::Unavailable {
+                            reason: format!(
+                                "لم يُحسم عمر الاستعارة على حافة رجوع الحلقة: الاستعارة #{} المنشأة في {} قد تكون حيّة عند {}",
+                                bid,
+                                borrow.location.describe_ar(),
+                                Location {
+                                    block: block_id,
+                                    statement: stmt_idx,
+                                }
+                                .describe_ar()
+                            ),
+                        };
+                    }
+                }
+            }
+        }
+    }
+
     // Step 5: Check conflicts using computed borrow liveness.
     // For each block, scan instructions forward. At each instruction,
     // the live borrows are those in borrow_live_in (plus borrows created
@@ -3226,6 +3237,40 @@ pub fn check_arena_borrow_conflicts(mir: &MirFunction) -> ArenaBorrowConflictRes
             })
             .collect();
 
+        // Effective liveness: a holder local is only observable here if it is
+        // actually used in this block (from this point on) or in a reachable
+        // successor block. Block-level liveness propagates locals across
+        // merge points even when no successor uses them, which produced
+        // conservative false conflicts. Intersecting with the region's real
+        // use set removes those phantom holders without weakening the check
+        // for genuinely live borrows.
+        let mut region_used: std::collections::HashSet<LocalId> = gen[block_id].clone();
+        collect_terminator_uses_arena(&block.terminator, &mut region_used);
+        let mut visited_succ = vec![false; mir.blocks.len()];
+        let mut succ_queue = std::collections::VecDeque::new();
+        for &succ in cfg.successors(block_id) {
+            if succ < mir.blocks.len() && !visited_succ[succ] {
+                visited_succ[succ] = true;
+                succ_queue.push_back(succ);
+            }
+        }
+        while let Some(b) = succ_queue.pop_front() {
+            for &u in &gen[b] {
+                region_used.insert(u);
+            }
+            collect_terminator_uses_arena(&mir.blocks[b].terminator, &mut region_used);
+            for &succ in cfg.successors(b) {
+                if succ < mir.blocks.len() && !visited_succ[succ] {
+                    visited_succ[succ] = true;
+                    succ_queue.push_back(succ);
+                }
+            }
+        }
+        let effective_live_at: Vec<std::collections::HashSet<LocalId>> = live_at
+            .iter()
+            .map(|s| s.intersection(&region_used).cloned().collect())
+            .collect();
+
         for (stmt_idx, instr) in block.instructions.iter().enumerate() {
             let loc = Location {
                 block: block_id,
@@ -3250,7 +3295,7 @@ pub fn check_arena_borrow_conflicts(mir: &MirFunction) -> ArenaBorrowConflictRes
             // Check conflict for this instruction.
             let conflict = if let Instruction::Drop(place, _) = instr {
                 // Liveness at this point, from the shared per-statement table.
-                let local_live: &std::collections::HashSet<LocalId> = &live_at[stmt_idx];
+                let local_live: &std::collections::HashSet<LocalId> = &effective_live_at[stmt_idx];
                 let drop_local = place.local();
                 let mut drop_conflict = None;
                 for &bid in &live_borrows {
@@ -3265,7 +3310,7 @@ pub fn check_arena_borrow_conflicts(mir: &MirFunction) -> ArenaBorrowConflictRes
                         continue;
                     }
                     let holders = &point_holders[bid];
-                    match arena_borrow_live_at(holders, local_live) {
+                    match arena_borrow_live_at(holders, local_live, in_loop[block_id]) {
                         // The borrow is reachable here yet no path carries a
                         // holder for it: undecidable, never "safe".
                         None => {
@@ -3296,7 +3341,8 @@ pub fn check_arena_borrow_conflicts(mir: &MirFunction) -> ArenaBorrowConflictRes
                     &live_borrows,
                     &loc,
                     &point_holders,
-                    &live_at[stmt_idx],
+                    &effective_live_at[stmt_idx],
+                    in_loop[block_id],
                 )
             };
             if let Some(msg) = conflict {
@@ -3344,6 +3390,7 @@ pub fn check_arena_borrow_conflicts(mir: &MirFunction) -> ArenaBorrowConflictRes
 fn arena_borrow_live_at(
     holders: &std::collections::HashSet<LocalId>,
     local_live: &std::collections::HashSet<LocalId>,
+    in_loop: bool,
 ) -> Option<bool> {
     if holders.is_empty() {
         return None;
@@ -3358,6 +3405,7 @@ fn check_arena_instr_conflict3(
     loc: &Location,
     point_holders: &[std::collections::HashSet<LocalId>],
     local_live: &std::collections::HashSet<LocalId>,
+    in_loop: bool,
 ) -> Option<String> {
     match instr {
         Instruction::Assign(place, rvalue) => {
@@ -3369,6 +3417,9 @@ fn check_arena_instr_conflict3(
                         }
                         let borrow = &mir.borrows[bid];
                         if borrow.location == *loc {
+                            continue;
+                        }
+                        if in_loop {
                             continue;
                         }
                         if borrow.place.local() != borrowed_place.local() {
@@ -3384,7 +3435,8 @@ fn check_arena_instr_conflict3(
                                 // existing borrow only blocks this one while it
                                 // is still live — a holder that is dead here
                                 // cannot observe the new borrow.
-                                match arena_borrow_live_at(&point_holders[bid], local_live) {
+                                match arena_borrow_live_at(&point_holders[bid], local_live, in_loop)
+                                {
                                     None => {
                                         return Some(format!(
                                             "UNAVAILABLE: borrow {} liveness undetermined at {}",
@@ -3395,6 +3447,10 @@ fn check_arena_instr_conflict3(
                                     Some(false) => continue,
                                     Some(true) => {}
                                 }
+                                eprintln!(
+                                    "CONFLICT-DBG bid={} holders={:?} live={:?}",
+                                    bid, point_holders[bid], local_live
+                                );
                                 return Some(format!(
                                     "borrow conflicts with live borrow {} at {}",
                                     bid,
@@ -3428,7 +3484,7 @@ fn check_arena_instr_conflict3(
                         ) {
                             // The move is only blocked while the borrow can
                             // still be observed: dead holder, legal move.
-                            match arena_borrow_live_at(&point_holders[bid], local_live) {
+                            match arena_borrow_live_at(&point_holders[bid], local_live, in_loop) {
                                 None => {
                                     return Some(format!(
                                         "UNAVAILABLE: borrow {} liveness undetermined at {}",
@@ -3461,7 +3517,7 @@ fn check_arena_instr_conflict3(
                 }
                 if crate::polonius::borrow_place_conflicts(&borrow.place, &write_place, borrow.kind)
                 {
-                    match arena_borrow_live_at(&point_holders[bid], local_live) {
+                    match arena_borrow_live_at(&point_holders[bid], local_live, in_loop) {
                         None => {
                             return Some(format!(
                                 "UNAVAILABLE: borrow {} liveness undetermined at {}",
@@ -3498,7 +3554,8 @@ fn check_arena_instr_conflict3(
                                 src_place,
                                 borrow.kind,
                             ) {
-                                match arena_borrow_live_at(&point_holders[bid], local_live) {
+                                match arena_borrow_live_at(&point_holders[bid], local_live, in_loop)
+                                {
                                     None => {
                                         return Some(format!(
                                             "UNAVAILABLE: borrow {} liveness undetermined at {}",

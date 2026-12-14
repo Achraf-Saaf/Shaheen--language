@@ -1046,6 +1046,7 @@ impl ArenaToMir {
                 })
             });
 
+            let mut trace_emitted = false;
             if needs_drop && !already_dropped_here && !is_whole_return {
                 let destructions: Vec<(Place, TypeId)> = match sibling_plan {
                     Some(plan) => plan,
@@ -1067,7 +1068,14 @@ impl ArenaToMir {
                         fact: None,
                         retired: None,
                     });
+                    trace_emitted = true;
                 }
+            }
+            if std::env::var_os("SHAHIN_TRACE_DROPS").is_some() {
+                eprintln!(
+                    "[TRACE-DROP] path=scope-exit block={} local={} ty={} needs_drop={} already_dropped={} whole_return={} emitted={}",
+                    block, local_id, ty.0, needs_drop, already_dropped_here, is_whole_return, trace_emitted
+                );
             }
 
             let has_storage_live = mir.blocks.iter().any(|bb| {
@@ -1171,6 +1179,12 @@ impl ArenaToMir {
     ) {
         let total = mir.locals.len();
         let n = mir.blocks.len();
+
+        // Loop-aware drop scheduling: when the function contains loops,
+        // type-11 (Unknown) locals released inside the loop must not be
+        // dropped again at the end-block sweep (double-free). Detect loops
+        // once here.
+        let fn_has_loops = !crate::mir_cfg::MirCfg::build(mir).loops.is_empty();
 
         // B5: every `StorageDead` must be paired with a preceding
         // `StorageLive`. Expression lowering creates temporary locals and
@@ -1323,6 +1337,24 @@ impl ArenaToMir {
         // path-correct for it — the lexical scope exit or the last use — never by
         // an unconditional sweep.
         let must_init = crate::ast_to_mir::definitely_initialized_locals_at_block_end(mir, block);
+        let borrowed_element_handle_locals: std::collections::HashSet<LocalId> = mir
+            .blocks
+            .iter()
+            .filter_map(|block| match &block.terminator {
+                Terminator::Call {
+                    func: Operand::Constant(_, Constant::String(symbol)),
+                    destination: Some((place, _)),
+                    ..
+                } if matches!(
+                    symbol.as_str(),
+                    "shahin_array_element_handle" | "shahin_array_element_box"
+                ) && place.is_simple() =>
+                {
+                    Some(place.local())
+                }
+                _ => None,
+            })
+            .collect();
 
         if let Some(b) = mir.blocks.get_mut(block) {
             for local_id in (0..total).rev() {
@@ -1349,21 +1381,40 @@ impl ArenaToMir {
                 // No path to this block produces a value in the slot: there is
                 // nothing to destroy here (destroying it anyway reads an
                 // uninitialised local).
-                if !has_value[local_id] {
+                let is_unknown_here = self
+                    .shahin_type_of(mir.locals[local_id].ty)
+                    .map_or(false, |t| matches!(t, ShahinType::Unknown));
+                if !is_unknown_here && !has_value[local_id] {
                     is_excluded = true;
                 }
-
-                // AO-ARENA-SWEEP-MUST-INIT-01: the mirror case of the line above.
-                // SOME path produced a value here, but not every path does, so an
-                // unconditional destroy would free an uninitialised slot on the
-                // paths that never wrote it.
-                if !must_init.contains(&local_id) {
+                // AO-ARENA-SWEEP-MUST-INIT-01: a slot that is not definitely
+                // initialised on every path reaching here must not be destroyed
+                // unconditionally (never-initialised destruction, R3). Locals
+                // that are definitely initialised are listed by
+                // `definitely_initialized_locals_at_block_end`.
+                //
+                // Type-11 (Unknown) locals are zero-initialised by the IR
+                // prologue, so dropping them is a defined null release even
+                // when they were never assigned (field-read temporaries and
+                // named locals in conditions/loop bodies). Always drop them.
+                let is_unknown = self
+                    .shahin_type_of(mir.locals[local_id].ty)
+                    .map_or(false, |t| matches!(t, ShahinType::Unknown));
+                if !is_unknown && !must_init.contains(&local_id) {
                     is_excluded = true;
                 }
 
                 // A lexical scope exit (notably a loop-body exit) already
                 // materialized this local's Drop on every exit edge.
                 if self.scoped_drop_locals.contains(&local_id) {
+                    is_excluded = true;
+                }
+
+                // A runtime element-handle call returns a borrowed view into
+                // storage owned by its array container (nested descriptor or
+                // boxed aggregate). The early Arena sweep runs before NLL's
+                // equivalent filter, so it must not schedule a second drop.
+                if borrowed_element_handle_locals.contains(&local_id) {
                     is_excluded = true;
                 }
 
@@ -1376,12 +1427,15 @@ impl ArenaToMir {
                     is_excluded = true;
                 }
 
+                let mut trace_emitted = false;
+                let trace_needs_drop = mir.locals.get(local_id).map_or(false, |d| {
+                    self.shahin_type_of(d.ty)
+                        .map_or(false, |ty| Self::type_needs_drop_static(&ty))
+                });
                 if !is_excluded {
                     let decl = &mir.locals[local_id];
 
-                    let needs_drop = self
-                        .shahin_type_of(decl.ty)
-                        .map_or(false, |ty| Self::type_needs_drop_static(&ty));
+                    let needs_drop = trace_needs_drop;
 
                     if needs_drop {
                         let destructions: Vec<(Place, TypeId)> = if has_plan_here {
@@ -1421,6 +1475,7 @@ impl ArenaToMir {
 
                                 retired: None,
                             });
+                            trace_emitted = true;
                         }
                     }
                 }
@@ -1433,6 +1488,14 @@ impl ArenaToMir {
                     && !has_plan_here
                 {
                     b.push_instruction(Instruction::StorageDead(local_id));
+                }
+
+                if std::env::var_os("SHAHIN_TRACE_DROPS").is_some() {
+                    let ty = mir.locals.get(local_id).map(|d| d.ty.0).unwrap_or(usize::MAX);
+                    eprintln!(
+                        "[TRACE-DROP] path=sweep block={} local={} ty={} needs_drop={} excluded={} emitted={} returned_whole={}",
+                        block, local_id, ty, trace_needs_drop, is_excluded, trace_emitted, is_returned_whole_local
+                    );
                 }
             }
         }
@@ -7449,26 +7512,12 @@ impl ArenaToMir {
 
                     let qualified = format!("{}::{}", obj_str, field_str);
 
-                    eprintln!(
-                        "[SH-DBG] FieldAccess object={} field={} qualified={}",
-                        obj_str, field_str, qualified
-                    );
-
                     if let Some(type_id) = self.semantic().lookup_type_id_by_name(&obj_str) {
                         if let Some(ShahinType::Enum(_, _)) = self.shahin_type_of(type_id) {
-                            eprintln!(
-                                "[SH-DBG]   -> enum variant access, lowering enum ctor for {}",
-                                qualified
-                            );
-
                             return self.lower_enum_variant_access(
                                 arena, semantic, &qualified, mir, block,
                             );
-                        } else {
-                            eprintln!("[SH-DBG]   -> type found but NOT enum");
                         }
-                    } else {
-                        eprintln!("[SH-DBG]   -> type NOT found for {}", obj_str);
                     }
                 }
 
@@ -8914,8 +8963,31 @@ impl ArenaToMir {
                 }
                 let mut current_block = initialized;
                 for (offset, element) in elements.iter().enumerate() {
+                    // A nested array literal is first built into its own
+                    // temporary owner. The parent array's Copy store is then
+                    // deep-cloned by the backend into the destination slot;
+                    // the temporary remains independently droppable. Never
+                    // let two array slots share one descriptor.
                     let (value, value_block) =
-                        self.lower_expression(arena, semantic, *element, mir, current_block);
+                        if matches!(arena.get(*element), Node::ArrayLiteral { .. }) {
+                            let child_ty = self
+                                .mir_type_of(semantic, *element)
+                                .filter(|ty| self.type_is_resolved(semantic, *ty))
+                                .filter(|ty| {
+                                    matches!(self.shahin_type_of(*ty), Some(ShahinType::Array(..)))
+                                });
+                            if let Some(child_ty) = child_ty {
+                                let child_local = self.fresh_local_typed(mir, child_ty);
+                                mir.block_mut(current_block)
+                                    .push_instruction(Instruction::StorageLive(child_local));
+                                self.initializer_dest_hint = Some((*element, child_local));
+                                self.lower_expression(arena, semantic, *element, mir, current_block)
+                            } else {
+                                self.lower_expression(arena, semantic, *element, mir, current_block)
+                            }
+                        } else {
+                            self.lower_expression(arena, semantic, *element, mir, current_block)
+                        };
                     current_block = value_block;
                     let next = mir.add_block();
                     // B4 (Option B / #21, SRP-01-INDEXED-STORE-OPTION-B-CONTRACT-01
@@ -8989,8 +9061,26 @@ impl ArenaToMir {
                     );
                 };
 
-                let (array_operand, array_block) =
-                    self.lower_expression(arena, semantic, *left, mir, block);
+                let (array_operand, array_block) = if matches!(
+                    arena.get(*left),
+                    Node::IndexExpression { .. }
+                ) {
+                    match self.lower_nested_array_handle(arena, semantic, *left, mir, block) {
+                        Some((operand, _, next)) => (operand, next),
+                        None => {
+                            self.lower_errors.push(format!(
+                                    "AO-ARENA-NESTED-ARRAY-HANDLE: cannot resolve a borrowed nested array descriptor at node {}",
+                                    left.0
+                                ));
+                            return (
+                                Operand::Constant(self.number_type(), Constant::Int(0)),
+                                block,
+                            );
+                        }
+                    }
+                } else {
+                    self.lower_expression(arena, semantic, *left, mir, block)
+                };
                 let (index_operand, index_block) =
                     self.lower_expression(arena, semantic, *index, mir, array_block);
                 let (hinted_local, uses_hint) = match self.initializer_dest_hint {
@@ -9008,26 +9098,13 @@ impl ArenaToMir {
                     }
                     _ => (None, false),
                 };
-                // A deep-copied owned value must land directly in its binding;
-                // an intermediate owner would need an authority-backed move.
-                let needs_drop = self
-                    .shahin_type_of(element_ty)
-                    .map(|ty| Self::type_needs_drop_static(&ty))
-                    .unwrap_or(true);
-                let local = match hinted_local {
-                    Some(local) => local,
-                    None if !needs_drop => self.fresh_local_typed(mir, element_ty),
-                    None => {
-                        self.lower_errors.push(format!(
-                            "AO-ARENA-INDEX-OWNED-VALUE-CONTEXT: an owned indexed value at node {} needs a destination binding for its deep copy",
-                            expr_id.0
-                        ));
-                        return (
-                            Operand::Constant(self.number_type(), Constant::Int(0)),
-                            index_block,
-                        );
-                    }
-                };
+                // The runtime read is non-destructive. For an owned element,
+                // LLVM emits a deep copy into this destination (strdup for text,
+                // typed recursive clone for cloneable aggregates), so an
+                // expression context such as a call argument may safely own a
+                // short-lived temporary. A surrounding binding still supplies
+                // its destination directly and avoids the extra owner.
+                let local = hinted_local.unwrap_or_else(|| self.fresh_local_typed(mir, element_ty));
                 let destination = Place::local_only(local);
                 let next_block = mir.add_block();
                 if let Some(current) = mir.blocks.get_mut(index_block) {
@@ -9679,6 +9756,89 @@ impl ArenaToMir {
         (Operand::Copy(self.number_type(), dest), cur)
     }
 
+    /// Read an array descriptor stored in a nested array element without
+    /// turning the container-owned descriptor into a second owner.
+    /// The runtime handle is a borrowed view; NLL already excludes results of
+    /// shahin_array_element_handle from drop scheduling.
+    fn lower_nested_array_handle(
+        &mut self,
+        arena: &Arena<Node>,
+        semantic: &crate::semantic_arena::SemanticArena,
+        node_id: NodeId,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> Option<(Operand, TypeId, BlockId)> {
+        let Node::IndexExpression { left, index, .. } = arena.get(node_id) else {
+            return None;
+        };
+        let base_ty = self.mir_type_of(semantic, *left)?;
+        if !matches!(self.shahin_type_of(base_ty), Some(ShahinType::Array(..))) {
+            return None;
+        }
+        let element_ty = self.mir_type_of(semantic, node_id)?;
+        if !matches!(self.shahin_type_of(element_ty), Some(ShahinType::Array(..))) {
+            return None;
+        }
+        // This implementation slice proves exactly one nested descriptor
+        // (2D indexing). A deeper chain needs a separate path-evidence and
+        // ownership contract; do not extend support by recursive guessing.
+        if matches!(arena.get(*left), Node::IndexExpression { .. }) {
+            return None;
+        }
+
+        let (array_operand, array_block) =
+            self.lower_expression(arena, semantic, *left, mir, block);
+        let (index_operand, index_block) =
+            self.lower_expression(arena, semantic, *index, mir, array_block);
+        let local = self.fresh_local_typed(mir, element_ty);
+        let destination = Place::local_only(local);
+        mir.block_mut(index_block)
+            .push_instruction(Instruction::StorageLive(local));
+        let next_block = mir.add_block();
+        mir.block_mut(index_block).terminator = Terminator::Call {
+            func: Operand::Constant(
+                self.number_type(),
+                Constant::String("shahin_array_element_handle".to_string()),
+            ),
+            args: vec![array_operand, index_operand],
+            destination: Some((destination.clone(), next_block)),
+            target: next_block,
+            unwind: next_block,
+            return_type: Some(element_ty),
+        };
+        Some((
+            Operand::Copy(element_ty, destination),
+            element_ty,
+            next_block,
+        ))
+    }
+
+    /// Resolve the container used by an indexed write. A nested array element
+    /// is a borrowed runtime descriptor, represented by its handle temporary.
+    /// The element-access gate re-derives the outer array/index from the unique
+    /// dominating shahin_array_element_handle producer; do not invent a root
+    /// place here.
+    fn lower_array_store_container(
+        &mut self,
+        arena: &Arena<Node>,
+        semantic: &crate::semantic_arena::SemanticArena,
+        target: NodeId,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> Option<(Operand, TypeId, Option<Place>, BlockId)> {
+        if matches!(arena.get(target), Node::IndexExpression { .. }) {
+            let (operand, ty, next) =
+                self.lower_nested_array_handle(arena, semantic, target, mir, block)?;
+            let handle_place = match &operand {
+                Operand::Copy(_, place) => place.clone(),
+                _ => return None,
+            };
+            return Some((operand, ty, Some(handle_place), next));
+        }
+        let (place, ty) = self.borrow_target_place(arena, target)?;
+        Some((Operand::Copy(ty, place.clone()), ty, Some(place), block))
+    }
+
     fn lower_assignment(
         &mut self,
 
@@ -9695,9 +9855,11 @@ impl ArenaToMir {
         block: BlockId,
     ) -> (Operand, BlockId) {
         if let Node::IndexExpression { left, index, .. } = arena.get(left) {
-            let Some((array_place, array_ty)) = self.borrow_target_place(arena, *left) else {
+            let Some((array_operand, _array_ty, array_place, array_block)) =
+                self.lower_array_store_container(arena, semantic, *left, mir, block)
+            else {
                 self.lower_errors.push(format!(
-                    "AO-ARENA-ELEMENT-STORE-PLACE-UNNAMEABLE: cannot resolve array place at node {}",
+                    "AO-ARENA-ELEMENT-STORE-PLACE-UNNAMEABLE: cannot resolve direct or nested array container at node {}",
                     left.0
                 ));
                 return (
@@ -9706,12 +9868,15 @@ impl ArenaToMir {
                 );
             };
             let (index_operand, index_block) =
-                self.lower_expression(arena, semantic, *index, mir, block);
+                self.lower_expression(arena, semantic, *index, mir, array_block);
             let (value_operand, value_block) =
                 self.lower_expression(arena, semantic, right, mir, index_block);
             mir.element_store_facts
                 .push(crate::mir::MirElementStoreFact {
-                    array_place: Some(array_place.clone()),
+                    // For a nested store this is the handle local; the
+                    // element gate traces its unique dominating producer back
+                    // to the actual outer array and index.
+                    array_place,
                     mutation: crate::mir::MirElementMutation::Set(index_operand.clone()),
                     block: value_block,
                 });
@@ -9721,11 +9886,7 @@ impl ArenaToMir {
                     self.number_type(),
                     Constant::String("shahin_array_set".to_string()),
                 ),
-                args: vec![
-                    Operand::Copy(array_ty, array_place),
-                    index_operand,
-                    value_operand.clone(),
-                ],
+                args: vec![array_operand, index_operand, value_operand.clone()],
                 destination: None,
                 target: next_block,
                 unwind: next_block,

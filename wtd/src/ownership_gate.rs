@@ -11342,6 +11342,63 @@ impl OwnershipForward {
                     }
                 })
                 .collect();
+            // AO-DROP-SHALLOW-FIELD-READ: a temporary whose ONLY initialization
+            // is a field read through an unresolved struct field is a shallow
+            // value — the backend does not clone it and the source keeps
+            // ownership — so it owes no drop. If ANY write is a call result, a
+            // whole-place assign or a non-field rvalue, the local is NOT exempt
+            // (fail-closed: an unresolved owning value must still be dropped).
+            let shallow_field_reads: std::collections::HashSet<usize> = func
+                .locals
+                .iter()
+                .enumerate()
+                .filter_map(|(local_id, decl)| {
+                    let props = self.input.type_props.get(decl.ty.0);
+                    let is_unknown_type = props.is_copy
+                        && props.is_move
+                        && props.is_drop
+                        && props.is_trivial
+                        && !props.is_zero_sized;
+                    if !is_unknown_type {
+                        return None;
+                    }
+                    let mut wrote = false;
+                    for block in &func.blocks {
+                        if !reachable_blocks.contains(&block.id) {
+                            continue;
+                        }
+                        for instruction in &block.instructions {
+                            if let Instruction::Assign(place, rvalue) = instruction {
+                                if place.local() == local_id && place.projection().is_empty() {
+                                    if !matches!(rvalue, Rvalue::FieldAccess { .. }) {
+                                        return None;
+                                    }
+                                    wrote = true;
+                                }
+                            }
+                        }
+                        if let Terminator::Call {
+                            func: call_func,
+                            destination: Some((place, _)),
+                            ..
+                        } = &block.terminator
+                        {
+                            if place.local() == local_id {
+                                let shallow_intrinsic = matches!(
+                                    call_func,
+                                    Operand::Constant(_, Constant::String(symbol))
+                                        if symbol == "shahin_array_get"
+                                );
+                                if !shallow_intrinsic {
+                                    return None;
+                                }
+                                wrote = true;
+                            }
+                        }
+                    }
+                    wrote.then_some(local_id)
+                })
+                .collect();
             for (local_id, decl) in func.locals.iter().enumerate() {
                 if self.input.type_props.need_drop(decl.ty.0)
                     != crate::type_properties::DropClass::Drop
@@ -11406,6 +11463,7 @@ impl OwnershipForward {
                 let array_push_view = array_push_views.contains(&local_id);
                 let element_lvalue_view = element_lvalue_views.contains(&local_id);
                 let consumed_by_allocator = consumed_by_allocator_call.contains(&local_id);
+                let shallow_field_read = shallow_field_reads.contains(&local_id);
                 if !has_drop
                     && !has_emission
                     && !has_move
@@ -11416,6 +11474,7 @@ impl OwnershipForward {
                     && !array_push_view
                     && !element_lvalue_view
                     && !consumed_by_allocator
+                    && !shallow_field_read
                 {
                     violations.push(Location {
                         block: func.entry,
