@@ -15,11 +15,15 @@ function Invoke-Git {
     }
 }
 
-$root = (& git rev-parse --show-toplevel 2>$null)
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($root)) {
-    throw 'Run this script from inside the Shahin repository.'
+$root = Split-Path -Parent $PSScriptRoot
+if (!(Test-Path -LiteralPath (Join-Path $root '.git'))) {
+    throw 'The script is not located inside a Shahin Git repository.'
 }
-$root = $root.Trim()
+$resolvedRoot = (& git -C $root rev-parse --show-toplevel 2>$null)
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($resolvedRoot)) {
+    throw 'Could not resolve the Shahin repository root.'
+}
+$root = $resolvedRoot.Trim()
 Set-Location -LiteralPath $root
 
 $branch = (& git branch --show-current).Trim()
