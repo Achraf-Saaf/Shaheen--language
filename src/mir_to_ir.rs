@@ -14,6 +14,68 @@ fn is_integer_ir_type(ty: &str) -> bool {
     integer_ir_width(ty).is_some()
 }
 
+/// Return the result type of an emitted LLVM instruction.
+///
+/// LLVM conversion instructions spell their result type after `to`, not
+/// immediately after the opcode (e.g. `zext i1 %x to i64`). Comparisons
+/// always produce i1, and select produces the type of its selected values.
+/// The exact LHS match also avoids confusing registers such as %7 and %70.
+fn llvm_instruction_result_type(instruction: &str) -> Option<String> {
+    let (_, rhs) = instruction.split_once('=')?;
+    let rhs = rhs.trim();
+    let opcode = rhs.split_whitespace().next()?;
+
+    if matches!(
+        opcode,
+        "zext" | "sext" | "trunc" | "bitcast" | "ptrtoint" | "inttoptr"
+            | "fptosi" | "fptoui" | "sitofp" | "uitofp" | "fptrunc" | "fpext"
+    ) {
+        return rhs
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .find(|pair| pair[0] == "to")
+            .map(|pair| pair[1].trim_end_matches(',').to_string());
+    }
+
+    if matches!(opcode, "icmp" | "fcmp") {
+        return Some("i1".to_string());
+    }
+
+    if opcode == "select" {
+        let (_, selected_values) = rhs.split_once(',')?;
+        return selected_values
+            .trim()
+            .split_whitespace()
+            .next()
+            .map(|ty| ty.trim_end_matches(',').to_string());
+    }
+
+    let tokens: Vec<&str> = rhs.split_whitespace().collect();
+    let type_index = if opcode == "tail" || opcode == "musttail" || opcode == "notail" {
+        2
+    } else {
+        1
+    };
+    tokens
+        .get(type_index)
+        .map(|ty| ty.trim_end_matches(',').to_string())
+}
+
+/// Resolve the emitted type of one SSA value by its exact defining register.
+fn emitted_ir_value_type(ir_lines: &[String], value: &str) -> Option<String> {
+    if !value.starts_with('%') {
+        return None;
+    }
+
+    ir_lines.iter().rev().find_map(|line| {
+        let (lhs, _) = line.split_once('=')?;
+        (lhs.trim() == value)
+            .then(|| llvm_instruction_result_type(line))
+            .flatten()
+    })
+}
+
 /// Is `name` the base name of the builtin Result type (`نتيجه` / `result`)?
 ///
 /// `normalize_arabic_name` folds the final haa (U+0647) to taa-marbuta
@@ -6872,24 +6934,8 @@ impl<'a> MirToIr<'a> {
                             // zext to avoid "defined as i64 but expected i1".
                             // Determine the actual IR type of field_val by scanning
                             // the emitted IR for its definition.
-                            let mut actual_ty = String::new();
-                            if field_val.starts_with('%') {
-                                let needle = format!("{} =", field_val);
-                                for l in self.ir_lines.iter().rev() {
-                                    if l.contains(&needle) {
-                                        // parse "  %N = OP TYPE ..."
-                                        if let Some(eq) = l.find('=') {
-                                            let rest = l[eq + 1..].trim();
-                                            // first token is the opcode, second is type
-                                            let toks: Vec<&str> = rest.split_whitespace().collect();
-                                            if toks.len() >= 2 {
-                                                actual_ty = toks[1].to_string();
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            let already_wide = actual_ty == "i64";
+                            let actual_ty = emitted_ir_value_type(&self.ir_lines, &field_val);
+                            let already_wide = actual_ty.as_deref() == Some("i64");
                             if already_wide {
                                 (field_val.clone(), "i64".to_string())
                             } else {
@@ -9902,6 +9948,24 @@ mod tests {
         let registry = crate::runtime_abi::create_default_registry();
         assert!(registry.get("shahin_array_free").is_some());
         assert!(registry.get("shahin_dict_free").is_some());
+    }
+
+    #[test]
+    fn llvm_value_type_tracks_conversion_result_not_source_type() {
+        let lines = vec![
+            "  %7 = zext i1 %flag to i64".to_string(),
+            "  %8 = trunc i64 %wide to i1".to_string(),
+            "  %70 = add i64 %7, 1".to_string(),
+            "  %9 = icmp eq i64 %wide, 0".to_string(),
+            "  %10 = select i1 %9, i64 %7, i64 %70".to_string(),
+        ];
+
+        assert_eq!(emitted_ir_value_type(&lines, "%7").as_deref(), Some("i64"));
+        assert_eq!(emitted_ir_value_type(&lines, "%8").as_deref(), Some("i1"));
+        assert_eq!(emitted_ir_value_type(&lines, "%70").as_deref(), Some("i64"));
+        assert_eq!(emitted_ir_value_type(&lines, "%9").as_deref(), Some("i1"));
+        assert_eq!(emitted_ir_value_type(&lines, "%10").as_deref(), Some("i64"));
+        assert_eq!(emitted_ir_value_type(&lines, "%1"), None);
     }
 
     #[test]
