@@ -13,7 +13,7 @@ This repository contains the language and compiler project only:
 - src/ — compiler implementation.
 - compiler/ — self-hosting compiler sources and implementation assets.
 - tests/ — compiler, language, regression, and verification tests.
-- spec/, Lang/, and root specifications — language and compiler contracts.
+- spec/ and root specifications — language and compiler contracts.
 - docs/ — architecture, engineering records, verification evidence, and design decisions.
 - examples/ — language examples.
 - tools/ — development and verification tools.
