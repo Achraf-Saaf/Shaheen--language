@@ -915,6 +915,23 @@ impl ArenaToMir {
         unsafe { &*self.semantic }
     }
 
+    /// Resolve a Drop obligation without collapsing missing evidence into
+    /// NoDrop. An unresolved classification records a hard lowering error;
+    /// callers must not emit a program based on that absence of evidence.
+    fn needs_drop_for_lowering(&mut self, ty: TypeId, context: &str) -> Option<bool> {
+        match self.semantic().drop_class_of(ty) {
+            crate::type_properties::DropClass::Drop => Some(true),
+            crate::type_properties::DropClass::NoDrop => Some(false),
+            crate::type_properties::DropClass::Unresolved => {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-DROP-CLASS-UNRESOLVED-01: type {:?} has no authoritative Drop classification during {}; refusing to assume NoDrop",
+                    ty, context
+                ));
+                None
+            }
+        }
+    }
+
     fn shahin_type_of(&self, type_id: TypeId) -> Option<ShahinType> {
         self.semantic().type_id_to_shahin_type_opt(type_id)
     }
@@ -987,7 +1004,7 @@ impl ArenaToMir {
     /// `commit_drop_schedule` re-resolves a projected drop's recorded type from
     /// the layouts once they exist.
     fn siblings_around_escape(
-        &self,
+        &mut self,
         root_ty: TypeId,
         local: LocalId,
         path: &[Projection],
@@ -1013,7 +1030,9 @@ impl ArenaToMir {
                 if ordinal == escaped {
                     continue;
                 }
-                if !self.semantic().type_properties_of(*field_ty_id).is_drop {
+                if self.needs_drop_for_lowering(*field_ty_id, "projected sibling cleanup")
+                    != Some(true)
+                {
                     continue;
                 }
                 let mut projection = prefix.clone();
@@ -1046,7 +1065,8 @@ impl ArenaToMir {
                 continue;
             };
             let ty = decl.ty;
-            let needs_drop = self.semantic().type_properties_of(ty).is_drop;
+            let needs_drop =
+                self.needs_drop_for_lowering(ty, "lexical scope cleanup") == Some(true);
 
             // A ReturnStatement has already swept this scope while excluding
             // its returned operand. Do not re-introduce a Drop for that owner:
@@ -1453,9 +1473,9 @@ impl ArenaToMir {
                 if !is_excluded {
                     let decl = &mir.locals[local_id];
 
-                    let needs_drop = mir.locals.get(local_id).map_or(false, |d| {
-                        self.semantic().type_properties_of(d.ty).is_drop
-                    });
+                    let needs_drop =
+                        self.needs_drop_for_lowering(decl.ty, "function-exit cleanup")
+                            == Some(true);
 
                     if needs_drop {
                         let destructions: Vec<(Place, TypeId)> = if has_plan_here {
@@ -6251,17 +6271,24 @@ impl ArenaToMir {
         // predicate, `type_needs_drop_static`, which covers Copy primitives and
         // all-Copy aggregates), and refused by name otherwise: a filed
         // capability (#88 / decision D-8), never a program that runs by accident.
-        let referent_owns_nothing = !self.semantic().type_properties_of(referent_ty).is_drop;
-
-        if !referent_owns_nothing {
-            self.lower_errors.push(format!(
-                "AO-ARENA-DEREF-STORE-NEEDS-DROP-01: الكتابة الكاملة عبر مرجع تتطلب إطلاق قيمةٍ مملوكة عند العقدة {}؛ الإنزال مُغلق بدل تسليم برنامجٍ يعمل بالصدفة",
-                ptr_node.0
-            ));
-            return (
-                Operand::Constant(self.number_type(), Constant::Int(0)),
-                block,
-            );
+        match self.needs_drop_for_lowering(referent_ty, "reference store") {
+            Some(false) => {}
+            Some(true) => {
+                self.lower_errors.push(format!(
+                    "AO-ARENA-DEREF-STORE-NEEDS-DROP-01: الكتابة الكاملة عبر مرجع تتطلب إطلاق قيمةٍ مملوكة عند العقدة {}؛ الإنزال مُغلق بدل تسليم برنامجٍ يعمل بالصدفة",
+                    ptr_node.0
+                ));
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            }
+            None => {
+                return (
+                    Operand::Constant(self.number_type(), Constant::Int(0)),
+                    block,
+                );
+            }
         }
 
         let (rhs, block) = self.lower_expression(arena, semantic, value_node, mir, block);
@@ -6960,7 +6987,11 @@ impl ArenaToMir {
                         let needs_drop = mir
                             .locals
                             .get(local)
-                            .map_or(false, |decl| self.semantic().type_properties_of(decl.ty).is_drop);
+                            .map(|decl| decl.ty)
+                            .and_then(|ty| {
+                                self.needs_drop_for_lowering(ty, "pattern discriminant cleanup")
+                            })
+                            .unwrap_or(false);
                         (local >= locals_before_discriminant
                             && local >= mir.param_count
                             && needs_drop)
@@ -7626,9 +7657,17 @@ impl ArenaToMir {
                 // IndexExpression object is handled here.
                 let indexed_element_drop_temp = match arena.get(*object) {
                     Node::IndexExpression { .. } => {
-                        self.mir_type_of(semantic, *object).filter(|ty| {
-                            self.semantic().type_properties_of(*ty).is_drop
-                        })
+                        if let Some(ty) = self.mir_type_of(semantic, *object) {
+                            if self.needs_drop_for_lowering(ty, "indexed struct element copy")
+                                == Some(true)
+                            {
+                                Some(ty)
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
                     }
                     _ => None,
                 };
@@ -10355,7 +10394,11 @@ impl ArenaToMir {
                 let needs_drop = mir
                     .locals
                     .get(local)
-                    .map_or(false, |decl| self.semantic().type_properties_of(decl.ty).is_drop);
+                    .map(|decl| decl.ty)
+                    .and_then(|ty| {
+                        self.needs_drop_for_lowering(ty, "match scrutinee cleanup")
+                    })
+                    .unwrap_or(false);
                 (local >= locals_before_scrutinee && local >= mir.param_count && needs_drop)
                     .then_some(local)
             }
