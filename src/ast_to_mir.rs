@@ -7443,13 +7443,12 @@ impl<'a> AstToMir<'a> {
             }
         }
 
-        // Auto-dereference if the object is a reference. Materialise the
-        // dereference into a fresh temp only when the pointee type is
-        // cloneable (deep-copyable): Str, struct of cloneable leaves, array
-        // of cloneable elements, or a primitive. For non-cloneable owned types
-        // (enum, optional, builtin container) the backend cannot copy the
-        // pointee, so we keep `object_op` as the reference/pointer and let
-        // the FieldAccess rvalue address the field directly through it.
+        // Auto-dereference only when materialising the pointee cannot duplicate
+        // an owned value: Str uses strdup, structs require recursively cloneable
+        // fields, and other accepted values must not require drop. Arrays or
+        // containers with drop-requiring elements have no deep-clone lowering;
+        // keep `object_op` as the reference/pointer so FieldAccess addresses
+        // the field through it without manufacturing a second owner.
         while let Some(inner_ty) = self.get_reference_inner_type(&object_op, mir) {
             if !self.pointee_cloneable(&inner_ty) {
                 break;
@@ -11520,10 +11519,10 @@ impl<'a> AstToMir<'a> {
         None
     }
 
-    /// Whether a pointee type can be deep-copied into an independent owner
-    /// (Str via strdup, struct field-by-field, array element-by-element,
-    /// or a primitive that needs no drop). Mirrors `type_deep_cloneable` in
-    /// `mir_to_ir`.
+    /// Whether a pointee can be copied without duplicating ownership:
+    /// Str via strdup, structs whose fields are recursively cloneable, and
+    /// values that do not require drop. Drop-requiring arrays/containers remain
+    /// non-cloneable until the backend has an explicit deep-clone lowering.
     fn pointee_cloneable(&self, ty: &ShahinType) -> bool {
         match ty {
             ShahinType::Str => true,

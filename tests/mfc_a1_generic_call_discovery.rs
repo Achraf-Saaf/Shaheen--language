@@ -1,4 +1,4 @@
-﻿//! MFC-A1 — Generic call discovery/enqueue + real dependency edges (Phase MFC-1).
+//! MFC-A1 — Generic call discovery/enqueue + real dependency edges (Phase MFC-1).
 //!
 //! Approved contract (Director, MFC decision): the substitution computed at the
 //! generic-call seam (generic body -> outer `current_type_mapping` -> concrete
