@@ -188,16 +188,21 @@ impl GenericInstanceGraph {
     }
 
     /// Register a dependency from `from` to `to`.
-
+    ///
+    /// E1.6/F1: registering the SAME edge twice (a callee called twice in one
+    /// body) is one dependency, not two. Self-edges (`from == to`) are legal
+    /// under MFC-A1 and ARE recorded — `a1_03` pins `edges == 1` for a
+    /// type-stationary recursive call; the cycle primitive below ignores them.
     fn add_dependency(&mut self, from: &str, to: &str) {
-        self.edges
-            .entry(from.to_string())
-            .or_insert_with(Vec::new)
-            .push(to.to_string());
+        let targets = self.edges.entry(from.to_string()).or_default();
+        if targets.iter().any(|existing| existing == to) {
+            return;
+        }
+        targets.push(to.to_string());
 
         self.reverse_edges
             .entry(to.to_string())
-            .or_insert_with(Vec::new)
+            .or_default()
             .push(from.to_string());
     }
 
@@ -205,6 +210,7 @@ impl GenericInstanceGraph {
 
     /// Uses Kahn's algorithm. Returns `None` if a cycle is detected.
 
+    #[allow(dead_code)]
     fn topological_sort(&self, nodes: &[String]) -> Option<Vec<String>> {
         let mut in_degree: HashMap<&str, usize> = HashMap::new();
 
@@ -212,8 +218,14 @@ impl GenericInstanceGraph {
             in_degree.entry(node).or_insert(0);
         }
 
-        for (_from, tos) in &self.edges {
+        for (from, tos) in &self.edges {
             for to in tos {
+                // A self-edge (type-stationary recursion) is a registered
+                // dependency, never a cycle: the instance is already in the
+                // cache, so termination does not depend on graph order.
+                if to == from {
+                    continue;
+                }
                 if in_degree.contains_key(to.as_str()) {
                     *in_degree.entry(to.as_str()).or_insert(0) += 1;
                 }
@@ -252,7 +264,14 @@ impl GenericInstanceGraph {
     }
 
     /// Detect cycles in the given set of nodes.
-
+    ///
+    /// E1.6/F2: kept as a primitive only. It MUST NOT drive a compiler error:
+    /// a cycle between a finite instance set is legitimate mutual recursion
+    /// (both bodies are finite; termination is a runtime property), and
+    /// runaway instantiation is already impossible because the identity cache
+    /// enqueues each substitution at most once. The first live execution of
+    /// this check (once F1 made edges real) rejected a correct program.
+    #[allow(dead_code)]
     fn has_cycle(&self, nodes: &[String]) -> bool {
         self.topological_sort(nodes).is_none()
     }
@@ -277,6 +296,12 @@ pub struct ArenaToMir {
     /// operator with no canonical `BinaryOp` mapping). Drained into the error
     /// list returned by `generate_mir`; never silently dropped.
     lower_errors: Vec<String>,
+
+    /// MFC-A2 [M-2]: the one-shot unique-instantiation ceiling diagnostic.
+    /// The ceiling counts canonical instantiation identities, never queue
+    /// entries or call sites. The first NEW identity past the limit is
+    /// rejected whole and reported exactly once, here.
+    ceiling_diagnostic: Option<String>,
 
     /// AO-CAPABILITY-AT-LOWERING-01 (#88): the typed ledger behind the
     /// `AO-ARENA-*-GAP` entries of `lower_errors`. A caller that needs to know
@@ -375,6 +400,12 @@ pub struct ArenaToMir {
 
     /// I8.6: Dependency graph for generic instantiations
     instance_graph: GenericInstanceGraph,
+
+    /// E1.6/F1: emitted MIR call symbols are MANGLED (`ب__ad`) while graph
+    /// nodes are cache keys (`ب|1:Number`). This table is the only bridge
+    /// between them: populated at both enqueue sites, consulted by the edge
+    /// scan. Without it every program reported `(nodes, edges) = (N, 0)`.
+    instance_names: HashMap<String, String>,
 
     /// I8.7.2: Compiler instrumentation counters (debug builds)
 
@@ -503,6 +534,7 @@ impl ArenaToMir {
             loop_stack: Vec::new(),
 
             lower_errors: Vec::new(),
+            ceiling_diagnostic: None,
 
             lower_gaps: Vec::new(),
 
@@ -557,6 +589,8 @@ impl ArenaToMir {
             instantiation_cache_by_id: HashMap::new(),
 
             instance_graph: GenericInstanceGraph::new(),
+
+            instance_names: HashMap::new(),
 
             #[cfg(debug_assertions)]
             stats: CompilerStats::default(),
@@ -1970,10 +2004,20 @@ impl ArenaToMir {
         // (wrong aggregate layout in the ABI). Mint the instance through the
         // authority's own interning; it dedups, so this is idempotent.
         //
-        // Scoped to builtin Option/Result instances on purpose: every other
-        // generic type keeps the previous fallback, so this repair cannot move
-        // a verdict or a layout outside the defect it names.
-        if Self::builtin_enum_instance_name_of(&specialized).is_some() {
+        // Scoped to builtin Option/Result instances and arrays on purpose:
+        // every other generic type keeps the previous fallback, so this repair
+        // cannot move a verdict or a layout outside the defects it names.
+        //
+        // MFC-A4: an array literal over a TypeVar element is typed
+        // `Array(TypeVar(ت))` by the template pass; the element-substituted
+        // `Array(عدد)` (and, for `[[س]]`, `Array(Array(عدد))`) was never
+        // interned. The MIR/LLVM type tables ARE the arena's tables, so the
+        // concrete array must be a real entry before it can type a local.
+        // `intern_concrete_builtin_instance` refuses anything not fully
+        // concrete, so a leaked TypeVar still fails closed.
+        let mints_through_authority = Self::builtin_enum_instance_name_of(&specialized).is_some()
+            || matches!(specialized, ShahinType::Array(..));
+        if mints_through_authority {
             if let Some(minted) = self.intern_concrete_builtin_instance(&specialized) {
                 return minted;
             }
@@ -2737,6 +2781,13 @@ impl ArenaToMir {
                     .instantiation_identity_cache
                     .contains_key(&identity_key)
                 {
+                    // MFC-A2 [M-2]: a dedup hit is handled by the `else` arm;
+                    // only a NEW identity can hit the ceiling. Reject it whole
+                    // so the 4097th specialization is never created.
+                    if !self.admit_new_identity(&fn_name) {
+                        continue;
+                    }
+
                     // I8.7.2: Stats — cache miss, new instance
 
                     #[cfg(debug_assertions)]
@@ -2749,6 +2800,10 @@ impl ArenaToMir {
 
                     self.instantiation_identity_cache.insert(identity_key, idx);
                     self.instantiation_cache.insert(cache_key.clone(), idx);
+                    // E1.6/F1: bridge for the edge scan — MIR call operands
+                    // carry the MANGLED symbol, the graph carries cache keys.
+                    let mangled = self.mangle_name_from_map(&fn_name, &typevar_map);
+                    self.instance_names.insert(mangled, cache_key.clone());
 
                     // I11.0.5 Phase 4.4A.3: Also register in canonical map by FunctionId
                     use crate::symbol_identity::CanonicalSymbolTable;
@@ -3081,8 +3136,8 @@ impl ArenaToMir {
                     for block in &mir_fn.blocks {
                         if let Terminator::Call { ref func, .. } = block.terminator {
                             if let Operand::Constant(_, Constant::String(ref callee)) = func {
-                                if self.instantiation_cache.contains_key(callee) {
-                                    self.instance_graph.add_dependency(&cache_key, callee);
+                                if let Some(target) = self.instance_names.get(callee.as_str()).cloned() {
+                                    self.instance_graph.add_dependency(&cache_key, &target);
 
                                     #[cfg(debug_assertions)]
                                     {
@@ -3100,15 +3155,17 @@ impl ArenaToMir {
             }
         }
 
-        // I8.6: Detect cycles in generic instantiation graph
-
-        let all_nodes: Vec<String> = self.instance_graph.edges.keys().cloned().collect();
-
-        if !all_nodes.is_empty() && self.instance_graph.has_cycle(&all_nodes) {
-            errors.push("I8.6: سلسلة مرجعية دائرية في الاستنساخ العام (cyclic dependency in generic instantiation)"
-
-                .to_string());
-        }
+        // E1.6/F2: a cycle in the instantiation graph is NOT an error.
+        //
+        // A cycle over a FINITE instance set is legitimate mutual recursion:
+        // both bodies are finite and termination is a runtime property.
+        // Runaway instantiation is already structurally impossible — the
+        // identity cache enqueues each substitution at most once, which is the
+        // termination proof. The old `has_cycle` → hard-error path had never
+        // run while edges were fiction (F1); its first live execution rejected
+        // a correct mutually recursive program, so it was removed here rather
+        // than relaxed. `has_cycle`/`topological_sort` stay as primitives
+        // (`#[allow(dead_code)]`) for future growth detection.
 
         functions.extend(self.closure_functions.drain(..));
 
@@ -3116,6 +3173,13 @@ impl ArenaToMir {
         // operator reached the canonical binop path) instead of dropping them.
 
         errors.extend(self.lower_errors.drain(..));
+
+        // MFC-A2 [M-2]: surface the ceiling rejection exactly once. The work
+        // build that follows never sees the rejected identity, so this is the
+        // only error the ceiling may contribute.
+        if let Some(diagnostic) = self.ceiling_diagnostic.take() {
+            errors.push(diagnostic);
+        }
 
         // The runtime append result aliases its target, so Arena must retire the
         // same temporary drops and reject the same value uses as Legacy.
@@ -3174,7 +3238,19 @@ impl ArenaToMir {
     pub fn finalize_stats(&mut self) -> CompilerStats {
         self.stats.dep_graph_nodes = self.instance_graph.edges.len();
 
-        self.stats.dep_graph_edges = self.instance_graph.reverse_edges.len();
+        // A DEPENDENCY EDGE is one registered `caller -> callee` pair, not the
+        // number of dictionary keys that happen to hold one. `reverse_edges`
+        // is keyed by TARGET and `enqueue` materialises an (empty) entry there
+        // for every instance, so `reverse_edges.len()` counted NODES and made
+        // every single-caller chain look like it had one edge per instance
+        // (`2/1`, `3/2`). Sum the recorded outgoing lists instead; a self-edge
+        // counts once, and each call site registers its own edge.
+        self.stats.dep_graph_edges = self
+            .instance_graph
+            .edges
+            .values()
+            .map(|dependencies| dependencies.len())
+            .sum();
 
         self.stats.clone()
     }
@@ -3520,6 +3596,26 @@ impl ArenaToMir {
         }
     }
 
+    /// MFC-A2 [M-2]: the adopted ceiling is 4096 UNIQUE canonical
+    /// instantiations per compilation. The count is the identity cache, not
+    /// the queue length and not the number of call sites: dedup hits are
+    /// filtered by the caller before this point, so they never consume budget
+    /// and never reject. Returns `false` for a NEW identity past the ceiling;
+    /// the rejection is reported exactly once (the first offender).
+    fn admit_new_identity(&mut self, fn_name: &str) -> bool {
+        const MAX_UNIQUE_INSTANTIATIONS: usize = 4096;
+        if self.instantiation_identity_cache.len() < MAX_UNIQUE_INSTANTIATIONS {
+            return true;
+        }
+        if self.ceiling_diagnostic.is_none() {
+            self.ceiling_diagnostic = Some(format!(
+                "[M-2] تم بلوغ سقف الاستنساخ الفريد ({MAX_UNIQUE_INSTANTIATIONS})؛ \
+                 رُفضت هوية استنساخ جديدة للدالة \"{fn_name}\" ولم تُنشأ لها نسخة"
+            ));
+        }
+        false
+    }
+
     /// I8.4: Compute a deterministic cache key for an instantiation.
 
     /// Uses fn_name + sorted TypeVar mappings to ensure same args → same key.
@@ -3583,10 +3679,27 @@ impl ArenaToMir {
             return;
         }
 
+        // MFC-A2 [M-2]: same ceiling on the seam path (instances discovered
+        // while lowering a template). One budget, one diagnostic.
+        if !self.admit_new_identity(fn_name) {
+            return;
+        }
+
         let index = self.required_instantiations.len();
         self.instantiation_identity_cache
             .insert(identity_key, index);
         self.instantiation_cache.insert(cache_key.clone(), index);
+        // E1.6/F1: the seam enqueues under the mangled name the MIR will
+        // actually call, so the edge scan can resolve the dependency.
+        let mangled = self.mangle_name_from_map(fn_name, &typevar_map);
+        self.instance_names.insert(mangled, cache_key.clone());
+        // The graph node must exist for seam-only instances too (they were
+        // discovered while lowering, not by the semantic drain).
+        self.instance_graph
+            .edges
+            .entry(cache_key.clone())
+            .or_default();
+        self.instance_graph.reverse_edges.entry(cache_key.clone()).or_default();
         let function_id = semantic.symbols.get_or_create_function_id(fn_name);
         self.instantiation_cache_by_id.insert(function_id, index);
 
