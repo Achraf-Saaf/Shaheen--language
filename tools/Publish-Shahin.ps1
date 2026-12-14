@@ -32,6 +32,8 @@ if ($LASTEXITCODE -ne 0 -or $origin -notmatch '(?i)github\.com[:/]Achraf-Saaf/(s
     throw "Unexpected origin remote. Refusing to publish: $origin"
 }
 
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+
 # A private, ignored file may provide machine-specific toolchain paths.
 $localConfig = Join-Path $root '.shahin-local.ps1'
 if (Test-Path -LiteralPath $localConfig -PathType Leaf) {
@@ -42,7 +44,6 @@ $setup = Join-Path $root 'setup_env.ps1'
 if (!(Test-Path -LiteralPath $setup -PathType Leaf)) {
     throw 'setup_env.ps1 is missing from the repository.'
 }
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 . $setup
 
 $llvmRoot = $env:SHAHIN_LLVM_PREFIX
