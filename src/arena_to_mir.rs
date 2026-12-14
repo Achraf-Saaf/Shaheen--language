@@ -16749,4 +16749,23 @@ mod tests {
             .render(7, 2)
             .contains("نقل من حقل متداخل"));
     }
+    #[test]
+    fn unresolved_drop_class_is_a_hard_lowering_error() {
+        let semantic = SemanticArena::new();
+        let mut lowering = ArenaToMir::new(&semantic);
+
+        assert_eq!(
+            lowering.needs_drop_for_lowering(TypeId(usize::MAX), "regression test"),
+            None,
+            "an absent type registration must not be treated as NoDrop"
+        );
+        assert!(
+            lowering
+                .lower_errors
+                .iter()
+                .any(|error| error.contains("AO-ARENA-DROP-CLASS-UNRESOLVED-01")),
+            "unresolved Drop evidence must block lowering"
+        );
+    }
+
 }
