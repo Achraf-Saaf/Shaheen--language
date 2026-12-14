@@ -51,15 +51,39 @@ fn llvm_instruction_result_type(instruction: &str) -> Option<String> {
             .map(|ty| ty.trim_end_matches(',').to_string());
     }
 
-    let tokens: Vec<&str> = rhs.split_whitespace().collect();
-    let type_index = if opcode == "tail" || opcode == "musttail" || opcode == "notail" {
-        2
-    } else {
-        1
-    };
-    tokens
-        .get(type_index)
-        .map(|ty| ty.trim_end_matches(',').to_string())
+    // Calls may include a tail marker and calling convention before the
+    // return type (for example, `tail call fastcc i64 @f(...)`). The
+    // function symbol precedes all argument types, so only inspect the prefix.
+    let call_rhs = rhs
+        .strip_prefix("tail ")
+        .or_else(|| rhs.strip_prefix("musttail "))
+        .or_else(|| rhs.strip_prefix("notail "))
+        .unwrap_or(rhs);
+    if let Some(after_call) = call_rhs.strip_prefix("call ") {
+        let prefix = after_call.split(['@', '%']).next().unwrap_or(after_call);
+        return prefix
+            .split_whitespace()
+            .find(|token| integer_ir_width(token.trim_end_matches(',')).is_some())
+            .map(|ty| ty.trim_end_matches(',').to_string());
+    }
+
+    // Only use the simple second-token form for opcodes whose grammar puts
+    // the result type there. In particular, getelementptr may put the
+    // `inbounds` flag there; it produces a pointer, not that token's type.
+    if matches!(
+        opcode,
+        "add" | "sub" | "mul" | "udiv" | "sdiv" | "urem" | "srem"
+            | "shl" | "lshr" | "ashr" | "and" | "or" | "xor"
+            | "fadd" | "fsub" | "fmul" | "fdiv" | "frem"
+            | "load" | "phi" | "freeze" | "alloca"
+    ) {
+        return rhs
+            .split_whitespace()
+            .nth(1)
+            .map(|ty| ty.trim_end_matches(',').to_string());
+    }
+
+    None
 }
 
 /// Resolve the emitted type of one SSA value by its exact defining register.
@@ -9966,6 +9990,15 @@ mod tests {
         assert_eq!(emitted_ir_value_type(&lines, "%9").as_deref(), Some("i1"));
         assert_eq!(emitted_ir_value_type(&lines, "%10").as_deref(), Some("i64"));
         assert_eq!(emitted_ir_value_type(&lines, "%1"), None);
+        assert_eq!(
+            llvm_instruction_result_type("  %11 = tail call fastcc i64 @make()").as_deref(),
+            Some("i64")
+        );
+        assert_eq!(
+            llvm_instruction_result_type("  %12 = getelementptr inbounds i8, ptr %p, i64 1"),
+            None,
+            "GEP's inbounds modifier must never be mistaken for an LLVM value type"
+        );
     }
 
     #[test]
