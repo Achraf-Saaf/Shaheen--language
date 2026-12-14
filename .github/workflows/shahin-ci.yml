@@ -87,11 +87,11 @@ jobs:
         run: cargo test --locked --all --no-fail-fast
 
       - name: Run ownership and security master gate
-        if: always()
+        if: ${{ !cancelled() }}
         run: cargo test --locked --test ownership_security_master --no-fail-fast
 
       - name: Reject Unicode replacement characters in language sources
-        if: always()
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $files = Get-ChildItem -Path compiler,tests,src -Recurse -File -Include "*.sha","*.wtd","*.shahin"
