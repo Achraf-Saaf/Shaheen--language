@@ -42,6 +42,44 @@ jobs:
           }
           "SHAHIN_LLVM_PREFIX=$prefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
+      - name: Install w64devkit GCC runtime toolchain
+        shell: pwsh
+        run: |
+          $version = "2.12.1"
+          $archive = Join-Path $env:RUNNER_TEMP "w64devkit-x64-$version.7z.exe"
+          $uri = "https://github.com/skeeto/w64devkit/releases/download/v$version/w64devkit-x64-$version.7z.exe"
+          Invoke-WebRequest -Uri $uri -OutFile $archive
+          $expected = "4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a"
+          $actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "w64devkit SHA-256 mismatch: $actual"
+          }
+          $sevenZip = Get-Command 7z.exe -ErrorAction SilentlyContinue
+          if (!$sevenZip) {
+            $candidate = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
+            if (Test-Path $candidate) {
+              $sevenZipPath = $candidate
+            } else {
+              throw "7-Zip extractor not found on the Windows runner"
+            }
+          } else {
+            $sevenZipPath = $sevenZip.Source
+          }
+          $extractRoot = Join-Path $env:RUNNER_TEMP "w64devkit-extracted"
+          New-Item -ItemType Directory -Force -Path $extractRoot | Out-Null
+          & $sevenZipPath x $archive "-o$extractRoot" -y
+          if ($LASTEXITCODE -ne 0) {
+            throw "w64devkit extraction failed with exit code $LASTEXITCODE"
+          }
+          $candidates = @($extractRoot) + @(Get-ChildItem -LiteralPath $extractRoot -Directory -Recurse -Depth 3 | ForEach-Object { $_.FullName })
+          $w64Root = $candidates | Where-Object { Test-Path (Join-Path $_ "bin\gcc.exe") } | Select-Object -First 1
+          if (!$w64Root) {
+            throw "Extracted w64devkit does not contain bin/gcc.exe"
+          }
+          "SHAHIN_W64DEVKIT=$w64Root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          (Join-Path $w64Root "bin") | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $w64Root "bin\gcc.exe") --version | Select-Object -First 1
+
       - name: Compile all targets
         run: cargo check --locked --all-targets
 
