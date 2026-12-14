@@ -7,16 +7,39 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: shahin-ci-\${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   compiler-quality:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Install LLVM 18.1.8
+        shell: pwsh
+        run: |
+          $version = "18.1.8"
+          $installer = Join-Path $env:RUNNER_TEMP "LLVM-$version-win64.exe"
+          $uri = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/LLVM-$version-win64.exe"
+          Invoke-WebRequest -Uri $uri -OutFile $installer
+          $process = Start-Process -FilePath $installer -ArgumentList "/S" -Wait -PassThru
+          if ($process.ExitCode -ne 0) {
+            throw "LLVM installer failed with exit code $($process.ExitCode)"
+          }
+          $prefix = Join-Path $env:ProgramFiles "LLVM"
+          foreach ($tool in @("lld-link.exe", "llvm-mc.exe", "llvm-lib.exe")) {
+            if (!(Test-Path (Join-Path $prefix "bin\$tool"))) {
+              throw "Required LLVM tool missing: $tool"
+            }
+          }
+          "SHAHIN_LLVM_PREFIX=$prefix" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Compile all targets
         run: cargo check --locked --all-targets
@@ -27,10 +50,17 @@ jobs:
       - name: Run ownership and security master gate
         run: cargo test --locked --test ownership_security_master --no-fail-fast
 
-      - name: Reject suspicious replacement-character sequences in language sources
-        shell: bash
+      - name: Reject Unicode replacement characters in language sources
+        shell: pwsh
         run: |
-          if grep -RIn --include='*.sha' --include='*.wtd' --include='*.shahin' -E '(^|[^[:alnum:]_])\?{2,}' compiler tests src; then
-            echo 'Found suspicious replacement-character sequences in language source.'
+          $files = Get-ChildItem -Path compiler,tests,src -Recurse -File -Include "*.sha","*.wtd","*.shahin"
+          $bad = @()
+          foreach ($file in $files) {
+            if (Select-String -LiteralPath $file.FullName -SimpleMatch ([string][char]0xFFFD) -Quiet) {
+              $bad += $file.FullName
+            }
+          }
+          if ($bad.Count -gt 0) {
+            $bad | ForEach-Object { Write-Error "Replacement character found in $_" }
             exit 1
-          fi
+          }
