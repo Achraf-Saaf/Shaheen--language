@@ -1,0 +1,7 @@
+// AO-E2E-SWEEP-01 smoke cell (`math`): 7*4+2 = 30 on BOTH paths.
+// Golden: tests/e2e/golden/math.txt = `30\n`.
+دالة رئيسي() {
+    متغير أ = 7
+    متغير ب = 4
+    اطبع(أ * ب + 2)
+}

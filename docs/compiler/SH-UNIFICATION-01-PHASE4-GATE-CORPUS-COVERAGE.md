@@ -135,14 +135,23 @@ fn mir_has_carrier_bodies(mir_functions: &[MirFunction]) -> bool {
 
 | الاختبار | ما يثبّته |
 | --- | --- |
-| `corpus_lexer_exercises_nll_and_rejects_with_real_evidence` | `lexer.sha`: Reject، محور اقتراض مكتمل، `nll_violation > 0` |
-| `corpus_ast_validator_exercises_nll_and_rejects_with_real_evidence` | `ast_validator.sha`: نفس الخصائص (ليست صدفة ملف واحد) |
+| `corpus_lexer_exercises_nll_and_rejects_with_real_evidence` | `lexer.sha`: Accept، محور اقتراض مكتمل (2 حدث/2 سجل)، `nll_violation = 0` (اسم الخلية محفوظ لسجل الأسماء الحمراء) |
+| `corpus_ast_validator_exercises_nll_and_rejects_with_real_evidence` | `ast_validator.sha`: نفس الخصائص؛ الاختراق القديم كان `StorageDead(0)` لمنعطف **وسيط** (اسم الخلية محفوظ) |
 | `corpus_lexer_state_accepts_a_clean_borrow_program` | `lexer_state.sha`: Accept مع اقتراضات نظيفة مغطاة |
 | `corpus_library_without_lowered_bodies_is_an_evidence_gap_not_a_violation` | `مجموعات.sha`: Unavailable، `false_copy = 0`، `borrow_false_promise = 0`، والسبب مذكور |
 
 «محور اقتراض مكتمل» = `borrows_checked == 2 × borrows_classified` و
 `nll_checked == borrows_classified` و`nll_uncovered = 0` و`borrow_unresolved = 0`
 و`borrow_false_record = 0` و`borrow_false_promise = 0`.
+
+**تصحيح مثبَّت 2026-12-14 (اعتماد مراجعة عقد):** صفّا `lexer.sha` و`ast_validator.sha`
+في `gate-coverage.tsv` سبقا تصحيح تخزين الوسائط في HEAD. إعادة تشغيل الكود القديم
+(بمسح `0..next_local_id` بدل `param_count..next_local_id`) أعادت الاختراق الوحيد حرفياً:
+`borrow variable 1 read ... AFTER StorageDead(0)` حيث `0` **وسيط دالة**. عقد الكاشف
+(`AO-NLL-PARAM-STORAGE-01`، `detector_nll.rs:30-33`) يعتبر `0..param_count` حيّاً طول
+الجسم، فذلك الاختراق عيب مُصدِّر لا خطأ برنامج. الحكم الصادق الآن `Accept` مع محور
+مغطّى بالكامل. عتبات التغطية (`assert_borrow_axis_is_complete`) لم تُخفَّف، وضابط
+الكاشف الموجب (`ac_nll_storage_dead_crossing_rejects_with_concrete_evidence`) قائم.
 
 ## 6. إعادة القياس
 
