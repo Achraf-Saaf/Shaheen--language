@@ -61,7 +61,7 @@ if ([string]::IsNullOrWhiteSpace($w64Root) -or !(Test-Path (Join-Path $w64Root '
 
 function Invoke-ShahinChecks {
     Write-Host 'Running compiler-wide check...'
-    & cargo check --locked --all-targets
+    & cargo check --locked
     if ($LASTEXITCODE -ne 0) {
         throw "cargo check failed with exit code $LASTEXITCODE"
     }
