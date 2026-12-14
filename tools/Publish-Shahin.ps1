@@ -54,6 +54,22 @@ if ([string]::IsNullOrWhiteSpace($w64Root) -or !(Test-Path (Join-Path $w64Root '
     throw 'w64devkit is not configured. Set SHAHIN_W64DEVKIT or place w64devkit under the workspace.'
 }
 
+function Invoke-ShahinChecks {
+    Write-Host 'Running compiler-wide check...'
+    & cargo check --locked --all-targets
+    if ($LASTEXITCODE -ne 0) {
+        throw "cargo check failed with exit code $LASTEXITCODE"
+    }
+
+    Write-Host 'Running ownership and security master gate...'
+    & cargo test --locked --test ownership_security_master --no-fail-fast
+    if ($LASTEXITCODE -ne 0) {
+        throw "ownership/security master gate failed with exit code $LASTEXITCODE"
+    }
+}
+
+$checksRun = $false
+
 # Never overwrite an existing staged index owned by the user.
 & git diff --cached --quiet
 if ($LASTEXITCODE -ne 0) {
@@ -121,17 +137,8 @@ if ($status.Count -gt 0) {
 
         Invoke-Git -GitArgs @('diff', '--cached', '--check')
 
-        Write-Host 'Running compiler-wide check...'
-        & cargo check --locked --all-targets
-        if ($LASTEXITCODE -ne 0) {
-            throw "cargo check failed with exit code $LASTEXITCODE"
-        }
-
-        Write-Host 'Running ownership and security master gate...'
-        & cargo test --locked --test ownership_security_master --no-fail-fast
-        if ($LASTEXITCODE -ne 0) {
-            throw "ownership/security master gate failed with exit code $LASTEXITCODE"
-        }
+        Invoke-ShahinChecks
+        $checksRun = $true
 
         Invoke-Git -GitArgs @('commit', '-m', $Message)
         $stagedByScript = $false
@@ -151,6 +158,11 @@ if ($LASTEXITCODE -ne 0) {
 if ([int]$ahead -eq 0) {
     Write-Host 'No unpublished commits. Nothing to push.'
     exit 0
+}
+
+if (!$checksRun) {
+    Invoke-ShahinChecks
+    $checksRun = $true
 }
 
 Write-Host "Publishing $ahead commit(s) to origin/development. main is never pushed by this script."
