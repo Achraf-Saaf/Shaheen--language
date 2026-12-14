@@ -56,4 +56,4 @@ Work on the `development` branch. After editing, publish with:
 
     powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Publish-Shahin.ps1 -Message "Describe the change"
 
-The script refuses to publish from `main`, checks the toolchain configuration, scans staged changes for common credential patterns and oversized files, runs `cargo check --locked --all-targets` and the ownership/security master gate, then pushes only to `origin/development`. It never force-pushes. The full CI suite is run for changes targeting `main` through a pull request.
+The script refuses to publish from `main`, checks the toolchain configuration, scans staged changes for common credential patterns and oversized files, runs `cargo check --locked` and the ownership/security master gate; full all-target checks and the complete test suite run in CI, then pushes only to `origin/development`. It never force-pushes. The full CI suite is run for changes targeting `main` through a pull request.
