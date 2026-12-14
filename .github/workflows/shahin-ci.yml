@@ -2,7 +2,41 @@
 
 on:
   push:
+    branches: [main, development]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - "setup_env.ps1"
+      - ".github/workflows/shahin-ci.yml"
+      - "src/**"
+      - "compiler/**"
+      - "tests/**"
+      - "crt_stub/**"
+      - "dummy_libs/**"
+      - "link_wrapper/**"
+      - "tools/**"
+      - "examples/**"
+      - "fuzz/**"
+      - "spec/**"
   pull_request:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "build.rs"
+      - "setup_env.ps1"
+      - ".github/workflows/shahin-ci.yml"
+      - "src/**"
+      - "compiler/**"
+      - "tests/**"
+      - "crt_stub/**"
+      - "dummy_libs/**"
+      - "link_wrapper/**"
+      - "tools/**"
+      - "examples/**"
+      - "fuzz/**"
+      - "spec/**"
 
 permissions:
   contents: read
