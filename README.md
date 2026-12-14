@@ -1,4 +1,4 @@
-﻿# شاهين | Shahin
+﻿# شاهين | Shaheen
 
 **An Arabic-native programming language and compiler.**
 
