@@ -49,3 +49,11 @@ Some integration and native-toolchain checks may require additional platform too
 A passing test suite is evidence only for the tests that ran; it is not, by itself, proof that the language or compiler is production-ready.
 
 See docs/, spec/, COMPILER_THREAT_MODEL.md, SECURITY_MODEL.md, and FORMAL_STABILITY_POLICY.md for the engineering record.
+
+## Publishing development changes
+
+Work on the `development` branch. After editing, publish with:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Publish-Shahin.ps1 -Message "Describe the change"
+
+The script refuses to publish from `main`, checks the toolchain configuration, scans staged changes for common credential patterns and oversized files, runs `cargo check --locked --all-targets` and the ownership/security master gate, then pushes only to `origin/development`. It never force-pushes. The full CI suite is run for changes targeting `main` through a pull request.
