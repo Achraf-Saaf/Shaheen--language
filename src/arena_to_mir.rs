@@ -1212,7 +1212,7 @@ impl ArenaToMir {
     }
 
     fn drop_all_active_locals(
-        &self,
+        &mut self,
 
         mir: &mut MirFunction,
 
