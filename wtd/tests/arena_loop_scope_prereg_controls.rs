@@ -138,3 +138,48 @@ fn arena_loop_scope_prereg_control_3_r3_fires_for_uninitialized_destroy() {
         "a dblfree violation must be recorded: {diag}"
     );
 }
+
+/// Extra control: a closure escaping a nested (loop) scope still compiles,
+/// runs, and frees exactly once after the parent-scope fold removal.
+#[test]
+fn arena_loop_scope_prereg_control_closure_escape_nested_scope() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("closure_escape.sha");
+    fs::write(
+        &source_path,
+        "هيكل نقطة { قيم: عدد }\n\nدالة رئيسية() -> عدد {\n    متغير ف: auto\n    متغير ع = 0\n    طالما (ع < 1) {\n        متغير س = نقطة { قيم: 10 }\n        ف = نقل || { س.قيم }\n        ع = ع + 1\n    }\n    اطبع_عدد(ف())\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(compile.status.success(), "arena compile must succeed: {diag}");
+    assert!(
+        diag.contains("drop_violation=0"),
+        "drop obligation must be clean: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=0"),
+        "no double-free: {diag}"
+    );
+
+    let executable = dir.path().join("output.exe");
+    assert!(executable.exists(), "Arena must produce output.exe");
+    let run = Command::new(&executable)
+        .current_dir(dir.path())
+        .output()
+        .expect("run");
+    assert!(run.status.success(), "runtime failed: {}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10");
+}
