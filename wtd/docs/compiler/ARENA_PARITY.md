@@ -1,5 +1,12 @@
 # Arena Semantic Parity — Root Cause Tracking
 
+> **Note (2026-12-13):** The Arena pipeline is the primary path for
+> `compiler/combined_self_host.sha`. That file must be compiled with
+> `--arena` (e.g. `shahin --arena compiler/combined_self_host.sha`).
+> The legacy pipeline does not accept it. Do not invest further in the
+> legacy route for this file.
+
+
 Objective: drive the Arena pipeline's semantic divergence vs Legacy to **zero** on
 `compiler/combined_self_host.sha`, so that Legacy can be removed at low risk.
 
