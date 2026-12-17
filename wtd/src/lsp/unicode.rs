@@ -202,10 +202,6 @@ impl<'a> Utf16Converter<'a> {
 mod tests {
     use super::*;
 
-    fn p(offset: usize) -> BytePos {
-        BytePos::from_u32(offset as u32)
-    }
-
     #[test]
     fn arabic_bmp_columns_match_utf16() {
         let text = "متغير اسم = abc";

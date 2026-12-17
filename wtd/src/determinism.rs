@@ -73,7 +73,7 @@ pub fn run_determinism_pipeline(source: &str) -> DeterminismReport {
         &analyzer.get_structs_snapshot(),
         &analyzer.get_enums_snapshot(),
         &analyzer.get_required_instantiations_snapshot(),
-        &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         &mut semantic,
     );
 
@@ -111,7 +111,6 @@ pub fn run_determinism_pipeline(source: &str) -> DeterminismReport {
         &mir_functions,
         "determinism_test",
         &mut semantic,
-        &analyzer.get_instantiated_struct_types_snapshot(),
         &analyzer.get_function_return_types_snapshot(),
     ) {
         Ok(ir) => (hash_str(&ir), None),

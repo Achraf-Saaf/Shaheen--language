@@ -11,7 +11,6 @@
 //! - I10.3.4: Caching (one VTable per ConcreteType + Trait pair)
 
 use crate::semantic::TraitInfo;
-use crate::semantic_arena::{SemanticArena, TypeId};
 use std::collections::HashMap;
 
 /// Unique identifier for a VTable

@@ -1209,7 +1209,7 @@ mod tests {
     /// Built through the real `MirFunction::new()` constructor so every metadata
     /// field is initialized exactly as shipping initializes it.
     fn fixture() -> (MirFunction, SemanticArena) {
-        let mut semantic = SemanticArena::new();
+        let semantic = SemanticArena::new();
         let number = semantic.number_type();
         let mut function = MirFunction::new();
         function.name = Some("جمع".to_string());

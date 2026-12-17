@@ -281,17 +281,19 @@ pub fn validate_mir_function(mir: &MirFunction) -> MirValidationResult {
                     });
                 }
                 // destination place local must exist
-                if let Place::Local { local, .. } = place {
-                    if *local >= mir.locals.len() {
-                        errors.push(MirValidationError {
-                            message: format!(
-                                "Call destination local {} is out of range ({} locals)",
-                                local,
-                                mir.locals.len()
-                            ),
-                            block: Some(block_idx),
-                            instruction: None,
-                        });
+                match place {
+                    Place::Local { local, .. } => {
+                        if *local >= mir.locals.len() {
+                            errors.push(MirValidationError {
+                                message: format!(
+                                    "Call destination local {} is out of range ({} locals)",
+                                    local,
+                                    mir.locals.len()
+                                ),
+                                block: Some(block_idx),
+                                instruction: None,
+                            });
+                        }
                     }
                 }
                 // if destination exists, return_type should not be None

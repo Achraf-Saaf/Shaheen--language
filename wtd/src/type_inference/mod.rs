@@ -10,7 +10,9 @@ pub mod constraint_solver;
 pub mod diagnostics;
 pub mod error;
 pub mod generics;
+#[cfg(test)]
 pub mod integration_gates;
+#[cfg(test)]
 pub mod integration_tests;
 pub mod pipeline_bridge;
 pub mod probe_tests;

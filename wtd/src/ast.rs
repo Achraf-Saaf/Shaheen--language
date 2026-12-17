@@ -2185,7 +2185,7 @@ impl Expression for DereferenceExpression {
 // ==================== Closure Literal ====================
 pub struct ClosureLiteral {
     pub token: Token,
-    pub parameters: Vec<Identifier>,
+    pub parameters: Vec<FunctionParameter>,
     pub return_type: Option<Identifier>,
     pub body: BlockStatement,
     pub span: SourceSpan,
@@ -2203,7 +2203,7 @@ impl Node for ClosureLiteral {
             out.push_str("??? ");
         }
         out.push_str("|");
-        let params: Vec<String> = self.parameters.iter().map(|p| p.string()).collect();
+        let params: Vec<String> = self.parameters.iter().map(|p| p.name.value.clone()).collect();
         out.push_str(&params.join(", "));
         out.push_str("| ");
         if let Some(ref ret) = self.return_type {

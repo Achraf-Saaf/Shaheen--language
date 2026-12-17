@@ -7,7 +7,7 @@
 // - ADR-024: Unified Semantic Identity
 // - INV-MD19: Functions Are Resolved by FunctionId After Name Resolution
 
-use crate::symbol_identity::{SymbolId, SymbolKind};
+use crate::symbol_identity::SymbolId;
 use std::collections::HashMap;
 
 /// FunctionId placeholder - will be unified with existing FunctionId
@@ -152,12 +152,12 @@ impl Default for SymbolFunctionRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::symbol_identity::CanonicalSymbolTable;
+    use crate::symbol_identity::{CanonicalSymbolTable, SymbolKind};
 
     #[test]
     fn test_register_function() {
         let mut registry = SymbolFunctionRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         // Register a free function
         let function_id = symbols.register("اطبع".to_string(), SymbolKind::Function, None);
@@ -179,7 +179,7 @@ mod tests {
     #[test]
     fn test_duplicate_function_rejected() {
         let mut registry = SymbolFunctionRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let function_id = symbols.register("اطبع".to_string(), SymbolKind::Function, None);
         let metadata = FunctionMetadata {
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn test_lookup_function() {
         let mut registry = SymbolFunctionRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let function_id = symbols.register("قراءة".to_string(), SymbolKind::Function, None);
         let metadata = FunctionMetadata {
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn test_function_identity_uniqueness() {
         // This test verifies INV-MD9: same registration → same FunctionId
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let function_id1 = symbols.register("اطبع".to_string(), SymbolKind::Function, None);
         let function_id2 = symbols.register("اطبع".to_string(), SymbolKind::Function, None);
@@ -244,7 +244,7 @@ mod tests {
     fn test_method_identity() {
         // This test verifies that methods on different types have different FunctionIds
         let mut registry = SymbolFunctionRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         // Register two types
         let type_a = symbols.register("عدد".to_string(), SymbolKind::Type, None);
@@ -286,7 +286,7 @@ mod tests {
     fn test_registry_uses_canonical_identity() {
         // This test verifies INV-MD19: registry uses FunctionId, not String
         let mut registry = SymbolFunctionRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let function_id = symbols.register("دالة".to_string(), SymbolKind::Function, None);
 
@@ -310,7 +310,7 @@ mod tests {
     fn test_display_name_optional() {
         // This test verifies that display_name is optional (INV-MD19)
         let mut registry = SymbolFunctionRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let function_id = symbols.register("دالة".to_string(), SymbolKind::Function, None);
 
@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn test_get_methods_for_type() {
         let mut registry = SymbolFunctionRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         // Register a type
         let type_id = symbols.register("عدد".to_string(), SymbolKind::Type, None);
@@ -390,7 +390,7 @@ mod tests {
     fn test_signature_independence() {
         // This test verifies that changing display_name does not change FunctionId
         let mut registry = SymbolFunctionRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let function_id = symbols.register("دالة".to_string(), SymbolKind::Function, None);
 

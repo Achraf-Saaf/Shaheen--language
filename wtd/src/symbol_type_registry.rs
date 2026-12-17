@@ -7,7 +7,7 @@
 // - ADR-024: Unified Semantic Identity
 // - INV-MD17: Type Resolution Uses TypeId Only After Resolution
 
-use crate::symbol_identity::{SymbolId, SymbolKind};
+use crate::symbol_identity::SymbolId;
 use std::collections::HashMap;
 
 /// TypeId placeholder - will be unified with existing TypeId from mir::TypeId
@@ -142,12 +142,12 @@ impl Default for SymbolTypeRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::symbol_identity::CanonicalSymbolTable;
+    use crate::symbol_identity::{CanonicalSymbolTable, SymbolKind};
 
     #[test]
     fn test_register_type() {
         let mut registry = SymbolTypeRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         // Register a type
         let type_id = symbols.register("عدد".to_string(), SymbolKind::Type, None);
@@ -167,7 +167,7 @@ mod tests {
     #[test]
     fn test_duplicate_type_rejected() {
         let mut registry = SymbolTypeRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let type_id = symbols.register("عدد".to_string(), SymbolKind::Type, None);
         let metadata = TypeMetadata {
@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn test_lookup_type() {
         let mut registry = SymbolTypeRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let type_id = symbols.register("قائمة".to_string(), SymbolKind::Type, None);
         let metadata = TypeMetadata {
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn test_type_identity_uniqueness() {
         // This test verifies INV-MD9: same registration → same TypeId
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let type_id1 = symbols.register("عدد".to_string(), SymbolKind::Type, None);
         let type_id2 = symbols.register("عدد".to_string(), SymbolKind::Type, None);
@@ -227,7 +227,7 @@ mod tests {
     #[test]
     fn test_package_isolation() {
         // This test verifies that different packages produce different TypeIds
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         // Register two packages
         let pkg_a = symbols.register("packageA".to_string(), SymbolKind::Package, None);
@@ -245,7 +245,7 @@ mod tests {
     fn test_registry_uses_canonical_identity() {
         // This test verifies INV-MD17: registry uses TypeId, not String
         let mut registry = SymbolTypeRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let type_id = symbols.register("نوع".to_string(), SymbolKind::Type, None);
 
@@ -267,7 +267,7 @@ mod tests {
     fn test_display_name_optional() {
         // This test verifies that display_name is optional (INV-MD17)
         let mut registry = SymbolTypeRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let type_id = symbols.register("نوع".to_string(), SymbolKind::Type, None);
 
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn test_type_kind_classification() {
         let mut registry = SymbolTypeRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         // Register different type kinds
         let primitive_id = symbols.register("عدد".to_string(), SymbolKind::Type, None);

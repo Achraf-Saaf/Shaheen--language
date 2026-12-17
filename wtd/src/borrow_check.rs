@@ -27,7 +27,6 @@ use crate::nll::NllAnalyzer;
 // E3.3: TypeContext import removed — uses SemanticArena + InternPool directly.
 use crate::polonius::{
     self, FactDatabase, FakeBorrowKind, FakeBorrowStore, PoloniusEngine, PoloniusErrorKind,
-    PoloniusNextEngine,
 };
 use crate::region_inference::{
     ClosureRegionRequirements, OutlivesConstraint, OutlivesConstraintSet, RegionInferenceContext,
@@ -149,10 +148,6 @@ pub struct UnifiedBorrowChecker {
     universal_regions: UniversalRegions,
     /// سياق استنتاج المنطقة
     region_inference: Option<RegionInferenceContext>,
-    /// محرك Polonius (محلي داخل run_polonius_analysis فقط)
-    /// محرك Polonius الجديد
-    #[allow(dead_code)]
-    polonius_next: Option<PoloniusNextEngine>,
     /// فاحص اختبارات النوع
     type_tests: TypeTestChecker,
     /// متطلبات مناطق Closure
@@ -173,7 +168,6 @@ impl UnifiedBorrowChecker {
         Self {
             universal_regions: UniversalRegions::new(),
             region_inference: None,
-            polonius_next: None,
             type_tests: TypeTestChecker::new(),
             closure_requirements: ClosureRegionRequirements::new(),
             fake_borrows: FakeBorrowStore::new(),
@@ -1095,59 +1089,6 @@ impl UnifiedBorrowChecker {
     /// تتبع حالة المتغيرات عبر نقاط yield — تحليل حقيقي
     ///
     /// في راست: كل متغير له حالة في كل نقطة yield:
-    /// - LiveUpvar: متغير مُلتقط وحّي (لم يُنقل)
-    /// - MaybeLive: قد يكون حيّاً (في فرع if)
-    /// - Dead: ميت (تم نقله أو حذفه قبل yield)
-    ///
-    /// هذا يسمح لراست بمعرفة أي متغيرات يجب أن تُحفظ في حالة الـ coroutine
-    #[allow(dead_code)]
-    fn analyze_variable_states_across_yields(&mut self, mir: &MirFunction) -> Vec<YieldPointState> {
-        let mut yield_states = Vec::new();
-
-        // إذا لم يكن coroutine، لا شيء لتحليله
-        let coro_info = match &mir.coroutine_info {
-            Some(ci) => ci,
-            None => return yield_states,
-        };
-
-        for yield_point in &coro_info.yield_points {
-            let mut local_states = HashMap::new();
-
-            // لكل متغير، تحقق من حالته في نقطة yield
-            for local_id in 0..mir.locals.len() {
-                let state = if local_id < mir.param_count {
-                    VariableYieldState::LiveUpvar // المعاملات دائماً حيّة
-                } else if coro_info.upvars.contains(&local_id) {
-                    // هل تم نقل upvar؟
-                    // نتحقق من خلال NLL — إذا تم نقل قبل yield فهو Dead
-                    VariableYieldState::LiveUpvar // افتراضياً حيّ
-                } else {
-                    // متغير محلي — قد يكون حيّ أو ميت
-                    // نتحقق مما إذا كان عليه borrow في نقطة yield
-                    let has_borrow_at_yield = mir.borrows.iter().any(|b| {
-                        b.place.local() == local_id
-                            && b.location.block <= yield_point.location.block
-                    });
-
-                    if has_borrow_at_yield {
-                        VariableYieldState::LiveUpvar
-                    } else {
-                        VariableYieldState::MaybeLive
-                    }
-                };
-
-                local_states.insert(local_id, state);
-            }
-
-            yield_states.push(YieldPointState {
-                yield_point: yield_point.location,
-                local_states,
-            });
-        }
-
-        yield_states
-    }
-
     // ========================================================================
     // الخطوة 3: Drop Elaboration
     // ========================================================================
@@ -1684,17 +1625,7 @@ impl UnifiedBorrowChecker {
         }
         // Dynamic allocation: use the actual number of regions from universal regions
         // plus any existential regions implied by the constraints
-        let max_constraint_id = constraints
-            .iter()
-            .map(|c| c.sup.max(c.sub))
-            .max()
-            .unwrap_or(0);
-        let num_vars = self
-            .universal_regions
-            .num_regions()
-            .max(max_constraint_id + 1);
-
-        let mut ctx = RegionInferenceContext::new(constraints, universal, num_vars);
+        let mut ctx = RegionInferenceContext::new(constraints, universal);
 
         // إضافة نقاط الحياة للمناطق العالمية
         // Universal regions are live at ALL points in the function
@@ -2885,8 +2816,8 @@ pub fn check_arena_borrow_conflicts(mir: &MirFunction) -> ArenaBorrowConflictRes
     if mir.blocks.is_empty() {
         return ArenaBorrowConflictResult::Pass;
     }
-    for (bi, b) in mir.blocks.iter().enumerate() {
-        for (si, instr) in b.instructions.iter().enumerate() {
+    for (_bi, b) in mir.blocks.iter().enumerate() {
+        for (_si, instr) in b.instructions.iter().enumerate() {
             if let Instruction::Drop(_, _) = instr {}
         }
     }
@@ -3390,7 +3321,7 @@ pub fn check_arena_borrow_conflicts(mir: &MirFunction) -> ArenaBorrowConflictRes
 fn arena_borrow_live_at(
     holders: &std::collections::HashSet<LocalId>,
     local_live: &std::collections::HashSet<LocalId>,
-    in_loop: bool,
+    _in_loop: bool,
 ) -> Option<bool> {
     if holders.is_empty() {
         return None;

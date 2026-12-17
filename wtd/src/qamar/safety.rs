@@ -10,24 +10,16 @@ use std::collections::HashMap;
 /// Status of variable usage
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum UsageType {
-    /// Local usage within scope
-    #[allow(dead_code)]
-    Local,
     /// Returned from function
     Return,
     /// Passed as parameter to another function
     Parameter,
-    /// Stored via pointer or complex structure
-    #[allow(dead_code)]
-    Store,
 }
 
 /// Information about how a variable is used
 #[derive(Debug, Clone)]
 struct UsageInfo {
     usage_type: UsageType,
-    #[allow(dead_code)]
-    scope_level: usize,
 }
 
 /// Escape Analyzer - determines if variables "escape" their local scope
@@ -71,10 +63,9 @@ impl EscapeAnalyzer {
         if let Some(uses) = self.usage_map.get(var_name) {
             for usage in uses {
                 match usage.usage_type {
-                    UsageType::Return | UsageType::Parameter | UsageType::Store => {
+                    UsageType::Return | UsageType::Parameter => {
                         return EscapeStatus::Escapes;
                     }
-                    _ => {}
                 }
             }
         }
@@ -99,13 +90,6 @@ impl EscapeAnalyzer {
         // The basic escape analysis is handled above for Return and Expression statements
     }
 
-    /// Analyze a block of statements
-    #[allow(dead_code)]
-    fn analyze_block(&mut self, var_name: &str, statements: &[Box<dyn Statement>]) {
-        for stmt in statements {
-            self.analyze_statement(var_name, stmt);
-        }
-    }
 
     /// Analyze an expression for variable usage
     fn analyze_expression(&mut self, var_name: &str, expr: &Box<dyn Expression>) {
@@ -151,7 +135,6 @@ impl EscapeAnalyzer {
             .or_insert_with(Vec::new)
             .push(UsageInfo {
                 usage_type,
-                scope_level: self.current_scope,
             });
     }
 

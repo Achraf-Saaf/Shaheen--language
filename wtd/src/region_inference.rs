@@ -491,18 +491,12 @@ impl RegionValues {
 pub struct RegionInferenceContext {
     /// القيود
     constraints: OutlivesConstraintSet,
-    /// الرسم البياني
-    #[allow(dead_code)]
-    graph: ConstraintGraph,
     /// SCCs
     sccs: SccComputation,
     /// قيم كل منطقة
     region_values: RegionValues,
     /// المناطق العالمية (static, 'a, 'b, ...)
     universal_regions: HashSet<RegionVid>,
-    /// عدد متغيرات المنطقة
-    #[allow(dead_code)]
-    num_region_vars: usize,
 }
 
 impl RegionInferenceContext {
@@ -510,7 +504,6 @@ impl RegionInferenceContext {
     pub fn new(
         constraints: OutlivesConstraintSet,
         universal_regions: HashSet<RegionVid>,
-        #[allow(dead_code)] num_region_vars: usize,
     ) -> Self {
         let graph = ConstraintGraph::build(&constraints);
         let sccs = SccComputation::compute(&graph);
@@ -518,11 +511,9 @@ impl RegionInferenceContext {
 
         Self {
             constraints,
-            graph,
             sccs,
             region_values,
             universal_regions,
-            num_region_vars,
         }
     }
 
@@ -1152,8 +1143,7 @@ pub fn validate_region_constraints(
     let static_id = borrows.len();
     universal_regions.insert(static_id);
 
-    let num_vars = borrows.len() + 1;
-    let mut ctx = RegionInferenceContext::new(constraints, universal_regions, num_vars);
+    let mut ctx = RegionInferenceContext::new(constraints, universal_regions);
 
     // إضافة نقاط الحياة
     for (idx, _borrow) in borrows.iter().enumerate() {
@@ -1238,7 +1228,7 @@ mod tests {
         universal.insert(0);
         universal.insert(1);
 
-        let mut ctx = RegionInferenceContext::new(constraints, universal, 2);
+        let mut ctx = RegionInferenceContext::new(constraints, universal);
 
         // إضافة حياة للمنطقة 1
         ctx.add_live_point(1, 0, 0);
@@ -1262,7 +1252,7 @@ mod tests {
         let mut universal = HashSet::new();
         universal.insert(0);
 
-        let mut ctx = RegionInferenceContext::new(constraints, universal, 2);
+        let mut ctx = RegionInferenceContext::new(constraints, universal);
         ctx.add_live_point(0, 0, 0);
         ctx.add_live_point(1, 0, 0);
         ctx.solve();
@@ -1364,7 +1354,7 @@ mod tests {
         universal.insert(0);
         universal.insert(1);
 
-        let mut ctx = RegionInferenceContext::new(constraints, universal, 2);
+        let mut ctx = RegionInferenceContext::new(constraints, universal);
         ctx.add_live_point(0, 0, 0);
         ctx.add_live_point(1, 0, 0);
         ctx.solve();

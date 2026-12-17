@@ -1,5 +1,5 @@
 use crate::arena_visitor::{ArenaVisitor, WalkControl};
-use crate::ast_arena::{ConditionalBranch, ConditionalBranchKind, LoopKind, Node, Variance};
+use crate::ast_arena::{ConditionalBranch, ConditionalBranchKind, LoopKind, Node};
 use crate::intern::{Arena, InternPool, NodeId, SymbolId};
 use crate::type_inference::constraint_solver::{ConstraintSolver, Solution};
 use crate::type_inference::error::{
@@ -7,7 +7,7 @@ use crate::type_inference::error::{
 };
 use crate::type_inference::trait_aware_solver::TraitAwareSolver;
 use crate::type_inference::trait_registry::{
-    build_std_trait_registry, TraitDefinition, TraitMethodInfo, TraitRegistry, TraitResolution,
+    build_std_trait_registry, TraitDefinition, TraitMethodInfo, TraitRegistry,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -187,7 +187,7 @@ impl<'a> ConstraintGen<'a> {
             } else {
                 active
             };
-            let mut solver = ConstraintSolver::new(eq_constraints);
+            let solver = ConstraintSolver::new(eq_constraints);
             let mut trait_solver = TraitAwareSolver::new(solver, registry);
             for (var, name) in &trait_constraints {
                 trait_solver.add_trait_constraint(var.clone(), name);
@@ -219,7 +219,7 @@ impl<'a> ConstraintGen<'a> {
             solver.solve()
         } else {
             let registry = build_std_trait_registry();
-            let mut solver = ConstraintSolver::new(eq_constraints);
+            let solver = ConstraintSolver::new(eq_constraints);
             let mut trait_solver = TraitAwareSolver::new(solver, &registry);
             for (var, name) in &trait_constraints {
                 trait_solver.add_trait_constraint(var.clone(), name);
@@ -1510,7 +1510,7 @@ impl<'a> ArenaVisitor for ConstraintGen<'a> {
 
     fn visit_pattern_struct(
         &mut self,
-        arena: &Arena<Node>,
+        _arena: &Arena<Node>,
         id: NodeId,
         name: SymbolId,
         _fields: &[(SymbolId, NodeId)],
@@ -1580,7 +1580,7 @@ impl<'a> ArenaVisitor for ConstraintGen<'a> {
     fn visit_function_parameter(
         &mut self,
         arena: &Arena<Node>,
-        id: NodeId,
+        _id: NodeId,
         _name: SymbolId,
         type_annotation: Option<NodeId>,
         _mutable: bool,
@@ -1727,13 +1727,15 @@ impl<'a> ArenaVisitor for ConstraintGen<'a> {
 
 #[cfg(test)]
 mod tests {
+use crate::type_inference::TraitResolution;
+use crate::ast_arena::Variance;
     use super::*;
     use crate::ast_arena::Node;
     use crate::intern::{Arena, InternPool, SpanId};
 
     #[test]
     fn test_number_literal_type() {
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let num = arena.alloc(Node::NumberLiteral {
@@ -2091,7 +2093,7 @@ mod tests {
 
     #[test]
     fn test_if_both_branches_same_type() {
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let cond = arena.alloc(Node::BoolLiteral {
@@ -2135,7 +2137,7 @@ mod tests {
 
     #[test]
     fn test_array_literal_homogeneous() {
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let e1 = arena.alloc(Node::NumberLiteral { value: 1, span: sp });
@@ -2168,7 +2170,7 @@ mod tests {
 
     #[test]
     fn test_match_all_arms_same_type() {
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let val = arena.alloc(Node::NumberLiteral { value: 1, span: sp });
@@ -2222,7 +2224,7 @@ mod tests {
 
     #[test]
     fn test_reference_and_dereference() {
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let num = arena.alloc(Node::NumberLiteral { value: 5, span: sp });
@@ -2285,7 +2287,7 @@ mod tests {
 
     #[test]
     fn test_block_returns_last_expression_type() {
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let e1 = arena.alloc(Node::NumberLiteral { value: 1, span: sp });
@@ -2941,7 +2943,7 @@ mod tests {
 
     #[test]
     fn gate_d_empty_block_returns_void() {
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let block = arena.alloc(Node::BlockStatement {
@@ -2968,7 +2970,7 @@ mod tests {
 
     #[test]
     fn gate_d_empty_match_returns_unknown() {
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let val = arena.alloc(Node::NumberLiteral { value: 1, span: sp });
@@ -3043,11 +3045,11 @@ mod tests {
             name: a_sym,
             span: sp,
         });
-        let ib = arena.alloc(Node::Identifier {
+        let _ib = arena.alloc(Node::Identifier {
             name: b_sym,
             span: sp,
         });
-        let ic = arena.alloc(Node::Identifier {
+        let _ic = arena.alloc(Node::Identifier {
             name: c_sym,
             span: sp,
         });
@@ -3061,7 +3063,7 @@ mod tests {
         });
 
         let mut gen = ConstraintGen::new(&pool);
-        let result = gen.generate(&arena, root);
+        let _result = gen.generate(&arena, root);
 
         for &sym in &[a_sym, b_sym, c_sym] {
             let fresh = arena.alloc(Node::Identifier {
@@ -4299,7 +4301,7 @@ mod tests {
         ];
 
         let pool = InternPool::new();
-        let mut gen = ConstraintGen::new(&pool);
+        let gen = ConstraintGen::new(&pool);
         // Registry is empty — solve_with_registry should auto-populate.
         let result = gen.solve_with_registry(&GenResult {
             constraints,
@@ -4427,7 +4429,7 @@ mod tests {
     /// C3.2-TU5: Backward-compat — ConstraintGen::solve() still works.
     #[test]
     fn c32_tu5_backward_compat_static_solve() {
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let mut arena = Arena::new();
         let sp = SpanId(0);
         let n = arena.alloc(Node::NumberLiteral {

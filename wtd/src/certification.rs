@@ -21,7 +21,7 @@ use crate::convert::convert_program;
 use crate::intern::{InternPool, SpanTable};
 use crate::lexer::Lexer;
 use crate::mir::MirFunction;
-use crate::mir_to_ir::generate_ir_from_mir;
+use crate::mir_to_ir::{generate_ir_from_mir, generate_ir_from_mir_with_abi};
 use crate::normalizer::normalize_program;
 use crate::parser::Parser;
 use crate::semantic::SemanticAnalyzer;
@@ -578,7 +578,6 @@ pub fn run_old_pipeline(source: &str) -> OldPipelineOutput {
             "old_module",
             &mut semantic,
             &HashMap::new(),
-            &HashMap::new(),
         ) {
             Ok(ir) => (Some(ir), None),
             Err(e) => (None, Some(e)),
@@ -667,7 +666,6 @@ pub fn run_arena_pipeline(source: &str) -> ArenaPipelineOutput {
             &mir_functions,
             "arena_module",
             &mut sema,
-            &HashMap::new(),
             &HashMap::new(),
         ) {
             Ok(ir) => (Some(ir), None),

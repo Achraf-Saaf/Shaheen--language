@@ -35,7 +35,7 @@ use crate::convert::convert_program;
 use crate::intern::{InternPool, SpanTable};
 use crate::lexer::Lexer;
 use crate::mir::MirFunction;
-use crate::mir_to_ir::generate_ir_from_mir;
+use crate::mir_to_ir::{generate_ir_from_mir, generate_ir_from_mir_with_abi};
 use crate::normalizer::normalize_program;
 use crate::parser::Parser;
 use crate::semantic::SemanticAnalyzer;
@@ -191,6 +191,10 @@ pub struct ComparisonReport {
     pub new_semantic: (bool, usize),
     /// Evidence sections that drifted while the verdict axis agreed.
     pub evidence_drift: Vec<String>,
+    /// MIR validation errors from the legacy pipeline.
+    pub old_mir_errors: Vec<String>,
+    /// MIR validation errors from the arena pipeline.
+    pub new_mir_errors: Vec<String>,
     /// Set when the semantic split is an ownership error on the legacy side
     /// that the arena cannot answer because its ownership chain is NOT RUN.
     pub ownership_attribution: Option<String>,
@@ -547,7 +551,6 @@ fn run_old_pipeline(source: &str) -> PipelineSnapshot {
             "old_module",
             &mut semantic,
             &HashMap::new(),
-            &HashMap::new(),
         ) {
             Ok(ir) => (Some(ir), None),
             Err(e) => (None, Some(e)),
@@ -676,7 +679,6 @@ fn run_arena_pipeline(source: &str) -> PipelineSnapshot {
             &mir_functions,
             "arena_module",
             &mut sema,
-            &HashMap::new(),
             &HashMap::new(),
         ) {
             Ok(ir) => (Some(ir), None),
@@ -1012,6 +1014,8 @@ pub fn compare_pipelines(source: &str) -> ComparisonReport {
         new_semantic: (new.semantic_valid, new.semantic_errors.len()),
         evidence_drift,
         ownership_attribution,
+        old_mir_errors: old.mir_errors.clone(),
+        new_mir_errors: new.mir_errors.clone(),
         sections,
         diffs,
     }

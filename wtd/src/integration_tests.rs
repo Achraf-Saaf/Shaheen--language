@@ -195,7 +195,6 @@ fn test_constant_folding_integration() {
 
 // Helper functions to create test functions
 
-#[allow(dead_code)]
 fn create_simple_function() -> MirFunction {
     let mut mir = MirFunction::new();
     mir.name = Some("func1".to_string());
@@ -232,7 +231,6 @@ fn create_simple_function() -> MirFunction {
     mir
 }
 
-#[allow(dead_code)]
 fn create_function_with_constants() -> MirFunction {
     let mut mir = MirFunction::new();
     mir.name = Some("func_constants".to_string());
@@ -269,7 +267,6 @@ fn create_function_with_constants() -> MirFunction {
     mir
 }
 
-#[allow(dead_code)]
 fn create_function_with_escapes() -> MirFunction {
     let mut mir = MirFunction::new();
     mir.name = Some("func_escapes".to_string());
@@ -291,7 +288,6 @@ fn create_function_with_escapes() -> MirFunction {
     mir
 }
 
-#[allow(dead_code)]
 fn create_function_with_critical_edge() -> MirFunction {
     let mut mir = MirFunction::new();
     mir.name = Some("func_critical_edge".to_string());
@@ -323,7 +319,6 @@ fn create_function_with_critical_edge() -> MirFunction {
     mir
 }
 
-#[allow(dead_code)]
 fn create_function_with_moves() -> MirFunction {
     let mut mir = MirFunction::new();
     mir.name = Some("func_moves".to_string());
@@ -350,7 +345,6 @@ fn create_function_with_moves() -> MirFunction {
     mir
 }
 
-#[allow(dead_code)]
 fn create_function_with_phi() -> MirFunction {
     let mut mir = MirFunction::new();
     mir.name = Some("func_phi".to_string());
@@ -389,7 +383,6 @@ fn create_function_with_phi() -> MirFunction {
     mir
 }
 
-#[allow(dead_code)]
 fn create_function_with_dead_code() -> MirFunction {
     let mut mir = MirFunction::new();
     mir.name = Some("func_dead_code".to_string());
@@ -413,7 +406,6 @@ fn create_function_with_dead_code() -> MirFunction {
     mir
 }
 
-#[allow(dead_code)]
 fn create_function_with_expressions() -> MirFunction {
     let mut mir = MirFunction::new();
     mir.name = Some("func_expressions".to_string());
@@ -448,7 +440,7 @@ fn test_identity_stability_basic() {
     use crate::symbol_identity::CanonicalSymbolTable;
 
     // Build 1: Register symbols
-    let mut table1 = CanonicalSymbolTable::new();
+    let table1 = CanonicalSymbolTable::new();
     let id1 = table1.register(
         "دالة".to_string(),
         crate::symbol_identity::SymbolKind::Function,
@@ -461,7 +453,7 @@ fn test_identity_stability_basic() {
     );
 
     // Build 2: Re-register in same order
-    let mut table2 = CanonicalSymbolTable::new();
+    let table2 = CanonicalSymbolTable::new();
     let id1_again = table2.register(
         "دالة".to_string(),
         crate::symbol_identity::SymbolKind::Function,

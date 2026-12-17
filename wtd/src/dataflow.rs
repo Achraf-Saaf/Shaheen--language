@@ -144,7 +144,7 @@ impl PlaceNode {
         for key in keys {
             let left = self.children.get(&key).cloned();
             let right = other.children.get(&key).cloned();
-            let mut merged = match (left, right) {
+            let merged = match (left, right) {
                 (Some(l), Some(r)) => {
                     let mut m = l;
                     m.join(&r);
@@ -154,13 +154,13 @@ impl PlaceNode {
                     // Other side has no explicit child here → it inherits the
                     // other side's default at this point.
                     let mut m = l;
-                    let mut implicit = PlaceNode::new(other_default);
+                    let implicit = PlaceNode::new(other_default);
                     m.join(&implicit);
                     m
                 }
                 (None, Some(r)) => {
                     let mut m = r;
-                    let mut implicit = PlaceNode::new(self_default);
+                    let implicit = PlaceNode::new(self_default);
                     m.join(&implicit);
                     m
                 }
@@ -221,7 +221,7 @@ impl PlaceStateMap {
         for local in keys {
             let left = self.roots.get(&local).cloned();
             let right = other.roots.get(&local).cloned();
-            let mut merged = match (left, right) {
+            let merged = match (left, right) {
                 (Some(l), Some(r)) => {
                     let mut m = l;
                     m.join(&r);
@@ -337,7 +337,7 @@ impl BorrowNode {
         for key in keys {
             let left = self.children.get(&key).cloned();
             let right = other.children.get(&key).cloned();
-            let mut merged = match (left, right) {
+            let merged = match (left, right) {
                 (Some(l), Some(r)) => {
                     let mut m = l;
                     m.join(&r);
@@ -345,13 +345,13 @@ impl BorrowNode {
                 }
                 (Some(l), None) => {
                     let mut m = l;
-                    let mut implicit = BorrowNode::new(other_default);
+                    let implicit = BorrowNode::new(other_default);
                     m.join(&implicit);
                     m
                 }
                 (None, Some(r)) => {
                     let mut m = r;
-                    let mut implicit = BorrowNode::new(self_default);
+                    let implicit = BorrowNode::new(self_default);
                     m.join(&implicit);
                     m
                 }
@@ -410,7 +410,7 @@ impl BorrowStateMap {
         for local in keys {
             let left = self.roots.get(&local).cloned();
             let right = other.roots.get(&local).cloned();
-            let mut merged = match (left, right) {
+            let merged = match (left, right) {
                 (Some(l), Some(r)) => {
                     let mut m = l;
                     m.join(&r);

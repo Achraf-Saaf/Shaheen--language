@@ -2,7 +2,6 @@
 // Validates type system foundation before Phase 1 implementation
 
 use crate::semantic::ShahinType;
-use crate::semantic_arena::SemanticArena;
 use crate::symbol_identity::TypeId;
 
 /// Probe test result structure

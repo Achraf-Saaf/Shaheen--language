@@ -5,14 +5,16 @@
 // TypeTerm, solve via unification, verify substitutions. No strings.
 // ═══════════════════════════════════════════════════════════════════════
 
-use crate::semantic::ShahinType;
+use crate::type_inference::shahin_type_to_term;
+use crate::ShahinType;
+use crate::type_inference::TypeResolver;
 use crate::semantic_arena::SemanticArena;
-use crate::type_inference::{
-    build_std_trait_registry,
-    constraint_generator::shahin_type_to_term,
-    error::{ConstraintOrigin, PrimitiveType, TypeConstraint, TypeTerm, TypeVarKind},
-    ConstraintGenerator, ConstraintSolver, TraitAwareSolver, TypeResolver,
-};
+use crate::type_inference::TraitAwareSolver;
+use crate::type_inference::build_std_trait_registry;
+use crate::type_inference::ConstraintSolver;
+use crate::type_inference::ConstraintOrigin;
+use crate::type_inference::ConstraintGenerator;
+use crate::type_inference::error::{PrimitiveType, TypeTerm, TypeVarKind};
 
 fn num() -> TypeTerm {
     TypeTerm::Primitive(PrimitiveType::Number)

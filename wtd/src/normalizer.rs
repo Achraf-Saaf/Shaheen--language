@@ -271,7 +271,7 @@ fn merge_entry_prologue(program: Program) -> Program {
         };
     }
 
-    let prologue_text: String = prologue
+    let _prologue_text: String = prologue
         .iter()
         .map(|s| s.string())
         .collect::<Vec<_>>()

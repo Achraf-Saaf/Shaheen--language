@@ -681,7 +681,7 @@ impl Sym {
 fn arena_symbols(
     source: &str,
     sm: &SourceManager,
-    file_id: FileId,
+    _file_id: FileId,
     normalized: &crate::ast::Program,
 ) -> Vec<Sym> {
     let converter = Utf16Converter::new(source);
@@ -1166,7 +1166,7 @@ impl ArenaVisitor for SymbolCollector<'_> {
     fn visit_impl_declaration(
         &mut self,
         arena: &Arena<Node>,
-        id: NodeId,
+        _id: NodeId,
         type_name: NodeId,
         _trait_name: Option<NodeId>,
         _generics: &[NodeId],
@@ -1850,7 +1850,24 @@ fn identifier_completions(
     }
 
     items.sort_by(|a, b| a.sort_text.cmp(&b.sort_text));
-    items.truncate(MAX_ITEMS);
+    // MAX_ITEMS bounds the payload, not the language: the builtin/keyword/type
+    // tables are a fixed compiler-owned surface whose size is a constant, so a
+    // project with many user symbols must never push them out (measured:
+    // `نص` fell off the 200-item tail). Keep every table entry and spend the
+    // budget on source-derived symbols only.
+    if items.len() > MAX_ITEMS {
+        let mut user_kept = 0usize;
+        items.retain(|item| {
+            if is_table_kind(item.kind) {
+                true
+            } else if user_kept < MAX_ITEMS {
+                user_kept += 1;
+                true
+            } else {
+                false
+            }
+        });
+    }
     items
 }
 

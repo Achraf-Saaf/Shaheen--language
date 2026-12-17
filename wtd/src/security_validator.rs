@@ -5,7 +5,6 @@ use crate::error_model::{
     CompilerError, ErrorCollection, ErrorSeverity, ErrorSource, ErrorStage, RecoveryConfidence,
     RecoveryStrategy,
 };
-use std::collections::HashMap;
 
 pub struct SecurityValidator {
     violations: Vec<SecurityViolation>,

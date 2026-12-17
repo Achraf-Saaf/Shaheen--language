@@ -77,12 +77,12 @@ impl TypeResolver {
                 );
                 self.get_or_register_primitive_type(&type_key)
             }
-            ShahinType::Struct(name, fields) => {
+            ShahinType::Struct(name, _fields) => {
                 // Resolve struct types
                 let type_key = format!("Struct({})", name);
                 self.get_or_register_primitive_type(&type_key)
             }
-            ShahinType::Enum(name, variants) => {
+            ShahinType::Enum(name, _variants) => {
                 // Resolve enum types
                 let type_key = format!("Enum({})", name);
                 self.get_or_register_primitive_type(&type_key)

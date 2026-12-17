@@ -51,7 +51,6 @@ impl QamarMemoryManager {
     }
 
     /// Smart allocation - chooses between stack and heap
-    #[allow(dead_code)]
     pub fn smart_allocate(
         &mut self,
         name: &str,
@@ -102,7 +101,6 @@ impl QamarMemoryManager {
     }
 
     /// Allocate on the stack using alloca
-    #[allow(dead_code)]
     fn allocate_stack(
         &mut self,
         name: &str,
@@ -130,7 +128,6 @@ impl QamarMemoryManager {
     }
 
     /// Allocate on the heap using malloc
-    #[allow(dead_code)]
     fn allocate_heap(
         &mut self,
         name: &str,
@@ -154,7 +151,6 @@ impl QamarMemoryManager {
     }
 
     /// Helper to estimate type size in bytes
-    #[allow(dead_code)]
     pub fn get_type_size(&self, ty: &IrType) -> u64 {
         match ty {
             IrType::I1 => 1,
@@ -172,13 +168,11 @@ impl QamarMemoryManager {
         }
     }
 
-    #[allow(dead_code)]
     pub fn reset_stack(&mut self) {
         self.stack_size_used = 0;
     }
 
     /// Allocate from Arena (Advanced Allocation)
-    #[allow(dead_code)]
     fn allocate_from_arena(
         &mut self,
         name: &str,
@@ -211,7 +205,6 @@ impl QamarMemoryManager {
     }
 
     /// Allocate from Memory Pool (Advanced Allocation)
-    #[allow(dead_code)]
     fn allocate_from_pool(
         &mut self,
         name: &str,

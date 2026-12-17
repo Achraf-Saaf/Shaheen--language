@@ -44,10 +44,6 @@ fn classify_dead_code(file: &str, code: &str) -> (String, String) {
         );
     }
 
-    if code.contains("#[allow(dead_code)]") || code.contains("#[warn(unused)]") {
-        return ("Reserved".into(), "Remove annotation — either delete code or add #[allow(dead_code)] with justification comment".into());
-    }
-
     if code.contains("fn ") && (code.contains("is never used") || code.contains("never used")) {
         return (
             "Forgotten".into(),
@@ -107,7 +103,6 @@ fn scan_file(path: &Path, report: &mut DeadCodeReport) {
     while i < lines.len() {
         let trimmed = lines[i].trim();
 
-        // #[allow(dead_code)]
         if trimmed.contains("#[allow(dead_code)]") || trimmed.contains("#[warn(unused)]") {
             report.total_allow_dead_code += 1;
             let context = if i + 1 < lines.len() {

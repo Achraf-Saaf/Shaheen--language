@@ -10,7 +10,6 @@ use shahin::source_manager::FileId;
 struct Output {
     mir_names: Vec<String>,
     errors: Vec<String>,
-    cache_keys: Vec<String>,
 }
 
 fn compile(source: &str) -> Output {
@@ -36,11 +35,9 @@ fn compile(source: &str) -> Output {
         errors.push(d.message.clone());
     }
     let mir_names: Vec<String> = fns.iter().filter_map(|f| f.name.clone()).collect();
-    let cache_keys = a2m.instantiation_cache_keys();
     Output {
         mir_names,
         errors,
-        cache_keys,
     }
 }
 

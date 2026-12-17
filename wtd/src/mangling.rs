@@ -2,7 +2,7 @@
 // All new mangling logic MUST be added here, not in pipeline-specific files.
 // Both arena_to_mir.rs and ast_to_mir.rs should delegate to this module.
 
-use crate::const_eval::{ConstBinaryOp, ConstExpr, ConstValue};
+use crate::const_eval::{ConstExpr, ConstValue};
 use crate::semantic::ShahinType;
 use std::collections::HashMap;
 
@@ -218,6 +218,7 @@ fn mangle_const_value(value: &ConstValue) -> String {
 
 #[cfg(test)]
 mod tests {
+use crate::const_eval::ConstBinaryOp;
     use super::*;
 
     #[test]

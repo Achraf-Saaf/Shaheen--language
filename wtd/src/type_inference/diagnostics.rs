@@ -14,7 +14,7 @@
 
 use crate::ast::Span;
 use crate::diagnostic::{
-    error_codes, Diagnostic, DiagnosticCategory, ErrorCode, Label, LabelStyle, Severity,
+    Diagnostic, ErrorCode, Label, LabelStyle, Severity,
 };
 use crate::lsp::analysis::{ToolingDiagnostic, ToolingRange, ToolingRelatedInfo, ToolingSeverity};
 use crate::type_inference::error::{ConstraintOrigin, TypeError, TypeTerm};
@@ -425,7 +425,7 @@ impl TypeDiagnostic {
             })
             .collect();
 
-        let mut diag = ToolingDiagnostic {
+        let diag = ToolingDiagnostic {
             severity,
             message: self.message.clone(),
             range,
@@ -572,6 +572,7 @@ impl TypeDiagnostic {
 
 #[cfg(test)]
 mod tests {
+use crate::diagnostic::DiagnosticCategory;
     use super::*;
     use crate::type_inference::error::{ConstraintOrigin, PrimitiveType, TypeTerm};
 

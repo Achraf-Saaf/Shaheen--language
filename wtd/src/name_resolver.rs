@@ -243,7 +243,7 @@ mod tests {
     #[test]
     fn test_basic_resolution() {
         // This test verifies INV-MD28: basic identifier resolution
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let symbol_id = symbols.register("User".to_string(), SymbolKind::Type, None);
         let mut resolver = NameResolver::new(symbols);
 
@@ -259,7 +259,7 @@ mod tests {
     #[test]
     fn test_identifier_single_resolution() {
         // This test verifies INV-MD29: exactly one resolution result
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let symbol_id = symbols.register("Item".to_string(), SymbolKind::Type, None);
         let mut resolver = NameResolver::new(symbols);
 
@@ -339,7 +339,7 @@ mod tests {
     #[test]
     fn test_resolved_identifier_structure() {
         // This test verifies INV-MD28: ResolvedIdentifier uses SymbolId
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let symbol_id = symbols.register("Test".to_string(), SymbolKind::Type, None);
 
         let resolved = ResolvedIdentifier {

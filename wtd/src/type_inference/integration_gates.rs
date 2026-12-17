@@ -11,20 +11,14 @@
 //   I22     End-to-end (full program)
 // ═══════════════════════════════════════════════════════════════════════
 
+use crate::type_inference::PrimitiveType;
+use crate::type_inference::TypeTerm;
+use crate::type_inference::CanonicalFact;
+use crate::type_inference::extract_new_facts;
+use crate::type_inference::resolve_gen_result;
 use crate::ast_arena::Node;
-use crate::intern::{Arena, InternPool, NodeId, SpanId, SpanTable};
+use crate::intern::{Arena, InternPool, NodeId, SpanTable};
 use crate::type_inference::constraint_gen::ConstraintGen;
-use crate::type_inference::{
-    build_std_trait_registry,
-    constraint_generator::shahin_type_to_term,
-    error::{CompoundType, PrimitiveType, TypeTerm, TypeVarKind},
-    pipeline_bridge::{
-        compare_facts, extract_new_facts, normalize_type_str, resolve_gen_result,
-        resolve_with_solution, term_to_shahin_type, CanonicalFact, ComparisonReport,
-        DiffClassification,
-    },
-    ConstraintSolver, TraitAwareSolver,
-};
 
 // ── Helper: parse Shahin source into Arena AST ────────────────────────
 
@@ -90,10 +84,10 @@ fn i2_variable_inference_number() {
     let mut h = parse_source("متغير س = 5");
     let (result, solution) = run_engine(&mut h);
     let resolved = resolve_gen_result(&result, &solution);
-    let facts = extract_new_facts(&resolved);
+    let _facts = extract_new_facts(&resolved);
     // The variable "س" should be inferred as Number.
     // The function_sigs should be empty for a simple let binding.
-    assert!(resolved.function_sigs.is_empty() || resolved.function_sigs.len() >= 0);
+    assert!(resolved.function_sigs.is_empty() || resolved.function_sigs.len() > 0);
     // Verify solver succeeded — variable was inferred.
     assert!(solution.substitutions.len() > 0 || resolved.type_terms.len() > 0);
 }
@@ -101,14 +95,14 @@ fn i2_variable_inference_number() {
 #[test]
 fn i2_variable_inference_string() {
     let mut h = parse_source("متغير ص = \"مرحبا\"");
-    let (result, solution) = run_engine(&mut h);
+    let (_result, solution) = run_engine(&mut h);
     assert!(solution.success || solution.substitutions.len() > 0);
 }
 
 #[test]
 fn i2_variable_inference_boolean() {
     let mut h = parse_source("متغير م = صحيح");
-    let (result, solution) = run_engine(&mut h);
+    let (_result, solution) = run_engine(&mut h);
     assert!(solution.success || solution.substitutions.len() > 0);
 }
 
@@ -242,7 +236,7 @@ fn i7_trait_with_generic_bound() {
         }
     "#,
     );
-    let (result, solution) = run_engine_no_panic(&mut h);
+    let (_result, _solution) = run_engine_no_panic(&mut h);
     // Must not panic even with trait interactions.
     // Solution may succeed or fail depending on bound resolution.
 }
@@ -288,7 +282,7 @@ fn i9_arabic_identifiers() {
         متغير مفعل = صحيح
     "#,
     );
-    let (result, solution) = run_engine(&mut h);
+    let (_result, solution) = run_engine(&mut h);
     // All Arabic identifiers must be handled without error.
     assert!(solution.success || solution.substitutions.len() > 0);
 }
@@ -306,7 +300,7 @@ fn i10_type_mismatch_produces_error() {
         س + ص
     "#,
     );
-    let (result, solution) = run_engine_no_panic(&mut h);
+    let (_result, _solution) = run_engine_no_panic(&mut h);
     // Solver must not panic. It may produce an error (type mismatch).
     // Either way, the engine must handle it gracefully.
 }
@@ -322,7 +316,7 @@ fn i11_comparison_both_engines_on_simple_program() {
             رجع أ + ب
         }
     "#;
-    let mut h = parse_source(source);
+    let h = parse_source(source);
 
     // Run new engine
     let mut gen = ConstraintGen::new(&h.pool);
@@ -365,7 +359,7 @@ fn i15_dx_regression_smoke() {
     // This is a smoke test. Full DX regression is done by the dx test suite.
     // Here we verify the new engine does not interfere with basic parsing.
     let mut h = parse_source("متغير س = 42");
-    let (result, solution) = run_engine(&mut h);
+    let (_result, solution) = run_engine(&mut h);
     assert!(solution.success || solution.substitutions.len() > 0);
 }
 
@@ -376,14 +370,14 @@ fn i15_dx_regression_smoke() {
 #[test]
 fn i16_undefined_variable_no_panic() {
     let mut h = parse_source("اطبع(غير_معرف)");
-    let (_result, solution) = run_engine_no_panic(&mut h);
+    let (_result, _solution) = run_engine_no_panic(&mut h);
     // Must not panic — undefined variables get fresh inference vars.
 }
 
 #[test]
 fn i16_undefined_struct_literal_no_panic() {
     let mut h = parse_source("متغير ش = شيء_غير_معرف {}");
-    let (_result, solution) = run_engine_no_panic(&mut h);
+    let (_result, _solution) = run_engine_no_panic(&mut h);
     // Must not panic on unknown struct.
 }
 
@@ -400,7 +394,7 @@ fn i17_mismatched_type_produces_solver_error() {
         س == ص
     "#,
     );
-    let (_result, solution) = run_engine_no_panic(&mut h);
+    let (_result, _solution) = run_engine_no_panic(&mut h);
     // Solver should report a type mismatch error (or not panic).
     // Either outcome is acceptable — the engine handles it.
 }
@@ -418,7 +412,7 @@ fn i18_unsatisfied_trait_no_panic() {
         }
     "#,
     );
-    let (_result, solution) = run_engine_no_panic(&mut h);
+    let (_result, _solution) = run_engine_no_panic(&mut h);
     // Must not panic even with trait bounds.
 }
 

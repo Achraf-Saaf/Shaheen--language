@@ -47,7 +47,7 @@ use crate::runtime_abi::{RuntimeAbiRegistry, RuntimeAbiVerifier};
 use crate::semantic::ShahinType;
 
 use crate::semantic_arena::{
-    ArenaTypeKind, CanonicalFieldProjection, CanonicalOptResInfo, SemanticArena,
+    ArenaTypeKind, CanonicalOptResInfo, SemanticArena,
 };
 
 use std::collections::HashMap;
@@ -116,9 +116,6 @@ pub struct MirToIr<'a> {
     /// whose type has no deep-copy implementation). They are never dropped and
     /// cannot be installed into an owned destination.
     caller_borrow_locals: std::collections::HashSet<LocalId>,
-
-    /// Instantiated generic struct types (needed for field access)
-    instantiated_struct_types: HashMap<String, ShahinType>,
 
     /// Function return types for external function handling
     function_return_types: HashMap<String, ShahinType>,
@@ -229,8 +226,6 @@ impl<'a> MirToIr<'a> {
 
             caller_borrow_locals: std::collections::HashSet::new(),
 
-            instantiated_struct_types: HashMap::new(),
-
             function_return_types: HashMap::new(),
 
             runtime_abi_registry: Some(crate::runtime_abi::create_default_registry()),
@@ -298,10 +293,10 @@ impl<'a> MirToIr<'a> {
 
         use crate::typevar_audit;
 
-        let mut total_mir_typevars = 0;
+        let total_mir_typevars = 0;
 
         for func in functions {
-            for local in &func.locals {
+            for _local in &func.locals {
 
                 // Skip MIR audit for now - need to convert TypeId to ShahinType
 
@@ -467,7 +462,6 @@ impl<'a> MirToIr<'a> {
         self.local_types.clear();
         self.local_shahin_types.clear();
         self.param_locals.clear();
-        self.instantiated_struct_types.clear();
     }
 
     /// Add standard library function declarations
@@ -1578,6 +1572,14 @@ impl<'a> MirToIr<'a> {
     /// `ArenaTypeKind::Struct(sym, vec![])` for any bare struct name it meets.
     /// Accepting one would fabricate the aggregate `{ }`.
     fn struct_fields_of_type_id(&self, type_id: TypeId) -> Option<Vec<(String, ShahinType)>> {
+        // A reference/pointer to a struct carries the same field layout as
+        // the pointee: dereference one level so the TypeId authority can
+        // answer for `&T`/`*T` operands without a name-based fallback.
+        if let Some(ArenaTypeKind::Ref(inner, _) | ArenaTypeKind::Pointer(inner)) =
+            self.type_arena.lookup_type_by_id(type_id)
+        {
+            return self.struct_fields_of_type_id(*inner);
+        }
         let ArenaTypeKind::Struct(_, fields) = self.type_arena.lookup_type_by_id(type_id)? else {
             return None;
         };
@@ -1639,33 +1641,8 @@ impl<'a> MirToIr<'a> {
             }
         }
 
-        // 2/3. Name fallbacks, both spellings.
-        let normalized = struct_type.replace('\u{0647}', "\u{0629}");
-        for name in [struct_type, normalized.as_str()] {
-            if name.is_empty() {
-                continue;
-            }
-            for (inst_name, inst_ty) in &self.instantiated_struct_types {
-                if inst_name == name
-                    || Self::arabic_name_eq(inst_name, name)
-                    || inst_name.contains(name)
-                {
-                    if let ShahinType::Struct(_, fields) = inst_ty {
-                        if !fields.is_empty() {
-                            return Some(fields.clone());
-                        }
-                    }
-                }
-            }
-            if let Some(tid) = self.type_arena.lookup_type_id_by_name(name) {
-                if let Some(fields) = self.struct_fields_of_type_id(tid) {
-                    return Some(fields);
-                }
-            }
-        }
-
-        // 4. What the site itself knows about the value.
-        declared_fields.filter(|fields| !fields.is_empty())
+        // No fallback: layout must come from TypeId authority.
+        None
     }
 
     /// The field list of the struct an operand names, taken from the type this
@@ -3749,7 +3726,7 @@ impl<'a> MirToIr<'a> {
             .locals
             .iter()
             .enumerate()
-            .filter(|(idx, local)| *idx >= mir.param_count && local.name.is_none())
+            .filter(|(idx, _)| *idx >= mir.param_count)
             .map(|(idx, _)| idx)
             .collect();
         facts
@@ -5796,6 +5773,7 @@ impl<'a> MirToIr<'a> {
                                 .push(format!("  {} = zext i1 {} to i64", cast_reg, lhs_loaded));
                             lhs_loaded = cast_reg;
                             op_type = "i64".to_string();
+                            result_type = "i64".to_string();
                         } else if rhs_type == "i1" && wide == "i64" {
                             let cast_reg = format!("%{}", self.next_reg);
                             self.next_reg += 1;
@@ -5803,6 +5781,7 @@ impl<'a> MirToIr<'a> {
                                 .push(format!("  {} = zext i1 {} to i64", cast_reg, rhs_loaded));
                             rhs_loaded = cast_reg;
                             op_type = "i64".to_string();
+                            result_type = "i64".to_string();
                         }
                     }
 
@@ -6008,12 +5987,9 @@ impl<'a> MirToIr<'a> {
                 let store_val = if op_type != dest_type {
                     if op_type == "i1" && dest_type == "i64" {
                         let cast_reg = self.next_reg;
-
                         self.next_reg += 1;
-
                         self.ir_lines
                             .push(format!("  %{} = zext i1 {} to i64", cast_reg, result_reg));
-
                         format!("%{}", cast_reg)
                     } else if op_type == "i32" && dest_type == "i64" {
                         let cast_reg = self.next_reg;
@@ -6060,7 +6036,6 @@ impl<'a> MirToIr<'a> {
                         .resolve_shahin_type(*ty)
                         .map(|st| self.shahin_type_to_ir(&st))
                         .unwrap_or_else(|| self.operand_to_type(operand)),
-                    _ => self.operand_to_type(operand),
                 };
 
                 let is_local = val.starts_with('%')
@@ -6856,11 +6831,39 @@ impl<'a> MirToIr<'a> {
                                 .push(format!("  %{} = trunc i64 {} to i1", cast_reg, field_val));
                             (format!("%{}", cast_reg), "i1".to_string())
                         } else if field_val_type == "i1" && field_type == "i64" {
-                            let cast_reg = self.next_reg;
-                            self.next_reg += 1;
-                            self.ir_lines
-                                .push(format!("  %{} = zext i1 {} to i64", cast_reg, field_val));
-                            (format!("%{}", cast_reg), "i64".to_string())
+                            // The ShahinType may say i1, but boolean widening
+                            // (`and`/`or`/`xor` of mixed i1/i64) can leave the
+                            // actual IR value as i64. Detect that and skip the
+                            // zext to avoid "defined as i64 but expected i1".
+                            // Determine the actual IR type of field_val by scanning
+                            // the emitted IR for its definition.
+                            let mut actual_ty = String::new();
+                            if field_val.starts_with('%') {
+                                let needle = format!("{} =", field_val);
+                                for l in self.ir_lines.iter().rev() {
+                                    if l.contains(&needle) {
+                                        // parse "  %N = OP TYPE ..."
+                                        if let Some(eq) = l.find('=') {
+                                            let rest = l[eq + 1..].trim();
+                                            // first token is the opcode, second is type
+                                            let toks: Vec<&str> = rest.split_whitespace().collect();
+                                            if toks.len() >= 2 {
+                                                actual_ty = toks[1].to_string();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            let already_wide = actual_ty == "i64";
+                            if already_wide {
+                                (field_val.clone(), "i64".to_string())
+                            } else {
+                                let cast_reg = self.next_reg;
+                                self.next_reg += 1;
+                                self.ir_lines
+                                    .push(format!("  %{} = zext i1 {} to i64", cast_reg, field_val));
+                                (format!("%{}", cast_reg), "i64".to_string())
+                            }
                         } else if field_val_type == "i64" && field_type.ends_with('*') {
                             // `AO-LEGACY-OPTION-CTOR-IFLET-01`: a slot that is not
                             // carried by this constructor is zeroed with an integer
@@ -6908,7 +6911,7 @@ impl<'a> MirToIr<'a> {
             Rvalue::VirtualCall {
                 result_ty,
                 receiver,
-                vtable,
+                vtable: _,
                 method_index,
                 method_name: _,
                 args,
@@ -7068,7 +7071,7 @@ impl<'a> MirToIr<'a> {
     ) {
         let mut invalid = || {
             self.backend_error = Some(
-                "shahin_array_push_move requires a void call with Array(Number), a direct numeric Move source, and generated element size 8"
+                "shahin_array_push_move requires a void call with Array(Number or Str), a direct Move source of the same element type, and generated element size 8"
                     .to_string(),
             );
         };
@@ -7093,13 +7096,15 @@ impl<'a> MirToIr<'a> {
             invalid();
             return;
         };
-        if !matches!(
-            self.type_arena.type_id_to_shahin_type(*array_ty),
-            ShahinType::Array(element, _) if matches!(element.as_ref(), ShahinType::Number)
-        ) || !matches!(
-            self.type_arena.type_id_to_shahin_type(*source_ty),
-            ShahinType::Number
-        ) || !array_place.is_simple()
+        let array_elem = match self.type_arena.type_id_to_shahin_type(*array_ty) {
+            ShahinType::Array(element, _) => Some(element.as_ref().clone()),
+            _ => None,
+        };
+        let source_type = self.type_arena.type_id_to_shahin_type(*source_ty);
+        let supported = matches!(array_elem, Some(ShahinType::Number) | Some(ShahinType::Str));
+        if !supported
+            || array_elem.as_ref() != Some(&source_type)
+            || !array_place.is_simple()
             || !source_place.is_simple()
             || array_place.local() == source_place.local()
             || !matches!(&args[2], Operand::Constant(_, Constant::Int(8)))
@@ -9142,13 +9147,6 @@ impl<'a> MirToIr<'a> {
         self.type_arena.type_id_to_shahin_type_opt(ty)
     }
 
-    /// Fail the backend when a MIR local carries a `TypeId` that the semantic
-    /// arena cannot resolve. Off by default (legacy hosts build `SemanticArena`s
-    /// that do not own every local's type); set by `MirToIr::with_strict_abi`
-    /// where the arena is authoritative.
-    fn set_strict_abi(&mut self, strict: bool) {
-        self.require_resolved_local_types = strict;
-    }
 
     /// Fill `local_shahin_types` for every local of every function.
     ///
@@ -9262,23 +9260,6 @@ impl<'a> MirToIr<'a> {
             ShahinType::Struct(name, _) => {
                 // For structs, check if we have size info
 
-                if let Some(struct_info) = self.instantiated_struct_types.get(name) {
-                    if let ShahinType::Struct(_, fields) = struct_info {
-                        // Calculate max field alignment
-
-                        let mut max_align = 1u32;
-
-                        for (_, field_ty) in fields {
-                            let field_align = self.shahin_type_alignment(field_ty);
-
-                            if field_align > max_align {
-                                max_align = field_align;
-                            }
-                        }
-
-                        return max_align;
-                    }
-                }
 
                 8 // default
             }
@@ -9372,17 +9353,6 @@ impl<'a> MirToIr<'a> {
         self.ir_lines.push(format!("shift_ok_{}:", label_id));
     }
 
-    /// Convert unary operator to string
-
-    #[allow(dead_code)]
-
-    fn unary_op_to_string(&self, op: &UnaryOp) -> String {
-        match op {
-            UnaryOp::Not => "xor".to_string(),
-
-            UnaryOp::Neg => "sub".to_string(),
-        }
-    }
 }
 
 /// Generate IR from MIR functions
@@ -9398,12 +9368,9 @@ pub fn generate_ir_from_mir(
 
     type_arena: &mut SemanticArena,
 
-    instantiated_struct_types: &HashMap<String, ShahinType>,
-
     function_return_types: &HashMap<String, ShahinType>,
 ) -> Result<String, String> {
     let mut converter = MirToIr::new(module_name, &*type_arena);
-    converter.instantiated_struct_types = instantiated_struct_types.clone();
     converter.function_return_types = function_return_types.clone();
     converter.generate_ir(functions)
 }
@@ -9417,16 +9384,12 @@ pub fn generate_ir_from_mir_with_abi(
 
     type_arena: &mut SemanticArena,
 
-    instantiated_struct_types: &HashMap<String, ShahinType>,
-
     function_return_types: &HashMap<String, ShahinType>,
 
     abi_registry: &RuntimeAbiRegistry,
 ) -> Result<String, String> {
     let mut converter =
         MirToIr::new(module_name, &*type_arena).with_runtime_abi_registry(abi_registry);
-
-    converter.instantiated_struct_types = instantiated_struct_types.clone();
 
     converter.function_return_types = function_return_types.clone();
 

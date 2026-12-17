@@ -13,7 +13,7 @@ use crate::ownership::{
     AccessKind, BorrowKind, Location, OwnershipSnapshot, ParamOwnership, Place,
 };
 use crate::ownership_context::{OwnershipContext, OwnershipDiagnostic};
-use crate::type_properties::{TypeProperties, TypePropertyMap};
+use crate::type_properties::TypePropertyMap;
 use std::collections::{HashMap, HashSet};
 
 /// The ownership analysis pass.
@@ -152,13 +152,6 @@ impl OwnershipPass {
     /// argument is a read of caller memory — ADR-OWNERSHIP-ARGUMENT-TRANSFER-01).
     pub fn set_ownership_signatures(&mut self, signatures: HashMap<SymbolId, Vec<ParamOwnership>>) {
         self.ownership_signatures = Some(signatures);
-    }
-
-    /// A2.3: Look up TypeProperties for a NodeId.
-    #[allow(dead_code)]
-    fn props_for_node(&self, node: NodeId) -> TypeProperties {
-        let type_id = self.type_id_for(node);
-        self.type_props.get(type_id)
     }
 
     fn type_id_for(&self, node: NodeId) -> usize {
@@ -2056,7 +2049,6 @@ impl ArenaVisitor for OwnershipPass {
 mod tests {
     use super::*;
     use crate::intern::InternPool;
-    use crate::type_properties::TypeProperties;
 
     /// Build a pass with one declared variable `س` (local_id 0) already in scope.
     fn pass_with_variable(
@@ -2078,7 +2070,7 @@ mod tests {
             SpanId(0),
             false,
             "س",
-            TypeProperties::copy_type(),
+            crate::type_properties::TypeProperties::copy_type(),
         );
         pass.scope_declare(name, decl);
     }
@@ -2234,7 +2226,7 @@ mod tests {
             SpanId(0),
             false,
             "م",
-            TypeProperties::copy_type(),
+            crate::type_properties::TypeProperties::copy_type(),
         );
         pass.scope_declare(idx_name, idx_decl);
 
@@ -2325,7 +2317,7 @@ mod tests {
 
     #[test]
     fn ownership_place_lowering_unknown_identifier() {
-        let mut pass = OwnershipPass::new();
+        let pass = OwnershipPass::new();
         let mut arena = Arena::new();
         let mut pool = InternPool::new();
 

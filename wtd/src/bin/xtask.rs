@@ -21,7 +21,6 @@ struct Finding {
     line: usize,
     finding_type: FindingType,
     pattern: String,
-    context: String,
     reason: String,
 }
 
@@ -539,7 +538,6 @@ fn scan_file(file_path: &str, findings: &mut Vec<Finding>) {
                         line: line_num + 1,
                         finding_type: actual_finding_type,
                         pattern: pattern.to_string(),
-                        context: line.trim().to_string(),
                         reason: reason.to_string(),
                     });
                 }
@@ -617,7 +615,6 @@ fn scan_file_for_typevars(file_path: &str, findings: &mut Vec<Finding>) {
                         line: line_num + 1,
                         finding_type: actual_finding_type,
                         pattern: pattern.to_string(),
-                        context: line.trim().to_string(),
                         reason: reason.to_string(),
                     });
                 }

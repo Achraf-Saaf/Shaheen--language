@@ -465,7 +465,7 @@ pub fn test_compile(source: &str) -> Result<(), String> {
                 &analyzer.get_structs_snapshot(),
                 &analyzer.get_enums_snapshot(),
                 &analyzer.get_required_instantiations_snapshot(),
-                &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
                 &mut semantic,
             )
         };
@@ -493,7 +493,6 @@ pub fn test_compile(source: &str) -> Result<(), String> {
             &mir_functions,
             "fuzz_module",
             &mut semantic,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         );
 
@@ -519,7 +518,6 @@ pub fn test_compile(source: &str) -> Result<(), String> {
                     &arena_mir_functions,
                     "arena_fuzz_module",
                     &mut sema,
-                    &HashMap::new(),
                     &HashMap::new(),
                 );
             }

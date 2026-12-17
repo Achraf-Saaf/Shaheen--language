@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn test_module_import() {
         // This test verifies module import resolution
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let module_graph = ModuleGraph::new();
 
         // Register a module
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn test_function_import() {
         // This test verifies function import resolution
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let module_graph = ModuleGraph::new();
 
         // Register a function
@@ -233,8 +233,8 @@ mod tests {
     #[test]
     fn test_identity_stability() {
         // This test verifies that file changes don't affect identity
-        let mut symbols1 = CanonicalSymbolTable::new();
-        let mut symbols2 = CanonicalSymbolTable::new();
+        let symbols1 = CanonicalSymbolTable::new();
+        let symbols2 = CanonicalSymbolTable::new();
         let module_graph = ModuleGraph::new();
 
         // Register same symbol in both tables
@@ -257,7 +257,7 @@ mod tests {
     #[test]
     fn test_import_order_independence() {
         // This test verifies INV-MD27: import order doesn't affect resolution
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let module_graph = ModuleGraph::new();
 
         // Register symbols
@@ -285,7 +285,7 @@ mod tests {
     #[test]
     fn test_duplicate_import() {
         // This test verifies that duplicate imports resolve to same identity
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let module_graph = ModuleGraph::new();
 
         let _ = symbols.register("add".to_string(), SymbolKind::Function, None);
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn test_import_cycle_already_handled() {
         // This test verifies that import resolver relies on module graph for cycle detection
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let mut module_graph = ModuleGraph::new();
 
         // Create a cycle in the module graph
@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn test_resolved_import_structure() {
         // This test verifies INV-MD25: resolved imports use canonical identities
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let module_graph = ModuleGraph::new();
 
         let _ = symbols.register("utils".to_string(), SymbolKind::Module, None);

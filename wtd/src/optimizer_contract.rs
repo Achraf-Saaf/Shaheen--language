@@ -44,7 +44,14 @@ pub fn classify_rvalue_side_effect(rvalue: &crate::mir::Rvalue) -> SideEffect {
         Rvalue::Use(..) | Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) | Rvalue::Cast(..) => {
             SideEffect::Pure
         }
-        Rvalue::FieldAccess { .. } | Rvalue::StructConstruct { .. } => SideEffect::Pure,
+        Rvalue::FieldAccess { .. } => SideEffect::Pure,
+        Rvalue::StructConstruct { fields, .. } => {
+            if fields.iter().any(|(_, op)| matches!(op, Operand::Move(..))) {
+                SideEffect::Move
+            } else {
+                SideEffect::Pure
+            }
+        }
         Rvalue::Dereference(..) => SideEffect::Read,
         Rvalue::Borrow(..) => SideEffect::Borrow,
         Rvalue::VirtualCall { .. } => SideEffect::Write,

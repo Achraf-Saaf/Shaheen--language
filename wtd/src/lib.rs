@@ -209,6 +209,7 @@ pub mod ssa; // SSA Construction and Destruction
 
 pub mod interprocedural; // Interprocedural Analysis
 
+#[cfg(test)]
 pub mod integration_tests; // Integration tests for MIR components
 
 pub mod arena_to_mir;
@@ -486,7 +487,7 @@ mod tests {
 
     use crate::ast_to_mir::generate_mir_from_program;
 
-    use crate::mir_to_ir::generate_ir_from_mir;
+    use crate::mir_to_ir::{generate_ir_from_mir, generate_ir_from_mir_with_abi};
 
     #[test]
 
@@ -963,7 +964,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1040,7 +1040,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1113,7 +1112,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1172,7 +1170,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1233,7 +1230,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1290,7 +1286,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1367,7 +1362,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1509,7 +1503,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1584,7 +1577,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut arena,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1670,7 +1662,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut arena,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1740,7 +1731,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -1807,7 +1797,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut arena,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -2180,7 +2169,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -2251,7 +2239,6 @@ mod tests {
             &mir_functions,
             "test_module",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -2983,7 +2970,6 @@ mod tests {
             &mir_functions,
             "test_calculator",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -3367,7 +3353,6 @@ mod tests {
             &mir_functions,
             "test_text_processor",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -4024,51 +4009,6 @@ mod tests {
             semantic_errors
         );
         return;
-
-        let all_programs: Vec<&Program> = vec![&program];
-
-        let mut mir_sema = crate::semantic_arena::SemanticArena::new();
-        let (mir_functions, mir_errors) = generate_mir_from_program(
-            &all_programs,
-            &analyzer.get_structs_snapshot(),
-            &analyzer.get_enums_snapshot(),
-            &analyzer.get_required_instantiations_snapshot(),
-            &analyzer.get_instantiated_struct_types_snapshot(),
-            &mut mir_sema,
-        );
-
-        assert!(mir_errors.is_empty(), "????? MIR: {:?}", mir_errors);
-
-        assert!(!mir_functions.is_empty(), "??? ????? كامل MIR");
-
-        let ir = generate_ir_from_mir(
-            &mir_functions,
-            "test_array_multi",
-            &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
-            &analyzer.get_function_return_types_snapshot(),
-        )
-        .expect("IR generation failed");
-
-        assert!(
-            ir.contains("shahin_array_new"),
-            "??? ?? ????? IR ??? ??????? shahin_array_new"
-        );
-
-        assert!(
-            ir.contains("shahin_array_set"),
-            "??? ?? ????? IR ??? ??????? shahin_array_set"
-        );
-
-        assert!(
-            ir.contains("shahin_array_get"),
-            "??? ?? ????? IR ??? ??????? shahin_array_get"
-        );
-
-        assert!(
-            ir.contains("shahin_array_length"),
-            "??? ?? ????? IR ??? ??????? shahin_array_length"
-        );
     }
 
     #[test]
@@ -4142,7 +4082,6 @@ mod tests {
             &mir_functions,
             "test_array",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -4223,7 +4162,6 @@ mod tests {
             &mir_functions,
             "test_match_pipe",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -4301,7 +4239,6 @@ mod tests {
             &mir_functions,
             "test_match_fat_arrow",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -4377,7 +4314,6 @@ mod tests {
             &mir_functions,
             "test_match_default",
             &mut mir_sema,
-            &analyzer.get_instantiated_struct_types_snapshot(),
             &analyzer.get_function_return_types_snapshot(),
         )
         .expect("IR generation failed");
@@ -4748,9 +4684,9 @@ fn test_compile_parser_sha() {
     );
 }
 
+#[cfg(test)]
 /// Extern declarations needed by lexer.sha (from stdlib)
 
-#[allow(dead_code)]
 
 const LEXER_EXTERN_HEADER: &str = r#"
 
@@ -4772,13 +4708,14 @@ const LEXER_EXTERN_HEADER: &str = r#"
 
 "#;
 
+#[cfg(test)]
+#[cfg(test)]
 /// Strip import lines (??????) from Shahin source code.
 
 /// Import statements are used for file-based compilation;
 
 /// for in-memory combined assembly we include all files inline.
 
-#[allow(dead_code)]
 
 fn strip_imports(source: &str) -> String {
     source
@@ -4835,9 +4772,13 @@ fn test_compiler_lexer_sha_mir() {
 
     assert!(parse_errors.is_empty(), "parser errors: {:?}", parse_errors);
 
-    let mut analyzer = SemanticAnalyzer::with_stdlib(stdlib_header);
+    let mut analyzer = SemanticAnalyzer::with_stdlib(stdlib_header.clone());
 
-    analyzer.analyze(&program);
+    let mut mir_sema = crate::semantic_arena::SemanticArena::new();
+    mir_sema.set_stdlib_prelude(&stdlib_header);
+    mir_sema.set_pool(crate::intern::InternPool::new());
+
+    analyzer.analyze_with_arena(&program, &mut mir_sema);
 
     let semantic_errors = analyzer.errors();
 
@@ -4845,10 +4786,13 @@ fn test_compiler_lexer_sha_mir() {
 
     let total = program.statements.len();
 
-    let mut log = format!("Total statements: {}\n", total);
+    let mut log = format!("Total statements: {}
+", total);
 
     for (idx, err) in semantic_errors.iter().enumerate() {
-        let entry = format!("\n=== Error {}: ({}) ===\n", idx + 1, err);
+        let entry = format!("
+=== Error {}: ({}) ===
+", idx + 1, err);
 
         log.push_str(&entry);
     }
@@ -4868,22 +4812,26 @@ fn test_compiler_lexer_sha_mir() {
 
     let all_programs: Vec<&Program> = vec![&program];
 
-    let mut mir_sema = crate::semantic_arena::SemanticArena::new();
+    let structs_view: std::collections::HashMap<
+        String,
+        Vec<(String, crate::semantic::ShahinType)>,
+    > = mir_sema.iter_structs_legacy().into_iter().collect();
 
-    let mut pool = crate::intern::InternPool::new();
-
-    mir_sema.set_pool(pool);
+    let enums_view: std::collections::HashMap<
+        String,
+        Vec<crate::semantic::EnumVariantInfo>,
+    > = mir_sema.iter_enums_legacy().into_iter().collect();
 
     let (mir_functions, mir_errors) = crate::ast_to_mir::generate_mir_from_program(
         &all_programs,
-        &analyzer.get_structs_snapshot(),
-        &analyzer.get_enums_snapshot(),
+        &structs_view,
+        &enums_view,
         &analyzer.get_required_instantiations_snapshot(),
-        &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         &mut mir_sema,
     );
 
-    pool = mir_sema.take_pool();
+    mir_sema.take_pool();
 
     assert!(mir_errors.is_empty(), "MIR errors: {:?}", mir_errors);
 
@@ -4939,7 +4887,7 @@ fn test_compiler_self_host_pipeline() {
         &analyzer.get_structs_snapshot(),
         &analyzer.get_enums_snapshot(),
         &analyzer.get_required_instantiations_snapshot(),
-        &analyzer.get_instantiated_struct_types_snapshot(),
+            &analyzer.get_instantiated_struct_types_snapshot(),
         &mut mir_sema,
     );
 

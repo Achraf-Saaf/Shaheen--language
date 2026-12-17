@@ -1,4 +1,6 @@
-use crate::semantic::{ShahinType, TraitInfo, TraitMethodInfo};
+use crate::semantic::{ShahinType, TraitMethodInfo};
+#[cfg(test)]
+use crate::semantic::TraitInfo;
 use crate::symbol_function_registry::FunctionId;
 use crate::symbol_identity::TraitId;
 use crate::trait_checker::normalize_arabic_name;
@@ -263,6 +265,7 @@ fn resolve_super_trait_associated_type_name_canonical(
 
 #[cfg(test)]
 mod tests {
+use crate::semantic::TraitInfo;
     use super::*;
     use crate::trait_checker::detect_trait_cycle;
 

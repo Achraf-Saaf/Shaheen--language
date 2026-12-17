@@ -2196,7 +2196,7 @@ fn simplify_copies_in_rvalue(
 fn simplify_operand_const(
     operand: &mut Operand,
     const_map: &std::collections::HashMap<LocalId, Constant>,
-    ty: TypeId,
+    _ty: TypeId,
     changes: &mut usize,
 ) {
     if let Operand::Copy(op_ty, Place::Local { local, .. }) = operand {
@@ -4116,7 +4116,7 @@ mod tests {
         assert!(c > 0);
         match &blocks[0].terminator {
             Terminator::Goto(target) => assert_eq!(*target, 2, "true should go to first target"),
-            other => panic!("expected Goto after folding bool SwitchInt"),
+            _other => panic!("expected Goto after folding bool SwitchInt"),
         }
     }
 

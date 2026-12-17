@@ -13,17 +13,15 @@
 
 use crate::ast_arena::Node;
 use crate::intern::{Arena, InternPool, NodeId};
-use crate::semantic_arena::{ArenaTypeKind, SemanticArena};
+use crate::semantic_arena::SemanticArena;
 use crate::type_inference::constraint_gen::ConstraintGen;
 use crate::type_inference::constraint_gen::GenResult;
-use crate::type_inference::constraint_solver::{ConstraintSolver, Solution};
+use crate::type_inference::constraint_solver::Solution;
 use crate::type_inference::error::TypeError;
 use crate::type_inference::pipeline_bridge::{
     compare_facts, extract_new_facts, resolve_gen_result, CanonicalFact, ComparisonReport,
     DiffClassification, ResolvedResult,
 };
-use crate::type_inference::trait_aware_solver::TraitAwareSolver;
-use crate::type_inference::trait_registry::build_std_trait_registry;
 
 /// Result of the shadow run of the new Type Engine.
 #[derive(Debug, Clone)]
@@ -136,7 +134,7 @@ pub fn extract_old_facts(
 
     // Named types (structs, enums)
     for (sym, type_id) in &sema.named_types {
-        let name = sema.pool().get(*sym).to_string();
+        let _name = sema.pool().get(*sym).to_string();
         let shahin_ty = sema.type_id_to_shahin_type(*type_id);
 
         match &shahin_ty {

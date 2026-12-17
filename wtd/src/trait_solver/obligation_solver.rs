@@ -2,7 +2,7 @@
 // Solves trait obligations from type inference
 
 use crate::trait_solver::error::{
-    ObligationOrigin, Solution, TraitError, TraitGoal, TraitObligation,
+    Solution, TraitError, TraitGoal, TraitObligation,
 };
 use std::collections::HashMap;
 
@@ -101,8 +101,8 @@ impl ObligationSolver {
         }
 
         // Trait not implemented
-        let solutionSolution = Solution::unsatisfied();
-        self.cache.insert(key, solutionSolution.clone());
+        let solution = Solution::unsatisfied();
+        self.cache.insert(key, solution.clone());
 
         Err(TraitError::TraitNotImplemented {
             type_name: goal.self_type.clone(),
@@ -152,6 +152,7 @@ impl Default for ObligationSolver {
 
 #[cfg(test)]
 mod tests {
+use crate::trait_solver::ObligationOrigin;
     use super::*;
 
     #[test]

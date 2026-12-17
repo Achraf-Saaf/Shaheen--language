@@ -156,10 +156,7 @@ mod tests {
     use crate::mir::MirFunction;
 
     #[derive(Debug, Clone)]
-    #[allow(dead_code)]
-    struct MemorySSA {
-        version: usize,
-    }
+    struct MemorySSA {}
 
     struct MemorySSAAnalysis {
         name: String,
@@ -174,7 +171,7 @@ mod tests {
         }
 
         fn analyze(&mut self, _func: &MirFunction) -> Box<dyn Any + Send> {
-            Box::new(MemorySSA { version: 1 })
+            Box::new(MemorySSA {})
         }
 
         fn dependencies(&self) -> Vec<TypeId> {

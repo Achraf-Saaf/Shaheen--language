@@ -3390,7 +3390,14 @@ impl<'a> AstToMir<'a> {
                         ));
                         self.scope_dropped.insert(local_id);
                     }
-                    b.push_instruction(Instruction::StorageDead(local_id));
+                    // StorageDead ends once per block: a later function-level
+                    // sweep must not append a duplicate for the same local.
+                    let already_dead_here = b.instructions.iter().any(|instruction| {
+                        matches!(instruction, Instruction::StorageDead(dead) if *dead == local_id)
+                    });
+                    if !already_dead_here {
+                        b.push_instruction(Instruction::StorageDead(local_id));
+                    }
                 }
             }
         }
@@ -3532,7 +3539,7 @@ impl<'a> AstToMir<'a> {
                 block
             }
         } else if let Some(switch_stmt) = any.downcast_ref::<SwitchStatement>() {
-            self.lower_switch_statement(switch_stmt, mir, block)
+            self.lower_switch_statement(switch_stmt, mir, block).1
         } else {
             // Other statement types - skip for now
             block
@@ -4098,8 +4105,8 @@ impl<'a> AstToMir<'a> {
         let ref_place = Place::local_only(ref_local);
 
         let mut borrow_place = base_place;
-        if let Place::Local { projection, .. } = &mut borrow_place {
-            projection.push(Projection::Index(index_local));
+        match &mut borrow_place {
+            Place::Local { projection, .. } => projection.push(Projection::Index(index_local)),
         }
 
         let kind = if mutable {
@@ -5356,6 +5363,9 @@ impl<'a> AstToMir<'a> {
         if let Some(if_expr) = any.downcast_ref::<IfExpression>() {
             return self.lower_if_expression(if_expr, mir, block);
         }
+        if let Some(cond_expr) = any.downcast_ref::<ConditionalExpression>() {
+            return self.lower_conditional_expression(cond_expr, mir, block);
+        }
         if let Some(if_let_expr) = any.downcast_ref::<IfLetExpression>() {
             return self.lower_if_let_expression(if_let_expr, mir, block);
         }
@@ -5381,21 +5391,37 @@ impl<'a> AstToMir<'a> {
             ); // Repeat returns void/0
         }
         if let Some(loop_expr) = any.downcast_ref::<LoopExpression>() {
-            // `LoopExpression` only exists after `normalizer::normalize_program`
-            // (it rewrites `طالما` into a `LoopKind::While` loop). Production
-            // analyzes the normalized AST but LOWERS the parser's AST, where the
-            // loop is a `WhileExpression`. Silently ignoring this node would
-            // erase the loop body from the MIR — a silent miscompile — so a
-            // normalized AST that reaches this lowering fails loudly instead.
-            self.emit_diagnostic(
-                "normalized LoopExpression reached the legacy AST→MIR lowering; \
-                 lower the parser AST (WhileExpression) instead"
-                    .to_string(),
-            );
-            return (
-                Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
-                block,
-            );
+            // `LoopExpression` exists after `normalizer::normalize_program`.
+            // The legacy lowering handles it by converting to the equivalent
+            // `WhileExpression` / `RepeatExpression` and lowering that.
+            match &loop_expr.kind {
+                LoopKind::While(cond) => {
+                    let while_expr = WhileExpression {
+                        token: loop_expr.token.clone(),
+                        condition: cond.clone(),
+                        body: loop_expr.body.clone(),
+                        span: loop_expr.span,
+                    };
+                    let new_block = self.lower_while_expression(&while_expr, mir, block);
+                    return (
+                        Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
+                        new_block,
+                    );
+                }
+                LoopKind::Repeat(count) => {
+                    let repeat_expr = RepeatExpression {
+                        token: loop_expr.token.clone(),
+                        count: count.clone(),
+                        body: loop_expr.body.clone(),
+                        span: loop_expr.span,
+                    };
+                    let new_block = self.lower_repeat_expression(&repeat_expr, mir, block);
+                    return (
+                        Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
+                        new_block,
+                    );
+                }
+            }
         }
         if let Some(match_expr) = any.downcast_ref::<MatchExpression>() {
             return self.lower_match_expression(match_expr, mir, block);
@@ -6237,16 +6263,39 @@ impl<'a> AstToMir<'a> {
         for param in &closure.parameters {
             let local_id = self.next_local_id;
             self.next_local_id += 1;
-            self.define_var(param.value.clone(), local_id);
+            self.define_var(param.name.value.clone(), local_id);
 
-            // Add local for parameter (use Number as default type)
-            let param_type = self.semantic.number_type();
-            closure_mir.add_local(param_type, Mutability::Immutable, Some(param.value.clone()));
+            // Resolve the declared parameter type (default to Number when omitted).
+            let param_raw_type = if let Some(ty_id) = &param.param_type {
+                self.resolve_type_identifier(ty_id)
+            } else {
+                ShahinType::Number
+            };
+            let param_type = self.intern_type(
+                self.specialize_type(param_raw_type, &std::collections::HashMap::new()),
+            );
+            closure_mir.add_local(param_type, Mutability::Immutable, Some(param.name.value.clone()));
         }
 
         // Lower the closure body
         let (return_value, end_block) =
             self.lower_block_statement(&closure.body, &mut closure_mir, entry);
+
+        // A closure body yields a value only when its last statement is a
+        // trailing expression or an `ارجع` with a value. A body that ends in a
+        // declaration (or any other statement) stays Void, even though
+        // `lower_block_statement` reports a synthetic 0 for it.
+        let body_ends_in_expression = match &closure.body {
+            BlockStatement { statements, .. } => statements
+                .last()
+                .map(|s| {
+                    s.as_any()
+                        .downcast_ref::<ExpressionStatement>()
+                        .is_some()
+                })
+                .unwrap_or(false),
+            _ => true,
+        };
 
         // If the last block doesn't have a proper return, add one with the return value
         if let Some(b) = closure_mir.blocks.get(end_block) {
@@ -6254,9 +6303,13 @@ impl<'a> AstToMir<'a> {
                 Terminator::Unreachable => {
                     // No return was generated, use the return value from the last expression
                     if let Some(b) = closure_mir.blocks.get_mut(end_block) {
-                        b.terminator = Terminator::Return {
-                            value: Some(return_value),
-                        };
+                        if body_ends_in_expression {
+                            b.terminator = Terminator::Return {
+                                value: Some(return_value),
+                            };
+                        } else {
+                            b.terminator = Terminator::Return { value: None };
+                        }
                     }
                 }
                 _ => {
@@ -6795,24 +6848,24 @@ impl<'a> AstToMir<'a> {
         // مدينة.اسم`, local 3). No fact is fabricated: the record mirrors the
         // carrier's own consumption of the temporary.
 
+        let result_ty = if place.local() < mir.locals.len() {
+            mir.locals[place.local()].ty
+        } else {
+            self.semantic.number_type()
+        };
+
         // Generate struct construction using the new Rvalue::StructConstruct
         // Use the specialized struct name for correct IR generation
         if let Some(b) = mir.blocks.get_mut(current_block) {
             b.push_instruction(Instruction::Assign(
                 place.clone(),
                 Rvalue::StructConstruct {
-                    result_ty: self.semantic.number_type(),
+                    result_ty,
                     struct_type: specialized_struct_name,
                     fields: field_values,
                 },
             ));
         }
-
-        let result_ty = if place.local() < mir.locals.len() {
-            mir.locals[place.local()].ty
-        } else {
-            self.semantic.number_type()
-        };
         (Operand::Copy(result_ty, place), current_block)
     }
 
@@ -6848,7 +6901,7 @@ impl<'a> AstToMir<'a> {
                         }
 
                         // Handle Struct type
-                        if let ShahinType::Struct(struct_name, fields) = &ty {
+                        if let ShahinType::Struct(_struct_name, fields) = &ty {
                             for (name, field_ty) in fields {
                                 if name == field_name {
                                     return field_ty.clone();
@@ -7101,8 +7154,8 @@ impl<'a> AstToMir<'a> {
                     .position(|(n, _)| n == &field_name.replace('\u{0647}', "\u{0629}"))
             })?;
         let field_ty = self.intern_type(fields[field_idx].1.clone());
-        if let Place::Local { projection, .. } = &mut place {
-            projection.push(Projection::Field(field_idx as u32));
+        match &mut place {
+            Place::Local { projection, .. } => projection.push(Projection::Field(field_idx as u32)),
         }
         Some((place, field_ty))
     }
@@ -7436,15 +7489,24 @@ impl<'a> AstToMir<'a> {
             }
         }
 
-        // Auto-dereference if the object is a reference
+        // Auto-dereference if the object is a reference. Materialise the
+        // dereference into a fresh temp only when the pointee type is
+        // cloneable (deep-copyable): Str, struct of cloneable leaves, array
+        // of cloneable elements, or a primitive. For non-cloneable owned types
+        // (enum, optional, builtin container) the backend cannot copy the
+        // pointee, so we keep `object_op` as the reference/pointer and let
+        // the FieldAccess rvalue address the field directly through it.
         while let Some(inner_ty) = self.get_reference_inner_type(&object_op, mir) {
+            if !self.pointee_cloneable(&inner_ty) {
+                break;
+            }
             let deref_local = self.next_local_id;
             self.next_local_id += 1;
             let type_id = self.intern_type(inner_ty.clone());
             mir.add_local(type_id, Mutability::Immutable, None);
             let deref_place = Place::local_only(deref_local);
-
-            if let Operand::Copy(_, p) | Operand::Move(_, p) = object_op {
+            if let Operand::Copy(_, p) | Operand::Move(_, p) = &object_op {
+                let p = p.clone();
                 if let Some(b) = mir.blocks.get_mut(current_block) {
                     b.push_instruction(Instruction::Assign(
                         deref_place.clone(),
@@ -7453,7 +7515,7 @@ impl<'a> AstToMir<'a> {
                 }
                 object_op = Operand::Copy(type_id, deref_place);
             } else {
-                break; // Should not happen for references
+                break;
             }
         }
 
@@ -7474,8 +7536,6 @@ impl<'a> AstToMir<'a> {
                 self.get_field_type_from_expr(field_expr.object.as_ref(), &field_name, mir)
             });
         let _field_needs_drop = self.type_needs_drop(&field_type);
-
-        // Debug: print the field type
 
         // Create a new local for the field access result
         let local_id = self.next_local_id;
@@ -7535,11 +7595,15 @@ impl<'a> AstToMir<'a> {
         switch_stmt: &SwitchStatement,
         mir: &mut MirFunction,
         block: BlockId,
-    ) -> BlockId {
+    ) -> (Operand, BlockId) {
         let (disc_op, after_disc_block) =
             self.lower_expression(switch_stmt.discriminant.as_ref(), mir, block);
         let merge_block = mir.add_block();
+
+        // Lower all arms first so their yielded operands can inform the result
+        // local's type instead of hardcoding Number.
         let mut targets = Vec::new();
+        let mut arm_infos: Vec<(i64, BlockId, Operand, BlockId)> = Vec::new();
         for arm in &switch_stmt.arms {
             let arm_block = mir.add_block();
             let value = if let Some(int_lit) =
@@ -7553,12 +7617,38 @@ impl<'a> AstToMir<'a> {
                 0i64
             };
             targets.push((value, arm_block));
-            let (_, arm_end) = self.lower_block_statement(&arm.body, mir, arm_block);
-            if let Some(b) = mir.blocks.get_mut(arm_end) {
+            let (arm_op, arm_end) = self.lower_block_statement(&arm.body, mir, arm_block);
+            arm_infos.push((value, arm_block, arm_op, arm_end));
+        }
+        let default_block = mir.add_block();
+        let mut default_op: Option<Operand> = None;
+        let mut default_end = default_block;
+        if let Some(default) = &switch_stmt.default {
+            let (op, end) = self.lower_block_statement(default, mir, default_block);
+            default_op = Some(op);
+            default_end = end;
+        }
+
+        let result_type = arm_infos
+            .first()
+            .and_then(|(_, _, op, _)| self.operand_shahin_type(op))
+            .or_else(|| default_op.as_ref().and_then(|op| self.operand_shahin_type(op)))
+            .map(|s| self.intern_type(s))
+            .unwrap_or_else(|| self.semantic.number_type());
+        let result_local = self.next_local_id;
+        self.next_local_id += 1;
+        mir.add_local(result_type, Mutability::Mutable, None);
+        let result_place = Place::local_only(result_local);
+
+        for (_, _, arm_op, arm_end) in &arm_infos {
+            if let Some(b) = mir.blocks.get_mut(*arm_end) {
+                b.push_instruction(Instruction::Assign(
+                    result_place.clone(),
+                    Rvalue::Use(result_type, arm_op.clone()),
+                ));
                 b.terminator = Terminator::Goto(merge_block);
             }
         }
-        let default_block = mir.add_block();
         if let Some(b) = mir.blocks.get_mut(after_disc_block) {
             b.terminator = Terminator::SwitchInt {
                 discr: disc_op,
@@ -7567,16 +7657,29 @@ impl<'a> AstToMir<'a> {
             };
         }
         if let Some(default) = &switch_stmt.default {
-            let (_, default_end) = self.lower_block_statement(default, mir, default_block);
-            if let Some(b) = mir.blocks.get_mut(default_end) {
-                b.terminator = Terminator::Goto(merge_block);
+            let _ = default;
+            if let Some(op) = default_op {
+                if let Some(b) = mir.blocks.get_mut(default_end) {
+                    b.push_instruction(Instruction::Assign(
+                        result_place.clone(),
+                        Rvalue::Use(result_type, op),
+                    ));
+                    b.terminator = Terminator::Goto(merge_block);
+                }
             }
         } else {
             if let Some(b) = mir.blocks.get_mut(default_block) {
+                b.push_instruction(Instruction::Assign(
+                    result_place.clone(),
+                    Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Int(0))),
+                ));
                 b.terminator = Terminator::Unreachable;
             }
         }
-        merge_block
+        (
+            Operand::Copy(result_type, result_place),
+            merge_block,
+        )
     }
 
     /// Re-anchor a branch arm's carrier move record to the instruction that
@@ -7614,6 +7717,219 @@ impl<'a> AstToMir<'a> {
         {
             record.location.statement = statement;
             record.terminal = false;
+        }
+    }
+
+    /// The normalizer rewrites `إذا` into a `ConditionalExpression`. Rebuild
+    /// the equivalent `IfExpression` tree so the legacy lowering reuses its
+    /// existing branch lowering instead of silently dropping the branch.
+    fn lower_conditional_expression(
+        &mut self,
+        cond_expr: &ConditionalExpression,
+        mir: &mut MirFunction,
+        block: BlockId,
+    ) -> (Operand, BlockId) {
+        if let Some(if_expr) = Self::conditional_to_if(cond_expr) {
+            return self.lower_if_expression(&if_expr, mir, block);
+        }
+        if let Some(if_let) = Self::conditional_to_if_let(cond_expr) {
+            return self.lower_if_let_expression(&if_let, mir, block);
+        }
+        if let Some(match_expr) = Self::conditional_to_match(cond_expr) {
+            return self.lower_match_expression(&match_expr, mir, block);
+        }
+        if let Some(switch_stmt) = Self::conditional_to_switch(cond_expr) {
+            return self.lower_switch_statement(&switch_stmt, mir, block);
+        }
+        use crate::diagnostic::{error_codes, DiagnosticBuilder};
+        let diagnostic = DiagnosticBuilder::new(
+            error_codes::MIR_INVALID_BLOCK,
+            "AO-LEGACY-CONDITIONAL-UNSUPPORTED-01: normalized ConditionalExpression form is not supported by the legacy lowering — lowering is closed and no artifact is produced".to_string(),
+        )
+        .with_note(
+            "The normalized conditional must be a pure Condition chain, one IfLet branch, a Pattern match with a discriminant, or a SwitchValue switch with a discriminant.",
+        )
+        .build();
+        self.diagnostics.emit_fatal(diagnostic);
+        (
+            Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
+            block,
+        )
+    }
+
+    fn conditional_to_if_let(cond_expr: &ConditionalExpression) -> Option<IfLetExpression> {
+        if cond_expr.discriminant.is_some() || cond_expr.branches.len() != 1 {
+            return None;
+        }
+        let branch = cond_expr.branches.first()?;
+        let ConditionalBranchKind::IfLet(pattern, initializer) = &branch.kind else {
+            return None;
+        };
+        let consequence = Self::conditional_consequence_to_block(
+            branch.consequence.as_ref(),
+            &cond_expr.token,
+            cond_expr.span,
+        );
+        let alternative = cond_expr.default.as_ref().map(|def| {
+            Self::conditional_expr_to_statement(def.as_ref(), &cond_expr.token, cond_expr.span)
+        });
+        Some(IfLetExpression {
+            token: cond_expr.token.clone(),
+            pattern: pattern.clone(),
+            initializer: initializer.clone_box(),
+            consequence,
+            alternative,
+            span: cond_expr.span,
+        })
+    }
+
+    fn conditional_to_match(cond_expr: &ConditionalExpression) -> Option<MatchExpression> {
+        let discriminant = cond_expr.discriminant.as_ref()?;
+        if cond_expr.branches.is_empty() {
+            return None;
+        }
+        let mut arms = Vec::with_capacity(cond_expr.branches.len());
+        for branch in &cond_expr.branches {
+            let ConditionalBranchKind::Pattern(pattern) = &branch.kind else {
+                return None;
+            };
+            arms.push(MatchArm {
+                pattern: pattern.clone(),
+                consequence: branch.consequence.clone_box(),
+                span: cond_expr.span,
+            });
+        }
+        Some(MatchExpression {
+            token: cond_expr.token.clone(),
+            expression: discriminant.clone_box(),
+            arms,
+            span: cond_expr.span,
+        })
+    }
+
+    fn conditional_to_switch(cond_expr: &ConditionalExpression) -> Option<SwitchStatement> {
+        let discriminant = cond_expr.discriminant.as_ref()?;
+        if cond_expr.branches.is_empty() {
+            return None;
+        }
+        let mut arms = Vec::with_capacity(cond_expr.branches.len());
+        for branch in &cond_expr.branches {
+            let ConditionalBranchKind::SwitchValue(value) = &branch.kind else {
+                return None;
+            };
+            let body = Self::conditional_consequence_to_block(
+                branch.consequence.as_ref(),
+                &cond_expr.token,
+                cond_expr.span,
+            );
+            arms.push(SwitchArm {
+                value: value.clone_box(),
+                body,
+                span: cond_expr.span,
+            });
+        }
+        let default = cond_expr.default.as_ref().map(|def| {
+            Self::conditional_consequence_to_block(def.as_ref(), &cond_expr.token, cond_expr.span)
+        });
+        Some(SwitchStatement {
+            token: cond_expr.token.clone(),
+            discriminant: discriminant.clone_box(),
+            arms,
+            default,
+            span: cond_expr.span,
+        })
+    }
+
+    fn conditional_expr_to_statement(
+        expr: &dyn Expression,
+        token: &Token,
+        span: SourceSpan,
+    ) -> Box<dyn Statement> {
+        if let Some(block_expr) = expr.as_any().downcast_ref::<BlockExpression>() {
+            Box::new(block_expr.block.clone())
+        } else {
+            Box::new(ExpressionStatement {
+                span,
+                token: token.clone(),
+                expression: Some(expr.clone_box()),
+            })
+        }
+    }
+
+    fn conditional_to_if(cond_expr: &ConditionalExpression) -> Option<IfExpression> {
+        if cond_expr.discriminant.is_some() || cond_expr.branches.is_empty() {
+            return None;
+        }
+        Self::conditional_branches_to_if(
+            &cond_expr.branches,
+            cond_expr.default.as_deref(),
+            cond_expr.token.clone(),
+            cond_expr.span,
+        )
+    }
+
+    fn conditional_branches_to_if(
+        branches: &[ConditionalBranch],
+        default: Option<&dyn Expression>,
+        token: Token,
+        span: SourceSpan,
+    ) -> Option<IfExpression> {
+        let first = branches.first()?;
+        let condition = match &first.kind {
+            ConditionalBranchKind::Condition(condition) => condition.clone(),
+            _ => return None,
+        };
+        let consequence =
+            Self::conditional_consequence_to_block(first.consequence.as_ref(), &token, span);
+        let alternative: Option<Box<dyn Statement>> = if branches.len() > 1 {
+            let nested =
+                Self::conditional_branches_to_if(&branches[1..], default, token.clone(), span)?;
+            Some(Box::new(ExpressionStatement {
+                span,
+                token: token.clone(),
+                expression: Some(Box::new(nested)),
+            }))
+        } else if let Some(def) = default {
+            if let Some(nested_cond) = def.as_any().downcast_ref::<ConditionalExpression>() {
+                let nested = Self::conditional_to_if(nested_cond)?;
+                Some(Box::new(ExpressionStatement {
+                    span,
+                    token: token.clone(),
+                    expression: Some(Box::new(nested)),
+                }))
+            } else {
+                Some(Box::new(Self::conditional_consequence_to_block(
+                    def, &token, span,
+                )))
+            }
+        } else {
+            None
+        };
+        Some(IfExpression {
+            token,
+            condition,
+            consequence,
+            alternative,
+            span,
+        })
+    }
+
+    fn conditional_consequence_to_block(
+        expr: &dyn Expression,
+        fallback_token: &Token,
+        span: SourceSpan,
+    ) -> BlockStatement {
+        if let Some(block_expr) = expr.as_any().downcast_ref::<BlockExpression>() {
+            return block_expr.block.clone();
+        }
+        BlockStatement {
+            span,
+            token: fallback_token.clone(),
+            statements: vec![Box::new(ExpressionStatement {
+                span,
+                token: fallback_token.clone(),
+                expression: Some(expr.clone_box()),
+            })],
         }
     }
 
@@ -8697,7 +9013,15 @@ impl<'a> AstToMir<'a> {
         }
         self.define_var(binding, payload_local);
 
-        let (_, then_end) = self.lower_block_statement(&if_let_expr.consequence, mir, then_block);
+        let (then_op, then_end) = self.lower_block_statement(&if_let_expr.consequence, mir, then_block);
+        let result_type = self
+            .operand_shahin_type(&then_op)
+            .map(|s| self.intern_type(s))
+            .unwrap_or_else(|| self.semantic.number_type());
+        let result_local = self.next_local_id;
+        self.next_local_id += 1;
+        mir.add_local(result_type, Mutability::Mutable, None);
+        let result_place = Place::local_only(result_local);
         let then_terminated = self.last_block_terminated;
         let moved_after_then = self.definitely_moved_locals.clone();
         if !then_terminated {
@@ -8714,6 +9038,10 @@ impl<'a> AstToMir<'a> {
                 self.scope_dropped.insert(payload_local);
             }
             if let Some(b) = mir.blocks.get_mut(then_end) {
+                b.push_instruction(Instruction::Assign(
+                    result_place.clone(),
+                    Rvalue::Use(result_type, then_op),
+                ));
                 b.terminator = Terminator::Goto(merge_block);
             }
         }
@@ -8722,9 +9050,11 @@ impl<'a> AstToMir<'a> {
         // ---- قسم `والا` (أو السقوط المباشر إلى الدمج) ----
         self.definitely_moved_locals = moved_before_iflet.clone();
         let else_terminated = if let Some(alt) = &if_let_expr.alternative {
+            let mut else_op = Operand::Constant(result_type, Constant::Int(0));
             let (_, else_end, terminated) =
                 if let Some(block_stmt) = alt.as_any().downcast_ref::<BlockStatement>() {
-                    let (_, end) = self.lower_block_statement(block_stmt, mir, else_block);
+                    let (op, end) = self.lower_block_statement(block_stmt, mir, else_block);
+                    else_op = op;
                     ((), end, self.last_block_terminated)
                 } else {
                     let end = self.lower_statement(alt.as_ref(), mir, else_block);
@@ -8732,12 +9062,20 @@ impl<'a> AstToMir<'a> {
                 };
             if !terminated {
                 if let Some(b) = mir.blocks.get_mut(else_end) {
+                    b.push_instruction(Instruction::Assign(
+                        result_place.clone(),
+                        Rvalue::Use(result_type, else_op),
+                    ));
                     b.terminator = Terminator::Goto(merge_block);
                 }
             }
             terminated
         } else {
             if let Some(b) = mir.blocks.get_mut(else_block) {
+                b.push_instruction(Instruction::Assign(
+                    result_place.clone(),
+                    Rvalue::Use(result_type, Operand::Constant(result_type, Constant::Int(0))),
+                ));
                 b.terminator = Terminator::Goto(merge_block);
             }
             false
@@ -8757,7 +9095,7 @@ impl<'a> AstToMir<'a> {
         // A fallthrough expression: it continues at the merge block.
         self.last_block_terminated = false;
         (
-            Operand::Constant(self.semantic.number_type(), Constant::Int(0)),
+            Operand::Copy(result_type, result_place),
             merge_block,
         )
     }
@@ -9277,8 +9615,8 @@ impl<'a> AstToMir<'a> {
             let (field_idx, field_ty) =
                 self.struct_field_of_operand_type(object_ty, &field.field.value)?;
             let mut place = place;
-            if let Place::Local { projection, .. } = &mut place {
-                projection.push(Projection::Field(field_idx));
+            match &mut place {
+                Place::Local { projection, .. } => projection.push(Projection::Field(field_idx)),
             }
             return Some((
                 block,
@@ -9310,8 +9648,8 @@ impl<'a> AstToMir<'a> {
                 ty,
                 mut origin,
             } => {
-                if let Place::Local { projection, .. } = &mut place {
-                    projection.push(Projection::Deref);
+                match &mut place {
+                    Place::Local { projection, .. } => projection.push(Projection::Deref),
                 }
                 // SRP-01 Option A: a dereference folded into an element-handle
                 // destination is outside the shadow slice. The record stays
@@ -9502,8 +9840,8 @@ impl<'a> AstToMir<'a> {
                     self.record_deref_store_fact(deref_expr.expression.as_ref(), mir, block);
                     let (right_op, b2) = self.lower_expression(infix.right.as_ref(), mir, block);
                     let mut dest_place = dest_place;
-                    if let Place::Local { projection, .. } = &mut dest_place {
-                        projection.push(Projection::Deref);
+                    match &mut dest_place {
+                        Place::Local { projection, .. } => projection.push(Projection::Deref),
                     }
                     if let Some(b) = mir.blocks.get_mut(b2) {
                         b.push_instruction(Instruction::Assign(
@@ -9525,8 +9863,8 @@ impl<'a> AstToMir<'a> {
                         let (right_op, b2) =
                             self.lower_expression(infix.right.as_ref(), mir, block);
                         let mut dest_place = dest_place;
-                        if let Place::Local { projection, .. } = &mut dest_place {
-                            projection.push(Projection::Deref);
+                        match &mut dest_place {
+                            Place::Local { projection, .. } => projection.push(Projection::Deref),
                         }
                         if let Some(b) = mir.blocks.get_mut(b2) {
                             b.push_instruction(Instruction::Assign(
@@ -10309,7 +10647,7 @@ impl<'a> AstToMir<'a> {
 
                     // Build a mapping from type parameter names to concrete types
                     // The order matters: first type param -> first concrete type, etc.
-                    for (i, param_name) in type_param_names.iter().enumerate() {
+                    for (i, _param_name) in type_param_names.iter().enumerate() {
                         if i < concrete_types.len() {
                             // Set the type mapping for this parameter
                             // Use both ID-based and name-based mapping for reliability
@@ -11504,6 +11842,20 @@ impl<'a> AstToMir<'a> {
         None
     }
 
+    /// Whether a pointee type can be deep-copied into an independent owner
+    /// (Str via strdup, struct field-by-field, array element-by-element,
+    /// or a primitive that needs no drop). Mirrors `type_deep_cloneable` in
+    /// `mir_to_ir`.
+    fn pointee_cloneable(&self, ty: &ShahinType) -> bool {
+        match ty {
+            ShahinType::Str => true,
+            ShahinType::Struct(_, fields) => {
+                fields.iter().all(|(_, f_ty)| self.pointee_cloneable(f_ty))
+            }
+            _ => !self.type_needs_drop(ty),
+        }
+    }
+
     /// Check if a local variable needs to be dropped
     fn needs_drop(&self, local_id: LocalId, mir: &MirFunction) -> bool {
         if local_id >= mir.locals.len() {
@@ -11722,7 +12074,18 @@ impl<'a> AstToMir<'a> {
                     }
                 }
                 if !self.moved_locals.contains(&local_id) {
-                    b.push_instruction(Instruction::StorageDead(local_id));
+                    // A scope-exit sweep may already have ended this local's
+                    // storage in the SAME block (the top-level body scope ends
+                    // in this block). Emitting it twice pins a duplicated
+                    // `StorageDead(2), StorageDead(2)` shape in the MIR
+                    // goldens and the parity-v2 observation; storage ends
+                    // once per block.
+                    let already_dead_here = b.instructions.iter().any(|instruction| {
+                        matches!(instruction, Instruction::StorageDead(dead) if *dead == local_id)
+                    });
+                    if !already_dead_here {
+                        b.push_instruction(Instruction::StorageDead(local_id));
+                    }
                 }
             }
         }
@@ -12368,6 +12731,7 @@ pub fn get_c_runtime_name(name: &str) -> String {
     }
 }
 
+#[deprecated(note = "legacy MIR route; use the arena route (arena_to_mir) as the authority")]
 pub fn generate_mir_from_program(
     programs: &[&Program],
     struct_defs: &HashMap<String, Vec<(String, ShahinType)>>,
@@ -12594,26 +12958,27 @@ mod tests {
         assert_eq!(branch, 1, "the loop condition must branch to the body");
     }
 
-    /// A NORMALIZED `LoopExpression` reaching the legacy lowering must be
-    /// refused loudly: silently skipping it would drop the whole loop body.
-    /// Production analyzes the normalized AST but lowers the parser AST.
+    /// A NORMALIZED `LoopExpression` reaching the legacy lowering is now
+    /// handled directly: the loop body survives lowering.
     #[test]
-    fn test_normalized_loop_expression_is_refused_not_dropped() {
+    fn test_normalized_loop_expression_is_lowered() {
         let program =
             parse_program_for_test("دالة الرئيسيه() { متغير س = 0 طالما س < 3 { س = س + 1 } }");
         let normalized = crate::normalizer::normalize_program(&program);
         let mut semantic = SemanticArena::new();
         let mut converter = AstToMir::new(&mut semantic);
-        let _ = converter.generate_mir(&normalized);
+        let mir = converter.generate_mir(&normalized);
         assert!(
-            converter
-                .diagnostics
-                .diagnostics()
-                .iter()
-                .any(|d| d.message.contains("normalized LoopExpression")),
-            "a normalized loop must produce a diagnostic, got {:?}",
-            converter.diagnostics.diagnostics()
+            !mir.is_empty(),
+            "a normalized loop must produce MIR, got none"
         );
+        let func = &mir[0];
+        let switch_count = func
+            .blocks
+            .iter()
+            .filter(|b| matches!(b.terminator, Terminator::SwitchInt { .. }))
+            .count();
+        assert_eq!(switch_count, 1, "the loop condition must branch to the body");
     }
 
     /// The lexer folds identifiers (`أ|إ|آ→ا`, `ة→ه`, `ى→ي`), so a call site
@@ -13225,7 +13590,7 @@ fn is_entry_function_name(name: &str) -> bool {
     )
 }
 
-fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
+pub fn builtin_runtime_name_exact(name: &str) -> Option<&'static str> {
     match name {
         n if is_entry_function_name(n) => Some("shahin_main"),
         "اطبع_عدد" => Some("print_i64"),

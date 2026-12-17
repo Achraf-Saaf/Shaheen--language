@@ -149,9 +149,15 @@ fn resolve_toolchain(
             if accept(&p) {
                 return Some(p);
             }
-            // An explicit-but-invalid setting is reported by the caller; do not
-            // silently substitute a different toolchain.
-            return None;
+            // A stale env var (pointing to a non-existent or invalid path) is
+            // cleared: fall through to auto-detection instead of failing.
+            if !p.exists() {
+                // Stale path; ignore and auto-detect below.
+            } else {
+                // An explicit-but-invalid setting is reported by the caller; do not
+                // silently substitute a different toolchain.
+                return None;
+            }
         }
     }
     let mut roots: Vec<PathBuf> = Vec::new();

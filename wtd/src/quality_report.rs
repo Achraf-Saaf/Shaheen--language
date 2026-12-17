@@ -162,7 +162,6 @@ fn scan_file(path: &Path, report: &mut QualityReport) {
             });
         }
 
-        // #[allow(dead_code)] or #[warn(unused)] markers
         if trimmed.contains("#[allow(dead_code)]") || trimmed.contains("#[warn(unused)]") {
             report.total_dead_code += 1;
             report.details.dead_code.push(IssueItem {

@@ -947,6 +947,10 @@ pub fn is_numeric_move_append(name: &str) -> bool {
     crate::trait_checker::normalize_arabic_name(name).replace('أ', "ا") == "مصفوفة_اضف_نقل"
 }
 
+pub fn is_string_push(name: &str) -> bool {
+    crate::trait_checker::normalize_arabic_name(name).replace('أ', "ا") == "مصفوفة_اضف_نص"
+}
+
 /// B32: `مصفوفة_رتب` and `مصفوفة_ابحث` compare raw integer element slots, so
 /// they are defined for `مصفوفة<عدد>` only. `عكس` and `دور` permute slots and
 /// keep every element type. Centralised so both analyzers classify the pair

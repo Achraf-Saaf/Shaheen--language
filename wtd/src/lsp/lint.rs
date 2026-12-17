@@ -93,8 +93,8 @@ fn analyze_inner(source: &str, uri: &str) -> Vec<ToolingDiagnostic> {
             let code = parser
                 .diagnostics()
                 .get(i)
-                .map(|d| d.code)
-                .unwrap_or("E-SYNTAX");
+                .map(|d| d.code.to_string())
+                .unwrap_or_else(|| "E-SYNTAX".to_string());
             diags.push(
                 ToolingDiagnostic::error(msg.clone())
                     .with_range(range)

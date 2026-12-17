@@ -4,8 +4,10 @@
 //! Each test compiles Shahin code that exercises a specific critical or high-risk
 //! interaction and records it.
 
+#[cfg(test)]
 use crate::interaction_coverage::{Feature, InteractionCoverageTracker};
 
+#[cfg(test)]
 fn record_interaction(a: Feature, b: Feature) {
     let mut tracker = InteractionCoverageTracker::new();
     tracker.record_interaction(a, b);

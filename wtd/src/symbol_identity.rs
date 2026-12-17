@@ -533,7 +533,7 @@ mod tests {
 
     #[test]
     fn test_symbol_identity_uniqueness() {
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
 
         // Register same symbol twice
         let id1 = table.register("List".to_string(), SymbolKind::Type, None);
@@ -545,7 +545,7 @@ mod tests {
 
     #[test]
     fn test_symbol_identity_different_packages() {
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
 
         // Register packages
         let pkg_a = table.register("packageA".to_string(), SymbolKind::Package, None);
@@ -561,8 +561,8 @@ mod tests {
 
     #[test]
     fn test_deterministic_allocation() {
-        let mut table1 = CanonicalSymbolTable::new();
-        let mut table2 = CanonicalSymbolTable::new();
+        let table1 = CanonicalSymbolTable::new();
+        let table2 = CanonicalSymbolTable::new();
 
         // Register in same order to verify deterministic behavior
         let id1_a = table1.register("List".to_string(), SymbolKind::Type, None);
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn test_lookup_by_key() {
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
 
         let pkg = table.register("std".to_string(), SymbolKind::Package, None);
         let list_id = table.register("List".to_string(), SymbolKind::Type, Some(pkg));
@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn test_parent_child_relationship() {
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
 
         let pkg = table.register("std".to_string(), SymbolKind::Package, None);
         let module = table.register("collections".to_string(), SymbolKind::Module, Some(pkg));
@@ -616,7 +616,7 @@ mod tests {
 
     #[test]
     fn test_trait_registration() {
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
 
         // Register a trait
         let trait_id1 = table.register_trait("قابل_للطباعة".to_string());
@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn test_trait_lookup() {
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
 
         let trait_id = table.register_trait("قابل_للوصف".to_string());
 
@@ -643,7 +643,7 @@ mod tests {
 
     #[test]
     fn test_trait_identity_independent_from_symbols() {
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
 
         // Register a trait
         let trait_id = table.register_trait("قابل_للوصف".to_string());
@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn test_trait_symbol_identity_consistency() {
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
 
         // Register a trait
         let trait_id = table.register_trait("قابل_للعرض".to_string());
@@ -678,7 +678,7 @@ mod tests {
     fn test_reserved_constant_identity_support() {
         // 4.2C/C1: a constant gets a canonical ConstantId that wraps a
         // SymbolKind::Constant symbol at the top level.
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
         let cid = table.register_constant("الحد_الأقصى".to_string());
         let sid = cid.to_symbol_id();
         assert_eq!(table.get(sid).unwrap().kind, SymbolKind::Constant);
@@ -690,7 +690,7 @@ mod tests {
     #[test]
     fn test_reserved_constant_identity_idempotent() {
         // INV-MD9: same constant name maps to the same ConstantId.
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
         let c1 = table.register_constant("الحد_الأقصى".to_string());
         let c2 = table.register_constant("الحد_الأقصى".to_string());
         assert_eq!(c1, c2, "same constant name must map to same ConstantId");
@@ -703,7 +703,7 @@ mod tests {
     #[test]
     fn test_function_identity_idempotent() {
         // I11.0.5 Phase 4.3: same function name maps to the same FunctionId.
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
         let f1 = table.register_function("اطبع".to_string());
         let f2 = table.register_function("اطبع".to_string());
         assert_eq!(f1, f2, "same function name must map to same FunctionId");
@@ -716,7 +716,7 @@ mod tests {
     #[test]
     fn test_function_lookup() {
         // I11.0.5 Phase 4.3: verify function lookup by name.
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
         let func_id = table.register_function("دالة".to_string());
 
         // Lookup should find the function
@@ -731,7 +731,7 @@ mod tests {
     #[test]
     fn test_function_identity_independent_from_symbols() {
         // I11.0.5 Phase 4.3: FunctionId is independent from other symbol kinds.
-        let mut table = CanonicalSymbolTable::new();
+        let table = CanonicalSymbolTable::new();
 
         // Register a function
         let func_id = table.register_function("قائمة".to_string());

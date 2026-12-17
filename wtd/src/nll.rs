@@ -472,81 +472,6 @@ impl NllAnalyzer {
         }
     }
 
-    #[allow(dead_code)]
-    fn track_rvalue_last_uses(
-        &mut self,
-        rvalue: &Rvalue,
-        loc: Location,
-        live: &mut HashSet<LocalId>,
-    ) {
-        match rvalue {
-            Rvalue::Use(_, op) | Rvalue::UnaryOp(_, _, op) | Rvalue::Cast(_, op, _) => {
-                self.track_operand_last_uses(op, loc, live);
-            }
-            Rvalue::BinaryOp(_, _, lhs, rhs) => {
-                self.track_operand_last_uses(lhs, loc, live);
-                self.track_operand_last_uses(rhs, loc, live);
-            }
-            Rvalue::Borrow(_, _, place) => {
-                let id = place.local();
-                self.update_last_use(id, loc);
-                live.insert(id);
-            }
-            Rvalue::FieldAccess {
-                result_ty: _,
-                object,
-                ..
-            } => {
-                self.track_operand_last_uses(object, loc, live);
-            }
-            Rvalue::StructConstruct {
-                result_ty: _,
-                fields,
-                ..
-            } => {
-                for (_, op) in fields {
-                    self.track_operand_last_uses(op, loc, live);
-                }
-            }
-            Rvalue::Dereference(_, place) => {
-                // Dereference reads from the place
-                let id = place.local();
-                self.update_last_use(id, loc);
-                live.insert(id);
-            }
-            Rvalue::VirtualCall {
-                receiver,
-                vtable,
-                args,
-                ..
-            } => {
-                let id = receiver.local();
-                self.update_last_use(id, loc);
-                live.insert(id);
-                let vtable_id = vtable.local();
-                self.update_last_use(vtable_id, loc);
-                live.insert(vtable_id);
-                for arg in args {
-                    self.track_operand_last_uses(arg, loc, live);
-                }
-            }
-        }
-    }
-
-    #[allow(dead_code)]
-    fn track_operand_last_uses(
-        &mut self,
-        op: &Operand,
-        loc: Location,
-        live: &mut HashSet<LocalId>,
-    ) {
-        if let Operand::Copy(_, place) | Operand::Move(_, place) = op {
-            let id = place.local();
-            self.update_last_use(id, loc);
-            live.insert(id);
-        }
-    }
-
     /// Update the last use location for a local
     fn update_last_use(&mut self, local: LocalId, location: Location) {
         if let Some(existing) = self.last_use.get(&local) {
@@ -1611,39 +1536,6 @@ pub fn validate_ownership(mir: &MirFunction) -> Vec<String> {
 /// - i64, i32, f32, f64 (primitives)
 /// - bool, char, byte (small primitives)
 /// - References and raw pointers (non-owning; spec 04_ownership.md §3.6)
-/// E3.3: Uses SemanticArena instead of TypeContext.
-fn needs_drop_dbg(ty: &TypeId, semantic: &crate::semantic_arena::SemanticArena) -> String {
-    let sh = semantic.type_id_to_shahin_type_opt(*ty);
-    let reg = match &sh {
-        Some(crate::semantic::ShahinType::Struct(name, _)) => {
-            format!("{:?}", semantic.lookup_struct_legacy(name.as_str()))
-        }
-        _ => "-".to_string(),
-    };
-    format!(
-        "ty={} shahin={:?} reg={} needs={}\n",
-        ty.0,
-        sh,
-        reg,
-        needs_drop(ty, semantic)
-    )
-}
-
-/// True when an anonymous `Str` compiler temporary hands its allocation to a
-/// named string binding through a shallow whole-place `Copy`. The call wrote
-/// the fresh allocation into the temporary and the binding now owns it; a
-/// scheduled drop of the temporary would free the allocation out from under the
-/// owner (use-after-free, and a double free across a loop back-edge). AST
-/// lowering already marks the temporary consumed for its own scope sweeps;
-/// this pass rebuilds the same judgement from the MIR shape, since the
-/// lowering bookkeeping does not travel to it.
-/// True when an UNNAMED owning temporary is copied into a NAMED owning binding.
-/// The copy shares one runtime handle: the binding becomes the owner and the
-/// temporary is dead after the store. Scheduling a destruction for the
-/// temporary as well would free the allocation the binding now owns (double
-/// free / use-after-free). The same shape arises for `نص` (`ع = س.اسم`), for an
-/// array field read (`ع = س.أسماء`) and for any other owned aggregate whose
-/// duplicate the backend materialises at the read site.
 fn transfers_owned_value_into_destination(
     mir: &MirFunction,
     semantic: &crate::semantic_arena::SemanticArena,
@@ -4211,11 +4103,6 @@ fn terminator_reads_local(terminator: &Terminator, local: LocalId) -> bool {
 }
 
 /// A plain `dest = source` copy/move (no aggregate rebuild, no arithmetic).
-fn rvalue_is_plain_use(rvalue: &Rvalue) -> bool {
-    matches!(rvalue, Rvalue::Use(_, _) | Rvalue::FieldAccess { .. })
-}
-
-/// Does `rvalue` read `local` anywhere (any operand, including moves)?
 fn rvalue_reads(rvalue: &Rvalue, local: LocalId) -> bool {
     let reads = |op: &Operand| matches!(op, Operand::Copy(_, p) | Operand::Move(_, p) if p.local() == local);
     match rvalue {

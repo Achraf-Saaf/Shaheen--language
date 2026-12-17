@@ -153,7 +153,7 @@ pub fn scan_mir_typevars_detailed(
     functions: &[crate::mir::MirFunction],
     sem: &crate::semantic_arena::SemanticArena,
 ) -> Vec<TypeVarLeak> {
-    use crate::mir::{Instruction, Operand, Rvalue, Terminator};
+    use crate::mir::{Instruction, Rvalue, Terminator, operand_type_id};
 
     let mut leaks: Vec<TypeVarLeak> = Vec::new();
 
@@ -198,7 +198,6 @@ pub fn scan_mir_typevars_detailed(
                         Rvalue::VirtualCall { result_ty, .. } => {
                             push(fname.clone(), loc("VirtualCall"), *result_ty)
                         }
-                        _ => {}
                     }
                 }
             }
@@ -206,20 +205,11 @@ pub fn scan_mir_typevars_detailed(
             let tloc = |what: &str| format!("bb{} terminator {}", block.id, what);
             match &block.terminator {
                 Terminator::Return { value: Some(op) } => {
-                    if let Operand::Constant(ty, _) | Operand::Copy(ty, _) | Operand::Move(ty, _) =
-                        op
-                    {
-                        push(fname.clone(), tloc("Return"), *ty);
-                    }
+                    push(fname.clone(), tloc("Return"), operand_type_id(op));
                 }
                 Terminator::Call { args, .. } => {
                     for arg in args {
-                        if let Operand::Constant(ty, _)
-                        | Operand::Copy(ty, _)
-                        | Operand::Move(ty, _) = arg
-                        {
-                            push(fname.clone(), tloc("Call arg"), *ty);
-                        }
+                        push(fname.clone(), tloc("Call arg"), operand_type_id(arg));
                     }
                 }
                 _ => {}

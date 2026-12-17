@@ -1202,16 +1202,6 @@ impl<'tcx> DropElaboration<'tcx> {
     }
 
     /// Mark a variable as uninitialized.
-    ///
-    /// AO-DROP-SCHEDULE-FIX-01: retained for the manual/unit surface and for a
-    /// future per-point partial-move extension; the production pruning decision
-    /// now uses `point_states` instead.
-    #[allow(dead_code)]
-    fn mark_uninitialized(&mut self, local: LocalId) {
-        self.init_states.insert(local, InitState::Uninit);
-        self.moved_locals.insert(local);
-    }
-
     /// Look up field index by struct type name and field name
     /// E3.3: Uses SemanticArena instead of TypeContext.
     fn find_field_index(&self, struct_type_name: &str, field_name: &str) -> Option<FieldId> {
@@ -1510,7 +1500,7 @@ impl<'tcx> DropElaboration<'tcx> {
                             // For unreachable blocks (missing point state), fall back to
                             // global field_init_states (original behavior). Unreachable
                             // blocks do not execute, so this is safe.
-                            let point_state_available = self.point_states.contains_key(&drop_loc);
+                            let _point_state_available = self.point_states.contains_key(&drop_loc);
 
                             for (field_idx, (_field_name, field_type)) in
                                 struct_fields.iter().enumerate()

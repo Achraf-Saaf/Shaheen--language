@@ -1208,7 +1208,7 @@ fn check_pipeline_validator(ctx: &CertificationContext) -> CheckResult {
     }
 }
 
-fn check_runtime_abi(ctx: &CertificationContext) -> CheckResult {
+fn check_runtime_abi(_ctx: &CertificationContext) -> CheckResult {
     let registry = RuntimeAbiRegistry::new();
     let verifier = RuntimeAbiVerifier::new(&registry);
     let func_count = registry.all_functions().count();
@@ -1236,7 +1236,7 @@ fn check_runtime_abi(ctx: &CertificationContext) -> CheckResult {
     }
 }
 
-fn check_determinism(ctx: &CertificationContext) -> CheckResult {
+fn check_determinism(_ctx: &CertificationContext) -> CheckResult {
     let mut v = DeterminismValidator::new();
     match v.validate_all() {
         Ok(_) => CheckResult::pass(
@@ -1254,7 +1254,7 @@ fn check_determinism(ctx: &CertificationContext) -> CheckResult {
     }
 }
 
-fn check_security(ctx: &CertificationContext) -> CheckResult {
+fn check_security(_ctx: &CertificationContext) -> CheckResult {
     let mut v = SecurityValidator::new();
     match v.validate_all() {
         Ok(_) => CheckResult::pass(
@@ -1272,7 +1272,7 @@ fn check_security(ctx: &CertificationContext) -> CheckResult {
     }
 }
 
-fn check_memory(ctx: &CertificationContext) -> CheckResult {
+fn check_memory(_ctx: &CertificationContext) -> CheckResult {
     let mut v = MemoryValidator::new();
     match v.validate_all() {
         Ok(_) => CheckResult::pass(
@@ -2814,7 +2814,7 @@ pub fn doctor(project_root: &Path) -> i32 {
     let hello = tmp.join("doctor_hello.sha");
     let _ = fs::write(&hello, "دالة الرئيسيه() -> رقم { رجع 0 }");
     let compiler = if bin.exists() {
-        let (code, _, err) = run_command(
+        let (code, _, _err) = run_command(
             &[
                 bin.to_str().unwrap_or("shahin"),
                 hello.to_str().unwrap_or_default(),

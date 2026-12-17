@@ -114,7 +114,7 @@ pub fn check_match_conditional(
 fn analyze_patterns(
     patterns: &[PatternInfo],
     cov: &mut PatternCoverage,
-    pool: &InternPool,
+    _pool: &InternPool,
 ) -> Vec<MatchDiagnostic> {
     let mut diagnostics = Vec::new();
 
@@ -543,7 +543,7 @@ mod tests {
     #[test]
     fn pattern_info_wildcard() {
         let mut arena = Arena::new();
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let node = arena.alloc(Node::PatternWildcard { span: sp() });
         let info = extract_pattern_info(node, &arena, &pool, &ArenaTypeKind::Unknown);
         assert_eq!(info.kind, PatternKind::Wildcard);
@@ -552,7 +552,7 @@ mod tests {
     #[test]
     fn pattern_info_bool_literal() {
         let mut arena = Arena::new();
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let lit = arena.alloc(Node::BoolLiteral {
             value: true,
             span: sp(),
@@ -658,7 +658,7 @@ mod tests {
     #[test]
     fn bool_incomplete_exhaustiveness() {
         let mut arena = Arena::new();
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let body = arena.alloc(Node::NumberLiteral {
             value: 1,
             span: sp(),
@@ -685,7 +685,7 @@ mod tests {
     #[test]
     fn bool_complete_no_error() {
         let mut arena = Arena::new();
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let body = arena.alloc(Node::NumberLiteral {
             value: 1,
             span: sp(),
@@ -725,7 +725,7 @@ mod tests {
     #[test]
     fn wildcard_satisfies_exhaustiveness() {
         let mut arena = Arena::new();
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let body = arena.alloc(Node::NumberLiteral {
             value: 1,
             span: sp(),
@@ -1241,7 +1241,7 @@ mod tests {
     #[test]
     fn bool_incomplete_conditional_exhaustiveness() {
         let mut arena = Arena::new();
-        let mut pool = InternPool::new();
+        let pool = InternPool::new();
         let body = arena.alloc(Node::NumberLiteral {
             value: 1,
             span: sp(),

@@ -16,7 +16,6 @@ use std::collections::HashMap;
 pub struct ConstraintGenerator {
     next_type_var: usize,
     constraints: Vec<TypeConstraint>,
-    #[allow(dead_code)]
     type_var_map: HashMap<usize, ShahinType>,
 }
 

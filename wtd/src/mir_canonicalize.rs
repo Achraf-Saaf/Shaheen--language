@@ -40,33 +40,51 @@ fn remove_empty_blocks(mir: &mut MirFunction) -> usize {
         return 0;
     }
 
-    let mut target_map: HashMap<BlockId, BlockId> = HashMap::new();
-    let mut valid_empty: Vec<BlockId> = Vec::new();
+    let mut direct_target: HashMap<BlockId, BlockId> = HashMap::new();
+    let candidates: HashSet<BlockId> = empty_ids.iter().copied().collect();
     for &id in &empty_ids {
         if let Some(block) = mir.blocks.iter().find(|b| b.id == id) {
             if let Terminator::Goto(t) = &block.terminator {
-                target_map.insert(id, *t);
-                valid_empty.push(id);
+                direct_target.insert(id, *t);
             }
         }
     }
 
-    let empty_ids = valid_empty;
-    if empty_ids.is_empty() {
-        return 0;
-    }
-    // Chain: resolve through empty blocks (iterative)
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (id, target) in target_map.clone().iter() {
-            if empty_ids.contains(target) {
-                if let Some(&next) = target_map.get(target) {
-                    target_map.insert(*id, next);
-                    changed = true;
-                }
+    // Resolve every empty block through its chain of empty blocks to the first
+    // non-empty target. A chain that revisits a block is a CYCLE of empty blocks
+    // (an empty infinite loop such as `بينما صحيح {}`): those blocks are the loop
+    // itself and must be kept, not spliced away. Without this guard the chain
+    // resolution rotated inside the cycle forever (measured: 19.7M iterations
+    // before the timeout on compiler/lexer.sha, function
+    // w_x62ax62ex637x64a_x62ax639x644x64ax642_x643x62ax644x647).
+    let mut target_map: HashMap<BlockId, BlockId> = HashMap::new();
+    for &id in &empty_ids {
+        let mut seen: HashSet<BlockId> = HashSet::new();
+        seen.insert(id);
+        let mut target = direct_target[&id];
+        let mut cyclic = false;
+        while candidates.contains(&target) {
+            if !seen.insert(target) {
+                cyclic = true;
+                break;
+            }
+            match direct_target.get(&target) {
+                Some(&next) => target = next,
+                None => break,
             }
         }
+        if !cyclic {
+            target_map.insert(id, target);
+        }
+    }
+
+    // Only blocks whose chain ends outside the empty set can be removed.
+    let empty_ids: Vec<BlockId> = empty_ids
+        .into_iter()
+        .filter(|id| target_map.contains_key(id))
+        .collect();
+    if empty_ids.is_empty() {
+        return 0;
     }
 
     // Redirect all terminators that point to empty blocks

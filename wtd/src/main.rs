@@ -186,6 +186,7 @@ fn print_cli_help() {
   --dump-observable <PATH>  حفظ عقد Observable المعياري عند البوابة (مراقبة فقط، لا يغيّر الحكم)
   --dump-gate-report     طباعة تقرير بوابة الملكية
   --dump-gate-records    طباعة سجلات بوابة الملكية
+  --dump-mir-errors      طباعة أخطاء تحقق MIR
   --dump-array-evidence-census  تعداد تشخيصي لعمليات المصفوفة ووقائع MIR
   --dump-projected-store-shadow  تدقيق ظل لتخزين الحقل عبر عنصر مفهرس (لا يغيّر الحكم)
   --explain <E-CODE>     شرح رمز خطأ
@@ -243,6 +244,7 @@ fn validate_cli_args(args: &[String]) -> Result<(), String> {
         "--dump-gate-records",
         "--dump-array-evidence-census",
         "--dump-projected-store-shadow",
+        "--dump-mir-errors",
     ];
     const OPTIONAL_PATH_FLAGS: &[&str] = &[
         "--quality",
@@ -828,6 +830,8 @@ fn real_main() {
 
     let mut dump_projected_store_shadow = false;
 
+    let mut dump_mir_errors = false;
+
     // SH-UNIFICATION-01 Stage 0b (instrument upgrade): inert observability flag.
     // When present, the shipping driver serializes its canonical observable
     // contract (gate verdict/stats/obligations/diagnostics + full canonical MIR
@@ -891,6 +895,13 @@ fn real_main() {
             continue;
         }
 
+        if a == "--dump-mir-errors" {
+            dump_mir_errors = true;
+
+            i += 1;
+            continue;
+        }
+
         if a == "--dump-observable" && i + 1 < raw_vec.len() {
             dump_observable = Some(raw_vec[i + 1].clone());
 
@@ -945,6 +956,7 @@ fn real_main() {
                 && a != "--dump-gate-records"
                 && a != "--dump-array-evidence-census"
                 && a != "--dump-projected-store-shadow"
+                && a != "--dump-mir-errors"
         })
         .map(|(_, a)| a)
         .collect();
@@ -981,6 +993,18 @@ fn real_main() {
         let report = shahin::regression_harness::compare_pipelines(&source);
 
         report.print_report();
+
+        if dump_mir_errors {
+            println!();
+            println!("=== MIR ERRORS (old/legacy) ===");
+            for e in &report.old_mir_errors {
+                println!("  - {}", e);
+            }
+            println!("=== MIR ERRORS (new/arena) ===");
+            for e in &report.new_mir_errors {
+                println!("  - {}", e);
+            }
+        }
 
         // Only a genuine verdict-and-evidence match is success. An equal
         // failure on both pipelines is parity, not a match (M7/#86), and a
@@ -1173,14 +1197,14 @@ fn real_main() {
         .diagnostics()
         .iter()
         .zip(p.error_locations().iter())
-        .map(|(d, loc)| {
+        .map(|(diag, loc)| {
             (
-                d.code.to_string(),
-                d.message.clone(),
+                diag.code.to_string(),
+                diag.message.clone(),
                 loc.1,
                 loc.2,
-                d.span.start.0,
-                d.span.end.0,
+                diag.span.start.0,
+                diag.span.end.0,
             )
         })
         .collect();
@@ -1301,7 +1325,6 @@ fn real_main() {
         println!("{}", json);
     }
 
-    println!("-----------------------------------------");
 
     // ØªØ­ÙˆÙŠÙ„ Ø§Ù„Ø´Ø¬Ø±Ø© Ø¥Ù„Ù‰ Ø§Ù„Ø´ÙƒÙ„ Ø§Ù„Ù…ÙˆØ­Ø¯ (Normalization)
 
@@ -2115,23 +2138,6 @@ fn real_main() {
             arena_fn_ret_types.insert(format!("@{}", name), ret_type);
         }
 
-        // Build instantiated_struct_types from Arena's named_types
-
-        let mut arena_inst_struct_types: std::collections::HashMap<
-            String,
-            crate::semantic::ShahinType,
-        > = std::collections::HashMap::new();
-
-        for (sym, type_id) in &sema.named_types {
-            let name = sema.pool().get(*sym).to_string();
-
-            if name.contains('<') {
-                let shahin_ty = sema.type_id_to_shahin_type(*type_id);
-
-                arena_inst_struct_types.insert(name, shahin_ty);
-            }
-        }
-
         println!();
 
         println!("4cï¸âƒ£ Ø¬Ø§Ø±ÙŠ ØªØ­ÙˆÙŠÙ„ MIR Ø¥Ù„Ù‰ LLVM IR...");
@@ -2243,6 +2249,22 @@ fn real_main() {
                     report.dblfree_unanchored_reasons.iter().map(|(reason, count)| format!("{}:{}", reason, count)).collect::<Vec<_>>().join(","),
                     report.deref_store_checked, report.deref_store_violations,
                 );
+                if !report.dblfree_unanchored_details.is_empty() {
+                    eprintln!(
+                        "[GATE-UNANCHORED-DETAIL] {}",
+                        report
+                            .dblfree_unanchored_details
+                            .iter()
+                            .map(|(block, stmt, local, reason, param, field)| {
+                                format!(
+                                    "b{}s{}l{}:{} param={:?} field={:?}",
+                                    block, stmt, local, reason, param, field
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    );
+                }
             }
             if dump_gate_records {
                 eprintln!("[GATE-REC-SRC] phase=shipping");
@@ -2366,7 +2388,6 @@ fn real_main() {
             &mir_functions,
             "mir_module",
             &mut sema,
-            &arena_inst_struct_types,
             &arena_fn_ret_types,
         ) {
             Ok(ir) => ir,
@@ -2378,31 +2399,20 @@ fn real_main() {
 
         metrics.timers.mir_to_ir_ms = mir_to_ir_sw.elapsed_ms();
 
-        println!("--- ÙƒÙˆØ¯ MIR IR ---");
-
-        println!("{}", mir_ir);
-
-        println!("--------------------");
-
         println!();
 
         println!("5ï¸âƒ£  Ø¬Ø§Ø±ÙŠ ØªÙˆÙ„ÙŠØ¯ ÙƒÙˆØ¯ LLVM IR (Ø¨Ø§Ø³ØªØ®Ø¯Ø§Ù… MIR)...");
 
         let ir_code = mir_ir;
 
+        // The lowered MIR-to-IR module is the one IR artifact; print it once so
+        // release/drop counts in stdout are not doubled by a second echo.
+        println!("{}", ir_code);
+
         println!();
 
-        println!("--- ÙƒÙˆØ¯ LLVM IR ---");
 
-        if ir_code.chars().count() > 5000 {
-            let truncated: String = ir_code.chars().take(5000).collect();
 
-            println!("{}...", truncated);
-        } else {
-            println!("{}", ir_code);
-        }
-
-        println!("-----------------------------------------");
 
         println!();
 
@@ -2411,6 +2421,7 @@ fn real_main() {
         let exe_path = "output.exe";
 
         if requested_stop_stage(&debug_flags) == Some(StopStage::Ir) {
+            let _ = std::fs::write("output.exe.ll", &ir_code);
             println!("[STOP-AFTER ir] stopping before the link step");
             return;
         }
@@ -2621,7 +2632,7 @@ fn real_main() {
         // `normalized_program` never reached it: a program-level statement read
         // as 0 on the default route while the arena route printed the value.
         // Apply the same rewrite here, without any other normalization.
-        let legacy_lowering_program = crate::normalizer::merge_entry_prologue_into(&program);
+        let legacy_lowering_program = crate::normalizer::merge_entry_prologue_into(&normalized_program);
 
         all_programs.push(&legacy_lowering_program);
 
@@ -2969,6 +2980,19 @@ fn real_main() {
                 report.dblfree_unanchored_reasons.iter().map(|(reason, count)| format!("{}:{}", reason, count)).collect::<Vec<_>>().join(","),
                 report.deref_store_checked, report.deref_store_violations,
             );
+            if !report.dblfree_unanchored_details.is_empty() {
+                eprintln!(
+                    "[GATE-UNANCHORED-DETAIL] {}",
+                    report
+                        .dblfree_unanchored_details
+                        .iter()
+                        .map(|(block, stmt, local, reason, param, field)| {
+                            format!("b{}s{}l{}:{} param={:?} field={:?}", block, stmt, local, reason, param, field)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(",")
+                );
+            }
         }
         if dump_gate_records {
             // AO-B1A-NEXT-OBS-MINIMAL-CONTRACT-01 (C-B7-b): self-identification
@@ -3090,7 +3114,6 @@ fn real_main() {
         &mir_functions,
         "mir_module",
         &mut sema_arena,
-        &analyzer.get_instantiated_struct_types_snapshot(),
         &function_return_types_view,
     ) {
         Ok(ir) => ir,
@@ -3102,12 +3125,6 @@ fn real_main() {
 
     metrics.timers.mir_to_ir_ms = mir_to_ir_sw.elapsed_ms();
 
-    println!("--- ÙƒÙˆØ¯ MIR IR ---");
-
-    println!("{}", mir_ir);
-
-    println!("--------------------");
-
     // Ø§Ø³ØªØ®Ø¯Ø§Ù… MIRâ†’IR Ù„Ù„ØªØ¬Ù…ÙŠØ¹ (Ø¨Ø¯ÙŠÙ„ Ø¹Ù† qamar)
 
     println!();
@@ -3118,24 +3135,20 @@ fn real_main() {
 
     let ir_code = mir_ir;
 
+    // Print the IR once (the MIR->IR module); release/drop checks count calls
+    // in this artifact directly.
+    println!("{}", ir_code);
+
     if requested_stop_stage(&debug_flags) == Some(StopStage::Ir) {
+        let _ = std::fs::write("output.exe.ll", &ir_code);
         println!("[STOP-AFTER ir] stopping before the link step");
         return;
     }
 
     println!();
 
-    println!("--- ÙƒÙˆØ¯ LLVM IR ---");
 
-    if ir_code.chars().count() > 5000 {
-        let truncated: String = ir_code.chars().take(5000).collect();
 
-        println!("{}...", truncated);
-    } else {
-        println!("{}", ir_code);
-    }
-
-    println!("-----------------------------------------");
 
     // ØªØ¬Ù…ÙŠØ¹ ÙˆØªØ´ØºÙŠÙ„ Ø§Ù„Ø¨Ø±Ù†Ø§Ù…Ø¬
 

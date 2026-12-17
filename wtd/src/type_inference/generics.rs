@@ -511,11 +511,11 @@ mod tests {
     fn test_no_independent_context_leakage() {
         let mut sig1 = GenericSignature::new();
         sig1.add_param("T".to_string(), TypeVarKind::GenericParam(0), vec![]);
-        let ctx1 = GenericContext::new(sig1);
+        let _ctx1 = GenericContext::new(sig1);
 
         let mut sig2 = GenericSignature::new();
         sig2.add_param("U".to_string(), TypeVarKind::GenericParam(1), vec![]);
-        let ctx2 = GenericContext::new(sig2);
+        let _ctx2 = GenericContext::new(sig2);
 
         let term = TypeTerm::Var(TypeVarKind::GenericParam(0));
 

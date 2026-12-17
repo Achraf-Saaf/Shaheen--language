@@ -516,7 +516,7 @@ impl TraitRegistry {
 
         // Merge method implementations.
         for ((trait_name, type_name), methods) in impl_methods {
-            for (method_name, info) in methods {
+            for (_method_name, info) in methods {
                 self.register_impl_method(trait_name, type_name, info.clone());
                 // Also ensure the impl is registered.
                 self.register_impl(trait_name, type_name);
@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn test_type_term_primitive() {
-        let r = make_registry();
+        let _r = make_registry();
         // Register a trait that Number satisfies
         let mut r2 = TraitRegistry::new();
         r2.register_trait(TraitDefinition {

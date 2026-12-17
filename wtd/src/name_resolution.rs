@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn test_resolve_type() {
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let mut resolver = NameResolver::new(symbols);
 
         // Register a type
@@ -133,7 +133,7 @@ mod tests {
 
     #[test]
     fn test_resolve_trait() {
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let mut resolver = NameResolver::new(symbols);
 
         // Register a trait
@@ -152,7 +152,7 @@ mod tests {
 
     #[test]
     fn test_resolve_function() {
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let mut resolver = NameResolver::new(symbols);
 
         // Register a function
@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn test_resolve_module() {
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let mut resolver = NameResolver::new(symbols);
 
         // Register a package
@@ -200,7 +200,7 @@ mod tests {
     fn test_name_resolver_single_point_of_conversion() {
         // This test verifies INV-MD14: NameResolver is the single point
         // of String → SymbolId conversion
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
         let mut resolver = NameResolver::new(symbols);
 
         // All resolution goes through NameResolver

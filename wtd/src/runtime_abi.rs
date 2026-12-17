@@ -483,7 +483,7 @@ impl<'a> RuntimeAbiVerifier<'a> {
     ) -> Vec<String> {
         let mut errors = Vec::new();
 
-        for (name, params, ret) in extern_decls {
+        for (name, params, _ret) in extern_decls {
             if let Some(func) = self.registry.get_by_arabic(name.as_str()) {
                 if params.len() != func.param_count() {
                     errors.push(format!(

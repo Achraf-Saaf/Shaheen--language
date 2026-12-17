@@ -7,7 +7,7 @@
 // - ADR-024: Unified Semantic Identity
 // - INV-MD15: Trait Resolution Uses Canonical Identity
 
-use crate::symbol_identity::{SymbolId, SymbolKind, TraitId};
+use crate::symbol_identity::{SymbolId, TraitId};
 use std::collections::HashMap;
 
 /// TypeId placeholder - will be unified with existing TypeId from mir::TypeId
@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn test_register_impl() {
         let mut registry = SymbolTraitImplRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         // Register trait and type
         let trait_id = symbols.register_trait("قابل_للطباعة".to_string());
@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn test_duplicate_impl_rejected() {
         let mut registry = SymbolTraitImplRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let trait_id = symbols.register_trait("قابل_للطباعة".to_string());
         let type_id = symbols.register("عدد".to_string(), SymbolKind::Type, None);
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn test_lookup_impl() {
         let mut registry = SymbolTraitImplRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let trait_id = symbols.register_trait("قابل_للطباعة".to_string());
         let type_id = symbols.register("عدد".to_string(), SymbolKind::Type, None);
@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn test_get_impls_for_trait() {
         let mut registry = SymbolTraitImplRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let trait_id = symbols.register_trait("قابل_للطباعة".to_string());
         let type1 = symbols.register("عدد".to_string(), SymbolKind::Type, None);
@@ -248,7 +248,7 @@ mod tests {
     fn test_registry_uses_canonical_identity() {
         // This test verifies INV-MD15: registry uses TraitId/TypeId, not String
         let mut registry = SymbolTraitImplRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         let trait_id = symbols.register_trait("قابل_للعرض".to_string());
         let type_id = symbols.register("نوع".to_string(), SymbolKind::Type, None);
@@ -265,7 +265,7 @@ mod tests {
     fn test_trait_identity_independence() {
         // This test verifies that different packages produce different TraitIds
         let mut registry = SymbolTraitImplRegistry::new();
-        let mut symbols = CanonicalSymbolTable::new();
+        let symbols = CanonicalSymbolTable::new();
 
         // Register two packages
         let pkg_a = symbols.register("packageA".to_string(), SymbolKind::Package, None);

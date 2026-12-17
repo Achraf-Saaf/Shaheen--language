@@ -300,20 +300,9 @@ impl<'a> Parser<'a> {
         )
     }
 
-    /// إنشاء معرف (أبسط شكل)
-    #[allow(dead_code)]
-    fn identifier(&self, value: String) -> Identifier {
-        Identifier {
-            span: self.cur_span(),
-            token: Token::Identifier(value.clone()),
-            value,
-        }
-    }
-
     // ==================== Error Recovery ====================
 
     /// Tokens that can start a new statement - recovery points
-    #[allow(dead_code)]
     fn is_field_name_token(token: &Token) -> bool {
         matches!(
             token,
@@ -410,55 +399,6 @@ impl<'a> Parser<'a> {
         )
     }
 
-    fn is_statement_start(token: &Token) -> bool {
-        matches!(
-            token,
-            Token::Var
-                | Token::Return
-                | Token::Unsafe
-                | Token::Print
-                | Token::Input
-                | Token::Function
-                | Token::Extern
-                | Token::For
-                | Token::Struct
-                | Token::Enum
-                | Token::Impl
-                | Token::While
-                | Token::Repeat
-                | Token::If
-                | Token::LBrace
-                | Token::Import
-                | Token::EOF
-        )
-    }
-
-    /// Skip tokens until a recovery point is found
-    #[allow(dead_code)]
-    fn recover_to_statement_start(&mut self) {
-        while !Self::is_statement_start(&self.cur_token) && self.cur_token != Token::EOF {
-            self.next_token();
-        }
-    }
-
-    /// Try to recover from an error at current position
-    #[allow(dead_code)]
-    fn recover_from_error(&mut self) -> bool {
-        // Skip the current token and look for a recovery point
-        self.next_token();
-
-        // Skip any tokens until we find a statement start or block end
-        while !Self::is_statement_start(&self.cur_token)
-            && self.cur_token != Token::RBrace
-            && self.cur_token != Token::EOF
-        {
-            self.next_token();
-        }
-
-        // If we found a statement start or block end, recovery succeeded
-        Self::is_statement_start(&self.cur_token) || self.cur_token == Token::RBrace
-    }
-
     fn next_token(&mut self) {
         self.cur_token = self.peek_token.clone();
         self.cur_token_start = self.peek_token_start;
@@ -471,19 +411,6 @@ impl<'a> Parser<'a> {
         self.peek_token_line = self.l.token_start_line();
         self.peek_token_column = self.l.token_start_column();
         self.token_pos += 1;
-    }
-
-    // Helper to peek nth token ahead without consuming
-    fn peek_nth_is(&self, expected: Token, n: usize) -> bool {
-        if n == 0 {
-            return self.cur_token == expected;
-        }
-        if n == 1 {
-            return self.peek_token == expected;
-        }
-        // For n > 1, we'd need to clone the lexer and peek ahead
-        // For now, just return false for simplicity
-        false
     }
 
     fn peek_nth_is_identifier(&self, n: usize) -> bool {
@@ -1365,18 +1292,52 @@ impl<'a> Parser<'a> {
             self.next_token();
         }
 
-        // Parse parameters if we encounter an identifier/type (not immediately closing pipe)
+        // Parse parameters if we encounter an identifier/type (not immediately closing pipe).
+        // A typed parameter such as `|ص: عدد|` is ONE parameter: the colon and
+        // its type are annotation tokens, not extra parameter names.
         while !self.current_token_is(Token::Pipe)
             && !self.current_token_is(Token::EOF)
             && !self.peek_token_is(Token::LBrace)
         {
-            let param = Identifier {
-                span: SourceSpan::default(),
-                token: self.cur_token.clone(),
-                value: Parser::identifier_value_from_token(&self.cur_token),
-            };
-            parameters.push(param);
+            if self.current_token_is(Token::Comma) {
+                self.next_token();
+                continue;
+            }
+            let name = Parser::identifier_value_from_token(&self.cur_token);
+            if name.is_empty() {
+                break;
+            }
+            let param_span = self.cur_span();
+            let param_token = self.cur_token.clone();
+            let param_name = name;
             self.next_token();
+            let mut param_type = None;
+            if self.current_token_is(Token::Slice) {
+                self.next_token();
+                if !self.current_token_is(Token::Pipe)
+                    && !self.current_token_is(Token::Comma)
+                    && !self.current_token_is(Token::EOF)
+                {
+                    let type_name = self.parse_type_name();
+                    param_type = Some(Identifier {
+                        span: param_span,
+                        token: param_token.clone(),
+                        value: type_name,
+                    });
+                    // `parse_type_name` leaves the cursor on the last token of
+                    // the type; advance once to the comma or closing pipe.
+                    self.next_token();
+                }
+            }
+            parameters.push(FunctionParameter {
+                name: Identifier {
+                    span: param_span,
+                    token: param_token,
+                    value: param_name,
+                },
+                param_type,
+                span: param_span,
+            });
             if self.current_token_is(Token::Comma) {
                 self.next_token(); // consume comma and move to next parameter
             }
@@ -2224,7 +2185,7 @@ impl<'a> Parser<'a> {
                 };
             }
             let param_name = Parser::identifier_value_from_token(&self.cur_token);
-            let mut name = Identifier {
+            let name = Identifier {
                 span: self.cur_span(),
                 token: self.cur_token.clone(),
                 value: param_name.clone(),
@@ -2507,7 +2468,6 @@ impl<'a> Parser<'a> {
         }
     }
 
-    #[allow(dead_code)]
     fn current_token_is(&self, t: Token) -> bool {
         self.cur_token == t
     }
@@ -3088,7 +3048,7 @@ impl<'a> Parser<'a> {
         let mut fields = Vec::new();
         let mut methods: Vec<Box<dyn Statement>> = Vec::new();
 
-        let mut guard = ProgressGuard::new("parse_struct_statement", self.token_pos);
+        let _guard = ProgressGuard::new("parse_struct_statement", self.token_pos);
         while !self.current_token_is(Token::RBrace) && !self.current_token_is(Token::EOF) {
             // Handle optional visibility modifier before field/method
             let mut is_public = false;
@@ -3245,86 +3205,6 @@ impl<'a> Parser<'a> {
             return Some(Receiver::SelfValue);
         }
         None
-    }
-
-    fn parse_struct_fields(&mut self) -> Vec<StructField> {
-        let mut fields = Vec::new();
-
-        // Skip the opening brace
-        self.next_token();
-
-        while !self.current_token_is(Token::RBrace) && !self.current_token_is(Token::EOF) {
-            // Handle optional visibility modifier (عام/Public) BEFORE the field name.
-            // عام can also be a field name: if followed by ':' it's a field name,
-            // otherwise it's a visibility modifier.
-            if self.current_token_is(Token::Public) && !self.peek_token_is(Token::Slice) {
-                self.next_token(); // consume عام as visibility modifier
-            }
-            // Parse field name - cur_token should be the field name
-            if Self::is_field_name_token(&self.cur_token) {
-                // We have a field name, read it
-                let field_name = Identifier {
-                    span: SourceSpan::default(),
-                    token: self.cur_token.clone(),
-                    value: Parser::identifier_value_from_token(&self.cur_token),
-                };
-
-                // Advance to and check for colon
-                self.next_token();
-                if !self.current_token_is(Token::Slice) {
-                    break;
-                }
-
-                // Advance to field type
-                self.next_token();
-                let is_mut_ref = self.current_token_is(Token::MutRef);
-                let is_ref = is_mut_ref || self.current_token_is(Token::Ampersand);
-                if is_mut_ref {
-                    self.next_token();
-                } else if self.current_token_is(Token::Ampersand) {
-                    self.next_token();
-                }
-                // Check for &م (lexer splits into Ampersand + Identifier("م"))
-                let is_ampersand_meem = is_ref
-                    && !is_mut_ref
-                    && matches!(&self.cur_token, Token::Identifier(s) if s == "م" || s == "متحرك");
-                let type_value = if is_ampersand_meem {
-                    self.next_token();
-                    format!("&متحرك {}", self.parse_type_name())
-                } else if is_mut_ref {
-                    format!("&متحرك {}", self.parse_type_name())
-                } else if is_ref {
-                    format!("&{}", self.parse_type_name())
-                } else {
-                    self.parse_type_name()
-                };
-                let field_type = Identifier {
-                    span: SourceSpan::default(),
-                    token: self.cur_token.clone(),
-                    value: type_value,
-                };
-
-                fields.push(StructField {
-                    span: SourceSpan::default(),
-                    name: field_name,
-                    field_type,
-                });
-
-                // Advance to next token (could be comma or RBrace)
-                self.next_token();
-
-                // If we hit a comma, skip it and advance to next field
-                if self.current_token_is(Token::Comma) {
-                    self.next_token();
-                }
-                // Now cur_token should be the next field name or RBrace
-            } else {
-                break;
-            }
-        }
-
-        // We're now at RBrace (closing brace) - leave it for the caller to handle
-        fields
     }
 
     // ==================== Impl Block Parsing ====================

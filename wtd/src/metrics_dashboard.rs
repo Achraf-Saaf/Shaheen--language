@@ -1,7 +1,6 @@
 // Compiler Metrics Dashboard
 // Tracks engineering metrics for Shahin compiler
 
-use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
 pub struct CompilerMetrics {
@@ -75,7 +74,7 @@ impl CompilerMetrics {
     }
 
     pub fn collect_from_codebase() -> Self {
-        let mut metrics = Self::new();
+        let metrics = Self::new();
 
         // This would scan the codebase and collect actual metrics
         // For now, return placeholder metrics

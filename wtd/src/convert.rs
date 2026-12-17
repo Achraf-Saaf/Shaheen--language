@@ -1104,11 +1104,18 @@ fn convert_expr(
             .parameters
             .iter()
             .map(|p| {
-                let pspan = real_span(spans, p.span, resolver);
-                let name = pool.intern(&p.value);
+                let pspan = real_span(spans, p.name.span, resolver);
+                let name = pool.intern(&p.name.value);
+                let type_annotation = p.param_type.as_ref().map(|pt| {
+                    arena.alloc(Node::TypeAnnotation {
+                        name: pool.intern(&pt.value),
+                        params: Vec::new(),
+                        span: pspan,
+                    })
+                });
                 arena.alloc(Node::FunctionParameter {
                     name,
-                    type_annotation: None,
+                    type_annotation,
                     mutable: false,
                     span: pspan,
                 })

@@ -296,7 +296,7 @@ fn check_super_trait_requirements_canonical(
 }
 
 /// I11.0.5 Phase 4.4B.2.1: Canonical version of check_standard_trait.
-fn check_standard_trait_canonical(type_name: &str, trait_id: TraitId) -> bool {
+fn check_standard_trait_canonical(_type_name: &str, _trait_id: TraitId) -> bool {
     // For now, this is a stub - we need to implement canonical standard trait checking
     // This will be implemented when we have full TraitId-based standard traits
     false
@@ -492,8 +492,8 @@ pub fn check_trait_coherence(registry: &TraitImplRegistry) -> Vec<CoherenceError
     let mut errors: Vec<CoherenceError> = Vec::new();
 
     // 1. Detect exact duplicate implementations
-    for (trait_name, impls_for_trait) in registry {
-        for (type_name, (_origin, _methods)) in impls_for_trait {
+    for (_trait_name, impls_for_trait) in registry {
+        for (_type_name, (_origin, _methods)) in impls_for_trait {
             // If a single (trait, type) pair exists, there's no duplicate
             // (HashMap ensures unique keys). Duplicates are caught during registration.
             // This check is a safety net.
@@ -546,7 +546,7 @@ mod tests {
 
     #[test]
     fn test_check_trait_bounds_success() {
-        let impls: HashMap<String, Vec<String>> = HashMap::new();
+        let _impls: HashMap<String, Vec<String>> = HashMap::new();
         assert!(check_trait_bounds(
             "عدد",
             &vec!["قابل_للطباعة".to_string()],

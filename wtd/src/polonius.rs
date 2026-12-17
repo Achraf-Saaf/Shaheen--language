@@ -60,6 +60,17 @@ pub struct VariableLiveAt {
     pub point: Point,
 }
 
+/// متغير محلي يحمل قرضًا، والنقطة التي بدأ يحمله فيها.
+///
+/// `start` هو موضع الاستعارة نفسها للحامل الأصلي، أو موضع نسخة المرجع
+/// (`%dst = Copy(%src)`) للحامل المشتق. تُستعمل نقطة البداية لحساب «هل لهذا
+/// الحامل استخدام لاحق؟» بدل عدّ النسخة نفسها استخدامًا.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LoanHolder {
+    pub local: LocalId,
+    pub start: Point,
+}
+
 /// Fact: الاستعارة b تنتند في نقطة p (القيمة تصبح غير صالحة)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InvalidatesAtFact {
@@ -130,9 +141,12 @@ pub struct FactDatabase {
     pub borrow_kinds: HashMap<BorrowId, BorrowKind>,
     /// خريطة الاستعارة -> الموقع المقترض (كامل المسار)
     pub borrow_to_var: HashMap<BorrowId, Place>,
-    /// خريطة الاستعارة -> المتغير الحامل للمرجع (local ID)
-    /// مثلاً: Assign(%3, Borrow(Shared, %0)) → borrow_id → 3
-    pub borrow_to_holder: HashMap<BorrowId, LocalId>,
+    /// خريطة الاستعارة -> المتغيرات الحاملة للمرجع (local IDs)
+    ///
+    /// مثلاً: Assign(%3, Borrow(Shared, %0)) → borrow_id → %3. نسخة المرجع
+    /// (`%4 = Copy(%3)`) تحمل القرض نفسه، فتُضاف إلى القائمة: القرض يبقى حيًّا
+    /// حتى يموت آخر حامل، لا أول واحد.
+    pub borrow_holders: HashMap<BorrowId, Vec<LoanHolder>>,
 
     /// أسماء المتغيرات (للرسائل)
     pub var_names: HashMap<LocalId, String>,
@@ -149,7 +163,7 @@ impl FactDatabase {
             subset: Vec::new(),
             borrow_kinds: HashMap::new(),
             borrow_to_var: HashMap::new(),
-            borrow_to_holder: HashMap::new(),
+            borrow_holders: HashMap::new(),
             var_names: HashMap::new(),
             all_points: HashSet::new(),
         }
@@ -196,7 +210,13 @@ impl FactDatabase {
                 if let Some(Instruction::Assign(holder, Rvalue::Borrow(_, _, _))) =
                     block.instructions.get(borrow.location.statement)
                 {
-                    db.borrow_to_holder.insert(borrow_id, holder.local());
+                    db.borrow_holders.insert(
+                        borrow_id,
+                        vec![LoanHolder {
+                            local: holder.local(),
+                            start: borrow.location,
+                        }],
+                    );
                 }
             }
         }
@@ -237,7 +257,13 @@ impl FactDatabase {
                                 db.borrow_kinds.insert(inline_borrow_id, *kind);
                                 db.borrow_to_var.insert(inline_borrow_id, origin);
                                 // تتبع المتغير الحامل للمرجع (reference holder)
-                                db.borrow_to_holder.insert(inline_borrow_id, place.local());
+                                db.borrow_holders.insert(
+                                    inline_borrow_id,
+                                    vec![LoanHolder {
+                                        local: place.local(),
+                                        start: point,
+                                    }],
+                                );
                                 inline_borrow_id += 1;
                             }
                         }
@@ -339,16 +365,9 @@ impl FactDatabase {
                                 });
                             }
                         }
-                        // Also invalidate borrows whose reference holder (المتغير الحامل للمرجع)
-                        // is the dying local – the borrow ends when the reference dies
-                        for (bid, holder) in db.borrow_to_holder.iter() {
-                            if *holder == *local_id {
-                                db.invalidates_at.push(InvalidatesAtFact {
-                                    borrow: *bid,
-                                    point: next_point,
-                                });
-                            }
-                        }
+                        // القروض التي ينتهي حاملها هنا تُبطَل في مرحلة «موت آخر
+                        // حامل» أدناه، حيث تُعرف كل حوامل القرض (بما فيها نسخ
+                        // المرجع) ويُحسب موت الحاملين معًا.
                     }
                     crate::mir::Instruction::StorageLive(_local_id) => {
                         // StorageLive starts a new lifetime — no invalidation needed
@@ -359,25 +378,96 @@ impl FactDatabase {
         }
 
         // ------------------------------------------------------------------
-        // Phase 2: End each loan at the CFG frontier where its holder becomes
-        // dead. A textual "last instruction in the last block" is not a
+        // Phase 2a: نسخة المرجع تحمل القرض نفسه.
+        //
+        // المُخفِّض (Arena) يربط `متغير ب = &متحرك س` كـ
+        // `%tmp = Borrow(%س); %ب = Copy(%tmp)`، فحامل القرض في MIR هو المؤقت،
+        // وكل استخدام لاحق يمر عبر `%ب`. تتبُّع المؤقت وحده كان يُنهي القرض عند
+        // النسخة، فبدت استعارتان متغيرتان لنفس المكان منفصلتين — وهذا هو شكل
+        // «الحامل البائد» الذي قبله مسار Arena (`e1`). المحلي المُسنَد مرة واحدة
+        // لا يمكن أن يحمل قرضين مختلفين، فنسخُه ترث قرضه؛ أما المحلي المُعاد
+        // إسناده فيُترك (نسخُه تخلط قروضًا من أزمنة مختلفة).
+        // ------------------------------------------------------------------
+        let mut assign_defs: HashMap<LocalId, usize> = HashMap::new();
+        for block in &mir.blocks {
+            for instr in &block.instructions {
+                if let Instruction::Assign(place, _) = instr {
+                    if place.projection().is_empty() {
+                        *assign_defs.entry(place.local()).or_default() += 1;
+                    }
+                }
+            }
+        }
+
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (block_id, block) in mir.blocks.iter().enumerate() {
+                for (stmt_idx, instr) in block.instructions.iter().enumerate() {
+                    let Instruction::Assign(dest, Rvalue::Use(_, operand)) = instr else {
+                        continue;
+                    };
+                    let src = match operand {
+                        Operand::Copy(_, place) | Operand::Move(_, place) => place,
+                        Operand::Constant(_, _) => continue,
+                    };
+                    if !dest.projection().is_empty() || !src.projection().is_empty() {
+                        continue;
+                    }
+                    let (dest_local, src_local) = (dest.local(), src.local());
+                    if assign_defs.get(&src_local).copied() != Some(1) {
+                        continue;
+                    }
+                    let inherited: Vec<BorrowId> = db
+                        .borrow_holders
+                        .iter()
+                        .filter(|(_, holders)| holders.iter().any(|h| h.local == src_local))
+                        .map(|(&bid, _)| bid)
+                        .collect();
+                    let copy_point = Location {
+                        block: block_id,
+                        statement: stmt_idx,
+                    };
+                    // نسخة لا تُقرأ أبدًا لا تُطيل القرض: القاعدة المحافظة
+                    // («قرض بلا قراءة يبقى حتى الإسناد/StorageDead») تخصّ
+                    // الحامل الأصلي، لا نسخةً ميتة.
+                    if !borrow_holder_has_reachable_use(mir, dest_local, copy_point) {
+                        continue;
+                    }
+                    for bid in inherited {
+                        let holders = db.borrow_holders.get_mut(&bid).expect("holder set");
+                        if !holders.iter().any(|h| h.local == dest_local) {
+                            holders.push(LoanHolder {
+                                local: dest_local,
+                                start: copy_point,
+                            });
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Phase 2b: End each loan at the CFG frontier where its LAST holder
+        // becomes dead. A textual "last instruction in the last block" is not a
         // semantic last use: mutually exclusive branches can each contain a
         // last use, and a holder can be overwritten on only one outgoing edge.
         // Compute holder liveness backwards, then walk forward from each loan
-        // origin and invalidate only on edges that leave the holder dead (or
-        // overwrite it). This preserves path-specific facts at branch joins.
+        // origin and invalidate only on edges that leave every holder dead (or
+        // overwrite them). This preserves path-specific facts at branch joins.
         // ------------------------------------------------------------------
-        let borrow_holders: Vec<(BorrowId, LocalId)> = db
-            .borrow_to_holder
+        let borrow_holders: Vec<(BorrowId, Vec<LoanHolder>)> = db
+            .borrow_holders
             .iter()
-            .map(|(&bid, &holder)| (bid, holder))
+            .map(|(&bid, holders)| (bid, holders.clone()))
             .collect();
 
-        for (bid, holder) in borrow_holders {
+        for (bid, holders) in borrow_holders {
             let Some(origin) = db.borrow_origins.get(bid).map(|fact| fact.point) else {
                 continue;
             };
-            for point in borrow_holder_invalidation_points(mir, holder, origin) {
+            for point in borrow_holders_invalidation_points(mir, &holders, origin) {
                 let already = db
                     .invalidates_at
                     .iter()
@@ -868,15 +958,31 @@ impl<'a> PoloniusEngine<'a> {
                                 _ => panic!("[ICE-030] INV-B1 violated: impossible BorrowKind reached Polonius"),
                             };
 
+                            let message = if kind_a == BorrowKind::Mutable
+                                && kind_b == BorrowKind::Mutable
+                            {
+                                // The canonical rule name shared with the AST
+                                // channel: two mutable loans of one place
+                                // overlap. Keeping the name (not just the
+                                // projection detail) makes the code, the
+                                // message and `E40001` agree at every host.
+                                format!(
+                                    "تعارض استعارة متغيرة: المتغير '{}' لديه استعارتان متغيرتان (mut) في نفس الوقت",
+                                    var_name
+                                )
+                            } else {
+                                format!(
+                                    "تعارض استعارات (projection-aware): المتغير '{}' لديه استعارة {} واستعارة {} في نفس الوقت",
+                                    var_name, first_kind, second_kind
+                                )
+                            };
+
                             self.errors.push(PoloniusError {
                                 kind: PoloniusErrorKind::BorrowConflict,
                                 location: *point,
                                 variable: root_id,
                                 borrow: loan_a,
-                                message: format!(
-                                    "تعارض استعارات (projection-aware): المتغير '{}' لديه استعارة {} واستعارة {} في نفس الوقت",
-                                    var_name, first_kind, second_kind
-                                ),
+                                message,
                                 suggestions: vec![
                                     "تأكد من إنهاء الاستعارة الأولى قبل إنشاء الثانية".to_string(),
                                     "استخدم نطاقاً منفصلاً لكل استعارة".to_string(),
@@ -1749,61 +1855,161 @@ fn borrow_holder_has_reachable_use(mir: &MirFunction, holder: LocalId, origin: P
 /// this loan. Starting at the origin prevents uses before loan creation from
 /// extending its lifetime. A reassignment kills the old loan even when the
 /// newly assigned reference is used later.
+#[cfg(test)]
 fn borrow_holder_invalidation_points(
     mir: &MirFunction,
     holder: LocalId,
     origin: Point,
 ) -> Vec<Point> {
-    let has_reachable_use = borrow_holder_has_reachable_use(mir, holder, origin);
-    let live_in = holder_live_in_points(mir, holder);
-    let mut pending = VecDeque::from([origin]);
-    let mut visited = HashSet::new();
+    borrow_holders_invalidation_points(
+        mir,
+        &[LoanHolder {
+            local: holder,
+            start: origin,
+        }],
+        origin,
+    )
+}
+
+/// نسخة المرجع تحمل القرض نفسه، فالقرض ينتهي عندما يموت آخر حامل لا أول واحد.
+///
+/// `holders` يحمل الحامل الأصلي وكل نسخة مرجع مشتقة منه مع نقطة بدايتها.
+/// نسخة المرجع تُمرَّر إلى الحامل الجديد عند تعليمية النسخ، والحامل الذي
+/// يُعاد إسناده أو يُسقَط أو يخرج من نطاقه يتوقف عن حمل القرض.
+fn borrow_holders_invalidation_points(
+    mir: &MirFunction,
+    holders: &[LoanHolder],
+    origin: Point,
+) -> Vec<Point> {
+    if holders.is_empty() {
+        return Vec::new();
+    }
+
+    let live_in: Vec<HashSet<Point>> = holders
+        .iter()
+        .map(|h| holder_live_in_points(mir, h.local))
+        .collect();
+    let has_use: Vec<bool> = holders
+        .iter()
+        .map(|h| borrow_holder_has_reachable_use(mir, h.local, h.start))
+        .collect();
+    let holder_index = |local: LocalId| holders.iter().position(|h| h.local == local);
+
+    // الحوامل النشطة عند نقطة: تبدأ بالحامل الأصلي عند origin، وتدخل النسخ
+    // عند تعليمية النسخ التي تنشئها.
+    let initial: Vec<LocalId> = holders
+        .iter()
+        .filter(|h| h.start == origin)
+        .map(|h| h.local)
+        .collect();
+    let mut pending: VecDeque<(Point, Vec<LocalId>)> = VecDeque::from([(origin, initial)]);
+    let mut visited: HashSet<(Point, Vec<LocalId>)> = HashSet::new();
     let mut invalidations = HashSet::new();
 
-    while let Some(point) = pending.pop_front() {
-        if !visited.insert(point) || point.block >= mir.blocks.len() {
+    while let Some((point, active)) = pending.pop_front() {
+        if point.block >= mir.blocks.len() {
+            continue;
+        }
+        let mut key = active.clone();
+        key.sort_unstable();
+        if !visited.insert((point, key)) {
             continue;
         }
 
         let block = &mir.blocks[point.block];
         let is_instruction = point.statement < block.instructions.len();
+        let mut next_active = active.clone();
 
         // A plain assignment, drop, or lifetime boundary replaces/ends the
         // old holder. The origin itself is the creation of this loan, not a
         // kill of it.
-        if point != origin
-            && is_instruction
-            && instruction_defines_local(&block.instructions[point.statement], holder)
-        {
+        if point != origin && is_instruction {
             let instruction = &block.instructions[point.statement];
-            let plain_reassignment = matches!(
-                instruction,
-                Instruction::Assign(place, _)
-                    if place.local() == holder && place.projection().is_empty()
-            );
-            if plain_reassignment && !instruction_uses_local(instruction, holder) {
-                // The old value is replaced before the new borrow/assignment
-                // takes effect at this MIR point.
-                invalidations.insert(point);
-            } else {
-                // Reads through the old holder (including Drop) complete at
-                // this instruction; the loan ends on its outgoing edge.
-                invalidations.extend(get_successor_points(point, mir));
+
+            // نسخة/نقل المرجع ينقل القرض إلى الحامل الوجهة.
+            let mut transferred: Option<LocalId> = None;
+            if let Instruction::Assign(dest, Rvalue::Use(_, operand)) = instruction {
+                let src = match operand {
+                    Operand::Copy(_, place) | Operand::Move(_, place) => Some(place),
+                    Operand::Constant(_, _) => None,
+                };
+                if let Some(src) = src {
+                    if src.projection().is_empty()
+                        && dest.projection().is_empty()
+                        && next_active.contains(&src.local())
+                    {
+                        let dest_local = dest.local();
+                        if holder_index(dest_local).is_some() {
+                            if !next_active.contains(&dest_local) {
+                                next_active.push(dest_local);
+                            }
+                            transferred = Some(dest_local);
+                        }
+                    }
+                }
             }
-            continue;
+
+            let mut ended_at_point = false;
+            let mut ended_at_successors = false;
+            for holder in &active {
+                if !instruction_defines_local(instruction, *holder) {
+                    continue;
+                }
+                if transferred == Some(*holder) {
+                    continue;
+                }
+                let plain_reassignment = matches!(
+                    instruction,
+                    Instruction::Assign(place, _)
+                        if place.local() == *holder && place.projection().is_empty()
+                );
+                if plain_reassignment && !instruction_uses_local(instruction, *holder) {
+                    // The old value is replaced before the new borrow/assignment
+                    // takes effect at this MIR point.
+                    ended_at_point = true;
+                } else {
+                    // Reads through the old holder (including Drop) complete at
+                    // this instruction; the loan ends on its outgoing edge.
+                    ended_at_successors = true;
+                }
+                next_active.retain(|carried| carried != holder);
+            }
+
+            if next_active.is_empty() {
+                if ended_at_point {
+                    invalidations.insert(point);
+                }
+                if ended_at_successors {
+                    invalidations.extend(get_successor_points(point, mir));
+                }
+                continue;
+            }
         }
 
         for successor in get_successor_points(point, mir) {
             let edge_kills_holder = !is_instruction
-                && terminator_defines_local_on_successor(&block.terminator, holder, successor);
+                && next_active.iter().copied().any(|holder| {
+                    terminator_defines_local_on_successor(&block.terminator, holder, successor)
+                });
+            let mut carried = next_active.clone();
+            if edge_kills_holder {
+                carried.retain(|holder| {
+                    !terminator_defines_local_on_successor(&block.terminator, *holder, successor)
+                });
+            }
 
             // Preserve the established conservative rule for a borrow that
             // is never read: it remains active until overwritten/StorageDead.
             // With a real use, end it at each CFG edge where it becomes dead.
-            if edge_kills_holder || (has_reachable_use && !live_in.contains(&successor)) {
+            carried.retain(|holder| {
+                let index = holder_index(*holder).expect("known loan holder");
+                !(has_use[index] && !live_in[index].contains(&successor))
+            });
+
+            if carried.is_empty() {
                 invalidations.insert(successor);
             } else {
-                pending.push_back(successor);
+                pending.push_back((successor, carried));
             }
         }
     }
@@ -3087,19 +3293,15 @@ pub struct PoloniusNextEngine {
     loan_live_at: HashMap<(BorrowId, PoloniusPoint), bool>,
     /// النقاط المستخدمة
     points: HashSet<PoloniusPoint>,
-    /// عدد المناطق
-    #[allow(dead_code)]
-    num_regions: usize,
 }
 
 impl PoloniusNextEngine {
-    pub fn new(num_regions: usize) -> Self {
+    pub fn new(_num_regions: usize) -> Self {
         Self {
             constraints: Vec::new(),
             directions: Vec::new(),
             loan_live_at: HashMap::new(),
             points: HashSet::new(),
-            num_regions,
         }
     }
 
