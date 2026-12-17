@@ -72,8 +72,9 @@ Resolve the missing review-findings gap without claiming closure:
 
 ## 6. Review-findings document
 
-Path: (to be filled when located or authored) `docs/compiler/B25B-REVIEW-FINDINGS.md`
-or `.temp/b25b/review_findings.md`.
+Path: `docs/compiler/B25B-REVIEW-FINDINGS.md` (authored 2026-12-17).
+Review result: no code changes required; all findings are by design or already handled.
+Mutations M1–M25 all detected; source restored byte-identically.
 
 B25B remains tracked and **not closed**. P1 stays open.
 "
