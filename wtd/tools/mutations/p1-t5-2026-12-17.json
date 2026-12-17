@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "slice": "p1-t5-type-inference-2026-12-17",
+  "comment": "P1/T5: inference and Arabic diagnostics. Each mutation removes one inference/diagnostic fact; its named controls must fail, and the runner restores src/semantic_arena.rs byte-for-byte with a verified SHA-256.",
+  "mutations": [
+    {
+      "name": "t5-array-mixed-diagnostic-disabled",
+      "file": "src/semantic_arena.rs",
+      "find": "} else if *et != elem_type && *et != ArenaTypeKind::Unknown {",
+      "replace": "} else if false {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t5_type_inference_controls", "-j", "2"],
+      "killer_tests": [
+        "t5_mixed_array_diagnostic_arabic",
+        "t5_arabic_diagnostic_points_to_offending_expression_node"
+      ],
+      "note": "Skipping the mixed-element check removes the Arabic array diagnostic (and its NodeId attachment)."
+    },
+    {
+      "name": "t5-generic-call-inference-disabled",
+      "file": "src/semantic_arena.rs",
+      "find": "if self.has_generic_function_legacy(&fn_name_str) {",
+      "replace": "if false {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t5_type_inference_controls", "-j", "2"],
+      "killer_tests": [
+        "t5_generic_call_infers_type_argument",
+        "t5_generic_call_result_is_concrete_for_annotation",
+        "t5_arena_generic_call_result_is_concrete",
+        "t5_valid_30_program_sample_has_no_false_positives_and_routes_agree"
+      ],
+      "note": "Skipping generic-call inference leaves the call result Unknown, so the concrete-result control and the 30-program sample fail."
+    },
+    {
+      "name": "t5-result-constructor-payload-dropped",
+      "file": "src/semantic_arena.rs",
+      "find": "let payload_interned = self.intern_type(payload_tid);",
+      "replace": "let payload_interned = self.intern_type(ArenaTypeKind::Unknown);",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t5_type_inference_controls", "-j", "2"],
+      "killer_tests": [
+        "t5_result_payload_unifies_with_annotation",
+        "t5_result_constructor_payload_is_concrete_for_annotation",
+        "t5_arena_result_constructor_payload_is_concrete"
+      ],
+      "note": "Dropping the نجاح/فشل payload type makes Result payload inference lose the concrete type the annotation relies on."
+    },
+    {
+      "name": "t5-generic-struct-literal-inference-disabled",
+      "file": "src/semantic_arena.rs",
+      "find": "if all && concrete.iter().all(|c| !c.is_empty()) {",
+      "replace": "if false {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "p1_t5_type_inference_controls", "-j", "2"],
+      "killer_tests": [
+        "t5_generic_struct_annotation_resolves_parametrized_name",
+        "t5_generic_struct_literal_infers_from_typed_binding",
+        "t5_generic_struct_parametrized_annotation_in_both_routes"
+      ],
+      "note": "Disabling generic struct literal inference leaves the field at the generic TypeVar, so the concrete mismatch control no longer rejects."
+    }
+  ]
+}

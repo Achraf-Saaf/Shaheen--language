@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "slice": "live-tree-recovery-2026-12-17",
+  "comment": "Deliberate source mutations re-introducing each defect this slice fixed. Each entry must be KILLED by its named control; the runner restores the file byte-for-byte and verifies the SHA-256. Anchors are single-line so CRLF/LF trees match identically.",
+  "mutations": [
+    {
+      "name": "infix-typevar-preservation-off",
+      "file": "src/semantic_arena.rs",
+      "find": "            if matches!(computed, ArenaTypeKind::Unknown) {",
+      "replace": "            if false {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "e18_type_system_completion", "-j", "2"],
+      "killer_tests": [
+        "e18_01_self_recursion_terminates_and_specializes",
+        "e18_02_mutual_recursion_terminates",
+        "e18_03_recursive_result_propagates_as_solved_type"
+      ],
+      "note": "E18 recursion: an unresolved infix expression over a generic parameter must keep the operand's TypeVar identity; collapsing it to Unknown rejects the recursive call as غير_معروف."
+    },
+    {
+      "name": "ownership-access-param-field-inheritance-on",
+      "file": "src/ownership_gate.rs",
+      "find": "    let inherited_tokens = if param_field.is_none()",
+      "replace": "    let inherited_tokens = if true",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--lib", "dblfree_pointee_field_access_is_carried_by_summary_not_param_token", "-j", "2"],
+      "killer_tests": [
+        "dblfree_pointee_field_access_is_carried_by_summary_not_param_token"
+      ],
+      "note": "A reference-parameter field is caller memory carried by the summary; inheriting the seeded parameter token judges it intraprocedurally, records Param(0) as a whole-parameter access, and inflates the call-site coverage count."
+    },
+    {
+      "name": "ownership-release-param-field-inheritance-on",
+      "file": "src/ownership_gate.rs",
+      "find": "    if param_field.is_none() && merged.tokens_of(key).is_none() && !key.1.is_empty() {",
+      "replace": "    if merged.tokens_of(key).is_none() && !key.1.is_empty() {",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--lib", "dblfree_callee_field_release_then_caller_release_is_release_r1", "-j", "2"],
+      "killer_tests": [
+        "dblfree_callee_field_release_then_caller_release_is_release_r1"
+      ],
+      "note": "A reference-parameter field release is a caller-memory summary effect; inheriting the seeded Param token consumes it inside the callee and double-counts the call site."
+    },
+    {
+      "name": "main-ir-double-print-restored",
+      "file": "src/main.rs",
+      "find": "    // Print the IR once (the MIR->IR module); release/drop checks count calls\r\n    // in this artifact directly.\r\n    println!(\"{}\", ir_code);",
+      "replace": "    // Print the IR once (the MIR->IR module); release/drop checks count calls\r\n    // in this artifact directly.\r\n    println!(\"{}\", ir_code);\r\n    println!(\"{}\", ir_code);",
+      "occurrences": 1,
+      "cargo": ["test", "--offline", "--test", "b17_public_array_release_controls", "-j", "2"],
+      "killer_tests": [
+        "b17_10_one_release_is_emitted_and_the_counters_are_honest"
+      ],
+      "note": "The IR is printed once per route; a second echo doubles every release/drop count in stdout and the B17 counter control sees two shahin_array_free calls."
+    }
+  ]
+}
