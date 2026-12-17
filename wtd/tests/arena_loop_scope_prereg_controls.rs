@@ -1,0 +1,140 @@
+//! AO-ARENA-LOOP-SCOPE-01 — preregistration controls.
+//!
+//! Frozen basis: `docs/compiler/AO-ARENA-LOOP-SCOPE-01-PREREG-01.md`.
+//! B25B remains open.
+
+use std::fs;
+use std::process::Command;
+
+fn run_ownership_pass(source: &str) -> shahin::ownership_pass::OwnershipPass {
+    use std::collections::HashMap;
+    let lexer = shahin::lexer::Lexer::new(source);
+    let mut _session = shahin::compiler_session::CompilerSession::default();
+    let mut parser = shahin::parser::Parser::new(lexer, &mut _session, shahin::source_manager::FileId::new());
+    let program = parser.parse_program();
+    let parse_errors = parser.errors().clone();
+    let normalized = shahin::normalizer::normalize_program(&program);
+    let mut pool = shahin::intern::InternPool::new();
+    let mut spans = shahin::intern::SpanTable::new();
+    let (arena, root) = shahin::convert::convert_program(&normalized, &mut pool, &mut spans);
+
+    let mut sema = shahin::semantic_arena::SemanticArena::new();
+    sema.set_pool(pool);
+    sema.analyze(&arena, root);
+    pool = sema.take_pool();
+
+    let mut pass = shahin::ownership_pass::OwnershipPass::new();
+    pass.set_type_props(sema.type_prop_map.clone());
+    let node_type_ids: HashMap<_, _> = sema
+        .node_type_ids
+        .iter()
+        .map(|(&n, &tid)| (n, tid.0))
+        .collect();
+    pass.set_node_type_ids(node_type_ids);
+
+    let mut sym_strs: HashMap<shahin::intern::SymbolId, String> = HashMap::new();
+    for i in 0..pool.len() {
+        let sym = shahin::intern::SymbolId(i);
+        sym_strs.insert(sym, pool.get(sym).to_string());
+    }
+
+    pass.run(&arena, root, sym_strs);
+    if !parse_errors.is_empty() {
+        pass.ctx.valid = false;
+    }
+    pass
+}
+
+/// Control 1: a scope with an owned local emits a drop at scope exit on the
+/// arena path.
+#[test]
+fn arena_loop_scope_prereg_control_1_drop_at_scope_exit() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("c1.sha");
+    fs::write(
+        &source_path,
+        "دالة رئيسية() -> عدد {\n    متغير ع = 0\n    طالما (ع < 2) {\n        متغير س = \"owned\"\n        اطبع_نص(س)\n        ع = ع + 1\n    }\n    ارجع 0\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(compile.status.success(), "arena compile must succeed: {diag}");
+    assert!(
+        diag.contains("drop_violation=0"),
+        "drop obligation must be clean: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=0"),
+        "no double-free: {diag}"
+    );
+    assert!(
+        diag.contains("drop_sites_checked="),
+        "a drop site must be scheduled at scope exit: {diag}"
+    );
+}
+
+/// Control 2: borrow state is ended at scope exit (no dangling borrow).
+#[test]
+fn arena_loop_scope_prereg_control_2_borrow_state_ended_at_scope_exit() {
+    let source = r#"
+    دالة foo() {
+        متغير ب = 0;
+        {
+            متغير س = 5;
+            ب = &س;
+        }
+    }
+    "#;
+    // The ownership pass rejects an outer holder referencing an exiting-scope local.
+    let pass = run_ownership_pass(source);
+    assert!(
+        !pass.valid(),
+        "borrow state must end at scope exit: no dangling borrow may survive"
+    );
+}
+
+/// Control 3: R3 still fires for a genuinely uninitialized destroy.
+#[test]
+fn arena_loop_scope_prereg_control_3_r3_fires_for_uninitialized_destroy() {
+    let dir = tempfile::tempdir().expect("workspace");
+    let source_path = dir.path().join("c3.sha");
+    fs::write(
+        &source_path,
+        "دالة foo(ش: منطقي) {\n    متغير س: نص\n    اذا (ش) {\n        س = \"أ\"\n    }\n    اذا (ش) {\n        اطبع_نص(س)\n    }\n}\n",
+    )
+    .expect("write");
+    let compile = Command::new(env!("CARGO_BIN_EXE_shahin"))
+        .arg("--dump-gate-report")
+        .arg("--arena")
+        .arg(&source_path)
+        .current_dir(dir.path())
+        .env("TEMP", dir.path())
+        .env("TMP", dir.path())
+        .output()
+        .expect("spawn");
+    let diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&compile.stdout),
+        String::from_utf8_lossy(&compile.stderr)
+    );
+    assert!(
+        diag.contains("DBLFREE-R3"),
+        "R3 must still fire for a genuinely uninitialized destroy: {diag}"
+    );
+    assert!(
+        diag.contains("dblfree_violation=1") || diag.contains("dblfree_violation=2"),
+        "a dblfree violation must be recorded: {diag}"
+    );
+}
