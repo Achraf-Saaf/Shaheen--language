@@ -8082,3 +8082,17 @@ Measured on `compiler/combined_self_host.sha` (`--dump-gate-report`), both route
 - Next safe step: locate or author the review-findings document, apply only
   measurement-supported findings, re-run the full chain, freeze, and do NOT claim
   closure. B25B remains tracked and not closed. P1 stays open.
+
+## Continuation 80 — 2026-12-17: B25B review-findings slice executed (AO-B25B-REVIEW-FINDINGS-01)
+
+- Review-findings document authored: `docs/compiler/B25B-REVIEW-FINDINGS.md`.
+- No code changes applied (all findings by design or already handled).
+- Full chain re-run:
+  - `b25b_numeric_move_append_controls`: 19/19 pass.
+  - `b25a_append_alias_controls`: 13/13 pass.
+  - `b26_remaining_obstacles_controls`: 14/14 pass.
+  - `b28_ownership_defects_controls`: 10/10 pass.
+  - `cargo test --lib`: 2079 passed, 0 failed, 7 ignored.
+- No unanchored sites added, no threshold change, no gate weakening.
+- `src/semantic_arena.rs` not touched.
+- B25B remains tracked and **not closed**. P1 stays open.

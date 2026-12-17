@@ -1,6 +1,6 @@
 # AO-B25B-REVIEW-FINDINGS-01 — Pre-registration (frozen before code)
 
-Status: **pre-registered, no code change yet**. B25B remains tracked and **not closed**.
+Status: **review completed, no code change** (2026-12-17). B25B remains tracked and **not closed**.
 Date: 2026-12-17. Scope: review-findings resolution and final verification for B25B
 (`src/ownership_gate.rs` `NumericMoveAliasState` + adjacent lowering in
 `src/ast_to_mir.rs` / `src/semantic_arena.rs`); no new feature code unless a finding
@@ -77,4 +77,18 @@ Review result: no code changes required; all findings are by design or already h
 Mutations M1–M25 all detected; source restored byte-identically.
 
 B25B remains tracked and **not closed**. P1 stays open.
+
+## 8. Execution result (2026-12-17)
+
+- Review-findings document authored: `docs/compiler/B25B-REVIEW-FINDINGS.md`.
+- No code changes applied (all findings by design or already handled).
+- Full chain re-run:
+  - `b25b_numeric_move_append_controls`: 19/19 pass.
+  - `b25a_append_alias_controls`: 13/13 pass.
+  - `b26_remaining_obstacles_controls`: 14/14 pass.
+  - `b28_ownership_defects_controls`: 10/10 pass.
+  - `cargo test --lib`: 2079 passed, 0 failed, 7 ignored.
+- No unanchored sites added, no threshold change, no gate weakening.
+- `src/semantic_arena.rs` not touched.
+- B25B remains tracked and **not closed**. P1 stays open.
 "
