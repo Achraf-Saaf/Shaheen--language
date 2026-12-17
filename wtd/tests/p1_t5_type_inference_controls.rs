@@ -431,3 +431,32 @@ fn t5_condition_boolean_diagnostic_uses_readable_type_name() {
         errors
     );
 }
+
+#[test]
+fn t5_field_not_found_diagnostic_arabic() {
+    // Accessing a non-existent field on a struct must produce an Arabic diagnostic.
+    let errors = shahin::check(r#"
+        هيكل نقطة { س: عدد, ص: عدد }
+        دالة main() {
+            متغير ن = نقطة { س: 1, ص: 2 };
+            متغير ق = ن.ز;
+        }
+    "#).unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.contains("غير موجود") || e.contains("الحقل")),
+        "expected field-not-found diagnostic, got: {:?}",
+        errors
+    );
+}
+
+#[test]
+fn t5_field_not_found_diagnostic_has_node() {
+    // The field-not-found diagnostic must carry the offending expression NodeId.
+    assert!(
+        arena_diagnostic_has_node(
+            r#"هيكل نقطة { س: عدد, ص: عدد } دالة main() { متغير ن = نقطة { س: 1, ص: 2 }; متغير ق = ن.ز; }"#,
+            "الحقل"
+        ),
+        "the field-not-found diagnostic must carry the offending expression NodeId"
+    );
+}

@@ -12523,7 +12523,38 @@ impl ArenaVisitor for SemanticArena {
         };
         let (field_type, field_tid) = match resolved {
             Some((k, tid)) => (k, Some(tid)),
-            None => (ArenaTypeKind::Unknown, None),
+            None => {
+                let is_struct_receiver = matches!(
+                    obj_type,
+                    ArenaTypeKind::Struct(_, _) | ArenaTypeKind::Ref(_, _)
+                );
+                if is_struct_receiver {
+                    let fname_str = self.pool_str(field).to_string();
+                    let sname_str = match &obj_type {
+                        ArenaTypeKind::Struct(sname, _) => self.pool_str(*sname).to_string(),
+                        ArenaTypeKind::Ref(inner_tid, _) => {
+                            self.types
+                                .get(inner_tid.0)
+                                .and_then(|k| {
+                                    if let ArenaTypeKind::Struct(sname, _) = k {
+                                        Some(self.pool_str(*sname).to_string())
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or_default()
+                        }
+                        _ => String::new(),
+                    };
+                    if !sname_str.is_empty() {
+                        self.error(
+                            format!("الحقل {} غير موجود في الهيكل {}", fname_str, sname_str),
+                            Some(id),
+                        );
+                    }
+                }
+                (ArenaTypeKind::Unknown, None)
+            }
         };
         self.node_types.insert(id, field_type.clone());
         if let Some(tid) = field_tid {
