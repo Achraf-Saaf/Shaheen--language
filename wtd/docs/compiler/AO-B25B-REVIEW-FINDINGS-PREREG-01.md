@@ -14,7 +14,9 @@ verified at the control level:
 - `NumericMoveAliasState` in `src/ownership_gate.rs`: `reference_targets` for local
   references, taint propagation through `Rvalue::Dereference`, and fail-closed
   opaque-store channel for non-field stores.
-- Controls: `b25b_numeric_move_append_controls` = 18/18 (debug and release, both routes).
+- Controls: `b25b_numeric_move_append_controls` = 19/19 (debug and release, both routes).
+  Count increased from 18 to 19 by addition of `str_push_move_positive_control`
+  (positive control for str_push move path), added between 0cd8def3 and HEAD.
 - Neighbouring controls green: B18 10/10, B22 10/10, B23 10/10, B24 10/10,
   B25A 13/13.
 - Gate: 211/211. Library: 2068 passed / 0 failed / 7 ignored.
@@ -22,7 +24,7 @@ verified at the control level:
   json/mir 249/247 drift=[], observable 16/107/23.
 - Mutations M1–M25 all detected; M24 (delete read taint) and M25 (delete opaque-store
   escape) each break `c14_live_source_borrow_is_rejected`; source restored byte-identically.
-- Full chain (2026-12-16): b25b 18/18, b25a 13/13, closure arena 3/3, legacy 2/2,
+- Full chain (2026-12-16): b25b 19/19, b25a 13/13, closure arena 3/3, legacy 2/2,
   arena_closure_binding_forms 8/8, c56 4/4, p1_t5 19/19, e18 10/10, dx2 12/12,
   b26 14/14, b27 8/8, b28 10/10, differential 5/5, e032 9/9, sh_unification 15/15,
   cross_pipeline 1/1, golden 3/3.
@@ -45,13 +47,13 @@ Resolve the missing review-findings gap without claiming closure:
 2. **Apply only findings that are supported by measurement**; any change that breaks a
    control or adds an unanchored site is a STOP. No threshold or gate weakening.
 3. **Re-run the full chain** (suite + G2/G3 + observable + gate 211 + lib baseline +
-   B25B 18/18 + neighbours) and record results.
+   B25B 19/19 + neighbours) and record results.
 4. **Freeze** only after the chain is green and the review-findings document exists.
 5. **Do not claim closure** of B25B; P1 stays open.
 
 ## 4. Controls required before closure of the slice
 
-- `b25b_numeric_move_append_controls` = 18/18 (debug and release, both routes).
+- `b25b_numeric_move_append_controls` = 19/19 (debug and release, both routes).
 - Neighbouring controls green: B18 10/10, B22 10/10, B23 10/10, B24 10/10,
   B25A 13/13, B26 14/14, B27 8/8, B28 10/10.
 - Gate: 211/211. Library: 2068 passed / 0 failed / 7 ignored.
